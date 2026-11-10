@@ -33,7 +33,7 @@ Bots send the key as `Authorization: Bearer <your bot key>` on `/v1`, `/mcp`, th
 
 For A2A, the gateway serves both the legacy JSON-RPC binding (`message/send`) and A2A 1.0 (`SendMessage` with the header `A2A-Version: 1.0`). Replies are synchronous: the call returns when the agent run finishes. There is no streaming and no task polling.
 
-Hosted bots (Grok Bot, Meta Muse) and Grok Build can use Tools only.
+Hosted bots (Grok Bot, Meta Muse) can use Tools only. Grok Build can use Models and Tools.
 
 ## Connect a bot in the dashboard
 
@@ -49,6 +49,8 @@ Go to **Gateway → Bots** and select **Connect a bot**.
 ### Choose the type, name and surfaces
 
 Pick the bot type, give the connection a name, and check what it may use. Models, Tools and Traces are on by default where the bot supports them; Agents is off.
+
+Optionally set a **Rate limit** in requests per minute: a whole number from 1 to 100,000. It counts every request the bot key makes, across all its surfaces. Leave it empty for no bot-specific limit. You can change or clear it later with **Edit**.
 </Step>
 
 <Step>
@@ -66,6 +68,12 @@ Apply it as described for your bot below. The bot shows as connected after its f
 </Steps>
 
 Later, **Setup** on a bot shows the same config with `<your bot key>` in place of the key.
+
+## Usage and traces per bot
+
+Each row on the Bots page shows when the bot was last seen, how many calls its key made in the last 30 days, and its rate limit if you set one. Hover the call count to see it split by surface (Models, Tools, Traces, Agents). Last seen updates at most once a minute. A bot that has never called shows no count.
+
+Traces, logs and metrics a bot sends with its key carry the resource attribute `everstack.api_key_id`, set by the gateway to the bot's key id. For a bot with Traces enabled, **Setup** shows that value with a copy button. Making a new key changes the value and starts the 30-day count again from zero.
 
 ## Configuration by bot
 
@@ -832,8 +840,33 @@ We have not confirmed the exact setting names for this version of Grok Bot. Use 
 
 ### Grok Build
 
-- Settings: `~/.grok/config.toml` (a project `.grok/config.toml` may also hold `[mcp_servers]`).
+- Settings: `~/.grok/config.toml` (a project `.grok/config.toml` may hold `[mcp_servers]`, but not the model).
 - Apply: Run `grok inspect` to check the loaded config.
+
+<Tabs items={["Models","Tools"]}>
+
+<Tab value="Models">
+
+**Model provider**
+
+```toml
+[model.everstack]
+model = "<model>"
+base_url = "https://your-gateway.example.com/v1"
+name = "Everstack"
+api_key = "<your bot key>"
+api_backend = "chat_completions"
+
+[models]
+default = "everstack"
+```
+
+- To keep the key out of the file, use `env_key = "EVERSTACK_API_KEY"` instead of `api_key` and set that variable in your shell.
+- `api_backend = "responses"` also works if you prefer the Responses API.
+
+</Tab>
+
+<Tab value="Tools">
 
 **MCP server**
 
@@ -850,6 +883,10 @@ headers = { "Authorization" = "Bearer <your bot key>" }
 ```bash
 grok mcp add --transport http everstack https://your-gateway.example.com/mcp --header "Authorization: Bearer <your bot key>"
 ```
+
+</Tab>
+
+</Tabs>
 
 ### Meta Muse
 
@@ -1044,13 +1081,16 @@ Save the remote agent with endpoint `https://your-bot.example.com/a2a/default` a
 
 ## Make a new key or remove a bot
 
-- **New key** replaces the bot's key. The current key stops working within a few minutes, and the new one is shown once, with the config filled in. Update the bot with it.
-- **Remove** deletes the connection and revokes its key, which stops working within a few minutes. The bot itself keeps running wherever you host it.
+- **New key** replaces the bot's key. The current key stops working within 30 seconds, and the new one is shown once, with the config filled in. Update the bot with it.
+- **Remove** deletes the connection and revokes its key, which stops working within 30 seconds. The bot itself keeps running wherever you host it.
+- **Edit** changes the name, the surfaces and the rate limit. Turning a surface off takes effect within 30 seconds.
 
 ## Limits and notes
 
 - Everstack does not host or run the bot. It gives the bot a key and shows the config.
 - Hosted bots such as Grok Bot and Meta Muse can use tools only. Grok Bot's docs do not document a static auth header for custom MCP servers, and Meta Muse connectors go through Meta's review.
-- A rotated or removed key stops working within a few minutes, not instantly, because the gateway caches authenticated keys briefly.
+- A rotated or removed key, or a surface you turned off, takes effect within 30 seconds, not instantly, because gateway replicas cache authenticated keys briefly. The replica that handled the change applies it at once.
+- A bot over its rate limit gets HTTP 429 with a `Retry-After` header.
+- Separately from any bot rate limit, the gateway limits every API key by default to 300 requests a minute on `/mcp`, 600 a minute on OTLP ingest, and 60 a minute on the A2A server. Operators can change these.
 - Per-bot spend budgets are not available yet.
 - The bot must support the setting shown. Where this guide lists plain values, check the bot's own documentation for where they go.
