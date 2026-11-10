@@ -118,6 +118,14 @@ var EnvVarRegistry = []EnvVar{
 		DefaultValue: "8089",
 	},
 	{
+		// Documented and set by the Helm values and CI for a long time, but
+		// never bound, so it was ignored and the level came from YAML alone.
+		ConfigKey:    "server.log.level",
+		EnvName:      "EVS_LOG_LEVEL",
+		Description:  "Log level: trace, debug, info, warn, error",
+		DefaultValue: "info",
+	},
+	{
 		ConfigKey:    "server.config.external_domain",
 		EnvName:      "EVS_SERVER_EXTERNAL_DOMAIN",
 		Description:  "External domain for the server (e.g., api.example.com)",
