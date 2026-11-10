@@ -62,7 +62,7 @@ func (h *ApiKeyCommandHandler) handleCreate(ctx context.Context, cmd *CreateApiK
 		"id":             cmd.ID,
 		"surfaces":       cmd.Surfaces,
 		"name":           cmd.Name,
-		"hash":           hashVal,
+		"hash":           apikeylib.StoredHash(hashVal, cmd.Surfaces),
 		"type":           cmd.Type,
 		"sensitive_id":   maskedKey,
 		"user_id":        cmd.UserID,

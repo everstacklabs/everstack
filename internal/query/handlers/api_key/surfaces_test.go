@@ -24,7 +24,12 @@ func TestLookupDefaultDeny(t *testing.T) {
 				q := NewGetApiKeyByHashQuery("digest", "", "")
 				q.Surface = surface
 				q.CallerEnforces = enforces
-				mock.ExpectQuery("SELECT .* surfaces, .* FROM api_keys WHERE hash").WithArgs("digest").WillReturnRows(sqlmock.NewRows([]string{"id", "surfaces"}).AddRow("key", surfaces))
+				// A surface-limited key is stored under the prefixed hash.
+				stored := "digest"
+				if surfaces != nil {
+					stored = apikey.StoredHashPrefix + "digest"
+				}
+				mock.ExpectQuery("SELECT .* surfaces, .* FROM api_keys WHERE hash IN").WithArgs("digest", apikey.StoredHashPrefix+"digest").WillReturnRows(sqlmock.NewRows([]string{"id", "hash", "surfaces"}).AddRow("key", stored, surfaces))
 				result, err := handler.Handle(context.Background(), q)
 				if err != nil {
 					t.Fatal(err)
@@ -40,6 +45,43 @@ func TestLookupDefaultDeny(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A row whose stored hash form disagrees with its surfaces was not written by
+// this code. Both shapes are refused: a bare hash with surfaces (which an older
+// build would read as an ordinary key) and a prefixed hash without surfaces.
+func TestLookupRefusesInconsistentHashForm(t *testing.T) {
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	handler := NewApiKeyByHashQueryHandler(sqlx.NewDb(raw, "sqlmock"))
+	for _, row := range []struct {
+		hash     string
+		surfaces interface{}
+		found    bool
+	}{
+		{"digest", nil, true},
+		{apikey.StoredHashPrefix + "digest", "{mcp}", true},
+		{"digest", "{mcp}", false},
+		{apikey.StoredHashPrefix + "digest", nil, false},
+	} {
+		q := NewGetApiKeyByHashQuery("digest", "", "")
+		q.CallerEnforces = true
+		mock.ExpectQuery("FROM api_keys WHERE hash IN").WithArgs("digest", apikey.StoredHashPrefix+"digest").WillReturnRows(sqlmock.NewRows([]string{"id", "hash", "surfaces"}).AddRow("key", row.hash, row.surfaces))
+		result, err := handler.Handle(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (result != nil) != row.found {
+			t.Fatalf("hash=%q surfaces=%v found=%v, want %v", row.hash, row.surfaces, result != nil, row.found)
+		}
+		if rm, ok := result.(APIKeyReadModel); ok && rm.Hash != "digest" {
+			t.Fatalf("returned hash %q still carries the stored prefix", rm.Hash)
+		}
+	}
+}
+
 func TestListExcludesBotKeysInSQL(t *testing.T) {
 	raw, mock, _ := sqlmock.New()
 	defer raw.Close()

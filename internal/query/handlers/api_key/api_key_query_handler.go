@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
@@ -141,7 +142,7 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	).Debug("executing get api key by hash query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, created_at, updated_at FROM api_keys WHERE hash = $1 AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash)
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, created_at, updated_at FROM api_keys WHERE hash IN ($1, $2) AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash, apikeylib.StoredHashPrefix+qry.Hash)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -153,6 +154,14 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		).Error("failed to execute get api key by hash query")
 		return nil, fmt.Errorf("failed to execute query: %w", err)
 	}
+	// A surface-limited key is stored under a prefixed hash and an ordinary key
+	// under the bare one (see apikeylib.StoredHashPrefix). A row where the two
+	// disagree was not written by this code: refuse it rather than guess.
+	prefixed := strings.HasPrefix(out.Hash, apikeylib.StoredHashPrefix)
+	if prefixed != (out.Surfaces != nil) {
+		return nil, nil
+	}
+	out.Hash = strings.TrimPrefix(out.Hash, apikeylib.StoredHashPrefix)
 	if !qry.CallerEnforces && !apikeylib.Allowed(out.Surfaces, qry.Surface) {
 		return nil, nil
 	}
