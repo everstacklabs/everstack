@@ -89,7 +89,8 @@ type geminiChatReq struct {
 
 type geminiChatResp struct {
 	Candidates []struct {
-		Content struct {
+		FinishReason string `json:"finishReason"`
+		Content      struct {
 			Parts []struct {
 				Text         string              `json:"text,omitempty"`
 				FunctionCall *geminiFunctionCall `json:"functionCall,omitempty"`
@@ -388,6 +389,20 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 						})
 					}
 				}
+			}
+
+			// Gemini also sends terminal candidates with no content parts.
+			if len(partial.Candidates) > 0 && partial.Candidates[0].FinishReason != "" {
+				finish := strings.ToLower(partial.Candidates[0].FinishReason)
+				switch partial.Candidates[0].FinishReason {
+				case "STOP":
+					finish = "stop"
+				case "MAX_TOKENS":
+					finish = "length"
+				case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+					finish = "content_filter"
+				}
+				chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{Index: 0, Delta: gw.Message{Role: gw.RoleAssistant}, FinishReason: finish})
 			}
 
 			// Add usage from chunk if available

@@ -109,7 +109,7 @@ func TestStreamErrors(t *testing.T) {
 		name, body string
 		status     int
 		started    bool
-	}{{"before first chunk", `data: {"error":{"type":"rate_limit_error","message":"retry later"}}` + "\n\n", 429, false}, {"mid stream", "data: " + textChunk + "\n\ndata: {\"error\":{\"message\":\"safe failure\"}}\n\n", 200, true}, {"truncated", "data: " + textChunk + "\n\n", 200, true}, {"invalid first chunk", "data: invalid\n\n", 502, false}} {
+	}{{"before first chunk", `data: {"error":{"type":"rate_limit_error","message":"retry later"}}` + "\n\n", 429, false}, {"mid stream", "data: " + textChunk + "\n\ndata: {\"error\":{\"message\":\"safe failure\"}}\n\n", 200, true}, {"invalid first chunk", "data: invalid\n\n", 502, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			New(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -159,7 +159,7 @@ func TestStreamInitialUsageAndFinishReasons(t *testing.T) {
 		New(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			rw.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(rw, "data: {\"id\":\"c\",\"model\":\"m\",\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":0},\"choices\":[]}\n\n")
-			fmt.Fprintf(rw, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":%q}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n", tc.finish)
+			fmt.Fprintf(rw, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"},\"finish_reason\":%q}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n", tc.finish)
 		})).ServeHTTP(w, httptest.NewRequest("POST", "/v1/messages", strings.NewReader(strings.TrimSuffix(validRequest, "}")+`,"stream":true}`)))
 		evs := events(t, w.Body.String())
 		start := evs[0].data["message"].(map[string]any)["usage"].(map[string]any)

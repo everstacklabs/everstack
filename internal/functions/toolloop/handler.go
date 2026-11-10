@@ -48,11 +48,14 @@ func NewDBFunctionLookup(db *sqlx.DB) *DBFunctionLookup {
 
 // GetFunctionByName retrieves a function by name from the database.
 func (l *DBFunctionLookup) GetFunctionByName(ctx context.Context, name, tenantID string) (*functionsquery.FunctionReadModel, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("function lookup requires a tenant")
+	}
 	var fn functionsquery.FunctionReadModel
 	err := l.db.GetContext(ctx, &fn, `
 		SELECT * FROM functions
-		WHERE name = $1 AND enabled = true
-	`, name)
+		WHERE name = $1 AND tenant_id = $2 AND enabled = true
+	`, name, tenantID)
 	if err != nil {
 		return nil, err
 	}

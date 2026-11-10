@@ -359,7 +359,6 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 
 	reader := bufio.NewReader(resp.Body)
-	sawToolCalls := false
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -389,10 +388,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				chunk.Usage = &usage
 			}
 			for _, ch := range partial.Choices {
-				if len(ch.Delta.ToolCalls) > 0 {
-					sawToolCalls = true
-				}
-				if ch.Delta.Content != "" || len(ch.Delta.ToolCalls) > 0 || ch.FinishReason == "tool_calls" || (sawToolCalls && ch.FinishReason != "") {
+				if ch.Delta.Content != "" || len(ch.Delta.ToolCalls) > 0 || ch.FinishReason != "" {
 					delta := gw.ChoiceDelta{
 						Index:        ch.Index,
 						Delta:        gw.NewMessage(gw.RoleAssistant, gw.Text(ch.Delta.Content)),

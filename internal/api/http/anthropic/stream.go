@@ -27,6 +27,7 @@ type responseWriter struct {
 	buffer            bytes.Buffer
 	data              []string
 	started, done     bool
+	hasContent        bool
 	textOpen          bool
 	index             int
 	finishReason      string
@@ -193,9 +194,15 @@ func (s *responseWriter) frame(data string) {
 		return
 	}
 	if data == "[DONE]" {
-		if !s.sawFinish {
-			s.fail(502, "gateway stream ended before completion")
+		if !s.hasContent {
+			s.fail(502, "gateway stream ended without content")
 			return
+		}
+		if !s.sawFinish {
+			s.finishReason = "stop"
+			if len(s.tools) > 0 {
+				s.finishReason = "tool_calls"
+			}
 		}
 		s.complete()
 		return
@@ -232,6 +239,7 @@ func (s *responseWriter) frame(data string) {
 			continue
 		}
 		if c.Delta.Content != nil && *c.Delta.Content != "" {
+			s.hasContent = true
 			if !s.textOpen {
 				s.event("content_block_start", object{"index": s.index, "content_block": object{"type": "text", "text": ""}})
 				s.textOpen = true
@@ -247,6 +255,7 @@ func (s *responseWriter) frame(data string) {
 				return
 			}
 			s.tools[tc.Index] = true
+			s.hasContent = true
 			s.closeText()
 			s.event("content_block_start", object{"index": s.index, "content_block": object{"type": "tool_use", "id": tc.ID, "name": tc.Function.Name, "input": object{}}})
 			s.event("content_block_delta", object{"index": s.index, "delta": object{"type": "input_json_delta", "partial_json": tc.Function.Arguments}})

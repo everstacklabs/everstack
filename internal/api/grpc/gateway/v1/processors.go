@@ -976,9 +976,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	// or the maximum iteration limit is reached
 	toolLoopIterations := 0
 	maxToolLoopIterations := 10 // Safety limit to prevent infinite loops
-	toolLoopOrgID := base.GetOrganizationID()
+	// Lookup and execution must use the authenticated request scope, never
+	// the process-wide license organization. Missing scope fails closed.
+	toolLoopTenantID := contextkeys.ExtractTenantID(ctx)
 
-	for err == nil && base.ShouldExecuteToolLoop(&resp) && toolLoopIterations < maxToolLoopIterations {
+	for err == nil && base.CanExecuteToolLoop(ctx, toolLoopTenantID, &resp) && toolLoopIterations < maxToolLoopIterations {
 		toolLoopIterations++
 
 		toolCallCount := 0
@@ -993,7 +995,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		).Info("gateway: executing tool loop iteration")
 
 		// Execute tools and get result messages
-		toolMessages, toolErr := base.ExecuteToolLoop(ctx, toolLoopOrgID, correlationID, correlationID, &resp)
+		toolMessages, toolErr := base.ExecuteToolLoop(ctx, toolLoopTenantID, correlationID, correlationID, &resp)
 		if toolErr != nil {
 			logger.WithFields(
 				"correlation_id", correlationID,
