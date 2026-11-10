@@ -8,13 +8,14 @@ import {
     useRotateBotKey,
     useUpdateBot,
     type Bot,
+    type UpdateBotInput,
 } from '@/hooks/gateway/use-bots'
 import { useRemoteAgents } from '@/hooks/gateway/use-interop'
 import { SURFACE_INFO, SURFACES, kindEntry, kindName, type Surface } from './bot-catalog'
 import { BotSetup, inputClass, mutedClass } from './bot-setup'
 import { ConnectBotDialog } from './connect-bot-dialog'
 import { KeyReveal, useGuardedClose } from './key-reveal'
-import { RemoteSelect, SurfaceChecklist } from './bot-fields'
+import { RateLimitField, RemoteSelect, SurfaceChecklist, parseRateLimitInput } from './bot-fields'
 
 const {
     AlertDialog,
@@ -50,6 +51,25 @@ export function relativeTime(iso: string, now = Date.now()): string {
         if (Math.abs(seconds) >= size) return format.format(Math.trunc(seconds / size), unit)
     }
     return 'just now'
+}
+
+const count = (n: number) => n.toLocaleString('en-US')
+
+/** One quiet line of 30-day usage. Hidden for a bot that never called. The
+ *  per-surface split is in the title. */
+export function UsageLine({ bot }: { bot: Bot }) {
+    const calls = bot.usage?.calls_30d ?? 0
+    if (calls === 0 && !bot.last_seen_at) return null
+    const bySurface = bot.usage?.by_surface ?? {}
+    const breakdown = SURFACES.filter((s) => (bySurface[s] ?? 0) > 0)
+        .map((s) => `${SURFACE_INFO[s].label} ${count(bySurface[s] ?? 0)}`)
+        .join(', ')
+    return (
+        <span title={calls > 0 && breakdown ? breakdown : undefined}>
+            {count(calls)} {calls === 1 ? 'call' : 'calls'} in 30 days
+            {calls > 0 && breakdown && <span className="sr-only"> ({breakdown})</span>}
+        </span>
+    )
 }
 
 function SurfaceChips({ surfaces }: { surfaces: string[] }) {
@@ -116,17 +136,20 @@ function EditBotDialog({ bot, onClose }: { bot: Bot | null; onClose: () => void 
     const [name, setName] = useState(bot?.name ?? '')
     const [surfaces, setSurfaces] = useState<string[]>(bot?.surfaces ?? [])
     const [remote, setRemote] = useState(bot?.remote_agent ?? '')
+    const [rateLimit, setRateLimit] = useState(bot?.rate_limit_rpm != null ? String(bot.rate_limit_rpm) : '')
+    const limit = parseRateLimitInput(rateLimit)
 
     const remoteList = remotes.data ?? []
     const showRemote = Boolean(kindEntry(bot?.kind ?? '')?.exposesA2a) && (remoteList.length > 0 || Boolean(bot?.remote_agent))
     const save = () => {
-        if (!bot) return
-        const body: { id: string; name?: string; surfaces?: string[]; remote_agent?: string | null } = { id: bot.id }
+        if (!bot || !limit.ok) return
+        const body: UpdateBotInput = { id: bot.id }
         if (name.trim() !== bot.name) body.name = name.trim()
         const sameSurfaces =
             surfaces.length === bot.surfaces.length && surfaces.every((s) => bot.surfaces.includes(s))
         if (!sameSurfaces) body.surfaces = surfaces
         if ((remote || null) !== bot.remote_agent) body.remote_agent = remote || null
+        if (limit.value !== (bot.rate_limit_rpm ?? null)) body.rate_limit_rpm = limit.value
         if (Object.keys(body).length === 1) {
             onClose()
             return
@@ -171,6 +194,7 @@ function EditBotDialog({ bot, onClose }: { bot: Bot | null; onClose: () => void 
                             onChange={setRemote}
                         />
                     )}
+                    <RateLimitField value={rateLimit} onChange={setRateLimit} idPrefix="edit" />
                     {update.isError && (
                         <p role="alert" className="text-sm text-danger">
                             Could not save. {describeBotError(update.error)}
@@ -180,7 +204,7 @@ function EditBotDialog({ bot, onClose }: { bot: Bot | null; onClose: () => void 
                         <Button type="button" variant="outline" onClick={onClose}>
                             Cancel
                         </Button>
-                        <Button type="submit" disabled={update.isPending || !name.trim() || surfaces.length === 0}>
+                        <Button type="submit" disabled={update.isPending || !name.trim() || surfaces.length === 0 || !limit.ok}>
                             {update.isPending ? 'Saving…' : 'Save'}
                         </Button>
                     </div>
@@ -207,19 +231,20 @@ function SetupDialog({ target, onClose }: { target: { bot: Bot; key?: string } |
                             <DialogTitle>{hasKey ? `New key for ${target.bot.name}` : `Set up ${target.bot.name}`}</DialogTitle>
                             <DialogDescription className={mutedClass}>
                                 {hasKey
-                                    ? 'The previous key stops working within a few minutes. Update the bot with this one.'
+                                    ? 'The previous key stops working within 30 seconds. Update the bot with this one.'
                                     : `For ${kindName(target.bot.kind)}. Keys are shown only once, so snippets use a placeholder for it.`}
                             </DialogDescription>
                             <div className="mt-4 min-w-0">
                                 {target.key ? (
                                     <KeyReveal
                                         apiKey={target.key}
+                                        apiKeyId={target.bot.api_key_id}
                                         kind={target.bot.kind}
                                         surfaces={target.bot.surfaces}
                                         onCopied={guard.markCopied}
                                     />
                                 ) : (
-                                    <BotSetup kind={target.bot.kind} surfaces={target.bot.surfaces} />
+                                    <BotSetup kind={target.bot.kind} surfaces={target.bot.surfaces} apiKeyId={target.bot.api_key_id} />
                                 )}
                             </div>
                             <div className="mt-5 flex justify-end border-t border-brand-main-700 pt-4">
@@ -332,6 +357,8 @@ export function BotsPanel() {
                                             ? `Last seen ${relativeTime(bot.last_seen_at)}`
                                             : 'Not connected yet'}
                                     </span>
+                                    <UsageLine bot={bot} />
+                                    {bot.rate_limit_rpm != null && <span>{count(bot.rate_limit_rpm)} requests/min</span>}
                                     {bot.remote_agent && <span>Remote agent: {bot.remote_agent}</span>}
                                 </span>
                             </div>
@@ -381,7 +408,7 @@ export function BotsPanel() {
             <ConfirmDialog
                 open={rotating !== null}
                 title={`Make a new key for ${rotating?.name ?? ''}?`}
-                description="The current key stops working within a few minutes. You will see the new key once and need to update the bot with it."
+                description="The current key stops working within 30 seconds. You will see the new key once and need to update the bot with it. Its 30-day call count starts again from zero."
                 confirmLabel="Make new key"
                 pending={rotate.isPending}
                 error={rotate.error}
@@ -391,7 +418,7 @@ export function BotsPanel() {
             <ConfirmDialog
                 open={removing !== null}
                 title={`Remove ${removing?.name ?? ''}?`}
-                description="The bot's key is revoked and stops working within a few minutes. The bot itself keeps running wherever you host it."
+                description="The bot's key is revoked and stops working within 30 seconds. The bot itself keeps running wherever you host it."
                 confirmLabel="Remove"
                 pending={del.isPending}
                 error={del.error}

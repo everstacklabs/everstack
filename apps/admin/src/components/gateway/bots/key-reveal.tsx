@@ -17,11 +17,13 @@ const {
 /** The new key, shown once, followed by the setup with the key filled in. */
 export function KeyReveal({
     apiKey,
+    apiKeyId,
     kind,
     surfaces,
     onCopied,
 }: {
     apiKey: string
+    apiKeyId?: string
     kind: string
     surfaces: string[]
     onCopied: () => void
@@ -35,7 +37,7 @@ export function KeyReveal({
                     You will not see this key again. Copy it or the config below before you close this window.
                 </p>
             </div>
-            <BotSetup kind={kind} surfaces={surfaces} apiKey={apiKey} onCopy={onCopied} />
+            <BotSetup kind={kind} surfaces={surfaces} apiKey={apiKey} apiKeyId={apiKeyId} onCopy={onCopied} />
         </div>
     )
 }

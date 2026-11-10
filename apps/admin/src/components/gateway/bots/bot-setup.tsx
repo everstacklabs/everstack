@@ -183,17 +183,33 @@ function AgentField({ value, onChange }: { value: string; onChange: (value: stri
     )
 }
 
+/** Where this bot's telemetry ends up. Copying the id is not copying the key,
+ *  so it never counts toward the close check. */
+function KeyIdAttribute({ apiKeyId }: { apiKeyId: string }) {
+    return (
+        <div className="min-w-0 space-y-1.5">
+            <p className="text-xs leading-5 text-brand-main-200">
+                <Prose text="Traces, logs and metrics sent with this key carry the resource attribute `everstack.api_key_id` with this value:" />
+            </p>
+            <CopyField value={apiKeyId} ariaLabel="Copy everstack.api_key_id value" wrap />
+        </div>
+    )
+}
+
 /** The config a bot needs, filled in with this gateway's URL and, right after
  *  the key is issued, the key itself. Without a key it shows a placeholder. */
 export function BotSetup({
     kind,
     surfaces,
     apiKey,
+    apiKeyId,
     onCopy,
 }: {
     kind: string
     surfaces: string[]
     apiKey?: string
+    /** Shown in the Traces section so the bot's telemetry can be found. */
+    apiKeyId?: string
     onCopy?: () => void
 }) {
     const [model, setModel] = useState('')
@@ -243,10 +259,11 @@ export function BotSetup({
                 </section>
             )}
             {sections.map((section) =>
-                section.blocks.length === 0 && section.notes.length === 0 ? null : (
+                section.blocks.length === 0 && section.notes.length === 0 && !(section.surface === 'telemetry' && apiKeyId) ? null : (
                     <section key={section.surface} className="space-y-3" aria-label={section.label}>
                         <h3 className="text-[11px] uppercase tracking-wider text-brand-main-300">{section.label}</h3>
                         <Caveats items={section.notes} />
+                        {section.surface === 'telemetry' && apiKeyId && <KeyIdAttribute apiKeyId={apiKeyId} />}
                         {section.blocks.map((block) => (
                             <BlockView key={block.title} block={block} onCopyText={onCopyText} />
                         ))}

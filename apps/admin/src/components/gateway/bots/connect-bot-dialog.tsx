@@ -5,7 +5,7 @@ import type { RemoteAgent } from '@/hooks/gateway/use-interop'
 import { BOT_CATALOG, defaultSurfaces, kindEntry, type BotKind } from './bot-catalog'
 import { inputClass, mutedClass } from './bot-setup'
 import { KeyReveal, useGuardedClose } from './key-reveal'
-import { RemoteSelect, SurfaceChecklist } from './bot-fields'
+import { RateLimitField, RemoteSelect, SurfaceChecklist, parseRateLimitInput } from './bot-fields'
 
 const { Badge, Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Label } = ui
 
@@ -34,6 +34,7 @@ export function ConnectBotDialog({
     const [nameEdited, setNameEdited] = useState(false)
     const [surfaces, setSurfaces] = useState<string[]>(defaultSurfaces('openclaw'))
     const [remote, setRemote] = useState('')
+    const [rateLimit, setRateLimit] = useState('')
     // The key lives only here, for as long as this window is open.
     const [created, setCreated] = useState<{ bot: Bot; key: string } | null>(null)
     // Step 2 starts at the top, where the key is, even if step 1 was scrolled.
@@ -68,12 +69,14 @@ export function ConnectBotDialog({
             setName(suggestName('openclaw', bots))
             setNameEdited(false)
             setRemote('')
+            setRateLimit('')
             setCreated(null)
         }
     }
 
+    const limit = parseRateLimitInput(rateLimit)
     const submit = () => {
-        if (!name.trim() || surfaces.length === 0) return
+        if (!name.trim() || surfaces.length === 0 || !limit.ok) return
         let key = ''
         create.mutate(
             {
@@ -81,6 +84,7 @@ export function ConnectBotDialog({
                 kind,
                 surfaces,
                 ...(remote ? { remote_agent: remote } : {}),
+                ...(limit.value !== null ? { rate_limit_rpm: limit.value } : {}),
                 onKey: (value) => {
                     key = value
                 },
@@ -164,6 +168,7 @@ export function ConnectBotDialog({
                                 </div>
                                 <SurfaceChecklist kind={kind} value={surfaces} onChange={setSurfaces} idPrefix="connect" />
                                 {showRemote && <RemoteSelect remotes={remotes} value={remote} onChange={setRemote} />}
+                                <RateLimitField value={rateLimit} onChange={setRateLimit} idPrefix="connect" />
                                 {create.isError && (
                                     <p role="alert" className="text-sm text-danger">
                                         Could not connect the bot. {describeBotError(create.error)}
@@ -175,7 +180,7 @@ export function ConnectBotDialog({
                                     </Button>
                                     <Button
                                         type="submit"
-                                        disabled={create.isPending || !name.trim() || surfaces.length === 0}
+                                        disabled={create.isPending || !name.trim() || surfaces.length === 0 || !limit.ok}
                                     >
                                         {create.isPending ? 'Connecting…' : 'Connect bot'}
                                     </Button>
@@ -192,6 +197,7 @@ export function ConnectBotDialog({
                             <div className="mt-4 min-w-0">
                                 <KeyReveal
                                     apiKey={created.key}
+                                    apiKeyId={created.bot.api_key_id}
                                     kind={created.bot.kind}
                                     surfaces={created.bot.surfaces}
                                     onCopied={guard.markCopied}

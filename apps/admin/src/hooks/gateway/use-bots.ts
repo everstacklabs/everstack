@@ -14,10 +14,23 @@ export interface Bot {
     name: string
     kind: string
     surfaces: string[]
+    /** The bot key's id. OTLP data sent with the key carries it as the
+     *  resource attribute `everstack.api_key_id`. Changes on a new key. */
+    api_key_id: string
     key_hint: string
     remote_agent: string | null
+    /** Requests per minute across everything the key does; null means no
+     *  bot-specific limit. */
+    rate_limit_rpm: number | null
+    usage: BotUsage
     created_at: string
     last_seen_at: string | null
+}
+
+/** Calls in the last 30 UTC days, counted for the current key only. */
+export interface BotUsage {
+    calls_30d: number
+    by_surface: Partial<Record<'inference' | 'mcp' | 'telemetry' | 'a2a', number>>
 }
 
 export class BotsApiError extends Error {
@@ -70,6 +83,8 @@ export interface CreateBotInput {
     kind: string
     surfaces: string[]
     remote_agent?: string
+    /** Omit for no bot-specific limit; the gateway refuses null on create. */
+    rate_limit_rpm?: number
     /** Receives the new key. It is not kept anywhere else. */
     onKey: (key: string) => void
 }
@@ -93,6 +108,8 @@ export interface UpdateBotInput {
     name?: string
     surfaces?: string[]
     remote_agent?: string | null
+    /** null clears the limit. */
+    rate_limit_rpm?: number | null
 }
 
 export function useUpdateBot() {
@@ -140,6 +157,7 @@ const BOT_ERRORS: Record<string, string> = {
     invalid_kind: 'This gateway does not support that bot type.',
     invalid_surfaces: 'This bot type cannot use one of the selected surfaces.',
     name_taken: 'A bot with this name already exists.',
+    invalid_rate_limit: 'Set the rate limit to a whole number from 1 to 100,000 requests per minute, or leave it empty.',
     remote_not_found: 'That remote agent no longer exists. Choose another one or none.',
     not_found: 'This bot no longer exists. It may have been removed.',
     invalid_body: 'The gateway could not read the request.',

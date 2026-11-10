@@ -1,9 +1,9 @@
 import { ui } from '@everstack/ui'
 import type { RemoteAgent } from '@/hooks/gateway/use-interop'
 import { BACKEND_SURFACES, SURFACE_INFO, SURFACES, offeredSurfaces, kindEntry } from './bot-catalog'
-import { mutedClass, selectContentClass, selectTriggerClass } from './bot-setup'
+import { inputClass, mutedClass, selectContentClass, selectTriggerClass } from './bot-setup'
 
-const { Checkbox, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
+const { Checkbox, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
 
 const NONE = '__none__'
 
@@ -93,6 +93,57 @@ export function RemoteSelect({
             </Select>
             <p className="text-xs text-brand-main-200">
                 The saved A2A connection where Everstack agents can call this bot.
+            </p>
+        </div>
+    )
+}
+
+export const RATE_LIMIT_MAX = 100000
+
+/** Reads the rate limit field: empty means no bot-specific limit (null);
+ *  anything else must be a whole number from 1 to 100,000. */
+export function parseRateLimitInput(text: string): { ok: true; value: number | null } | { ok: false } {
+    const trimmed = text.trim()
+    if (trimmed === '') return { ok: true, value: null }
+    if (!/^\d+$/.test(trimmed)) return { ok: false }
+    const value = Number(trimmed)
+    if (value < 1 || value > RATE_LIMIT_MAX) return { ok: false }
+    return { ok: true, value }
+}
+
+/** Optional per-bot rate limit, in requests per minute. */
+export function RateLimitField({
+    value,
+    onChange,
+    idPrefix,
+}: {
+    value: string
+    onChange: (value: string) => void
+    idPrefix: string
+}) {
+    const id = `${idPrefix}-rate-limit`
+    const invalid = !parseRateLimitInput(value).ok
+    return (
+        <div className="space-y-2">
+            <Label htmlFor={id}>Rate limit (optional)</Label>
+            <div className="flex items-center gap-2">
+                <Input
+                    id={id}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={value}
+                    onChange={(event) => onChange(event.target.value)}
+                    placeholder="No limit"
+                    aria-invalid={invalid}
+                    aria-describedby={`${id}-hint`}
+                    className={`w-32 ${inputClass}`}
+                />
+                <span className="text-xs text-brand-main-300">requests per minute</span>
+            </div>
+            <p id={`${id}-hint`} className={`text-[11px] leading-4 ${invalid ? 'text-danger' : mutedClass}`}>
+                {invalid
+                    ? 'Use a whole number from 1 to 100,000, or leave it empty.'
+                    : 'Counts every request the bot key makes. Leave empty for no bot-specific limit.'}
             </p>
         </div>
     )
