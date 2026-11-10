@@ -12,6 +12,7 @@ import {
 } from '@/hooks/gateway/use-bots'
 import { useRemoteAgents } from '@/hooks/gateway/use-interop'
 import { SURFACE_INFO, SURFACES, kindEntry, kindName, type Surface } from './bot-catalog'
+import { BotLogo } from './bot-logo'
 import { BotSetup, inputClass, mutedClass } from './bot-setup'
 import { ConnectBotDialog } from './connect-bot-dialog'
 import { KeyReveal, useGuardedClose } from './key-reveal'
@@ -351,6 +352,7 @@ export function BotsPanel() {
                         >
                             <div className="flex min-w-0 flex-col gap-1 sm:flex-1">
                                 <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                                    <BotLogo kind={bot.kind} />
                                     <span className="truncate text-sm text-brand-secondary-100">{bot.name}</span>
                                     <span className="text-[11px] text-brand-main-300">{kindName(bot.kind)}</span>
                                     <SurfaceChips surfaces={bot.surfaces} />

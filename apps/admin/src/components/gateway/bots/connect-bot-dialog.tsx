@@ -3,6 +3,7 @@ import { ui } from '@everstack/ui'
 import { describeBotError, useCreateBot, type Bot } from '@/hooks/gateway/use-bots'
 import type { RemoteAgent } from '@/hooks/gateway/use-interop'
 import { BOT_CATALOG, defaultSurfaces, kindEntry, type BotKind } from './bot-catalog'
+import { BotLogo } from './bot-logo'
 import { inputClass, mutedClass } from './bot-setup'
 import { KeyReveal, useGuardedClose } from './key-reveal'
 import { RateLimitField, RemoteSelect, SurfaceChecklist, parseRateLimitInput } from './bot-fields'
@@ -132,20 +133,23 @@ export function ConnectBotDialog({
                                                     role="radio"
                                                     aria-checked={selected}
                                                     onClick={() => chooseKind(option.id)}
-                                                    className={`flex min-w-0 flex-col gap-0.5 rounded border px-3 py-2 text-left transition-colors ${selected ? 'border-brand-secondary-500/40 bg-brand-secondary-600/20' : 'border-brand-main-600/40 bg-brand-main-800/40 hover:bg-brand-main-800/70'}`}
+                                                    className={`flex min-w-0 items-start gap-2.5 rounded border px-3 py-2 text-left transition-colors ${selected ? 'border-brand-secondary-500/40 bg-brand-secondary-600/20' : 'border-brand-main-600/40 bg-brand-main-800/40 hover:bg-brand-main-800/70'}`}
                                                 >
-                                                    <span className="flex items-center gap-2">
-                                                        <span className="truncate text-sm text-brand-secondary-100">
-                                                            {option.name}
+                                                    <BotLogo kind={option.id} size="md" className="mt-0.5" />
+                                                    <span className="flex min-w-0 flex-col gap-0.5">
+                                                        <span className="flex items-center gap-2">
+                                                            <span className="truncate text-sm text-brand-secondary-100">
+                                                                {option.name}
+                                                            </span>
+                                                            {option.hosted && (
+                                                                <Badge variant="secondary" className="shrink-0 text-[10px]">
+                                                                    Hosted by {option.hosted}
+                                                                </Badge>
+                                                            )}
                                                         </span>
-                                                        {option.hosted && (
-                                                            <Badge variant="secondary" className="shrink-0 text-[10px]">
-                                                                Hosted by {option.hosted}
-                                                            </Badge>
-                                                        )}
-                                                    </span>
-                                                    <span className="text-[11px] leading-4 text-brand-main-300">
-                                                        {option.description}
+                                                        <span className="text-[11px] leading-4 text-brand-main-300">
+                                                            {option.description}
+                                                        </span>
                                                     </span>
                                                 </button>
                                             )
