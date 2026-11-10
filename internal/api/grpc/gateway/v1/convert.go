@@ -30,7 +30,8 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 		seed = &value
 	}
 	out := gw.ChatCompletionRequest{
-		Model: in.GetModel(),
+		Model:             in.GetModel(),
+		ParallelToolCalls: in.ParallelToolCalls,
 		Sampling: gw.SamplingParams{
 			Temperature:           float64(sampling.GetTemperature()),
 			TemperatureConfigured: sampling != nil && sampling.Temperature != nil,
@@ -212,33 +213,36 @@ func toProtoChunk(chunk gw.ChatResponseChunk) *gatewaypb.ChatResponseChunk {
 // toProtoResponseFromChunk converts a streaming chunk into a minimal
 // ChatCompletionResponse by concatenating text deltas into a single message.
 func toProtoResponseFromChunk(ch gw.ChatResponseChunk) *gatewaypb.ChatCompletionResponse {
-	var parts []gw.ContentPart
+	// Group repeated deltas for the same choice without mixing distinct choices.
+	// This preserves historical single-choice frames (for example Gemini text
+	// parts) while retaining the real index for multi-choice streams.
+	choices := make([]*gatewaypb.Choice, 0, len(ch.Choices))
+	positions := map[int]int{}
 	for _, d := range ch.Choices {
-		parts = append(parts, d.Delta.Content...)
-	}
-
-	msg := toProtoMessage(gw.NewMessage(gw.RoleAssistant, parts...))
-
-	choice := &gatewaypb.Choice{
-		Index:   0,
-		Message: msg,
-	}
-	// Providers only set finish_reason on the final chunk, so carry it through
-	// when it is there. Without it the OpenAI-compatible surface reconstructs
-	// every response with a hardcoded "stop", which is wrong for a response
-	// truncated by max_tokens or halted by a content filter.
-	for _, d := range ch.Choices {
-		if d.FinishReason != "" {
-			choice.FinishReason = d.FinishReason
-			break
+		position, ok := positions[d.Index]
+		if !ok {
+			position = len(choices)
+			positions[d.Index] = position
+			choices = append(choices, &gatewaypb.Choice{Index: int32(d.Index), Message: toProtoMessage(gw.NewMessage(gw.RoleAssistant))})
 		}
+		choice := choices[position]
+		msg := toProtoMessage(d.Delta)
+		choice.Message.Content = append(choice.Message.Content, msg.Content...)
+		choice.Message.ToolCalls = append(choice.Message.ToolCalls, msg.ToolCalls...)
+		if choice.FinishReason == "" {
+			choice.FinishReason = d.FinishReason
+		}
+	}
+	// Preserve the historical usage-only single-choice terminator.
+	if len(choices) == 0 {
+		choices = append(choices, &gatewaypb.Choice{Message: toProtoMessage(gw.NewMessage(gw.RoleAssistant))})
 	}
 
 	resp := &gatewaypb.ChatCompletionResponse{
 		Id:      ch.ID,
 		Created: ch.Created.Unix(),
 		Model:   ch.Model,
-		Choices: []*gatewaypb.Choice{choice},
+		Choices: choices,
 	}
 
 	// Carry token usage through. The non-streaming path already does this (see

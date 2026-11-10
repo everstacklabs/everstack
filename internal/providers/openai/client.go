@@ -154,6 +154,8 @@ type oaToolFuncDef struct {
 }
 
 type oaChatRequest struct {
+	User                string                 `json:"user,omitempty"`
+	ParallelToolCalls   *bool                  `json:"parallel_tool_calls,omitempty"`
 	Model               string                 `json:"model"`
 	Messages            []oaChatMessage        `json:"messages"`
 	Tools               []oaTool               `json:"tools,omitempty"`
@@ -262,18 +264,20 @@ type oaResponsesTool struct {
 }
 
 type oaResponsesRequest struct {
-	Model           string                 `json:"model"`
-	Input           interface{}            `json:"input"`                  // string or []oaResponsesInputItem
-	Include         []string               `json:"include,omitempty"`      // Additional response state needed for stateless continuation
-	Instructions    string                 `json:"instructions,omitempty"` // system prompt
-	MaxOutputTokens int                    `json:"max_output_tokens,omitempty"`
-	Temperature     *float64               `json:"temperature,omitempty"`
-	TopP            *float64               `json:"top_p,omitempty"`
-	Tools           []oaResponsesTool      `json:"tools,omitempty"`
-	Stream          bool                   `json:"stream,omitempty"`
-	Metadata        map[string]interface{} `json:"metadata,omitempty"`
-	Reasoning       *oaReasoningConfig     `json:"reasoning,omitempty"`
-	Text            *oaResponsesTextConfig `json:"text,omitempty"`
+	ToolChoice        interface{}            `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool                  `json:"parallel_tool_calls,omitempty"`
+	Model             string                 `json:"model"`
+	Input             interface{}            `json:"input"`                  // string or []oaResponsesInputItem
+	Include           []string               `json:"include,omitempty"`      // Additional response state needed for stateless continuation
+	Instructions      string                 `json:"instructions,omitempty"` // system prompt
+	MaxOutputTokens   int                    `json:"max_output_tokens,omitempty"`
+	Temperature       *float64               `json:"temperature,omitempty"`
+	TopP              *float64               `json:"top_p,omitempty"`
+	Tools             []oaResponsesTool      `json:"tools,omitempty"`
+	Stream            bool                   `json:"stream,omitempty"`
+	Metadata          map[string]interface{} `json:"metadata,omitempty"`
+	Reasoning         *oaReasoningConfig     `json:"reasoning,omitempty"`
+	Text              *oaResponsesTextConfig `json:"text,omitempty"`
 }
 
 // oaResponsesTextConfig carries the Responses API's text options. Verbosity
@@ -650,6 +654,7 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 
 	oaReq := oaChatRequest{
 		Model:               req.Model,
+		ParallelToolCalls:   req.ParallelToolCalls,
 		Messages:            msgs,
 		Temperature:         optionalTemperature(req.Sampling),
 		TopP:                optionalTopP(req.Sampling),
@@ -666,6 +671,9 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 		Verbosity:           req.Sampling.Verbosity,
 	}
 
+	if user, ok := req.Metadata["user"].(string); ok {
+		oaReq.User = user
+	}
 	// Convert tools
 	for _, t := range req.Tools {
 		oaReq.Tools = append(oaReq.Tools, oaTool{
@@ -750,6 +758,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 	instructions, input := messagesToResponsesInput(req.Messages)
 
 	payload := oaResponsesRequest{
+		ToolChoice: responsesToolChoice(req.ToolChoice), ParallelToolCalls: req.ParallelToolCalls,
 		Model:        req.Model,
 		Input:        input,
 		Include:      []string{"reasoning.encrypted_content"},
@@ -1045,8 +1054,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				var toolCalls []gw.ToolCall
 				for _, tc := range ch.Delta.ToolCalls {
 					toolCalls = append(toolCalls, gw.ToolCall{
-						ID:   tc.ID,
-						Type: tc.Type,
+						Index: &tc.Index,
+						ID:    tc.ID,
+						Type:  tc.Type,
 						Function: gw.ToolCallFunction{
 							Name:      tc.Function.Name,
 							Arguments: tc.Function.Arguments,
@@ -1083,6 +1093,7 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 	instructions, input := messagesToResponsesInput(req.Messages)
 
 	payload := oaResponsesRequest{
+		ToolChoice: responsesToolChoice(req.ToolChoice), ParallelToolCalls: req.ParallelToolCalls,
 		Model:        req.Model,
 		Input:        input,
 		Include:      []string{"reasoning.encrypted_content"},
@@ -1812,4 +1823,13 @@ func (p *Provider) toGatewayChatResponse(oa oaChatResponse) gw.ChatCompletionRes
 		Choices: choices,
 		Usage:   usage,
 	}
+}
+
+func responsesToolChoice(choice interface{}) interface{} {
+	if m, ok := choice.(map[string]interface{}); ok {
+		if f, ok := m["function"].(map[string]interface{}); ok {
+			return map[string]interface{}{"type": "function", "name": f["name"]}
+		}
+	}
+	return choice
 }

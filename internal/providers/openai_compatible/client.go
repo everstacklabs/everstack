@@ -59,21 +59,28 @@ func (p *Provider) Name() string {
 
 // Wire types for OpenAI-compatible API
 type openaiMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string        `json:"role"`
+	Content    string        `json:"content"`
+	ToolCalls  []gw.ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string        `json:"tool_call_id,omitempty"`
 }
 
 type openaiChatReq struct {
-	Model            string          `json:"model"`
-	Messages         []openaiMessage `json:"messages"`
-	Temperature      *float64        `json:"temperature,omitempty"`
-	TopP             *float64        `json:"top_p,omitempty"`
-	MaxTokens        int             `json:"max_tokens,omitempty"`
-	ReasoningEffort  string          `json:"reasoning_effort,omitempty"`
-	FrequencyPenalty float64         `json:"frequency_penalty,omitempty"`
-	PresencePenalty  float64         `json:"presence_penalty,omitempty"`
-	TopK             *int            `json:"top_k,omitempty"`
-	Seed             *int64          `json:"seed,omitempty"`
+	Tools             []gw.ToolDefinition `json:"tools,omitempty"`
+	ToolChoice        interface{}         `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool               `json:"parallel_tool_calls,omitempty"`
+	Stop              []string            `json:"stop,omitempty"`
+	User              string              `json:"user,omitempty"`
+	Model             string              `json:"model"`
+	Messages          []openaiMessage     `json:"messages"`
+	Temperature       *float64            `json:"temperature,omitempty"`
+	TopP              *float64            `json:"top_p,omitempty"`
+	MaxTokens         int                 `json:"max_tokens,omitempty"`
+	ReasoningEffort   string              `json:"reasoning_effort,omitempty"`
+	FrequencyPenalty  float64             `json:"frequency_penalty,omitempty"`
+	PresencePenalty   float64             `json:"presence_penalty,omitempty"`
+	TopK              *int                `json:"top_k,omitempty"`
+	Seed              *int64              `json:"seed,omitempty"`
 }
 
 type openaiChatResp struct {
@@ -81,8 +88,10 @@ type openaiChatResp struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content string `json:"content"`
+			Content   string        `json:"content"`
+			ToolCalls []gw.ToolCall `json:"tool_calls,omitempty"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage wireUsage `json:"usage"`
 }
@@ -146,8 +155,9 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 			}
 		}
 		messages = append(messages, openaiMessage{
-			Role:    string(m.Role),
-			Content: textContent,
+			Role:      string(m.Role),
+			Content:   textContent,
+			ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID,
 		})
 	}
 
@@ -162,6 +172,13 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 	if req.Sampling.MaxTokens > 0 {
 		openaiReq.MaxTokens = req.Sampling.MaxTokens
+	}
+	openaiReq.Tools = req.Tools
+	openaiReq.ToolChoice = req.ToolChoice
+	openaiReq.ParallelToolCalls = req.ParallelToolCalls
+	openaiReq.Stop = req.Sampling.Stop
+	if user, ok := req.Metadata["user"].(string); ok {
+		openaiReq.User = user
 	}
 	openaiReq.TopP = optionalTopP(req.Sampling)
 	openaiReq.ReasoningEffort = req.Sampling.ReasoningEffort
@@ -230,6 +247,15 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(content)),
 	}
 
+	if len(openaiResp.Choices) > 0 {
+		choice.Message.ToolCalls = openaiResp.Choices[0].Message.ToolCalls
+		if len(choice.Message.ToolCalls) > 0 {
+			choice.FinishReason = openaiResp.Choices[0].FinishReason
+			if choice.FinishReason == "" || choice.FinishReason == "stop" {
+				choice.FinishReason = "tool_calls"
+			}
+		}
+	}
 	usage := openaiResp.Usage.toUsage()
 
 	return gw.NewChatResponse(openaiResp.ID, openaiResp.Model, []gw.Choice{choice}, usage), nil
@@ -242,7 +268,8 @@ type openaiStreamResp struct {
 	Choices []struct {
 		Index int `json:"index"`
 		Delta struct {
-			Content string `json:"content"`
+			Content   string        `json:"content"`
+			ToolCalls []gw.ToolCall `json:"tool_calls,omitempty"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -261,8 +288,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 			}
 		}
 		messages = append(messages, openaiMessage{
-			Role:    string(m.Role),
-			Content: textContent,
+			Role:      string(m.Role),
+			Content:   textContent,
+			ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID,
 		})
 	}
 
@@ -290,6 +318,13 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 	if req.Sampling.MaxTokens > 0 {
 		oReq.MaxTokens = req.Sampling.MaxTokens
+	}
+	oReq.Tools = req.Tools
+	oReq.ToolChoice = req.ToolChoice
+	oReq.ParallelToolCalls = req.ParallelToolCalls
+	oReq.Stop = req.Sampling.Stop
+	if user, ok := req.Metadata["user"].(string); ok {
+		oReq.User = user
 	}
 	oReq.TopP = optionalTopP(req.Sampling)
 	oReq.ReasoningEffort = req.Sampling.ReasoningEffort
@@ -353,12 +388,13 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				chunk.Usage = &usage
 			}
 			for _, ch := range partial.Choices {
-				if ch.Delta.Content != "" {
+				if ch.Delta.Content != "" || len(ch.Delta.ToolCalls) > 0 || ch.FinishReason != "" {
 					delta := gw.ChoiceDelta{
 						Index:        ch.Index,
 						Delta:        gw.NewMessage(gw.RoleAssistant, gw.Text(ch.Delta.Content)),
 						FinishReason: ch.FinishReason,
 					}
+					delta.Delta.ToolCalls = ch.Delta.ToolCalls
 					chunk.Choices = append(chunk.Choices, delta)
 				}
 			}

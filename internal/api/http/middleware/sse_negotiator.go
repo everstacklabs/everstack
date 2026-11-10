@@ -86,6 +86,8 @@ type sseWriter struct {
 	streamModel   string
 	streamCreated int64
 	roleSent      map[int]bool
+	toolCounts    map[int]int
+	hasTools      map[int]bool
 
 	// responses carries the OpenAI Responses event state when format is
 	// SSEFormatOpenAIResponses.
@@ -244,12 +246,13 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 
 	outChoices := make([]map[string]interface{}, 0, 1)
 	if choices, ok := obj["choices"].([]interface{}); ok {
-		for i, c := range choices {
+		for _, c := range choices {
 			ch, ok := c.(map[string]interface{})
 			if !ok {
 				continue
 			}
-			idx := i
+			// Proto JSON omits the zero index, even when choice 0 is not first.
+			idx := 0
 			if v, ok := ch["index"].(float64); ok {
 				idx = int(v)
 			}
@@ -294,9 +297,39 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 				delta["provider_content"] = providerContent
 			}
 
+			if msg, ok := ch["message"].(map[string]interface{}); ok {
+				if calls, ok := msg["tool_calls"].([]interface{}); ok && len(calls) > 0 {
+					if s.toolCounts == nil {
+						s.toolCounts = map[int]int{}
+						s.hasTools = map[int]bool{}
+					}
+					out := []interface{}{}
+					for _, raw := range calls {
+						if call, ok := raw.(map[string]interface{}); ok {
+							call["index"] = s.toolCounts[idx]
+							call["type"] = "function"
+							f, _ := call["function"].(map[string]interface{})
+							if f == nil {
+								f = map[string]interface{}{}
+								call["function"] = f
+							}
+							if _, ok := f["arguments"]; !ok {
+								f["arguments"] = ""
+							}
+							s.toolCounts[idx]++
+							out = append(out, call)
+						}
+					}
+					delta["tool_calls"] = out
+					s.hasTools[idx] = true
+				}
+			}
 			var finish interface{}
 			if fr, ok := ch["finish_reason"].(string); ok && fr != "" {
 				finish = strings.ToLower(strings.TrimPrefix(fr, "FINISH_REASON_"))
+				if s.hasTools[idx] && (finish == "stop" || finish == "function_call") {
+					finish = "tool_calls"
+				}
 			}
 
 			outChoices = append(outChoices, map[string]interface{}{

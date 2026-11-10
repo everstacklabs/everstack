@@ -1438,6 +1438,10 @@ func (s *Server) ShouldExecuteToolLoop(resp *gw.ChatCompletionResponse) bool {
 	return s.toolLoop.ShouldExecuteToolLoop(resp)
 }
 
+func (s *Server) CanExecuteToolLoop(ctx context.Context, tenantID string, resp *gw.ChatCompletionResponse) bool {
+	return s.toolLoop != nil && s.toolLoop.CanExecuteToolLoop(ctx, tenantID, resp)
+}
+
 // ExecuteToolLoop runs the tool execution loop and returns messages to append.
 func (s *Server) ExecuteToolLoop(ctx context.Context, tenantID, requestID, correlationID string, resp *gw.ChatCompletionResponse) ([]gw.Message, error) {
 	if s.toolLoop == nil || !s.toolLoop.IsEnabled() {

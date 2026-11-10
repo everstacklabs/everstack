@@ -81,6 +81,7 @@ type geminiFuncDecl struct {
 }
 
 type geminiChatReq struct {
+	ToolConfig       map[string]interface{} `json:"toolConfig,omitempty"`
 	Contents         []geminiContent        `json:"contents"`
 	Tools            []geminiToolDecl       `json:"tools,omitempty"`
 	GenerationConfig map[string]interface{} `json:"generationConfig,omitempty"`
@@ -88,7 +89,8 @@ type geminiChatReq struct {
 
 type geminiChatResp struct {
 	Candidates []struct {
-		Content struct {
+		FinishReason string `json:"finishReason"`
+		Content      struct {
 			Parts []struct {
 				Text         string              `json:"text,omitempty"`
 				FunctionCall *geminiFunctionCall `json:"functionCall,omitempty"`
@@ -205,6 +207,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	geminiReq := geminiChatReq{
 		Contents:         convertMessages(req.Messages),
+		ToolConfig:       geminiToolConfig(req.ToolChoice),
 		Tools:            convertTools(req.Tools),
 		GenerationConfig: genConfig,
 	}
@@ -292,6 +295,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	geminiReq := geminiChatReq{
 		Contents:         convertMessages(req.Messages),
+		ToolConfig:       geminiToolConfig(req.ToolChoice),
 		Tools:            convertTools(req.Tools),
 		GenerationConfig: genConfig,
 	}
@@ -329,6 +333,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	reader := bufio.NewReader(resp.Body)
 	chunkID := fmt.Sprintf("google-%d", time.Now().Unix())
+	nextToolID := 0
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -353,7 +358,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 			chunk := gw.NewChatChunk(chunkID, req.Model, nil)
 
 			if len(partial.Candidates) > 0 {
-				for i, part := range partial.Candidates[0].Content.Parts {
+				for _, part := range partial.Candidates[0].Content.Parts {
 					// Text content
 					if part.Text != "" {
 						chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
@@ -364,15 +369,19 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					// Function call
 					if part.FunctionCall != nil {
 						argsJSON, _ := json.Marshal(part.FunctionCall.Args)
+						if string(argsJSON) == "null" {
+							argsJSON = []byte("{}")
+						}
 						msg := gw.NewMessage(gw.RoleAssistant, gw.Text(""))
 						msg.ToolCalls = []gw.ToolCall{{
-							ID:   fmt.Sprintf("call_%d", i),
+							ID:   fmt.Sprintf("call_%d", nextToolID),
 							Type: "function",
 							Function: gw.ToolCallFunction{
 								Name:      part.FunctionCall.Name,
 								Arguments: string(argsJSON),
 							},
 						}}
+						nextToolID++
 						chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
 							Index:        0,
 							Delta:        msg,
@@ -380,6 +389,20 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 						})
 					}
 				}
+			}
+
+			// Gemini also sends terminal candidates with no content parts.
+			if len(partial.Candidates) > 0 && partial.Candidates[0].FinishReason != "" {
+				finish := strings.ToLower(partial.Candidates[0].FinishReason)
+				switch partial.Candidates[0].FinishReason {
+				case "STOP":
+					finish = "stop"
+				case "MAX_TOKENS":
+					finish = "length"
+				case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+					finish = "content_filter"
+				}
+				chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{Index: 0, Delta: gw.Message{Role: gw.RoleAssistant}, FinishReason: finish})
 			}
 
 			// Add usage from chunk if available
@@ -489,4 +512,35 @@ func convertRole(role string) string {
 	default:
 		return "user"
 	}
+}
+
+// Gemini selects functions through toolConfig rather than OpenAI tool_choice.
+func geminiToolConfig(choice interface{}) map[string]interface{} {
+	if choice == nil {
+		return nil
+	}
+	config := map[string]interface{}{}
+	switch c := choice.(type) {
+	case string:
+		switch c {
+		case "auto":
+			config["mode"] = "AUTO"
+		case "none":
+			config["mode"] = "NONE"
+		case "required":
+			config["mode"] = "ANY"
+		default:
+			return nil
+		}
+	case map[string]interface{}:
+		f, ok := c["function"].(map[string]interface{})
+		if !ok {
+			return nil
+		}
+		config["mode"] = "ANY"
+		config["allowedFunctionNames"] = []string{fmt.Sprint(f["name"])}
+	default:
+		return nil
+	}
+	return map[string]interface{}{"functionCallingConfig": config}
 }
