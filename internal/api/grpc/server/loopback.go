@@ -117,7 +117,11 @@ func (l *Loopback) DialOptions() []grpc.DialOption {
 // Serve answers calls on this transport with handler, which must be the same
 // handler tree the public listener serves. It returns once the accept loop is
 // running; the returned function stops it.
-func (l *Loopback) Serve(ctx context.Context, handler http.Handler) (stop func()) {
+//
+// Requests get a background base context, as they do on the public listener:
+// nothing from process start-up leaks into them, and cancelling a start-up
+// context at shutdown does not cut off calls that are still being answered.
+func (l *Loopback) Serve(handler http.Handler) (stop func()) {
 	h2 := &http2.Server{MaxConcurrentStreams: loopbackMaxStreams}
 	go func() {
 		for {
@@ -126,10 +130,7 @@ func (l *Loopback) Serve(ctx context.Context, handler http.Handler) (stop func()
 				// Stopped, and a closed bufconn listener never recovers.
 				return
 			}
-			go h2.ServeConn(loopbackConn{Conn: conn}, &http2.ServeConnOpts{
-				Context: ctx,
-				Handler: handler,
-			})
+			go h2.ServeConn(loopbackConn{Conn: conn}, &http2.ServeConnOpts{Handler: handler})
 		}
 	}()
 	return func() { _ = l.lis.Close() }

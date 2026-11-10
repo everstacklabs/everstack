@@ -38,9 +38,8 @@ func newLoopbackHealth(t *testing.T, endpoint string) (healthpb.HealthClient, *r
 		grpcSrv.ServeHTTP(w, r)
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
 	loopback := NewLoopback()
-	stop := loopback.Serve(ctx, handler)
+	stop := loopback.Serve(handler)
 
 	conn, err := grpc.NewClient(loopback.Target(endpoint), loopback.DialOptions()...)
 	if err != nil {
@@ -49,7 +48,6 @@ func newLoopbackHealth(t *testing.T, endpoint string) (healthpb.HealthClient, *r
 	t.Cleanup(func() {
 		_ = conn.Close()
 		stop()
-		cancel()
 		grpcSrv.Stop()
 	})
 	return healthpb.NewHealthClient(conn), seen

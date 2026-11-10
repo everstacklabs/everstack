@@ -60,7 +60,7 @@ func TestRESTGatewayCallsConnectHandlersOverLoopback(t *testing.T) {
 
 	stub := &modelsStub{}
 	var host string
-	stop := LoopbackFromContext(ctx).Serve(ctx, connectTree(stub, &host))
+	stop := LoopbackFromContext(ctx).Serve(connectTree(stub, &host))
 	defer stop()
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/gateway/models", nil)

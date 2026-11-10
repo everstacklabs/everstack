@@ -76,7 +76,7 @@ func BenchmarkRESTChatHop(b *testing.B) {
 		if err != nil {
 			b.Fatalf("NewGRPCJSONGateway: %v", err)
 		}
-		stop := LoopbackFromContext(ctx).Serve(ctx, connectChatTree())
+		stop := LoopbackFromContext(ctx).Serve(connectChatTree())
 		defer stop()
 		benchChatHop(b, rest)
 	})
