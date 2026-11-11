@@ -742,7 +742,7 @@ func (r *runner) header(interactive bool) sessionHeader {
 // loadSession fetches a session to continue and checks that it can be.
 func loadSession(ctx context.Context, api runnerAPI, agent *agentsv1.AgentDefinition, id string) (*agentsv1.AgentSession, error) {
 	if !looksLikeUUID(id) {
-		return nil, fmt.Errorf("%q is not a session id; list sessions with `evs agents sessions %s`", id, agent.GetName())
+		return nil, fmt.Errorf("%q is not a session id; list sessions with `evs agents sessions list %s`", id, agent.GetName())
 	}
 	session, err := api.GetSession(ctx, id)
 	if err != nil {

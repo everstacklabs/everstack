@@ -2,103 +2,97 @@ package agents
 
 import (
 	"fmt"
-	"strconv"
-	"time"
 
-	"github.com/everstacklabs/everstack/internal/cli/output"
+	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/spf13/cobra"
 )
 
-// sessionRow is the --json shape of one listed session.
-type sessionRow struct {
-	ID        string `json:"id"`
-	Status    string `json:"status"`
-	Turns     int32  `json:"turns"`
-	Tokens    int32  `json:"total_tokens"`
-	CreatedAt string `json:"created_at,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	Summary   string `json:"summary,omitempty"`
+type sessionView struct {
+	ID        string `json:"id" yaml:"id"`
+	AgentID   string `json:"agent_id" yaml:"agent_id"`
+	Status    string `json:"status" yaml:"status"`
+	Turns     int32  `json:"turns" yaml:"turns"`
+	Tokens    int32  `json:"tokens" yaml:"tokens"`
+	Summary   string `json:"summary" yaml:"summary"`
+	CreatedAt string `json:"created_at,omitempty" yaml:"created_at,omitempty"`
 }
 
 func newSessionsCmd(options *connectionOptions) *cobra.Command {
-	var (
-		limit      int32
-		outputJSON bool
-	)
-	cmd := &cobra.Command{
-		Use:   "sessions <name|id>",
-		Short: "List an agent's recent sessions",
-		Long: `List an agent's sessions, most recent first.
+	group := &cobra.Command{Use: "sessions", Short: "Manage agent sessions"}
+	group.AddCommand(newSessionsListCmd(options), newSessionGetCmd(options), newSessionCancelCmd(options))
+	return group
+}
 
-Continue one with ` + "`evs agents run <name> --session <id>`" + `, or pick up the
-latest with ` + "`evs agents run <name> --continue`" + `.`,
-		Args: cobra.ExactArgs(1),
+func newSessionGetCmd(options *connectionOptions) *cobra.Command {
+	return &cobra.Command{
+		Use: "get <session-id>", Short: "Get an agent session", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if limit < 1 || limit > 200 {
-				return fmt.Errorf("--limit must be between 1 and 200")
+			factory, err := requireFactory(*options)
+			if err != nil {
+				return err
+			}
+			resp, err := factory.Agents().GetSession(cmd.Context(), connect.NewRequest(&agentsv1.GetSessionRequest{Id: args[0]}))
+			if err != nil {
+				return cmdutil.MapError(err)
+			}
+			item := makeSessionView(resp.Msg.GetSession())
+			if printed, err := cmdutil.PrintStructured(cmd, item); printed {
+				return err
+			}
+			return printSessions(cmd, []sessionView{item})
+		},
+	}
+}
+
+func newSessionCancelCmd(options *connectionOptions) *cobra.Command {
+	return &cobra.Command{
+		Use: "cancel <session-id>", Short: "Cancel an agent session", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmdutil.Confirm(cmd, fmt.Sprintf("Cancel session %q?", args[0])) {
+				return nil
 			}
 			factory, err := requireFactory(*options)
 			if err != nil {
 				return err
 			}
-			api := newPlatformAPI(factory)
-			ctx := cmd.Context()
-
-			agent, known, err := api.ResolveAgent(ctx, args[0])
+			resp, err := factory.Agents().CancelSession(cmd.Context(), connect.NewRequest(&agentsv1.CancelSessionRequest{SessionId: args[0]}))
 			if err != nil {
+				return cmdutil.MapError(err)
+			}
+			result := map[string]any{"id": args[0], "cancelled": resp.Msg.GetSuccess(), "message": resp.Msg.GetMessage()}
+			if printed, err := cmdutil.PrintStructured(cmd, result); printed {
 				return err
 			}
-			if agent == nil {
-				return unknownAgentError(args[0], known)
-			}
-			sessions, _, err := api.ListSessions(ctx, agent.GetId(), limit)
-			if err != nil {
-				return err
-			}
-
-			rows := make([]sessionRow, 0, len(sessions))
-			for _, s := range sessions {
-				row := sessionRow{
-					ID:      s.GetId(),
-					Status:  sessionStatusText(s.GetStatus()),
-					Turns:   s.GetTurnCount(),
-					Tokens:  s.GetTotalTokens(),
-					Summary: oneLine(s.GetSummary()),
-				}
-				if t := s.GetCreatedAt(); t != nil {
-					row.CreatedAt = t.AsTime().UTC().Format(time.RFC3339)
-				}
-				if t := s.GetUpdatedAt(); t != nil {
-					row.UpdatedAt = t.AsTime().UTC().Format(time.RFC3339)
-				}
-				rows = append(rows, row)
-			}
-
-			printer := &output.Printer{Out: cmd.OutOrStdout()}
-			if outputJSON {
-				return printer.JSON(rows)
-			}
-			if len(rows) == 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "No sessions yet. Start one with `evs agents run %s`.\n", agent.GetName())
-				return nil
-			}
-			now := time.Now()
-			table := make([][]string, 0, len(rows))
-			for i, row := range rows {
-				table = append(table, []string{
-					row.ID,
-					row.Status,
-					strconv.Itoa(int(row.Turns)),
-					formatCount(int64(row.Tokens)),
-					relativeTime(sessions[i].GetUpdatedAt().AsTime(), now),
-					truncate(row.Summary, 48, "..."),
-				})
-			}
-			printer.Table([]string{"SESSION", "STATUS", "TURNS", "TOKENS", "UPDATED", "SUMMARY"}, table)
+			fmt.Fprintf(cmd.OutOrStdout(), "Cancelled session %s\n", args[0])
 			return nil
 		},
 	}
-	cmd.Flags().Int32Var(&limit, "limit", 20, "how many sessions to list")
-	cmd.Flags().BoolVar(&outputJSON, "json", false, "output JSON")
-	return cmd
 }
+
+func makeSessionView(session *agentsv1.AgentSession) sessionView {
+	created := ""
+	if session.GetCreatedAt() != nil {
+		created = session.GetCreatedAt().AsTime().Format("2006-01-02T15:04:05Z07:00")
+	}
+	return sessionView{ID: session.GetId(), AgentID: session.GetAgentId(), Status: enumLabel(session.GetStatus().String(), "SESSION_STATUS_"), Turns: session.GetTurnCount(), Tokens: session.GetTotalTokens(), Summary: session.GetSummary(), CreatedAt: created}
+}
+
+func printSessions(cmd *cobra.Command, items []sessionView) error {
+	if printed, err := cmdutil.PrintStructured(cmd, items); printed {
+		return err
+	}
+	printer, err := cmdutil.Printer(cmd)
+	if err != nil {
+		return err
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, []string{item.ID, item.Status, fmt.Sprint(item.Turns), fmt.Sprint(item.Tokens), item.Summary})
+	}
+	printer.Table([]string{"ID", "STATUS", "TURNS", "TOKENS", "SUMMARY"}, rows)
+	return nil
+}
+
+func ptr[T any](value T) *T { return &value }
