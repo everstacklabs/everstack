@@ -3929,8 +3929,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	// Mount SSE streaming route for curl testing
-	path, h := gwServer.SSEChatHandler()
+	// Mount SSE streaming route for curl testing. The handler itself checks
+	// nothing and spends provider credits, so it only runs for a verified
+	// caller. Today the /v1 prefix shadows it; this keeps it closed if that
+	// ever changes.
+	path, sseChat := gwServer.SSEChatHandler()
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !contextkeys.HasVerifiedTenantPrincipal(r.Context()) {
+			http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
+			return
+		}
+		sseChat.ServeHTTP(w, r)
+	})
 	apis.RegisterHandlerOnPrefix(path, h)
 	router.Handle(path, h)
 

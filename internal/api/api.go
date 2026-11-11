@@ -518,13 +518,14 @@ func (a *API) healthHandler() http.Handler {
 	handler.HandleFunc("/health/dependencies", a.handleDependencyHealth)
 	// handler.Handle("/metrics", metricsExporter())
 
-	// Add rate limit monitoring endpoints
-	handler.HandleFunc("/ratelimit/status", handlers.RateLimitStatusHandler)
-	handler.HandleFunc("/ratelimit/subscribe", handlers.RateLimitSubscribeHandler)
-
-	// Add provider health endpoints
-	handler.HandleFunc("/health/providers", handlers.ProviderHealthHandler)
-	handler.HandleFunc("/health/providers/", handlers.ProviderHealthByNameHandler)
+	// Rate limit and provider health state is process-wide: on a shared
+	// gateway it mixes every tenant's key ids, quotas and raw upstream error
+	// text. These are operator views, so they need a signed-in organization
+	// owner or admin. The liveness and readiness endpoints above stay open.
+	handler.HandleFunc("/ratelimit/status", requireOrgAdmin(handlers.RateLimitStatusHandler))
+	handler.HandleFunc("/ratelimit/subscribe", requireOrgAdmin(handlers.RateLimitSubscribeHandler))
+	handler.HandleFunc("/health/providers", requireOrgAdmin(handlers.ProviderHealthHandler))
+	handler.HandleFunc("/health/providers/", requireOrgAdmin(handlers.ProviderHealthByNameHandler))
 
 	return handler
 }
@@ -1701,3 +1702,16 @@ func writeSpendLimitError(w http.ResponseWriter, reason string) {
 // 	}
 // 	return exporter
 // }
+
+// requireOrgAdmin admits only a verified organization owner or admin.
+func requireOrgAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !contextkeys.IsVerifiedOrgAdmin(r.Context()) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"authentication required"}`))
+			return
+		}
+		next(w, r)
+	}
+}
