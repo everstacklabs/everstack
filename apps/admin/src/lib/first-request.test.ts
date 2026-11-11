@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  describeAgentTurnError,
   describeTestRequestError,
   isUsableProvider,
   keyModelFor,
   parseRetryAfter,
   pickTestModel,
   quickstartModel,
+  sendAgentTestRequest,
   sendTestRequest,
 } from './first-request'
 
@@ -268,5 +270,191 @@ describe('sendTestRequest', () => {
       }) as unknown as typeof fetch,
     })
     expect(result).toMatchObject({ ok: false, kind: 'unreachable' })
+  })
+})
+
+// Responses in the shape the gateway's REST surface sends: snake_case fields
+// and numeric enums.
+const SESSION_OPENED = JSON.stringify({
+  session: { id: 'sess-1', tenant_id: 'tenant-1', agent_id: 'agent-1', status: 1 },
+})
+const turnReply = (turn: Record<string, unknown>) =>
+  JSON.stringify({ turn: { id: 'turn-1', session_id: 'sess-1', ...turn } })
+
+// Answers the two sessions API calls in order and records what was sent.
+function agentGateway(...responses: Response[]) {
+  const fetchImpl = vi.fn(async () => responses.shift() ?? new Response('', { status: 500 }))
+  const calls = () =>
+    (fetchImpl.mock.calls as unknown as [string, RequestInit][]).map(
+      ([url, init]) => ({
+        url,
+        credentials: init.credentials,
+        headers: init.headers as Record<string, string>,
+        body: JSON.parse(String(init.body)) as Record<string, unknown>,
+      }),
+    )
+  return { fetchImpl: fetchImpl as unknown as typeof fetch, calls }
+}
+
+const AGENT_INPUT = {
+  base: 'https://acme.example',
+  agentId: 'agent-1',
+  apiKey: 'sk-mf-usracct-api01-test',
+  message: 'Say hello from Everstack',
+}
+
+describe('sendAgentTestRequest', () => {
+  it('opens a session, runs a turn and returns the reply', async () => {
+    const gw = agentGateway(
+      new Response(SESSION_OPENED, { status: 200 }),
+      new Response(
+        turnReply({ status: 3, assistant_output: 'Hello from Everstack', latency_ms: '868' }),
+        { status: 200 },
+      ),
+    )
+    const times = [100, 950]
+    const result = await sendAgentTestRequest({
+      ...AGENT_INPUT,
+      agentModel: '@openai/gpt-5.4-mini',
+      fetchImpl: gw.fetchImpl,
+      now: () => times.shift() ?? 0,
+    })
+    expect(result).toEqual({
+      ok: true,
+      reply: 'Hello from Everstack',
+      model: 'gpt-5.4-mini',
+      latencyMs: 850,
+      sessionId: 'sess-1',
+    })
+    const [open, turn] = gw.calls()
+    expect(open.url).toBe('https://acme.example/v1/agents/sessions')
+    expect(open.body).toEqual({ agent_id: 'agent-1' })
+    expect(turn.url).toBe('https://acme.example/v1/agents/sessions/sess-1/turns')
+    expect(turn.body).toEqual({ user_input: 'Say hello from Everstack' })
+  })
+
+  // The regression this replaces: the platform key was sent as a Bearer to
+  // /v1/deploy/{agent}/invoke, which only takes deployment keys, so every
+  // first agent request answered 401 "invalid API key".
+  it('carries the key in the api-key header and never calls deploy invoke', async () => {
+    const gw = agentGateway(
+      new Response(SESSION_OPENED, { status: 200 }),
+      new Response(turnReply({ status: 3, assistant_output: 'hi' }), { status: 200 }),
+    )
+    await sendAgentTestRequest({ ...AGENT_INPUT, fetchImpl: gw.fetchImpl })
+    for (const call of gw.calls()) {
+      expect(call.url).not.toContain('/v1/deploy/')
+      expect(call.headers['x-evs-api-key']).toBe(AGENT_INPUT.apiKey)
+      expect(call.headers.Authorization).toBeUndefined()
+      // No session cookie rides along: the key is what gets tested.
+      expect(call.credentials).toBe('omit')
+      // The tenant is the key's own: the client never names one.
+      expect(call.body).not.toHaveProperty('tenant_id')
+      expect(call.body).not.toHaveProperty('tenantId')
+    }
+  })
+
+  it('reuses the open session for a follow-up message', async () => {
+    const gw = agentGateway(
+      new Response(turnReply({ status: 3, assistant_output: 'again' }), { status: 200 }),
+    )
+    const result = await sendAgentTestRequest({
+      ...AGENT_INPUT,
+      sessionId: 'sess-9',
+      fetchImpl: gw.fetchImpl,
+    })
+    expect(result.ok && result.sessionId).toBe('sess-9')
+    expect(gw.calls().map((c) => c.url)).toEqual([
+      'https://acme.example/v1/agents/sessions/sess-9/turns',
+    ])
+  })
+
+  // A turn the model call broke still answers HTTP 200.
+  it('reports a failed turn as a failure, not as a reply', async () => {
+    const gw = agentGateway(
+      new Response(SESSION_OPENED, { status: 200 }),
+      new Response(
+        turnReply({
+          status: 4,
+          error:
+            'LLM call failed: openai returned 403: Project `proj_x` does not have access to model `gpt-5.5`',
+        }),
+        { status: 200 },
+      ),
+    )
+    const result = await sendAgentTestRequest({ ...AGENT_INPUT, fetchImpl: gw.fetchImpl })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.kind).toBe('model-unavailable')
+    expect(result.raw).toContain('does not have access to model')
+    // The broken session is not carried into the retry.
+    expect(result.sessionId).toBeUndefined()
+  })
+
+  it('reports a key the gateway refuses when the session is opened', async () => {
+    const gw = agentGateway(
+      new Response(JSON.stringify({ message: 'invalid API key' }), { status: 401 }),
+    )
+    const result = await sendAgentTestRequest({ ...AGENT_INPUT, fetchImpl: gw.fetchImpl })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.kind).toBe('key-rejected')
+    expect(gw.calls()).toHaveLength(1)
+  })
+
+  it('names a missing agent rather than a missing model', async () => {
+    const gw = agentGateway(
+      new Response(JSON.stringify({ message: 'agent not found' }), { status: 404 }),
+    )
+    const result = await sendAgentTestRequest({ ...AGENT_INPUT, fetchImpl: gw.fetchImpl })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.title).toBe('Agent not found')
+    expect(result.retryable).toBe(false)
+  })
+
+  it('reports an unreachable gateway', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    const result = await sendAgentTestRequest({
+      ...AGENT_INPUT,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    })
+    expect(result).toMatchObject({ ok: false, kind: 'unreachable' })
+  })
+
+  it('says so when the agent finishes without text', async () => {
+    const gw = agentGateway(
+      new Response(SESSION_OPENED, { status: 200 }),
+      new Response(turnReply({ status: 3, assistant_output: '' }), { status: 200 }),
+    )
+    const result = await sendAgentTestRequest({ ...AGENT_INPUT, fetchImpl: gw.fetchImpl })
+    expect(result.ok && result.reply).toBe(
+      'Your agent finished the turn without a text reply.',
+    )
+  })
+})
+
+describe('describeAgentTurnError', () => {
+  it('points a rejected or malformed provider key at Providers', () => {
+    const failure = describeAgentTurnError(
+      'LLM call failed: openai provider misconfigured: the configured API key is malformed',
+    )
+    expect(failure.kind).toBe('provider-auth')
+    expect(failure.detail).toContain('Openai refused the key')
+  })
+
+  it('points a missing provider at adding a key', () => {
+    expect(describeAgentTurnError('LLM call failed: no providers configured').kind).toBe(
+      'no-provider',
+    )
+  })
+
+  it('keeps the runtime text for the details disclosure on anything else', () => {
+    const failure = describeAgentTurnError('tool sandbox_exec timed out')
+    expect(failure.kind).toBe('failed')
+    expect(failure.title).toBe('Your agent could not finish the turn')
+    expect(failure.raw).toBe('tool sandbox_exec timed out')
   })
 })

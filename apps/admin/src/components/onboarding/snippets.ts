@@ -4,8 +4,9 @@
 //
 // Gateway path: the OpenAI SDKs pointed at this instance's /v1, authenticated
 // with an issued key as a Bearer token (the gateway accepts either that or
-// x-evs-api-key). Agent path: the Everstack SDKs against the deploy invoke
-// endpoint.
+// x-evs-api-key). Agent path: the sessions API (open a session, run a turn),
+// which takes the same platform key in x-evs-api-key. Never the deploy invoke
+// endpoint: that one takes a deployment key, so a platform key there is a 401.
 //
 // The key never sits inline in a command: every snippet reads it from the
 // EVERSTACK_API_KEY environment variable and shows the export that sets it,
@@ -144,14 +145,26 @@ func main() {
     }
   }
 
+  // The sessions API: open a session with the agent, then run a turn on it.
+  // It takes the platform API key in the x-evs-api-key header. (Deploy invoke
+  // is a different surface: it takes a deployment key, not this one.)
   const id = agentId || AGENT_PLACEHOLDER
   return {
     curl: `${exportKey}
 
-curl -X POST ${base}/v1/deploy/${id}/invoke \\
-  -H "Authorization: Bearer $${KEY_ENV}" \\
+# 1. Open a session with your agent
+SESSION_ID=$(curl -s -X POST ${base}/v1/agents/sessions \\
+  -H "x-evs-api-key: $${KEY_ENV}" \\
   -H "Content-Type: application/json" \\
-  -d '{ "message": "${TEST_PROMPT}" }'`,
+  -d '{ "agent_id": "${id}" }' \\
+  | grep -o '"id": *"[^"]*"' | head -1 | cut -d'"' -f4)
+
+# 2. Send it a message
+curl -X POST \\
+  ${base}/v1/agents/sessions/$SESSION_ID/turns \\
+  -H "x-evs-api-key: $${KEY_ENV}" \\
+  -H "Content-Type: application/json" \\
+  -d '{ "user_input": "${TEST_PROMPT}" }'`,
     python: `import os
 from everstack import Everstack
 
@@ -161,13 +174,14 @@ client = Everstack(
     base_url="${base}",
 )
 
-session = client.agents.sessions.create(agent_id="${id}")
+created = client.agents.sessions.create(agent_id="${id}")
 
-res = client.agents.sessions.send_message(
-    session_id=session["id"],
-    message="${TEST_PROMPT}",
+res = client.agents.sessions.run_turn(
+    created["session"]["id"],
+    user_input="${TEST_PROMPT}",
 )
-print(res)`,
+turn = res["turn"]
+print(turn.get("assistant_output") or turn.get("error"))`,
     node: `import Everstack from "@everstack/node"
 
 // ${exportKey}
@@ -176,16 +190,13 @@ const client = new Everstack({
   baseUrl: "${base}",
 })
 
-const session = await client.agents.sessions.create({
-  agentId: "${id}",
-})
+// Opens a session with the agent and runs one turn on it.
+const res = await client.agents.run(
+  "${id}",
+  "${TEST_PROMPT}",
+)
 
-const turn = await client.agents.sessions.runTurn({
-  sessionId: session.session.id,
-  input: "${TEST_PROMPT}",
-})
-
-console.log(turn.outputText)`,
+console.log(res.turn.assistant_output || res.turn.error)`,
     go: `package main
 
 import (
@@ -204,23 +215,29 @@ func main() {
 	)
 	ctx := context.Background()
 
-	session, err := client.Agents.Sessions.Create(ctx, map[string]any{
+	created, err := client.Agents.Sessions.Create(ctx, map[string]any{
 		"agent_id": "${id}",
 	})
 	if err != nil {
 		panic(err)
 	}
+	session := created["session"].(map[string]any)
 
-	result, err := client.Agents.Sessions.RunTurn(
+	res, err := client.Agents.Sessions.RunTurn(
 		ctx,
 		session["id"].(string),
-		map[string]any{"message": "${TEST_PROMPT}"},
+		map[string]any{"user_input": "${TEST_PROMPT}"},
 	)
 	if err != nil {
 		panic(err)
 	}
 
-	fmt.Println(result)
+	turn := res["turn"].(map[string]any)
+	if reply, ok := turn["assistant_output"]; ok {
+		fmt.Println(reply)
+	} else {
+		fmt.Println("turn failed:", turn["error"])
+	}
 }`,
   }
 }
