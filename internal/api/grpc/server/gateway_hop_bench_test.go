@@ -69,7 +69,20 @@ func connectChatTree() http.Handler {
 // way: JSON to proto, the gRPC call into this process, and proto back to JSON.
 // The two cases differ only in the transport under that call.
 func BenchmarkRESTChatHop(b *testing.B) {
+	b.Run("direct", func(b *testing.B) {
+		ctx, cancel := context.WithCancel(WithLoopback(context.Background()))
+		defer cancel()
+		rest, err := NewGRPCJSONGateway(ctx, "gateway.invalid", 1, nil)
+		if err != nil {
+			b.Fatalf("NewGRPCJSONGateway: %v", err)
+		}
+		stop := LoopbackFromContext(ctx).Serve(connectChatTree())
+		defer stop()
+		benchChatHop(b, rest)
+	})
+
 	b.Run("loopback", func(b *testing.B) {
+		b.Setenv(loopbackTransportEnv, "memory")
 		ctx, cancel := context.WithCancel(WithLoopback(context.Background()))
 		defer cancel()
 		rest, err := NewGRPCJSONGateway(ctx, "gateway.invalid", 1, nil)

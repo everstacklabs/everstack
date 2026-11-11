@@ -469,6 +469,12 @@ func (s *Server) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, end
 	return gatewaypb.RegisterGatewayServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
 }
 
+// RegisterGatewayClient registers the grpc-gateway handlers on a given client
+// connection: the direct in-process transport, when the server uses it.
+func (s *Server) RegisterGatewayClient(ctx context.Context, mux *runtime.ServeMux, cc grpc.ClientConnInterface) error {
+	return gatewaypb.RegisterGatewayServiceHandlerClient(ctx, mux, gatewaypb.NewGatewayServiceClient(cc))
+}
+
 func (s *Server) defaultModel() string {
 	// Check cache first (fast path)
 	s.defaultModelCacheMutex.RLock()

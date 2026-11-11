@@ -27,6 +27,7 @@ var (
 	gwMux      *runtime.ServeMux
 	gwEndpoint string
 	gwDialOpts []grpc.DialOption
+	gwDirect   grpc.ClientConnInterface
 )
 
 // GatewayMux returns the mux used by the grpc-gateway.
@@ -37,6 +38,12 @@ func GatewayEndpoint() string { return gwEndpoint }
 
 // GatewayDialOpts returns the dial options used by the gateway.
 func GatewayDialOpts() []grpc.DialOption { return gwDialOpts }
+
+// GatewayDirectConn returns the connection that runs this process's handlers
+// without HTTP/2, or nil when the operator chose a network or in-memory
+// HTTP/2 transport. Services implementing GatewayClientRegistrable register
+// on it.
+func GatewayDirectConn() grpc.ClientConnInterface { return gwDirect }
 
 // NewGRPCJSONGateway creates a JSON REST gateway that forwards to the in-process
 // ConnectRPC server (which also serves gRPC) listening on the provided port.
@@ -60,13 +67,23 @@ func NewGRPCJSONGateway(ctx context.Context, host string, port uint16, tlsConfig
 	)
 
 	endpoint := fmt.Sprintf("%s:%d", host, port)
+	tracing := client_middleware.DefaultTracingClient()
 	dialOpts := []grpc.DialOption{
 		grpc.WithChainUnaryInterceptor(
 			client_middleware.UnaryActivityClientInterceptor(),
 		),
-		grpc.WithStatsHandler(client_middleware.DefaultTracingClient()),
+		grpc.WithStatsHandler(tracing),
 	}
+	var direct grpc.ClientConnInterface
 	if loopback := LoopbackFromContext(ctx); loopback != nil {
+		if loopback.direct {
+			// The same client-side tracing and activity metadata as the
+			// dialled connection below; see direct.go.
+			direct = loopback.ClientConn(endpoint,
+				WithDirectStatsHandler(tracing),
+				WithDirectUnaryInterceptor(client_middleware.UnaryActivityClientInterceptor()),
+			)
+		}
 		// The caller serves the handlers in this process: call them over the
 		// in-memory transport instead of dialing our own address. See Loopback.
 		endpoint = loopback.Target(endpoint)
@@ -75,7 +92,12 @@ func NewGRPCJSONGateway(ctx context.Context, host string, port uint16, tlsConfig
 		dialOpts = append(dialOpts, grpc.WithTransportCredentials(selectTransportCreds(tlsConfig)))
 	}
 
-	if err := gatewayv1.RegisterGatewayServiceHandlerFromEndpoint(ctx, mux, endpoint, dialOpts); err != nil {
+	if direct != nil {
+		err := gatewayv1.RegisterGatewayServiceHandlerClient(ctx, mux, gatewayv1.NewGatewayServiceClient(direct))
+		if err != nil {
+			return nil, fmt.Errorf("register gateway service: %w", err)
+		}
+	} else if err := gatewayv1.RegisterGatewayServiceHandlerFromEndpoint(ctx, mux, endpoint, dialOpts); err != nil {
 		return nil, fmt.Errorf("register gateway service: %w", err)
 	}
 
@@ -83,6 +105,7 @@ func NewGRPCJSONGateway(ctx context.Context, host string, port uint16, tlsConfig
 	gwMux = mux
 	gwEndpoint = endpoint
 	gwDialOpts = dialOpts
+	gwDirect = direct
 
 	// Wrap with lightweight HTTP middlewares already used elsewhere
 	var handler http.Handler = mux

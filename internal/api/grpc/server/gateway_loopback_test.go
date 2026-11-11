@@ -112,3 +112,51 @@ func TestRESTGatewayWithoutLoopbackDialsTheNetwork(t *testing.T) {
 		t.Fatalf("status = %d, want 503 from a refused dial: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// By default the gateway service's REST calls reach its handlers without
+// HTTP/2: no connection is ever dialled. "memory" keeps them on the in-memory
+// HTTP/2 pipe. Either way the handler sees the REST caller's credential.
+func TestRESTGatewayTransportFollowsTheOperatorsChoice(t *testing.T) {
+	for _, tc := range []struct {
+		setting   string
+		wantDials bool
+	}{
+		{"", false},
+		{"memory", true},
+	} {
+		t.Run("EVS_GATEWAY_LOOPBACK_TRANSPORT="+tc.setting, func(t *testing.T) {
+			t.Setenv(loopbackTransportEnv, tc.setting)
+			ctx, cancel := context.WithCancel(WithLoopback(context.Background()))
+			defer cancel()
+			rest, err := NewGRPCJSONGateway(ctx, "gateway.invalid", 1, nil)
+			if err != nil {
+				t.Fatalf("NewGRPCJSONGateway: %v", err)
+			}
+			loopback := LoopbackFromContext(ctx)
+			stub := &modelsStub{}
+			var host string
+			stop := loopback.Serve(connectTree(stub, &host))
+			defer stop()
+
+			req := httptest.NewRequest(http.MethodGet, "/v1/gateway/models", nil)
+			req.Header.Set(common.EverstackApiKey, "key-from-the-rest-caller")
+			rec := httptest.NewRecorder()
+			rest.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "loopback-test") {
+				t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+			}
+			stub.mu.Lock()
+			apiKey := stub.apiKey
+			stub.mu.Unlock()
+			if apiKey != "key-from-the-rest-caller" || host != "gateway.invalid:1" {
+				t.Fatalf("handler saw api key %q and Host %q", apiKey, host)
+			}
+			if dialled := loopback.dials.Load() > 0; dialled != tc.wantDials {
+				t.Fatalf("HTTP/2 connection dialled = %v, want %v", dialled, tc.wantDials)
+			}
+			if (GatewayDirectConn() != nil) == tc.wantDials {
+				t.Fatalf("GatewayDirectConn() = %v with transport %q", GatewayDirectConn(), tc.setting)
+			}
+		})
+	}
+}

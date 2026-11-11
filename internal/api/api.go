@@ -54,6 +54,7 @@ type API struct {
 	grpcGatewayMux  *runtime.ServeMux
 	grpcEndpoint    string
 	grpcDialOpts    []grpc.DialOption
+	grpcDirectConn  grpc.ClientConnInterface
 	serviceRegistry *registry.Registry
 	// baseCtx carries process-level context (with CQRS system) for injecting into requests
 	baseCtx context.Context
@@ -120,6 +121,7 @@ func NewAPI(
 		api.grpcGatewayMux = grpcserver.GatewayMux()
 		api.grpcEndpoint = grpcserver.GatewayEndpoint()
 		api.grpcDialOpts = grpcserver.GatewayDialOpts()
+		api.grpcDirectConn = grpcserver.GatewayDirectConn()
 		// Mount the gateway under /v1; streaming is controlled by request body and config only.
 		cfg := apiConfigFromCtx(ctx)
 		// SpendLimitStatus sits directly on the grpc-gateway mux, inside the
@@ -322,9 +324,18 @@ func (a *API) RegisterService(ctx context.Context, srv grpcserver.Server) error 
 	a.registerConnectServer(srv.(grpcserver.ConnectServer))
 
 	// If the service also exposes grpc-gateway handlers and the mux exists, register them now.
-	if registrable, ok := any(srv).(grpcserver.GatewayRegistrable); ok && a.grpcGatewayMux != nil {
-		if err := registrable.RegisterGateway(ctx, a.grpcGatewayMux, a.grpcEndpoint, a.grpcDialOpts); err != nil {
-			return err
+	// A service registered here replaces any handlers already registered for
+	// the same routes (grpc-gateway matches the latest registration first), so
+	// it must use the same transport NewGRPCJSONGateway chose for it.
+	if a.grpcGatewayMux != nil {
+		if direct, ok := any(srv).(grpcserver.GatewayClientRegistrable); ok && a.grpcDirectConn != nil {
+			if err := direct.RegisterGatewayClient(ctx, a.grpcGatewayMux, a.grpcDirectConn); err != nil {
+				return err
+			}
+		} else if registrable, ok := any(srv).(grpcserver.GatewayRegistrable); ok {
+			if err := registrable.RegisterGateway(ctx, a.grpcGatewayMux, a.grpcEndpoint, a.grpcDialOpts); err != nil {
+				return err
+			}
 		}
 	}
 

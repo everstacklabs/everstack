@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"golang.org/x/net/http2"
 	"google.golang.org/grpc"
@@ -35,9 +37,11 @@ import (
 // did. Only the wire underneath is different.
 
 const (
-	// loopbackTransportEnv selects the transport. "memory" (the default) is the
-	// in-process pipe; "tcp" restores the network dial to external_domain:port
-	// for an operator who needs the previous behaviour back.
+	// loopbackTransportEnv selects the transport. Unset (the default), the
+	// gateway service's REST calls run its handlers directly (see direct.go)
+	// and other services use the in-memory HTTP/2 pipe. "memory" puts every
+	// service on the pipe; "tcp" restores the network dial to
+	// external_domain:port for an operator who needs that behaviour back.
 	loopbackTransportEnv = "EVS_GATEWAY_LOOPBACK_TRANSPORT"
 
 	// loopbackMaxStreams bounds concurrent in-process calls on one connection.
@@ -56,6 +60,12 @@ func loopbackInMemory() bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv(loopbackTransportEnv)), "tcp")
 }
 
+// loopbackDirect reports whether calls that can skip HTTP/2 should.
+func loopbackDirect() bool {
+	v := strings.TrimSpace(os.Getenv(loopbackTransportEnv))
+	return !strings.EqualFold(v, "tcp") && !strings.EqualFold(v, "memory")
+}
+
 type loopbackContextKey struct{}
 
 // WithLoopback returns a context carrying a new in-memory transport for the
@@ -69,7 +79,9 @@ func WithLoopback(ctx context.Context) context.Context {
 	if !loopbackInMemory() {
 		return ctx
 	}
-	return context.WithValue(ctx, loopbackContextKey{}, NewLoopback())
+	l := NewLoopback()
+	l.direct = loopbackDirect()
+	return context.WithValue(ctx, loopbackContextKey{}, l)
 }
 
 // LoopbackFromContext returns the transport WithLoopback attached, or nil.
@@ -82,12 +94,38 @@ func LoopbackFromContext(ctx context.Context) *Loopback {
 // and this process's own handlers.
 type Loopback struct {
 	lis *bufconn.Listener
+
+	// direct: the operator left calls that can skip HTTP/2 to do so.
+	direct bool
+	// dials counts HTTP/2 connections made through DialOptions.
+	dials atomic.Int64
+
+	// The handler Serve was given, for calls made through ClientConn.
+	serveOnce sync.Once
+	served    chan struct{} // closed once handler is set
+	handler   http.Handler
 }
 
 // NewLoopback creates a transport nobody is serving yet. Calls dialled before
 // Serve block until it is, exactly as a TCP dial waits on a listener's backlog.
 func NewLoopback() *Loopback {
-	return &Loopback{lis: bufconn.Listen(loopbackBufferSize)}
+	return &Loopback{lis: bufconn.Listen(loopbackBufferSize), served: make(chan struct{})}
+}
+
+// servedHandler returns the handler tree calls are answered with, waiting for
+// Serve if it has not been called yet.
+func (l *Loopback) servedHandler(ctx context.Context) (http.Handler, error) {
+	select {
+	case <-l.served:
+		return l.handler, nil
+	default:
+	}
+	select {
+	case <-l.served:
+		return l.handler, nil
+	case <-ctx.Done():
+		return nil, statusFromContext(ctx)
+	}
 }
 
 // Target is the gRPC target for endpoint on this transport. The passthrough
@@ -105,6 +143,7 @@ func (l *Loopback) DialOptions() []grpc.DialOption {
 		// Nothing leaves the process, so there is nothing for TLS to protect.
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			l.dials.Add(1)
 			conn, err := l.lis.DialContext(ctx)
 			if err != nil {
 				return nil, err
@@ -142,6 +181,10 @@ func newLoopbackHTTP2Server() *http2.Server {
 }
 
 func (l *Loopback) serve(handler http.Handler, h2 *http2.Server) (stop func()) {
+	l.serveOnce.Do(func() {
+		l.handler = handler
+		close(l.served)
+	})
 	go func() {
 		for {
 			conn, err := l.lis.Accept()
