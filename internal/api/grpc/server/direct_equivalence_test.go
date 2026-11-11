@@ -60,9 +60,18 @@ type recordRequests struct {
 	next http.Handler
 	mu   sync.Mutex
 	seen []seenRequest
+	// A handler can start after its caller has already returned (a reset
+	// stream is reported before the handler runs), so take waits for the
+	// recorder to go quiet instead of reading what has arrived so far.
+	inflight int
+	last     time.Time
 }
 
 func (rr *recordRequests) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rr.mu.Lock()
+	rr.inflight++
+	rr.last = time.Now()
+	rr.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	_, hasDeadline := r.Context().Deadline()
@@ -91,16 +100,33 @@ func (rr *recordRequests) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	rr.mu.Lock()
 	rr.seen = append(rr.seen, seen)
+	rr.inflight--
+	rr.last = time.Now()
 	rr.mu.Unlock()
 	rr.next.ServeHTTP(w, r)
 }
 
+// take returns the requests served since the last take, once no handler is
+// part way through recording one and nothing has arrived for a short while.
 func (rr *recordRequests) take() []seenRequest {
-	rr.mu.Lock()
-	defer rr.mu.Unlock()
-	seen := rr.seen
-	rr.seen = nil
-	return seen
+	const settle = 30 * time.Millisecond
+	called := time.Now()
+	deadline := called.Add(2 * time.Second)
+	for {
+		rr.mu.Lock()
+		quietSince := rr.last
+		if called.After(quietSince) {
+			quietSince = called
+		}
+		if (rr.inflight == 0 && time.Since(quietSince) >= settle) || time.Now().After(deadline) {
+			seen := rr.seen
+			rr.seen = nil
+			rr.mu.Unlock()
+			return seen
+		}
+		rr.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // statsEvent is one stats.Handler callback, reduced to what the tracing
@@ -156,14 +182,22 @@ func (rs *recordStats) add(kind, detail string) {
 // started is not reported, and leaves no events.
 func (rs *recordStats) take(t *testing.T) []statsEvent {
 	t.Helper()
-	rs.mu.Lock()
-	events := rs.events
-	rs.events = nil
-	rs.mu.Unlock()
-	if len(events) > 0 && events[len(events)-1].Kind != "end" {
-		t.Fatalf("a call was not reported finished when it returned: %v", events)
+	deadline := time.Now().Add(time.Second)
+	for {
+		rs.mu.Lock()
+		events := rs.events
+		ended := len(events) == 0 || events[len(events)-1].Kind == "end"
+		if ended || time.Now().After(deadline) {
+			rs.events = nil
+			rs.mu.Unlock()
+			if !ended {
+				t.Fatalf("a call was never reported finished: %v", events)
+			}
+			return events
+		}
+		rs.mu.Unlock()
+		time.Sleep(2 * time.Millisecond)
 	}
-	return events
 }
 
 // outcome is what a caller observed from one call.

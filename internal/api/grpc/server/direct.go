@@ -144,7 +144,6 @@ func (c *directConn) NewStream(ctx context.Context, desc *grpc.StreamDesc, metho
 		return nil, err
 	}
 	if desc.ClientStreams {
-		call.body = newDirectRequestPipe()
 		call.start()
 	}
 	return call, nil
@@ -172,6 +171,7 @@ type directCall struct {
 	started   bool
 	recvDone  bool // a message was already returned on a non-server-streaming call
 	received  bool // any message was returned
+	finished  bool // finish has run; no request pipe may be created after it
 	finalOnce sync.Once
 }
 
@@ -223,6 +223,11 @@ func (c *directConn) newCall(ctx context.Context, desc *grpc.StreamDesc, method 
 	// does on a real connection, and ends the call even if the caller never
 	// reads it to the end.
 	call.mu.Lock()
+	if desc.ClientStreams {
+		// Before the watcher below exists, so that a caller leaving at
+		// any point afterwards finds the pipe and cuts it off.
+		call.body = newDirectRequestPipe()
+	}
 	call.stopWatch = context.AfterFunc(ctx, func() {
 		cancel()
 		call.finish(statusFromContext(ctx))
@@ -358,7 +363,7 @@ func (call *directCall) closeSend() {
 // before it reads, and what is sent later still has to reach it.
 func (call *directCall) ensureStarted() {
 	call.mu.Lock()
-	if call.started || call.sendDone || call.body != nil {
+	if call.started || call.sendDone || call.body != nil || call.finished {
 		call.mu.Unlock()
 		return
 	}
@@ -659,6 +664,7 @@ func (call *directCall) decode(data []byte, m any) error {
 func (call *directCall) finish(err error) error {
 	call.finalOnce.Do(func() {
 		call.mu.Lock()
+		call.finished = true
 		stopWatch, body := call.stopWatch, call.body
 		call.mu.Unlock()
 		if stopWatch != nil {
