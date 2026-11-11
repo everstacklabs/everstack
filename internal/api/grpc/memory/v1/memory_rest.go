@@ -190,6 +190,15 @@ func (s *Server) handleAddDocuments(w http.ResponseWriter, r *http.Request, path
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	contents := make([]string, len(body.Documents))
+	for i, doc := range body.Documents {
+		contents[i] = doc.Content
+	}
+	plan, err := planAddDocuments(contents, body.ChunkSize)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// Resolve collection
 	coll, err := s.store.GetCollection(r.Context(), tenantID, collectionName)
@@ -197,11 +206,6 @@ func (s *Server) handleAddDocuments(w http.ResponseWriter, r *http.Request, path
 		s.logRequest(tenantID, "", collectionName, "add_documents", "api", start, nil, nil, err.Error())
 		writeError(w, http.StatusNotFound, "collection not found: "+err.Error())
 		return
-	}
-
-	chunkSize := body.ChunkSize
-	if chunkSize <= 0 {
-		chunkSize = 512
 	}
 
 	embModel := coll.EmbeddingModel
@@ -212,7 +216,7 @@ func (s *Server) handleAddDocuments(w http.ResponseWriter, r *http.Request, path
 	var allDocIDs []string
 	totalChunks := 0
 
-	for _, doc := range body.Documents {
+	for docIndex, doc := range body.Documents {
 		// Add document
 		docs := []memory.Document{{
 			Content:  doc.Content,
@@ -228,7 +232,7 @@ func (s *Server) handleAddDocuments(w http.ResponseWriter, r *http.Request, path
 		allDocIDs = append(allDocIDs, docIDs...)
 
 		// Chunk and embed
-		chunks := memory.ChunkText(doc.Content, chunkSize)
+		chunks := plan.chunks[docIndex]
 		embeddings, err := s.embedder.EmbedBatch(r.Context(), embModel, chunks)
 		if err != nil {
 			s.logRequest(tenantID, coll.ID, collectionName, "add_documents", "api", start, nil, nil, err.Error())
