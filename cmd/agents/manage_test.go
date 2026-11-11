@@ -18,11 +18,41 @@ import (
 
 type managementHandler struct {
 	agentsconnect.UnimplementedAgentsServiceHandler
-	deleted []string
+	deleted       []string
+	includeHidden bool
 }
 
-func (h *managementHandler) ListAgents(context.Context, *connect.Request[agentsv1.ListAgentsRequest]) (*connect.Response[agentsv1.ListAgentsResponse], error) {
-	return connect.NewResponse(&agentsv1.ListAgentsResponse{Agents: []*agentsv1.AgentDefinition{{Id: "agent-1", Name: "support-agent", Model: "test-model", Enabled: true}}}), nil
+func (h *managementHandler) ListAgents(_ context.Context, req *connect.Request[agentsv1.ListAgentsRequest]) (*connect.Response[agentsv1.ListAgentsResponse], error) {
+	h.includeHidden = req.Msg.GetIncludeHidden()
+	return connect.NewResponse(&agentsv1.ListAgentsResponse{Agents: []*agentsv1.AgentDefinition{
+		{Id: "agent-1", Name: "support-agent", Model: "test-model", Enabled: true},
+		{Id: "platform", Name: "__platform__", Model: "internal-model", Enabled: true},
+	}}), nil
+}
+
+func TestAgentsListHidesPlatformAgentUnlessAll(t *testing.T) {
+	handler := &managementHandler{}
+	root, output := newManagementTestCommand(t, handler)
+	root.SetArgs([]string{"agents", "list"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if handler.includeHidden {
+		t.Fatal("default list requested hidden agents")
+	}
+	if strings.Contains(output.String(), "__platform__") {
+		t.Fatalf("default list exposed platform agent:\n%s", output)
+	}
+
+	handler = &managementHandler{}
+	root, output = newManagementTestCommand(t, handler)
+	root.SetArgs([]string{"agents", "list", "--all"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !handler.includeHidden || !strings.Contains(output.String(), "__platform__") {
+		t.Fatalf("--all did not include platform agent: includeHidden=%v\n%s", handler.includeHidden, output)
+	}
 }
 
 func (h *managementHandler) GetAgent(_ context.Context, req *connect.Request[agentsv1.GetAgentRequest]) (*connect.Response[agentsv1.GetAgentResponse], error) {

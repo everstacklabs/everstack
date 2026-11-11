@@ -87,7 +87,7 @@ func withHint(msg string) string {
 	lower := strings.ToLower(msg)
 	switch {
 	case strings.Contains(lower, "model not found"), strings.Contains(lower, "no provider found"):
-		return msg + "\nhint: check `model` in agent.yaml, and that a provider serving that model is configured for this workspace"
+		return msg + "\nhint: run `evs providers add <name>` to configure a provider, check routes with `evs models list`, or change `model` in agent.yaml"
 	case strings.Contains(lower, "provider misconfigured"), strings.Contains(lower, "api key"):
 		return msg + "\nhint: fix the provider credentials in the dashboard, then run the agent again"
 	}
@@ -761,8 +761,26 @@ func loadSession(ctx context.Context, api runnerAPI, agent *agentsv1.AgentDefini
 }
 
 func sessionStatusText(status agentsv1.SessionStatus) string {
-	if status == agentsv1.SessionStatus_SESSION_STATUS_UNSPECIFIED {
+	switch status {
+	case agentsv1.SessionStatus_SESSION_STATUS_UNSPECIFIED:
+		return "unknown"
+	case agentsv1.SessionStatus_SESSION_STATUS_CREATED:
+		return "created"
+	case agentsv1.SessionStatus_SESSION_STATUS_RUNNING:
+		return "running"
+	case agentsv1.SessionStatus_SESSION_STATUS_WAITING_FOR_INPUT:
+		return "waiting_for_input"
+	case agentsv1.SessionStatus_SESSION_STATUS_WAITING_FOR_APPROVAL:
+		return "waiting_for_approval"
+	case agentsv1.SessionStatus_SESSION_STATUS_COMPLETED:
+		return "completed"
+	case agentsv1.SessionStatus_SESSION_STATUS_FAILED:
+		return "failed"
+	case agentsv1.SessionStatus_SESSION_STATUS_CANCELLED:
+		return "cancelled"
+	case agentsv1.SessionStatus_SESSION_STATUS_HIBERNATED:
+		return "hibernated"
+	default:
 		return "unknown"
 	}
-	return strings.ToLower(strings.TrimPrefix(status.String(), "SESSION_STATUS_"))
 }

@@ -20,12 +20,16 @@ type providersHandler struct {
 	providersconnect.UnimplementedProvidersServiceHandler
 	configuredSecret string
 	deletedProvider  string
+	empty            bool
 }
 
 func (h *providersHandler) ListConfiguredProviders(
 	context.Context,
 	*connect.Request[providersv1.ListConfiguredProvidersRequest],
 ) (*connect.Response[providersv1.ListConfiguredProvidersResponse], error) {
+	if h.empty {
+		return connect.NewResponse(&providersv1.ListConfiguredProvidersResponse{}), nil
+	}
 	return connect.NewResponse(&providersv1.ListConfiguredProvidersResponse{
 		Providers: []*providersv1.ProviderStatus{
 			{
@@ -41,6 +45,11 @@ func (h *providersHandler) ListConfiguredProviders(
 				ConfiguredModelsCount: 1,
 				AvailableModelsCount:  3,
 				CatalogStatus:         "active",
+			},
+			{
+				Catalog:       &providersv1.ProviderCatalogEntry{Name: "openai", DisplayName: "OpenAI"},
+				IsConfigured:  false,
+				CatalogStatus: "available",
 			},
 		},
 	}), nil
@@ -91,6 +100,9 @@ func TestListRendersTableAndJSONWithoutSecrets(t *testing.T) {
 	if strings.Contains(table, "masked-secret-must-not-render") {
 		t.Fatalf("table output leaked API key: %s", table)
 	}
+	if strings.Contains(table, "openai") {
+		t.Fatalf("default list included unconfigured provider: %s", table)
+	}
 
 	jsonOutput, _, err := executeProviders(t, server.URL, nil, "-o", "json", "list")
 	if err != nil {
@@ -102,6 +114,27 @@ func TestListRendersTableAndJSONWithoutSecrets(t *testing.T) {
 	}
 	if strings.Contains(jsonOutput, "masked-secret-must-not-render") || strings.Contains(strings.ToLower(jsonOutput), "api_key") {
 		t.Fatalf("JSON output leaked API key material: %s", jsonOutput)
+	}
+}
+
+func TestListAllIncludesUnconfiguredProviders(t *testing.T) {
+	output, _, err := executeProviders(t, newProvidersServer(t, &providersHandler{}).URL, nil, "list", "--all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output, "anthropic") || !strings.Contains(output, "openai") {
+		t.Fatalf("--all output = %s", output)
+	}
+}
+
+func TestListEmptyStateExplainsHowToAddProvider(t *testing.T) {
+	server := newProvidersServer(t, &providersHandler{empty: true})
+	output, _, err := executeProviders(t, server.URL, nil, "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output, "evs providers add <name>") {
+		t.Fatalf("empty state = %q", output)
 	}
 }
 

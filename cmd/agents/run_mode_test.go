@@ -3,6 +3,9 @@ package agents
 import (
 	"strings"
 	"testing"
+
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/spf13/cobra"
 )
 
 func TestSelectMode(t *testing.T) {
@@ -122,6 +125,46 @@ func TestSelectMode(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Errorf("mode mismatch\n got: %+v\nwant: %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunJSONOutputHonorsGlobalOutputAndLocalAlias(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, tc := range []struct {
+		name      string
+		output    string
+		localJSON bool
+		want      bool
+	}{
+		{name: "default"},
+		{name: "global output", output: "json", want: true},
+		{name: "local alias", localJSON: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := &cobra.Command{Use: "evs"}
+			cmdutil.AddGlobalFlags(root)
+			group := &cobra.Command{Use: "agents"}
+			run := newRunCmd(&connectionOptions{command: group})
+			group.AddCommand(run)
+			root.AddCommand(group)
+			if tc.output != "" {
+				if err := root.PersistentFlags().Set("output", tc.output); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.localJSON {
+				if err := run.Flags().Set("json", "true"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := runJSONOutput(run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("runJSONOutput() = %v, want %v", got, tc.want)
 			}
 		})
 	}

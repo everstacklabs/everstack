@@ -76,7 +76,7 @@ func makeSessionView(session *agentsv1.AgentSession) sessionView {
 	if session.GetCreatedAt() != nil {
 		created = session.GetCreatedAt().AsTime().Format("2006-01-02T15:04:05Z07:00")
 	}
-	return sessionView{ID: session.GetId(), AgentID: session.GetAgentId(), Status: enumLabel(session.GetStatus().String(), "SESSION_STATUS_"), Turns: session.GetTurnCount(), Tokens: session.GetTotalTokens(), Summary: session.GetSummary(), CreatedAt: created}
+	return sessionView{ID: session.GetId(), AgentID: session.GetAgentId(), Status: sessionStatusText(session.GetStatus()), Turns: session.GetTurnCount(), Tokens: session.GetTotalTokens(), Summary: session.GetSummary(), CreatedAt: created}
 }
 
 func printSessions(cmd *cobra.Command, items []sessionView) error {

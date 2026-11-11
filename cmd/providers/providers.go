@@ -78,7 +78,10 @@ func New() *cobra.Command {
 }
 
 func newListCmd() *cobra.Command {
-	var activeOnly bool
+	var (
+		activeOnly bool
+		showAll    bool
+	)
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List configured providers and their status",
@@ -97,6 +100,9 @@ func newListCmd() *cobra.Command {
 			}
 			items := make([]providerStatusOutput, 0, len(resp.Msg.GetProviders()))
 			for _, status := range resp.Msg.GetProviders() {
+				if !showAll && !status.GetIsConfigured() {
+					continue
+				}
 				items = append(items, providerStatusView(status))
 			}
 			items, err = paginateItems(items)
@@ -109,6 +115,14 @@ func newListCmd() *cobra.Command {
 			printer, err := cmdutil.Printer(cmd)
 			if err != nil {
 				return err
+			}
+			if len(items) == 0 {
+				if showAll {
+					fmt.Fprintln(cmd.OutOrStdout(), "No providers available.")
+				} else {
+					fmt.Fprintln(cmd.OutOrStdout(), "No configured providers. Add one with `evs providers add <name>`.")
+				}
+				return nil
 			}
 			rows := make([][]string, 0, len(items))
 			for _, item := range items {
@@ -125,6 +139,7 @@ func newListCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&activeOnly, "active-only", false, "show only active providers")
+	cmd.Flags().BoolVar(&showAll, "all", false, "include unconfigured providers")
 	return cmd
 }
 
