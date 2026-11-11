@@ -54,6 +54,7 @@ type API struct {
 	grpcGatewayMux  *runtime.ServeMux
 	grpcEndpoint    string
 	grpcDialOpts    []grpc.DialOption
+	grpcDirectConn  grpc.ClientConnInterface
 	serviceRegistry *registry.Registry
 	// baseCtx carries process-level context (with CQRS system) for injecting into requests
 	baseCtx context.Context
@@ -120,6 +121,7 @@ func NewAPI(
 		api.grpcGatewayMux = grpcserver.GatewayMux()
 		api.grpcEndpoint = grpcserver.GatewayEndpoint()
 		api.grpcDialOpts = grpcserver.GatewayDialOpts()
+		api.grpcDirectConn = grpcserver.GatewayDirectConn()
 		// Mount the gateway under /v1; streaming is controlled by request body and config only.
 		cfg := apiConfigFromCtx(ctx)
 		// SpendLimitStatus sits directly on the grpc-gateway mux, inside the
@@ -322,9 +324,18 @@ func (a *API) RegisterService(ctx context.Context, srv grpcserver.Server) error 
 	a.registerConnectServer(srv.(grpcserver.ConnectServer))
 
 	// If the service also exposes grpc-gateway handlers and the mux exists, register them now.
-	if registrable, ok := any(srv).(grpcserver.GatewayRegistrable); ok && a.grpcGatewayMux != nil {
-		if err := registrable.RegisterGateway(ctx, a.grpcGatewayMux, a.grpcEndpoint, a.grpcDialOpts); err != nil {
-			return err
+	// A service registered here replaces any handlers already registered for
+	// the same routes (grpc-gateway matches the latest registration first), so
+	// it must use the same transport NewGRPCJSONGateway chose for it.
+	if a.grpcGatewayMux != nil {
+		if direct, ok := any(srv).(grpcserver.GatewayClientRegistrable); ok && a.grpcDirectConn != nil {
+			if err := direct.RegisterGatewayClient(ctx, a.grpcGatewayMux, a.grpcDirectConn); err != nil {
+				return err
+			}
+		} else if registrable, ok := any(srv).(grpcserver.GatewayRegistrable); ok {
+			if err := registrable.RegisterGateway(ctx, a.grpcGatewayMux, a.grpcEndpoint, a.grpcDialOpts); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -647,6 +658,37 @@ func withOpenAICompatTransform(next http.Handler) http.Handler {
 	})
 }
 
+// openAIStreamDefaultKey marks a chat request that arrived on the
+// OpenAI-compatible surface without a `stream` field.
+type openAIStreamDefaultKey struct{}
+
+// withOpenAIStreamDefault records that the request omitted `stream` on the
+// OpenAI-compatible surface, where that means a non-streaming call.
+func withOpenAIStreamDefault(ctx context.Context) context.Context {
+	return context.WithValue(ctx, openAIStreamDefaultKey{}, true)
+}
+
+// chatRequestOffersTools reports whether a decoded chat request gives the
+// model tools to call. Anything other than an absent, null or empty `tools`
+// counts, so a malformed value leaves the request's routing as it was.
+func chatRequestOffersTools(body map[string]interface{}) bool {
+	switch tools := body["tools"].(type) {
+	case nil:
+		return false
+	case []interface{}:
+		return len(tools) > 0
+	default:
+		return true
+	}
+}
+
+// openAIStreamDefault reports whether transformChatCompletionRequest should
+// write the OpenAI default (`stream: false`) into the request it forwards.
+func openAIStreamDefault(ctx context.Context) bool {
+	v, _ := ctx.Value(openAIStreamDefaultKey{}).(bool)
+	return v
+}
+
 // bufferingResponseWriter captures a downstream response so it can be rewritten
 // before being sent to the client (used by the /openai/v1 round-trip surface).
 type bufferingResponseWriter struct {
@@ -874,6 +916,22 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 			if json.Unmarshal(b, &m) == nil {
 				if s, ok := m["stream"].(bool); ok && s {
 					streamWanted = true
+				}
+				// OpenAI defines an absent (or null) `stream` as false. The
+				// native handler instead falls back to the instance's
+				// streaming default, which turns this buffered request into a
+				// streamed upstream call that is then re-aggregated frame by
+				// frame. Pin the OpenAI meaning so the upstream call is unary.
+				//
+				// Not for a request that offers tools. The handler's unary
+				// branch runs the server-side tool loop on any tool call the
+				// model makes, including calls to tools the client declared
+				// and means to run itself; routing those requests there would
+				// change what they get back and how many upstream calls they
+				// cost. They keep the instance default until that loop only
+				// claims tools the gateway owns.
+				if v, present := m["stream"]; isChat && (!present || v == nil) && !chatRequestOffersTools(m) {
+					r2 = r2.WithContext(withOpenAIStreamDefault(r2.Context()))
 				}
 			}
 			r2.Body = io.NopCloser(bytes.NewReader(b))
@@ -1344,6 +1402,16 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 	}
 	if sampling != nil {
 		reqData["sampling"] = sampling
+	}
+
+	// On the OpenAI-compatible surface an absent `stream` means false. Make
+	// that explicit: the proto field is optional and the handler would
+	// otherwise apply the instance streaming default to the upstream call.
+	if openAIStreamDefault(r.Context()) {
+		if v, present := reqData["stream"]; !present || v == nil {
+			reqData["stream"] = false
+			modified = true
+		}
 	}
 
 	if modified {

@@ -45,6 +45,9 @@ type APIKeyInterceptor struct {
 	cacheTTL     time.Duration
 	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode
 	sessionCache sync.Map // map[token]sessionAuth
+	// lookups shares concurrent key lookups and briefly remembers failed
+	// ones, so a struggling database is not asked by every request.
+	lookups *apikeylib.LookupGuard
 }
 
 // NewAPIKeyInterceptor creates a new API key interceptor with policy loaded from global config
@@ -54,6 +57,7 @@ func NewAPIKeyInterceptor(allowMissing bool) *APIKeyInterceptor {
 		policy:       apilic.FromGlobal(),
 		cache:        make(map[string]apiKeyCacheEntry, 1024),
 		cacheTTL:     60 * time.Second,
+		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 	interceptor.registerCacheInvalidation()
 	return interceptor
@@ -358,10 +362,20 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		dbStart := time.Now()
 		q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
 		q.CallerEnforces = true
-		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		resp, qerr := sys.QueryBus.Execute(queryCtx, q)
-		cancel()
-		if qerr != nil || resp == nil {
+		resp, qerr := i.lookups.Do(ctx, hash, func(lctx context.Context) (interface{}, error) {
+			return sys.QueryBus.Execute(lctx, q)
+		})
+		if qerr != nil {
+			// The lookup failed (database unreachable, out of connections,
+			// timed out), so whether the key is valid is unknown. Refuse this
+			// request as retryable and do not cache it as invalid: that
+			// turned one refused connection into a minute of 401s for every
+			// caller using a valid key.
+			w.Header().Set("Retry-After", "1")
+			i.writeErrorResponse(w, http.StatusServiceUnavailable, apikeylib.ErrLookupUnavailable.Error(), correlationID)
+			return
+		}
+		if resp == nil {
 			i.rememberCache(hash, false, "", "", nil)
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
@@ -641,6 +655,7 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyIn
 		cache:        make(map[string]apiKeyCacheEntry, 1024),
 		cacheTTL:     60 * time.Second,
 		sessionDB:    db,
+		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 	interceptor.registerCacheInvalidation()
 	return interceptor

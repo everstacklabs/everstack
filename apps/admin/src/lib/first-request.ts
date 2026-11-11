@@ -515,3 +515,229 @@ export async function sendTestRequest({
   }
   return { ok: true, reply: reply.slice(0, 600), model, latencyMs, trialRemaining }
 }
+
+// ─── Agent path ──────────────────────────────────────────────────────
+
+// The header a platform API key travels in everywhere outside the OpenAI
+// verbs. Only /v1/chat/completions and its siblings take it as a Bearer.
+const API_KEY_HEADER = 'x-evs-api-key'
+
+// TurnStatus on the REST surface arrives as a number (grpc-gateway) or, on
+// some encoders, as its enum name. 3 is TURN_STATUS_COMPLETED, 4 is FAILED.
+function turnFailed(turn: any): boolean {
+  const status = turn?.status
+  return (
+    status === 4 ||
+    status === 'TURN_STATUS_FAILED' ||
+    (typeof turn?.error === 'string' && turn.error.trim() !== '')
+  )
+}
+
+// Only a finished turn counts as a reply. Anything else (no turn in the
+// body, or one still pending or running) must not be shown as "Works".
+function turnCompleted(turn: any): boolean {
+  if (!turn || typeof turn !== 'object' || turnFailed(turn)) return false
+  const status = turn.status
+  return status === 3 || status === 'TURN_STATUS_COMPLETED'
+}
+
+/**
+ * Maps a turn the agent could not finish to a plain-language title and next
+ * step. A failed turn still answers HTTP 200: the reason is in `turn.error`,
+ * almost always the model call. The runtime's own text is kept in `raw`.
+ */
+export function describeAgentTurnError(error: string): TestRequestFailure {
+  const message = error.trim().slice(0, 600)
+  const lower = message.toLowerCase()
+  const base = { ok: false as const, raw: message || undefined }
+  const provider = /\b([a-z0-9_-]+) (?:provider misconfigured|returned \d{3})/i.exec(
+    message,
+  )?.[1]
+  const named = provider ? titleCase(provider) : 'The provider'
+
+  if (lower.includes('no providers configured') || lower.includes('no provider')) {
+    return {
+      ...base,
+      kind: 'no-provider',
+      title: 'No model provider configured',
+      detail: 'Your agent has no provider to call. Add a provider key, then send again.',
+    }
+  }
+  if (
+    lower.includes('does not have access to model') ||
+    lower.includes('model_not_found') ||
+    (lower.includes('model') &&
+      (lower.includes('not found') ||
+        lower.includes('not enabled') ||
+        lower.includes('does not exist')))
+  ) {
+    return {
+      ...base,
+      kind: 'model-unavailable',
+      title: "Your agent's model is not available",
+      detail: `${named} does not serve the model this agent is set to. Enable it under Providers, or pick another model for the agent, then send again.`,
+    }
+  }
+  if (
+    lower.includes('provider misconfigured') ||
+    lower.includes('rejected the configured api key') ||
+    (lower.includes('api key') && /returned 40[13]/.test(lower))
+  ) {
+    return {
+      ...base,
+      kind: 'provider-auth',
+      title: 'Your provider rejected its API key',
+      detail: `${named} refused the key configured on this instance. Check the key under Providers, then try again.`,
+    }
+  }
+  return {
+    ...base,
+    kind: 'failed',
+    title: 'Your agent could not finish the turn',
+    detail:
+      'The request reached your agent, but its model call failed. Open the details below for the reason.',
+  }
+}
+
+export interface AgentTestRequestInput {
+  // This instance's gateway origin, no trailing slash.
+  base: string
+  agentId: string
+  apiKey: string
+  message: string
+  // The session an earlier send opened, so the test reads as one
+  // conversation. Omitted on the first send.
+  sessionId?: string | null
+  // The agent's model, shown next to the reply.
+  agentModel?: string
+  fetchImpl?: typeof fetch
+  now?: () => number
+}
+
+// The reply, plus the session to send the next message on. A failed send
+// carries no session, so the next one starts a fresh conversation.
+export type AgentTestRequestResult = TestRequestResult & { sessionId?: string }
+
+const UNREACHABLE: TestRequestFailure = {
+  ok: false,
+  kind: 'unreachable',
+  title: 'Could not reach the gateway',
+  detail: 'Check your network connection and try again.',
+}
+
+/**
+ * Runs one turn on an agent through the sessions API, the same two calls the
+ * SDK quickstart makes: open a session, then run a turn on it. The API key
+ * goes in the api-key header; the tenant is always the key's own, so no
+ * tenant is ever sent from here.
+ *
+ * (The deploy invoke endpoint is not used: it takes a deployment key, which a
+ * starter agent does not have, so a platform key there is always a 401.)
+ */
+export async function sendAgentTestRequest({
+  base,
+  agentId,
+  apiKey,
+  message,
+  sessionId,
+  agentModel,
+  fetchImpl = fetch,
+  now = () => performance.now(),
+}: AgentTestRequestInput): Promise<AgentTestRequestResult> {
+  const started = now()
+  const post = async (path: string, body: Record<string, unknown>) => {
+    try {
+      const res = await fetchImpl(`${base}${path}`, {
+        method: 'POST',
+        // The key alone authenticates, exactly as it will from the user's
+        // own code: the console's session cookie is left out, so a reply
+        // here proves the key works rather than the browser session.
+        credentials: 'omit',
+        headers: {
+          [API_KEY_HEADER]: apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+      return { status: res.status, ok: res.ok, raw: await res.text() }
+    } catch {
+      return null
+    }
+  }
+  // An agent the key cannot see reads as a missing agent, not a missing model.
+  const httpFailure = (status: number, raw: string): TestRequestFailure =>
+    status === 404
+      ? {
+          ok: false,
+          kind: 'failed',
+          status,
+          raw: prettyRaw(raw),
+          title: 'Agent not found',
+          detail:
+            'This agent no longer exists on the instance. Create an agent, then send again.',
+          retryable: false,
+        }
+      : describeTestRequestError(status, raw)
+
+  let session = sessionId ?? null
+  if (!session) {
+    const opened = await post('/v1/agents/sessions', { agent_id: agentId })
+    if (!opened) return UNREACHABLE
+    if (!opened.ok) return httpFailure(opened.status, opened.raw)
+    try {
+      const id = JSON.parse(opened.raw)?.session?.id
+      session = typeof id === 'string' && id ? id : null
+    } catch {
+      session = null
+    }
+    if (!session) {
+      return {
+        ok: false,
+        kind: 'failed',
+        raw: prettyRaw(opened.raw),
+        title: 'Could not start a session with your agent',
+        detail: 'The gateway did not return a session. Try again in a moment.',
+      }
+    }
+  }
+
+  const ran = await post(
+    `/v1/agents/sessions/${encodeURIComponent(session)}/turns`,
+    { user_input: message },
+  )
+  if (!ran) return UNREACHABLE
+  if (!ran.ok) return httpFailure(ran.status, ran.raw)
+  const latencyMs = Math.round(now() - started)
+
+  let turn: any
+  try {
+    turn = JSON.parse(ran.raw)?.turn
+  } catch {
+    turn = undefined
+  }
+  if (turnFailed(turn)) {
+    return describeAgentTurnError(typeof turn?.error === 'string' ? turn.error : '')
+  }
+  if (!turnCompleted(turn)) {
+    return {
+      ok: false,
+      kind: 'failed',
+      raw: prettyRaw(ran.raw),
+      title: 'Your agent did not finish the turn',
+      detail:
+        'The gateway answered, but without a finished turn. Send again in a moment.',
+    }
+  }
+  const output = turn?.assistant_output ?? turn?.assistantOutput
+  const reply =
+    typeof output === 'string' && output.trim()
+      ? output
+      : 'Your agent finished the turn without a text reply.'
+  return {
+    ok: true,
+    reply: reply.slice(0, 600),
+    model: bareModel(agentModel) ?? '',
+    latencyMs,
+    sessionId: session,
+  }
+}

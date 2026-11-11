@@ -7,6 +7,7 @@ import { ApiKeyType } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
 import { useCreateApiKey, useDeleteApiKey } from '@/hooks/vault/use-api-keys'
 import {
   bareModel,
+  sendAgentTestRequest,
   sendTestRequest,
   type KeyProvider,
   type TestRequestFailure,
@@ -72,7 +73,9 @@ function isRetryable(failure: TestRequestFailure): boolean {
 // never logged or persisted. A key the gateway rejects is revoked before a
 // replacement is created, so retries do not pile up unused keys.
 // The gateway path sends the running transcript so it feels like a
-// conversation; the agent invoke path sends the latest message.
+// conversation. The agent path runs a turn through the sessions API with the
+// same key (the calls the SDK quickstart makes) and keeps the session, so
+// follow-ups land in one conversation the agent remembers.
 //
 // Free requests (model trial): when `usingTrial` is set, `model` is the trial
 // model and the line under the composer shows what is left. A refusal from
@@ -82,6 +85,7 @@ function isRetryable(failure: TestRequestFailure): boolean {
 export function InlineFirstRequest({
   activePath,
   firstAgentId,
+  agentModel,
   model,
   testKey,
   onKey,
@@ -94,6 +98,8 @@ export function InlineFirstRequest({
 }: {
   activePath: OnboardingPath
   firstAgentId: string | null
+  // The model the agent runs on, shown next to its reply.
+  agentModel?: string
   // Gateway model reference the instance can serve, e.g.
   // "@anthropic/claude-haiku-4-5", or the bare trial model while free
   // requests are in use. Null when nothing is routable yet, in which case no
@@ -124,6 +130,9 @@ export function InlineFirstRequest({
   // catches up and `model` carries it.
   const [addedModel, setAddedModel] = useState<string | null>(null)
   const [lastSent, setLastSent] = useState<string | null>(null)
+  // The agent session the test conversation runs on. Dropped after a failed
+  // send, so a retry starts clean instead of continuing a broken session.
+  const [agentSession, setAgentSession] = useState<string | null>(null)
 
   const openProviders = () => navigate({ to: PROVIDERS_HREF })
   const openBilling = () =>
@@ -212,22 +221,32 @@ export function InlineFirstRequest({
       if (!key) throw new Error('Could not create an API key for the test')
 
       const base = gatewayBase()
-      const isGateway = activePath === 'gateway'
-      const result = await sendTestRequest({
-        url: isGateway
-          ? `${base}/v1/chat/completions`
-          : `${base}/v1/deploy/${firstAgentId ?? ''}/invoke`,
-        apiKey: key.secret,
-        body: isGateway
-          ? {
-              model,
-              messages: onTrial
-                ? [{ role: 'user', content: text }]
-                : [...history, { role: 'user', content: text }],
-            }
-          : { message: text },
-        requestedModel: isGateway ? model : undefined,
-      })
+      let result
+      if (activePath === 'gateway') {
+        result = await sendTestRequest({
+          url: `${base}/v1/chat/completions`,
+          apiKey: key.secret,
+          body: {
+            model,
+            messages: onTrial
+              ? [{ role: 'user', content: text }]
+              : [...history, { role: 'user', content: text }],
+          },
+          requestedModel: model,
+        })
+      } else {
+        if (!firstAgentId) throw new Error('Create your agent first')
+        const sent = await sendAgentTestRequest({
+          base,
+          agentId: firstAgentId,
+          apiKey: key.secret,
+          message: text,
+          sessionId: agentSession,
+          agentModel,
+        })
+        setAgentSession(sent.ok ? (sent.sessionId ?? null) : null)
+        result = sent
+      }
       setTurns((prev) => [
         ...prev,
         result.ok
@@ -451,9 +470,13 @@ export function InlineFirstRequest({
                 <Badge variant="secondary">{ownKeyChip(activeModel)}</Badge>
               )}
               <span>
-                {testKey
-                  ? `Sends a real request to ${bareModel(activeModel) ?? 'your model'} with your onboarding API key.`
-                  : `Creates an API key named Onboarding key, then sends a real request to ${bareModel(activeModel) ?? 'your model'}.`}
+                {activePath === 'gateway'
+                  ? testKey
+                    ? `Sends a real request to ${bareModel(activeModel) ?? 'your model'} with your onboarding API key.`
+                    : `Creates an API key named Onboarding key, then sends a real request to ${bareModel(activeModel) ?? 'your model'}.`
+                  : testKey
+                    ? 'Runs a real turn on your agent with your onboarding API key.'
+                    : 'Creates an API key named Onboarding key, then runs a real turn on your agent.'}
               </span>
             </p>
           )}

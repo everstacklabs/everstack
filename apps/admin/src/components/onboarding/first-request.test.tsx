@@ -103,6 +103,77 @@ describe('InlineFirstRequest', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  // The agent path used to send the platform key to /v1/deploy/{id}/invoke,
+  // which only takes deployment keys: every first request was a 401.
+  it('runs an agent turn through the sessions API and keeps the session', async () => {
+    const turn = (assistant_output: string) =>
+      new Response(JSON.stringify({ turn: { status: 3, assistant_output } }), {
+        status: 200,
+      })
+    const responses = [
+      new Response(JSON.stringify({ session: { id: 'sess-1' } }), { status: 200 }),
+      turn('Hello from your agent!'),
+      turn('Second reply'),
+    ]
+    const fetchMock = vi.fn(async () => responses.shift()!)
+    vi.stubGlobal('fetch', fetchMock)
+    renderRunner({
+      activePath: 'agent',
+      firstAgentId: 'agent-1',
+      agentModel: '@openai/gpt-5.4-mini',
+    })
+
+    fireEvent.click(screen.getByText('Send test request'))
+    expect(await screen.findByText('Hello from your agent!')).toBeTruthy()
+    expect(screen.getByText('gpt-5.4-mini')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Test message'), {
+      target: { value: 'And again' },
+    })
+    fireEvent.click(screen.getByText('Send'))
+    expect(await screen.findByText('Second reply')).toBeTruthy()
+
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][]
+    expect(calls.map(([url]) => url)).toEqual([
+      'https://acme.eu-gra-1.everstack.ai/v1/agents/sessions',
+      'https://acme.eu-gra-1.everstack.ai/v1/agents/sessions/sess-1/turns',
+      // The follow-up lands on the same session.
+      'https://acme.eu-gra-1.everstack.ai/v1/agents/sessions/sess-1/turns',
+    ])
+    for (const [url, init] of calls) {
+      expect(url).not.toContain('/v1/deploy/')
+      const headers = init.headers as Record<string, string>
+      expect(headers['x-evs-api-key']).toBe('sk-test-key')
+      expect(headers.Authorization).toBeUndefined()
+    }
+  })
+
+  it('shows why an agent turn failed instead of a reply', async () => {
+    const responses = [
+      new Response(JSON.stringify({ session: { id: 'sess-1' } }), { status: 200 }),
+      new Response(
+        JSON.stringify({
+          turn: {
+            status: 4,
+            error:
+              'LLM call failed: openai provider misconfigured: the configured API key is malformed',
+          },
+        }),
+        { status: 200 },
+      ),
+    ]
+    vi.stubGlobal('fetch', vi.fn(async () => responses.shift()!))
+    renderRunner({ activePath: 'agent', firstAgentId: 'agent-1' })
+
+    fireEvent.click(screen.getByText('Send test request'))
+    expect(
+      await screen.findByText('Your provider rejected its API key'),
+    ).toBeTruthy()
+    // A provider problem is fixed under Providers, not with a new API key.
+    expect(screen.getByText('Open providers')).toBeTruthy()
+    expect(screen.queryByText('Use a new key')).toBeNull()
+  })
+
   it('sends a chat completion and shows the reply, model and latency', async () => {
     const fetchMock = vi.fn(
       async () =>

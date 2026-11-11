@@ -74,13 +74,13 @@ func TestConnectRateLimitInvalidation(t *testing.T) {
 	store := &cacheSurfaceStore{surfaces: []string{"inference"}, rpm: &first}
 	ctx := cacheContext(store)
 	i := NewAPIKeyInterceptor(false)
-	_, _, _, rpm, ok := i.validateCached(ctx, "key", "digest")
+	_, _, _, rpm, ok, _ := i.validateCached(ctx, "key", "digest")
 	if !ok || rpm == nil || *rpm != first {
 		t.Fatal("initial limit missing")
 	}
 	store.rpm = &second
 	apikey.InvalidateCaches("", "cache-test-key")
-	_, _, _, rpm, ok = i.validateCached(ctx, "key", "digest")
+	_, _, _, rpm, ok, _ = i.validateCached(ctx, "key", "digest")
 	if !ok || rpm == nil || *rpm != second {
 		t.Fatal("rate change stuck in cache")
 	}
