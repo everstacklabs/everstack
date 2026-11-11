@@ -215,7 +215,9 @@ func print(cmd *cobra.Command, result report) error {
 		if fix == "" {
 			fix = "-"
 		}
-		rows = append(rows, []string{strings.ToUpper(item.Status), item.Name, item.Detail, fix})
+		// Keep each check on one table row: some errors span several lines.
+		detail := strings.Join(strings.Fields(item.Detail), " ")
+		rows = append(rows, []string{strings.ToUpper(item.Status), item.Name, detail, fix})
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "Everstack doctor")
 	printer.Table([]string{"RESULT", "CHECK", "DETAIL", "FIX"}, rows)
