@@ -448,6 +448,10 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	// can reach their own exposed URLs when in whitelist mode.
 	s.injectPortExposureDomain(&cfg)
 
+	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
 	createCtx := context.WithoutCancel(r.Context())
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
@@ -571,6 +575,10 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 
 	// Use a detached context so container creation completes even if the
 	// HTTP client disconnects (e.g. browser navigates away).
+	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
 	createCtx := context.WithoutCancel(r.Context())
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
@@ -695,6 +703,10 @@ func (s *Server) handleRecreateSandboxConnect(w http.ResponseWriter, r *http.Req
 		EnvVars:        cfg.EnvVars,
 	}
 
+	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
 	recreateCtx := context.WithoutCancel(r.Context())
 	inst, err := s.sandboxMgr.GetOrCreate(recreateCtx, sessionID, tenantID, sandboxCfg)
 	if err != nil {

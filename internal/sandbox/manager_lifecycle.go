@@ -945,6 +945,14 @@ func (m *SandboxManager) SeedInstancesForTest(instances map[string]*Instance) {
 	m.instancesBySandbox = instances
 }
 
+// SeedSessionsForTest installs the session-keyed in-memory instance map.
+// Test-only, like SeedInstancesForTest.
+func (m *SandboxManager) SeedSessionsForTest(instances map[string]*Instance) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.instances = instances
+}
+
 // GetBySandboxIDOrNameScoped is the tenant-scoped form of GetBySandboxIDOrName.
 // It only returns an instance whose Config.TenantID equals tenantID, so a
 // caller authenticated for one tenant/instance cannot resolve another's
