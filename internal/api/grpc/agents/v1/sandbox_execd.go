@@ -15,13 +15,28 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
-// resolveSandbox resolves a sandbox_id (ID or name) to an instance and its session ID.
-func (s *Server) resolveSandbox(sandboxID string) (*sandbox.Instance, string, error) {
+// resolveSandbox resolves a sandbox_id (ID or name) to an instance and its
+// session ID, always inside the caller's tenant.
+//
+// On the direct HTTP routes RequireSandboxOwnership has already resolved and
+// checked the sandbox, and that instance is returned as is. On the Connect
+// path the lookup is scoped to the authenticated tenant. There is no unscoped
+// fallback: GetBySandboxIDOrName matches a name across every tenant, so a
+// second lookup by the caller's string could land on someone else's sandbox
+// even after an ownership check passed.
+func (s *Server) resolveSandbox(ctx context.Context, sandboxID string) (*sandbox.Instance, string, error) {
 	if s.sandboxMgr == nil {
 		return nil, "", fmt.Errorf("sandbox feature is not enabled")
 	}
-	inst, ok := s.sandboxMgr.GetBySandboxIDOrName(sandboxID)
-	if !ok {
+	if inst, ok := ResolvedSandboxFromContext(ctx); ok && inst != nil {
+		return inst, inst.Config.SessionID, nil
+	}
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
+	if err != nil {
+		return nil, "", fmt.Errorf("sandbox not found: %s", sandboxID)
+	}
+	inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(sandboxID, scope)
+	if !ok || inst == nil {
 		return nil, "", fmt.Errorf("sandbox not found: %s", sandboxID)
 	}
 	return inst, inst.Config.SessionID, nil
@@ -53,7 +68,7 @@ func (s *Server) HandleSandboxPing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	inst, sessionID, err := s.resolveSandbox(sandboxID)
+	inst, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -88,7 +103,7 @@ func (s *Server) HandleSandboxCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -199,7 +214,7 @@ func (s *Server) HandleSandboxCommandInterrupt(w http.ResponseWriter, r *http.Re
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	if _, _, err := s.resolveSandbox(sandboxID); err != nil {
+	if _, _, err := s.resolveSandbox(r.Context(), sandboxID); err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -229,7 +244,7 @@ func (s *Server) HandleSandboxCommandStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	vars := mux.Vars(r)
-	if _, _, err := s.resolveSandbox(vars["sandbox_id"]); err != nil {
+	if _, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"]); err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -257,7 +272,7 @@ func (s *Server) HandleSandboxCommandLogs(w http.ResponseWriter, r *http.Request
 		return
 	}
 	vars := mux.Vars(r)
-	if _, _, err := s.resolveSandbox(vars["sandbox_id"]); err != nil {
+	if _, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"]); err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -289,7 +304,7 @@ func (s *Server) HandleCreateCodeContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -332,7 +347,7 @@ func (s *Server) HandleListCodeContexts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -372,7 +387,7 @@ func (s *Server) HandleGetCodeContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vars := mux.Vars(r)
-	if _, _, err := s.resolveSandbox(vars["sandbox_id"]); err != nil {
+	if _, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"]); err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -404,7 +419,7 @@ func (s *Server) HandleDeleteCodeContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	vars := mux.Vars(r)
-	if _, _, err := s.resolveSandbox(vars["sandbox_id"]); err != nil {
+	if _, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"]); err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -430,7 +445,7 @@ func (s *Server) HandleDeleteCodeContextsByLang(w http.ResponseWriter, r *http.R
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -459,7 +474,7 @@ func (s *Server) HandleExecuteCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -583,7 +598,7 @@ func (s *Server) HandleFileInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -613,7 +628,7 @@ func (s *Server) HandleDeleteFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -644,7 +659,7 @@ func (s *Server) HandleFilePermissions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -676,7 +691,7 @@ func (s *Server) HandleMoveFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -708,7 +723,7 @@ func (s *Server) HandleSearchFilesExecd(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -743,7 +758,7 @@ func (s *Server) HandleReplaceFileContent(w http.ResponseWriter, r *http.Request
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -776,7 +791,7 @@ func (s *Server) HandleUploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -844,7 +859,7 @@ func (s *Server) HandleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -876,7 +891,7 @@ func (s *Server) HandleCreateDirectories(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -908,7 +923,7 @@ func (s *Server) HandleDeleteDirectories(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -945,7 +960,7 @@ func (s *Server) HandleBulkUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -1018,7 +1033,7 @@ func (s *Server) HandleSandboxMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -1042,7 +1057,7 @@ func (s *Server) HandleSandboxMetricsStream(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -1092,7 +1107,7 @@ func (s *Server) HandleRenewExpiration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(sandboxID)
+	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return

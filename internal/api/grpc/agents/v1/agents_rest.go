@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
+	"github.com/everstacklabs/everstack/internal/query"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/google/uuid"
@@ -276,7 +277,11 @@ func (s *Server) handleSandboxLogsSSE(w http.ResponseWriter, r *http.Request, pa
 		Timestamps: true,
 	})
 	if err != nil {
-		errData, _ := json.Marshal(map[string]string{"error": err.Error()})
+		// The backend error can name internal hosts and ports; keep it in the
+		// server log and send the client a fixed message.
+		logger.WithFields("session_id", sessionID, "error", err.Error()).
+			Warn("sandbox_logs_sse: log stream unavailable")
+		errData, _ := json.Marshal(map[string]string{"error": "sandbox logs are unavailable"})
 		fmt.Fprintf(w, "event: error\ndata: %s\n\n", errData)
 		flusher.Flush()
 		return
@@ -347,7 +352,9 @@ func (s *Server) handleSandboxStatsSSE(w http.ResponseWriter, r *http.Request, p
 		case <-ticker.C:
 			stats, err := s.sandboxMgr.Stats(r.Context(), sessionID)
 			if err != nil {
-				errData, _ := json.Marshal(map[string]string{"error": err.Error()})
+				logger.WithFields("session_id", sessionID, "error", err.Error()).
+					Debug("sandbox_stats_sse: stats unavailable")
+				errData, _ := json.Marshal(map[string]string{"error": "sandbox stats are unavailable"})
 				fmt.Fprintf(w, "event: error\ndata: %s\n\n", errData)
 				flusher.Flush()
 				return
@@ -986,6 +993,11 @@ func (s *Server) handleSubmitUserInput(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 
+	tenantID, ok := s.requireVerifiedTenantHTTP(w, r)
+	if !ok {
+		return
+	}
+
 	var body struct {
 		InputID string `json:"input_id"`
 		Text    string `json:"text"`
@@ -1004,10 +1016,18 @@ func (s *Server) handleSubmitUserInput(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 
+	// The input id is the only thing naming the waiting agent, so check that
+	// the session it belongs to is the caller's before delivering anything.
+	// One answer for "not pending" and "not yours" keeps this from confirming
+	// another tenant's pending input.
+	pendingSession, pending := s.sessionMgr.PendingUserInputSession(body.InputID)
+	if !pending || !s.sessionOwnedByTenantHTTP(r, pendingSession, tenantID) {
+		writeJSONError(w, http.StatusNotFound, "user input is not pending")
+		return
+	}
+
 	if err := s.sessionMgr.SubmitUserInput(r.Context(), body.InputID, body.Text); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		writeJSONError(w, http.StatusNotFound, "user input is not pending")
 		return
 	}
 
@@ -1214,46 +1234,16 @@ func (s *Server) handleStopSessionTurn(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 
-	var body struct {
-		TenantID string `json:"tenant_id"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON body"})
-		return
-	}
-	if body.TenantID == "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "tenant_id is required"})
-		return
-	}
-
-	sys, err := cqrs.GetSystemFromContext(r.Context())
-	if err != nil && s.ctx != nil {
-		sys, err = cqrs.GetSystemFromContext(s.ctx)
-	}
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "CQRS system not available"})
+	// The tenant comes from the verified caller, never from the request body:
+	// a body-supplied tenant id let anyone interrupt another tenant's turn.
+	tenantID, ok := s.requireVerifiedTenantHTTP(w, r)
+	if !ok {
 		return
 	}
 
 	// Ensure the session exists for the caller's tenant before interrupting.
-	sessionQ := agentsquery.NewGetSessionByIDQuery(sessionID, body.TenantID)
-	sessionRes, err := sys.QueryBus.Execute(r.Context(), sessionQ)
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		return
-	}
-	if sessionRes == nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{"error": "session not found"})
+	if !s.sessionOwnedByTenantHTTP(r, sessionID, tenantID) {
+		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
 	}
 
@@ -1272,6 +1262,30 @@ func (s *Server) handleStopSessionTurn(w http.ResponseWriter, r *http.Request, p
 		"success": true,
 		"message": "active turn interrupted",
 	})
+}
+
+// sessionOwnedByTenantHTTP reports whether sessionID is an agent session of
+// tenantID. It fails closed: a lookup error counts as "not owned".
+func (s *Server) sessionOwnedByTenantHTTP(r *http.Request, sessionID, tenantID string) bool {
+	if sessionID == "" || tenantID == "" {
+		return false
+	}
+	sys, err := cqrs.GetSystemFromContext(r.Context())
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil || sys == nil {
+		return false
+	}
+	res, err := sys.QueryBus.Execute(r.Context(), agentsquery.NewGetSessionByIDQuery(sessionID, tenantID))
+	if err != nil {
+		return false
+	}
+	// The bus always wraps the handler result in a non-nil *query.Response,
+	// so "res != nil" is true for a session that is not the caller's. Only
+	// the wrapped data says whether the tenant-scoped query found a row.
+	resp, ok := res.(*query.Response)
+	return ok && resp != nil && resp.Data != nil
 }
 
 // handleAgentCapabilities returns feature availability flags for the agent UI.

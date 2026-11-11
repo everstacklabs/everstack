@@ -37,7 +37,7 @@ func (s *Server) SandboxMetricsHistory(
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("metrics history not configured"))
 	}
 	sandboxID := req.Msg.GetSandboxId()
-	if _, _, err := s.resolveSandbox(sandboxID); err != nil {
+	if _, _, err := s.resolveSandbox(ctx, sandboxID); err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
 	limit := int(req.Msg.GetLimit())

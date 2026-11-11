@@ -7,6 +7,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
@@ -52,10 +53,10 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 			return
 		}
 
-		// Tenant must already be established by upstream auth. Fail closed.
-		tenantID, err := s.resolveTenantID(r.Context(), "")
-		if err != nil || tenantID == "" {
-			writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		// A verified principal must already be established by upstream auth.
+		// Fail closed.
+		tenantID, ok := s.requireVerifiedTenantHTTP(w, r)
+		if !ok {
 			return
 		}
 
@@ -67,8 +68,85 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 			return
 		}
 
+		// Hand the handler the sandbox that was checked, not the string the
+		// caller sent. Handlers used to look the path value up again without
+		// tenant scope, where an exact id beats a name and a name is "first
+		// running wins" across every tenant: a caller who named a sandbox
+		// after someone else's id passed this check on their own sandbox and
+		// then operated on the other one. The path vars are rewritten to the
+		// checked sandbox's own id and session, and resolveSandbox returns
+		// the instance stored here.
+		if _, has := vars["sandbox_id"]; has {
+			vars["sandbox_id"] = inst.ID
+		}
+		if _, has := vars["session_id"]; has && inst.Config.SessionID != "" {
+			vars["session_id"] = inst.Config.SessionID
+		}
+		r = mux.SetURLVars(r, vars)
 		ctx := context.WithValue(r.Context(), resolvedSandboxCtxKey{}, inst)
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// ownedSandboxHTTP is the in-handler form of RequireSandboxOwnership: it
+// requires a verified principal, resolves sandboxID (id, name or short code)
+// inside the caller's tenant and returns that instance. Callers must use the
+// returned instance's ID from then on, never the string from the request.
+// Writes 401 or 404 and returns false on failure; 404 (not 403) so the
+// response does not confirm that another tenant's sandbox exists.
+func (s *Server) ownedSandboxHTTP(w http.ResponseWriter, r *http.Request, sandboxID string) (*sandbox.Instance, bool) {
+	tenantID, ok := s.requireVerifiedTenantHTTP(w, r)
+	if !ok {
+		return nil, false
+	}
+	if s.sandboxMgr == nil || sandboxID == "" {
+		writeJSONError(w, http.StatusNotFound, "sandbox not found")
+		return nil, false
+	}
+	scope := sandbox.TenantInstanceScope{TenantID: tenantID}
+	if inst, found := s.sandboxMgr.GetBySandboxIDOrNameInScope(sandboxID, scope); found && inst != nil {
+		return inst, true
+	}
+	dbCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if inst, err := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, sandboxID, scope); err == nil && inst != nil {
+		return inst, true
+	}
+	writeJSONError(w, http.StatusNotFound, "sandbox not found")
+	return nil, false
+}
+
+// requireVerifiedTenantHTTP returns the caller's tenant only when the request
+// carries a verified principal: a validated session cookie, API key or CLI
+// device token. A tenant id in the context is NOT enough on its own. Routes
+// registered directly on the router sit outside the /v1 auth chain, and the
+// standalone local-tenant middleware puts a tenant on every request, including
+// ones that present no credential at all. Writes a 401 and returns false when
+// the caller is not verified.
+func (s *Server) requireVerifiedTenantHTTP(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !contextkeys.HasVerifiedTenantPrincipal(r.Context()) {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return "", false
+	}
+	tenantID, err := s.resolveTenantID(r.Context(), "")
+	if err != nil || tenantID == "" {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return "", false
+	}
+	return tenantID, true
+}
+
+// RequireVerifiedTenant is an HTTP middleware for tenant-wide routes that are
+// registered directly on the router and name no sandbox in their path
+// (snapshots, lifecycle webhooks, OTLP settings, image builds, the lifecycle
+// event stream). It refuses any request without a verified principal, so the
+// handler's own tenant scoping always runs for a real caller.
+func (s *Server) RequireVerifiedTenant(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.requireVerifiedTenantHTTP(w, r); !ok {
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
