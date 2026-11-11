@@ -361,7 +361,16 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 		cancel()
-		if qerr != nil || resp == nil {
+		if qerr != nil {
+			// The lookup failed (database unreachable, out of connections,
+			// timed out), so whether the key is valid is unknown. Refuse this
+			// request as retryable and remember nothing: caching the failure
+			// as "invalid" turned one refused connection into a minute of 401s
+			// for every caller using a valid key.
+			i.writeErrorResponse(w, http.StatusServiceUnavailable, "API key validation is temporarily unavailable", correlationID)
+			return
+		}
+		if resp == nil {
 			i.rememberCache(hash, false, "", "", nil)
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
