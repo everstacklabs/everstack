@@ -54,8 +54,10 @@ func newClient(cmd *cobra.Command) *Client {
 	factory, resolved, err := cmdutil.NewFactory(cmd, cliruntime.Overrides{}, requestTimeout)
 	client := NewClient(resolved.APIURL, resolved.APIKey, resolved.TenantID, requestTimeout)
 	client.initErr = err
+	client.ctx = cmd.Context()
 	if err == nil {
 		client.httpClient = factory.HTTPClient()
+		client.rpc = factory.Sandbox()
 	}
 	return client
 }

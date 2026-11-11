@@ -13,11 +13,12 @@ import (
 
 func newClient(cmd *cobra.Command) *Client {
 	factory, resolved, err := cmdutil.NewFactory(cmd, cliruntime.Overrides{}, 0)
-	client := NewClient(resolved.APIURL, resolved.APIKey)
+	client := &Client{}
 	client.initErr = err
 	client.tenantID = resolved.TenantID
+	client.ctx = cmd.Context()
 	if err == nil {
-		client.httpClient = factory.HTTPClient()
+		client.rpc = factory.Memory()
 	}
 	return client
 }
