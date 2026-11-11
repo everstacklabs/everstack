@@ -716,6 +716,7 @@ function ConsoleWizard({
                       <InlineFirstRequest
                         activePath={activePath}
                         firstAgentId={firstAgentId}
+                        agentModel={firstAgent?.model || undefined}
                         model={gatewayModel}
                         testKey={testKey}
                         onKey={setTestKey}

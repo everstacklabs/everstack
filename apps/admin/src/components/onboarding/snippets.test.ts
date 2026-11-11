@@ -96,17 +96,49 @@ describe('buildSnippets (gateway path)', () => {
 })
 
 describe('buildSnippets (agent path)', () => {
-  it('invokes the deployed agent with a Bearer token', () => {
-    const snippets = buildSnippets({
+  const agentSnippets = () =>
+    buildSnippets({
       path: 'agent',
       base: BASE,
       model: '@openai/gpt-5.4-mini',
       agentId: 'agent-42',
     })
-    expect(snippets.curl).toContain(`${BASE}/v1/deploy/agent-42/invoke`)
-    expect(snippets.curl).toContain(`Authorization: Bearer $${KEY_ENV}`)
+
+  it('runs a turn through the sessions API with the api-key header', () => {
+    const snippets = agentSnippets()
+    expect(snippets.curl).toContain(`${BASE}/v1/agents/sessions \\`)
+    expect(snippets.curl).toContain(
+      `${BASE}/v1/agents/sessions/$SESSION_ID/turns`,
+    )
+    expect(snippets.curl).toContain('"agent_id": "agent-42"')
+    expect(snippets.curl).toContain('"user_input"')
+    expect(snippets.curl).toContain(`x-evs-api-key: $${KEY_ENV}`)
     expect(snippets.curl).toContain(`export ${KEY_ENV}="${KEY_PLACEHOLDER}"`)
-    expect(snippets.node).toContain('agentId: "agent-42"')
+  })
+
+  // The deploy invoke endpoint takes a deployment key. A platform key there
+  // is always a 401, which is what the first request used to hit.
+  it('never sends the platform key to the deploy invoke endpoint', () => {
+    const snippets = agentSnippets()
+    for (const tab of SNIPPET_TABS) {
+      expect(snippets[tab.value]).not.toContain('/v1/deploy/')
+    }
+    // A platform key is a Bearer only on the OpenAI verbs.
+    expect(snippets.curl).not.toContain('Authorization: Bearer')
+  })
+
+  it('calls the SDK methods that exist, with the fields the API reads', () => {
+    const snippets = agentSnippets()
+    expect(snippets.python).toContain('sessions.run_turn(')
+    expect(snippets.python).toContain('created["session"]["id"]')
+    expect(snippets.python).toContain('user_input=')
+    expect(snippets.python).not.toContain('send_message')
+    expect(snippets.node).toContain('client.agents.run(')
+    expect(snippets.node).toContain('"agent-42"')
+    expect(snippets.node).toContain('res.turn.assistant_output || res.turn.error')
+    expect(snippets.go).toContain('"agent_id": "agent-42"')
+    expect(snippets.go).toContain('"user_input"')
+    expect(snippets.go).toContain('created["session"]')
   })
 
   it('uses a plain-word agent stand-in before the agent exists', () => {
