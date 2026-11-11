@@ -122,7 +122,26 @@ func (l *Loopback) DialOptions() []grpc.DialOption {
 // nothing from process start-up leaks into them, and cancelling a start-up
 // context at shutdown does not cut off calls that are still being answered.
 func (l *Loopback) Serve(handler http.Handler) (stop func()) {
-	h2 := &http2.Server{MaxConcurrentStreams: loopbackMaxStreams}
+	return l.serve(handler, newLoopbackHTTP2Server())
+}
+
+// newLoopbackHTTP2Server is the HTTP/2 server that answers in-process calls.
+//
+// It does not use the library's default write scheduler. That one keeps every
+// open stream in a ring and, each time the connection may write, walks the
+// ring until it finds a stream with a frame queued. Each REST service's calls
+// share one in-process connection, so with a thousand chat requests waiting on
+// a provider the walk visited a thousand idle streams per frame: a CPU profile
+// at 1000 requests per second put 9% of the whole gateway in that loop. The
+// random scheduler tracks only the streams that have something to send.
+func newLoopbackHTTP2Server() *http2.Server {
+	return &http2.Server{
+		MaxConcurrentStreams: loopbackMaxStreams,
+		NewWriteScheduler:    func() http2.WriteScheduler { return http2.NewRandomWriteScheduler() },
+	}
+}
+
+func (l *Loopback) serve(handler http.Handler, h2 *http2.Server) (stop func()) {
 	go func() {
 		for {
 			conn, err := l.lis.Accept()
