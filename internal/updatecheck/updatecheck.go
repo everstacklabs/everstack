@@ -16,11 +16,13 @@ import (
 
 const (
 	checkInterval = 24 * time.Hour
-	// The releases repo lives under the everstacklabs org. This previously
-	// pointed at "everstack", which 404s, so the check silently never fired.
-	githubTagsURL  = "https://api.github.com/repos/everstacklabs/everstack/tags?per_page=30"
-	upgradeHelpURL = "https://docs.everstack.ai/getting-started/installation"
+	// The installer publishes CLI binaries from everstacklabs/everstack. The
+	// application repository is not the source of current CLI releases.
+	githubLatestReleaseURL = "https://api.github.com/repos/everstacklabs/everstack/releases/latest"
+	upgradeHelpURL         = "https://docs.everstack.ai/getting-started/installation"
 )
+
+var latestReleaseURL = githubLatestReleaseURL
 
 type cacheFile struct {
 	LastChecked time.Time `json:"lastChecked"`
@@ -40,10 +42,8 @@ func CheckForUpdate(currentVersion string) {
 	go func() {
 		defer func() { _ = recover() }()
 
-		current := normalizeVersion(currentVersion)
-
 		latest := readCachedLatest()
-		if latest != "" && semver.IsValid(latest) && semver.Compare(latest, current) > 0 {
+		if newerVersionAvailable(currentVersion, latest) {
 			printHint(currentVersion, latest)
 		}
 
@@ -55,7 +55,7 @@ func CheckForUpdate(currentVersion string) {
 		defer cancel()
 		if v := fetchLatestTag(ctx); v != "" {
 			writeCachedLatest(v)
-			if semver.IsValid(v) && semver.Compare(v, current) > 0 {
+			if newerVersionAvailable(currentVersion, v) {
 				printHint(currentVersion, v)
 			}
 		}
@@ -79,7 +79,7 @@ func normalizeVersion(v string) string {
 	// Accepts inputs like "v0.1.0", "0.1.0", "development-...", commit hashes, timestamps
 	v = strings.TrimSpace(v)
 	if v == "" {
-		return "v0.0.0"
+		return ""
 	}
 	if strings.HasPrefix(v, "v") {
 		if semver.IsValid(v) {
@@ -88,8 +88,12 @@ func normalizeVersion(v string) string {
 	} else if semver.IsValid("v" + v) {
 		return "v" + v
 	}
-	// Non-semver versions get treated as v0.0.0 for comparison so we only notify on stable/rc tags
-	return "v0.0.0"
+	return ""
+}
+
+func newerVersionAvailable(currentVersion, latestVersion string) bool {
+	current := normalizeVersion(currentVersion)
+	return current != "" && semver.IsValid(latestVersion) && semver.Compare(latestVersion, current) > 0
 }
 
 func shouldCheckNetwork() bool {
@@ -135,7 +139,7 @@ func cachePath() (filePath, dir string) {
 }
 
 func fetchLatestTag(ctx context.Context) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubTagsURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestReleaseURL, nil)
 	if err != nil {
 		return ""
 	}
@@ -154,29 +158,20 @@ func fetchLatestTag(ctx context.Context) string {
 	if err != nil {
 		return ""
 	}
-	var tags []struct {
-		Name string `json:"name"`
+	var release struct {
+		TagName string `json:"tag_name"`
 	}
-	if json.Unmarshal(body, &tags) != nil || len(tags) == 0 {
+	if json.Unmarshal(body, &release) != nil {
 		return ""
 	}
-	max := ""
-	for _, t := range tags {
-		name := strings.TrimSpace(t.Name)
-		if name == "" {
-			continue
-		}
-		if !strings.HasPrefix(name, "v") {
-			name = "v" + name
-		}
-		if !semver.IsValid(name) {
-			continue
-		}
-		if max == "" || semver.Compare(name, max) > 0 {
-			max = name
-		}
+	name := strings.TrimSpace(release.TagName)
+	if !strings.HasPrefix(name, "v") {
+		name = "v" + name
 	}
-	return max
+	if !semver.IsValid(name) {
+		return ""
+	}
+	return name
 }
 
 func printHint(current, latest string) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	agentscmd "github.com/everstacklabs/everstack/cmd/agents"
+	api "github.com/everstacklabs/everstack/cmd/api"
 	"github.com/everstacklabs/everstack/cmd/auth"
 	"github.com/everstacklabs/everstack/cmd/backfill"
 	"github.com/everstacklabs/everstack/cmd/build"
@@ -126,6 +127,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(agentscmd.New())
 	rootCmd.AddCommand(agentscmd.NewInit())
 	rootCmd.AddCommand(agentscmd.NewDeploy())
+	rootCmd.AddCommand(api.New())
 	rootCmd.AddCommand(providers.New())
 	rootCmd.AddCommand(models.New())
 	rootCmd.AddCommand(keyscmd.New())

@@ -3,12 +3,17 @@ package agents
 import (
 	"context"
 	"fmt"
+	"io"
+	"sort"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	gatewayv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"github.com/spf13/cobra"
 )
 
@@ -59,6 +64,9 @@ func runDeploy(cmd *cobra.Command, dir string, force bool, options connectionOpt
 	if err != nil {
 		return err
 	}
+	if err := preflightDeployModel(ctx, f, cmd.ErrOrStderr(), p.Config.Model); err != nil {
+		return err
+	}
 	if err := deployGraph(ctx, f, out, p, force); err != nil {
 		return err
 	}
@@ -69,6 +77,36 @@ func runDeploy(cmd *cobra.Command, dir string, force bool, options connectionOpt
 
 	fmt.Fprintf(out, "\nDeployed %s. Try it:\n  evs agents run %s \"hello\"\n", p.Config.Name, p.Config.Name)
 	return nil
+}
+
+func preflightDeployModel(ctx context.Context, factory *client.Factory, warnings io.Writer, model string) error {
+	resp, err := factory.Gateway().ListModels(ctx, connect.NewRequest(&gatewayv1.ListModelsRequest{}))
+	if err != nil {
+		fmt.Fprintf(warnings, "Warning: could not verify model routing before deploy: %s; continuing.\n", cmdutil.MapError(err))
+		return nil
+	}
+	routableSet := map[string]struct{}{}
+	for _, provider := range resp.Msg.GetProviders() {
+		for _, candidate := range provider.GetModels() {
+			routableSet[candidate] = struct{}{}
+		}
+	}
+	if _, ok := routableSet[model]; ok {
+		return nil
+	}
+	routable := make([]string, 0, len(routableSet))
+	for candidate := range routableSet {
+		routable = append(routable, candidate)
+	}
+	sort.Strings(routable)
+	if len(routable) > 5 {
+		routable = routable[:5]
+	}
+	available := "none"
+	if len(routable) > 0 {
+		available = strings.Join(routable, ", ")
+	}
+	return fmt.Errorf("model %q is not routable for this organization; routable models include: %s. Run `evs providers add <name>` or change `model:` in the project file", model, available)
 }
 
 // checkDrift validates the structural deployment stamp. Exact desired-state

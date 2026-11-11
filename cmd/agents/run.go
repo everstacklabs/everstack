@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/cli/output"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
@@ -62,6 +64,10 @@ unless --approval approve is given.`,
 
 func runAgent(cmd *cobra.Command, options *connectionOptions, flags *runFlags, args []string) error {
 	stdin, stdout, stderr := cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+	jsonOutput, err := runJSONOutput(cmd)
+	if err != nil {
+		return err
+	}
 
 	if flags.session != "" && flags.continueLast {
 		return errors.New("use either --session or --continue, not both")
@@ -73,7 +79,7 @@ func runAgent(cmd *cobra.Command, options *connectionOptions, flags *runFlags, a
 			return errors.New("input is empty")
 		}
 	}
-	mode, err := selectMode(modeRequest{HasInput: hasInput, JSON: flags.json, Approval: flags.approval}, detectTerm(stdin, stdout, stderr))
+	mode, err := selectMode(modeRequest{HasInput: hasInput, JSON: jsonOutput, Approval: flags.approval}, detectTerm(stdin, stdout, stderr))
 	if err != nil {
 		return err
 	}
@@ -212,6 +218,14 @@ func turnError(res turnResult) error {
 		return errors.New(res.message())
 	}
 	return nil
+}
+
+func runJSONOutput(cmd *cobra.Command) (bool, error) {
+	printer, err := cmdutil.Printer(cmd)
+	if err != nil {
+		return false, err
+	}
+	return printer.Format == output.FormatJSON, nil
 }
 
 func unknownAgentError(ref string, known []string) error {

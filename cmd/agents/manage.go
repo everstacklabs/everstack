@@ -49,7 +49,8 @@ func markManagementCommandQuiet(command *cobra.Command) {
 }
 
 func newAgentListCmd(options *connectionOptions) *cobra.Command {
-	return &cobra.Command{
+	var showAll bool
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List agents",
 		Args:  cobra.NoArgs,
@@ -61,13 +62,16 @@ func newAgentListCmd(options *connectionOptions) *cobra.Command {
 			agents := make([]agentView, 0)
 			err = cmdutil.Paginate(managementPageSize, func(limit, offset int32) ([]*agentsv1.AgentDefinition, error) {
 				resp, callErr := factory.Agents().ListAgents(cmd.Context(), connect.NewRequest(&agentsv1.ListAgentsRequest{
-					Limit: &limit, Offset: &offset, IncludeHidden: true,
+					Limit: &limit, Offset: &offset, IncludeHidden: showAll,
 				}))
 				if callErr != nil {
 					return nil, callErr
 				}
 				return resp.Msg.GetAgents(), nil
 			}, func(agent *agentsv1.AgentDefinition) bool {
+				if !showAll && agent.GetName() == "__platform__" {
+					return true
+				}
 				agents = append(agents, makeAgentView(agent))
 				return true
 			})
@@ -89,6 +93,8 @@ func newAgentListCmd(options *connectionOptions) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&showAll, "all", false, "include hidden and internal agents")
+	return cmd
 }
 
 func newAgentGetCmd(options *connectionOptions) *cobra.Command {
