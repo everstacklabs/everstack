@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"golang.org/x/net/http2"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -63,7 +64,13 @@ func loopbackInMemory() bool {
 // loopbackDirect reports whether calls that can skip HTTP/2 should.
 func loopbackDirect() bool {
 	v := strings.TrimSpace(os.Getenv(loopbackTransportEnv))
-	return !strings.EqualFold(v, "tcp") && !strings.EqualFold(v, "memory")
+	switch {
+	case strings.EqualFold(v, "tcp"), strings.EqualFold(v, "memory"):
+		return false
+	case v != "" && !strings.EqualFold(v, "direct"):
+		logger.Warnf("%s=%q is not one of direct, memory or tcp; using direct", loopbackTransportEnv, v)
+	}
+	return true
 }
 
 type loopbackContextKey struct{}

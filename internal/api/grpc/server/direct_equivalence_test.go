@@ -798,3 +798,198 @@ func TestDirectTransportUnderConcurrency(t *testing.T) {
 		}
 	}
 }
+
+// Metadata a REST caller can attach (grpc-gateway forwards Grpc-Metadata-*
+// headers) that an HTTP/2 server treats specially: refused, normalised, or
+// held to a declared length. The handlers must see exactly what the HTTP/2
+// path let through, and the caller must get the same outcome.
+func TestDirectTransportMatchesHTTP2ForSpecialRequestHeaders(t *testing.T) {
+	stub := &scriptedGateway{cancelled: make(chan struct{}, 4)}
+	pair := newTransportPair(t, scriptedTree(stub))
+	cases := []struct {
+		name  string
+		pairs []string
+	}{
+		{"connection", []string{"connection", "close"}},
+		{"keep-alive", []string{"keep-alive", "timeout=5"}},
+		{"proxy-connection", []string{"proxy-connection", "keep-alive"}},
+		{"transfer-encoding", []string{"transfer-encoding", "chunked"}},
+		{"upgrade", []string{"upgrade", "websocket"}},
+		{"expect 100-continue", []string{"expect", "100-continue"}},
+		{"another expectation", []string{"expect", "something-else"}},
+		{"two cookies", []string{"cookie", "a=1", "cookie", "b=2"}},
+		{"announced trailers", []string{"trailer", "X-Checksum, Content-Length, x-other"}},
+		{"a host header", []string{"host", "other-tenant.invalid"}},
+		{"content-length shorter than the request", []string{"content-length", "1"}},
+		{"content-length longer than the request", []string{"content-length", "100000"}},
+		{"content-length that is not a number", []string{"content-length", "abc"}},
+		{"content-length equal to the request", []string{"content-length", "5"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pair.compare(t, modelsCall(tc.pairs...))
+		})
+	}
+	t.Run("grpc-accept-encoding", func(t *testing.T) {
+		// The one deliberate difference. Connect compresses a response for a
+		// client that accepts gzip; over HTTP/2 a caller that adds the
+		// header itself gets a compressed message grpc-go can only read if
+		// a gzip codec is linked in (this test binary has none, so the call
+		// fails). The direct transport never offers compression and drops
+		// the header, so the call succeeds either way.
+		loopback := NewLoopback()
+		stop := loopback.Serve(scriptedTree(stub))
+		defer stop()
+		ctx := metadata.AppendToOutgoingContext(context.Background(), "grpc-accept-encoding", "gzip")
+		got := chatCall("three-messages")(ctx, loopback.ClientConn(equivalenceEndpoint))
+		if got.Code != codes.OK || len(got.Messages) != 3 {
+			t.Fatalf("want three messages and OK, got %+v", got)
+		}
+		if got := modelsCall("grpc-accept-encoding", "gzip")(context.Background(), loopback.ClientConn(equivalenceEndpoint)); got.Code != codes.OK {
+			t.Fatalf("unary: want OK, got %+v", got)
+		}
+	})
+}
+
+// grpc-go gives an endpoint that is only a port the authority localhost:port.
+func TestDirectTransportUsesGRPCsAuthority(t *testing.T) {
+	if got := grpcAuthority(":8089"); got != "localhost:8089" {
+		t.Fatalf("grpcAuthority(:8089) = %q", got)
+	}
+	if got := grpcAuthority("gate\"way:1"); got != "gate%22way:1" {
+		t.Fatalf("grpcAuthority escapes to %q", got)
+	}
+	stub := &scriptedGateway{}
+	requests := &recordRequests{next: scriptedTree(stub)}
+	h2 := NewLoopback()
+	defer h2.Serve(requests)()
+	conn, err := grpc.NewClient(h2.Target(":8089"), h2.DialOptions()...)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	defer conn.Close()
+	direct := NewLoopback()
+	defer direct.Serve(requests)()
+	var hosts []string
+	for _, cc := range []grpc.ClientConnInterface{conn, direct.ClientConn(":8089")} {
+		modelsCall()(context.Background(), cc)
+		for _, req := range requests.take() {
+			hosts = append(hosts, req.Host)
+		}
+	}
+	if len(hosts) != 2 || hosts[0] != hosts[1] || hosts[0] != "localhost:8089" {
+		t.Fatalf("hosts = %v, want localhost:8089 on both transports", hosts)
+	}
+}
+
+// A unary call answered with an OK status and no message is a cardinality
+// violation; a stream answered the same way is an empty stream.
+func TestDirectTransportMatchesHTTP2ForAnOKWithNoMessage(t *testing.T) {
+	pair := newTransportPair(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("Grpc-Status", "0")
+	}))
+	if got := pair.compare(t, modelsCall()); got.Code != codes.Internal || !strings.Contains(got.Message, "cardinality") {
+		t.Fatalf("unary: want a cardinality violation, got %+v", got)
+	}
+	if got := pair.compare(t, chatCall("any")); got.Code != codes.OK {
+		t.Fatalf("stream: want OK, got %+v", got)
+	}
+}
+
+// A caller must not wait on a handler that ignores its context: over HTTP/2 a
+// refused response or an ended context is reported at once.
+func TestDirectCallerDoesNotWaitOnASlowHandler(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Scenario") == "refuse-then-linger" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.(http.Flusher).Flush()
+		}
+		<-release // ignores the request's context
+	})
+	pair := newTransportPair(t, slow)
+	for i, cc := range pair.conns {
+		name := pair.names[i]
+		t.Run(name+"/unary with a deadline", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			_, err := gatewayv1.NewGatewayServiceClient(cc).ListModels(ctx, &gatewayv1.ListModelsRequest{})
+			if status.Code(err) != codes.DeadlineExceeded || time.Since(start) > 2*time.Second {
+				t.Fatalf("got %v after %v, want DeadlineExceeded at the deadline", err, time.Since(start))
+			}
+		})
+		t.Run(name+"/stream whose headers are refused", func(t *testing.T) {
+			ctx := metadata.AppendToOutgoingContext(context.Background(), "x-scenario", "refuse-then-linger")
+			start := time.Now()
+			stream, err := gatewayv1.NewGatewayServiceClient(cc).ChatCompletion(ctx, &gatewayv1.ChatCompletionRequest{})
+			if err == nil {
+				_, err = stream.Recv()
+			}
+			if status.Code(err) != codes.Unauthenticated || time.Since(start) > 2*time.Second {
+				t.Fatalf("got %v after %v, want Unauthenticated at once", err, time.Since(start))
+			}
+		})
+		pair.stats[i].take(t)
+		pair.requests.take()
+	}
+}
+
+// A client-streaming call the caller abandons cuts off the handler's request
+// body with the error an HTTP/2 server gives it, after what was already sent.
+func TestDirectTransportAbandonedRequestBody(t *testing.T) {
+	type readResult struct {
+		n   int
+		err string
+	}
+	results := make(chan readResult, 2)
+	reader := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/grpc")
+		w.(http.Flusher).Flush()
+		b, err := io.ReadAll(r.Body)
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		}
+		results <- readResult{len(b), msg}
+	})
+	// No request recorder in front: it would read the body first.
+	h2 := NewLoopback()
+	defer h2.Serve(reader)()
+	conn, err := grpc.NewClient(h2.Target(equivalenceEndpoint), h2.DialOptions()...)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	defer conn.Close()
+	direct := NewLoopback()
+	defer direct.Serve(reader)()
+	names := []string{"http2", "direct"}
+	var got [2]readResult
+	for i, cc := range []grpc.ClientConnInterface{conn, direct.ClientConn(equivalenceEndpoint)} {
+		ctx, cancel := context.WithCancel(context.Background())
+		stream, err := cc.NewStream(ctx, &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}, "/test.Upload/Stream")
+		if err != nil {
+			t.Fatalf("%s: new stream: %v", names[i], err)
+		}
+		if err := stream.SendMsg(&healthpb.HealthCheckRequest{Service: "part one"}); err != nil {
+			t.Fatalf("%s: send: %v", names[i], err)
+		}
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		select {
+		case got[i] = <-results:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the handler's body read never ended after the caller left", names[i])
+		}
+		_ = stream.RecvMsg(&healthpb.HealthCheckResponse{})
+	}
+	if got[0] != got[1] {
+		t.Fatalf("handler's read differs\nhttp2:  %+v\ndirect: %+v", got[0], got[1])
+	}
+	if got[1].err == "" || got[1].n == 0 {
+		t.Fatalf("want the sent bytes then an error, got %+v", got[1])
+	}
+}

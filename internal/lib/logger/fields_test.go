@@ -193,3 +193,19 @@ func BenchmarkOperationalLine(b *testing.B) {
 		})
 	}
 }
+
+// An entry that keeps getting fields without writing a line stays bounded.
+func TestPendingFieldsAreBounded(t *testing.T) {
+	_, hook := atLevel(t, logrus.WarnLevel)
+	e := WithFields("request", "r1")
+	for i := 0; i < 1000; i++ {
+		e.WithField("step", i).Debug("dropped")
+	}
+	if e.pending != nil && e.pending.count > maxPendingFields {
+		t.Fatalf("pending chain grew to %d", e.pending.count)
+	}
+	e.Warn("kept")
+	if len(hook.fired) != 1 || hook.fired[0].Data["step"] != 999 || hook.fired[0].Data["request"] != "r1" {
+		t.Fatalf("fields lost when folding: %+v", hook.fired)
+	}
+}

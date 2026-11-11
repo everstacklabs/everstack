@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"runtime/debug"
 	"sort"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"golang.org/x/net/http/httpguts"
+	"golang.org/x/net/http2"
 	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -47,8 +49,15 @@ import (
 // grpc-go would have produced from the same response: the same header and
 // trailer metadata, the same status for a gRPC error, the same status for a
 // plain HTTP rejection from a middleware, and the same error when a handler
-// panics. directconn_equivalence_test.go runs both transports against the
-// same handlers and compares the two sides exactly.
+// panics. direct_equivalence_test.go runs both transports against the same
+// handlers and compares the two sides exactly.
+//
+// That includes what the HTTP/2 server does to a request before any handler
+// sees it (a caller's metadata becomes request headers): connection-specific
+// headers are answered with a 400, Expect, Cookie and Trailer are normalised,
+// and a declared Content-Length is enforced. The one deliberate difference is
+// compression: it is never offered, and a grpc-accept-encoding in the
+// caller's metadata is dropped, so no response arrives compressed.
 
 const (
 	// directMaxRecvBytes is grpc-go's default limit on a received message.
@@ -89,7 +98,7 @@ func WithDirectUnaryInterceptor(interceptor grpc.UnaryClientInterceptor) DirectO
 // passed to Serve directly. endpoint becomes the Host the handlers see, as it
 // is the :authority of a call made through DialOptions.
 func (l *Loopback) ClientConn(endpoint string, opts ...DirectOption) grpc.ClientConnInterface {
-	c := &directConn{loopback: l, authority: endpoint}
+	c := &directConn{loopback: l, authority: grpcAuthority(endpoint)}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -105,7 +114,7 @@ type directConn struct {
 
 var directUnaryDesc = &grpc.StreamDesc{}
 
-// Invoke makes a unary call. The handler runs on the caller's goroutine.
+// Invoke makes a unary call.
 func (c *directConn) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
 	if c.unary != nil {
 		return c.unary(ctx, method, args, reply, nil, c.invoke, opts...)
@@ -121,13 +130,14 @@ func (c *directConn) invoke(ctx context.Context, method string, args, reply any,
 	if err := call.SendMsg(args); err != nil {
 		return err
 	}
-	call.runInline()
 	return call.RecvMsg(reply)
 }
 
-// NewStream starts a streaming call. Its handler runs on its own goroutine,
-// started once the request is complete (or at once for a call whose request
-// is itself a stream).
+// NewStream starts a streaming call.
+//
+// Every call's handler runs on its own goroutine, started once the request is
+// complete (or at once for a call whose request is itself a stream), so the
+// caller can return as soon as its context ends whatever the handler does.
 func (c *directConn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 	call, err := c.newCall(ctx, desc, method, opts)
 	if err != nil {
@@ -150,17 +160,18 @@ type directCall struct {
 	begin  time.Time
 	header http.Header
 
-	handler   http.Handler
-	res       *directResponse
-	cancel    context.CancelFunc // ends the handler's context
-	stopWatch func() bool        // stops watching the caller's context
+	handler http.Handler
+	res     *directResponse
+	cancel  context.CancelFunc // ends the handler's context
 
 	mu        sync.Mutex
+	stopWatch func() bool        // stops watching the caller's context
 	request   []byte             // framed request of a call with a single request message
 	body      *directRequestPipe // request of a client-streaming call
 	sendDone  bool
 	started   bool
 	recvDone  bool // a message was already returned on a non-server-streaming call
+	received  bool // any message was returned
 	finalOnce sync.Once
 }
 
@@ -195,6 +206,12 @@ func (c *directConn) newCall(ctx context.Context, desc *grpc.StreamDesc, method 
 		return nil, call.finish(err)
 	}
 	call.header = header
+	if name, ok := connectionSpecificHeader(header); ok {
+		// An HTTP/2 server answers such a request itself, before any handler.
+		call.handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, fmt.Sprintf("request header %q is not valid in HTTP/2", name), http.StatusBadRequest)
+		})
+	}
 
 	// The handler's context starts from nothing, as a server's does: no value
 	// the caller's context holds (a tenant, a user, a trace) can reach the
@@ -205,10 +222,12 @@ func (c *directConn) newCall(ctx context.Context, desc *grpc.StreamDesc, method 
 	// A caller that goes away ends the handler's context, as a reset stream
 	// does on a real connection, and ends the call even if the caller never
 	// reads it to the end.
+	call.mu.Lock()
 	call.stopWatch = context.AfterFunc(ctx, func() {
 		cancel()
 		call.finish(statusFromContext(ctx))
 	})
+	call.mu.Unlock()
 	// grpc-go writes the request headers when the stream is created, before
 	// any message, and reports them then.
 	call.outHeader()
@@ -255,7 +274,10 @@ func requestHeader(ctx context.Context) (http.Header, error) {
 		header["Grpc-Timeout"] = []string{encodeGRPCTimeout(timeout)}
 	}
 	for key, values := range md {
-		if isReservedGRPCHeader(key) {
+		// Compression is never offered (an in-process call has nothing to
+		// save), so a caller cannot ask for it either: a handler answering a
+		// grpc-accept-encoding with compressed messages would fail the call.
+		if isReservedGRPCHeader(key) || key == "grpc-accept-encoding" {
 			continue
 		}
 		canonical := http.CanonicalHeaderKey(key)
@@ -328,9 +350,7 @@ func (call *directCall) closeSend() {
 		body.close()
 		return
 	}
-	if call.desc != directUnaryDesc {
-		call.start()
-	}
+	call.start()
 }
 
 // ensureStarted starts the handler for a caller that reads before it has
@@ -349,12 +369,62 @@ func (call *directCall) ensureStarted() {
 	call.start()
 }
 
-// request builds what the handlers are served.
+// httpRequest builds what the handlers are served: the request an HTTP/2
+// server makes of the headers and body a grpc-go client sends.
 func (call *directCall) httpRequest() *http.Request {
+	header := call.header
+	// What the server does to every request's headers.
+	if httpguts.HeaderValuesContainsToken(header["Expect"], "100-continue") {
+		delete(header, "Expect")
+	}
+	if cookies := header["Cookie"]; len(cookies) > 1 {
+		header["Cookie"] = []string{strings.Join(cookies, "; ")}
+	}
+	var trailer http.Header
+	for _, announced := range header["Trailer"] {
+		for _, name := range strings.Split(announced, ",") {
+			name = textproto.CanonicalMIMEHeaderKey(textproto.TrimString(name))
+			switch name {
+			case "Transfer-Encoding", "Trailer", "Content-Length":
+			default:
+				if trailer == nil {
+					trailer = make(http.Header)
+				}
+				trailer[name] = nil
+			}
+		}
+	}
+	delete(header, "Trailer")
+
+	contentLength := int64(-1)
+	if values, ok := header["Content-Length"]; ok {
+		// Not sent by grpc-go itself, but a caller's metadata can carry it,
+		// and the server then holds the request body to it.
+		contentLength = 0
+		if declared, err := strconv.ParseUint(values[0], 10, 63); err == nil {
+			contentLength = int64(declared)
+		}
+	}
+
 	var body io.ReadCloser
-	if call.body != nil {
+	sent := int64(len(call.request))
+	switch {
+	case call.body != nil:
 		body = call.body
-	} else {
+	case contentLength >= 0 && sent > contentLength:
+		// The server stops at the first DATA frame that would go past the
+		// declared length and resets the stream (see serve).
+		accepted := min(sent, contentLength/http2MaxDataFrame*http2MaxDataFrame)
+		body = io.NopCloser(io.MultiReader(
+			bytes.NewReader(call.request[:accepted]),
+			errorReader{fmt.Errorf("sender tried to send more than declared Content-Length of %d bytes", contentLength)},
+		))
+	case contentLength > sent:
+		body = io.NopCloser(io.MultiReader(
+			bytes.NewReader(call.request),
+			errorReader{fmt.Errorf("request declared a Content-Length of %d but only wrote %d bytes", contentLength, sent)},
+		))
+	default:
 		body = io.NopCloser(bytes.NewReader(call.request))
 	}
 	req := &http.Request{
@@ -363,14 +433,51 @@ func (call *directCall) httpRequest() *http.Request {
 		Proto:         "HTTP/2.0",
 		ProtoMajor:    2,
 		ProtoMinor:    0,
-		Header:        call.header,
+		Header:        header,
 		Body:          body,
-		ContentLength: -1,
+		ContentLength: contentLength,
+		Trailer:       trailer,
 		Host:          call.conn.authority,
 		RemoteAddr:    loopbackAddr.String(),
 		RequestURI:    call.method,
 	}
 	return req.WithContext(call.res.ctx)
+}
+
+// http2MaxDataFrame is the DATA frame size grpc-go writes a request in.
+const http2MaxDataFrame = 16384
+
+// declaredLengthExceeded reports whether the request is longer than the
+// Content-Length it declared, which an HTTP/2 server answers by resetting the
+// stream.
+func (call *directCall) declaredLengthExceeded() bool {
+	values, ok := call.header["Content-Length"]
+	if !ok || call.body != nil {
+		return false
+	}
+	declared, err := strconv.ParseUint(values[0], 10, 63)
+	if err != nil {
+		declared = 0
+	}
+	return uint64(len(call.request)) > declared
+}
+
+type errorReader struct{ err error }
+
+func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
+
+// connectionSpecificHeader returns the first header HTTP/2 does not allow in
+// a request, in the order an HTTP/2 server checks them.
+func connectionSpecificHeader(h http.Header) (string, bool) {
+	for _, name := range []string{"Connection", "Keep-Alive", "Proxy-Connection", "Transfer-Encoding", "Upgrade"} {
+		if _, ok := h[name]; ok {
+			return name, true
+		}
+	}
+	if te := h["Te"]; len(te) > 1 || (len(te) == 1 && te[0] != "trailers" && te[0] != "") {
+		return "Te", true
+	}
+	return "", false
 }
 
 // start runs the handler on its own goroutine.
@@ -383,20 +490,7 @@ func (call *directCall) start() {
 	call.started = true
 	call.mu.Unlock()
 
-	call.res.msgs = make(chan directMessage, directStreamBuffer)
 	go call.serve(call.httpRequest())
-}
-
-// runInline runs the handler on the caller's goroutine. Only for unary calls,
-// whose response is at most one message.
-func (call *directCall) runInline() {
-	call.mu.Lock()
-	call.started = true
-	call.sendDone = true
-	call.mu.Unlock()
-
-	call.res.inline = true
-	call.serve(call.httpRequest())
 }
 
 func (call *directCall) outHeader() {
@@ -426,6 +520,11 @@ func (call *directCall) serve(req *http.Request) {
 			res.abort(status.New(codes.Internal, "stream terminated by RST_STREAM with error code: INTERNAL_ERROR"))
 		}
 	}()
+	if call.declaredLengthExceeded() {
+		// The server has reset the stream: the client has its status, and
+		// nothing the handler writes reaches it.
+		res.reset(status.New(codes.Internal, "stream terminated by RST_STREAM with error code: PROTOCOL_ERROR"))
+	}
 	call.handler.ServeHTTP(res, req)
 	res.end()
 }
@@ -473,9 +572,6 @@ func (call *directCall) Context() context.Context { return call.ctx }
 // returns io.EOF for a successful call and the call's status otherwise.
 func (call *directCall) RecvMsg(m any) error {
 	res := call.res
-	if res.inline {
-		return call.recvInline(m)
-	}
 	call.ensureStarted()
 	if !call.desc.ServerStreams {
 		call.mu.Lock()
@@ -488,7 +584,14 @@ func (call *directCall) RecvMsg(m any) error {
 	select {
 	case msg, ok := <-res.msgs:
 		if !ok {
-			return call.finish(res.result())
+			err := res.result()
+			call.mu.Lock()
+			received := call.received
+			call.mu.Unlock()
+			if err == io.EOF && !call.desc.ServerStreams && !received {
+				err = status.Error(codes.Internal, "cardinality violation: received no response message from non-server-streaming RPC")
+			}
+			return call.finish(err)
 		}
 		if msg.fail != nil {
 			return call.finish(msg.fail.Err())
@@ -496,6 +599,9 @@ func (call *directCall) RecvMsg(m any) error {
 		if err := call.decode(msg.data, m); err != nil {
 			return call.finish(err)
 		}
+		call.mu.Lock()
+		call.received = true
+		call.mu.Unlock()
 		if call.desc.ServerStreams {
 			return nil
 		}
@@ -520,44 +626,14 @@ func (call *directCall) RecvMsg(m any) error {
 		case <-call.ctx.Done():
 			return call.finish(statusFromContext(call.ctx))
 		}
+	case <-res.rejected:
+		// The client refused the response headers and reset the stream: the
+		// status is known now, whatever the handler goes on doing.
+		_, rejected := res.header()
+		return call.finish(rejected.Err())
 	case <-call.ctx.Done():
 		return call.finish(statusFromContext(call.ctx))
 	}
-}
-
-// recvInline is RecvMsg for a call whose handler has already run to the end.
-func (call *directCall) recvInline(m any) error {
-	res := call.res
-	if call.ctx.Err() != nil {
-		return call.finish(statusFromContext(call.ctx))
-	}
-	if len(res.inlineMsgs) == 0 {
-		err := res.result()
-		if err == io.EOF {
-			// The handler reported success without sending the one response
-			// a unary call must have.
-			err = status.Error(codes.Internal, "cardinality violation: received no response message from non-server-streaming RPC")
-		}
-		return call.finish(err)
-	}
-	first := res.inlineMsgs[0]
-	if first.fail != nil {
-		return call.finish(first.fail.Err())
-	}
-	if err := call.decode(first.data, m); err != nil {
-		return call.finish(err)
-	}
-	if len(res.inlineMsgs) > 1 {
-		if second := res.inlineMsgs[1]; second.fail != nil {
-			return call.finish(second.fail.Err())
-		}
-		return call.finish(status.Error(codes.Internal, "grpc: client streaming protocol violation: get <nil>, want <EOF>"))
-	}
-	if err := res.result(); err != io.EOF {
-		return call.finish(err)
-	}
-	call.finish(io.EOF)
-	return nil
 }
 
 func (call *directCall) decode(data []byte, m any) error {
@@ -582,8 +658,16 @@ func (call *directCall) decode(data []byte, m any) error {
 // It returns err so call sites can return through it.
 func (call *directCall) finish(err error) error {
 	call.finalOnce.Do(func() {
-		if call.stopWatch != nil {
-			call.stopWatch()
+		call.mu.Lock()
+		stopWatch, body := call.stopWatch, call.body
+		call.mu.Unlock()
+		if stopWatch != nil {
+			stopWatch()
+		}
+		if body != nil {
+			// A request still being read is cut off, as a reset stream cuts
+			// off a request body.
+			body.abandon()
 		}
 		if call.cancel != nil {
 			call.cancel()
@@ -640,12 +724,9 @@ type directResponse struct {
 
 	handlerHeader http.Header
 
-	// inline: the handler runs on the caller's goroutine, so messages are
-	// collected instead of handed over.
-	inline     bool
-	inlineMsgs []directMessage
-	msgs       chan directMessage
-	done       chan struct{} // closed once the response has ended
+	msgs     chan directMessage
+	done     chan struct{} // closed once the response has ended
+	rejected chan struct{} // closed if the client refuses the response headers
 
 	// Handler side only.
 	wroteHeader bool
@@ -694,7 +775,9 @@ func newDirectResponse(ctx context.Context, cancel context.CancelFunc) *directRe
 		cancel:        cancel,
 		handlerHeader: make(http.Header, 8),
 		headerReady:   make(chan struct{}),
+		msgs:          make(chan directMessage, directStreamBuffer),
 		done:          make(chan struct{}),
+		rejected:      make(chan struct{}),
 	}
 }
 
@@ -845,10 +928,6 @@ func (r *directResponse) receive(p []byte) error {
 
 // deliver hands one message to the caller.
 func (r *directResponse) deliver(msg directMessage) error {
-	if r.inline {
-		r.inlineMsgs = append(r.inlineMsgs, msg)
-		return nil
-	}
 	select {
 	case r.msgs <- msg:
 		return nil
@@ -901,6 +980,7 @@ func (r *directResponse) sendHeaders(chunkLen int) {
 	if rejected != nil && !endStream {
 		// The client resets a stream whose headers it refuses.
 		r.failed = true
+		close(r.rejected)
 		r.cancel()
 	}
 }
@@ -1041,6 +1121,21 @@ func (r *directResponse) end() {
 	r.close()
 }
 
+// reset is the stream being reset under a handler that is still running: the
+// caller fails with st at once and the handler's writes go nowhere.
+func (r *directResponse) reset(st *status.Status) {
+	r.mu.Lock()
+	if !r.headersSent {
+		r.headersSent = true
+		r.headerErr = st
+		close(r.headerReady)
+	}
+	r.mu.Unlock()
+	r.failed = true
+	close(r.rejected)
+	r.cancel()
+}
+
 // abort closes the response after the handler panicked. The server discards
 // what was still buffered and resets the stream; st is what the client
 // reports for that.
@@ -1062,9 +1157,7 @@ func (r *directResponse) abort(st *status.Status) {
 
 func (r *directResponse) close() {
 	r.cancel()
-	if r.msgs != nil {
-		close(r.msgs)
-	}
+	close(r.msgs)
 	close(r.done)
 }
 
@@ -1401,11 +1494,12 @@ func unmarshalGRPC(data []byte, m any) error {
 // directRequestPipe is the request body of a client-streaming call: frames
 // written by SendMsg, read by the handler.
 type directRequestPipe struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	buf    []byte
-	closed bool // no more frames will be written
-	gone   bool // the reader stopped reading
+	mu        sync.Mutex
+	cond      *sync.Cond
+	buf       []byte
+	closed    bool // no more frames will be written
+	gone      bool // the reader stopped reading
+	abandoned bool // the call ended with the request unfinished
 }
 
 func newDirectRequestPipe() *directRequestPipe {
@@ -1421,7 +1515,7 @@ func (p *directRequestPipe) write(caller, handler context.Context, frame []byte)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed || p.gone {
+	if p.closed || p.gone || p.abandoned {
 		return errDirectCallEnded
 	}
 	p.buf = append(p.buf, frame...)
@@ -1436,12 +1530,32 @@ func (p *directRequestPipe) close() {
 	p.cond.Broadcast()
 }
 
+// abandon ends a request whose call is over. What was queued can still be
+// read; after it the reader gets the error an HTTP/2 server gives a handler
+// whose client went away.
+func (p *directRequestPipe) abandon() {
+	p.mu.Lock()
+	if !p.closed {
+		p.abandoned = true
+	}
+	p.mu.Unlock()
+	p.cond.Broadcast()
+}
+
+// errDirectRequestCancelled is what an HTTP/2 server's request body returns
+// once the client has reset the stream (stream IDs differ on a real
+// connection). Connect reads it as a cancellation.
+var errDirectRequestCancelled error = http2.StreamError{StreamID: 1, Code: http2.ErrCodeCancel}
+
 // Read blocks until a frame is queued or the request ends.
 func (p *directRequestPipe) Read(b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for len(p.buf) == 0 {
-		if p.closed || p.gone {
+		switch {
+		case p.abandoned:
+			return 0, errDirectRequestCancelled
+		case p.closed || p.gone:
 			return 0, io.EOF
 		}
 		p.cond.Wait()
@@ -1458,4 +1572,40 @@ func (p *directRequestPipe) Close() error {
 	p.mu.Unlock()
 	p.cond.Broadcast()
 	return nil
+}
+
+// grpcAuthority is the :authority grpc-go gives a passthrough target's
+// endpoint: localhost for an endpoint that is only a port, and anything an
+// authority may not contain percent-encoded.
+func grpcAuthority(endpoint string) string {
+	if strings.HasPrefix(endpoint, ":") {
+		return "localhost" + encodeAuthority(endpoint)
+	}
+	return encodeAuthority(endpoint)
+}
+
+func encodeAuthority(authority string) string {
+	const upperhex = "0123456789ABCDEF"
+	shouldEscape := func(c byte) bool {
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' {
+			return false
+		}
+		switch c {
+		case '-', '_', '.', '~', '!', '$', '&', '\'', '(', ')', '*', '+', ',', ';', '=', ':', '[', ']', '@':
+			return false
+		}
+		return true
+	}
+	var b strings.Builder
+	for i := 0; i < len(authority); i++ {
+		c := authority[i]
+		if shouldEscape(c) {
+			b.WriteByte('%')
+			b.WriteByte(upperhex[c>>4])
+			b.WriteByte(upperhex[c&15])
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }

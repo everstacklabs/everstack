@@ -69,12 +69,19 @@ type fieldNode struct {
 	count int // nodes in the chain ending at this one
 }
 
+// maxPendingFields bounds the chain on an entry that keeps getting fields
+// without writing a line, as the field map it replaces was bounded by its keys.
+const maxPendingFields = 32
+
 func (e *Entry) push(key string, value interface{}) {
 	count := 1
 	if e.pending != nil {
 		count = e.pending.count + 1
 	}
 	e.pending = &fieldNode{key: key, value: value, prev: e.pending, count: count}
+	if count > maxPendingFields {
+		e.entry()
+	}
 }
 
 // entry returns the logrus entry carrying every field added so far.
