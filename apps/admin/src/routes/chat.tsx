@@ -23,7 +23,10 @@ import {
 } from '@/components/deployments/agents/mention-composer-input'
 import { Button } from '@everstack/ui/components'
 import { QuickTopics } from '@/components/home/quick-topics'
-import { AssistantSetupCard } from '@/components/home/assistant-setup'
+import {
+  AssistantSetupCard,
+  useStickyError,
+} from '@/components/home/assistant-setup'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { cn } from '@/lib/utils'
 import { EverstackLogo } from '@/components/brand/everstack-logo'
@@ -64,6 +67,8 @@ function ChatPage() {
     retry: (count, err) => !(err instanceof NoModelProviderError) && count < 2,
   })
   const platformAgentId = platformAgent?.id ?? ''
+  // Held across refetches, so the setup card survives its own retry.
+  const platformAgentError = useStickyError(agentError, !!platformAgentId)
 
   // Persist last active session
   useEffect(() => {
@@ -103,7 +108,7 @@ function ChatPage() {
     <NewChatView
       platformAgentId={platformAgentId}
       isPlatformAgentLoading={isAgentLoading}
-      platformAgentError={agentError instanceof Error ? agentError : null}
+      platformAgentError={platformAgentError}
       retryPlatformAgent={async () =>
         Boolean((await refetchPlatformAgent()).data)
       }
@@ -330,18 +335,18 @@ function NewChatView({
 
         {/* Nothing can take a message yet: say why and hold the fix,
             instead of a send button that does nothing. */}
-        {!effectiveAgentId && !isPlatformAgentLoading && !isUserAgentsLoading ? (
-          platformAgentError ? (
-            <AssistantSetupCard
-              error={platformAgentError}
-              retry={retryPlatformAgent}
-            />
-          ) : (
-            <div className="rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs text-white/50 light:text-black/50 text-center">
-              No agents available yet. Create one in Agents to start chatting.
-            </div>
-          )
-        ) : platformAgentError && !platformAgentId ? (
+        {!effectiveAgentId && platformAgentError && !isUserAgentsLoading ? (
+          // Not gated on the assistant loading: the card stays up while its
+          // own retry re-resolves the assistant.
+          <AssistantSetupCard
+            error={platformAgentError}
+            retry={retryPlatformAgent}
+          />
+        ) : !effectiveAgentId && !isPlatformAgentLoading && !isUserAgentsLoading ? (
+          <div className="rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs text-white/50 light:text-black/50 text-center">
+            No agents available yet. Create one in Agents to start chatting.
+          </div>
+        ) : effectiveAgentId && platformAgentError && !platformAgentId ? (
           <div className="flex items-start gap-2 rounded border border-warning-border bg-warning-surface/60 px-3 py-2 text-xs text-warning/80">
             <AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
             <div className="min-w-0 space-y-0.5">

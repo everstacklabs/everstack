@@ -424,6 +424,22 @@ describe('sendAgentTestRequest', () => {
     expect(result).toMatchObject({ ok: false, kind: 'unreachable' })
   })
 
+  // A 200 is not a reply on its own: only a completed turn is.
+  it.each([
+    ['no turn in the body', JSON.stringify({})],
+    ['a turn still running', turnReply({ status: 2 })],
+    ['a body that is not JSON', 'upstream timeout'],
+  ])('never shows %s as a working reply', async (_name, body) => {
+    const gw = agentGateway(
+      new Response(SESSION_OPENED, { status: 200 }),
+      new Response(body, { status: 200 }),
+    )
+    const result = await sendAgentTestRequest({ ...AGENT_INPUT, fetchImpl: gw.fetchImpl })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.title).toBe('Your agent did not finish the turn')
+  })
+
   it('says so when the agent finishes without text', async () => {
     const gw = agentGateway(
       new Response(SESSION_OPENED, { status: 200 }),

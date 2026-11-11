@@ -12,7 +12,7 @@ import {
 import { PinnedAgents } from './pinned-agents'
 import { RecentSessions } from './recent-sessions'
 import { QuickTopics } from './quick-topics'
-import { AssistantSetupCard } from './assistant-setup'
+import { AssistantSetupCard, useStickyError } from './assistant-setup'
 import {
   getOrCreatePlatformAgent,
   NoModelProviderError,
@@ -59,6 +59,8 @@ export function HomePage() {
   // The assistant, or the user's own first agent when the assistant could
   // not start: a message always has somewhere to go if anything can take it.
   const agentId = platformAgent?.id || firstAgentId || ''
+  // Held across refetches, so the setup card survives its own retry.
+  const setupError = useStickyError(assistantError, !!agentId)
 
   const [userInput, setUserInput] = useState('')
   const [model, setModel] = useState('')
@@ -145,10 +147,6 @@ export function HomePage() {
   // Still resolving the assistant: the send button waits rather than
   // swallowing the message.
   const resolving = !agentId && (assistantLoading || !orgId)
-  const setupError =
-    !agentId && !resolving && assistantError instanceof Error
-      ? assistantError
-      : null
 
   return (
     <div className="flex h-full flex-col items-center justify-center overflow-y-auto scrollbar-macos">

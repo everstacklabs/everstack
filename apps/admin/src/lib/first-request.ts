@@ -523,7 +523,7 @@ export async function sendTestRequest({
 const API_KEY_HEADER = 'x-evs-api-key'
 
 // TurnStatus on the REST surface arrives as a number (grpc-gateway) or, on
-// some encoders, as its enum name. 4 is TURN_STATUS_FAILED.
+// some encoders, as its enum name. 3 is TURN_STATUS_COMPLETED, 4 is FAILED.
 function turnFailed(turn: any): boolean {
   const status = turn?.status
   return (
@@ -531,6 +531,14 @@ function turnFailed(turn: any): boolean {
     status === 'TURN_STATUS_FAILED' ||
     (typeof turn?.error === 'string' && turn.error.trim() !== '')
   )
+}
+
+// Only a finished turn counts as a reply. Anything else (no turn in the
+// body, or one still pending or running) must not be shown as "Works".
+function turnCompleted(turn: any): boolean {
+  if (!turn || typeof turn !== 'object' || turnFailed(turn)) return false
+  const status = turn.status
+  return status === 3 || status === 'TURN_STATUS_COMPLETED'
 }
 
 /**
@@ -709,6 +717,16 @@ export async function sendAgentTestRequest({
   }
   if (turnFailed(turn)) {
     return describeAgentTurnError(typeof turn?.error === 'string' ? turn.error : '')
+  }
+  if (!turnCompleted(turn)) {
+    return {
+      ok: false,
+      kind: 'failed',
+      raw: prettyRaw(ran.raw),
+      title: 'Your agent did not finish the turn',
+      detail:
+        'The gateway answered, but without a finished turn. Send again in a moment.',
+    }
   }
   const output = turn?.assistant_output ?? turn?.assistantOutput
   const reply =
