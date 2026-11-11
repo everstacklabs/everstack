@@ -534,7 +534,19 @@ func orgAdminWriteAllowed(ctx context.Context, procedure string) error {
 // orgAdminWriteProcedures are the procedures orgAdminWriteAllowed gates: the
 // login token's admin set plus shared DDL the login token cannot reach at all.
 var orgAdminWriteProcedures = func() map[string]bool {
-	set := map[string]bool{memorypbconnect.MemoryServiceSetupPgVectorProcedure: true}
+	set := map[string]bool{
+		memorypbconnect.MemoryServiceSetupPgVectorProcedure: true,
+		// Per-provider upstream keys: adding one routes the organization's
+		// traffic through the caller's own provider account; the others
+		// reweight, disable or remove keys.
+		providersconnect.ProvidersServiceAddProviderAPIKeyProcedure:    true,
+		providersconnect.ProvidersServiceUpdateAPIKeyWeightProcedure:   true,
+		providersconnect.ProvidersServiceToggleAPIKeyProcedure:         true,
+		providersconnect.ProvidersServiceDeleteProviderAPIKeyProcedure: true,
+		// Whole-gateway configuration (self-hosted; managed refuses these).
+		providersconnect.ProvidersServiceSaveConfigYAMLProcedure: true,
+		providersconnect.ProvidersServiceReloadConfigProcedure:   true,
+	}
 	for procedure := range cliBearerOrgAdminProcedures {
 		set[procedure] = true
 	}

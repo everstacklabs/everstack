@@ -28,6 +28,12 @@ func TestOrgAdminWriteAllowed(t *testing.T) {
 		"/everstack.providers.v1.ProvidersService/ToggleProvider",
 		"/everstack.providers.v1.ProvidersService/DeleteProviderConfiguration",
 		"/everstack.memory.v1.MemoryService/SetupPgVector",
+		"/everstack.providers.v1.ProvidersService/AddProviderAPIKey",
+		"/everstack.providers.v1.ProvidersService/UpdateAPIKeyWeight",
+		"/everstack.providers.v1.ProvidersService/ToggleAPIKey",
+		"/everstack.providers.v1.ProvidersService/DeleteProviderAPIKey",
+		"/everstack.providers.v1.ProvidersService/SaveConfigYAML",
+		"/everstack.providers.v1.ProvidersService/ReloadConfig",
 	}
 	denied := func(err error) bool { return connect.CodeOf(err) == connect.CodePermissionDenied }
 
@@ -70,6 +76,8 @@ func TestOrgAdminWriteAllowed(t *testing.T) {
 		for _, proc := range []string{
 			"/everstack.api_key.v1.ApiKeyService/ListApiKeys",
 			"/everstack.providers.v1.ProvidersService/ListConfiguredProviders",
+			"/everstack.providers.v1.ProvidersService/ListProviderAPIKeys",
+			"/everstack.providers.v1.ProvidersService/GetConfigYAML",
 			"/everstack.memory.v1.MemoryService/CreateCollection",
 			"/everstack.agents.v1.AgentsService/CreateAgent",
 		} {
