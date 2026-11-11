@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -4125,20 +4126,34 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 	}
 
 	err := server.Shutdown(ctx)
+	// The bot-activity flush and the event-writer drain are independent, so
+	// they run together: one after the other, their worst cases (15 s and
+	// eventsDrainTimeout) on top of the drains above overran the pod's
+	// termination grace period, and the last one was cut off by SIGKILL.
+	var flushes sync.WaitGroup
 	if globalActivityRecorder != nil {
-		flushCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		if flushErr := globalActivityRecorder.Stop(flushCtx); flushErr != nil {
-			logger.WithError(flushErr).Warn("bot activity shutdown flush did not finish")
-		}
-		cancel()
+		flushes.Add(1)
+		go func() {
+			defer flushes.Done()
+			flushCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if flushErr := globalActivityRecorder.Stop(flushCtx); flushErr != nil {
+				logger.WithError(flushErr).Warn("bot activity shutdown flush did not finish")
+			}
+		}()
 	}
 	if globalEventsShutdown != nil {
-		drainCtx, cancel := context.WithTimeout(context.Background(), eventsDrainTimeout)
-		if drainErr := globalEventsShutdown(drainCtx); drainErr != nil {
-			logger.WithFields("error", drainErr.Error()).Error("event writer drain failed; buffered events lost")
-		}
-		cancel()
+		flushes.Add(1)
+		go func() {
+			defer flushes.Done()
+			drainCtx, cancel := context.WithTimeout(context.Background(), eventsDrainTimeout)
+			defer cancel()
+			if drainErr := globalEventsShutdown(drainCtx); drainErr != nil {
+				logger.WithFields("error", drainErr.Error()).Error("event writer drain failed; buffered events lost")
+			}
+		}()
 	}
+	flushes.Wait()
 	if err != nil {
 		return fmt.Errorf("could not shutdown gracefully: %w", err)
 	}
