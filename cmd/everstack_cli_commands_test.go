@@ -6,6 +6,67 @@ import (
 	"testing"
 )
 
+func TestUserFacingCommandsAcceptGlobalFlags(t *testing.T) {
+	commands := [][]string{
+		{"agents"},
+		{"sandbox"},
+		{"memory"},
+		{"auth"},
+		{"config"},
+		{"init"},
+		{"deploy"},
+		{"login"},
+		{"logout"},
+		{"whoami"},
+		{"version"},
+		{"completion", "zsh"},
+	}
+
+	for _, path := range commands {
+		name := strings.Join(path, " ")
+		t.Run(name, func(t *testing.T) {
+			root := New(io.Discard, strings.NewReader(""), nil, nil)
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			args := append([]string{"--no-update-check"}, path...)
+			args = append(args,
+				"--api-url", "https://example.invalid",
+				"--api-key", "test-key",
+				"--tenant-id", "test-tenant",
+				"--output", "json",
+				"--yes",
+				"--no-color",
+				"--help",
+			)
+			root.SetArgs(args)
+			if err := root.Execute(); err != nil {
+				t.Fatalf("evs %s with global flags: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestConnectionFlagsKeepExistingPositions(t *testing.T) {
+	commands := [][]string{
+		{"agents", "--api-url", "https://example.invalid", "run", "--help"},
+		{"deploy", "--api-url", "https://example.invalid", "--help"},
+		{"sandbox", "--api-key", "test-key", "list", "--help"},
+		{"memory", "--tenant-id", "test-tenant", "collections", "list", "--help"},
+	}
+
+	for _, args := range commands {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			root := New(io.Discard, strings.NewReader(""), nil, nil)
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetArgs(append([]string{"--no-update-check"}, args...))
+			if err := root.Execute(); err != nil {
+				t.Fatalf("evs %s: %v", strings.Join(args, " "), err)
+			}
+		})
+	}
+}
+
 func TestRootRegistersProjectDeploymentCommands(t *testing.T) {
 	root := New(io.Discard, strings.NewReader(""), nil, nil)
 

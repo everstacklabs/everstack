@@ -6,35 +6,17 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	cliclient "github.com/everstacklabs/everstack/internal/cli/client"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	"github.com/spf13/cobra"
 )
 
-var (
-	apiURL   string
-	apiKey   string
-	tenantID string
-)
-
-func newClient() *Client {
-	resolved, err := cliruntime.Resolve(cliruntime.Overrides{
-		APIURL:   apiURL,
-		APIKey:   apiKey,
-		TenantID: tenantID,
-	})
+func newClient(cmd *cobra.Command) *Client {
+	factory, resolved, err := cmdutil.NewFactory(cmd, cliruntime.Overrides{}, 0)
 	client := NewClient(resolved.APIURL, resolved.APIKey)
 	client.initErr = err
 	client.tenantID = resolved.TenantID
 	if err == nil {
-		factory := cliclient.New(cliclient.Options{
-			APIURL:            resolved.APIURL,
-			AccessToken:       resolved.AccessToken,
-			AccessTokenSource: resolved.AccessTokenSource,
-			APIKey:            resolved.APIKey,
-			OrgID:             resolved.OrgID,
-			TenantID:          resolved.TenantID,
-		})
 		client.httpClient = factory.HTTPClient()
 	}
 	return client
@@ -47,10 +29,6 @@ func New() *cobra.Command {
 		Short: "Manage memory stores, collections, and documents",
 		Long:  "CLI for managing vector memory collections, adding documents, querying, and viewing analytics.",
 	}
-
-	cmd.PersistentFlags().StringVar(&apiURL, "api-url", "", "API server base URL (env: EVS_API_URL; default: active context)")
-	cmd.PersistentFlags().StringVar(&apiKey, "api-key", "", "API key override (env: EVS_API_KEY; default: active login)")
-	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", "", "tenant ID override (env: EVS_TENANT_ID)")
 
 	cmd.AddCommand(newCollectionsCmd())
 	cmd.AddCommand(newQueryCmd())
@@ -82,8 +60,11 @@ func newCollectionsListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List all collections",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			colls, err := newClient().ListCollections(tenantID)
+			colls, err := newClient(cmd).ListCollections("")
 			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, colls); handled || err != nil {
 				return err
 			}
 
@@ -110,8 +91,11 @@ func newCollectionsGetCmd() *cobra.Command {
 		Short: "Get collection details",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := newClient().GetCollection(tenantID, args[0])
+			c, err := newClient(cmd).GetCollection("", args[0])
 			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, c); handled || err != nil {
 				return err
 			}
 
@@ -151,13 +135,16 @@ func newCollectionsCreateCmd() *cobra.Command {
 		Short: "Create a collection",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			coll, err := newClient().CreateCollection(tenantID, args[0], CreateCollectionOpts{
+			coll, err := newClient(cmd).CreateCollection("", args[0], CreateCollectionOpts{
 				Description:        description,
 				EmbeddingModel:     model,
 				EmbeddingDimension: dimension,
 				DistanceMetric:     metric,
 			})
 			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, coll); handled || err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Created collection %q (model=%s, dimension=%d, metric=%s)\n",
@@ -180,7 +167,10 @@ func newCollectionsDeleteCmd() *cobra.Command {
 		Short: "Delete a collection",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := newClient().DeleteCollection(tenantID, args[0]); err != nil {
+			if err := newClient(cmd).DeleteCollection("", args[0]); err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]interface{}{"deleted": args[0]}); handled || err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Deleted collection %q\n", args[0])
@@ -202,8 +192,11 @@ func newQueryCmd() *cobra.Command {
 		Short: "Query a collection",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			results, err := newClient().QueryCollection(tenantID, args[0], args[1], topK, minScore)
+			results, err := newClient(cmd).QueryCollection("", args[0], args[1], topK, minScore)
 			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, results); handled || err != nil {
 				return err
 			}
 
@@ -262,8 +255,14 @@ func newAddCmd() *cobra.Command {
 				Content: text,
 				Source:  source,
 			}
-			docIDs, chunks, err := newClient().AddDocuments(tenantID, args[0], []DocumentInput{doc}, chunkSize)
+			docIDs, chunks, err := newClient(cmd).AddDocuments("", args[0], []DocumentInput{doc}, chunkSize)
 			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]interface{}{
+				"document_ids":   docIDs,
+				"chunks_created": chunks,
+			}); handled || err != nil {
 				return err
 			}
 
@@ -295,8 +294,11 @@ func newAnalyticsCmd() *cobra.Command {
 		Use:   "analytics",
 		Short: "View memory analytics",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			summary, err := newClient().GetAnalytics(tenantID, from, to)
+			summary, err := newClient(cmd).GetAnalytics("", from, to)
 			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, summary); handled || err != nil {
 				return err
 			}
 
@@ -347,8 +349,11 @@ func newSetupCmd() *cobra.Command {
 		Use:   "setup",
 		Short: "Setup pgvector extension and embedding column",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			msg, err := newClient().SetupPgVector()
+			msg, err := newClient(cmd).SetupPgVector()
 			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]interface{}{"message": msg}); handled || err != nil {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), msg)

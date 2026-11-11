@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	"github.com/spf13/cobra"
 )
 
@@ -39,9 +40,6 @@ func newCreateCmd() *cobra.Command {
 		Short: "Create a sandbox instance",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload := map[string]interface{}{}
-			if tenantID != "" {
-				payload["tenant_id"] = tenantID
-			}
 			if sessionID != "" {
 				payload["session_id"] = sessionID
 			}
@@ -91,13 +89,13 @@ func newCreateCmd() *cobra.Command {
 				payload["ssh_enabled"] = sshEnabled
 			}
 
-			resp, err := newClient().CreateSandbox(payload)
+			resp, err := newClient(cmd).CreateSandbox(payload)
 			if err != nil {
 				return err
 			}
 
-			if outputJSON {
-				return writeJSON(cmd, resp)
+			if handled, err := cmdutil.PrintStructured(cmd, resp); handled || err != nil {
+				return err
 			}
 
 			fmt.Fprintf(cmd.OutOrStdout(), "Sandbox created: %s\n", stringField(resp, "id"))
@@ -137,13 +135,13 @@ func newListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List sandbox instances",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			instances, total, err := newClient().ListSandboxInstances(status, limit, offset)
+			instances, total, err := newClient(cmd).ListSandboxInstances(status, limit, offset)
 			if err != nil {
 				return err
 			}
 
-			if outputJSON {
-				return writeJSON(cmd, map[string]interface{}{"instances": instances, "total": total})
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]interface{}{"instances": instances, "total": total}); handled || err != nil {
+				return err
 			}
 
 			if len(instances) == 0 {
@@ -181,13 +179,13 @@ func newGetCmd() *cobra.Command {
 		Short: "Get sandbox details",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			inst, err := newClient().GetSandboxInstance(args[0])
+			inst, err := newClient(cmd).GetSandboxInstance(args[0])
 			if err != nil {
 				return err
 			}
 
-			if outputJSON {
-				return writeJSON(cmd, inst)
+			if handled, err := cmdutil.PrintStructured(cmd, inst); handled || err != nil {
+				return err
 			}
 
 			fmt.Fprintf(cmd.OutOrStdout(), "ID: %s\n", stringField(inst, "id"))
@@ -209,12 +207,12 @@ func newOverviewCmd() *cobra.Command {
 		Use:   "overview",
 		Short: "Get sandbox subsystem overview",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			overview, err := newClient().GetSandboxOverview()
+			overview, err := newClient(cmd).GetSandboxOverview()
 			if err != nil {
 				return err
 			}
-			if outputJSON {
-				return writeJSON(cmd, overview)
+			if handled, err := cmdutil.PrintStructured(cmd, overview); handled || err != nil {
+				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Backend: %s\n", stringField(overview, "backend"))
 			fmt.Fprintf(cmd.OutOrStdout(), "Healthy: %v\n", boolField(overview, "healthy"))
@@ -239,7 +237,7 @@ func newExecCmd() *cobra.Command {
 		Short: "Execute a command in a sandbox (phase 0 scaffold endpoint)",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireScaffoldScope(); err != nil {
+			if err := requireScaffoldScope(cmd); err != nil {
 				return err
 			}
 			env, err := parseEnvPairs(envPairs)
@@ -260,7 +258,7 @@ func newExecCmd() *cobra.Command {
 				payload["env"] = env
 			}
 
-			resp, err := newClient().ExecSandboxCommand(args[0], payload)
+			resp, err := newClient(cmd).ExecSandboxCommand(args[0], payload)
 			if err != nil {
 				if isEndpointMissing(err) {
 					return missingEndpointError("mf sandbox exec", "POST /v1/sandbox/instances/{sandbox_id}/exec")
@@ -268,8 +266,8 @@ func newExecCmd() *cobra.Command {
 				return err
 			}
 
-			if outputJSON {
-				return writeJSON(cmd, resp)
+			if handled, err := cmdutil.PrintStructured(cmd, resp); handled || err != nil {
+				return err
 			}
 
 			stdout := stringField(resp, "stdout")
@@ -323,7 +321,7 @@ func newLogsCmd() *cobra.Command {
 		Short: "Stream sandbox logs",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := newClient()
+			client := newClient(cmd)
 			resolvedSession := sessionID
 			if resolvedSession == "" {
 				var err error
@@ -370,7 +368,7 @@ func newStatsCmd() *cobra.Command {
 		Short: "Get sandbox stats",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := newClient()
+			client := newClient(cmd)
 			resolvedSession := sessionID
 			if resolvedSession == "" {
 				var err error
@@ -385,9 +383,8 @@ func newStatsCmd() *cobra.Command {
 					if eventType == "error" {
 						return fmt.Errorf("stats stream error: %s", data)
 					}
-					if outputJSON {
-						fmt.Fprintln(cmd.OutOrStdout(), data)
-						return nil
+					if handled, err := writeStreamStructured(cmd, data); handled || err != nil {
+						return err
 					}
 					fmt.Fprintln(cmd.OutOrStdout(), summarizeStatsJSON(data))
 					return nil
@@ -398,8 +395,8 @@ func newStatsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputJSON {
-				return writeJSON(cmd, stats)
+			if handled, err := cmdutil.PrintStructured(cmd, stats); handled || err != nil {
+				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), summarizeStatsMap(stats))
 			return nil
@@ -424,14 +421,13 @@ func newEventsCmd() *cobra.Command {
 		Short: "List or stream sandbox lifecycle events",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := newClient()
+			client := newClient(cmd)
 			sandboxID := args[0]
 
 			if follow {
 				return client.streamSSE(cmd.Context(), "/v1/sandbox/"+sandboxID+"/events/stream", nil, func(eventType, data string) error {
-					if outputJSON {
-						fmt.Fprintln(cmd.OutOrStdout(), data)
-						return nil
+					if handled, err := writeStreamStructured(cmd, data); handled || err != nil {
+						return err
 					}
 					fmt.Fprintln(cmd.OutOrStdout(), summarizeEventJSON(data))
 					return nil
@@ -442,8 +438,8 @@ func newEventsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputJSON {
-				return writeJSON(cmd, map[string]interface{}{"events": events, "total": total})
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]interface{}{"events": events, "total": total}); handled || err != nil {
+				return err
 			}
 
 			if len(events) == 0 {
@@ -481,7 +477,7 @@ func newDestroyCmd() *cobra.Command {
 		Short:   "Destroy sandbox using current session-based API",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := newClient()
+			client := newClient(cmd)
 			resolvedSession := sessionID
 			if resolvedSession == "" {
 				var err error
@@ -494,8 +490,8 @@ func newDestroyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputJSON {
-				return writeJSON(cmd, resp)
+			if handled, err := cmdutil.PrintStructured(cmd, resp); handled || err != nil {
+				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Sandbox destroyed (session=%s)\n", resolvedSession)
 			return nil
@@ -511,10 +507,10 @@ func newStopCmd() *cobra.Command {
 		Short: "Stop a sandbox (phase 3 scaffold endpoint)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireScaffoldScope(); err != nil {
+			if err := requireScaffoldScope(cmd); err != nil {
 				return err
 			}
-			resp, err := newClient().StopSandbox(args[0])
+			resp, err := newClient(cmd).StopSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
 					return missingEndpointError("mf sandbox stop", "POST /v1/sandbox/instances/{sandbox_id}/stop")
@@ -532,10 +528,10 @@ func newReviveCmd() *cobra.Command {
 		Short: "Revive a stopped sandbox (phase 3 scaffold endpoint)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireScaffoldScope(); err != nil {
+			if err := requireScaffoldScope(cmd); err != nil {
 				return err
 			}
-			resp, err := newClient().ReviveSandbox(args[0])
+			resp, err := newClient(cmd).ReviveSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
 					return missingEndpointError("mf sandbox revive", "POST /v1/sandbox/instances/{sandbox_id}/revive")
@@ -553,10 +549,10 @@ func newTerminateCmd() *cobra.Command {
 		Short: "Terminate a sandbox permanently (phase 3 scaffold endpoint)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireScaffoldScope(); err != nil {
+			if err := requireScaffoldScope(cmd); err != nil {
 				return err
 			}
-			resp, err := newClient().TerminateSandbox(args[0])
+			resp, err := newClient(cmd).TerminateSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
 					return missingEndpointError("mf sandbox terminate", "POST /v1/sandbox/instances/{sandbox_id}/terminate")
@@ -575,7 +571,7 @@ func newRecreateCmd() *cobra.Command {
 		Short: "Recreate a sandbox from stored config",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resp, err := newClient().RecreateSandbox(args[0], sessionID)
+			resp, err := newClient(cmd).RecreateSandbox(args[0], sessionID)
 			if err != nil {
 				return err
 			}
@@ -613,7 +609,7 @@ func newPortsExposeCmd() *cobra.Command {
 				return fmt.Errorf("invalid port: %w", err)
 			}
 
-			client := newClient()
+			client := newClient(cmd)
 			resolvedSession := sessionID
 			if resolvedSession == "" {
 				resolvedSession, err = client.ResolveSessionID(args[0])
@@ -646,7 +642,7 @@ func newPortsUnexposeCmd() *cobra.Command {
 				return fmt.Errorf("invalid port: %w", err)
 			}
 
-			client := newClient()
+			client := newClient(cmd)
 			resolvedSession := sessionID
 			if resolvedSession == "" {
 				resolvedSession, err = client.ResolveSessionID(args[0])
@@ -673,7 +669,7 @@ func newPortsListCmd() *cobra.Command {
 		Short: "List exposed ports for a sandbox",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := newClient()
+			client := newClient(cmd)
 			resolvedSession := sessionID
 			var err error
 			if resolvedSession == "" {
@@ -687,8 +683,8 @@ func newPortsListCmd() *cobra.Command {
 				return err
 			}
 
-			if outputJSON {
-				return writeJSON(cmd, map[string]interface{}{"ports": ports})
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]interface{}{"ports": ports}); handled || err != nil {
+				return err
 			}
 
 			if len(ports) == 0 {
@@ -721,7 +717,7 @@ func newPortsDetectCmd() *cobra.Command {
 		Short: "Detect listening ports inside sandbox",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := newClient()
+			client := newClient(cmd)
 			resolvedSession := sessionID
 			var err error
 			if resolvedSession == "" {
@@ -734,8 +730,8 @@ func newPortsDetectCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputJSON {
-				return writeJSON(cmd, map[string]interface{}{"ports": ports})
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]interface{}{"ports": ports}); handled || err != nil {
+				return err
 			}
 			if len(ports) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "No listening ports detected.")
@@ -767,7 +763,7 @@ func newSSHInfoCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Fetching SSH info for %q...\n", args[0])
-			resp, err := newClient().GetSandboxSSHInfo(args[0])
+			resp, err := newClient(cmd).GetSandboxSSHInfo(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
 					return missingEndpointError("mf sandbox ssh-info", "GET /v1/sandbox/instances/{sandbox_id}/ssh-info")
@@ -803,7 +799,7 @@ Use --identity-file to specify a key explicitly.`,
 				// Default: WebSocket shell through the HTTP API.
 				// Resolve sandbox via ssh-info endpoint (bypasses API key middleware,
 				// works on all server versions, returns session_id for the shell route).
-				client := newClient()
+				client := newClient(cmd)
 				if client.initErr != nil {
 					return client.initErr
 				}
@@ -847,7 +843,7 @@ Use --identity-file to specify a key explicitly.`,
 
 			// --direct-ssh: use SSH proxy (legacy path)
 			fmt.Fprintf(cmd.ErrOrStderr(), "Resolving sandbox %q...\n", args[0])
-			info, err := newClient().GetSandboxSSHInfo(args[0])
+			info, err := newClient(cmd).GetSandboxSSHInfo(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
 					return missingEndpointError("mf sandbox ssh", "GET /v1/sandbox/instances/{sandbox_id}/ssh-info")
@@ -971,7 +967,7 @@ func newSSHKeysAddCmd() *cobra.Command {
 				publicKey = strings.TrimSpace(string(data))
 			}
 
-			resp, err := newClient().AddSSHKey(name, publicKey)
+			resp, err := newClient(cmd).AddSSHKey(name, publicKey)
 			if err != nil {
 				if isEndpointMissing(err) {
 					return missingEndpointError("mf sandbox ssh-keys add", "POST /v1/settings/ssh-keys")
@@ -992,15 +988,15 @@ func newSSHKeysListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List SSH keys",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			keys, err := newClient().ListSSHKeys()
+			keys, err := newClient(cmd).ListSSHKeys()
 			if err != nil {
 				if isEndpointMissing(err) {
 					return missingEndpointError("mf sandbox ssh-keys list", "GET /v1/settings/ssh-keys")
 				}
 				return err
 			}
-			if outputJSON {
-				return writeJSON(cmd, map[string]interface{}{"keys": keys})
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]interface{}{"keys": keys}); handled || err != nil {
+				return err
 			}
 			if len(keys) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "No SSH keys found.")
@@ -1029,7 +1025,7 @@ func newSSHKeysDeleteCmd() *cobra.Command {
 		Short: "Delete an SSH key",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resp, err := newClient().DeleteSSHKey(args[0])
+			resp, err := newClient(cmd).DeleteSSHKey(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
 					return missingEndpointError("mf sandbox ssh-keys delete", "DELETE /v1/settings/ssh-keys/{key_id}")
@@ -1043,8 +1039,8 @@ func newSSHKeysDeleteCmd() *cobra.Command {
 }
 
 func writeCommandResult(cmd *cobra.Command, v interface{}, fallback string) error {
-	if outputJSON {
-		return writeJSON(cmd, v)
+	if handled, err := cmdutil.PrintStructured(cmd, v); handled || err != nil {
+		return err
 	}
 	if m, ok := v.(map[string]interface{}); ok {
 		if msg := stringField(m, "message"); msg != "" {

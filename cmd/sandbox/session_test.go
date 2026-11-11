@@ -3,15 +3,52 @@ package sandbox_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/everstacklabs/everstack/cmd/sandbox"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	clicfg "github.com/everstacklabs/everstack/internal/cli/config"
 	"github.com/everstacklabs/everstack/internal/cli/credentials"
+	"github.com/spf13/cobra"
 )
+
+func TestJSONFlagAndOutputFlagAreEquivalent(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("EVS_API_KEY", "test-key")
+	t.Setenv("EVS_TENANT_ID", "")
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"instances":[{"id":"sandbox-1","status":"running"}],"total":1}`))
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("EVS_API_URL", server.URL)
+
+	run := func(args ...string) string {
+		t.Helper()
+		root := &cobra.Command{Use: "evs"}
+		cmdutil.AddGlobalFlags(root)
+		root.AddCommand(sandbox.New())
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(io.Discard)
+		root.SetArgs(args)
+		if err := root.Execute(); err != nil {
+			t.Fatalf("Execute(%v): %v", args, err)
+		}
+		return out.String()
+	}
+
+	legacy := run("sandbox", "list", "--json")
+	shared := run("sandbox", "list", "--output", "json")
+	if legacy != shared {
+		t.Fatalf("--json output:\n%s\n--output json output:\n%s", legacy, shared)
+	}
+}
 
 func TestListUsesActiveLoginWithoutConnectionFlags(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

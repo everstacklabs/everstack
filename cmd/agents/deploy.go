@@ -44,7 +44,6 @@ no-op. Changing any existing managed state requires --force; use
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "converge existing agent resources to this project, overwriting conflicting state")
-	addConnectionFlags(cmd, false, options)
 	return cmd
 }
 

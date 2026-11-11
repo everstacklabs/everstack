@@ -19,6 +19,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/sandbox"
 	"github.com/everstacklabs/everstack/cmd/serve"
 	"github.com/everstacklabs/everstack/cmd/version"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	"github.com/everstacklabs/everstack/internal/updatecheck"
@@ -72,7 +73,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 		Version: build.Version(),
 	}
 	rootCmd.SetVersionTemplate("{{.Version}}\n")
-	rootCmd.CompletionOptions.DisableDefaultCmd = true
+	cmdutil.AddGlobalFlags(rootCmd)
 
 	// Ensure flags are parsed before running update check
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
