@@ -132,7 +132,36 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	}
 
 	registerInternalCommands(rootCmd)
+	rejectUnknownSubcommands(rootCmd)
 	return rootCmd
+}
+
+// rejectUnknownSubcommands makes every command group fail loudly on a
+// subcommand it does not have. Cobra only does this for the root command; a
+// nested group such as `evs agents` otherwise prints its help and exits 0, so
+// a mistyped or outdated command looks like it succeeded.
+func rejectUnknownSubcommands(parent *cobra.Command) {
+	for _, c := range parent.Commands() {
+		rejectUnknownSubcommands(c)
+		if !c.HasSubCommands() || c.Runnable() {
+			continue
+		}
+		c.RunE = func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+			if cmd.SuggestionsMinimumDistance <= 0 {
+				cmd.SuggestionsMinimumDistance = 2
+			}
+			if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+				msg += "\n\nDid you mean this?\n\t" + strings.Join(suggestions, "\n\t")
+			}
+			return fmt.Errorf("%s\n\nRun '%s --help' for usage", msg, cmd.CommandPath())
+		}
+	}
 }
 
 func initConfig() {

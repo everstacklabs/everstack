@@ -36,6 +36,11 @@ skills/. Deploy it with ` + "`evs deploy`" + `; it becomes a regular platform ag
 	}
 	addConnectionFlags(cmd, true, options)
 
+	// `init` and `deploy` also live at the top level (`evs init`, `evs deploy`).
+	// They are registered here as well so the whole agent workflow is
+	// reachable under one group: `evs agents init|deploy|run|pull`.
+	cmd.AddCommand(newInitCmd())
+	cmd.AddCommand(newDeployCmd(options))
 	cmd.AddCommand(newRunCmd(options))
 	cmd.AddCommand(newPullCmd(options))
 	cmd.AddCommand(newOpenAICmd(options))

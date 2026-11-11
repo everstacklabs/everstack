@@ -79,7 +79,7 @@ generated and prints tool calls as they happen.`,
 				case ev.GetToolName() != "" && ev.GetToolResult() == "":
 					fmt.Fprintf(errOut, "\n[tool] %s\n", ev.GetToolName())
 				case ev.GetError() != "":
-					return fmt.Errorf("agent error: %s", ev.GetError())
+					return agentRunError(agent.GetModel(), ev.GetError())
 				}
 			}
 			fmt.Fprintln(out)
