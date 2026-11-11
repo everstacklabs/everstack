@@ -12,7 +12,25 @@ const (
 	maxDocumentsPerCall      = 100
 	maxDocumentContentBytes  = 8 << 20
 	maxDocumentChunksPerCall = 4096
+
+	// maxQueryTopK bounds how many results one query may ask for.
+	maxQueryTopK = 200
+	// maxMemoryRequestBytes bounds a REST request body before it is decoded.
+	// It leaves room above maxDocumentContentBytes for JSON escaping and
+	// metadata.
+	maxMemoryRequestBytes = 16 << 20
 )
+
+// clampTopK applies the default and the ceiling to a requested top_k.
+func clampTopK(topK int) int {
+	if topK <= 0 {
+		return 5
+	}
+	if topK > maxQueryTopK {
+		return maxQueryTopK
+	}
+	return topK
+}
 
 type addDocumentsPlan struct {
 	chunks [][]string

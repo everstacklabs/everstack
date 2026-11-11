@@ -297,10 +297,7 @@ func (s *Server) QueryCollection(ctx context.Context, req *connect.Request[memor
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("embedding: %w", err))
 	}
 
-	topK := int(req.Msg.GetTopK())
-	if topK <= 0 {
-		topK = 5
-	}
+	topK := clampTopK(int(req.Msg.GetTopK()))
 
 	results, err := s.store.Query(ctx, coll.ID, embedding, memory.QueryOptions{
 		TopK:           topK,

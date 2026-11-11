@@ -62,7 +62,7 @@ func (s *Server) handleCreateCollection(w http.ResponseWriter, r *http.Request, 
 		DistanceMetric     string            `json:"distance_metric"`
 		Metadata           map[string]string `json:"metadata"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMemoryRequestBytes)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -186,7 +186,7 @@ func (s *Server) handleAddDocuments(w http.ResponseWriter, r *http.Request, path
 		} `json:"documents"`
 		ChunkSize int `json:"chunk_size"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMemoryRequestBytes)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -309,7 +309,7 @@ func (s *Server) handleQueryCollection(w http.ResponseWriter, r *http.Request, p
 		MinScore       float32           `json:"min_score"`
 		MetadataFilter map[string]string `json:"metadata_filter"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMemoryRequestBytes)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -340,10 +340,7 @@ func (s *Server) handleQueryCollection(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 
-	topK := body.TopK
-	if topK <= 0 {
-		topK = 5
-	}
+	topK := clampTopK(body.TopK)
 
 	results, err := s.store.Query(r.Context(), coll.ID, embedding, memory.QueryOptions{
 		TopK:           topK,
@@ -389,7 +386,7 @@ func (s *Server) handleGetMemoryAnalytics(w http.ResponseWriter, r *http.Request
 		From string `json:"from"`
 		To   string `json:"to"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMemoryRequestBytes)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}

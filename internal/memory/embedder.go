@@ -105,6 +105,17 @@ spawnLoop:
 		go func(idx int, t string) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			// A panic in a provider must fail this batch, not the process:
+			// these workers also run under background jobs with no recover
+			// of their own.
+			defer func() {
+				if rec := recover(); rec != nil {
+					errOnce.Do(func() {
+						firstErr = fmt.Errorf("embedding request panicked: %v", rec)
+						cancel()
+					})
+				}
+			}()
 
 			req := gw.EmbeddingsRequest{
 				Model: resolvedModel,
