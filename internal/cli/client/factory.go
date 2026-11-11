@@ -236,7 +236,7 @@ func MapError(err error) error {
 		msg := connectErr.Message()
 		switch code {
 		case connect.CodeUnauthenticated:
-			return fmt.Errorf("not authenticated - run `evs login` first")
+			return unauthenticatedError(msg)
 		case connect.CodePermissionDenied:
 			return fmt.Errorf("permission denied: %s", msg)
 		case connect.CodeNotFound:
@@ -257,6 +257,25 @@ func MapError(err error) error {
 		}
 	}
 	return err
+}
+
+// unauthenticatedError turns the server's refusal into the next step for the
+// user. The server gives three different answers that all arrive as
+// Unauthenticated, and "run evs login" is only right for one of them.
+func unauthenticatedError(serverMessage string) error {
+	lower := strings.ToLower(serverMessage)
+	switch {
+	case strings.Contains(lower, "invalid authorization token"):
+		// Logged in, but the login token does not cover this call.
+		return fmt.Errorf("this command needs an API key; `evs login` does not cover it yet.\n" +
+			"Create a key with `evs keys create` (organization owner or admin) or in the dashboard,\n" +
+			"then pass --api-key or set EVS_API_KEY")
+	case strings.Contains(lower, "cli access token"):
+		return fmt.Errorf("your login has expired or is no longer valid - run `evs login` again")
+	case strings.Contains(lower, "api key"):
+		return fmt.Errorf("the API key was not accepted - check --api-key / EVS_API_KEY, or run `evs login`")
+	}
+	return fmt.Errorf("not authenticated - run `evs login` first")
 }
 
 // Providers returns a Connect client for the ProvidersService.
