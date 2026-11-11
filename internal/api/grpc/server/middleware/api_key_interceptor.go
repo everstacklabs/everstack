@@ -502,6 +502,45 @@ var cliBearerOrgAdminProcedures = map[string]bool{
 	api_keyconnect.ApiKeyServiceDeleteApiKeyProcedure: true,
 }
 
+// orgAdminWriteAllowed is the role check for credential and routing writes,
+// applied to every signed-in person however they authenticated (dashboard
+// session or CLI login token). The handlers for these procedures do not check
+// role, so before this any member could mint a full-surface API key or
+// replace a provider secret.
+//
+// It only constrains people. An API key or an internal caller carries no role
+// and is not affected: a key that can reach these procedures was itself
+// created by an owner or admin.
+//
+// A person whose role is not recorded is refused on a managed gateway. On a
+// self-hosted gateway an unrecorded role is let through, because older
+// single-operator installs have members with no role and would otherwise be
+// locked out of their own provider settings.
+func orgAdminWriteAllowed(ctx context.Context, procedure string) error {
+	if !orgAdminWriteProcedures[procedure] || !contextkeys.IsDashboardUser(ctx) {
+		return nil
+	}
+	switch strings.TrimSpace(contextkeys.GetUserRole(ctx)) {
+	case "owner", "admin":
+		return nil
+	case "":
+		if !enterprise.ManagedGateway() {
+			return nil
+		}
+	}
+	return connect.NewError(connect.CodePermissionDenied, errors.New("this action needs an organization owner or admin"))
+}
+
+// orgAdminWriteProcedures are the procedures orgAdminWriteAllowed gates: the
+// login token's admin set plus shared DDL the login token cannot reach at all.
+var orgAdminWriteProcedures = func() map[string]bool {
+	set := map[string]bool{memorypbconnect.MemoryServiceSetupPgVectorProcedure: true}
+	for procedure := range cliBearerOrgAdminProcedures {
+		set[procedure] = true
+	}
+	return set
+}()
+
 // cliBearerRoleAllows reports whether a member with role may call procedure
 // with a login token. It fails closed: an empty or unknown role is not an
 // admin. The role names match contextkeys.IsVerifiedOrgAdmin.
@@ -730,6 +769,9 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		if err != nil {
 			return nil, err
 		}
+		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+			return nil, err
+		}
 		ctx = newCtx
 		// Call next handler
 		resp, err := next(ctx, req)
@@ -770,6 +812,9 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 		if err != nil {
 			return err
 		}
+		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+			return err
+		}
 		return next(newCtx, conn)
 	}
 }
@@ -795,6 +840,9 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 		// Validate API key — also installs session-derived tenant context.
 		newCtx, err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID)
 		if err != nil {
+			return err
+		}
+		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
 			return err
 		}
 
