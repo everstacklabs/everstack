@@ -2,7 +2,6 @@ package v1
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"time"
@@ -134,8 +133,8 @@ var errSessionIDUnavailable = errors.New("session_id is not available")
 // check lives at the API boundary because GetOrCreate is also the agent
 // runtime's path on every turn.
 //
-// Both the in-memory map and the database are consulted. A lookup failure
-// other than "no such session" refuses the create.
+// Both the in-memory map and the database are consulted. A failed lookup
+// refuses the create.
 func (s *Server) sessionIDAvailableToTenant(ctx context.Context, sessionID, tenantID string) error {
 	if s.sandboxMgr == nil || sessionID == "" {
 		return nil
@@ -156,16 +155,20 @@ func (s *Server) sessionIDAvailableToTenant(ctx context.Context, sessionID, tena
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	inst, err := s.sandboxMgr.LookupInstanceBySession(dbCtx, sessionID)
+	// Ask the tenant_id column, across every row for the session id, rather
+	// than the tenant recorded inside the config JSON of the latest row.
+	var taken bool
+	err := s.sandboxMgr.DB().GetContext(dbCtx, &taken,
+		`SELECT EXISTS (
+			SELECT 1 FROM sandbox_instances
+			WHERE session_id = $1 AND tenant_id <> $2 AND tenant_id <> ''
+		)`, sessionID, tenantID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
 		logger.WithFields("tenant_id", tenantID, "error", err.Error()).
 			Warn("sandbox create: session ownership lookup failed; refusing")
 		return errSessionIDUnavailable
 	}
-	if inst != nil && inst.Config.TenantID != "" && inst.Config.TenantID != tenantID {
+	if taken {
 		return errSessionIDUnavailable
 	}
 	return nil
