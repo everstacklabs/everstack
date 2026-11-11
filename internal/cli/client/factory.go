@@ -72,6 +72,12 @@ func New(opts Options) *Factory {
 	}
 }
 
+// APIURL returns the base URL this factory talks to, for REST endpoints that
+// have no generated Connect client.
+func (f *Factory) APIURL() string {
+	return f.opts.APIURL
+}
+
 // Auth returns a Connect client for the AuthService.
 func (f *Factory) Auth() authconnect.AuthServiceClient {
 	return authconnect.NewAuthServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)

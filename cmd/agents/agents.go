@@ -43,6 +43,7 @@ skills/. Deploy it with ` + "`evs deploy`" + `; it becomes a regular platform ag
 	cmd.AddCommand(newInitCmd())
 	cmd.AddCommand(newDeployCmd(options))
 	cmd.AddCommand(newRunCmd(options))
+	cmd.AddCommand(newSessionsCmd(options))
 	cmd.AddCommand(newPullCmd(options))
 	cmd.AddCommand(newOpenAICmd(options))
 
