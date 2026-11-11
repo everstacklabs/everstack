@@ -10,11 +10,13 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -246,4 +248,14 @@ func MapError(err error) error {
 		}
 	}
 	return err
+}
+
+// APIKeys returns a Connect client for the ApiKeyService.
+func (f *Factory) APIKeys() api_keyconnect.ApiKeyServiceClient {
+	return api_keyconnect.NewApiKeyServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Organizations returns a Connect client for the OrganizationService.
+func (f *Factory) Organizations() orgconnect.OrganizationServiceClient {
+	return orgconnect.NewOrganizationServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
