@@ -61,7 +61,8 @@ type SendEmailRequest struct {
 	ReplyToOverride string                 `json:"reply_to_override,omitempty"`
 	// IdempotencyKey is forwarded to the provider so a retried send (lost
 	// response, timeout) is delivered once. Optional.
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty"`
+	Headers        map[string]string `json:"headers,omitempty"`
 }
 
 // SendEmailResponse is the response from sending an email
@@ -120,6 +121,7 @@ func (s *EmailService) SendEmail(ctx context.Context, req SendEmailRequest) (*Se
 		Tags:    tags,
 
 		IdempotencyKey: req.IdempotencyKey,
+		Headers:        req.Headers,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to send email: %w", err)
@@ -165,6 +167,9 @@ func verificationData(to, code, expiresIn string, now time.Time) map[string]inte
 // caller set them: the cloud app, the org billing page, the docs and the
 // logo pair.
 func fillDefaults(cfg *config.Config, data map[string]interface{}) {
+	if _, ok := data["booking_url"]; !ok {
+		data["booking_url"] = cfg.BookingLink()
+	}
 	if _, ok := data["cloud_url"]; !ok {
 		cloudURL := cfg.CloudURL
 		if cloudURL == "" {
