@@ -76,16 +76,46 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 		// then operated on the other one. The path vars are rewritten to the
 		// checked sandbox's own id and session, and resolveSandbox returns
 		// the instance stored here.
+		// A {session_id} var is left alone: it is an exact map key, and
+		// resolveOwnedSandbox compared the tenant of the instance it maps to.
 		if _, has := vars["sandbox_id"]; has {
 			vars["sandbox_id"] = inst.ID
+			r = mux.SetURLVars(r, vars)
 		}
-		if _, has := vars["session_id"]; has && inst.Config.SessionID != "" {
-			vars["session_id"] = inst.Config.SessionID
+		// Handlers reach the guest by session id. Refuse if that session id
+		// maps, in this process, to a sandbox of a different tenant than the
+		// one just checked, so the check and the use cannot diverge.
+		if !s.sandboxSessionMatchesTenant(inst) {
+			logger.WithFields("sandbox_id", inst.ID, "tenant_id", tenantID).
+				Warn("RequireSandboxOwnership: session id maps to another tenant's sandbox; refusing")
+			writeJSONError(w, http.StatusNotFound, "sandbox not found")
+			return
 		}
-		r = mux.SetURLVars(r, vars)
 		ctx := context.WithValue(r.Context(), resolvedSandboxCtxKey{}, inst)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// sandboxSessionMatchesTenant reports whether the session id of a checked
+// sandbox still leads to a sandbox of the same tenant. Session ids can be
+// chosen by the caller at create time, and most guest operations are keyed by
+// session id, so an ownership check on the sandbox id is only meaningful if
+// its session id does not resolve to someone else's sandbox.
+func (s *Server) sandboxSessionMatchesTenant(inst *sandbox.Instance) bool {
+	if inst == nil || s.sandboxMgr == nil || inst.Config.SessionID == "" {
+		return true
+	}
+	other, ok := s.sandboxMgr.GetInstance(inst.Config.SessionID)
+	if !ok || other == nil {
+		return true
+	}
+	// An instance rehydrated after a restart can be in memory before its
+	// tenant has been backfilled. An empty tenant is no evidence of another
+	// owner, so only a different, known tenant is a mismatch.
+	if other.Config.TenantID == "" {
+		return true
+	}
+	return other.Config.TenantID == inst.Config.TenantID
 }
 
 // ownedSandboxHTTP is the in-handler form of RequireSandboxOwnership: it

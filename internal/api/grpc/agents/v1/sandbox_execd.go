@@ -36,10 +36,25 @@ func (s *Server) resolveSandbox(ctx context.Context, sandboxID string) (*sandbox
 		return nil, "", fmt.Errorf("sandbox not found: %s", sandboxID)
 	}
 	inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(sandboxID, scope)
-	if !ok || inst == nil {
+	if !ok || inst == nil || !s.sandboxSessionMatchesTenant(inst) {
 		return nil, "", fmt.Errorf("sandbox not found: %s", sandboxID)
 	}
 	return inst, inst.Config.SessionID, nil
+}
+
+// trackedCommandForSandbox returns a background command only if it was
+// started in inst. Command ids are global to the process, so without this a
+// caller who passed the ownership check on their own sandbox could read or
+// interrupt a command running in someone else's.
+func (s *Server) trackedCommandForSandbox(cmdID string, inst *sandbox.Instance) (*sandbox.TrackedCommand, bool) {
+	if s.commandTracker == nil || inst == nil || cmdID == "" {
+		return nil, false
+	}
+	cmd, ok := s.commandTracker.Get(cmdID)
+	if !ok || cmd == nil || cmd.SandboxID != inst.ID {
+		return nil, false
+	}
+	return cmd, true
 }
 
 // sandboxNotEnabled writes a 503 JSON error.
@@ -103,7 +118,7 @@ func (s *Server) HandleSandboxCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	_, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
+	cmdInst, sessionID, err := s.resolveSandbox(r.Context(), sandboxID)
 	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -142,7 +157,7 @@ func (s *Server) HandleSandboxCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		cmdID := s.commandTracker.Track(sandboxID, body.Command, body.CWD, cancel)
+		cmdID := s.commandTracker.Track(cmdInst.ID, body.Command, body.CWD, cancel)
 
 		go func() {
 			defer cancel()
@@ -214,7 +229,8 @@ func (s *Server) HandleSandboxCommandInterrupt(w http.ResponseWriter, r *http.Re
 		return
 	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
-	if _, _, err := s.resolveSandbox(r.Context(), sandboxID); err != nil {
+	sandboxInst, _, err := s.resolveSandbox(r.Context(), sandboxID)
+	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -227,7 +243,7 @@ func (s *Server) HandleSandboxCommandInterrupt(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if s.commandTracker == nil || !s.commandTracker.Interrupt(body.CommandID) {
+	if _, ok := s.trackedCommandForSandbox(body.CommandID, sandboxInst); !ok || !s.commandTracker.Interrupt(body.CommandID) {
 		sandboxJSONError(w, http.StatusNotFound, "command not found or already finished")
 		return
 	}
@@ -244,7 +260,8 @@ func (s *Server) HandleSandboxCommandStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	vars := mux.Vars(r)
-	if _, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"]); err != nil {
+	sandboxInst, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"])
+	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -254,7 +271,7 @@ func (s *Server) HandleSandboxCommandStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	cmd, ok := s.commandTracker.Get(vars["cmd_id"])
+	cmd, ok := s.trackedCommandForSandbox(vars["cmd_id"], sandboxInst)
 	if !ok {
 		sandboxJSONError(w, http.StatusNotFound, "command not found")
 		return
@@ -272,7 +289,8 @@ func (s *Server) HandleSandboxCommandLogs(w http.ResponseWriter, r *http.Request
 		return
 	}
 	vars := mux.Vars(r)
-	if _, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"]); err != nil {
+	sandboxInst, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"])
+	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -282,6 +300,10 @@ func (s *Server) HandleSandboxCommandLogs(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if _, owned := s.trackedCommandForSandbox(vars["cmd_id"], sandboxInst); !owned {
+		sandboxJSONError(w, http.StatusNotFound, "command not found")
+		return
+	}
 	logs, ok := s.commandTracker.GetLogs(vars["cmd_id"])
 	if !ok {
 		sandboxJSONError(w, http.StatusNotFound, "command not found")
@@ -387,7 +409,8 @@ func (s *Server) HandleGetCodeContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vars := mux.Vars(r)
-	if _, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"]); err != nil {
+	_, sandboxSession, err := s.resolveSandbox(r.Context(), vars["sandbox_id"])
+	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -397,8 +420,10 @@ func (s *Server) HandleGetCodeContext(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cc, err := s.codeContextMgr.Get(r.Context(), vars["context_id"])
-	if err != nil {
-		sandboxJSONError(w, http.StatusNotFound, err.Error())
+	if err != nil || cc == nil || cc.SessionID != sandboxSession {
+		// A context id is global; only the checked sandbox's own contexts
+		// are visible through it.
+		sandboxJSONError(w, http.StatusNotFound, "code context not found")
 		return
 	}
 
@@ -419,7 +444,8 @@ func (s *Server) HandleDeleteCodeContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	vars := mux.Vars(r)
-	if _, _, err := s.resolveSandbox(r.Context(), vars["sandbox_id"]); err != nil {
+	_, sandboxSession, err := s.resolveSandbox(r.Context(), vars["sandbox_id"])
+	if err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -428,6 +454,10 @@ func (s *Server) HandleDeleteCodeContext(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if cc, getErr := s.codeContextMgr.Get(r.Context(), vars["context_id"]); getErr != nil || cc == nil || cc.SessionID != sandboxSession {
+		sandboxJSONError(w, http.StatusNotFound, "code context not found")
+		return
+	}
 	if err := s.codeContextMgr.Delete(r.Context(), vars["context_id"]); err != nil {
 		sandboxJSONError(w, http.StatusNotFound, err.Error())
 		return

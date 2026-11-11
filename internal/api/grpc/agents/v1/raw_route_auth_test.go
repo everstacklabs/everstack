@@ -296,3 +296,47 @@ func TestSessionRawRoutesRequireVerifiedCaller(t *testing.T) {
 		})
 	}
 }
+
+// Background command ids are global to the process. Passing the ownership
+// check on your own sandbox must not let you read or stop a command that is
+// running in someone else's.
+func TestCommandIDsAreScopedToTheCheckedSandbox(t *testing.T) {
+	tracker := sandbox.NewCommandTracker()
+	s := &Server{sandboxMgr: ownershipTestManager(), commandTracker: tracker}
+	interrupted := false
+	victimCmd := tracker.Track("sbx-b", "cat /secrets", "/", func() { interrupted = true })
+	ownCmd := tracker.Track("sbx-a", "echo mine", "/", func() {})
+
+	get := func(template, path string, h http.HandlerFunc) *httptest.ResponseRecorder {
+		return serveRaw(t, template, s.RequireSandboxOwnership(h), "GET", path, verifiedTenantCtx("tenant-a"))
+	}
+
+	t.Run("status of another sandbox's command is 404", func(t *testing.T) {
+		rec := get("/v1/sandbox/{sandbox_id}/command/status/{cmd_id}", "/v1/sandbox/sbx-a/command/status/"+victimCmd, s.HandleSandboxCommandStatus)
+		if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "secrets") {
+			t.Fatalf("want 404 with no command text, got %d %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("logs of another sandbox's command are 404", func(t *testing.T) {
+		rec := get("/v1/sandbox/{sandbox_id}/command/{cmd_id}/logs", "/v1/sandbox/sbx-a/command/"+victimCmd+"/logs", s.HandleSandboxCommandLogs)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("want 404, got %d %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("another sandbox's command cannot be interrupted", func(t *testing.T) {
+		r := mux.NewRouter()
+		r.Handle("/v1/sandbox/{sandbox_id}/command", s.RequireSandboxOwnership(http.HandlerFunc(s.HandleSandboxCommandInterrupt)))
+		req := httptest.NewRequest("DELETE", "/v1/sandbox/sbx-a/command", strings.NewReader(`{"command_id":"`+victimCmd+`"}`)).WithContext(verifiedTenantCtx("tenant-a"))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || interrupted {
+			t.Fatalf("want 404 and no interrupt, got %d interrupted=%v", rec.Code, interrupted)
+		}
+	})
+	t.Run("the caller's own command is still readable", func(t *testing.T) {
+		rec := get("/v1/sandbox/{sandbox_id}/command/status/{cmd_id}", "/v1/sandbox/sbx-a/command/status/"+ownCmd, s.HandleSandboxCommandStatus)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "echo mine") {
+			t.Fatalf("owner should read its own command, got %d %s", rec.Code, rec.Body.String())
+		}
+	})
+}
