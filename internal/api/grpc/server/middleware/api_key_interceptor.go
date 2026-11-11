@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strconv"
@@ -31,8 +32,12 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/openai_agents/v1/openaiagentsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
 )
 
 const (
@@ -293,7 +298,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 
 	if hasAuthBearer(hdr) {
 		if i.cliTokens != nil && isCLIBearerProcedure(proc) {
-			return i.applyCLIBearerContext(ctx, hdr, correlationID)
+			return i.applyCLIBearerContext(ctx, hdr, proc, correlationID)
 		}
 		// Keep the legacy CLIService handoff when token verification is not
 		// configured on the interceptor. Its handler performs the same signature
@@ -433,19 +438,88 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	return admitInference(ctx, keyID, orgID, surfaces, rpm)
 }
 
+// isCLIBearerProcedure reports whether the CLI login token (`evs login`) may
+// authenticate procedure. The token is a user credential on a developer's
+// machine, so the surface it reaches is bounded on purpose.
+//
+// Whole services are admitted only where every RPC is part of the CLI's
+// agent workflow. Everything else is admitted by exact procedure, never by
+// service prefix, so adding an RPC to a service does not silently widen what
+// a login token can do. Inference is never admitted: the gateway's metering
+// and per-key limits are keyed on an API key.
 func isCLIBearerProcedure(procedure string) bool {
 	return strings.HasPrefix(procedure, "/everstack.cli.v1.CLIService/") ||
 		strings.HasPrefix(procedure, "/everstack.agents.v1.AgentsService/") ||
 		strings.HasPrefix(procedure, "/"+openaiagentsconnect.OpenAIAgentsServiceName+"/") ||
-		// Pulling a legacy agent probes each tool name to distinguish built-in
-		// tools from tenant functions. Keep the bearer surface read-only: agent
-		// deploys use immutable revisions and do not need Functions CRUD access.
-		procedure == functionsconnect.FunctionsServiceGetFunctionByNameProcedure
+		cliBearerProcedures[procedure] ||
+		cliBearerOrgAdminProcedures[procedure]
+}
+
+// cliBearerProcedures are the individual procedures any organization member
+// may call with a login token. They match what the same member can already
+// do from the dashboard with a session.
+var cliBearerProcedures = map[string]bool{
+	// Pulling a legacy agent probes each tool name to distinguish built-in
+	// tools from tenant functions. Keep the bearer surface read-only: agent
+	// deploys use immutable revisions and do not need Functions CRUD access.
+	functionsconnect.FunctionsServiceGetFunctionByNameProcedure: true,
+
+	// `evs providers list|catalog`, `evs models list`, `evs status`,
+	// `evs doctor`. Provider keys come back masked. ListModels reads the
+	// catalog and the tenant's provider rows; it runs no inference.
+	providersconnect.ProvidersServiceListConfiguredProvidersProcedure: true,
+	providersconnect.ProvidersServiceListProviderCatalogProcedure:     true,
+	gatewayconnect.GatewayServiceListModelsProcedure:                  true,
+
+	// `evs keys list|get`.
+	api_keyconnect.ApiKeyServiceListApiKeysProcedure: true,
+	api_keyconnect.ApiKeyServiceGetApiKeyProcedure:   true,
+
+	// `evs memory collections ...` and `evs memory analytics`. Left out on
+	// purpose: AddDocuments and QueryCollection run embedding models, which
+	// is inference with no per-key metering, and SetupPgVector runs shared
+	// DDL. Those stay API-key operations.
+	memorypbconnect.MemoryServiceListCollectionsProcedure:    true,
+	memorypbconnect.MemoryServiceGetCollectionProcedure:      true,
+	memorypbconnect.MemoryServiceCreateCollectionProcedure:   true,
+	memorypbconnect.MemoryServiceDeleteCollectionProcedure:   true,
+	memorypbconnect.MemoryServiceGetMemoryAnalyticsProcedure: true,
+}
+
+// cliBearerOrgAdminProcedures are admitted only when the token's user is an
+// owner or admin of the organization. They write credentials or change
+// routing: a provider secret, or an API key that outlives the login token and
+// can call inference. The handlers themselves do not check role, so the check
+// is made here, where the membership row has just been read.
+var cliBearerOrgAdminProcedures = map[string]bool{
+	// `evs providers add|update|remove`.
+	providersconnect.ProvidersServiceConfigureProviderProcedure:           true,
+	providersconnect.ProvidersServiceToggleProviderProcedure:              true,
+	providersconnect.ProvidersServiceDeleteProviderConfigurationProcedure: true,
+
+	// `evs keys create|revoke`.
+	api_keyconnect.ApiKeyServiceCreateApiKeyProcedure: true,
+	api_keyconnect.ApiKeyServiceDeleteApiKeyProcedure: true,
+}
+
+// cliBearerRoleAllows reports whether a member with role may call procedure
+// with a login token. It fails closed: an empty or unknown role is not an
+// admin. The role names match contextkeys.IsVerifiedOrgAdmin.
+func cliBearerRoleAllows(procedure, role string) bool {
+	if !cliBearerOrgAdminProcedures[procedure] {
+		return true
+	}
+	switch strings.TrimSpace(role) {
+	case "owner", "admin":
+		return true
+	}
+	return false
 }
 
 func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	ctx context.Context,
 	header http.Header,
+	procedure string,
 	correlationID string,
 ) (context.Context, error) {
 	reject := func() (context.Context, error) {
@@ -505,6 +579,10 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		UserID string `db:"user_id"`
 	}
 	var membership cliMembership
+	// Set when the member was found by verified email rather than by the
+	// token's own user id. That lookup is good enough to establish
+	// membership but not to borrow a role from: email_at_link is not unique.
+	viaIdentityLink := false
 	if tenantID != identity.OrganizationID {
 		err = authDB.GetContext(queryCtx, &membership,
 			`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
@@ -527,6 +605,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		// Everstack user. Resolve that boundary through an authoritative identity
 		// link, accepting an email match only when the link itself is verified.
 		membership = cliMembership{}
+		viaIdentityLink = true
 		if tenantID != identity.OrganizationID {
 			err = authDB.GetContext(queryCtx, &membership,
 				`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
@@ -567,6 +646,21 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	}
 	if revoked {
 		return reject()
+	}
+	// The token is valid and the user is a member. Credential and routing
+	// writes additionally need an owner or admin.
+	// Two cases where a role must not be trusted for those writes: the
+	// member was matched by email rather than by the token's user id, and a
+	// managed gateway where the request did not resolve to an instance, so
+	// the write would land on the bare organization id.
+	adminWriteUnsafe := cliBearerOrgAdminProcedures[procedure] &&
+		(viaIdentityLink || (enterprise.ManagedGateway() && tenantID == identity.OrganizationID))
+	if adminWriteUnsafe || !cliBearerRoleAllows(procedure, membership.Role) {
+		return ctx, i.errorWithCorrelation(
+			connect.CodePermissionDenied,
+			mferrors.CreateEverstackError(nil, "this action needs an organization owner or admin", ""),
+			correlationID,
+		)
 	}
 
 	ctx = contextkeys.WithUserID(ctx, membership.UserID)
