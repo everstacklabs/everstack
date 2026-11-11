@@ -61,8 +61,13 @@ func TestSuppressedLevelsSkipCallerLookup(t *testing.T) {
 	if len(hook.fired) != 0 {
 		t.Fatalf("suppressed levels reached %d hook calls", len(hook.fired))
 	}
-	if _, annotated := e.Entry.Data["caller"]; annotated {
-		t.Fatalf("a suppressed call still looked up and attached its caller")
+	if e.base != nil {
+		t.Fatalf("a suppressed call still built a logrus entry: %v", e.base.Data)
+	}
+	for n := e.pending; n != nil; n = n.prev {
+		if n.key == "caller" {
+			t.Fatalf("a suppressed call still looked up and attached its caller")
+		}
 	}
 }
 
