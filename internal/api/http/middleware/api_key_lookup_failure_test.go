@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -36,12 +37,15 @@ func (s *flakyKeyStore) Handle(_ context.Context, q query.Query) (interface{}, e
 }
 
 // A lookup that fails says nothing about the key. It is refused as retryable
-// (503), and the next request with the same valid key is looked up again
-// rather than refused from a cached "invalid".
+// (503 with Retry-After). For a short window the database is not asked about
+// that key again; after it, the same valid key is looked up again rather than
+// refused from a cached "invalid".
 func TestAFailedKeyLookupIsNotCachedAsInvalid(t *testing.T) {
 	store := &flakyKeyStore{failures: 1}
 	interceptor := NewAPIKeyInterceptor(false)
-	do := func(key string) int {
+	const window = 50 * time.Millisecond
+	interceptor.lookups = apikeylib.NewLookupGuard(window)
+	do := func(key string) *httptest.ResponseRecorder {
 		handler := interceptor.WithAPIKeyValidation(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}))
@@ -53,21 +57,29 @@ func TestAFailedKeyLookupIsNotCachedAsInvalid(t *testing.T) {
 		ctx = cqrs.WithSystem(ctx, &cqrs.System{QueryBus: bus})
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req.WithContext(ctx))
-		return rec.Code
+		return rec
 	}
 
-	if got := do(tenantAKey); got != http.StatusServiceUnavailable {
-		t.Fatalf("lookup failed: status %d, want 503", got)
+	rec := do(tenantAKey)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("lookup failed: status %d, Retry-After %q; want 503 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
 	}
-	if got := do(tenantAKey); got != http.StatusNoContent {
-		t.Fatalf("after the database recovered: status %d, want the request through", got)
+	if rec := do(tenantAKey); rec.Code != http.StatusServiceUnavailable || store.calls != 1 {
+		t.Fatalf("within the failure window: status %d after %d lookups, want 503 without asking again", rec.Code, store.calls)
 	}
-	if got := do(tenantAKey); got != http.StatusNoContent || store.calls != 2 {
-		t.Fatalf("warm cache: status %d after %d lookups, want through after 2", got, store.calls)
+	time.Sleep(window + 10*time.Millisecond)
+	if rec := do(tenantAKey); rec.Code != http.StatusNoContent || store.calls != 2 {
+		t.Fatalf("after the database recovered: status %d after %d lookups, want the request through", rec.Code, store.calls)
+	}
+	if rec := do(tenantAKey); rec.Code != http.StatusNoContent || store.calls != 2 {
+		t.Fatalf("warm cache: status %d after %d lookups, want through after 2", rec.Code, store.calls)
 	}
 
 	// An unknown key is still refused and remembered as invalid.
 	for n := 0; n < 2; n++ {
+		if rec := do("sk-mf-svcacct-api01-not-a-key"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unknown key, request %d: status %d, want 401", n, rec.Code)
+		}
 	}
 	if store.calls != 3 {
 		t.Fatalf("unknown key looked up %d times in all, want once (cached)", store.calls-2)

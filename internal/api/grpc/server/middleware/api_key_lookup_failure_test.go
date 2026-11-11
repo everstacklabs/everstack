@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/api/common"
@@ -34,11 +35,13 @@ func (s *flakyConnectKeyStore) Handle(_ context.Context, q query.Query) (interfa
 	return nil, nil
 }
 
-// A failed lookup is refused as Unavailable and not cached: the same valid
-// key works as soon as the database answers again. An unknown key is still
-// Unauthenticated and cached.
+// A failed lookup is refused as Unavailable and not cached as invalid. For a
+// short window the database is not asked again; after it the same valid key
+// works. An unknown key is still Unauthenticated and cached.
 func TestConnectFailedKeyLookupIsNotCachedAsInvalid(t *testing.T) {
 	i := NewAPIKeyInterceptorWithPolicy(false, nil)
+	const window = 50 * time.Millisecond
+	i.lookups = apikey.NewLookupGuard(window)
 	store := &flakyConnectKeyStore{failures: 1}
 	do := func(key string) error {
 		bus := query.NewQueryBus()
@@ -53,6 +56,10 @@ func TestConnectFailedKeyLookupIsNotCachedAsInvalid(t *testing.T) {
 	if err := do(connectKeyA); connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("lookup failed: %v, want Unavailable", err)
 	}
+	if err := do(connectKeyA); connect.CodeOf(err) != connect.CodeUnavailable || store.calls != 1 {
+		t.Fatalf("within the failure window: %v after %d lookups, want Unavailable without asking again", err, store.calls)
+	}
+	time.Sleep(window + 10*time.Millisecond)
 	if err := do(connectKeyA); err != nil {
 		t.Fatalf("after the database recovered: %v", err)
 	}

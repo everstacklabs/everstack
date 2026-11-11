@@ -69,6 +69,9 @@ type APIKeyConnectInterceptor struct {
 	sessionCache sync.Map // map[token]sessionAuth (session validation cache)
 	cliTokens    *deviceauth.TokenManager
 	cliAuthDB    *sqlx.DB // platform identity/membership DB; falls back to sessionDB in single-DB mode
+	// lookups shares concurrent key lookups and briefly remembers failed
+	// ones, so a struggling database is not asked by every request.
+	lookups *apikeylib.LookupGuard
 }
 
 // NewAPIKeyInterceptor constructs an interceptor with API key validation and caching.
@@ -85,6 +88,7 @@ func NewAPIKeyInterceptorWithPolicy(allowMissing bool, policy *apilic.Policy) *A
 	interceptor := &APIKeyConnectInterceptor{
 		allowMissing: allowMissing,
 		policy:       policy,
+		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 
 	interceptor.registerCacheInvalidation()
@@ -105,6 +109,7 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, policy *apilic.Policy,
 		allowMissing: allowMissing,
 		policy:       policy,
 		sessionDB:    db,
+		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 
 	interceptor.registerCacheInvalidation()
@@ -186,19 +191,18 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		return "", "", nil, nil, false, nil
 	}
 
-	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
 	revision := apikeylib.CacheRevision()
 	start := time.Now()
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
 	q.CallerEnforces = true
-	resp, qerr := sys.QueryBus.Execute(queryCtx, q)
+	resp, qerr := i.lookups.Do(ctx, hash, func(lctx context.Context) (interface{}, error) {
+		return sys.QueryBus.Execute(lctx, q)
+	})
 	if qerr != nil {
 		// Caching a failed lookup as "invalid" turned one refused database
 		// connection into five minutes of rejections for a valid key.
 		logger.WithFields("elapsed_ms", time.Since(start).Milliseconds()).Warn("apikey: lookup failed; not cached")
-		return "", "", nil, nil, false, errLookupUnavailable
+		return "", "", nil, nil, false, apikeylib.ErrLookupUnavailable
 	}
 
 	if qr, ok := resp.(*query.Response); ok {
@@ -875,5 +879,3 @@ func admitInference(ctx context.Context, key, tenant string, surfaces []string, 
 	}
 	return ctx, nil
 }
-
-var errLookupUnavailable = errors.New("API key validation is temporarily unavailable")
