@@ -293,6 +293,17 @@ func (f *Factory) Gateway() gatewayconnect.GatewayServiceClient {
 	return gatewayconnect.NewGatewayServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
+// GatewayStreaming returns an authenticated GatewayService client without a
+// request timeout so streamed completions can run until the caller cancels.
+func (f *Factory) GatewayStreaming() gatewayconnect.GatewayServiceClient {
+	return gatewayconnect.NewGatewayServiceClient(&http.Client{
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
 // APIKeys returns a Connect client for the ApiKeyService.
 func (f *Factory) APIKeys() api_keyconnect.ApiKeyServiceClient {
 	return api_keyconnect.NewApiKeyServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)

@@ -44,12 +44,23 @@ type runner struct {
 	session          *agentsv1.AgentSession
 	resumed          bool
 	turnsRun         int
+	currentTools     []toolInspection
+	lastTools        []toolInspection
 
 	// stopGrace is how long to wait for an interrupted turn to wind down
 	// before detaching from it.
 	stopGrace time.Duration
 	// pause sleeps between retries; tests replace it.
 	pause func(time.Duration)
+}
+
+type toolInspection struct {
+	ID       string
+	Name     string
+	Args     string
+	Result   string
+	Success  bool
+	Duration int64
 }
 
 // turnResult is how one turn ended.
@@ -152,6 +163,10 @@ func (r *runner) sleep(d time.Duration) {
 // runTurn sends one message and follows the turn to its end.
 func (r *runner) runTurn(ctx context.Context, input string) turnResult {
 	r.drainInterrupts()
+	r.currentTools = nil
+	defer func() {
+		r.lastTools = append(r.lastTools[:0], r.currentTools...)
+	}()
 	r.out.BeginTurn()
 
 	streamCtx, cancel := context.WithCancel(ctx)
@@ -299,8 +314,22 @@ func (r *runner) dispatch(ctx context.Context, t *turnState, ev *agentsv1.AgentE
 			t.textSeen = true
 		}
 	case evToolCallStart:
+		r.currentTools = append(r.currentTools, toolInspection{
+			ID:   ev.GetToolCallId(),
+			Name: ev.GetToolName(),
+			Args: ev.GetToolArgs(),
+		})
 		if ev.GetToolName() == toolAskUser {
 			t.askArgs = ev.GetToolArgs()
+		}
+	case evToolCallEnd, evToolCallError:
+		for i := len(r.currentTools) - 1; i >= 0; i-- {
+			if r.currentTools[i].ID == ev.GetToolCallId() {
+				r.currentTools[i].Result = ev.GetToolResult()
+				r.currentTools[i].Success = ev.GetToolSuccess()
+				r.currentTools[i].Duration = ev.GetToolDurationMs()
+				break
+			}
 		}
 	case evSessionEnd:
 		if root {
@@ -666,6 +695,7 @@ func (r *runner) command(ctx context.Context, line string) (quit bool) {
 		r.out.Notice("/new            start a fresh session with this agent")
 		r.out.Notice("/sessions       list this agent's recent sessions")
 		r.out.Notice("/resume <id>    switch to another session")
+		r.out.Notice("/tools          inspect tool calls from the last turn")
 		r.out.Notice("/exit           leave (Ctrl-D works too)")
 		r.out.Notice("Ctrl-C stops the running turn. Paste multi-line text freely; Enter sends.")
 	case "/new":
@@ -707,6 +737,20 @@ func (r *runner) command(ctx context.Context, line string) (quit bool) {
 		}
 		r.session, r.resumed, r.turnsRun = session, true, 0
 		r.out.Header(r.header(true))
+	case "/tools":
+		if len(r.lastTools) == 0 {
+			r.out.Notice("the last turn did not call any tools")
+			return false
+		}
+		for i, tool := range r.lastTools {
+			status := "failed"
+			if tool.Success {
+				status = "succeeded"
+			}
+			r.out.Notice(fmt.Sprintf("tool %d: %s (%s, %s)", i+1, tool.Name, status, formatDuration(tool.Duration)))
+			r.out.Notice("arguments: " + tool.Args)
+			r.out.Notice("result: " + tool.Result)
+		}
 	default:
 		r.out.Notice("unknown command " + fields[0] + "; /help lists commands")
 	}

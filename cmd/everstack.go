@@ -11,6 +11,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/auth"
 	"github.com/everstacklabs/everstack/cmd/backfill"
 	"github.com/everstacklabs/everstack/cmd/build"
+	chatcmd "github.com/everstacklabs/everstack/cmd/chat"
 	cliconfig "github.com/everstacklabs/everstack/cmd/cli_config"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/cmd/doctor"
@@ -20,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/models"
 	orgcmd "github.com/everstacklabs/everstack/cmd/org"
 	"github.com/everstacklabs/everstack/cmd/otel"
+	"github.com/everstacklabs/everstack/cmd/playground"
 	"github.com/everstacklabs/everstack/cmd/providers"
 	"github.com/everstacklabs/everstack/cmd/sandbox"
 	"github.com/everstacklabs/everstack/cmd/serve"
@@ -130,6 +132,8 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(orgcmd.New())
 	rootCmd.AddCommand(status.New())
 	rootCmd.AddCommand(doctor.New())
+	rootCmd.AddCommand(chatcmd.New())
+	rootCmd.AddCommand(playground.New())
 
 	// User-facing cloud CLI commands.
 	authCmd := auth.New()
