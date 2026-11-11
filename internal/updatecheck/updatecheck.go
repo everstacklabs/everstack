@@ -62,6 +62,19 @@ func CheckForUpdate(currentVersion string) {
 	}()
 }
 
+// LatestVersion returns the newest published Everstack version. It prefers a
+// fresh network result and falls back to the update check cache.
+func LatestVersion(ctx context.Context) (string, error) {
+	if latest := fetchLatestTag(ctx); latest != "" {
+		writeCachedLatest(latest)
+		return latest, nil
+	}
+	if latest := readCachedLatest(); latest != "" {
+		return latest, nil
+	}
+	return "", fmt.Errorf("could not determine the latest Everstack version")
+}
+
 func normalizeVersion(v string) string {
 	// Accepts inputs like "v0.1.0", "0.1.0", "development-...", commit hashes, timestamps
 	v = strings.TrimSpace(v)

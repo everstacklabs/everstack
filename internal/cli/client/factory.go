@@ -14,7 +14,9 @@ import (
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -246,4 +248,17 @@ func MapError(err error) error {
 		}
 	}
 	return err
+}
+
+// HealthProviders returns the provider client used by status and doctor.
+// The health-specific name keeps this block easy to deduplicate with the
+// provider command package when the parallel CLI work is merged.
+func (f *Factory) HealthProviders() providersconnect.ProvidersServiceClient {
+	return providersconnect.NewProvidersServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// HealthGateway returns the gateway client used by status and doctor.
+// See HealthProviders for why this accessor is intentionally distinct.
+func (f *Factory) HealthGateway() gatewayconnect.GatewayServiceClient {
+	return gatewayconnect.NewGatewayServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
