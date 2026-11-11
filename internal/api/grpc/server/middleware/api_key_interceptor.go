@@ -69,6 +69,9 @@ type APIKeyConnectInterceptor struct {
 	sessionCache sync.Map // map[token]sessionAuth (session validation cache)
 	cliTokens    *deviceauth.TokenManager
 	cliAuthDB    *sqlx.DB // platform identity/membership DB; falls back to sessionDB in single-DB mode
+	// lookups shares concurrent key lookups and briefly remembers failed
+	// ones, so a struggling database is not asked by every request.
+	lookups *apikeylib.LookupGuard
 }
 
 // NewAPIKeyInterceptor constructs an interceptor with API key validation and caching.
@@ -85,6 +88,7 @@ func NewAPIKeyInterceptorWithPolicy(allowMissing bool, policy *apilic.Policy) *A
 	interceptor := &APIKeyConnectInterceptor{
 		allowMissing: allowMissing,
 		policy:       policy,
+		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 
 	interceptor.registerCacheInvalidation()
@@ -105,6 +109,7 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, policy *apilic.Policy,
 		allowMissing: allowMissing,
 		policy:       policy,
 		sessionDB:    db,
+		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 
 	interceptor.registerCacheInvalidation()
@@ -161,18 +166,21 @@ func (i *APIKeyConnectInterceptor) cleanupCache() {
 // org id (the bloom filter has no payload). The cache layer stores the org id
 // alongside the validity bit, so warm-cache requests stay one map lookup. The
 // key's id rides the same entry, for spend attribution.
-func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) (orgID, keyID string, surfaces []string, rpm *int, valid bool) {
+//
+// lookupErr means the lookup itself failed, so the key's validity is unknown.
+// That answer is never cached.
+func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) (orgID, keyID string, surfaces []string, rpm *int, valid bool, lookupErr error) {
 	if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
 		_, definitelyInvalid := engine.ValidateAPIKey(apiKey)
 		if definitelyInvalid {
-			return "", "", nil, nil, false
+			return "", "", nil, nil, false, nil
 		}
 	}
 
 	if cached, ok := i.cache.Load(hash); ok {
 		if entry, ok := cached.(cacheEntry); ok {
 			if time.Now().Before(entry.expiresAt) {
-				return entry.orgID, entry.keyID, entry.surfaces, entry.rateLimitRPM, entry.valid
+				return entry.orgID, entry.keyID, entry.surfaces, entry.rateLimitRPM, entry.valid, nil
 			}
 			i.cache.Delete(hash)
 		}
@@ -180,17 +188,22 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil || sys == nil {
-		return "", "", nil, nil, false
+		return "", "", nil, nil, false, nil
 	}
-
-	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 
 	revision := apikeylib.CacheRevision()
 	start := time.Now()
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
 	q.CallerEnforces = true
-	resp, qerr := sys.QueryBus.Execute(queryCtx, q)
+	resp, qerr := i.lookups.Do(ctx, hash, func(lctx context.Context) (interface{}, error) {
+		return sys.QueryBus.Execute(lctx, q)
+	})
+	if qerr != nil {
+		// Caching a failed lookup as "invalid" turned one refused database
+		// connection into five minutes of rejections for a valid key.
+		logger.WithFields("elapsed_ms", time.Since(start).Milliseconds()).Warn("apikey: lookup failed; not cached")
+		return "", "", nil, nil, false, apikeylib.ErrLookupUnavailable
+	}
 
 	if qr, ok := resp.(*query.Response); ok {
 		resp = qr.Data
@@ -230,7 +243,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 			expiresAt:    time.Now().Add(apikeylib.CacheTTL(surfaces, cacheExpiration)),
 		})
 	}) {
-		return "", "", nil, nil, false
+		return "", "", nil, nil, false, nil
 	}
 
 	if valid {
@@ -239,7 +252,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		}
 	}
 
-	return orgID, keyID, surfaces, rpm, valid
+	return orgID, keyID, surfaces, rpm, valid, nil
 }
 
 // validateAPIKey performs the complete API key validation flow. It returns a
@@ -362,7 +375,15 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	}
 
 	// Validate against DB with caching (pass both apiKey and hash for fast-path)
-	orgID, keyID, surfaces, rpm, valid := i.validateCached(ctx, key, hash)
+	orgID, keyID, surfaces, rpm, valid, lookupErr := i.validateCached(ctx, key, hash)
+	if lookupErr != nil {
+		// Still refused, but as retryable: the key may well be valid.
+		return ctx, i.errorWithCorrelation(
+			connect.CodeUnavailable,
+			mferrors.CreateEverstackError(nil, lookupErr.Error(), ""),
+			correlationID,
+		)
+	}
 	// A key of a deleted managed instance stops working, even while its
 	// positive answer is still cached (tenantlive, managed gateways only).
 	if valid && tenantlive.Deleted(orgID) {
