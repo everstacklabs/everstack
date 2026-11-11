@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -124,6 +126,7 @@ func (s *EmailService) SendEmail(ctx context.Context, req SendEmailRequest) (*Se
 		Headers:        req.Headers,
 	})
 	if err != nil {
+		logger.Errorf("%s", emailSendFailureLog(req.Type, to, err))
 		return nil, fmt.Errorf("failed to send email: %w", err)
 	}
 
@@ -324,4 +327,18 @@ func logoDarkURL(cfg *config.Config, logoURL interface{}) string {
 		return config.DefaultLogoDarkURL
 	}
 	return ""
+}
+
+func emailSendFailureLog(kind types.EmailType, to string, err error) string {
+	classification := "provider error"
+	var timeout net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		classification = "timeout"
+	} else {
+		var status int
+		if _, scanErr := fmt.Sscanf(err.Error(), "resend API error (%d):", &status); scanErr == nil && status >= 100 && status <= 599 {
+			classification = fmt.Sprintf("provider status %d", status)
+		}
+	}
+	return fmt.Sprintf("email: send failed type=%s domain=%s error=%s", kind, recipientDomain(to), classification)
 }

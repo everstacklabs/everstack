@@ -46,7 +46,7 @@ func Verify(secrets []string, token string) (email, userID string, err error) {
 			continue
 		}
 		if utf8.RuneCountInString(secret) < 32 {
-			return "", "", ErrSecretTooShort
+			continue
 		}
 		configured = true
 	}
@@ -71,7 +71,7 @@ func Verify(secrets []string, token string) (email, userID string, err error) {
 	}
 	valid := false
 	for _, secret := range secrets {
-		if secret != "" {
+		if utf8.RuneCountInString(secret) >= 32 {
 			// Compare every configured key, including after a match.
 			matches := hmac.Equal(signature(secret, email, userID), decoded[2])
 			valid = valid || matches

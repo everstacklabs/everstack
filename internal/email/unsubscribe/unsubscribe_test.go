@@ -125,3 +125,14 @@ func TestURL(t *testing.T) {
 		t.Fatalf("headers = %v", h)
 	}
 }
+
+func TestVerifyIgnoresShortPreviousSecret(t *testing.T) {
+	secret := strings.Repeat("s", 32)
+	token, err := Token(secret, "sam@example.test", "person")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = Verify([]string{secret, "short"}, token); err != nil {
+		t.Fatal(err)
+	}
+}
