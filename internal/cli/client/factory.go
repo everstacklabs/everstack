@@ -268,7 +268,7 @@ func unauthenticatedError(serverMessage string) error {
 	case strings.Contains(lower, "invalid authorization token"):
 		// Logged in, but the login token does not cover this call.
 		return fmt.Errorf("this command needs an API key; `evs login` does not cover it yet.\n" +
-			"Create a key with `evs keys create` (organization owner or admin) or in the dashboard,\n" +
+			"Create a key in the dashboard (Settings > Vault > API Keys),\n" +
 			"then pass --api-key or set EVS_API_KEY")
 	case strings.Contains(lower, "cli access token"):
 		return fmt.Errorf("your login has expired or is no longer valid - run `evs login` again")

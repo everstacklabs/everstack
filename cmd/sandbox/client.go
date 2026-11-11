@@ -140,9 +140,7 @@ func (c *Client) doJSONWith(hc *http.Client, method, path string, query url.Valu
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.apiKey != "" {
-		req.Header.Set("x-evs-api-key", c.apiKey)
-	}
+	setCredentialHeader(req, c.apiKey)
 
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -189,9 +187,7 @@ func (c *Client) streamSSE(ctx context.Context, path string, query url.Values, o
 	if err != nil {
 		return err
 	}
-	if c.apiKey != "" {
-		req.Header.Set("x-evs-api-key", c.apiKey)
-	}
+	setCredentialHeader(req, c.apiKey)
 	req.Header.Set("Accept", "text/event-stream")
 
 	resp, err := c.httpClient.Do(req)
@@ -792,4 +788,26 @@ func (d *sseDecoder) Next() (string, string, error) {
 			return "", "", err
 		}
 	}
+}
+
+// setCredentialHeader sends the resolved credential the way the server reads
+// it on the direct sandbox routes. An API key goes in the API-key header. The
+// login token from `evs login` is a signed JWT and must go as a Bearer: the
+// server treats anything in the API-key header as an API key and rejects it.
+func setCredentialHeader(req *http.Request, credential string) {
+	if credential == "" {
+		return
+	}
+	if looksLikeLoginToken(credential) {
+		req.Header.Set("Authorization", "Bearer "+credential)
+		return
+	}
+	req.Header.Set("x-evs-api-key", credential)
+}
+
+// looksLikeLoginToken reports whether credential has the shape of the signed
+// login token (three dot-separated base64url segments, JSON header first).
+// API keys contain no dots.
+func looksLikeLoginToken(credential string) bool {
+	return strings.HasPrefix(credential, "eyJ") && strings.Count(credential, ".") == 2
 }
