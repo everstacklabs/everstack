@@ -14,6 +14,7 @@ import (
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -168,6 +169,11 @@ func (f *Factory) Agents() agentsconnect.AgentsServiceClient {
 	return agentsconnect.NewAgentsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
+// Sandbox returns the AgentsService client that owns sandbox RPCs.
+func (f *Factory) Sandbox() agentsconnect.AgentsServiceClient {
+	return agentsconnect.NewAgentsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
 // AgentsStreaming returns an authenticated AgentsService client without a
 // request timeout so RunTurnStream can remain open for long-running turns.
 func (f *Factory) AgentsStreaming() agentsconnect.AgentsServiceClient {
@@ -182,6 +188,11 @@ func (f *Factory) AgentsStreaming() agentsconnect.AgentsServiceClient {
 // Functions returns a Connect client for the FunctionsService.
 func (f *Factory) Functions() functionsconnect.FunctionsServiceClient {
 	return functionsconnect.NewFunctionsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Memory returns a Connect client for the MemoryService.
+func (f *Factory) Memory() memorypbconnect.MemoryServiceClient {
+	return memorypbconnect.NewMemoryServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
 // Whoami calls the CLI identity endpoint, which supports both API keys and
