@@ -112,7 +112,7 @@ func newGetCmd() *cobra.Command {
 				Identifier: &orgv1.GetOrganizationRequest_Slug{Slug: listed.GetSlug()},
 			}))
 			if err != nil {
-				return cmdutil.MapError(err)
+				return mapOrgError(err)
 			}
 			if resp.Msg.GetOrganization() == nil {
 				return fmt.Errorf("organization %q was not found", slug)
@@ -139,7 +139,7 @@ func newCreateCmd() *cobra.Command {
 			}
 			resp, err := factory.Organizations().CreateOrganization(cmd.Context(), connect.NewRequest(request))
 			if err != nil {
-				return cmdutil.MapError(err)
+				return mapOrgError(err)
 			}
 			if resp.Msg.GetOrganization() == nil {
 				return fmt.Errorf("server returned an empty organization")
@@ -191,7 +191,7 @@ func requireFactory(cmd *cobra.Command) (*client.Factory, error) {
 func listOrganizations(ctx context.Context, factory *client.Factory) ([]*orgv1.OrganizationWithRole, error) {
 	resp, err := factory.Organizations().ListOrganizations(ctx, connect.NewRequest(&orgv1.ListOrganizationsRequest{}))
 	if err != nil {
-		return nil, cmdutil.MapError(err)
+		return nil, mapOrgError(err)
 	}
 	return resp.Msg.GetOrganizations(), nil
 }
@@ -326,4 +326,17 @@ func timestampString(timestamp *timestamppb.Timestamp) string {
 		return ""
 	}
 	return timestamp.AsTime().UTC().Format("2006-01-02T15:04:05Z")
+}
+
+// mapOrgError explains an authentication refusal from the organization
+// service. That service does not accept the CLI login token or an API key
+// yet, so the usual advice ("run evs login", "use an API key") sends people
+// in a circle. Everything else goes through the standard mapping.
+func mapOrgError(err error) error {
+	if connect.CodeOf(err) == connect.CodeUnauthenticated {
+		return fmt.Errorf("organization commands are not available from the CLI yet: " +
+			"the organization service accepts neither `evs login` nor an API key. " +
+			"Manage organizations and members in the dashboard for now")
+	}
+	return cmdutil.MapError(err)
 }

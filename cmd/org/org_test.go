@@ -3,6 +3,7 @@ package org
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,5 +95,16 @@ func TestSwitchRefusesOrganizationMissingFromServerList(t *testing.T) {
 	}
 	if token.OrgID != originalToken.OrgID || token.OrgSlug != originalToken.OrgSlug {
 		t.Fatalf("credentials changed to org id %q slug %q", token.OrgID, token.OrgSlug)
+	}
+}
+
+func TestMapOrgErrorSaysTheServiceTakesNeitherCredential(t *testing.T) {
+	got := mapOrgError(connect.NewError(connect.CodeUnauthenticated, errors.New("Invalid authorization token; use x-evs-api-key"))).Error()
+	if !strings.Contains(got, "not available from the CLI yet") || strings.Contains(got, "EVS_API_KEY") {
+		t.Fatalf("unexpected message: %q", got)
+	}
+	// Other errors keep the standard mapping.
+	if got := mapOrgError(connect.NewError(connect.CodeNotFound, errors.New("no such org"))).Error(); !strings.Contains(got, "not found") {
+		t.Fatalf("unexpected message: %q", got)
 	}
 }

@@ -108,7 +108,7 @@ func newMembersInviteCmd() *cobra.Command {
 				Role:           role,
 			}))
 			if err != nil {
-				return cmdutil.MapError(err)
+				return mapOrgError(err)
 			}
 			view := invitationView{
 				InvitationID:  resp.Msg.GetInvitationId(),
@@ -162,7 +162,7 @@ func newMembersRemoveCmd() *cobra.Command {
 				UserId:         member.GetUserId(),
 			}))
 			if err != nil {
-				return cmdutil.MapError(err)
+				return mapOrgError(err)
 			}
 			result := memberRemovalResult{UserID: member.GetUserId(), Removed: resp.Msg.GetSuccess()}
 			if handled, err := cmdutil.PrintStructured(cmd, result); handled || err != nil {
@@ -206,7 +206,7 @@ func newMembersRoleCmd() *cobra.Command {
 				Role:           role,
 			}))
 			if err != nil {
-				return cmdutil.MapError(err)
+				return mapOrgError(err)
 			}
 			if resp.Msg.GetMember() == nil {
 				return fmt.Errorf("server returned an empty organization member")
@@ -229,7 +229,7 @@ func listMembers(ctx context.Context, factory *client.Factory, organizationID st
 		OrganizationId: organizationID,
 	}))
 	if err != nil {
-		return nil, cmdutil.MapError(err)
+		return nil, mapOrgError(err)
 	}
 	return resp.Msg.GetMembers(), nil
 }
