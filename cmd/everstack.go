@@ -19,6 +19,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/doctor"
 	functionscmd "github.com/everstacklabs/everstack/cmd/functions"
 	keyscmd "github.com/everstacklabs/everstack/cmd/keys"
+	mcpcmd "github.com/everstacklabs/everstack/cmd/mcp"
 	"github.com/everstacklabs/everstack/cmd/memory"
 	"github.com/everstacklabs/everstack/cmd/migrate"
 	"github.com/everstacklabs/everstack/cmd/models"
@@ -139,6 +140,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(status.New())
 	rootCmd.AddCommand(doctor.New())
 	rootCmd.AddCommand(functionscmd.New())
+	rootCmd.AddCommand(mcpcmd.New())
 	rootCmd.AddCommand(chatcmd.New())
 	rootCmd.AddCommand(channels.New())
 	rootCmd.AddCommand(sites.New())

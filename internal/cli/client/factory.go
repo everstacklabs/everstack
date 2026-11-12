@@ -18,6 +18,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1/hostingconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/mcp/v1/mcpconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
@@ -352,4 +353,9 @@ func (f *Factory) Sites() hostingconnect.SitesServiceClient {
 // Storage returns a Connect client for the ObjectStorageService.
 func (f *Factory) Storage() storageconnect.ObjectStorageServiceClient {
 	return storageconnect.NewObjectStorageServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// MCP returns a Connect client for the McpService.
+func (f *Factory) MCP() mcpconnect.McpServiceClient {
+	return mcpconnect.NewMcpServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
