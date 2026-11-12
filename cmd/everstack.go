@@ -26,6 +26,7 @@ import (
 	orgcmd "github.com/everstacklabs/everstack/cmd/org"
 	"github.com/everstacklabs/everstack/cmd/otel"
 	"github.com/everstacklabs/everstack/cmd/playground"
+	promptscmd "github.com/everstacklabs/everstack/cmd/prompts"
 	"github.com/everstacklabs/everstack/cmd/providers"
 	"github.com/everstacklabs/everstack/cmd/sandbox"
 	"github.com/everstacklabs/everstack/cmd/serve"
@@ -147,6 +148,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(sites.New())
 	rootCmd.AddCommand(storage.New())
 	rootCmd.AddCommand(playground.New())
+	rootCmd.AddCommand(promptscmd.New())
 	rootCmd.AddCommand(workflowscmd.New())
 
 	// User-facing cloud CLI commands.

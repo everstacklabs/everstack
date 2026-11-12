@@ -21,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/mcp/v1/mcpconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/prompts/v1/promptsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
@@ -376,4 +377,9 @@ func (f *Factory) WorkflowsStreaming() workflowsconnect.WorkflowsServiceClient {
 			opts: f.opts,
 		},
 	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Prompts returns a Connect client for the PromptService.
+func (f *Factory) Prompts() promptsconnect.PromptServiceClient {
+	return promptsconnect.NewPromptServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
