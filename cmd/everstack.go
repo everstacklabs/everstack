@@ -17,6 +17,7 @@ import (
 	cliconfig "github.com/everstacklabs/everstack/cmd/cli_config"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/cmd/doctor"
+	functionscmd "github.com/everstacklabs/everstack/cmd/functions"
 	keyscmd "github.com/everstacklabs/everstack/cmd/keys"
 	"github.com/everstacklabs/everstack/cmd/memory"
 	"github.com/everstacklabs/everstack/cmd/migrate"
@@ -137,6 +138,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(orgcmd.New())
 	rootCmd.AddCommand(status.New())
 	rootCmd.AddCommand(doctor.New())
+	rootCmd.AddCommand(functionscmd.New())
 	rootCmd.AddCommand(chatcmd.New())
 	rootCmd.AddCommand(channels.New())
 	rootCmd.AddCommand(sites.New())
