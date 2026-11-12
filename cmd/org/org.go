@@ -40,8 +40,8 @@ func New() *cobra.Command {
 	}
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newGetCmd())
-	cmd.AddCommand(newCreateCmd())
-	cmd.AddCommand(newSwitchCmd())
+	cmd.AddCommand(dashboardOnly(newCreateCmd(), "creating an organization"))
+	cmd.AddCommand(reloginInstead(newSwitchCmd()))
 	cmd.AddCommand(newMembersCmd())
 	for _, sub := range cmd.Commands() {
 		sub.SilenceUsage = true
@@ -334,9 +334,34 @@ func timestampString(timestamp *timestamppb.Timestamp) string {
 // in a circle. Everything else goes through the standard mapping.
 func mapOrgError(err error) error {
 	if connect.CodeOf(err) == connect.CodeUnauthenticated {
-		return fmt.Errorf("organization commands are not available from the CLI yet: " +
-			"the organization service accepts neither `evs login` nor an API key. " +
-			"Manage organizations and members in the dashboard for now")
+		return fmt.Errorf("the server refused this organization request. Reading organizations and members " +
+			"from the CLI needs `evs login` (an API key carries no user) and a server version that supports it. " +
+			"Until this instance is updated, use the dashboard")
 	}
 	return cmdutil.MapError(err)
+}
+
+// dashboardOnly turns a command the server does not accept from the CLI yet
+// into a clear pointer to the dashboard, instead of a request that fails.
+// The command stays in the tree so its name is reserved and discoverable.
+func dashboardOnly(cmd *cobra.Command, action string) *cobra.Command {
+	cmd.Short += " (dashboard only for now)"
+	cmd.Args = cobra.ArbitraryArgs
+	cmd.RunE = func(*cobra.Command, []string) error {
+		return fmt.Errorf("%s is not available from the CLI yet; use the dashboard", action)
+	}
+	return cmd
+}
+
+// reloginInstead replaces `org switch`. A CLI login is issued for one
+// organization and the server refuses any request that names another, so
+// rewriting the stored organization would only break the login.
+func reloginInstead(cmd *cobra.Command) *cobra.Command {
+	cmd.Short = "Work in another organization (needs a new login)"
+	cmd.Args = cobra.ArbitraryArgs
+	cmd.RunE = func(*cobra.Command, []string) error {
+		return fmt.Errorf("a CLI login is for one organization. To work in another, run `evs logout`, " +
+			"then `evs login` and choose that organization")
+	}
+	return cmd
 }

@@ -38,9 +38,9 @@ func newMembersCmd() *cobra.Command {
 		Short: "Manage members of the active organization",
 	}
 	cmd.AddCommand(newMembersListCmd())
-	cmd.AddCommand(newMembersInviteCmd())
-	cmd.AddCommand(newMembersRemoveCmd())
-	cmd.AddCommand(newMembersRoleCmd())
+	cmd.AddCommand(dashboardOnly(newMembersInviteCmd(), "inviting a member"))
+	cmd.AddCommand(dashboardOnly(newMembersRemoveCmd(), "removing a member"))
+	cmd.AddCommand(dashboardOnly(newMembersRoleCmd(), "changing a member's role"))
 	return cmd
 }
 
