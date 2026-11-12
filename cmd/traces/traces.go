@@ -15,6 +15,7 @@ import (
 	tracesv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -245,10 +246,10 @@ func listTraces(ctx context.Context, api traceLister, base *tracesv1.ListTracesR
 		if limit > remaining {
 			limit = remaining
 		}
-		req := *base
+		req := proto.Clone(base).(*tracesv1.ListTracesRequest)
 		req.Limit = limit
 		req.Offset = offset
-		stream, err := api.ListTraces(ctx, connect.NewRequest(&req))
+		stream, err := api.ListTraces(ctx, connect.NewRequest(req))
 		if err != nil {
 			return nil, err
 		}
