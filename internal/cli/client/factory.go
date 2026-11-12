@@ -12,14 +12,17 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1/channelsconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1/hostingconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -334,4 +337,19 @@ func refuseCrossHostRedirect(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("refusing to follow a redirect from %s to another host (%s)", via[0].URL.Host, req.URL.Host)
 	}
 	return nil
+}
+
+// Channels returns a Connect client for the ChannelsService.
+func (f *Factory) Channels() channelsconnect.ChannelsServiceClient {
+	return channelsconnect.NewChannelsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Sites returns a Connect client for the SitesService.
+func (f *Factory) Sites() hostingconnect.SitesServiceClient {
+	return hostingconnect.NewSitesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Storage returns a Connect client for the ObjectStorageService.
+func (f *Factory) Storage() storageconnect.ObjectStorageServiceClient {
+	return storageconnect.NewObjectStorageServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/auth"
 	"github.com/everstacklabs/everstack/cmd/backfill"
 	"github.com/everstacklabs/everstack/cmd/build"
+	"github.com/everstacklabs/everstack/cmd/channels"
 	chatcmd "github.com/everstacklabs/everstack/cmd/chat"
 	cliconfig "github.com/everstacklabs/everstack/cmd/cli_config"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -26,7 +27,9 @@ import (
 	"github.com/everstacklabs/everstack/cmd/providers"
 	"github.com/everstacklabs/everstack/cmd/sandbox"
 	"github.com/everstacklabs/everstack/cmd/serve"
+	"github.com/everstacklabs/everstack/cmd/sites"
 	"github.com/everstacklabs/everstack/cmd/status"
+	"github.com/everstacklabs/everstack/cmd/storage"
 	"github.com/everstacklabs/everstack/cmd/version"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -135,6 +138,9 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(status.New())
 	rootCmd.AddCommand(doctor.New())
 	rootCmd.AddCommand(chatcmd.New())
+	rootCmd.AddCommand(channels.New())
+	rootCmd.AddCommand(sites.New())
+	rootCmd.AddCommand(storage.New())
 	rootCmd.AddCommand(playground.New())
 
 	// User-facing cloud CLI commands.
