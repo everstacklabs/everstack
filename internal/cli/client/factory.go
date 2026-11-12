@@ -24,6 +24,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1/workflowsconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -358,4 +359,21 @@ func (f *Factory) Storage() storageconnect.ObjectStorageServiceClient {
 // MCP returns a Connect client for the McpService.
 func (f *Factory) MCP() mcpconnect.McpServiceClient {
 	return mcpconnect.NewMcpServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Workflows returns a Connect client for the WorkflowsService.
+func (f *Factory) Workflows() workflowsconnect.WorkflowsServiceClient {
+	return workflowsconnect.NewWorkflowsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// WorkflowsStreaming returns an authenticated WorkflowsService client without
+// a request timeout so workflow execution streams can run until completion.
+func (f *Factory) WorkflowsStreaming() workflowsconnect.WorkflowsServiceClient {
+	return workflowsconnect.NewWorkflowsServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
 }

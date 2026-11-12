@@ -33,6 +33,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/status"
 	"github.com/everstacklabs/everstack/cmd/storage"
 	"github.com/everstacklabs/everstack/cmd/version"
+	workflowscmd "github.com/everstacklabs/everstack/cmd/workflows"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
@@ -146,6 +147,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(sites.New())
 	rootCmd.AddCommand(storage.New())
 	rootCmd.AddCommand(playground.New())
+	rootCmd.AddCommand(workflowscmd.New())
 
 	// User-facing cloud CLI commands.
 	authCmd := auth.New()
