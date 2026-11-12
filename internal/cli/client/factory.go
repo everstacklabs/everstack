@@ -22,6 +22,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -346,4 +347,9 @@ func (f *Factory) Channels() channelsconnect.ChannelsServiceClient {
 // Sites returns a Connect client for the SitesService.
 func (f *Factory) Sites() hostingconnect.SitesServiceClient {
 	return hostingconnect.NewSitesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Storage returns a Connect client for the ObjectStorageService.
+func (f *Factory) Storage() storageconnect.ObjectStorageServiceClient {
+	return storageconnect.NewObjectStorageServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
