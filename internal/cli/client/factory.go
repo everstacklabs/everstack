@@ -206,12 +206,25 @@ func (i *authHeaderInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryF
 func (i *authHeaderInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
 	return func(ctx context.Context, spec connect.Spec) connect.StreamingClientConn {
 		conn := next(ctx, spec)
-		// Headers must be set before the first Send. A token refresh failure
-		// here leaves the request without a credential; the server then
-		// refuses it and that refusal is what the caller sees.
-		_ = i.setHeaders(ctx, conn.RequestHeader())
+		if err := i.setHeaders(ctx, conn.RequestHeader()); err != nil {
+			return &failedStreamingClientConn{StreamingClientConn: conn, err: err}
+		}
 		return conn
 	}
+}
+
+type failedStreamingClientConn struct {
+	connect.StreamingClientConn
+	err error
+}
+
+func (c *failedStreamingClientConn) Send(any) error    { return c.err }
+func (c *failedStreamingClientConn) Receive(any) error { return c.err }
+func (c *failedStreamingClientConn) CloseRequest() error {
+	return c.err
+}
+func (c *failedStreamingClientConn) CloseResponse() error {
+	return c.err
 }
 
 func (i *authHeaderInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
