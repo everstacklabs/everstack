@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1/logsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
@@ -346,6 +347,23 @@ func (f *Factory) Traces() tracesconnect.TracesServiceClient {
 // request timeout so live trace streams can remain open until cancellation.
 func (f *Factory) TracesStreaming() tracesconnect.TracesServiceClient {
 	return tracesconnect.NewTracesServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Logs returns a Connect client for the LogsService.
+func (f *Factory) Logs() logsconnect.LogsServiceClient {
+	return logsconnect.NewLogsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// LogsStreaming returns an authenticated LogsService client without a request
+// timeout so live log streams can remain open until cancellation.
+func (f *Factory) LogsStreaming() logsconnect.LogsServiceClient {
+	return logsconnect.NewLogsServiceClient(&http.Client{
 		CheckRedirect: refuseCrossHostRedirect,
 		Transport: &authTransport{
 			base: http.DefaultTransport,
