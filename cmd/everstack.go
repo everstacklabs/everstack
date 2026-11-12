@@ -27,6 +27,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/sandbox"
 	"github.com/everstacklabs/everstack/cmd/serve"
 	"github.com/everstacklabs/everstack/cmd/status"
+	tracescmd "github.com/everstacklabs/everstack/cmd/traces"
 	"github.com/everstacklabs/everstack/cmd/version"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -136,6 +137,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(doctor.New())
 	rootCmd.AddCommand(chatcmd.New())
 	rootCmd.AddCommand(playground.New())
+	rootCmd.AddCommand(tracescmd.New())
 
 	// User-facing cloud CLI commands.
 	authCmd := auth.New()

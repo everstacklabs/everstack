@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -334,4 +335,21 @@ func refuseCrossHostRedirect(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("refusing to follow a redirect from %s to another host (%s)", via[0].URL.Host, req.URL.Host)
 	}
 	return nil
+}
+
+// Traces returns a Connect client for the TracesService.
+func (f *Factory) Traces() tracesconnect.TracesServiceClient {
+	return tracesconnect.NewTracesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// TracesStreaming returns an authenticated TracesService client without a
+// request timeout so live trace streams can remain open until cancellation.
+func (f *Factory) TracesStreaming() tracesconnect.TracesServiceClient {
+	return tracesconnect.NewTracesServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
 }
