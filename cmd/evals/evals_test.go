@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -31,9 +33,12 @@ func (evalDatasetHandler) ListDatasets(_ context.Context, req *connect.Request[d
 
 type evalsHandler struct {
 	datasetsconnect.UnimplementedEvalServiceHandler
-	mu      sync.Mutex
-	created *datasetsv1.CreateEvalRunRequest
-	empty   bool
+	mu              sync.Mutex
+	created         *datasetsv1.CreateEvalRunRequest
+	empty           bool
+	getFailures     int
+	pending         bool
+	summaryFailures int
 }
 
 func (h *evalsHandler) CreateEvalRun(_ context.Context, req *connect.Request[datasetsv1.CreateEvalRunRequest]) (*connect.Response[datasetsv1.CreateEvalRunResponse], error) {
@@ -51,10 +56,25 @@ func (h *evalsHandler) ListEvalRuns(_ context.Context, req *connect.Request[data
 }
 
 func (h *evalsHandler) GetEvalRun(context.Context, *connect.Request[datasetsv1.GetEvalRunRequest]) (*connect.Response[datasetsv1.GetEvalRunResponse], error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.getFailures > 0 {
+		h.getFailures--
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
+	}
+	if h.pending {
+		return connect.NewResponse(&datasetsv1.GetEvalRunResponse{EvalRun: testEvalRun("eval-created", "running")}), nil
+	}
 	return connect.NewResponse(&datasetsv1.GetEvalRunResponse{EvalRun: testEvalRun("eval-created", "completed")}), nil
 }
 
 func (h *evalsHandler) GetEvalRunSummary(context.Context, *connect.Request[datasetsv1.GetEvalRunSummaryRequest]) (*connect.Response[datasetsv1.GetEvalRunSummaryResponse], error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.summaryFailures > 0 {
+		h.summaryFailures--
+		return nil, connect.NewError(connect.CodeDeadlineExceeded, errors.New("summary timeout"))
+	}
 	summary, _ := structpb.NewStruct(map[string]any{"accuracy": 0.95})
 	return connect.NewResponse(&datasetsv1.GetEvalRunSummaryResponse{EvalRun: testEvalRun("eval-created", "completed"), ScoreBreakdown: summary}), nil
 }
@@ -100,7 +120,7 @@ func TestEvalRunForwardsDatasetTargetAndScorers(t *testing.T) {
 	if req.GetDatasetId() != "dataset-1" || req.GetEvalTargetType() != "model" || req.GetEvalTargetId() != "gpt-5" || req.GetName() != "release-check" || len(req.GetScorerConfigIds()) != 1 {
 		t.Fatalf("create request = %+v", req)
 	}
-	if strings.TrimSpace(out) != "eval-created" {
+	if !strings.Contains(out, "Run ID: eval-created") || !strings.HasSuffix(strings.TrimSpace(out), "eval-created") {
 		t.Fatalf("output = %q", out)
 	}
 }
@@ -113,6 +133,28 @@ func TestEvalRunWaitPrintsSummary(t *testing.T) {
 	}
 	if !strings.Contains(out, "finished with status completed") || !strings.Contains(out, "accuracy: 0.95") {
 		t.Fatalf("wait output = %s", out)
+	}
+}
+
+func TestEvalRunWaitRetriesTransientErrors(t *testing.T) {
+	originalInterval, originalRetry := waitPollInterval, waitRetryBase
+	waitPollInterval, waitRetryBase = time.Millisecond, time.Millisecond
+	t.Cleanup(func() { waitPollInterval, waitRetryBase = originalInterval, originalRetry })
+	handler := &evalsHandler{getFailures: 2, summaryFailures: 2}
+	out, err := executeEvals(t, newEvalsServer(t, handler).URL, "run", "support-cases", "--model", "gpt-5", "--wait", "--timeout", "1s")
+	if err != nil || !strings.Contains(out, "finished with status completed") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+}
+
+func TestEvalRunWaitTimesOutAndPrintsRunID(t *testing.T) {
+	original := waitPollInterval
+	waitPollInterval = time.Millisecond
+	t.Cleanup(func() { waitPollInterval = original })
+	handler := &evalsHandler{pending: true}
+	out, err := executeEvals(t, newEvalsServer(t, handler).URL, "run", "support-cases", "--model", "gpt-5", "--wait", "--timeout", "5ms")
+	if err == nil || !strings.Contains(out, "Run ID: eval-created") || !strings.Contains(err.Error(), "eval-created") {
+		t.Fatalf("out=%q err=%v", out, err)
 	}
 }
 

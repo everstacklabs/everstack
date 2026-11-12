@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,17 +24,26 @@ import (
 
 type datasetsHandler struct {
 	datasetsconnect.UnimplementedDatasetServiceHandler
-	mu      sync.Mutex
-	dataset *datasetsv1.Dataset
-	created *datasetsv1.CreateDatasetRequest
-	batch   *datasetsv1.CreateDatasetItemBatchRequest
-	empty   bool
+	mu        sync.Mutex
+	dataset   *datasetsv1.Dataset
+	datasets  []*datasetsv1.Dataset
+	created   *datasetsv1.CreateDatasetRequest
+	batch     *datasetsv1.CreateDatasetItemBatchRequest
+	batches   int
+	failBatch int
+	empty     bool
 }
 
 func (h *datasetsHandler) ListDatasets(_ context.Context, req *connect.Request[datasetsv1.ListDatasetsRequest]) (*connect.Response[datasetsv1.ListDatasetsResponse], error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.empty || h.dataset == nil || req.Msg.GetOffset() > 0 {
+	if h.empty || req.Msg.GetOffset() > 0 {
+		return connect.NewResponse(&datasetsv1.ListDatasetsResponse{}), nil
+	}
+	if h.datasets != nil {
+		return connect.NewResponse(&datasetsv1.ListDatasetsResponse{Datasets: h.datasets}), nil
+	}
+	if h.dataset == nil {
 		return connect.NewResponse(&datasetsv1.ListDatasetsResponse{}), nil
 	}
 	return connect.NewResponse(&datasetsv1.ListDatasetsResponse{Datasets: []*datasetsv1.Dataset{h.dataset}}), nil
@@ -54,6 +65,11 @@ func (h *datasetsHandler) CreateDataset(_ context.Context, req *connect.Request[
 
 func (h *datasetsHandler) CreateDatasetItemBatch(_ context.Context, req *connect.Request[datasetsv1.CreateDatasetItemBatchRequest]) (*connect.Response[datasetsv1.CreateDatasetItemBatchResponse], error) {
 	h.mu.Lock()
+	h.batches++
+	if h.failBatch > 0 && h.batches == h.failBatch {
+		h.mu.Unlock()
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("temporary batch failure"))
+	}
 	h.batch = req.Msg
 	h.mu.Unlock()
 	items := make([]*datasetsv1.DatasetItem, 0, len(req.Msg.GetItems()))
@@ -100,7 +116,7 @@ func TestPushCreatesDatasetAndAppendsJSONLRows(t *testing.T) {
 	if err := os.WriteFile(inputPath, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := executeDatasets(t, newDatasetsServer(t, handler).URL, "-o", "json", "push", "new-suite", "-f", inputPath, "--description", "Regression suite")
+	out, err := executeDatasets(t, newDatasetsServer(t, handler).URL, "-o", "json", "push", "new-suite", "-f", inputPath, "--create", "--description", "Regression suite")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,10 +148,41 @@ func TestPushParsesCSVAsInputObjects(t *testing.T) {
 	}
 }
 
+func TestPushRequiresCreateForMissingDataset(t *testing.T) {
+	handler := &datasetsHandler{}
+	inputPath := filepath.Join(t.TempDir(), "rows.jsonl")
+	if err := os.WriteFile(inputPath, []byte("{\"input\":{\"n\":1}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := executeDatasets(t, newDatasetsServer(t, handler).URL, "push", "missing", "-f", inputPath)
+	if err == nil || !strings.Contains(err.Error(), "--create") {
+		t.Fatalf("err=%v", err)
+	}
+	if handler.created != nil {
+		t.Fatal("missing dataset was created without --create")
+	}
+}
+
+func TestPushReportsPartialProgressAndResumeSkip(t *testing.T) {
+	handler := &datasetsHandler{dataset: &datasetsv1.Dataset{Id: "dataset-1", Name: "support-cases"}, failBatch: 2}
+	var input strings.Builder
+	for index := 0; index < 150; index++ {
+		fmt.Fprintf(&input, "{\"input\":{\"n\":%d}}\n", index)
+	}
+	inputPath := filepath.Join(t.TempDir(), "rows.jsonl")
+	if err := os.WriteFile(inputPath, []byte(input.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := executeDatasets(t, newDatasetsServer(t, handler).URL, "push", "support-cases", "-f", inputPath)
+	if err == nil || !strings.Contains(err.Error(), "sent 100 row(s)") || !strings.Contains(err.Error(), "--skip 100") || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
 func TestPullWritesJSONL(t *testing.T) {
 	handler := &datasetsHandler{dataset: &datasetsv1.Dataset{Id: "dataset-1", Name: "support-cases"}}
 	outputPath := filepath.Join(t.TempDir(), "rows.jsonl")
-	_, err := executeDatasets(t, newDatasetsServer(t, handler).URL, "pull", "support-cases", "-o", outputPath)
+	_, err := executeDatasets(t, newDatasetsServer(t, handler).URL, "pull", "support-cases", "-f", outputPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +196,17 @@ func TestPullWritesJSONL(t *testing.T) {
 	}
 	if row.Input["question"] != "hello" || row.ExpectedOutput["answer"] != "world" {
 		t.Fatalf("row = %#v", row)
+	}
+}
+
+func TestPullKeepsOutputFlagForFormatAndUsesFileFlag(t *testing.T) {
+	handler := &datasetsHandler{dataset: &datasetsv1.Dataset{Id: "dataset-1", Name: "support-cases"}}
+	out, err := executeDatasets(t, newDatasetsServer(t, handler).URL, "pull", "support-cases", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"input"`) {
+		t.Fatalf("stdout=%q", out)
 	}
 }
 

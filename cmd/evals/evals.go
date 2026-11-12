@@ -3,7 +3,9 @@ package evals
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/cli/datasetresolve"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	datasetsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
@@ -21,6 +24,7 @@ import (
 const evalPageSize = int32(100)
 
 var waitPollInterval = 2 * time.Second
+var waitRetryBase = 250 * time.Millisecond
 
 type evalView struct {
 	ID             string         `json:"id" yaml:"id"`
@@ -60,6 +64,7 @@ func newRunCmd() *cobra.Command {
 		name        string
 		description string
 		wait        bool
+		waitTimeout time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "run <dataset>",
@@ -103,6 +108,7 @@ func newRunCmd() *cobra.Command {
 			if run == nil || run.GetId() == "" {
 				return fmt.Errorf("server returned an empty evaluation run")
 			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "Run ID: %s\n", run.GetId())
 			if !wait {
 				if handled, err := cmdutil.PrintStructured(cmd, makeEvalView(run)); handled || err != nil {
 					return err
@@ -110,9 +116,14 @@ func newRunCmd() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), run.GetId())
 				return nil
 			}
-			completed, summary, err := waitForRun(cmd.Context(), factory, session.TenantID, run.GetId())
+			if waitTimeout <= 0 {
+				return fmt.Errorf("--timeout must be greater than zero")
+			}
+			waitContext, cancel := context.WithTimeout(cmd.Context(), waitTimeout)
+			defer cancel()
+			completed, summary, err := waitForRun(waitContext, factory, session.TenantID, run.GetId())
 			if err != nil {
-				return err
+				return fmt.Errorf("evaluation run %s: %w", run.GetId(), err)
 			}
 			out := makeEvalView(completed)
 			if summary != nil {
@@ -132,6 +143,7 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().StringVar(&name, "name", "", "evaluation run name")
 	cmd.Flags().StringVar(&description, "description", "", "evaluation run description")
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the run to finish and print its score summary")
+	cmd.Flags().DurationVar(&waitTimeout, "timeout", 30*time.Minute, "maximum time to wait for the run")
 	return cmd
 }
 
@@ -226,6 +238,7 @@ func newGetCmd() *cobra.Command {
 func waitForRun(ctx context.Context, factory *client.Factory, tenantID, id string) (*datasetsv1.EvalRun, map[string]any, error) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	retries := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -233,16 +246,23 @@ func waitForRun(ctx context.Context, factory *client.Factory, tenantID, id strin
 		case <-timer.C:
 			resp, err := factory.Evals().GetEvalRun(ctx, connect.NewRequest(&datasetsv1.GetEvalRunRequest{TenantId: tenantID, Id: id}))
 			if err != nil {
+				if transientWaitError(err) && retries < 5 {
+					delay := waitRetryBase << retries
+					retries++
+					timer.Reset(delay)
+					continue
+				}
 				return nil, nil, cmdutil.MapError(err)
 			}
+			retries = 0
 			run := resp.Msg.GetEvalRun()
 			if run == nil {
 				return nil, nil, fmt.Errorf("server returned an empty evaluation run")
 			}
 			if terminalStatus(run.GetStatus()) {
-				summaryResp, err := factory.Evals().GetEvalRunSummary(ctx, connect.NewRequest(&datasetsv1.GetEvalRunSummaryRequest{TenantId: tenantID, Id: id}))
+				summaryResp, err := getRunSummaryWithRetry(ctx, factory, tenantID, id)
 				if err != nil {
-					return nil, nil, cmdutil.MapError(err)
+					return nil, nil, err
 				}
 				summary := map[string]any(nil)
 				if summaryResp.Msg.GetScoreBreakdown() != nil {
@@ -255,6 +275,34 @@ func waitForRun(ctx context.Context, factory *client.Factory, tenantID, id strin
 			timer.Reset(waitPollInterval)
 		}
 	}
+}
+
+func getRunSummaryWithRetry(ctx context.Context, factory *client.Factory, tenantID, id string) (*connect.Response[datasetsv1.GetEvalRunSummaryResponse], error) {
+	for retry := 0; ; retry++ {
+		resp, err := factory.Evals().GetEvalRunSummary(ctx, connect.NewRequest(&datasetsv1.GetEvalRunSummaryRequest{TenantId: tenantID, Id: id}))
+		if err == nil {
+			return resp, nil
+		}
+		if !transientWaitError(err) || retry >= 5 {
+			return nil, cmdutil.MapError(err)
+		}
+		timer := time.NewTimer(waitRetryBase << retry)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func transientWaitError(err error) bool {
+	code := connect.CodeOf(err)
+	if code == connect.CodeUnavailable || code == connect.CodeDeadlineExceeded {
+		return true
+	}
+	var networkError net.Error
+	return errors.As(err, &networkError)
 }
 
 func terminalStatus(status string) bool {
@@ -271,27 +319,7 @@ func newFactory(cmd *cobra.Command) (*client.Factory, cliruntime.Session, error)
 }
 
 func resolveDataset(ctx context.Context, factory *client.Factory, tenantID, identifier string) (*datasetsv1.Dataset, error) {
-	var match *datasetsv1.Dataset
-	err := cmdutil.Paginate(evalPageSize, func(limit, offset int32) ([]*datasetsv1.Dataset, error) {
-		resp, err := factory.Datasets().ListDatasets(ctx, connect.NewRequest(&datasetsv1.ListDatasetsRequest{TenantId: tenantID, Limit: &limit, Offset: &offset}))
-		if err != nil {
-			return nil, err
-		}
-		return resp.Msg.GetDatasets(), nil
-	}, func(item *datasetsv1.Dataset) bool {
-		if item.GetId() == identifier || item.GetName() == identifier {
-			match = item
-			return false
-		}
-		return true
-	})
-	if err != nil {
-		return nil, err
-	}
-	if match == nil {
-		return nil, fmt.Errorf("dataset %q was not found", identifier)
-	}
-	return match, nil
+	return datasetresolve.Resolve(ctx, factory, tenantID, identifier)
 }
 
 func resolveAgent(ctx context.Context, factory *client.Factory, tenantID, identifier string) (string, error) {

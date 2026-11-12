@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/cli/datasetresolve"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	datasetsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 	"github.com/spf13/cobra"
@@ -51,7 +53,7 @@ func New() *cobra.Command {
 		Long:  "Datasets hold reusable input rows, expected outputs, and metadata for evaluation runs.",
 		Example: "  evs datasets list\n" +
 			"  evs datasets push support-cases -f cases.jsonl\n" +
-			"  evs datasets pull support-cases -o cases.jsonl",
+			"  evs datasets pull support-cases -f cases.jsonl",
 	}
 	cmd.AddCommand(newListCmd(), newGetCmd(), newPushCmd(), newPullCmd())
 	silenceSubcommands(cmd)
@@ -131,14 +133,16 @@ func newPushCmd() *cobra.Command {
 	var (
 		file        string
 		description string
+		create      bool
+		skip        int
 	)
 	cmd := &cobra.Command{
 		Use:   "push <name>",
 		Short: "Append rows to an evaluation dataset",
-		Long:  "Push appends JSONL or CSV rows to a dataset, creating the dataset when its exact name does not exist; the available RPC does not replace existing rows.",
+		Long:  "Push appends JSONL or CSV rows to an existing dataset. Pass --create to create a missing dataset; the available RPC does not replace existing rows.",
 		Example: "  evs datasets push support-cases -f cases.jsonl\n" +
 			"  evs datasets push support-cases -f cases.csv\n" +
-			"  evs datasets push new-suite -f cases.jsonl --description \"Regression suite\"",
+			"  evs datasets push new-suite -f cases.jsonl --create --description \"Regression suite\"",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {
@@ -151,16 +155,23 @@ func newPushCmd() *cobra.Command {
 			if len(rows) == 0 {
 				return fmt.Errorf("input file contains no rows")
 			}
+			if skip < 0 || skip > len(rows) {
+				return fmt.Errorf("--skip must be between 0 and %d", len(rows))
+			}
+			rows = rows[skip:]
 			factory, session, err := newFactory(cmd)
 			if err != nil {
 				return err
 			}
-			dataset, err := findDataset(cmd.Context(), factory, session.TenantID, args[0])
-			if err != nil {
+			dataset, err := datasetresolve.Resolve(cmd.Context(), factory, session.TenantID, args[0])
+			if err != nil && !errors.Is(err, datasetresolve.ErrNotFound) {
 				return err
 			}
 			created := false
-			if dataset == nil {
+			if errors.Is(err, datasetresolve.ErrNotFound) {
+				if !create {
+					return fmt.Errorf("dataset %q does not exist; pass --create to create it", args[0])
+				}
 				resp, err := factory.Datasets().CreateDataset(cmd.Context(), connect.NewRequest(&datasetsv1.CreateDatasetRequest{TenantId: session.TenantID, Name: args[0], Description: optional(description)}))
 				if err != nil {
 					return cmdutil.MapError(err)
@@ -187,7 +198,7 @@ func newPushCmd() *cobra.Command {
 				}
 				resp, err := factory.Datasets().CreateDatasetItemBatch(cmd.Context(), connect.NewRequest(&datasetsv1.CreateDatasetItemBatchRequest{TenantId: session.TenantID, DatasetId: dataset.GetId(), Items: requests}))
 				if err != nil {
-					return cmdutil.MapError(err)
+					return fmt.Errorf("sent %d row(s) before the failure; re-running would duplicate them, resume with --skip %d: %w", uploaded, skip+uploaded, cmdutil.MapError(err))
 				}
 				uploaded += len(resp.Msg.GetItems())
 			}
@@ -195,12 +206,17 @@ func newPushCmd() *cobra.Command {
 			if handled, err := cmdutil.PrintStructured(cmd, result); handled || err != nil {
 				return err
 			}
+			if created {
+				fmt.Fprintf(cmd.OutOrStdout(), "Created dataset %s (%s).\n", dataset.GetName(), dataset.GetId())
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Appended %d row(s) to dataset %s.\n", uploaded, dataset.GetName())
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "JSONL or CSV input file")
 	cmd.Flags().StringVar(&description, "description", "", "description used when creating a new dataset")
+	cmd.Flags().BoolVar(&create, "create", false, "create the dataset when it does not exist")
+	cmd.Flags().IntVar(&skip, "skip", 0, "skip this many input rows before appending")
 	return cmd
 }
 
@@ -211,8 +227,8 @@ func newPullCmd() *cobra.Command {
 		Short: "Export dataset rows as JSONL",
 		Long:  "Pull writes every active dataset row as one JSON object per line to stdout or a file.",
 		Example: "  evs datasets pull support-cases\n" +
-			"  evs datasets pull support-cases -o cases.jsonl\n" +
-			"  evs datasets pull dataset-123 --output /tmp/cases.jsonl",
+			"  evs datasets pull support-cases -f cases.jsonl\n" +
+			"  evs datasets pull dataset-123 --file /tmp/cases.jsonl",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			factory, session, err := newFactory(cmd)
@@ -263,7 +279,7 @@ func newPullCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&outputFile, "output", "o", "", "write JSONL to this file instead of stdout")
+	cmd.Flags().StringVarP(&outputFile, "file", "f", "", "write JSONL to this file instead of stdout")
 	return cmd
 }
 
@@ -271,31 +287,10 @@ func newFactory(cmd *cobra.Command) (*client.Factory, cliruntime.Session, error)
 	return cmdutil.NewFactory(cmd, cliruntime.Overrides{}, 0)
 }
 
-func findDataset(ctx context.Context, factory *client.Factory, tenantID, identifier string) (*datasetsv1.Dataset, error) {
-	var match *datasetsv1.Dataset
-	err := cmdutil.Paginate(datasetPageSize, func(limit, offset int32) ([]*datasetsv1.Dataset, error) {
-		resp, err := factory.Datasets().ListDatasets(ctx, connect.NewRequest(&datasetsv1.ListDatasetsRequest{TenantId: tenantID, Limit: &limit, Offset: &offset}))
-		if err != nil {
-			return nil, err
-		}
-		return resp.Msg.GetDatasets(), nil
-	}, func(item *datasetsv1.Dataset) bool {
-		if item.GetId() == identifier || item.GetName() == identifier {
-			match = item
-			return false
-		}
-		return true
-	})
-	return match, err
-}
-
 func resolveDataset(ctx context.Context, factory *client.Factory, tenantID, identifier string) (*datasetsv1.Dataset, error) {
-	dataset, err := findDataset(ctx, factory, tenantID, identifier)
+	dataset, err := datasetresolve.Resolve(ctx, factory, tenantID, identifier)
 	if err != nil {
 		return nil, err
-	}
-	if dataset == nil {
-		return nil, fmt.Errorf("dataset %q was not found", identifier)
 	}
 	resp, err := factory.Datasets().GetDataset(ctx, connect.NewRequest(&datasetsv1.GetDatasetRequest{TenantId: tenantID, Id: dataset.GetId()}))
 	if err != nil {
