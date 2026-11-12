@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	agentscmd "github.com/everstacklabs/everstack/cmd/agents"
+	alertscmd "github.com/everstacklabs/everstack/cmd/alerts"
 	api "github.com/everstacklabs/everstack/cmd/api"
 	"github.com/everstacklabs/everstack/cmd/auth"
 	"github.com/everstacklabs/everstack/cmd/backfill"
@@ -142,6 +143,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(tracescmd.New())
 	rootCmd.AddCommand(logscmd.New())
 	rootCmd.AddCommand(issuescmd.New())
+	rootCmd.AddCommand(alertscmd.New())
 
 	// User-facing cloud CLI commands.
 	authCmd := auth.New()

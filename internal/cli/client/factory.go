@@ -10,6 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/alerts/v1/alertsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
@@ -376,4 +377,9 @@ func (f *Factory) LogsStreaming() logsconnect.LogsServiceClient {
 // Issues returns a Connect client for the IssuesService.
 func (f *Factory) Issues() issuesconnect.IssuesServiceClient {
 	return issuesconnect.NewIssuesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Alerts returns a Connect client for the AlertsService.
+func (f *Factory) Alerts() alertsconnect.AlertsServiceClient {
+	return alertsconnect.NewAlertsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
