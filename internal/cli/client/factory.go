@@ -10,19 +10,24 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/alerts/v1/alertsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1/channelsconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1/hostingconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/issues/v1/issuesconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1/logsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -352,4 +357,58 @@ func (f *Factory) Sites() hostingconnect.SitesServiceClient {
 // Storage returns a Connect client for the ObjectStorageService.
 func (f *Factory) Storage() storageconnect.ObjectStorageServiceClient {
 	return storageconnect.NewObjectStorageServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Traces returns a Connect client for the TracesService.
+func (f *Factory) Traces() tracesconnect.TracesServiceClient {
+	return tracesconnect.NewTracesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// TracesStreaming returns an authenticated TracesService client without a
+// request timeout so live trace streams can remain open until cancellation.
+func (f *Factory) TracesStreaming() tracesconnect.TracesServiceClient {
+	return tracesconnect.NewTracesServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Logs returns a Connect client for the LogsService.
+func (f *Factory) Logs() logsconnect.LogsServiceClient {
+	return logsconnect.NewLogsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// LogsStreaming returns an authenticated LogsService client without a request
+// timeout so live log streams can remain open until cancellation.
+func (f *Factory) LogsStreaming() logsconnect.LogsServiceClient {
+	return logsconnect.NewLogsServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Issues returns a Connect client for the IssuesService.
+func (f *Factory) Issues() issuesconnect.IssuesServiceClient {
+	return issuesconnect.NewIssuesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Alerts returns a Connect client for the AlertsService.
+func (f *Factory) Alerts() alertsconnect.AlertsServiceClient {
+	return alertsconnect.NewAlertsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Datasets returns a Connect client for the DatasetService.
+func (f *Factory) Datasets() datasetsconnect.DatasetServiceClient {
+	return datasetsconnect.NewDatasetServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Evals returns a Connect client for the EvalService.
+func (f *Factory) Evals() datasetsconnect.EvalServiceClient {
+	return datasetsconnect.NewEvalServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }

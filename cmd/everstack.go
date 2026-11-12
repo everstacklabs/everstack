@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	agentscmd "github.com/everstacklabs/everstack/cmd/agents"
+	alertscmd "github.com/everstacklabs/everstack/cmd/alerts"
 	api "github.com/everstacklabs/everstack/cmd/api"
 	"github.com/everstacklabs/everstack/cmd/auth"
 	"github.com/everstacklabs/everstack/cmd/backfill"
@@ -16,8 +17,12 @@ import (
 	chatcmd "github.com/everstacklabs/everstack/cmd/chat"
 	cliconfig "github.com/everstacklabs/everstack/cmd/cli_config"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	datasetscmd "github.com/everstacklabs/everstack/cmd/datasets"
 	"github.com/everstacklabs/everstack/cmd/doctor"
+	evalscmd "github.com/everstacklabs/everstack/cmd/evals"
+	issuescmd "github.com/everstacklabs/everstack/cmd/issues"
 	keyscmd "github.com/everstacklabs/everstack/cmd/keys"
+	logscmd "github.com/everstacklabs/everstack/cmd/logs"
 	"github.com/everstacklabs/everstack/cmd/memory"
 	"github.com/everstacklabs/everstack/cmd/migrate"
 	"github.com/everstacklabs/everstack/cmd/models"
@@ -30,6 +35,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/sites"
 	"github.com/everstacklabs/everstack/cmd/status"
 	"github.com/everstacklabs/everstack/cmd/storage"
+	tracescmd "github.com/everstacklabs/everstack/cmd/traces"
 	"github.com/everstacklabs/everstack/cmd/version"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -142,6 +148,12 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(sites.New())
 	rootCmd.AddCommand(storage.New())
 	rootCmd.AddCommand(playground.New())
+	rootCmd.AddCommand(tracescmd.New())
+	rootCmd.AddCommand(logscmd.New())
+	rootCmd.AddCommand(issuescmd.New())
+	rootCmd.AddCommand(alertscmd.New())
+	rootCmd.AddCommand(datasetscmd.New())
+	rootCmd.AddCommand(evalscmd.New())
 
 	// User-facing cloud CLI commands.
 	authCmd := auth.New()
