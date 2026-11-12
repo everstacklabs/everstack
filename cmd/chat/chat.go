@@ -15,6 +15,7 @@ import (
 	"connectrpc.com/connect"
 	agentscmd "github.com/everstacklabs/everstack/cmd/agents"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/cli/modelselect"
 	"github.com/everstacklabs/everstack/internal/cli/output"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	gatewayv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
@@ -301,21 +302,11 @@ func messageText(msg *gatewayv1.Message) string {
 }
 
 func resolveModel(ctx context.Context, gateway gatewayconnect.GatewayServiceClient, requested string) (string, bool, error) {
-	if requested != "" {
-		return requested, false, nil
-	}
-	resp, err := gateway.ListModels(ctx, connect.NewRequest(&gatewayv1.ListModelsRequest{}))
+	model, defaulted, err := modelselect.Resolve(ctx, gateway, requested)
 	if err != nil {
 		return "", false, cmdutil.MapError(err)
 	}
-	for _, provider := range resp.Msg.GetProviders() {
-		for _, model := range provider.GetModels() {
-			if strings.TrimSpace(model) != "" {
-				return model, true, nil
-			}
-		}
-	}
-	return "", false, errors.New("no routable models are available; configure a provider with `evs providers add`, then try again")
+	return model, defaulted, nil
 }
 
 func complete(ctx context.Context, gateway gatewayconnect.GatewayServiceClient, request *gatewayv1.ChatCompletionRequest, onText func(string)) (Result, error) {
