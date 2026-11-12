@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"gopkg.in/yaml.v3"
 )
 
 const promptPageSize = int32(100)
@@ -170,18 +172,14 @@ func newPushCmd() *cobra.Command {
 			if role != "system" && role != "user" && role != "assistant" {
 				return fmt.Errorf("--role must be system, user, or assistant")
 			}
-			content, err := readFile(cmd, file)
+			messages, err := readMessages(cmd, file, role)
 			if err != nil {
 				return err
-			}
-			if strings.TrimSpace(string(content)) == "" {
-				return fmt.Errorf("prompt text cannot be empty")
 			}
 			config, err := parseConfig(configJSON)
 			if err != nil {
 				return err
 			}
-			messages := []*promptsv1.PromptMessage{{Role: role, Content: string(content)}}
 			factory, err := newFactory(cmd)
 			if err != nil {
 				return err
@@ -195,15 +193,34 @@ func newPushCmd() *cobra.Command {
 				if callErr != nil {
 					return cmdutil.MapError(callErr)
 				}
-				object, convertErr := promptObject(resp.Msg.GetPrompt())
+				created := resp.Msg.GetPrompt()
+				if len(labels) > 0 {
+					if created == nil || created.GetId() == "" || created.GetLatestVersion() < 1 {
+						return fmt.Errorf("server created the prompt but did not return the version needed to apply labels")
+					}
+					if _, labelErr := factory.Prompts().SetPromptLabels(cmd.Context(), connect.NewRequest(&promptsv1.SetPromptLabelsRequest{PromptId: created.GetId(), Version: created.GetLatestVersion(), Labels: labels})); labelErr != nil {
+						return fmt.Errorf("prompt was created, but applying labels failed: %w", cmdutil.MapError(labelErr))
+					}
+				}
+				object, convertErr := promptObject(created)
 				if convertErr != nil {
 					return convertErr
 				}
 				if handled, printErr := cmdutil.PrintStructured(cmd, object); handled || printErr != nil {
 					return printErr
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Created prompt %q (%s) with version 1.\n", resp.Msg.GetPrompt().GetName(), resp.Msg.GetPrompt().GetId())
+				fmt.Fprintf(cmd.OutOrStdout(), "Created prompt %q (%s) with version 1.\n", created.GetName(), created.GetId())
 				return nil
+			}
+			if len(messages) == 1 {
+				latest, latestErr := factory.Prompts().GetPromptVersion(cmd.Context(), connect.NewRequest(&promptsv1.GetPromptVersionRequest{PromptId: existing.GetId()}))
+				if latestErr != nil {
+					return cmdutil.MapError(latestErr)
+				}
+				previousCount := len(latest.Msg.GetVersion().GetMessages())
+				if previousCount > 1 && !cmdutil.Confirm(cmd, fmt.Sprintf("The latest version has %d messages. Replace them with one message?", previousCount)) {
+					return fmt.Errorf("prompt push cancelled; pass --yes to replace %d messages with one", previousCount)
+				}
 			}
 			resp, err := factory.Prompts().CreatePromptVersion(cmd.Context(), connect.NewRequest(&promptsv1.CreatePromptVersionRequest{PromptId: existing.GetId(), Messages: messages, Config: config, CommitMessage: commitMessage, Labels: labels}))
 			if err != nil {
@@ -415,6 +432,45 @@ func readFile(cmd *cobra.Command, path string) ([]byte, error) {
 		return nil, fmt.Errorf("read prompt file %q: %w", path, err)
 	}
 	return data, nil
+}
+
+type messageFile struct {
+	Messages []struct {
+		Role    string `json:"role" yaml:"role"`
+		Content string `json:"content" yaml:"content"`
+	} `json:"messages" yaml:"messages"`
+}
+
+func readMessages(cmd *cobra.Command, file, role string) ([]*promptsv1.PromptMessage, error) {
+	content, err := readFile(cmd, file)
+	if err != nil {
+		return nil, err
+	}
+	extension := strings.ToLower(filepath.Ext(file))
+	if extension != ".yaml" && extension != ".yml" && extension != ".json" {
+		if strings.TrimSpace(string(content)) == "" {
+			return nil, fmt.Errorf("prompt text cannot be empty")
+		}
+		return []*promptsv1.PromptMessage{{Role: role, Content: string(content)}}, nil
+	}
+	var input messageFile
+	if err := yaml.Unmarshal(content, &input); err != nil {
+		return nil, fmt.Errorf("parse prompt message file %q: %w", file, err)
+	}
+	if len(input.Messages) == 0 {
+		return nil, fmt.Errorf("prompt message file %q requires a non-empty messages list", file)
+	}
+	messages := make([]*promptsv1.PromptMessage, 0, len(input.Messages))
+	for index, message := range input.Messages {
+		if message.Role != "system" && message.Role != "user" && message.Role != "assistant" {
+			return nil, fmt.Errorf("message %d role must be system, user, or assistant", index+1)
+		}
+		if strings.TrimSpace(message.Content) == "" {
+			return nil, fmt.Errorf("message %d content cannot be empty", index+1)
+		}
+		messages = append(messages, &promptsv1.PromptMessage{Role: message.Role, Content: message.Content})
+	}
+	return messages, nil
 }
 
 func parseConfig(value string) (*structpb.Struct, error) {

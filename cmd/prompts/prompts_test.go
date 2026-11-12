@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -28,6 +29,8 @@ type promptsHandler struct {
 	createdVersion *promptsv1.CreatePromptVersionRequest
 	deletedID      string
 	getRequests    []*promptsv1.GetPromptRequest
+	labelsRequest  *promptsv1.SetPromptLabelsRequest
+	latestMessages []*promptsv1.PromptMessage
 }
 
 func testPrompt() *promptsv1.Prompt {
@@ -77,7 +80,16 @@ func (h *promptsHandler) ListPromptVersions(_ context.Context, req *connect.Requ
 }
 
 func (h *promptsHandler) GetPromptVersion(context.Context, *connect.Request[promptsv1.GetPromptVersionRequest]) (*connect.Response[promptsv1.GetPromptVersionResponse], error) {
-	return connect.NewResponse(&promptsv1.GetPromptVersionResponse{Version: testVersion()}), nil
+	version := testVersion()
+	if h.latestMessages != nil {
+		version.Messages = h.latestMessages
+	}
+	return connect.NewResponse(&promptsv1.GetPromptVersionResponse{Version: version}), nil
+}
+
+func (h *promptsHandler) SetPromptLabels(_ context.Context, req *connect.Request[promptsv1.SetPromptLabelsRequest]) (*connect.Response[promptsv1.SetPromptLabelsResponse], error) {
+	h.labelsRequest = req.Msg
+	return connect.NewResponse(&promptsv1.SetPromptLabelsResponse{Version: &promptsv1.PromptVersion{PromptId: req.Msg.GetPromptId(), Version: req.Msg.GetVersion(), Labels: req.Msg.GetLabels()}}), nil
 }
 
 func (h *promptsHandler) DeletePrompt(_ context.Context, req *connect.Request[promptsv1.DeletePromptRequest]) (*connect.Response[promptsv1.DeletePromptResponse], error) {
@@ -149,6 +161,50 @@ func TestPushCreatesPromptAndVersionWithoutPrintingBody(t *testing.T) {
 	}
 	if strings.Contains(out, body) || !strings.Contains(out, "Pushed version") {
 		t.Fatalf("version output = %q", out)
+	}
+}
+
+func TestPushNewPromptAppliesLabelsToVersionOne(t *testing.T) {
+	handler := &promptsHandler{}
+	_, _, err := executePrompts(t, newPromptsServer(t, handler).URL, strings.NewReader("hello"), "push", "new-prompt", "-f", "-", "--label", "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.labelsRequest == nil || handler.labelsRequest.GetPromptId() != "prompt-new" || handler.labelsRequest.GetVersion() != 1 || strings.Join(handler.labelsRequest.GetLabels(), ",") != "production" {
+		t.Fatalf("labels request=%v", handler.labelsRequest)
+	}
+}
+
+func TestPushReadsYAMLMessageList(t *testing.T) {
+	handler := &promptsHandler{}
+	file := filepath.Join(t.TempDir(), "prompt.yaml")
+	content := "messages:\n  - role: system\n    content: Be concise\n  - role: user\n    content: Answer {{question}}\n"
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := executePrompts(t, newPromptsServer(t, handler).URL, nil, "push", "new-prompt", "-f", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := handler.created.GetMessages(); len(got) != 2 || got[0].GetRole() != "system" || got[1].GetContent() != "Answer {{question}}" {
+		t.Fatalf("messages=%v", got)
+	}
+}
+
+func TestPushSingleMessageRequiresConfirmationWhenLatestIsMultiMessage(t *testing.T) {
+	handler := &promptsHandler{latestMessages: []*promptsv1.PromptMessage{{Role: "system", Content: "system"}, {Role: "user", Content: "user"}}}
+	server := newPromptsServer(t, handler)
+	withClosedStdin(t, func() {
+		_, _, err := executePrompts(t, server.URL, strings.NewReader("replacement"), "push", "support-reply", "-f", "-")
+		if err == nil || !strings.Contains(err.Error(), "--yes") {
+			t.Fatalf("err=%v", err)
+		}
+	})
+	if handler.createdVersion != nil {
+		t.Fatal("version was created without confirmation")
+	}
+	if _, _, err := executePrompts(t, server.URL, strings.NewReader("replacement"), "--yes", "push", "support-reply", "-f", "-"); err != nil {
+		t.Fatal(err)
 	}
 }
 
