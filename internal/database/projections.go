@@ -953,8 +953,15 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 		}
 	}
 
-	query := fmt.Sprintf("UPDATE functions SET %s WHERE id = $1",
-		joinStrings(setClauses, ", "))
+	// Scope to the owning tenant, like the delete below. The id alone is not
+	// an ownership check.
+	tenantID, _ := payload["tenant_id"].(string)
+	if tenantID == "" {
+		return fmt.Errorf("function updated event has no tenant")
+	}
+	args = append(args, tenantID)
+	query := fmt.Sprintf("UPDATE functions SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), len(args))
 
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
