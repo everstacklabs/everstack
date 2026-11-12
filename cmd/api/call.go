@@ -19,7 +19,12 @@ import (
 
 const maxAPIResponseBytes = 64 << 20
 
-var destructiveMethodPrefixes = []string{"Delete", "Remove", "Destroy", "Revoke", "Purge", "Reset"}
+// destructiveMethodPrefixes are method name prefixes that need --yes or an
+// interactive confirmation: they remove, stop or roll back something.
+var destructiveMethodPrefixes = []string{
+	"Delete", "Remove", "Destroy", "Revoke", "Purge", "Reset",
+	"Unregister", "Terminate", "Stop", "Kill", "Cancel", "Deactivate", "Restore",
+}
 
 func newCallCmd() *cobra.Command {
 	var data string

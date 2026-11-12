@@ -1163,3 +1163,40 @@ func TestDeployGraphDoesNotStampPartialTriggerFailure(t *testing.T) {
 		}
 	}
 }
+
+// The enabled-model list is narrower than what the gateway can route, so the
+// preflight must only stop on a plain name that matches nothing in a
+// non-empty list.
+func TestDeployPreflightDoesNotBlockModelsTheGatewayCanRoute(t *testing.T) {
+	preflight := func(t *testing.T, models []string, model string) error {
+		t.Helper()
+		mux := http.NewServeMux()
+		path, handler := gatewayconnect.NewGatewayServiceHandler(deployGatewayHandler{models: models})
+		mux.Handle(path, handler)
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+		return preflightDeployModel(context.Background(), client.New(client.Options{APIURL: server.URL}), &bytes.Buffer{}, model)
+	}
+	allowed := []struct {
+		name   string
+		models []string
+		model  string
+	}{
+		{"exact", []string{"gpt-4o"}, "gpt-4o"},
+		{"case differs", []string{"gpt-4o"}, "GPT-4o"},
+		{"provider reference", []string{"gpt-4o"}, "@openai/gpt-4o"},
+		{"provider reference to an unlisted model", []string{"gpt-4o"}, "@ollama/llama-local"},
+		{"empty list", nil, "anything"},
+	}
+	for _, tc := range allowed {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := preflight(t, tc.models, tc.model); err != nil {
+				t.Fatalf("deploy must not be blocked, got %v", err)
+			}
+		})
+	}
+	err := preflight(t, []string{"gpt-4o"}, "missing-model")
+	if err == nil || !strings.Contains(err.Error(), "--skip-model-check") {
+		t.Fatalf("a plain unknown name should stop with the skip hint, got %v", err)
+	}
+}

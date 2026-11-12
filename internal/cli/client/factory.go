@@ -72,8 +72,9 @@ func New(opts Options) *Factory {
 		opts.Timeout = defaultTimeout
 	}
 	return &Factory{
-		opts:       opts,
-		httpClient: &http.Client{Timeout: opts.Timeout},
+		opts: opts,
+		httpClient: &http.Client{
+			CheckRedirect: refuseCrossHostRedirect, Timeout: opts.Timeout},
 	}
 }
 
@@ -97,7 +98,8 @@ func (f *Factory) CLI() cliconnect.CLIServiceClient {
 // WebSocket-adjacent endpoints that do not use generated Connect clients.
 func (f *Factory) HTTPClient() *http.Client {
 	return &http.Client{
-		Timeout: f.httpClient.Timeout,
+		CheckRedirect: refuseCrossHostRedirect,
+		Timeout:       f.httpClient.Timeout,
 		Transport: &authTransport{
 			base: http.DefaultTransport,
 			opts: f.opts,
@@ -189,6 +191,7 @@ func (f *Factory) Sandbox() agentsconnect.AgentsServiceClient {
 // request timeout so RunTurnStream can remain open for long-running turns.
 func (f *Factory) AgentsStreaming() agentsconnect.AgentsServiceClient {
 	return agentsconnect.NewAgentsServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
 		Transport: &authTransport{
 			base: http.DefaultTransport,
 			opts: f.opts,
@@ -297,6 +300,7 @@ func (f *Factory) Gateway() gatewayconnect.GatewayServiceClient {
 // request timeout so streamed completions can run until the caller cancels.
 func (f *Factory) GatewayStreaming() gatewayconnect.GatewayServiceClient {
 	return gatewayconnect.NewGatewayServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
 		Transport: &authTransport{
 			base: http.DefaultTransport,
 			opts: f.opts,
@@ -312,4 +316,22 @@ func (f *Factory) APIKeys() api_keyconnect.ApiKeyServiceClient {
 // Organizations returns a Connect client for the OrganizationService.
 func (f *Factory) Organizations() orgconnect.OrganizationServiceClient {
 	return orgconnect.NewOrganizationServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// refuseCrossHostRedirect stops the client from following a redirect to a
+// different host. Every request carries the caller's credential (the API key
+// travels in a custom header that Go does not strip on redirect, and the auth
+// transport re-adds the bearer on every hop), so following a redirect would
+// hand that credential to whatever host the response named.
+func refuseCrossHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 {
+		return nil
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+		return fmt.Errorf("refusing to follow a redirect from %s to another host (%s)", via[0].URL.Host, req.URL.Host)
+	}
+	return nil
 }

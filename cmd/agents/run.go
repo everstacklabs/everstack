@@ -220,7 +220,17 @@ func turnError(res turnResult) error {
 	return nil
 }
 
+// runJSONOutput reports whether -o json was given on the command line. The
+// output format saved in the context or EVS_OUTPUT is for list and get
+// commands; applying it here would turn an interactive session into a
+// single-turn JSON run.
 func runJSONOutput(cmd *cobra.Command) (bool, error) {
+	if local := cmd.Flags().Lookup("json"); local != nil && local.Changed {
+		return local.Value.String() == "true", nil
+	}
+	if !cmdutil.OutputFlagSet(cmd) {
+		return false, nil
+	}
 	printer, err := cmdutil.Printer(cmd)
 	if err != nil {
 		return false, err

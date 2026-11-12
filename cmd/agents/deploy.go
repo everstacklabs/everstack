@@ -48,6 +48,7 @@ no-op. Changing any existing managed state requires --force; use
 			return runDeploy(cmd, dir, force, *options)
 		},
 	}
+	cmd.Flags().Bool("skip-model-check", false, "deploy without checking that the project's model is enabled for the organization")
 	cmd.Flags().BoolVar(&force, "force", false, "converge existing agent resources to this project, overwriting conflicting state")
 	return cmd
 }
@@ -64,7 +65,9 @@ func runDeploy(cmd *cobra.Command, dir string, force bool, options connectionOpt
 	if err != nil {
 		return err
 	}
-	if err := preflightDeployModel(ctx, f, cmd.ErrOrStderr(), p.Config.Model); err != nil {
+	if skip, _ := cmd.Flags().GetBool("skip-model-check"); skip {
+		// The caller knows the model routes (a custom model or an alias).
+	} else if err := preflightDeployModel(ctx, f, cmd.ErrOrStderr(), p.Config.Model); err != nil {
 		return err
 	}
 	if err := deployGraph(ctx, f, out, p, force); err != nil {
@@ -85,28 +88,37 @@ func preflightDeployModel(ctx context.Context, factory *client.Factory, warnings
 		fmt.Fprintf(warnings, "Warning: could not verify model routing before deploy: %s; continuing.\n", cmdutil.MapError(err))
 		return nil
 	}
-	routableSet := map[string]struct{}{}
+	routable := []string{}
+	seen := map[string]struct{}{}
 	for _, provider := range resp.Msg.GetProviders() {
 		for _, candidate := range provider.GetModels() {
-			routableSet[candidate] = struct{}{}
+			if _, dup := seen[candidate]; dup {
+				continue
+			}
+			seen[candidate] = struct{}{}
+			routable = append(routable, candidate)
 		}
 	}
-	if _, ok := routableSet[model]; ok {
+	// The list is what the organization has enabled, which is narrower than
+	// what the gateway can route: it also accepts "@provider/model"
+	// references, custom models and catalog aliases, and matches names
+	// without regard to case. So only stop on a plain model name that
+	// matches nothing in a non-empty list; everything else is let through.
+	if len(routable) == 0 || strings.HasPrefix(model, "@") {
 		return nil
 	}
-	routable := make([]string, 0, len(routableSet))
-	for candidate := range routableSet {
-		routable = append(routable, candidate)
+	for _, candidate := range routable {
+		if strings.EqualFold(candidate, model) {
+			return nil
+		}
 	}
 	sort.Strings(routable)
 	if len(routable) > 5 {
 		routable = routable[:5]
 	}
-	available := "none"
-	if len(routable) > 0 {
-		available = strings.Join(routable, ", ")
-	}
-	return fmt.Errorf("model %q is not routable for this organization; routable models include: %s. Run `evs providers add <name>` or change `model:` in the project file", model, available)
+	return fmt.Errorf("model %q is not enabled for this organization; enabled models include: %s.\n"+
+		"Run `evs providers add <name>`, change `model:` in the project file, or pass --skip-model-check if you know it routes",
+		model, strings.Join(routable, ", "))
 }
 
 // checkDrift validates the structural deployment stamp. Exact desired-state

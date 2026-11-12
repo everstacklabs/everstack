@@ -235,6 +235,11 @@ func outputIsJSON(cmd *cobra.Command, localJSON bool) (bool, error) {
 	if localJSON {
 		return true, nil
 	}
+	// Only an explicit -o on the command line changes how chat prints; a
+	// saved or environment output format is for list and get commands.
+	if !cmdutil.OutputFlagSet(cmd) {
+		return false, nil
+	}
 	printer, err := cmdutil.Printer(cmd)
 	if err != nil {
 		return false, err
@@ -413,6 +418,15 @@ func runInteractive(cmd *cobra.Command, chatFlags *flags) error {
 		for _, selected := range models {
 			if len(models) == 2 {
 				ui.Notice(selected)
+			}
+			// Drop a Ctrl-C left over from an earlier reply or command so
+			// it does not cancel this one.
+			for drained := false; !drained; {
+				select {
+				case <-interrupts:
+				default:
+					drained = true
+				}
 			}
 			turnCtx, cancel := context.WithCancel(cmd.Context())
 			done := make(chan struct{})

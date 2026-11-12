@@ -112,6 +112,16 @@ func MapError(err error) error {
 	return client.MapError(err)
 }
 
+// OutputFlagSet reports whether -o/--output was given on the command line,
+// as opposed to coming from the context or EVS_OUTPUT.
+func OutputFlagSet(cmd *cobra.Command) bool {
+	if cmd == nil || cmd.Root() == nil {
+		return false
+	}
+	flag := cmd.Root().PersistentFlags().Lookup(flagOutput)
+	return flag != nil && flag.Changed
+}
+
 // Paginate visits items in fixed-size pages until the server returns a short
 // page or visit returns false.
 func Paginate[T any](pageSize int32, fetch func(limit, offset int32) ([]T, error), visit func(T) bool) error {
