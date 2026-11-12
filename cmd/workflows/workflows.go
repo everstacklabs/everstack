@@ -4,9 +4,11 @@ package workflows
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +25,9 @@ import (
 )
 
 const workflowPageSize = int32(100)
+
+var errWorkflowInterrupted = errors.New("workflow wait interrupted")
+var workflowExit = os.Exit
 
 type workflowSummary struct {
 	ID          string `json:"id" yaml:"id"`
@@ -297,8 +302,14 @@ func newRunCmd() *cobra.Command {
 				if result.ExecutionID == "" {
 					return fmt.Errorf("workflow execution did not return an execution ID")
 				}
-				execution, waitErr := waitForExecution(cmd.Context(), factory, result.ExecutionID, waitTimeout)
+				waitContext, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+				execution, waitErr := waitForExecution(waitContext, factory, result.ExecutionID, waitTimeout)
+				stop()
 				if waitErr != nil {
+					if errors.Is(waitErr, errWorkflowInterrupted) {
+						fmt.Fprintf(cmd.ErrOrStderr(), "interrupted; run %s is still running\n", result.ExecutionID)
+						workflowExit(130)
+					}
 					return waitErr
 				}
 				result.Status, result.Output, result.Error = execution.GetStatus(), execution.GetOutputContent(), execution.GetErrorMessage()
@@ -538,11 +549,20 @@ func parseRunInput(cmd *cobra.Command, value string) (workflowRunInput, error) {
 }
 
 func waitForExecution(ctx context.Context, factory *client.Factory, id string, timeout time.Duration) (*workflowsv1.WorkflowExecution, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		select {
+		case <-ctx.Done():
+			if parent.Err() != nil {
+				return nil, fmt.Errorf("%w; run %s is still running", errWorkflowInterrupted, id)
+			}
+			return nil, fmt.Errorf("timed out waiting for workflow execution %q", id)
+		default:
+		}
 		resp, err := factory.Workflows().GetWorkflowExecution(ctx, connect.NewRequest(&workflowsv1.GetWorkflowExecutionRequest{ExecutionId: id}))
 		if err == nil && resp.Msg.GetExecution() != nil {
 			execution := resp.Msg.GetExecution()
@@ -554,6 +574,9 @@ func waitForExecution(ctx context.Context, factory *client.Factory, id string, t
 		}
 		select {
 		case <-ctx.Done():
+			if parent.Err() != nil {
+				return nil, fmt.Errorf("%w; run %s is still running", errWorkflowInterrupted, id)
+			}
 			return nil, fmt.Errorf("timed out waiting for workflow execution %q", id)
 		case <-ticker.C:
 		}

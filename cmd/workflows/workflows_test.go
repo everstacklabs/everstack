@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -29,6 +31,7 @@ type workflowsHandler struct {
 	deletedID   string
 	runRequest  *workflowsv1.ExecuteWorkflowRequest
 	getRequests []string
+	pendingRun  bool
 }
 
 func testWorkflow() *workflowsv1.Workflow {
@@ -76,7 +79,11 @@ func (h *workflowsHandler) ExecuteWorkflow(_ context.Context, req *connect.Reque
 }
 
 func (h *workflowsHandler) GetWorkflowExecution(context.Context, *connect.Request[workflowsv1.GetWorkflowExecutionRequest]) (*connect.Response[workflowsv1.GetWorkflowExecutionResponse], error) {
-	return connect.NewResponse(&workflowsv1.GetWorkflowExecutionResponse{Execution: &workflowsv1.WorkflowExecution{Id: "exec-1", WorkflowId: "wf-1", Status: "completed", OutputContent: "persisted answer"}}), nil
+	status := "completed"
+	if h.pendingRun {
+		status = "running"
+	}
+	return connect.NewResponse(&workflowsv1.GetWorkflowExecutionResponse{Execution: &workflowsv1.WorkflowExecution{Id: "exec-1", WorkflowId: "wf-1", Status: status, OutputContent: "persisted answer"}}), nil
 }
 
 func (h *workflowsHandler) GetWorkflowVersionHistory(context.Context, *connect.Request[workflowsv1.GetWorkflowVersionHistoryRequest]) (*connect.Response[workflowsv1.GetWorkflowVersionHistoryResponse], error) {
@@ -162,6 +169,29 @@ func TestRunWaitPrintsExecutionIDAndStatus(t *testing.T) {
 	}
 }
 
+func TestWaitForExecutionDistinguishesInterruptFromTimeout(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := waitForExecution(ctx, nil, "exec-1", time.Minute)
+	if !errors.Is(err, errWorkflowInterrupted) || !strings.Contains(err.Error(), "exec-1 is still running") {
+		t.Fatalf("interrupt err=%v", err)
+	}
+}
+
+func TestRunWaitInterruptReportsRunAndExit130(t *testing.T) {
+	originalExit := workflowExit
+	exitCode := 0
+	workflowExit = func(code int) { exitCode = code }
+	t.Cleanup(func() { workflowExit = originalExit })
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	handler := &workflowsHandler{pendingRun: true}
+	_, stderr, err := executeWorkflowsContext(t, ctx, newWorkflowsServer(t, handler).URL, nil, "run", "support", "--wait")
+	if err == nil || exitCode != 130 || !strings.Contains(stderr, "interrupted; run exec-1 is still running") {
+		t.Fatalf("exit=%d stderr=%q err=%v", exitCode, stderr, err)
+	}
+}
+
 func TestDeleteRequiresConfirmationAndHonorsYes(t *testing.T) {
 	handler := &workflowsHandler{}
 	server := newWorkflowsServer(t, handler)
@@ -204,6 +234,10 @@ func newWorkflowsServer(t *testing.T, handler workflowsconnect.WorkflowsServiceH
 }
 
 func executeWorkflows(t *testing.T, apiURL string, input *strings.Reader, args ...string) (string, string, error) {
+	return executeWorkflowsContext(t, context.Background(), apiURL, input, args...)
+}
+
+func executeWorkflowsContext(t *testing.T, ctx context.Context, apiURL string, input *strings.Reader, args ...string) (string, string, error) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("EVS_API_URL", "")
@@ -219,7 +253,7 @@ func executeWorkflows(t *testing.T, apiURL string, input *strings.Reader, args .
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	err := root.ExecuteContext(context.Background())
+	err := root.ExecuteContext(ctx)
 	return stdout.String(), stderr.String(), err
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/cli/recentset"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	logsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1"
 	"github.com/spf13/cobra"
@@ -20,6 +21,8 @@ type logView struct {
 	Message string `json:"message" yaml:"message"`
 	ID      string `json:"id" yaml:"id"`
 }
+
+const followDedupLimit = 10_000
 
 // New creates the `evs logs` command.
 func New() *cobra.Command {
@@ -60,7 +63,7 @@ func New() *cobra.Command {
 			if err != nil {
 				return cmdutil.MapError(err)
 			}
-			seen := make(map[string]struct{})
+			seen := recentset.New(followDedupLimit)
 			items := make([]logView, 0, limit)
 			printer, err := cmdutil.Printer(cmd)
 			if err != nil {
@@ -72,10 +75,9 @@ func New() *cobra.Command {
 					if key == "" {
 						key = entry.GetTraceId() + "\x00" + entry.GetFirstTimestamp()
 					}
-					if _, ok := seen[key]; ok {
+					if !seen.Add(key) {
 						continue
 					}
-					seen[key] = struct{}{}
 					view := makeLogView(entry)
 					if follow {
 						if printer.Format == "json" {
