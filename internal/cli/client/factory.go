@@ -389,3 +389,8 @@ func (f *Factory) Alerts() alertsconnect.AlertsServiceClient {
 func (f *Factory) Datasets() datasetsconnect.DatasetServiceClient {
 	return datasetsconnect.NewDatasetServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
+
+// Evals returns a Connect client for the EvalService.
+func (f *Factory) Evals() datasetsconnect.EvalServiceClient {
+	return datasetsconnect.NewEvalServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
