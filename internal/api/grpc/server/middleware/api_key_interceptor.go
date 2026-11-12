@@ -37,6 +37,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/openai_agents/v1/openaiagentsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
 )
 
@@ -471,6 +472,13 @@ var cliBearerProcedures = map[string]bool{
 	providersconnect.ProvidersServiceListProviderCatalogProcedure:     true,
 	gatewayconnect.GatewayServiceListModelsProcedure:                  true,
 
+	// `evs org list|get` and `evs org members list`. The handler pins a
+	// login token to the organization it was issued for. Writes are not
+	// admitted.
+	orgconnect.OrganizationServiceListOrganizationsProcedure: true,
+	orgconnect.OrganizationServiceGetOrganizationProcedure:   true,
+	orgconnect.OrganizationServiceListMembersProcedure:       true,
+
 	// `evs keys list|get`.
 	api_keyconnect.ApiKeyServiceListApiKeysProcedure: true,
 	api_keyconnect.ApiKeyServiceGetApiKeyProcedure:   true,
@@ -720,6 +728,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	if role := strings.TrimSpace(membership.Role); role != "" {
 		ctx = contextkeys.WithUserRole(ctx, role)
 	}
+	ctx = contextkeys.WithCLIOrganizationID(ctx, identity.OrganizationID)
 	return contextkeys.WithTenantAuthenticated(ctx), nil
 }
 

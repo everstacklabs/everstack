@@ -30,6 +30,9 @@ func TestCLIBearerSurfaceAdmitsOnlyTheListedProcedures(t *testing.T) {
 		"/everstack.providers.v1.ProvidersService/ToggleProvider",
 		"/everstack.providers.v1.ProvidersService/DeleteProviderConfiguration",
 		"/everstack.gateway.v1.GatewayService/ListModels",
+		"/everstack.org.v1.OrganizationService/ListOrganizations",
+		"/everstack.org.v1.OrganizationService/GetOrganization",
+		"/everstack.org.v1.OrganizationService/ListMembers",
 		"/everstack.api_key.v1.ApiKeyService/ListApiKeys",
 		"/everstack.api_key.v1.ApiKeyService/GetApiKey",
 		"/everstack.api_key.v1.ApiKeyService/CreateApiKey",
@@ -66,6 +69,11 @@ func TestCLIBearerSurfaceAdmitsOnlyTheListedProcedures(t *testing.T) {
 		"/everstack.api_key.v1.ApiKeyService/RegenerateApiKey",
 		"/everstack.api_key.v1.ApiKeyService/UpdateApiKey",
 		"/everstack.functions.v1.FunctionsService/DeleteFunction",
+		// Organization writes are not admitted.
+		"/everstack.org.v1.OrganizationService/CreateOrganization",
+		"/everstack.org.v1.OrganizationService/UpdateMemberRole",
+		"/everstack.org.v1.OrganizationService/RemoveMember",
+		"/everstack.org.v1.OrganizationService/UpdateOrganization",
 		// Never the billing service.
 		"/everstack.billing.v1.BillingService/GetSubscription",
 		// Exact match only: no prefix, suffix or case tricks.
@@ -182,6 +190,9 @@ func TestApplyCLIBearerContextEnforcesRoleOnCredentialWrites(t *testing.T) {
 		ctx, err := run(t, "admin", createKey, "")
 		if err != nil {
 			t.Fatalf("admin should pass, got %v", err)
+		}
+		if org, ok := contextkeys.CLIOrganizationID(ctx); !ok || org != "org-1" {
+			t.Fatalf("the token's organization must be recorded for handlers to pin on, got %q %v", org, ok)
 		}
 		if !contextkeys.HasVerifiedTenantPrincipal(ctx) || contextkeys.GetTenantID(ctx) != "org-1" || contextkeys.GetUserRole(ctx) != "admin" {
 			t.Fatalf("admin context is incomplete: tenant=%q role=%q", contextkeys.GetTenantID(ctx), contextkeys.GetUserRole(ctx))
