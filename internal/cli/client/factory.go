@@ -22,12 +22,15 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1/hostingconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/issues/v1/issuesconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1/logsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/mcp/v1/mcpconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/prompts/v1/promptsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1/workflowsconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -441,4 +444,31 @@ func (f *Factory) Datasets() datasetsconnect.DatasetServiceClient {
 // Evals returns a Connect client for the EvalService.
 func (f *Factory) Evals() datasetsconnect.EvalServiceClient {
 	return datasetsconnect.NewEvalServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// MCP returns a Connect client for the McpService.
+func (f *Factory) MCP() mcpconnect.McpServiceClient {
+	return mcpconnect.NewMcpServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Workflows returns a Connect client for the WorkflowsService.
+func (f *Factory) Workflows() workflowsconnect.WorkflowsServiceClient {
+	return workflowsconnect.NewWorkflowsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// WorkflowsStreaming returns an authenticated WorkflowsService client without
+// a request timeout so workflow execution streams can run until completion.
+func (f *Factory) WorkflowsStreaming() workflowsconnect.WorkflowsServiceClient {
+	return workflowsconnect.NewWorkflowsServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Prompts returns a Connect client for the PromptService.
+func (f *Factory) Prompts() promptsconnect.PromptServiceClient {
+	return promptsconnect.NewPromptServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }

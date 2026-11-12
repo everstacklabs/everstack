@@ -20,15 +20,18 @@ import (
 	datasetscmd "github.com/everstacklabs/everstack/cmd/datasets"
 	"github.com/everstacklabs/everstack/cmd/doctor"
 	evalscmd "github.com/everstacklabs/everstack/cmd/evals"
+	functionscmd "github.com/everstacklabs/everstack/cmd/functions"
 	issuescmd "github.com/everstacklabs/everstack/cmd/issues"
 	keyscmd "github.com/everstacklabs/everstack/cmd/keys"
 	logscmd "github.com/everstacklabs/everstack/cmd/logs"
+	mcpcmd "github.com/everstacklabs/everstack/cmd/mcp"
 	"github.com/everstacklabs/everstack/cmd/memory"
 	"github.com/everstacklabs/everstack/cmd/migrate"
 	"github.com/everstacklabs/everstack/cmd/models"
 	orgcmd "github.com/everstacklabs/everstack/cmd/org"
 	"github.com/everstacklabs/everstack/cmd/otel"
 	"github.com/everstacklabs/everstack/cmd/playground"
+	promptscmd "github.com/everstacklabs/everstack/cmd/prompts"
 	"github.com/everstacklabs/everstack/cmd/providers"
 	"github.com/everstacklabs/everstack/cmd/sandbox"
 	"github.com/everstacklabs/everstack/cmd/serve"
@@ -37,6 +40,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/storage"
 	tracescmd "github.com/everstacklabs/everstack/cmd/traces"
 	"github.com/everstacklabs/everstack/cmd/version"
+	workflowscmd "github.com/everstacklabs/everstack/cmd/workflows"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
@@ -143,6 +147,8 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(orgcmd.New())
 	rootCmd.AddCommand(status.New())
 	rootCmd.AddCommand(doctor.New())
+	rootCmd.AddCommand(functionscmd.New())
+	rootCmd.AddCommand(mcpcmd.New())
 	rootCmd.AddCommand(chatcmd.New())
 	rootCmd.AddCommand(channels.New())
 	rootCmd.AddCommand(sites.New())
@@ -154,6 +160,8 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(alertscmd.New())
 	rootCmd.AddCommand(datasetscmd.New())
 	rootCmd.AddCommand(evalscmd.New())
+	rootCmd.AddCommand(promptscmd.New())
+	rootCmd.AddCommand(workflowscmd.New())
 
 	// User-facing cloud CLI commands.
 	authCmd := auth.New()
