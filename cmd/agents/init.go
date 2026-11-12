@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -78,9 +79,9 @@ and an example skill. Deploy it with:
 			fmt.Fprintf(out, "  %s/skills/           markdown playbooks, loaded on demand\n", name)
 			fmt.Fprintf(out, "  %s/subagents/        optional nested agent projects\n\n", name)
 			if modelChosen {
-				fmt.Fprintf(out, "Selected model %s because it is enabled for this organization.\n\n", model)
+				fmt.Fprintf(out, "Selected model %s, chosen from the models this gateway lists. Run `evs models list` to review them.\n\n", model)
 			} else if requestedModel == "" {
-				fmt.Fprintf(out, "Note: model %s in agent.yaml may not be enabled for this organization. Run `evs models list` to see enabled models, or `evs providers add <name>` to add a provider.\n\n", model)
+				fmt.Fprintf(out, "Note: model %s in agent.yaml was used because no chat model could be chosen from the models this gateway lists. Run `evs models list` to review listed models, or `evs providers add <name>` to add a provider.\n\n", model)
 			}
 			fmt.Fprintf(out, "Next: cd %s && evs deploy\n", name)
 			return nil
@@ -93,7 +94,7 @@ and an example skill. Deploy it with:
 func initAgentYAML(name, model string) string {
 	return `name: ` + strconv.Quote(name) + `
 description: Describe what this agent does
-model: ` + model + `
+model: ` + yamlScalar(model) + `
 
 # The system prompt lives in a plain markdown file.
 instructions: ./instructions.md
@@ -151,6 +152,13 @@ skills:
 #   - type: webhook
 #     name: inbound
 `
+}
+
+func yamlScalar(value string) string {
+	if value == "" || strings.TrimSpace(value) != value || strings.ContainsAny(value, "@:#\n\r\t") {
+		return strconv.Quote(value)
+	}
+	return value
 }
 
 const initInstructions = `# Role

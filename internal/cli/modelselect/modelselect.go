@@ -41,17 +41,32 @@ func Resolve(ctx context.Context, gateway gatewayconnect.GatewayServiceClient, r
 
 // Select prefers common general chat models and otherwise preserves gateway order.
 func Select(models []string) string {
+	chatModels := make([]string, 0, len(models))
+	for _, model := range models {
+		trimmed := strings.TrimSpace(model)
+		if trimmed != "" && isConservativeChatModel(trimmed) {
+			chatModels = append(chatModels, trimmed)
+		}
+	}
 	for _, preferred := range preferredChatModels {
-		for _, model := range models {
-			if strings.EqualFold(strings.TrimSpace(model), preferred) {
-				return strings.TrimSpace(model)
+		for _, model := range chatModels {
+			if strings.EqualFold(model, preferred) {
+				return model
 			}
 		}
 	}
-	for _, model := range models {
-		if strings.TrimSpace(model) != "" {
-			return strings.TrimSpace(model)
-		}
+	if len(chatModels) > 0 {
+		return chatModels[0]
 	}
 	return ""
+}
+
+func isConservativeChatModel(model string) bool {
+	lower := strings.ToLower(model)
+	for _, excluded := range []string{"embed", "tts", "whisper", "transcribe", "speech", "image", "dall-e", "moderation", "rerank"} {
+		if strings.Contains(lower, excluded) {
+			return false
+		}
+	}
+	return true
 }

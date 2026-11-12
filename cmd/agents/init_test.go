@@ -80,8 +80,16 @@ func TestInitChoosesPreferredEnabledModel(t *testing.T) {
 	if !strings.Contains(yaml, "model: gpt-5.6-sol") {
 		t.Fatalf("agent.yaml:\n%s", yaml)
 	}
-	if !strings.Contains(output, "Selected model gpt-5.6-sol because it is enabled") {
+	if !strings.Contains(output, "chosen from the models this gateway lists") || !strings.Contains(output, "evs models list") {
 		t.Fatalf("output=%q", output)
+	}
+}
+
+func TestInitSkipsNonChatModelsAndQuotesModelScalar(t *testing.T) {
+	handler := &initGateway{models: []*gatewayv1.ProviderModels{{Models: []string{"text-embedding-3-large", "chat:model@provider#v1"}}}}
+	_, yaml := runInit(t, handler)
+	if !strings.Contains(yaml, `model: "chat:model@provider#v1"`) {
+		t.Fatalf("agent.yaml:\n%s", yaml)
 	}
 }
 
@@ -124,7 +132,7 @@ func assertInitFallback(t *testing.T, output, yaml string) {
 	if !strings.Contains(yaml, "model: "+defaultInitModel) {
 		t.Fatalf("agent.yaml:\n%s", yaml)
 	}
-	for _, want := range []string{"may not be enabled", "evs models list", "evs providers add <name>"} {
+	for _, want := range []string{"no chat model could be chosen", "evs models list", "evs providers add <name>"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("output missing %q: %s", want, output)
 		}
