@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/issues/v1/issuesconnect"
@@ -382,4 +383,9 @@ func (f *Factory) Issues() issuesconnect.IssuesServiceClient {
 // Alerts returns a Connect client for the AlertsService.
 func (f *Factory) Alerts() alertsconnect.AlertsServiceClient {
 	return alertsconnect.NewAlertsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Datasets returns a Connect client for the DatasetService.
+func (f *Factory) Datasets() datasetsconnect.DatasetServiceClient {
+	return datasetsconnect.NewDatasetServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
