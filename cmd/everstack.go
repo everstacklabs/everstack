@@ -16,6 +16,7 @@ import (
 	cliconfig "github.com/everstacklabs/everstack/cmd/cli_config"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/cmd/doctor"
+	issuescmd "github.com/everstacklabs/everstack/cmd/issues"
 	keyscmd "github.com/everstacklabs/everstack/cmd/keys"
 	logscmd "github.com/everstacklabs/everstack/cmd/logs"
 	"github.com/everstacklabs/everstack/cmd/memory"
@@ -140,6 +141,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(playground.New())
 	rootCmd.AddCommand(tracescmd.New())
 	rootCmd.AddCommand(logscmd.New())
+	rootCmd.AddCommand(issuescmd.New())
 
 	// User-facing cloud CLI commands.
 	authCmd := auth.New()

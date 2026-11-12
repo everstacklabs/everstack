@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/issues/v1/issuesconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1/logsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
@@ -370,4 +371,9 @@ func (f *Factory) LogsStreaming() logsconnect.LogsServiceClient {
 			opts: f.opts,
 		},
 	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Issues returns a Connect client for the IssuesService.
+func (f *Factory) Issues() issuesconnect.IssuesServiceClient {
+	return issuesconnect.NewIssuesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
