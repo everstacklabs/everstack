@@ -70,6 +70,9 @@ func newMessageCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if !result.Success {
+					return fmt.Errorf("channel %q connectivity test failed: %s", item.GetName(), result.Message)
+				}
 				out := map[string]any{"channel_id": item.GetId(), "channel": item.GetName(), "success": result.Success, "delivery_status": result.Message, "message_sent": false, "limitation": "TestChannel cannot carry a message body or return an agent reply"}
 				if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
 					return err
@@ -99,7 +102,12 @@ func newMessageCmd() *cobra.Command {
 				result, err := channelscmd.Test(cmd, factory, session.TenantID, item.GetId())
 				if err != nil {
 					ui.Error(err.Error())
-					continue
+					return err
+				}
+				if !result.Success {
+					err := fmt.Errorf("channel %q connectivity test failed: %s", item.GetName(), result.Message)
+					ui.Error(err.Error())
+					return err
 				}
 				ui.BeginReply()
 				ui.WriteReply("Connectivity: " + result.Message + ". Message text was not sent.")

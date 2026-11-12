@@ -20,15 +20,19 @@ import (
 
 type channelsHandler struct {
 	channelsconnect.UnimplementedChannelsServiceHandler
-	empty   bool
-	created *channelsv1.CreateChannelRequest
-	deleted string
-	tested  string
+	empty    bool
+	created  *channelsv1.CreateChannelRequest
+	deleted  string
+	tested   string
+	channels []*channelsv1.ChannelConfig
 }
 
 func (h *channelsHandler) ListChannels(context.Context, *connect.Request[channelsv1.ListChannelsRequest]) (*connect.Response[channelsv1.ListChannelsResponse], error) {
 	if h.empty {
 		return connect.NewResponse(&channelsv1.ListChannelsResponse{}), nil
+	}
+	if h.channels != nil {
+		return connect.NewResponse(&channelsv1.ListChannelsResponse{Channels: h.channels}), nil
 	}
 	credentials, _ := structpb.NewStruct(map[string]any{"bot_token": "must-not-render"})
 	return connect.NewResponse(&channelsv1.ListChannelsResponse{Channels: []*channelsv1.ChannelConfig{{Id: "channel-1", Name: "support", Platform: channelsv1.Platform_PLATFORM_SLACK, Enabled: true, Credentials: credentials, SessionMode: channelsv1.SessionMode_SESSION_MODE_THREAD}}}), nil
@@ -135,6 +139,23 @@ func TestChannelConnectivityRoundTrip(t *testing.T) {
 	}
 	if handler.tested != "channel-1" || !strings.Contains(output, "connected") {
 		t.Fatalf("tested=%q output=%q", handler.tested, output)
+	}
+}
+
+func TestResolveChannelPrefersIDAndRejectsAmbiguousNames(t *testing.T) {
+	handler := &channelsHandler{channels: []*channelsv1.ChannelConfig{
+		{Id: "channel-id", Name: "shared"},
+		{Id: "other", Name: "channel-id"},
+		{Id: "second", Name: "shared"},
+	}}
+	server := newChannelsServer(t, handler)
+	output, _, err := executeChannels(t, server.URL, nil, "get", "channel-id")
+	if err != nil || !strings.Contains(output, "channel-id") {
+		t.Fatalf("output=%q err=%v", output, err)
+	}
+	_, _, err = executeChannels(t, server.URL, nil, "get", "shared")
+	if err == nil || !strings.Contains(err.Error(), "channel-id") || !strings.Contains(err.Error(), "second") {
+		t.Fatalf("err=%v", err)
 	}
 }
 

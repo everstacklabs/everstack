@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -333,20 +334,31 @@ func listChannels(cmd *cobra.Command, factory *client.Factory, tenantID string) 
 }
 
 func resolveChannel(cmd *cobra.Command, factory *client.Factory, tenantID, ref string) (*channelsv1.ChannelConfig, error) {
-	resp, err := factory.Channels().GetChannel(cmd.Context(), connect.NewRequest(&channelsv1.GetChannelRequest{Id: ref, TenantId: tenantID}))
-	if err == nil {
-		return resp.Msg.GetChannel(), nil
-	}
-	items, listErr := listChannels(cmd, factory, tenantID)
-	if listErr != nil {
+	items, err := listChannels(cmd, factory, tenantID)
+	if err != nil {
 		return nil, cmdutil.MapError(err)
 	}
+	nameMatches := make([]*channelsv1.ChannelConfig, 0, 1)
 	for _, item := range items {
-		if item.GetName() == ref {
+		if item.GetId() == ref {
 			return item, nil
 		}
+		if item.GetName() == ref {
+			nameMatches = append(nameMatches, item)
+		}
 	}
-	return nil, cmdutil.MapError(err)
+	if len(nameMatches) == 1 {
+		return nameMatches[0], nil
+	}
+	if len(nameMatches) == 0 {
+		return nil, fmt.Errorf("channel %q was not found", ref)
+	}
+	sort.Slice(nameMatches, func(i, j int) bool { return nameMatches[i].GetId() < nameMatches[j].GetId() })
+	candidates := make([]string, 0, len(nameMatches))
+	for _, item := range nameMatches {
+		candidates = append(candidates, fmt.Sprintf("%s (%s)", item.GetName(), item.GetId()))
+	}
+	return nil, fmt.Errorf("channel name %q is ambiguous; candidates: %s", ref, strings.Join(candidates, ", "))
 }
 
 func view(item *channelsv1.ChannelConfig) channelView {
