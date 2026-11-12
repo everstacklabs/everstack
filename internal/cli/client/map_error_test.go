@@ -1,7 +1,9 @@
 package client
 
 import (
+	"context"
 	"errors"
+	logsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,5 +81,31 @@ func TestCredentialsDoNotFollowRedirectsToAnotherHost(t *testing.T) {
 	}
 	if leaked != "" {
 		t.Fatal("the credential reached the redirect target")
+	}
+}
+
+// A server-streaming call through the shared client must carry the
+// credential, like a unary call. It used to go out with none.
+func TestStreamingCallsCarryTheCredential(t *testing.T) {
+	var gotKey string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/everstack.logs.v1.LogsService/ListLogs", func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("x-evs-api-key")
+		w.Header().Set("Content-Type", "application/connect+proto")
+		// End-of-stream envelope with empty JSON metadata.
+		_, _ = w.Write([]byte{0x02, 0, 0, 0, 2, '{', '}'})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	f := New(Options{APIURL: server.URL, APIKey: "sk-stream-test"})
+	stream, err := f.Logs().ListLogs(context.Background(), connect.NewRequest(&logsv1.ListLogsRequest{}))
+	if err == nil {
+		for stream.Receive() {
+		}
+		_ = stream.Close()
+	}
+	if gotKey != "sk-stream-test" {
+		t.Fatalf("streaming request carried key %q, want the configured key", gotKey)
 	}
 }

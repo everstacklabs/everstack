@@ -153,36 +153,66 @@ func (f *Factory) connectOptions() []connect.ClientOption {
 	}
 }
 
-// authInterceptor injects authentication headers on every outbound call.
-// Bearer JWT (device-auth) goes into Authorization header.
-// Raw API key goes into the canonical x-evs-api-key header (the server also
-// accepts the legacy x-mf-api-key from older CLIs).
-func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			h := req.Header()
-			accessToken := f.opts.AccessToken
-			if f.opts.AccessTokenSource != nil {
-				var err error
-				accessToken, err = f.opts.AccessTokenSource.AccessToken(ctx)
-				if err != nil {
-					return nil, err
-				}
-			}
-			if accessToken != "" {
-				h.Set("Authorization", "Bearer "+accessToken)
-			} else if f.opts.APIKey != "" {
-				h.Set("x-evs-api-key", f.opts.APIKey)
-			}
-			if f.opts.OrgID != "" {
-				h.Set("x-evs-org-id", f.opts.OrgID)
-			}
-			if f.opts.TenantID != "" {
-				h.Set("x-evs-tenant-id", f.opts.TenantID)
-			}
-			return next(ctx, req)
+// authInterceptor injects authentication headers on every outbound call,
+// unary and streaming. Bearer JWT (device-auth) goes into the Authorization
+// header. A raw API key goes into the canonical x-evs-api-key header (the
+// server also accepts the legacy x-mf-api-key from older CLIs).
+//
+// It used to be a unary-only interceptor. Connect skips those for streaming
+// calls, so a server-streaming RPC made through the shared client went out
+// with no credential at all.
+func (f *Factory) authInterceptor() connect.Interceptor {
+	return &authHeaderInterceptor{factory: f}
+}
+
+type authHeaderInterceptor struct{ factory *Factory }
+
+func (i *authHeaderInterceptor) setHeaders(ctx context.Context, h http.Header) error {
+	f := i.factory
+	accessToken := f.opts.AccessToken
+	if f.opts.AccessTokenSource != nil {
+		var err error
+		accessToken, err = f.opts.AccessTokenSource.AccessToken(ctx)
+		if err != nil {
+			return err
 		}
 	}
+	if accessToken != "" {
+		h.Set("Authorization", "Bearer "+accessToken)
+	} else if f.opts.APIKey != "" {
+		h.Set("x-evs-api-key", f.opts.APIKey)
+	}
+	if f.opts.OrgID != "" {
+		h.Set("x-evs-org-id", f.opts.OrgID)
+	}
+	if f.opts.TenantID != "" {
+		h.Set("x-evs-tenant-id", f.opts.TenantID)
+	}
+	return nil
+}
+
+func (i *authHeaderInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
+	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		if err := i.setHeaders(ctx, req.Header()); err != nil {
+			return nil, err
+		}
+		return next(ctx, req)
+	}
+}
+
+func (i *authHeaderInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
+	return func(ctx context.Context, spec connect.Spec) connect.StreamingClientConn {
+		conn := next(ctx, spec)
+		// Headers must be set before the first Send. A token refresh failure
+		// here leaves the request without a credential; the server then
+		// refuses it and that refusal is what the caller sees.
+		_ = i.setHeaders(ctx, conn.RequestHeader())
+		return conn
+	}
+}
+
+func (i *authHeaderInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
+	return next
 }
 
 // Agents returns a Connect client for the AgentsService.
