@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/auth"
 	"github.com/everstacklabs/everstack/cmd/backfill"
 	"github.com/everstacklabs/everstack/cmd/build"
+	"github.com/everstacklabs/everstack/cmd/channels"
 	chatcmd "github.com/everstacklabs/everstack/cmd/chat"
 	cliconfig "github.com/everstacklabs/everstack/cmd/cli_config"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -135,6 +136,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(status.New())
 	rootCmd.AddCommand(doctor.New())
 	rootCmd.AddCommand(chatcmd.New())
+	rootCmd.AddCommand(channels.New())
 	rootCmd.AddCommand(playground.New())
 
 	// User-facing cloud CLI commands.
