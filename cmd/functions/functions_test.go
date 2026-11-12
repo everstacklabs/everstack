@@ -33,7 +33,7 @@ func testFunction() *functionsv1.Function {
 	return &functionsv1.Function{
 		Id: "fn-1", Name: "summarize", Description: "Summarize text",
 		Mode: functionsv1.ExecutionMode_EXECUTION_MODE_WEBHOOK, Parameters: parameters,
-		Webhook:   &functionsv1.WebhookConfig{Url: "https://example.com/hook", Method: "POST", Headers: map[string]string{"Authorization": functionSecret}},
+		Webhook:   &functionsv1.WebhookConfig{Url: "https://user:password@example.com/hook?signature=" + functionSecret, Method: "POST", Headers: map[string]string{"Authorization": functionSecret, "Cookie": "session-cookie", "X-Region": "eu"}},
 		TimeoutMs: 3000, MemoryMb: 128, MaxRetries: 2, Enabled: true,
 	}
 }
@@ -115,12 +115,20 @@ func TestGetResolvesNameAndID(t *testing.T) {
 		if err != nil {
 			t.Fatalf("get %s: %v", ref, err)
 		}
-		if !strings.Contains(out, "Summarize text") || strings.Contains(out, functionSecret) {
+		if !strings.Contains(out, "Summarize text") || !strings.Contains(out, "***") || strings.Contains(out, functionSecret) || strings.Contains(out, "session-cookie") || strings.Contains(out, "password@") || strings.Contains(out, "?signature=") {
 			t.Fatalf("get %s output = %s", ref, out)
 		}
 	}
 	if handler.getByIDHits != 1 {
 		t.Fatalf("GetFunction calls = %d, want 1", handler.getByIDHits)
+	}
+}
+
+func TestGetShowSecretsPrintsWarningAndRawValues(t *testing.T) {
+	server := newFunctionsServer(t, &functionsHandler{})
+	out, stderr, err := executeFunctions(t, server.URL, nil, "-o", "json", "get", "summarize", "--show-secrets")
+	if err != nil || !strings.Contains(out, functionSecret) || !strings.Contains(out, "session-cookie") || !strings.Contains(out, "password@") || !strings.Contains(stderr, "Warning:") {
+		t.Fatalf("out=%q stderr=%q err=%v", out, stderr, err)
 	}
 }
 

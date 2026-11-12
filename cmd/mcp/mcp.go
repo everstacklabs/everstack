@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
+	"github.com/everstacklabs/everstack/internal/cli/secretmask"
 	mcpv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/mcp/v1"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -129,7 +130,8 @@ func newListCmd() *cobra.Command {
 }
 
 func newGetCmd() *cobra.Command {
-	return &cobra.Command{
+	var showSecrets bool
+	cmd := &cobra.Command{
 		Use:   "get <name|id>",
 		Short: "Get an MCP server",
 		Long:  "Get one Everstack MCP server by name or ID with credential fields masked.",
@@ -139,6 +141,9 @@ func newGetCmd() *cobra.Command {
   evs mcp get docs -o yaml`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if showSecrets {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Warning: --show-secrets prints raw credentials and sensitive configuration values.")
+			}
 			factory, err := newFactory(cmd)
 			if err != nil {
 				return err
@@ -147,9 +152,11 @@ func newGetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printServer(cmd, makeServerView(item))
+			return printServer(cmd, makeServerViewWithSecrets(item, showSecrets))
 		},
 	}
+	cmd.Flags().BoolVar(&showSecrets, "show-secrets", false, "show raw credential values after printing a warning")
+	return cmd
 }
 
 func newAddCmd() *cobra.Command {
@@ -409,33 +416,72 @@ func printServer(cmd *cobra.Command, item serverView) error {
 	if err != nil {
 		return err
 	}
-	printer.Table([]string{"FIELD", "VALUE"}, [][]string{
+	rows := [][]string{
 		{"ID", item.ID}, {"Name", item.Name}, {"URL", item.URL}, {"Transport", item.Transport}, {"Authentication", item.AuthType},
 		{"Enabled", fmt.Sprint(item.Enabled)}, {"Health", item.Health}, {"Tools", fmt.Sprint(item.ToolCount)}, {"Updated", item.UpdatedAt},
-	})
+	}
+	if len(item.AuthConfig) > 0 {
+		rows = append(rows, []string{"Auth config", fmt.Sprint(item.AuthConfig)})
+	}
+	if len(item.Headers) > 0 {
+		rows = append(rows, []string{"Headers", fmt.Sprint(item.Headers)})
+	}
+	if len(item.Args) > 0 {
+		rows = append(rows, []string{"Arguments", strings.Join(item.Args, " ")})
+	}
+	if len(item.Environment) > 0 {
+		rows = append(rows, []string{"Environment", fmt.Sprint(item.Environment)})
+	}
+	printer.Table([]string{"FIELD", "VALUE"}, rows)
 	return nil
 }
 
 func makeServerView(item *mcpv1.McpServer) serverView {
+	return makeServerViewWithSecrets(item, false)
+}
+
+func makeServerViewWithSecrets(item *mcpv1.McpServer, showSecrets bool) serverView {
 	if item == nil {
 		return serverView{}
 	}
 	view := serverView{
-		ID: item.GetId(), TenantID: item.GetTenantId(), Name: item.GetName(), URL: item.GetUrl(), Transport: transportLabel(item.GetTransportType()), AuthType: authLabel(item.GetAuthType()),
-		Headers: redactStringMap(item.GetHeaders()), Enabled: item.GetEnabled(), Health: healthLabel(item.GetHealthStatus()), HealthLastCheck: timestamp(item.GetHealthLastCheck()),
+		ID: item.GetId(), TenantID: item.GetTenantId(), Name: item.GetName(), URL: secretmask.URL(item.GetUrl()), Transport: transportLabel(item.GetTransportType()), AuthType: authLabel(item.GetAuthType()),
+		Headers: secretmask.StringMap(item.GetHeaders()), Enabled: item.GetEnabled(), Health: healthLabel(item.GetHealthStatus()), HealthLastCheck: timestamp(item.GetHealthLastCheck()),
 		ToolCount: item.GetToolCount(), CreatedAt: timestamp(item.GetCreatedAt()), UpdatedAt: timestamp(item.GetUpdatedAt()),
 	}
 	if item.GetAuthConfig() != nil {
 		view.AuthConfig = redactAll(item.GetAuthConfig().AsMap())
 	}
 	if cfg := item.GetStdioConfig(); cfg != nil {
-		view.Command, view.Args, view.Environment, view.WorkingDir = cfg.GetCommand(), append([]string(nil), cfg.GetArgs()...), redactStringMap(cfg.GetEnv()), cfg.GetWorkingDir()
+		view.Command, view.Args, view.Environment, view.WorkingDir = cfg.GetCommand(), secretmask.StdioArgs(cfg.GetArgs()), secretmask.StringMap(cfg.GetEnv()), cfg.GetWorkingDir()
+	}
+	if showSecrets {
+		view.URL = item.GetUrl()
+		view.Headers = cloneStringMap(item.GetHeaders())
+		if item.GetAuthConfig() != nil {
+			view.AuthConfig = item.GetAuthConfig().AsMap()
+		}
+		if cfg := item.GetStdioConfig(); cfg != nil {
+			view.Args = append([]string(nil), cfg.GetArgs()...)
+			view.Environment = cloneStringMap(cfg.GetEnv())
+		}
 	}
 	if filter := item.GetToolFilter(); filter != nil {
 		view.ToolFilterType = filter.GetType()
 		view.FilteredTools = append([]string(nil), filter.GetTools()...)
 	}
 	return view
+}
+
+func cloneStringMap(values map[string]string) map[string]string {
+	if values == nil {
+		return nil
+	}
+	cloned := make(map[string]string, len(values))
+	for key, value := range values {
+		cloned[key] = value
+	}
+	return cloned
 }
 
 func makeToolViews(items []*mcpv1.McpTool) []toolView {
@@ -591,21 +637,6 @@ func redactAll(values map[string]any) map[string]any {
 	redacted := make(map[string]any, len(values))
 	for key := range values {
 		redacted[key] = "[REDACTED]"
-	}
-	return redacted
-}
-
-func redactStringMap(values map[string]string) map[string]string {
-	if values == nil {
-		return nil
-	}
-	redacted := make(map[string]string, len(values))
-	for key, value := range values {
-		if looksSecret(key) {
-			redacted[key] = "[REDACTED]"
-		} else {
-			redacted[key] = value
-		}
 	}
 	return redacted
 }

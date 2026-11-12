@@ -33,9 +33,10 @@ type mcpHandler struct {
 func testServer() *mcpv1.McpServer {
 	auth, _ := structpb.NewStruct(map[string]any{"token": mcpSecret})
 	return &mcpv1.McpServer{
-		Id: "mcp-1", Name: "docs", Url: "https://mcp.example.com", TransportType: mcpv1.McpTransportType_MCP_TRANSPORT_TYPE_STREAMABLE_HTTP,
-		AuthType: mcpv1.McpAuthType_MCP_AUTH_TYPE_BEARER, AuthConfig: auth, Headers: map[string]string{"Authorization": mcpSecret},
-		Enabled: true, HealthStatus: mcpv1.McpServerHealthStatus_MCP_SERVER_HEALTH_STATUS_HEALTHY, ToolCount: 1,
+		Id: "mcp-1", Name: "docs", Url: "https://user:password@mcp.example.com/tools?token=" + mcpSecret, TransportType: mcpv1.McpTransportType_MCP_TRANSPORT_TYPE_STREAMABLE_HTTP,
+		AuthType: mcpv1.McpAuthType_MCP_AUTH_TYPE_BEARER, AuthConfig: auth, Headers: map[string]string{"Authorization": mcpSecret, "Cookie": "session-cookie"},
+		StdioConfig: &mcpv1.McpStdioConfig{Command: "server", Args: []string{"--api-key", mcpSecret, "DATABASE_URL=postgres://secret"}, Env: map[string]string{"ANTHROPIC_KEY": "anthropic-secret", "DATABASE_URL": "postgres://secret"}},
+		Enabled:     true, HealthStatus: mcpv1.McpServerHealthStatus_MCP_SERVER_HEALTH_STATUS_HEALTHY, ToolCount: 1,
 	}
 }
 
@@ -100,18 +101,22 @@ func TestListAndGetMaskSecretsAndSupportJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
 		t.Fatalf("decode get JSON: %v\n%s", err, jsonOut)
 	}
-	if decoded["name"] != "docs" || !strings.Contains(jsonOut, "[REDACTED]") {
+	if decoded["name"] != "docs" || !strings.Contains(jsonOut, "[REDACTED]") || !strings.Contains(jsonOut, `"Cookie": "***"`) || !strings.Contains(jsonOut, `"ANTHROPIC_KEY": "***"`) || !strings.Contains(jsonOut, "https://mcp.example.com/tools") {
 		t.Fatalf("get JSON = %s", jsonOut)
 	}
-	if strings.Contains(table+jsonOut, mcpSecret) {
+	if strings.Contains(table+jsonOut, mcpSecret) || strings.Contains(jsonOut, "session-cookie") || strings.Contains(jsonOut, "password@") || strings.Contains(jsonOut, "?token=") {
 		t.Fatalf("MCP output leaked secret:\n%s", table+jsonOut)
+	}
+	raw, warning, err := executeMCP(t, server.URL, nil, "-o", "json", "get", "docs", "--show-secrets")
+	if err != nil || !strings.Contains(raw, mcpSecret) || !strings.Contains(raw, "session-cookie") || !strings.Contains(warning, "Warning:") {
+		t.Fatalf("raw=%q warning=%q err=%v", raw, warning, err)
 	}
 
 	_, _, err = executeMCP(t, server.URL, nil, "get", "mcp-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(handler.getRequests) != 2 {
+	if len(handler.getRequests) != 3 {
 		t.Fatalf("get requests = %#v", handler.getRequests)
 	}
 }

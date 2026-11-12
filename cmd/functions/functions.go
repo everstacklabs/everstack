@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
+	"github.com/everstacklabs/everstack/internal/cli/secretmask"
 	functionsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -125,7 +126,8 @@ func newListCmd() *cobra.Command {
 }
 
 func newGetCmd() *cobra.Command {
-	return &cobra.Command{
+	var showSecrets bool
+	cmd := &cobra.Command{
 		Use:   "get <name|id>",
 		Short: "Get a function",
 		Long:  "Get one Everstack function by name or ID.",
@@ -135,6 +137,9 @@ func newGetCmd() *cobra.Command {
   evs functions get summarize -o yaml`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if showSecrets {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Warning: --show-secrets prints raw credentials and sensitive configuration values.")
+			}
 			factory, err := newFactory(cmd)
 			if err != nil {
 				return err
@@ -143,9 +148,11 @@ func newGetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printFunction(cmd, makeFunctionView(item))
+			return printFunction(cmd, makeFunctionViewWithSecrets(item, showSecrets))
 		},
 	}
+	cmd.Flags().BoolVar(&showSecrets, "show-secrets", false, "show raw credential values after printing a warning")
+	return cmd
 }
 
 func newDeployCmd() *cobra.Command {
@@ -302,16 +309,30 @@ func printFunction(cmd *cobra.Command, item functionView) error {
 	if err != nil {
 		return err
 	}
-	printer.Table([]string{"FIELD", "VALUE"}, [][]string{
+	rows := [][]string{
 		{"ID", item.ID}, {"Name", item.Name}, {"Description", item.Description}, {"Mode", item.Mode},
 		{"Enabled", fmt.Sprint(item.Enabled)}, {"Timeout (ms)", fmt.Sprint(item.TimeoutMS)},
 		{"Memory (MB)", fmt.Sprint(item.MemoryMB)}, {"Max retries", fmt.Sprint(item.MaxRetries)},
 		{"Created", item.CreatedAt}, {"Updated", item.UpdatedAt},
-	})
+	}
+	if len(item.Parameters) > 0 {
+		rows = append(rows, []string{"Parameters", fmt.Sprint(item.Parameters)})
+	}
+	if len(item.Webhook) > 0 {
+		rows = append(rows, []string{"Webhook", fmt.Sprint(item.Webhook)})
+	}
+	if len(item.Proxy) > 0 {
+		rows = append(rows, []string{"Proxy", fmt.Sprint(item.Proxy)})
+	}
+	printer.Table([]string{"FIELD", "VALUE"}, rows)
 	return nil
 }
 
 func makeFunctionView(item *functionsv1.Function) functionView {
+	return makeFunctionViewWithSecrets(item, false)
+}
+
+func makeFunctionViewWithSecrets(item *functionsv1.Function, showSecrets bool) functionView {
 	if item == nil {
 		return functionView{}
 	}
@@ -324,15 +345,37 @@ func makeFunctionView(item *functionsv1.Function) functionView {
 		view.Parameters = redactMap(item.GetParameters().AsMap())
 	}
 	if cfg := item.GetWebhook(); cfg != nil {
-		view.Webhook = map[string]any{"url": cfg.GetUrl(), "method": cfg.GetMethod(), "headers": redactStringMap(cfg.GetHeaders()), "timeout_ms": cfg.GetTimeoutMs()}
+		view.Webhook = map[string]any{"url": secretmask.URL(cfg.GetUrl()), "method": cfg.GetMethod(), "headers": secretmask.StringMap(cfg.GetHeaders()), "timeout_ms": cfg.GetTimeoutMs()}
 	}
 	if cfg := item.GetProxy(); cfg != nil {
-		view.Proxy = map[string]any{"base_url": cfg.GetBaseUrl(), "path": cfg.GetPath(), "method": cfg.GetMethod(), "query_mapping": cfg.GetQueryMapping(), "header_mapping": redactStringMap(cfg.GetHeaderMapping()), "body_mapping": cfg.GetBodyMapping(), "response_mapping": cfg.GetResponseMapping()}
+		view.Proxy = map[string]any{"base_url": secretmask.URL(cfg.GetBaseUrl()), "path": cfg.GetPath(), "method": cfg.GetMethod(), "query_mapping": cfg.GetQueryMapping(), "header_mapping": secretmask.StringMap(cfg.GetHeaderMapping()), "body_mapping": cfg.GetBodyMapping(), "response_mapping": cfg.GetResponseMapping()}
 	}
 	if cfg := item.GetIsolated(); cfg != nil {
 		view.Isolated = map[string]any{"runtime": cfg.GetRuntime(), "code": cfg.GetCode(), "packages": cfg.GetPackages(), "docker_host": cfg.GetDockerHost()}
 	}
+	if showSecrets {
+		if item.GetParameters() != nil {
+			view.Parameters = item.GetParameters().AsMap()
+		}
+		if cfg := item.GetWebhook(); cfg != nil {
+			view.Webhook = map[string]any{"url": cfg.GetUrl(), "method": cfg.GetMethod(), "headers": cloneStringMap(cfg.GetHeaders()), "timeout_ms": cfg.GetTimeoutMs()}
+		}
+		if cfg := item.GetProxy(); cfg != nil {
+			view.Proxy = map[string]any{"base_url": cfg.GetBaseUrl(), "path": cfg.GetPath(), "method": cfg.GetMethod(), "query_mapping": cfg.GetQueryMapping(), "header_mapping": cloneStringMap(cfg.GetHeaderMapping()), "body_mapping": cfg.GetBodyMapping(), "response_mapping": cfg.GetResponseMapping()}
+		}
+	}
 	return view
+}
+
+func cloneStringMap(values map[string]string) map[string]string {
+	if values == nil {
+		return nil
+	}
+	cloned := make(map[string]string, len(values))
+	for key, value := range values {
+		cloned[key] = value
+	}
+	return cloned
 }
 
 func parseMode(value string) (functionsv1.ExecutionMode, error) {
@@ -401,21 +444,6 @@ func timestamp(value *timestamppb.Timestamp) string {
 		return ""
 	}
 	return value.AsTime().UTC().Format("2006-01-02T15:04:05Z")
-}
-
-func redactStringMap(values map[string]string) map[string]string {
-	if values == nil {
-		return nil
-	}
-	redacted := make(map[string]string, len(values))
-	for key, value := range values {
-		if looksSecret(key) {
-			redacted[key] = "[REDACTED]"
-		} else {
-			redacted[key] = value
-		}
-	}
-	return redacted
 }
 
 func redactMap(values map[string]any) map[string]any {
