@@ -17,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1/hostingconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
@@ -340,4 +341,9 @@ func refuseCrossHostRedirect(req *http.Request, via []*http.Request) error {
 // Channels returns a Connect client for the ChannelsService.
 func (f *Factory) Channels() channelsconnect.ChannelsServiceClient {
 	return channelsconnect.NewChannelsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Sites returns a Connect client for the SitesService.
+func (f *Factory) Sites() hostingconnect.SitesServiceClient {
+	return hostingconnect.NewSitesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/providers"
 	"github.com/everstacklabs/everstack/cmd/sandbox"
 	"github.com/everstacklabs/everstack/cmd/serve"
+	"github.com/everstacklabs/everstack/cmd/sites"
 	"github.com/everstacklabs/everstack/cmd/status"
 	"github.com/everstacklabs/everstack/cmd/version"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -137,6 +138,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(doctor.New())
 	rootCmd.AddCommand(chatcmd.New())
 	rootCmd.AddCommand(channels.New())
+	rootCmd.AddCommand(sites.New())
 	rootCmd.AddCommand(playground.New())
 
 	// User-facing cloud CLI commands.
