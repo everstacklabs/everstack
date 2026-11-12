@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/cli/recentset"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	tracesv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 	"github.com/spf13/cobra"
@@ -20,6 +21,7 @@ import (
 )
 
 const tracePageSize = int32(100)
+const tailDedupLimit = 10_000
 
 type listOptions struct {
 	since       string
@@ -158,17 +160,19 @@ func newTailCmd() *cobra.Command {
 			if err != nil {
 				return cmdutil.MapError(err)
 			}
-			seen := make(map[string]struct{})
+			seen := recentset.New(tailDedupLimit)
 			printer, err := cmdutil.Printer(cmd)
 			if err != nil {
 				return err
 			}
 			for stream.Receive() {
 				trace := stream.Msg()
-				if _, ok := seen[trace.GetTraceId()]; ok {
+				if !matchesTailFilters(trace, options, from) {
 					continue
 				}
-				seen[trace.GetTraceId()] = struct{}{}
+				if !seen.Add(trace.GetTraceId()) {
+					continue
+				}
 				view := makeTraceView(trace)
 				if printer.Format == "json" {
 					if err := printer.LineJSON(view); err != nil {
@@ -186,6 +190,43 @@ func newTailCmd() *cobra.Command {
 	}
 	addListFlags(cmd, &options, false)
 	return cmd
+}
+
+func matchesTailFilters(trace *tracesv1.Trace, options listOptions, from time.Time) bool {
+	if trace == nil {
+		return false
+	}
+	if trace.GetStartTime() != nil && trace.GetStartTime().AsTime().Before(from) {
+		return false
+	}
+	if options.session != "" && trace.GetSessionId() != options.session {
+		return false
+	}
+	if options.query != "" && !strings.Contains(trace.GetTraceInput(), options.query) && !strings.Contains(trace.GetTraceOutput(), options.query) {
+		return false
+	}
+	if options.minDuration > 0 && trace.GetTotalDuration() < options.minDuration.Nanoseconds() {
+		return false
+	}
+	if options.status != "" && normalizeStatus(trace.GetStatus()) != normalizeStatus(options.status) {
+		return false
+	}
+	if options.model != "" && trace.GetRequestedModel() != options.model && trace.GetServedModel() != options.model && trace.GetLlmModel() != options.model {
+		return false
+	}
+	if options.agent != "" && !traceMatchesAgent(trace, options.agent) {
+		return false
+	}
+	return true
+}
+
+func traceMatchesAgent(trace *tracesv1.Trace, agent string) bool {
+	for _, key := range []string{"agent", "agent.name"} {
+		if trace.GetMetadata()[key] == agent || trace.GetCustomColumns()[key] == agent {
+			return true
+		}
+	}
+	return trace.GetCustomColumns()["__everstack_trace_name"] == agent
 }
 
 func addListFlags(cmd *cobra.Command, options *listOptions, includeUntil bool) {

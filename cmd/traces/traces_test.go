@@ -21,9 +21,10 @@ import (
 
 type tracesHandler struct {
 	tracesconnect.UnimplementedTracesServiceHandler
-	mu      sync.Mutex
-	request *tracesv1.ListTracesRequest
-	empty   bool
+	mu         sync.Mutex
+	request    *tracesv1.ListTracesRequest
+	empty      bool
+	tailTraces []*tracesv1.Trace
 }
 
 func (h *tracesHandler) ListTraces(ctx context.Context, req *connect.Request[tracesv1.ListTracesRequest], stream *connect.ServerStream[tracesv1.Trace]) error {
@@ -31,6 +32,15 @@ func (h *tracesHandler) ListTraces(ctx context.Context, req *connect.Request[tra
 	h.request = req.Msg
 	h.mu.Unlock()
 	if h.empty {
+		return nil
+	}
+	if h.tailTraces != nil && req.Msg.GetTo() == nil {
+		for _, trace := range h.tailTraces {
+			if err := stream.Send(trace); err != nil {
+				return err
+			}
+		}
+		<-ctx.Done()
 		return nil
 	}
 	first := testTrace("trace-111111111111", "success")
@@ -63,7 +73,7 @@ func (h *tracesHandler) GetTraceTree(context.Context, *connect.Request[tracesv1.
 
 func testTrace(id, status string) *tracesv1.Trace {
 	return &tracesv1.Trace{
-		TraceId: id, StartTime: timestamppb.New(time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)),
+		TraceId: id, StartTime: timestamppb.Now(),
 		TotalDuration: int64(1500 * time.Millisecond), RequestedModel: "gpt-5", Status: status,
 		TotalCost: 0.0123, TokenBreakdown: &tracesv1.TokenBreakdown{TotalTokens: 42},
 	}
@@ -161,6 +171,35 @@ func TestTailDeduplicatesAndStopsOnCancel(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("tail did not stop after cancellation")
+	}
+}
+
+func TestTailAppliesEveryClientFilterToStreamedTraces(t *testing.T) {
+	matching := testTrace("trace-matching", "error")
+	matching.SessionId = "session-1"
+	matching.TraceInput = "contains needle"
+	matching.Metadata = map[string]string{"agent.name": "researcher"}
+	nonMatching := testTrace("trace-other-session", "error")
+	nonMatching.SessionId = "session-2"
+	nonMatching.TraceInput = "contains needle"
+	nonMatching.Metadata = map[string]string{"agent.name": "researcher"}
+	handler := &tracesHandler{tailTraces: []*tracesv1.Trace{matching, nonMatching}}
+	server := newTracesServer(t, handler)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan string, 1)
+	go func() {
+		out, _, _ := executeTraces(t, server.URL, ctx, "tail", "--session", "session-1", "--query", "needle", "--min-duration", "1s", "--status", "error", "--model", "gpt-5", "--agent", "researcher")
+		done <- out
+	}()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case out := <-done:
+		if !strings.Contains(out, "trace-matchi") || strings.Contains(out, "trace-other-") {
+			t.Fatalf("tail output=%q", out)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("tail did not stop")
 	}
 }
 
