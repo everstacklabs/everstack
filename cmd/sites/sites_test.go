@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -101,6 +102,185 @@ func TestPublishRefusesObviousSecrets(t *testing.T) {
 	_, _, err := executeSites(t, newSitesServer(t, &sitesHandler{}).URL, "publish", dir)
 	if err == nil || !strings.Contains(err.Error(), ".env") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestPublishSkipsSymlinksAndRefusesOutsideTargets(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "ok")
+	writeTestFile(t, dir, "real/inside.txt", "inside")
+	if err := os.Symlink(filepath.Join(dir, "real", "inside.txt"), filepath.Join(dir, "linked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	files, _, skipped, err := collectFiles(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(manifestLocalPaths(files), ","); got != "index.html,real/inside.txt" {
+		t.Fatalf("files=%s", got)
+	}
+	if strings.Join(skipped, ",") != "linked.txt" {
+		t.Fatalf("skipped=%v", skipped)
+	}
+
+	outside := filepath.Join(t.TempDir(), "private")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "outside.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, follow := range []bool{false, true} {
+		_, _, _, err := collectFiles(dir, follow)
+		if err == nil || !strings.Contains(err.Error(), "outside.txt") || !strings.Contains(err.Error(), "outside the publish root") {
+			t.Fatalf("follow=%v err=%v", follow, err)
+		}
+	}
+}
+
+func TestPublishFollowsInternalSymlinkDirectoriesWithoutLooping(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "assets/app.js", "ok")
+	if err := os.Symlink(filepath.Join(dir, "assets"), filepath.Join(dir, "linked-assets")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, filepath.Join(dir, "assets", "loop")); err != nil {
+		t.Fatal(err)
+	}
+	files, _, _, err := collectFiles(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := manifestLocalPaths(files)
+	if len(paths) != 1 || (paths[0] != "assets/app.js" && paths[0] != "linked-assets/app.js") {
+		t.Fatalf("paths=%v", paths)
+	}
+}
+
+func TestSecretPathRules(t *testing.T) {
+	tests := map[string]bool{
+		".ENV.production":            true,
+		".env.example":               false,
+		"cert.KEY":                   true,
+		"id_ed25519":                 true,
+		"id_ed25519.pub":             false,
+		"service-account-prod.json":  true,
+		"state.tfstate.backup":       true,
+		".ssh/config":                true,
+		".docker/config.json":        true,
+		"nested/.docker/config.json": false,
+		"settings.kubeconfig":        true,
+	}
+	for name, want := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := secretPath(name); got != want {
+				t.Fatalf("secretPath(%q)=%v want %v", name, got, want)
+			}
+		})
+	}
+}
+
+func TestIgnoredSecretDoesNotTriggerRefusal(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "ok")
+	writeTestFile(t, dir, ".env.production", "secret")
+	writeTestFile(t, dir, ".evsignore", ".env.production\n")
+	_, secrets, _, err := collectFiles(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(secrets) != 0 {
+		t.Fatalf("secrets=%v", secrets)
+	}
+}
+
+func TestIgnoreRules(t *testing.T) {
+	tests := []struct {
+		name       string
+		gitignore  string
+		evsignore  string
+		path       string
+		directory  bool
+		wantIgnore bool
+	}{
+		{name: "blank and comment", gitignore: "\n# comment\n", path: "file.txt"},
+		{name: "plain directory includes descendants", gitignore: "node_modules\n", path: "node_modules/pkg/a.js", wantIgnore: true},
+		{name: "plain name at any depth", gitignore: "build\n", path: "nested/build/out.js", wantIgnore: true},
+		{name: "directory only", gitignore: "cache/\n", path: "cache", directory: false},
+		{name: "directory only directory", gitignore: "cache/\n", path: "cache", directory: true, wantIgnore: true},
+		{name: "leading slash root", gitignore: "/root.txt\n", path: "nested/root.txt"},
+		{name: "leading slash matches root", gitignore: "/root.txt\n", path: "root.txt", wantIgnore: true},
+		{name: "slash anchors root", gitignore: "docs/generated\n", path: "nested/docs/generated/a", wantIgnore: false},
+		{name: "slash root match", gitignore: "docs/generated\n", path: "docs/generated/a", wantIgnore: true},
+		{name: "star", gitignore: "*.log\n", path: "nested/app.log", wantIgnore: true},
+		{name: "question", gitignore: "file?.txt\n", path: "file1.txt", wantIgnore: true},
+		{name: "leading double star", gitignore: "**/temp.txt\n", path: "a/b/temp.txt", wantIgnore: true},
+		{name: "middle double star zero segments", gitignore: "a/**/b.txt\n", path: "a/b.txt", wantIgnore: true},
+		{name: "middle double star many segments", gitignore: "a/**/b.txt\n", path: "a/x/y/b.txt", wantIgnore: true},
+		{name: "trailing double star", gitignore: "assets/**\n", path: "assets/a/b.js", wantIgnore: true},
+		{name: "negation last wins", gitignore: "*.log\n!keep.log\n", path: "keep.log"},
+		{name: "evsignore negates gitignore", gitignore: "*.log\n", evsignore: "!keep.log\n", path: "keep.log"},
+		{name: "escaped hash", gitignore: "\\#notes\n", path: "#notes", wantIgnore: true},
+		{name: "escaped bang", gitignore: "\\!important\n", path: "!important", wantIgnore: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if test.gitignore != "" {
+				writeTestFile(t, dir, ".gitignore", test.gitignore)
+			}
+			if test.evsignore != "" {
+				writeTestFile(t, dir, ".evsignore", test.evsignore)
+			}
+			matcher, err := loadIgnore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := matcher.match(test.path, test.directory); got != test.wantIgnore {
+				t.Fatalf("match(%q)=%v want %v", test.path, got, test.wantIgnore)
+			}
+		})
+	}
+}
+
+func TestCollectFilesUsesServerLimits(t *testing.T) {
+	dir := t.TempDir()
+	large := filepath.Join(dir, "large.bin")
+	file, err := os.Create(large)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(maxSiteFileBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	_, _, _, err = collectFiles(dir, false)
+	if err == nil || !strings.Contains(err.Error(), "server limit") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestUploadRefusesCrossHostRedirect(t *testing.T) {
+	var reached atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached.Store(true)
+	}))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", target.URL)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirect.Close()
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "hello")
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	err := uploadFile(cmd, &hostingv1.FileUpload{Path: "index.html", UploadUrl: redirect.URL}, localFile{relative: "index.html", absolute: filepath.Join(dir, "index.html"), size: 5})
+	if err == nil || !strings.Contains(err.Error(), "another host") {
+		t.Fatalf("err=%v", err)
+	}
+	if reached.Load() {
+		t.Fatal("redirect target received the upload")
 	}
 }
 
@@ -206,6 +386,15 @@ func manifestPaths(files []*hostingv1.FileManifestEntry) []string {
 	paths := make([]string, 0, len(files))
 	for _, file := range files {
 		paths = append(paths, file.GetPath())
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+func manifestLocalPaths(files []localFile) []string {
+	paths := make([]string, 0, len(files))
+	for _, file := range files {
+		paths = append(paths, file.relative)
 	}
 	sort.Strings(paths)
 	return paths

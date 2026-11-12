@@ -2,7 +2,6 @@
 package sites
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -27,6 +26,13 @@ import (
 )
 
 const sitePageSize = int32(100)
+
+const (
+	maxSiteFileBytes  = int64(100 << 20)
+	maxSiteTotalBytes = int64(250 << 20)
+	maxSiteFiles      = 2000
+	uploadBaseTimeout = 30 * time.Second
+)
 
 type siteView struct {
 	ID              string `json:"id,omitempty" yaml:"id,omitempty"`
@@ -53,7 +59,7 @@ type publishView struct {
 type localFile struct {
 	relative string
 	absolute string
-	data     []byte
+	size     int64
 	mimeType string
 	sha256   string
 }
@@ -76,20 +82,23 @@ func New() *cobra.Command {
 
 func newPublishCmd() *cobra.Command {
 	var name string
-	var spaFallback, noIndex, includeSecrets bool
+	var spaFallback, noIndex, includeSecrets, followSymlinks bool
 	cmd := &cobra.Command{
 		Use:     "publish <dir>",
 		Short:   "Publish a directory as a static site",
-		Long:    "A site publish inventories local files, uploads each presigned object, and finalizes a new Everstack site version.",
+		Long:    "A site publish inventories local files, uploads each presigned object, and finalizes a new Everstack site version. Only root .gitignore and .evsignore files are read, with .evsignore rules applied last.",
 		Example: "  evs sites publish ./dist\n  evs sites publish ./public --name docs --spa\n  evs sites publish ./dist --name private-preview --noindex",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			files, secrets, err := collectFiles(args[0])
+			files, secrets, skippedSymlinks, err := collectFiles(args[0], followSymlinks)
 			if err != nil {
 				return err
 			}
+			for _, skipped := range skippedSymlinks {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: skipped symlink %s\n", skipped)
+			}
 			if len(secrets) > 0 && !includeSecrets {
-				return fmt.Errorf("refusing to publish files that look like secrets: %s; remove them or pass --include-secrets", strings.Join(secrets, ", "))
+				return secretFilesError(secrets)
 			}
 			if len(files) == 0 {
 				return errors.New("no publishable files found in the directory")
@@ -97,7 +106,7 @@ func newPublishCmd() *cobra.Command {
 			manifest := make([]*hostingv1.FileManifestEntry, 0, len(files))
 			byPath := make(map[string]localFile, len(files))
 			for _, file := range files {
-				manifest = append(manifest, &hostingv1.FileManifestEntry{Path: file.relative, SizeBytes: int64(len(file.data)), ContentType: file.mimeType, Sha256: file.sha256})
+				manifest = append(manifest, &hostingv1.FileManifestEntry{Path: file.relative, SizeBytes: file.size, ContentType: file.mimeType, Sha256: file.sha256})
 				byPath[file.relative] = file
 			}
 			factory, err := newFactory(cmd)
@@ -118,12 +127,12 @@ func newPublishCmd() *cobra.Command {
 					return fmt.Errorf("server requested an unknown file %q", upload.GetPath())
 				}
 				if err := uploadFile(cmd, upload, file); err != nil {
-					return err
+					return publishFailure(err, started.Msg.GetVersion())
 				}
 			}
 			finished, err := factory.Sites().FinalizeSite(cmd.Context(), connect.NewRequest(&hostingv1.FinalizeSiteRequest{Slug: started.Msg.GetSlug(), Version: started.Msg.GetVersion(), FinalizeToken: started.Msg.GetFinalizeToken()}))
 			if err != nil {
-				return cmdutil.MapError(err)
+				return publishFailure(cmdutil.MapError(err), started.Msg.GetVersion())
 			}
 			out := publishView{Name: finished.Msg.GetSlug(), Version: finished.Msg.GetVersion(), URL: finished.Msg.GetUrl(), Files: len(files)}
 			if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
@@ -137,6 +146,7 @@ func newPublishCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&spaFallback, "spa", false, "serve index.html for missing routes")
 	cmd.Flags().BoolVar(&noIndex, "noindex", false, "ask search engines not to index the site")
 	cmd.Flags().BoolVar(&includeSecrets, "include-secrets", false, "allow files with obvious secret names")
+	cmd.Flags().BoolVar(&followSymlinks, "follow-symlinks", false, "follow symlinks whose resolved targets remain inside the publish root")
 	return cmd
 }
 
@@ -263,140 +273,313 @@ func view(site *hostingv1.Site) siteView {
 	return out
 }
 
-func collectFiles(root string) ([]localFile, []string, error) {
+func collectFiles(root string, followSymlinks bool) ([]localFile, []string, []string, error) {
 	info, err := os.Stat(root)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if !info.IsDir() {
-		return nil, nil, fmt.Errorf("%s is not a directory", root)
+		return nil, nil, nil, fmt.Errorf("%s is not a directory", root)
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	matcher, err := loadIgnore(root)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	files := make([]localFile, 0)
 	secrets := make([]string, 0)
-	err = filepath.WalkDir(root, func(filePath string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		relative, err := filepath.Rel(root, filePath)
+	skippedSymlinks := make([]string, 0)
+	visited := map[string]struct{}{resolvedRoot: {}}
+	var walk func(string, string) error
+	walk = func(directory, relativeDir string) error {
+		entries, err := os.ReadDir(directory)
 		if err != nil {
 			return err
 		}
-		relative = filepath.ToSlash(relative)
-		if relative == "." {
-			return nil
-		}
-		if relative == ".git" || strings.HasPrefix(relative, ".git/") {
-			if entry.IsDir() {
-				return filepath.SkipDir
+		for _, entry := range entries {
+			relative := path.Join(relativeDir, entry.Name())
+			filePath := filepath.Join(directory, entry.Name())
+			info, err := os.Lstat(filePath)
+			if err != nil {
+				return err
 			}
-			return nil
-		}
-		if matcher.match(relative, entry.IsDir()) {
-			if entry.IsDir() {
-				return filepath.SkipDir
+			if isVCSPath(relative) {
+				continue
 			}
-			return nil
+			if info.Mode()&os.ModeSymlink != 0 {
+				resolved, err := filepath.EvalSymlinks(filePath)
+				if err != nil {
+					return fmt.Errorf("resolve symlink %s: %w", relative, err)
+				}
+				inside, err := pathInside(resolvedRoot, resolved)
+				if err != nil {
+					return err
+				}
+				if !inside {
+					return fmt.Errorf("refusing symlink %s: resolved target is outside the publish root", relative)
+				}
+				resolvedInfo, err := os.Stat(resolved)
+				if err != nil {
+					return err
+				}
+				if matcher.match(relative, resolvedInfo.IsDir()) {
+					continue
+				}
+				if !followSymlinks {
+					skippedSymlinks = append(skippedSymlinks, relative)
+					continue
+				}
+				if resolvedInfo.IsDir() {
+					if _, seen := visited[resolved]; seen {
+						continue
+					}
+					visited[resolved] = struct{}{}
+					if err := walk(resolved, relative); err != nil {
+						return err
+					}
+					continue
+				}
+				if !resolvedInfo.Mode().IsRegular() {
+					return fmt.Errorf("refusing non-regular file %s", relative)
+				}
+				if err := addLocalFile(&files, &secrets, relative, resolved, resolvedInfo); err != nil {
+					return err
+				}
+				continue
+			}
+			if matcher.match(relative, info.IsDir()) {
+				if info.IsDir() {
+					// Keep walking because a later negation can re-include descendants.
+					if err := walk(filePath, relative); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if info.IsDir() {
+				resolved, err := filepath.EvalSymlinks(filePath)
+				if err != nil {
+					return err
+				}
+				if _, seen := visited[resolved]; seen {
+					continue
+				}
+				visited[resolved] = struct{}{}
+				if err := walk(filePath, relative); err != nil {
+					return err
+				}
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("refusing non-regular file %s", relative)
+			}
+			if relative == ".gitignore" || relative == ".evsignore" {
+				continue
+			}
+			if err := addLocalFile(&files, &secrets, relative, filePath, info); err != nil {
+				return err
+			}
 		}
-		if entry.IsDir() {
-			return nil
-		}
-		if relative == ".gitignore" || relative == ".evsignore" {
-			return nil
-		}
-		if secretName(path.Base(relative)) {
-			secrets = append(secrets, relative)
-		}
-		data, err := os.ReadFile(filePath)
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(data)
-		mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(relative)))
-		if mimeType == "" {
-			mimeType = http.DetectContentType(data)
-		}
-		files = append(files, localFile{relative: relative, absolute: filePath, data: data, mimeType: mimeType, sha256: hex.EncodeToString(sum[:])})
 		return nil
-	})
+	}
+	err = walk(root, "")
 	sort.Slice(files, func(i, j int) bool { return files[i].relative < files[j].relative })
 	sort.Strings(secrets)
-	return files, secrets, err
+	sort.Strings(skippedSymlinks)
+	return files, secrets, skippedSymlinks, err
 }
 
-func secretName(name string) bool {
-	lower := strings.ToLower(name)
-	return lower == ".env" || lower == "id_rsa" || strings.HasSuffix(lower, ".pem")
+func addLocalFile(files *[]localFile, secrets *[]string, relative, absolute string, info os.FileInfo) error {
+	if len(*files) >= maxSiteFiles {
+		return fmt.Errorf("site contains more than %d files, the server limit", maxSiteFiles)
+	}
+	if info.Size() > maxSiteFileBytes {
+		return fmt.Errorf("file %s is %d bytes, exceeding the %d byte server limit", relative, info.Size(), maxSiteFileBytes)
+	}
+	var total int64
+	for _, file := range *files {
+		total += file.size
+	}
+	if total+info.Size() > maxSiteTotalBytes {
+		return fmt.Errorf("site is larger than the %d byte server limit", maxSiteTotalBytes)
+	}
+	file, err := os.Open(absolute)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	preview := make([]byte, 512)
+	n, err := io.ReadFull(file, preview)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return err
+	}
+	preview = preview[:n]
+	if _, err := hash.Write(preview); err != nil {
+		return err
+	}
+	if _, err := io.Copy(hash, file); err != nil {
+		return err
+	}
+	mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(relative)))
+	if mimeType == "" {
+		mimeType = http.DetectContentType(preview)
+	}
+	if secretPath(relative) {
+		*secrets = append(*secrets, relative)
+	}
+	*files = append(*files, localFile{relative: relative, absolute: absolute, size: info.Size(), mimeType: mimeType, sha256: hex.EncodeToString(hash.Sum(nil))})
+	return nil
+}
+
+var sensitiveBaseNames = []string{
+	".env", ".npmrc", ".pypirc", ".netrc", ".git-credentials", ".htpasswd",
+	"credentials.json", "credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+}
+
+func secretPath(relative string) bool {
+	lowerPath := strings.ToLower(filepath.ToSlash(relative))
+	base := path.Base(lowerPath)
+	for _, name := range sensitiveBaseNames {
+		if base == name {
+			return true
+		}
+	}
+	if strings.HasPrefix(base, ".env.") && base != ".env.example" && base != ".env.sample" && base != ".env.template" {
+		return true
+	}
+	for _, suffix := range []string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".tfstate", ".tfstate.backup", ".kubeconfig"} {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
+	}
+	if base == "kubeconfig" || (strings.HasPrefix(base, "service-account") && strings.HasSuffix(base, ".json")) {
+		return true
+	}
+	return strings.HasPrefix(lowerPath, ".aws/") || strings.HasPrefix(lowerPath, ".ssh/") ||
+		strings.HasPrefix(lowerPath, ".gnupg/") || lowerPath == ".docker/config.json"
+}
+
+func secretFilesError(secrets []string) error {
+	displayed := secrets
+	suffix := ""
+	if len(displayed) > 20 {
+		displayed = displayed[:20]
+		suffix = fmt.Sprintf(" (and %d more)", len(secrets)-20)
+	}
+	return fmt.Errorf("refusing to publish files that look like secrets: %s%s; remove them, add them to .evsignore, or pass --include-secrets", strings.Join(displayed, ", "), suffix)
+}
+
+func isVCSPath(relative string) bool {
+	first, _, _ := strings.Cut(filepath.ToSlash(relative), "/")
+	return first == ".git" || first == ".svn" || first == ".hg"
+}
+
+func pathInside(root, target string) (bool, error) {
+	relative, err := filepath.Rel(root, target)
+	if err != nil {
+		return false, err
+	}
+	return relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative), nil
 }
 
 type ignoreMatcher struct{ rules []ignoreRule }
 type ignoreRule struct {
-	regex  *regexp.Regexp
-	negate bool
+	regex         *regexp.Regexp
+	negate        bool
+	hasSlash      bool
+	directoryOnly bool
 }
 
 func loadIgnore(root string) (ignoreMatcher, error) {
-	ignorePath := filepath.Join(root, ".evsignore")
-	if _, err := os.Stat(ignorePath); errors.Is(err, os.ErrNotExist) {
-		ignorePath = filepath.Join(root, ".gitignore")
-	}
-	data, err := os.ReadFile(ignorePath)
-	if errors.Is(err, os.ErrNotExist) {
-		return ignoreMatcher{}, nil
-	}
-	if err != nil {
-		return ignoreMatcher{}, err
-	}
 	matcher := ignoreMatcher{}
-	for _, line := range strings.Split(string(data), "\n") {
-		raw := strings.TrimSpace(line)
-		if raw == "" || strings.HasPrefix(raw, "#") {
+	for _, filename := range []string{".gitignore", ".evsignore"} {
+		data, err := os.ReadFile(filepath.Join(root, filename))
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		negate := strings.HasPrefix(raw, "!")
-		raw = strings.TrimPrefix(raw, "!")
-		expression := globRegex(raw)
-		compiled, err := regexp.Compile(expression)
 		if err != nil {
-			return ignoreMatcher{}, fmt.Errorf("invalid ignore pattern %q: %w", raw, err)
+			return ignoreMatcher{}, err
 		}
-		matcher.rules = append(matcher.rules, ignoreRule{regex: compiled, negate: negate})
+		for _, line := range strings.Split(string(data), "\n") {
+			raw := strings.TrimSuffix(line, "\r")
+			if raw == "" || strings.HasPrefix(raw, "#") {
+				continue
+			}
+			escapedLeading := strings.HasPrefix(raw, `\#`) || strings.HasPrefix(raw, `\!`)
+			if escapedLeading {
+				raw = raw[1:]
+			}
+			negate := !escapedLeading && strings.HasPrefix(raw, "!")
+			if negate {
+				raw = raw[1:]
+			}
+			if raw == "" {
+				continue
+			}
+			anchored := strings.HasPrefix(raw, "/")
+			directoryOnly := strings.HasSuffix(raw, "/")
+			raw = strings.TrimSuffix(strings.TrimPrefix(raw, "/"), "/")
+			hasSlash := anchored || strings.Contains(raw, "/")
+			compiled, err := regexp.Compile("^" + globRegex(raw) + "$")
+			if err != nil {
+				return ignoreMatcher{}, fmt.Errorf("invalid ignore pattern %q: %w", raw, err)
+			}
+			matcher.rules = append(matcher.rules, ignoreRule{regex: compiled, negate: negate, hasSlash: hasSlash, directoryOnly: directoryOnly})
+		}
 	}
 	return matcher, nil
 }
 
 func (m ignoreMatcher) match(relative string, directory bool) bool {
-	candidate := relative
-	if directory {
-		candidate += "/"
-	}
 	ignored := false
 	for _, rule := range m.rules {
-		if rule.regex.MatchString(candidate) {
+		if rule.matches(relative, directory) {
 			ignored = !rule.negate
 		}
 	}
 	return ignored
 }
 
-func globRegex(pattern string) string {
-	anchored := strings.HasPrefix(pattern, "/")
-	pattern = strings.TrimPrefix(pattern, "/")
-	directory := strings.HasSuffix(pattern, "/")
-	pattern = strings.TrimSuffix(pattern, "/")
-	var out strings.Builder
-	if anchored || strings.Contains(pattern, "/") {
-		out.WriteString("^")
-	} else {
-		out.WriteString("(^|.*/)")
+func (r ignoreRule) matches(relative string, directory bool) bool {
+	parts := strings.Split(filepath.ToSlash(relative), "/")
+	if !r.hasSlash {
+		for index, part := range parts {
+			isDirectory := index < len(parts)-1 || directory
+			if r.regex.MatchString(part) && (!r.directoryOnly || isDirectory) {
+				return true
+			}
+		}
+		return false
 	}
+	for end := len(parts); end > 0; end-- {
+		candidate := strings.Join(parts[:end], "/")
+		isDirectory := end < len(parts) || directory
+		if r.regex.MatchString(candidate) && (!r.directoryOnly || isDirectory) {
+			return true
+		}
+	}
+	return false
+}
+
+func globRegex(pattern string) string {
+	var out strings.Builder
 	for index := 0; index < len(pattern); index++ {
 		char := pattern[index]
 		if char == '*' {
 			if index+1 < len(pattern) && pattern[index+1] == '*' {
+				if index+2 < len(pattern) && pattern[index+2] == '/' {
+					out.WriteString("(?:.*/)?")
+					index += 2
+					continue
+				}
 				out.WriteString(".*")
 				index++
 			} else {
@@ -408,23 +591,33 @@ func globRegex(pattern string) string {
 			out.WriteString(regexp.QuoteMeta(string(char)))
 		}
 	}
-	if directory {
-		out.WriteString("(/.*)?")
-	}
-	out.WriteString("$")
 	return out.String()
 }
 
 func uploadFile(cmd *cobra.Command, upload *hostingv1.FileUpload, file localFile) error {
-	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPut, upload.GetUploadUrl(), bytes.NewReader(file.data))
+	info, err := os.Lstat(file.absolute)
 	if err != nil {
 		return err
 	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() != file.size {
+		return fmt.Errorf("file %s changed after it was inventoried", file.relative)
+	}
+	body, err := os.Open(file.absolute)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPut, upload.GetUploadUrl(), body)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = file.size
 	for key, value := range upload.GetHeaders() {
 		req.Header.Set(key, value)
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Do(req)
+	uploadTimeout := uploadBaseTimeout + time.Duration((file.size+(1<<20)-1)/(1<<20))*time.Second
+	uploadClient := &http.Client{Timeout: uploadTimeout, CheckRedirect: client.RefuseCrossHostRedirect}
+	resp, err := uploadClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("upload %s: %w", file.relative, err)
 	}
@@ -434,6 +627,13 @@ func uploadFile(cmd *cobra.Command, upload *hostingv1.FileUpload, file localFile
 		return fmt.Errorf("upload %s: server returned %s: %s", file.relative, resp.Status, strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+func publishFailure(err error, version int32) error {
+	if version > 1 {
+		return fmt.Errorf("%w; the previous version of the site is still being served", err)
+	}
+	return err
 }
 
 func newFactory(cmd *cobra.Command) (*client.Factory, error) {

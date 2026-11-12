@@ -377,6 +377,13 @@ func refuseCrossHostRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// RefuseCrossHostRedirect exposes the CLI's redirect policy to direct upload
+// clients. Keeping this wrapper here ensures credentials and presigned upload
+// URLs are protected by the same cross-host rule.
+func RefuseCrossHostRedirect(req *http.Request, via []*http.Request) error {
+	return refuseCrossHostRedirect(req, via)
+}
+
 // Channels returns a Connect client for the ChannelsService.
 func (f *Factory) Channels() channelsconnect.ChannelsServiceClient {
 	return channelsconnect.NewChannelsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
