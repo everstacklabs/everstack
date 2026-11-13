@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
 )
 
 // FunctionsCommandHandler handles function create/update/delete commands.
@@ -60,7 +60,7 @@ func (h *FunctionsCommandHandler) handleCreate(ctx context.Context, cmd *CreateF
 	).Debug("processing function create command")
 
 	payload := map[string]interface{}{
-		"id":             uuid.New().String(),
+		"id":             cmd.ID,
 		"tenant_id":      tenantID,
 		"name":           cmd.Name,
 		"description":    cmd.Description,

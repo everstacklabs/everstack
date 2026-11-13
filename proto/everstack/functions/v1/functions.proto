@@ -40,6 +40,8 @@ message IsolatedConfig {
   string code = 2;
   repeated string packages = 3;
   string docker_host = 4;
+  string network_mode = 5;
+  repeated string allowed_hosts = 6;
 }
 
 // Function represents a registered serverless function

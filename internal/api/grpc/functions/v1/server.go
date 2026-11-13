@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"connectrpc.com/connect"
@@ -10,6 +11,8 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -91,7 +94,7 @@ func (g *GrpcServer) CreateFunction(ctx context.Context, req *functionspb.Create
 	cReq := &connect.Request[functionspb.CreateFunctionRequest]{Msg: req}
 	resp, err := g.base.CreateFunction(ctx, cReq)
 	if err != nil {
-		return nil, err
+		return nil, functionConnectToGRPCStatus(err)
 	}
 	return resp.Msg, nil
 }
@@ -154,9 +157,17 @@ func (g *GrpcServer) UpdateFunction(ctx context.Context, req *functionspb.Update
 	cReq := &connect.Request[functionspb.UpdateFunctionRequest]{Msg: req}
 	resp, err := g.base.UpdateFunction(ctx, cReq)
 	if err != nil {
-		return nil, err
+		return nil, functionConnectToGRPCStatus(err)
 	}
 	return resp.Msg, nil
+}
+
+func functionConnectToGRPCStatus(err error) error {
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) {
+		return err
+	}
+	return status.Error(codes.Code(connectErr.Code()), connectErr.Message())
 }
 
 func (g *GrpcServer) DeleteFunction(ctx context.Context, req *functionspb.DeleteFunctionRequest) (*functionspb.DeleteFunctionResponse, error) {

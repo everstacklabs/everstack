@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/google/uuid"
 )
 
 // WebhookConfig defines webhook execution settings
@@ -29,10 +29,12 @@ type ProxyConfig struct {
 
 // IsolatedConfig defines isolated runtime execution settings (Phase 2)
 type IsolatedConfig struct {
-	Runtime    string   `json:"runtime"`
-	Code       string   `json:"code"`
-	Packages   []string `json:"packages"`
-	DockerHost string   `json:"docker_host,omitempty"`
+	Runtime      string   `json:"runtime"`
+	Code         string   `json:"code"`
+	Packages     []string `json:"packages"`
+	DockerHost   string   `json:"docker_host,omitempty"`
+	NetworkMode  string   `json:"network_mode"`
+	AllowedHosts []string `json:"allowed_hosts"`
 }
 
 // CreateFunctionCommand creates a new function

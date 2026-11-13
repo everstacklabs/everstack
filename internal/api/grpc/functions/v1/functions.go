@@ -79,11 +79,17 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 
 	var isolatedCfg *functionscmd.IsolatedConfig
 	if req.Msg.GetIsolated() != nil {
+		networkMode, validationErr := validateIsolatedNetwork(req.Msg.GetIsolated())
+		if validationErr != nil {
+			return nil, validationErr
+		}
 		isolatedCfg = &functionscmd.IsolatedConfig{
-			Runtime:    req.Msg.GetIsolated().GetRuntime(),
-			Code:       req.Msg.GetIsolated().GetCode(),
-			Packages:   req.Msg.GetIsolated().GetPackages(),
-			DockerHost: req.Msg.GetIsolated().GetDockerHost(),
+			Runtime:      req.Msg.GetIsolated().GetRuntime(),
+			Code:         req.Msg.GetIsolated().GetCode(),
+			Packages:     req.Msg.GetIsolated().GetPackages(),
+			DockerHost:   req.Msg.GetIsolated().GetDockerHost(),
+			NetworkMode:  networkMode,
+			AllowedHosts: req.Msg.GetIsolated().GetAllowedHosts(),
 		}
 	}
 
@@ -123,16 +129,11 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-
-	resp := &functionspb.CreateFunctionResponse{
-		Function: &functionspb.Function{
-			Id:       cmd.ID,
-			TenantId: tenantID,
-			Name:     req.Msg.GetName(),
-			Mode:     req.Msg.GetMode(),
-			Enabled:  true,
-		},
+	function := createResponseFallback(cmd.ID, tenantID, req.Msg)
+	if stored := readFunction(ctx, sys, cmd.ID, tenantID); stored != nil {
+		function = readModelToProto(stored)
 	}
+	resp := &functionspb.CreateFunctionResponse{Function: function}
 
 	return connect.NewResponse(resp), nil
 }
@@ -288,22 +289,23 @@ func (s *Server) ListFunctions(ctx context.Context, req *connect.Request[functio
 
 // requireOwnedFunction returns NotFound unless a function with this id exists
 // for the tenant.
-func requireOwnedFunction(ctx context.Context, sys *cqrs.System, id, tenantID string) error {
+func requireOwnedFunction(ctx context.Context, sys *cqrs.System, id, tenantID string) (*functionsquery.FunctionReadModel, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		return connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 	res, err := sys.QueryBus.Execute(ctx, functionsquery.NewGetFunctionByIDQuery(id, tenantID))
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	var data interface{} = res
 	if resp, ok := res.(*query.Response); ok {
 		data = resp.Data
 	}
 	if rm, ok := data.(*functionsquery.FunctionReadModel); !ok || rm == nil {
-		return connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+	} else {
+		return rm, nil
 	}
-	return nil
 }
 
 func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functionspb.UpdateFunctionRequest]) (*connect.Response[functionspb.UpdateFunctionResponse], error) {
@@ -326,7 +328,8 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	userID := contextkeys.GetUserID(ctx)
 
 	// The function must belong to the caller. Anything else reads as not found.
-	if err := requireOwnedFunction(ctx, sys, req.Msg.GetId(), tenantID); err != nil {
+	current, err := requireOwnedFunction(ctx, sys, req.Msg.GetId(), tenantID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -371,11 +374,17 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 		}
 	}
 	if req.Msg.GetIsolated() != nil {
+		networkMode, validationErr := validateIsolatedNetwork(req.Msg.GetIsolated())
+		if validationErr != nil {
+			return nil, validationErr
+		}
 		cmd.Isolated = &functionscmd.IsolatedConfig{
-			Runtime:    req.Msg.GetIsolated().GetRuntime(),
-			Code:       req.Msg.GetIsolated().GetCode(),
-			Packages:   req.Msg.GetIsolated().GetPackages(),
-			DockerHost: req.Msg.GetIsolated().GetDockerHost(),
+			Runtime:      req.Msg.GetIsolated().GetRuntime(),
+			Code:         req.Msg.GetIsolated().GetCode(),
+			Packages:     req.Msg.GetIsolated().GetPackages(),
+			DockerHost:   req.Msg.GetIsolated().GetDockerHost(),
+			NetworkMode:  networkMode,
+			AllowedHosts: req.Msg.GetIsolated().GetAllowedHosts(),
 		}
 	}
 
@@ -403,15 +412,15 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
+		retiree.RetireFunctionEnvironments(tenantID, req.Msg.GetId())
+	}
 
-	// Return the updated function - for now, return a partial response
-	// A full implementation would re-fetch the function after update
-	return connect.NewResponse(&functionspb.UpdateFunctionResponse{
-		Function: &functionspb.Function{
-			Id:       req.Msg.GetId(),
-			TenantId: tenantID,
-		},
-	}), nil
+	function := updateResponseFallback(readModelToProto(current), req.Msg)
+	if stored := readFunction(ctx, sys, req.Msg.GetId(), tenantID); stored != nil && updateIsVisible(stored, req.Msg) {
+		function = readModelToProto(stored)
+	}
+	return connect.NewResponse(&functionspb.UpdateFunctionResponse{Function: function}), nil
 }
 
 func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functionspb.DeleteFunctionRequest]) (*connect.Response[functionspb.DeleteFunctionResponse], error) {
@@ -442,6 +451,9 @@ func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functi
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
+		retiree.RetireFunctionEnvironments(tenantID, req.Msg.GetId())
 	}
 
 	return connect.NewResponse(&functionspb.DeleteFunctionResponse{
@@ -584,11 +596,17 @@ func readModelToProto(rm *functionsquery.FunctionReadModel) *functionspb.Functio
 
 	// Build isolated config if present (Phase 2)
 	if rm.Runtime.Valid && rm.Runtime.String != "" {
+		networkMode := "deny"
+		if rm.NetworkMode.Valid && rm.NetworkMode.String != "" {
+			networkMode = rm.NetworkMode.String
+		}
 		fn.Isolated = &functionspb.IsolatedConfig{
-			Runtime:    rm.Runtime.String,
-			Code:       rm.Code.String,
-			Packages:   rm.Packages,
-			DockerHost: rm.DockerHost.String,
+			Runtime:      rm.Runtime.String,
+			Code:         rm.Code.String,
+			Packages:     rm.Packages,
+			DockerHost:   rm.DockerHost.String,
+			NetworkMode:  networkMode,
+			AllowedHosts: rm.AllowedHosts,
 		}
 	}
 
