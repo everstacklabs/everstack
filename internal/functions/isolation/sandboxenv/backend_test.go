@@ -20,6 +20,10 @@ type fakeSandboxBackend struct {
 	destroyed          []string
 	listed             []*sandbox.Instance
 	missingInterpreter string
+	execStarted        chan struct{}
+	execRelease        chan struct{}
+	execOnce           sync.Once
+	runtimeCalls       []sandbox.ExecRequest
 }
 
 func (f *fakeSandboxBackend) Name() string { return "fake" }
@@ -38,6 +42,17 @@ func (f *fakeSandboxBackend) Exec(_ context.Context, _ string, req sandbox.ExecR
 	}
 	for _, arg := range req.Command {
 		if strings.Contains(arg, "wrapper.") {
+			f.mu.Lock()
+			f.runtimeCalls = append(f.runtimeCalls, req)
+			started := f.execStarted
+			release := f.execRelease
+			f.mu.Unlock()
+			if started != nil {
+				f.execOnce.Do(func() { close(started) })
+			}
+			if release != nil {
+				<-release
+			}
 			return &sandbox.ExecResult{ExitCode: 0, Stdout: `{"__result__":"ok"}`}, nil
 		}
 	}
@@ -81,6 +96,12 @@ func (f *fakeSandboxBackend) snapshot() ([]string, []sandbox.InstanceConfig, []s
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.created...), append([]sandbox.InstanceConfig(nil), f.createdConfigs...), append([]string(nil), f.destroyed...)
+}
+
+func (f *fakeSandboxBackend) runtimeSnapshot() []sandbox.ExecRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]sandbox.ExecRequest(nil), f.runtimeCalls...)
 }
 
 func functionRequest() isolation.ExecutionRequest {
@@ -144,6 +165,30 @@ func TestExecuteUsesSandboxEnvironmentAndClampsResources(t *testing.T) {
 	}
 }
 
+func TestExecuteClampsTimeoutToHardMaximum(t *testing.T) {
+	fake := &fakeSandboxBackend{}
+	backend, err := New(fake, "docker", DefaultConfig())
+	if err != nil {
+		t.Fatalf("new backend: %v", err)
+	}
+	t.Cleanup(func() { _ = backend.Stop(context.Background()) })
+	req := functionRequest()
+	req.TimeoutMS = int((maximumExecutionTimeout + time.Hour) / time.Millisecond)
+	if _, err := backend.Execute(context.Background(), req); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	calls := fake.runtimeSnapshot()
+	if len(calls) != 1 {
+		t.Fatalf("runtime calls = %d, want 1", len(calls))
+	}
+	if calls[0].Timeout != maximumExecutionTimeout {
+		t.Fatalf("runtime timeout = %s, want %s", calls[0].Timeout, maximumExecutionTimeout)
+	}
+	if got := strings.Join(calls[0].Command[:4], " "); got != "timeout -k 2 900" {
+		t.Fatalf("runtime prefix = %q, want timeout -k 2 900", got)
+	}
+}
+
 func TestExecuteRefusesMissingIdentity(t *testing.T) {
 	fake := &fakeSandboxBackend{}
 	backend, err := New(fake, "docker", DefaultConfig())
@@ -174,7 +219,7 @@ func TestStartSweepProtectsYoungReplicaAndDestroysOldLeftover(t *testing.T) {
 	now := time.Now()
 	fake := &fakeSandboxBackend{listed: []*sandbox.Instance{
 		{ID: "fn-young", CreatedAt: now.Add(-5 * time.Minute)},
-		{ID: "fn-old", CreatedAt: now.Add(-31 * time.Minute)},
+		{ID: "fn-old", CreatedAt: now.Add(-46 * time.Minute)},
 		{ID: "fn-unknown-age"},
 		{ID: "sbx-old", CreatedAt: now.Add(-time.Hour)},
 	}}
@@ -191,6 +236,60 @@ func TestStartSweepProtectsYoungReplicaAndDestroysOldLeftover(t *testing.T) {
 	_, _, destroyed := fake.snapshot()
 	if len(destroyed) != 1 || destroyed[0] != "fn-old" {
 		t.Fatalf("destroyed = %v, want [fn-old]", destroyed)
+	}
+}
+
+func TestStopRefusesLateExecuteAndWaitsForInflight(t *testing.T) {
+	fake := &fakeSandboxBackend{
+		execStarted: make(chan struct{}),
+		execRelease: make(chan struct{}),
+	}
+	backend, err := New(fake, "docker", DefaultConfig())
+	if err != nil {
+		t.Fatalf("new backend: %v", err)
+	}
+
+	executeDone := make(chan error, 1)
+	go func() {
+		_, err := backend.Execute(context.Background(), functionRequest())
+		executeDone <- err
+	}()
+	<-fake.execStarted
+
+	stopDone := make(chan error, 1)
+	go func() { stopDone <- backend.Stop(context.Background()) }()
+	deadline := time.Now().Add(time.Second)
+	for {
+		backend.startMu.Lock()
+		stopping := backend.stopping
+		backend.startMu.Unlock()
+		if stopping {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("backend did not enter stopping state")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if _, err := backend.Execute(context.Background(), functionRequest()); err == nil || !strings.Contains(err.Error(), "stopping") {
+		t.Fatalf("late execute error = %v, want stopping error", err)
+	}
+	select {
+	case err := <-stopDone:
+		t.Fatalf("stop returned before in-flight execution completed: %v", err)
+	default:
+	}
+	close(fake.execRelease)
+	if err := <-executeDone; err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if err := <-stopDone; err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	created, _, destroyed := fake.snapshot()
+	if len(created) != 1 || len(destroyed) != 1 || destroyed[0] != created[0] {
+		t.Fatalf("created = %v destroyed = %v, want one managed environment", created, destroyed)
 	}
 }
 

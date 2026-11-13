@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -36,7 +37,19 @@ const FunctionEnvironmentIDPrefix = "fn-"
 
 // IsFunctionEnvironmentID reports whether an instance is reserved for functions.
 func IsFunctionEnvironmentID(id string) bool {
-	return strings.HasPrefix(id, FunctionEnvironmentIDPrefix)
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(id)), FunctionEnvironmentIDPrefix)
+}
+
+// ValidateUserSandboxIdentity rejects user-controlled identities reserved for
+// internal function environments.
+func ValidateUserSandboxIdentity(sessionID, name string) error {
+	if IsFunctionEnvironmentID(sessionID) {
+		return fmt.Errorf("sandbox session id must not start with reserved prefix %q", FunctionEnvironmentIDPrefix)
+	}
+	if IsFunctionEnvironmentID(name) {
+		return fmt.Errorf("sandbox name must not start with reserved prefix %q", FunctionEnvironmentIDPrefix)
+	}
+	return nil
 }
 
 // NetworkMode controls network access from within the sandbox.

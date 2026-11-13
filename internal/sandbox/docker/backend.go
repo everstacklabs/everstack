@@ -223,6 +223,22 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		workDir, repoSymlink,
 	)
 
+	labels := map[string]string{
+		b.config.LabelPrefix + ".id":             id,
+		b.config.LabelPrefix + ".tenant_id":      config.TenantID,
+		b.config.LabelPrefix + ".expires_at":     expiresAt.Format(time.RFC3339),
+		b.config.LabelPrefix + ".last_used_at":   now.Format(time.RFC3339),
+		b.config.LabelPrefix + ".idle_retention": fmt.Sprintf("%d", config.TimeoutSeconds),
+		b.config.LabelPrefix + ".persistent":     fmt.Sprintf("%t", config.AgentID != ""),
+		b.config.LabelPrefix + ".agent_id":       config.AgentID,
+	}
+	if sandbox.IsFunctionEnvironmentID(id) {
+		labels[b.config.LabelPrefix+".function_environment"] = "true"
+	} else {
+		labels[b.config.LabelPrefix+".session_id"] = config.SessionID
+		labels[b.config.LabelPrefix+".name"] = config.Name
+	}
+
 	containerConfig := &container.Config{
 		Image:      imageName,
 		Cmd:        []string{"sh", "-c", initCmd}, // Create dirs then keep alive
@@ -230,18 +246,8 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		Env:        envSlice,
 		// Run as UID/GID 1000 to match tmpfs ownership. Without CAP_DAC_OVERRIDE
 		// (dropped below), root cannot write to UID 1000-owned tmpfs mounts.
-		User: "1000:1000",
-		Labels: map[string]string{
-			b.config.LabelPrefix + ".id":             id,
-			b.config.LabelPrefix + ".session_id":     config.SessionID,
-			b.config.LabelPrefix + ".tenant_id":      config.TenantID,
-			b.config.LabelPrefix + ".name":           config.Name,
-			b.config.LabelPrefix + ".expires_at":     expiresAt.Format(time.RFC3339),
-			b.config.LabelPrefix + ".last_used_at":   now.Format(time.RFC3339),
-			b.config.LabelPrefix + ".idle_retention": fmt.Sprintf("%d", config.TimeoutSeconds),
-			b.config.LabelPrefix + ".persistent":     fmt.Sprintf("%t", config.AgentID != ""),
-			b.config.LabelPrefix + ".agent_id":       config.AgentID,
-		},
+		User:   "1000:1000",
+		Labels: labels,
 	}
 
 	networkMode := "none"

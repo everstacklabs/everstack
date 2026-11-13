@@ -447,7 +447,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	prevInst := m.findInstanceBySandboxID(sandboxID)
 
 	// Phase 2a: Create new container with same config
-	inst, err := m.backend.Create(ctx, sandboxID, *savedConfig)
+	inst, err := m.createBackendInstance(ctx, sandboxID, *savedConfig)
 	if err != nil {
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to create container for revive: %w", err)

@@ -55,14 +55,19 @@ type ExecOutcome struct {
 	TimedOut bool
 }
 
+// DispatchOptions controls one dispatch without changing guest lifecycle.
+type DispatchOptions struct {
+	CleanupOnExit   bool
+	UseGuestTimeout bool
+}
+
 // Dispatch runs one function invocation inside an already-running guest.
-//
-// guestWorkDir is the root under which a unique per-request scratch dir
-// is created (e.g. "/tmp/function"). When cleanupOnExit is true the
-// scratch dir is removed after the run — leave it false for warm envs
-// that will be reused (each request gets its own scratch dir anyway, so
-// leftover dirs are harmless and cleanup just adds an exec round-trip).
 func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit bool, req isolation.ExecutionRequest) *isolation.ExecutionResult {
+	return DispatchWithOptions(ctx, ex, guestWorkDir, DispatchOptions{CleanupOnExit: cleanupOnExit}, req)
+}
+
+// DispatchWithOptions runs one function invocation with explicit dispatch behavior.
+func DispatchWithOptions(ctx context.Context, ex Execer, guestWorkDir string, opts DispatchOptions, req isolation.ExecutionRequest) *isolation.ExecutionResult {
 	// Scratch dir is per-invocation. A uuid suffix is ALWAYS appended so
 	// two concurrent invocations can never share a workdir even if they
 	// carry the same (or empty) RequestID — filesystem isolation must not
@@ -76,7 +81,7 @@ func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit
 		return runtimeErr("failed to prepare workdir: %v", err)
 	}
 
-	if cleanupOnExit {
+	if opts.CleanupOnExit {
 		defer func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -200,6 +205,13 @@ func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit
 	}()
 
 	cmd, env := runtimeCfg.BuildCommand(codePath, wrapperPath, argsPath, req)
+	if opts.UseGuestTimeout && req.TimeoutMS > 0 {
+		seconds := req.TimeoutMS / 1000
+		if req.TimeoutMS%1000 != 0 {
+			seconds++
+		}
+		cmd = append([]string{"timeout", "-k", "2", strconv.Itoa(seconds)}, cmd...)
+	}
 	outcome, err := ex.Exec(ctx, ExecCall{
 		Command:   cmd,
 		WorkDir:   workDir,

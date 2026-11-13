@@ -89,8 +89,9 @@ type Manager struct {
 	backend Backend
 	opts    Options
 
-	mu   sync.Mutex
-	envs map[string]*environment
+	mu      sync.Mutex
+	envs    map[string]*environment
+	retired map[*environment]struct{}
 
 	stop chan struct{}
 	done chan struct{}
@@ -103,8 +104,10 @@ type environment struct {
 	functionID string
 	runtime    isolation.Runtime
 
-	ensureMu  sync.Mutex
-	sandboxID string
+	ensureMu     sync.Mutex
+	sandboxID    string
+	guestTimeout bool
+	retired      bool
 
 	active        atomic.Int32
 	lastUsedNano  atomic.Int64
@@ -128,6 +131,7 @@ func New(backend Backend, opts Options) *Manager {
 		backend: backend,
 		opts:    opts,
 		envs:    make(map[string]*environment),
+		retired: make(map[*environment]struct{}),
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -189,9 +193,10 @@ func (m *Manager) InvokeWithObserver(
 	if err != nil {
 		return nil, false, err
 	}
-	defer m.release(env)
+	retire := false
+	defer func() { m.release(env, retire) }()
 
-	sandboxID, coldStart, err := m.ensureAlive(ctx, env, spec)
+	sandboxID, coldStart, guestTimeout, err := m.ensureAlive(ctx, env, spec)
 	if err != nil {
 		return nil, false, fmt.Errorf("prepare function env: %w", err)
 	}
@@ -201,10 +206,15 @@ func (m *Manager) InvokeWithObserver(
 
 	ex := &backendExecer{backend: m.backend, sandboxID: sandboxID}
 	startedAt := time.Now()
-	result := fnexec.Dispatch(ctx, ex, m.opts.GuestWorkDir, false, req)
+	result := fnexec.DispatchWithOptions(ctx, ex, m.opts.GuestWorkDir, fnexec.DispatchOptions{
+		CleanupOnExit:   true,
+		UseGuestTimeout: guestTimeout,
+	}, req)
 	if result != nil {
 		result.DurationMS = time.Since(startedAt).Milliseconds()
+		retire = result.ErrorType == isolation.ErrorTypeTimeout
 	}
+	retire = retire || errors.Is(ctx.Err(), context.DeadlineExceeded)
 	return result, coldStart, nil
 }
 
@@ -218,14 +228,17 @@ func (m *Manager) reserve(regKey string, spec EnvSpec) (*environment, *environme
 	defer m.mu.Unlock()
 
 	var stale *environment
-	if existing, ok := m.envs[regKey]; ok && m.expiredByAge(existing, now) && existing.active.Load() == 0 {
-		delete(m.envs, regKey)
-		stale = existing
+	if existing, ok := m.envs[regKey]; ok && m.expiredByAge(existing, now) {
+		m.retireLocked(existing)
+		if existing.active.Load() == 0 {
+			delete(m.retired, existing)
+			stale = existing
+		}
 	}
 
 	env, ok := m.envs[regKey]
 	if !ok {
-		if m.opts.MaxEnvs > 0 && len(m.envs) >= m.opts.MaxEnvs {
+		if m.opts.MaxEnvs > 0 && m.environmentCountLocked() >= m.opts.MaxEnvs {
 			return nil, stale, &CapacityError{Limit: m.opts.MaxEnvs, Kind: "total"}
 		}
 		if m.opts.MaxEnvsPerTenant > 0 && m.tenantEnvCountLocked(spec.TenantID) >= m.opts.MaxEnvsPerTenant {
@@ -251,19 +264,40 @@ func (m *Manager) tenantEnvCountLocked(tenantID string) int {
 			count++
 		}
 	}
+	for env := range m.retired {
+		if env.tenantID == tenantID {
+			count++
+		}
+	}
 	return count
 }
 
-func (m *Manager) release(env *environment) {
+func (m *Manager) environmentCountLocked() int {
+	return len(m.envs) + len(m.retired)
+}
+
+func (m *Manager) retireLocked(env *environment) {
+	if m.envs[env.key] == env {
+		delete(m.envs, env.key)
+	}
+	env.retired = true
+	m.retired[env] = struct{}{}
+}
+
+func (m *Manager) release(env *environment, retire bool) {
 	now := time.Now()
 	m.mu.Lock()
+	if retire || m.expiredByAge(env, now) {
+		m.retireLocked(env)
+	}
 	remaining := env.active.Add(-1)
 	env.touch(now)
-	remove := remaining == 0 && (m.expiredByAge(env, now) || m.environmentFailed(env))
-	if remove && m.envs[env.key] == env {
-		delete(m.envs, env.key)
-	} else {
-		remove = false
+	remove := remaining == 0 && (env.retired || m.environmentFailed(env))
+	if remove {
+		if m.envs[env.key] == env {
+			delete(m.envs, env.key)
+		}
+		delete(m.retired, env)
 	}
 	m.mu.Unlock()
 	if remove {
@@ -282,16 +316,16 @@ func (m *Manager) expiredByAge(env *environment, now time.Time) bool {
 	return m.opts.MaxAge > 0 && createdAtNano != 0 && now.Sub(time.Unix(0, createdAtNano)) >= m.opts.MaxAge
 }
 
-func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpec) (string, bool, error) {
+func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpec) (string, bool, bool, error) {
 	env.ensureMu.Lock()
 	defer env.ensureMu.Unlock()
 
 	if env.sandboxID != "" {
 		if m.healthy(ctx, env.sandboxID) {
-			return env.sandboxID, false, nil
+			return env.sandboxID, false, env.guestTimeout, nil
 		}
 		if env.active.Load() > 1 {
-			return env.sandboxID, false, nil
+			return env.sandboxID, false, env.guestTimeout, nil
 		}
 		logger.WithFields("env_key", env.key, "sandbox_id", env.sandboxID).
 			Warn("function env guest unhealthy; recreating")
@@ -299,6 +333,7 @@ func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpe
 		_ = m.backend.Destroy(destroyCtx, env.sandboxID)
 		cancel()
 		env.sandboxID = ""
+		env.guestTimeout = false
 	}
 
 	id := m.newEnvironmentID(spec.FunctionID)
@@ -312,12 +347,10 @@ func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpe
 		DNSServers:     append([]string(nil), m.opts.DNSServers...),
 		WorkDir:        "/workspace",
 		TenantID:       spec.TenantID,
-		SessionID:      id,
-		Name:           id,
 		TimeoutSeconds: int(m.opts.IdleLifetime / time.Second),
 	}
 	if _, err := m.backend.Create(ctx, id, cfg); err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	env.sandboxID = id
 	env.createdAtNano.Store(time.Now().UnixNano())
@@ -328,10 +361,22 @@ func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpe
 			_ = m.backend.Destroy(destroyCtx, id)
 			cancel()
 			env.sandboxID = ""
-			return "", false, err
+			return "", false, false, err
 		}
 	}
-	return id, true, nil
+	env.guestTimeout = m.hasGuestTimeout(ctx, id)
+	return id, true, env.guestTimeout, nil
+}
+
+func (m *Manager) hasGuestTimeout(ctx context.Context, sandboxID string) bool {
+	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
+	defer cancel()
+	res, err := m.backend.Exec(probeCtx, sandboxID, sandbox.ExecRequest{
+		Command:   []string{"sh", "-c", "command -v timeout >/dev/null 2>&1"},
+		Timeout:   healthProbeTimeout,
+		SilentLog: true,
+	})
+	return err == nil && res != nil && res.ExitCode == 0 && !res.TimedOut
 }
 
 func (m *Manager) healthy(ctx context.Context, sandboxID string) bool {
@@ -411,6 +456,14 @@ func (m *Manager) reapIdle() {
 	var reap []*environment
 	m.mu.Lock()
 	for key, env := range m.envs {
+		if m.expiredByAge(env, now) {
+			m.retireLocked(env)
+			if env.active.Load() == 0 {
+				delete(m.retired, env)
+				reap = append(reap, env)
+			}
+			continue
+		}
 		if env.active.Load() != 0 {
 			continue
 		}
@@ -420,6 +473,12 @@ func (m *Manager) reapIdle() {
 		}
 		delete(m.envs, key)
 		reap = append(reap, env)
+	}
+	for env := range m.retired {
+		if env.active.Load() == 0 {
+			delete(m.retired, env)
+			reap = append(reap, env)
+		}
 	}
 	m.mu.Unlock()
 	for _, env := range reap {
@@ -477,8 +536,11 @@ func (m *Manager) Sweep(ctx context.Context, minimumAge time.Duration) error {
 
 func (m *Manager) environmentIDs() map[string]struct{} {
 	m.mu.Lock()
-	envs := make([]*environment, 0, len(m.envs))
+	envs := make([]*environment, 0, len(m.envs)+len(m.retired))
 	for _, env := range m.envs {
+		envs = append(envs, env)
+	}
+	for env := range m.retired {
 		envs = append(envs, env)
 	}
 	m.mu.Unlock()
@@ -499,9 +561,13 @@ func (m *Manager) DestroyAll(ctx context.Context) error {
 		return nil
 	}
 	m.mu.Lock()
-	envs := make([]*environment, 0, len(m.envs))
+	envs := make([]*environment, 0, len(m.envs)+len(m.retired))
 	for key, env := range m.envs {
 		delete(m.envs, key)
+		envs = append(envs, env)
+	}
+	for env := range m.retired {
+		delete(m.retired, env)
 		envs = append(envs, env)
 	}
 	m.mu.Unlock()
