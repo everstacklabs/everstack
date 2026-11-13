@@ -21,13 +21,17 @@ type fakeBackend struct {
 	instances          []*sandbox.Instance
 	dead               map[string]bool
 	missingInterpreter string
+	timeoutAvailable   bool
+	dispatchTimedOut   bool
+	dispatchExitCode   int
+	execCalls          []sandbox.ExecRequest
 	dispatchStarted    chan struct{}
 	dispatchRelease    chan struct{}
 	dispatchOnce       sync.Once
 }
 
 func newFakeBackend() *fakeBackend {
-	return &fakeBackend{dead: make(map[string]bool)}
+	return &fakeBackend{dead: make(map[string]bool), timeoutAvailable: true}
 }
 
 func (f *fakeBackend) Create(_ context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error) {
@@ -40,8 +44,12 @@ func (f *fakeBackend) Create(_ context.Context, id string, cfg sandbox.InstanceC
 
 func (f *fakeBackend) Exec(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	f.mu.Lock()
+	f.execCalls = append(f.execCalls, req)
 	dead := f.dead[id]
 	missing := f.missingInterpreter
+	timeoutAvailable := f.timeoutAvailable
+	dispatchTimedOut := f.dispatchTimedOut
+	dispatchExitCode := f.dispatchExitCode
 	started := f.dispatchStarted
 	release := f.dispatchRelease
 	f.mu.Unlock()
@@ -50,6 +58,12 @@ func (f *fakeBackend) Exec(ctx context.Context, id string, req sandbox.ExecReque
 	}
 	if len(req.Command) >= 2 && req.Command[1] == "--version" && req.Command[0] == missing {
 		return &sandbox.ExecResult{ExitCode: 127, Stderr: missing + ": not found"}, nil
+	}
+	if strings.Contains(strings.Join(req.Command, " "), "command -v timeout") {
+		if timeoutAvailable {
+			return &sandbox.ExecResult{ExitCode: 0}, nil
+		}
+		return &sandbox.ExecResult{ExitCode: 127}, nil
 	}
 	if commandHasWrapper(req.Command) {
 		if started != nil {
@@ -62,7 +76,11 @@ func (f *fakeBackend) Exec(ctx context.Context, id string, req sandbox.ExecReque
 				return nil, ctx.Err()
 			}
 		}
-		return &sandbox.ExecResult{ExitCode: 0, Stdout: `{"__result__":"ok"}`}, nil
+		return &sandbox.ExecResult{
+			ExitCode: dispatchExitCode,
+			Stdout:   `{"__result__":"ok"}`,
+			TimedOut: dispatchTimedOut,
+		}, nil
 	}
 	return &sandbox.ExecResult{ExitCode: 0}, nil
 }
@@ -92,6 +110,16 @@ func (f *fakeBackend) destroyedIDs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.destroyed...)
+}
+
+func (f *fakeBackend) commands() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	commands := make([][]string, 0, len(f.execCalls))
+	for _, call := range f.execCalls {
+		commands = append(commands, append([]string(nil), call.Command...))
+	}
+	return commands
 }
 
 func (f *fakeBackend) markDead(id string) {
@@ -166,11 +194,117 @@ func TestManagerReusesEnvironmentAndReplacesItWhenCodeChanges(t *testing.T) {
 		t.Fatalf("created environments = %d, want 2", got)
 	}
 	backend.mu.Lock()
-	createdID := backend.created[0]
 	createdConfig := backend.createdConfigs[0]
 	backend.mu.Unlock()
-	if createdConfig.SessionID != createdID || createdConfig.Name != createdID {
-		t.Fatalf("discovery identity = session %q name %q, want %q", createdConfig.SessionID, createdConfig.Name, createdID)
+	if createdConfig.SessionID != "" || createdConfig.Name != "" {
+		t.Fatalf("function environment identity = session %q name %q, want internal labels only", createdConfig.SessionID, createdConfig.Name)
+	}
+}
+
+func TestManagerUsesGuestTimeoutAndCleansScratch(t *testing.T) {
+	backend := newFakeBackend()
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	request.TimeoutMS = 1501
+	invoke(t, manager, testSpec(request.TenantID, request.FunctionID), request)
+
+	var runtimeCommand, cleanupCommand []string
+	for _, command := range backend.commands() {
+		joined := strings.Join(command, " ")
+		if strings.Contains(joined, "wrapper.") {
+			runtimeCommand = command
+		}
+		if len(command) >= 3 && command[0] == "rm" && command[1] == "-rf" {
+			cleanupCommand = command
+		}
+	}
+	if got := strings.Join(runtimeCommand[:4], " "); got != "timeout -k 2 2" {
+		t.Fatalf("runtime prefix = %q, want guest timeout", got)
+	}
+	if len(cleanupCommand) != 3 || !strings.HasPrefix(cleanupCommand[2], "/tmp/function/") {
+		t.Fatalf("cleanup command = %v, want invocation scratch removal", cleanupCommand)
+	}
+}
+
+func TestManagerSkipsGuestTimeoutWhenUnavailable(t *testing.T) {
+	backend := newFakeBackend()
+	backend.timeoutAvailable = false
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	invoke(t, manager, testSpec(request.TenantID, request.FunctionID), request)
+
+	for _, command := range backend.commands() {
+		if commandHasWrapper(command) && len(command) > 0 && command[0] == "timeout" {
+			t.Fatalf("runtime command = %v, want unwrapped command", command)
+		}
+	}
+}
+
+func TestManagerProbesGuestTimeoutOncePerEnvironment(t *testing.T) {
+	backend := newFakeBackend()
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	spec := testSpec(request.TenantID, request.FunctionID)
+	invoke(t, manager, spec, request)
+	invoke(t, manager, spec, request)
+
+	probes := 0
+	for _, command := range backend.commands() {
+		if strings.Contains(strings.Join(command, " "), "command -v timeout") {
+			probes++
+		}
+	}
+	if probes != 1 {
+		t.Fatalf("guest timeout probes = %d, want 1", probes)
+	}
+}
+
+func TestTimeoutRetiresEnvironment(t *testing.T) {
+	backend := newFakeBackend()
+	backend.dispatchTimedOut = true
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	spec := testSpec(request.TenantID, request.FunctionID)
+
+	result, cold, err := manager.Invoke(context.Background(), ComputeEnvKey(request), spec, request)
+	if err != nil || !cold || result == nil || result.ErrorType != isolation.ErrorTypeTimeout {
+		t.Fatalf("first invoke = result %+v cold %v err %v", result, cold, err)
+	}
+	first := backend.createdIDs()[0]
+	if got := backend.destroyedIDs(); len(got) != 1 || got[0] != first {
+		t.Fatalf("destroyed after timeout = %v, want [%s]", got, first)
+	}
+
+	backend.mu.Lock()
+	backend.dispatchTimedOut = false
+	backend.mu.Unlock()
+	if !invoke(t, manager, spec, request) {
+		t.Fatal("invocation after timeout must use a fresh environment")
+	}
+}
+
+func TestContextDeadlineRetiresEnvironment(t *testing.T) {
+	backend := newFakeBackend()
+	backend.dispatchStarted = make(chan struct{})
+	backend.dispatchRelease = make(chan struct{})
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	spec := testSpec(request.TenantID, request.FunctionID)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+
+	result, cold, err := manager.Invoke(ctx, ComputeEnvKey(request), spec, request)
+	if err != nil || !cold || result == nil || result.Success {
+		t.Fatalf("invoke = result %+v cold %v err %v", result, cold, err)
+	}
+	first := backend.createdIDs()[0]
+	if got := backend.destroyedIDs(); len(got) != 1 || got[0] != first {
+		t.Fatalf("destroyed after context deadline = %v, want [%s]", got, first)
 	}
 }
 
@@ -359,11 +493,11 @@ func TestMaxAgeReplacesEnvironmentOnlyAfterItIsIdle(t *testing.T) {
 	}
 }
 
-func TestMaxAgeDoesNotReplaceBusyEnvironment(t *testing.T) {
+func TestMaxAgeRetiresBusyEnvironmentForNewInvocations(t *testing.T) {
 	backend := newFakeBackend()
 	backend.dispatchStarted = make(chan struct{})
 	backend.dispatchRelease = make(chan struct{})
-	manager := New(backend, Options{MaxAge: 10 * time.Millisecond, IdleLifetime: time.Minute})
+	manager := New(backend, Options{MaxAge: time.Hour, IdleLifetime: time.Minute})
 	t.Cleanup(manager.Stop)
 	request := testRequest("tenant-a", "function-a", "a")
 	spec := testSpec(request.TenantID, request.FunctionID)
@@ -375,7 +509,11 @@ func TestMaxAgeDoesNotReplaceBusyEnvironment(t *testing.T) {
 		results <- err
 	}()
 	<-backend.dispatchStarted
-	time.Sleep(20 * time.Millisecond)
+	manager.mu.Lock()
+	for _, env := range manager.envs {
+		env.createdAtNano.Store(time.Now().Add(-2 * time.Hour).UnixNano())
+	}
+	manager.mu.Unlock()
 	go func() {
 		_, _, err := manager.Invoke(context.Background(), key, spec, request)
 		results <- err
@@ -386,7 +524,10 @@ func TestMaxAgeDoesNotReplaceBusyEnvironment(t *testing.T) {
 		manager.mu.Lock()
 		active := int32(0)
 		for _, env := range manager.envs {
-			active = env.active.Load()
+			active += env.active.Load()
+		}
+		for env := range manager.retired {
+			active += env.active.Load()
 		}
 		manager.mu.Unlock()
 		if active == 2 {
@@ -397,8 +538,8 @@ func TestMaxAgeDoesNotReplaceBusyEnvironment(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if got := len(backend.createdIDs()); got != 1 {
-		t.Fatalf("created environments while busy = %d, want 1", got)
+	if got := len(backend.createdIDs()); got != 2 {
+		t.Fatalf("created environments while old environment is busy = %d, want 2", got)
 	}
 	if got := backend.destroyedIDs(); len(got) != 0 {
 		t.Fatalf("destroyed busy environments = %v, want none", got)
@@ -411,12 +552,42 @@ func TestMaxAgeDoesNotReplaceBusyEnvironment(t *testing.T) {
 		}
 	}
 	if got := len(backend.destroyedIDs()); got != 1 {
-		t.Fatalf("destroyed environments after becoming idle = %d, want 1", got)
+		t.Fatalf("destroyed retired environments after becoming idle = %d, want 1", got)
 	}
 	backend.dispatchStarted = nil
 	backend.dispatchRelease = nil
-	if !invoke(t, manager, spec, request) {
-		t.Fatal("invocation after aged environment removal must be cold")
+	if invoke(t, manager, spec, request) {
+		t.Fatal("invocation must reuse the fresh replacement environment")
+	}
+}
+
+func TestRetiredEnvironmentCountsTowardCapacityUntilDestroyed(t *testing.T) {
+	backend := newFakeBackend()
+	backend.dispatchStarted = make(chan struct{})
+	backend.dispatchRelease = make(chan struct{})
+	manager := New(backend, Options{MaxAge: time.Hour, MaxEnvs: 1, IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	spec := testSpec(request.TenantID, request.FunctionID)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := manager.Invoke(context.Background(), ComputeEnvKey(request), spec, request)
+		done <- err
+	}()
+	<-backend.dispatchStarted
+	manager.mu.Lock()
+	for _, env := range manager.envs {
+		env.createdAtNano.Store(time.Now().Add(-2 * time.Hour).UnixNano())
+	}
+	manager.mu.Unlock()
+
+	_, _, err := manager.Invoke(context.Background(), ComputeEnvKey(request), spec, request)
+	if !IsCapacityError(err) {
+		t.Fatalf("error = %v, want retired environment capacity error", err)
+	}
+	close(backend.dispatchRelease)
+	if err := <-done; err != nil {
+		t.Fatalf("busy invocation: %v", err)
 	}
 }
 

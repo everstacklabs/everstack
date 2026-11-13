@@ -198,6 +198,65 @@ func TestDispatch_NodeHappyPath(t *testing.T) {
 	}
 }
 
+func TestDispatchWithOptionsWrapsRuntimeAndCleansScratch(t *testing.T) {
+	ex := newScriptExecer(`{"__result__":"hi"}`)
+	req := isolation.ExecutionRequest{
+		RequestID: "req-timeout",
+		Runtime:   isolation.RuntimeNodeJS20,
+		Code:      "export default () => 'hi'",
+		TimeoutMS: 1501,
+	}
+	res := DispatchWithOptions(context.Background(), ex, "/tmp/function", DispatchOptions{
+		CleanupOnExit:   true,
+		UseGuestTimeout: true,
+	}, req)
+	if !res.Success {
+		t.Fatalf("expected success, got %+v", res)
+	}
+
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	var runtimeCall, cleanupCall *ExecCall
+	for i := range ex.execCalls {
+		call := &ex.execCalls[i]
+		if strings.Contains(strings.Join(call.Command, " "), "wrapper.mjs") {
+			runtimeCall = call
+		}
+		if len(call.Command) >= 2 && call.Command[0] == "rm" && call.Command[1] == "-rf" {
+			cleanupCall = call
+		}
+	}
+	if runtimeCall == nil || len(runtimeCall.Command) < 5 {
+		t.Fatalf("runtime call = %+v", runtimeCall)
+	}
+	if got := strings.Join(runtimeCall.Command[:4], " "); got != "timeout -k 2 2" {
+		t.Fatalf("runtime prefix = %q, want timeout -k 2 2", got)
+	}
+	if cleanupCall == nil || len(cleanupCall.Command) != 3 || !strings.HasPrefix(cleanupCall.Command[2], "/tmp/function/") {
+		t.Fatalf("cleanup call = %+v", cleanupCall)
+	}
+}
+
+func TestDispatchKeepsExistingRuntimeCommandByDefault(t *testing.T) {
+	ex := newScriptExecer(`{"__result__":"hi"}`)
+	res := Dispatch(context.Background(), ex, "/tmp/function", false, isolation.ExecutionRequest{
+		RequestID: "req-default",
+		Runtime:   isolation.RuntimeNodeJS20,
+		Code:      "export default () => 'hi'",
+		TimeoutMS: 1501,
+	})
+	if !res.Success {
+		t.Fatalf("expected success, got %+v", res)
+	}
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	for _, call := range ex.execCalls {
+		if strings.Contains(strings.Join(call.Command, " "), "wrapper.mjs") && call.Command[0] == "timeout" {
+			t.Fatalf("default dispatch unexpectedly wrapped command: %v", call.Command)
+		}
+	}
+}
+
 func TestDispatch_ProjectFilesAndNamedExport(t *testing.T) {
 	ex := newScriptExecer(`{"__result__":5}`)
 	req := isolation.ExecutionRequest{

@@ -3,6 +3,7 @@ package sandboxenv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ const (
 	defaultMaxAge           = 20 * time.Minute
 	defaultSweepInterval    = 10 * time.Minute
 	defaultStopTimeout      = 20 * time.Second
+	maximumExecutionTimeout = 15 * time.Minute
 )
 
 // Config configures the sandbox-backed function runtime.
@@ -70,8 +72,10 @@ type Backend struct {
 
 	startMu   sync.Mutex
 	started   bool
+	stopping  bool
 	stopSweep context.CancelFunc
 	sweepDone chan struct{}
+	inFlight  sync.WaitGroup
 
 	totalExecutions atomic.Int64
 	activeRequests  atomic.Int32
@@ -94,6 +98,9 @@ func New(backend sandbox.Backend, backendName string, cfg Config) (*Backend, err
 	defaults := DefaultConfig()
 	if cfg.DefaultTimeoutMS <= 0 {
 		cfg.DefaultTimeoutMS = defaults.DefaultTimeoutMS
+	}
+	if cfg.DefaultTimeoutMS > int(maximumExecutionTimeout/time.Millisecond) {
+		cfg.DefaultTimeoutMS = int(maximumExecutionTimeout / time.Millisecond)
 	}
 	if cfg.DefaultMemoryMB <= 0 {
 		cfg.DefaultMemoryMB = defaults.DefaultMemoryMB
@@ -150,10 +157,16 @@ func (b *Backend) SandboxBackendName() string { return b.backendName }
 func (b *Backend) Start(ctx context.Context) error {
 	b.startMu.Lock()
 	defer b.startMu.Unlock()
+	if b.stopping {
+		return fmt.Errorf("sandbox function backend is stopping")
+	}
 	if b.started {
 		return nil
 	}
-	minimumAge := b.cfg.MaxAge + 10*time.Minute
+	// A live environment retires at MaxAge and can remain until its last
+	// bounded invocation finishes. Cross-replica sweeping waits for that full
+	// window plus a clock and scheduling margin before treating it as abandoned.
+	minimumAge := b.cfg.MaxAge + maximumExecutionTimeout + 10*time.Minute
 	if err := b.manager.Sweep(ctx, minimumAge); err != nil {
 		return fmt.Errorf("sweep function environments: %w", err)
 	}
@@ -184,6 +197,7 @@ func (b *Backend) sweepLoop(ctx context.Context, minimumAge time.Duration, done 
 // Stop halts background work and destroys environments owned by this process.
 func (b *Backend) Stop(ctx context.Context) error {
 	b.startMu.Lock()
+	b.stopping = true
 	if b.stopSweep != nil {
 		b.stopSweep()
 	}
@@ -192,19 +206,34 @@ func (b *Backend) Stop(ctx context.Context) error {
 	b.stopSweep = nil
 	b.sweepDone = nil
 	b.startMu.Unlock()
+
+	inFlightDone := make(chan struct{})
+	go func() {
+		b.inFlight.Wait()
+		close(inFlightDone)
+	}()
+	var waitErr error
+	select {
+	case <-inFlightDone:
+	case <-ctx.Done():
+		waitErr = ctx.Err()
+	}
 	if done != nil {
 		select {
 		case <-done:
 		case <-ctx.Done():
-			return ctx.Err()
+			waitErr = errors.Join(waitErr, ctx.Err())
 		}
 	}
-	if err := b.manager.StopAndWait(ctx); err != nil {
-		return err
+	managerErr := b.manager.StopAndWait(ctx)
+	destroyParent := ctx
+	if ctx.Err() != nil {
+		destroyParent = context.Background()
 	}
-	destroyCtx, cancel := context.WithTimeout(ctx, defaultStopTimeout)
+	destroyCtx, cancel := context.WithTimeout(destroyParent, defaultStopTimeout)
 	defer cancel()
-	return b.manager.DestroyAll(destroyCtx)
+	destroyErr := b.manager.DestroyAll(destroyCtx)
+	return errors.Join(waitErr, managerErr, destroyErr)
 }
 
 // SupportsRuntime reports whether fnexec supports the runtime.
@@ -214,6 +243,15 @@ func (b *Backend) SupportsRuntime(runtime isolation.Runtime) bool {
 
 // Execute dispatches one function invocation in a persistent sandbox.
 func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (*isolation.ExecutionResult, error) {
+	b.startMu.Lock()
+	if b.stopping {
+		b.startMu.Unlock()
+		return nil, fmt.Errorf("sandbox function backend is stopping")
+	}
+	b.inFlight.Add(1)
+	b.startMu.Unlock()
+	defer b.inFlight.Done()
+
 	if req.TenantID == "" {
 		return nil, fmt.Errorf("sandbox function execution requires a tenant id")
 	}
@@ -275,6 +313,9 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 func (b *Backend) applyDefaults(req *isolation.ExecutionRequest) {
 	if req.TimeoutMS <= 0 {
 		req.TimeoutMS = b.cfg.DefaultTimeoutMS
+	}
+	if req.TimeoutMS > int(maximumExecutionTimeout/time.Millisecond) {
+		req.TimeoutMS = int(maximumExecutionTimeout / time.Millisecond)
 	}
 	if req.MemoryMB <= 0 {
 		req.MemoryMB = b.cfg.DefaultMemoryMB
