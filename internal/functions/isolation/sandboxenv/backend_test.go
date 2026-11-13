@@ -134,6 +134,14 @@ func TestExecuteUsesSandboxEnvironmentAndClampsResources(t *testing.T) {
 	if len(createdIDs) != 1 {
 		t.Fatalf("created environments = %d, want reuse", len(createdIDs))
 	}
+	req.VCPUs = 100
+	if _, err := backend.Execute(context.Background(), req); err != nil {
+		t.Fatalf("execute with equivalently clamped vcpus: %v", err)
+	}
+	createdIDs, _, _ = fake.snapshot()
+	if len(createdIDs) != 1 {
+		t.Fatalf("created environments after equivalent vcpu clamp = %d, want reuse", len(createdIDs))
+	}
 }
 
 func TestExecuteRefusesMissingIdentity(t *testing.T) {

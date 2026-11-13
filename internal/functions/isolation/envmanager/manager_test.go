@@ -94,6 +94,12 @@ func (f *fakeBackend) destroyedIDs() []string {
 	return append([]string(nil), f.destroyed...)
 }
 
+func (f *fakeBackend) markDead(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dead[id] = true
+}
+
 func commandHasWrapper(command []string) bool {
 	for _, arg := range command {
 		if strings.Contains(arg, "wrapper.") {
@@ -158,6 +164,91 @@ func TestManagerReusesEnvironmentAndReplacesItWhenCodeChanges(t *testing.T) {
 	}
 	if got := len(backend.createdIDs()); got != 2 {
 		t.Fatalf("created environments = %d, want 2", got)
+	}
+	backend.mu.Lock()
+	createdID := backend.created[0]
+	createdConfig := backend.createdConfigs[0]
+	backend.mu.Unlock()
+	if createdConfig.SessionID != createdID || createdConfig.Name != createdID {
+		t.Fatalf("discovery identity = session %q name %q, want %q", createdConfig.SessionID, createdConfig.Name, createdID)
+	}
+}
+
+func TestManagerRecreatesUnhealthyEnvironment(t *testing.T) {
+	backend := newFakeBackend()
+	manager := New(backend, Options{Image: "test-image", IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	spec := testSpec("tenant-a", "function-a")
+	request := testRequest(spec.TenantID, spec.FunctionID, "export default () => 1")
+
+	if !invoke(t, manager, spec, request) {
+		t.Fatal("first invocation must be cold")
+	}
+	first := backend.createdIDs()[0]
+	backend.markDead(first)
+	if !invoke(t, manager, spec, request) {
+		t.Fatal("recreated environment must be a cold start")
+	}
+	if got := len(backend.createdIDs()); got != 2 {
+		t.Fatalf("created environments = %d, want 2", got)
+	}
+	if got := backend.destroyedIDs(); len(got) != 1 || got[0] != first {
+		t.Fatalf("destroyed environments = %v, want [%s]", got, first)
+	}
+}
+
+func TestManagerConcurrentSameKeyCreatesOneEnvironment(t *testing.T) {
+	backend := newFakeBackend()
+	manager := New(backend, Options{Image: "test-image", IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	spec := testSpec("tenant-a", "function-a")
+	request := testRequest(spec.TenantID, spec.FunctionID, "export default () => 1")
+
+	const calls = 20
+	errs := make(chan error, calls)
+	var wg sync.WaitGroup
+	for range calls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result, _, err := manager.Invoke(context.Background(), ComputeEnvKey(request), spec, request)
+			if err == nil && (result == nil || !result.Success) {
+				err = fmt.Errorf("unsuccessful result: %+v", result)
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent invoke: %v", err)
+		}
+	}
+	if got := len(backend.createdIDs()); got != 1 {
+		t.Fatalf("created environments = %d, want 1", got)
+	}
+}
+
+func TestManagerReapsIdleEnvironment(t *testing.T) {
+	backend := newFakeBackend()
+	manager := New(backend, Options{Image: "test-image", IdleLifetime: 10 * time.Millisecond})
+	t.Cleanup(manager.Stop)
+	spec := testSpec("tenant-a", "function-a")
+	request := testRequest(spec.TenantID, spec.FunctionID, "export default () => 1")
+
+	invoke(t, manager, spec, request)
+	first := backend.createdIDs()[0]
+	time.Sleep(20 * time.Millisecond)
+	manager.reapIdle()
+	if got := backend.destroyedIDs(); len(got) != 1 || got[0] != first {
+		t.Fatalf("destroyed environments = %v, want [%s]", got, first)
+	}
+	manager.mu.Lock()
+	remaining := len(manager.envs)
+	manager.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("registered environments = %d, want 0", remaining)
 	}
 }
 
@@ -268,6 +359,67 @@ func TestMaxAgeReplacesEnvironmentOnlyAfterItIsIdle(t *testing.T) {
 	}
 }
 
+func TestMaxAgeDoesNotReplaceBusyEnvironment(t *testing.T) {
+	backend := newFakeBackend()
+	backend.dispatchStarted = make(chan struct{})
+	backend.dispatchRelease = make(chan struct{})
+	manager := New(backend, Options{MaxAge: 10 * time.Millisecond, IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	spec := testSpec(request.TenantID, request.FunctionID)
+	key := ComputeEnvKey(request)
+
+	results := make(chan error, 2)
+	go func() {
+		_, _, err := manager.Invoke(context.Background(), key, spec, request)
+		results <- err
+	}()
+	<-backend.dispatchStarted
+	time.Sleep(20 * time.Millisecond)
+	go func() {
+		_, _, err := manager.Invoke(context.Background(), key, spec, request)
+		results <- err
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		manager.mu.Lock()
+		active := int32(0)
+		for _, env := range manager.envs {
+			active = env.active.Load()
+		}
+		manager.mu.Unlock()
+		if active == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second invocation did not become active")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := len(backend.createdIDs()); got != 1 {
+		t.Fatalf("created environments while busy = %d, want 1", got)
+	}
+	if got := backend.destroyedIDs(); len(got) != 0 {
+		t.Fatalf("destroyed busy environments = %v, want none", got)
+	}
+
+	close(backend.dispatchRelease)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatalf("invoke: %v", err)
+		}
+	}
+	if got := len(backend.destroyedIDs()); got != 1 {
+		t.Fatalf("destroyed environments after becoming idle = %d, want 1", got)
+	}
+	backend.dispatchStarted = nil
+	backend.dispatchRelease = nil
+	if !invoke(t, manager, spec, request) {
+		t.Fatal("invocation after aged environment removal must be cold")
+	}
+}
+
 func TestSweepProtectsYoungAndKnownEnvironments(t *testing.T) {
 	now := time.Now()
 	backend := newFakeBackend()
@@ -284,6 +436,32 @@ func TestSweepProtectsYoungAndKnownEnvironments(t *testing.T) {
 	}
 	if got := backend.destroyedIDs(); len(got) != 1 || got[0] != "fn-old-1" {
 		t.Fatalf("destroyed = %v, want only old unknown function environment", got)
+	}
+}
+
+func TestZeroAgeSweepPreservesImmediateAgentCleanup(t *testing.T) {
+	backend := newFakeBackend()
+	backend.instances = []*sandbox.Instance{
+		{ID: "fn-first"},
+		{ID: "fn-second"},
+		{ID: "sbx-keep"},
+	}
+	manager := New(backend, Options{IDPrefix: "fn-", IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	if err := manager.Sweep(context.Background(), 0); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if got := backend.destroyedIDs(); len(got) != 2 || got[0] != "fn-first" || got[1] != "fn-second" {
+		t.Fatalf("destroyed = %v, want immediate cleanup of function environments", got)
+	}
+}
+
+func TestStopAndWaitJoinsReaper(t *testing.T) {
+	manager := New(newFakeBackend(), Options{IdleLifetime: time.Minute})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := manager.StopAndWait(ctx); err != nil {
+		t.Fatalf("stop and wait: %v", err)
 	}
 }
 

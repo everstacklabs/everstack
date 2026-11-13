@@ -3,15 +3,17 @@ package executor
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/google/uuid"
 )
 
-// IsolatedExecutor executes functions using an isolation backend (Docker or Firecracker).
+// IsolatedExecutor executes functions using a configured isolation backend.
 type IsolatedExecutor struct {
 	backend         isolation.Backend
+	resolverMu      sync.RWMutex
 	backendResolver isolation.BackendResolver
 }
 
@@ -32,6 +34,8 @@ func NewIsolatedExecutorWithResolver(backend isolation.Backend, resolver isolati
 
 // SetBackendResolver sets the backend resolver for per-function Docker host targeting.
 func (e *IsolatedExecutor) SetBackendResolver(resolver isolation.BackendResolver) {
+	e.resolverMu.Lock()
+	defer e.resolverMu.Unlock()
 	e.backendResolver = resolver
 }
 
@@ -92,8 +96,11 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 
 	// Resolve backend: use per-function host if configured, otherwise use default
 	execBackend := e.backend
-	if config.DockerHost != "" && e.backendResolver != nil {
-		resolved, err := e.backendResolver.GetBackend(ctx, config.DockerHost)
+	e.resolverMu.RLock()
+	backendResolver := e.backendResolver
+	e.resolverMu.RUnlock()
+	if config.DockerHost != "" && backendResolver != nil {
+		resolved, err := backendResolver.GetBackend(ctx, config.DockerHost)
 		if err != nil {
 			logger.WithFields(
 				"function_id", config.ID,

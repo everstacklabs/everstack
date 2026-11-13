@@ -124,8 +124,12 @@ func (m *LoopManager) SetIsolationBackend(ctx context.Context, backend isolation
 	if err := isolatedExecutor.Start(ctx); err != nil {
 		return err
 	}
-	handler.registry.RegisterExecutor(isolatedExecutor)
 	m.mu.Lock()
+	resolver = m.backendResolver
+	if resolver != nil {
+		isolatedExecutor.SetBackendResolver(resolver)
+	}
+	handler.registry.RegisterExecutor(isolatedExecutor)
 	m.isolatedExecutor = isolatedExecutor
 	m.mu.Unlock()
 	return nil

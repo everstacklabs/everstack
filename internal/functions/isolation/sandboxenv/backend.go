@@ -199,7 +199,9 @@ func (b *Backend) Stop(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	b.manager.Stop()
+	if err := b.manager.StopAndWait(ctx); err != nil {
+		return err
+	}
 	destroyCtx, cancel := context.WithTimeout(ctx, defaultStopTimeout)
 	defer cancel()
 	return b.manager.DestroyAll(destroyCtx)
@@ -240,12 +242,18 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 		TenantID:     req.TenantID,
 		FunctionID:   req.FunctionID,
 	}
+	dispatchStarted := false
+	warm := false
 	result, coldStart, err := b.manager.InvokeWithObserver(
 		ctx,
 		envmanager.ComputeEnvKey(req),
 		spec,
 		req,
-		func(warm bool) { b.execLogger.LogExecutionStarted(req, warm) },
+		func(isWarm bool) {
+			dispatchStarted = true
+			warm = isWarm
+			b.execLogger.LogExecutionStarted(req, isWarm)
+		},
 	)
 	if coldStart {
 		b.coldStarts.Add(1)
@@ -257,9 +265,9 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 	}
 	if err != nil || (result != nil && !result.Success) {
 		b.totalErrors.Add(1)
-		b.execLogger.LogExecutionError(req, result, !coldStart, err)
+		b.execLogger.LogExecutionError(req, result, dispatchStarted && warm, err)
 	} else {
-		b.execLogger.LogExecutionCompleted(req, result, !coldStart)
+		b.execLogger.LogExecutionCompleted(req, result, warm)
 	}
 	return result, err
 }
@@ -276,6 +284,12 @@ func (b *Backend) applyDefaults(req *isolation.ExecutionRequest) {
 	}
 	if req.MemoryMB > maximumMemoryMB {
 		req.MemoryMB = maximumMemoryMB
+	}
+	if req.VCPUs < 0 {
+		req.VCPUs = 0
+	}
+	if req.VCPUs > int(maximumVCPUs) {
+		req.VCPUs = int(maximumVCPUs)
 	}
 	if req.NetworkMode == "" {
 		req.NetworkMode = isolation.NetworkDeny

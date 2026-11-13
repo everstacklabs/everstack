@@ -93,6 +93,7 @@ type Manager struct {
 	envs map[string]*environment
 
 	stop chan struct{}
+	done chan struct{}
 	once sync.Once
 }
 
@@ -128,6 +129,7 @@ func New(backend Backend, opts Options) *Manager {
 		opts:    opts,
 		envs:    make(map[string]*environment),
 		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
 	}
 	go m.reapLoop()
 	return m
@@ -139,6 +141,20 @@ func (m *Manager) Stop() {
 		return
 	}
 	m.once.Do(func() { close(m.stop) })
+}
+
+// StopAndWait halts background reaping and waits for the reaper to exit.
+func (m *Manager) StopAndWait(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	m.Stop()
+	select {
+	case <-m.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Invoke creates or reuses an environment and dispatches one function call.
@@ -296,6 +312,8 @@ func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpe
 		DNSServers:     append([]string(nil), m.opts.DNSServers...),
 		WorkDir:        "/workspace",
 		TenantID:       spec.TenantID,
+		SessionID:      id,
+		Name:           id,
 		TimeoutSeconds: int(m.opts.IdleLifetime / time.Second),
 	}
 	if _, err := m.backend.Create(ctx, id, cfg); err != nil {
@@ -375,6 +393,7 @@ func (m *Manager) newEnvironmentID(functionID string) string {
 }
 
 func (m *Manager) reapLoop() {
+	defer close(m.done)
 	ticker := time.NewTicker(envReapInterval)
 	defer ticker.Stop()
 	for {
