@@ -31,6 +31,7 @@ type ToolResult struct {
 	ToolCallID string      `json:"tool_call_id"`
 	Content    interface{} `json:"content"`
 	Error      string      `json:"error,omitempty"`
+	ErrorType  string      `json:"error_type,omitempty"`
 	Success    bool        `json:"success"`
 	DurationMs int64       `json:"duration_ms"`
 }
@@ -108,6 +109,13 @@ func (r *Registry) RegisterExecutor(executor Executor) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.executors[executor.Mode()] = executor
+}
+
+func (r *Registry) HasExecutor(mode ExecutionMode) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.executors[mode]
+	return ok
 }
 
 // Execute routes the tool call to the appropriate executor.

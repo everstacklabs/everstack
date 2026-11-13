@@ -2,11 +2,14 @@ package toolloop
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/functions/executor"
+	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
+	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 )
 
 type lateBindingBackend struct {
@@ -39,10 +42,33 @@ func (*lateBindingBackend) Stats() isolation.BackendStats {
 func newLateBindingLoopManager() *LoopManager {
 	registry := executor.NewRegistry()
 	registry.RegisterExecutor(executor.NewWebhookExecutor())
+	lookup := &lateBindingLookup{fn: &functionsquery.FunctionReadModel{
+		ID: "function-a", TenantID: "tenant-a", Name: "function-a", Mode: string(executor.ModeIsolated),
+		Runtime: sql.NullString{String: "nodejs20", Valid: true}, Code: sql.NullString{String: "export default () => 'ok'", Valid: true},
+		Enabled: true, MemoryMB: 512, TimeoutMs: 5000,
+	}}
+	fnInvoker := functioninvoker.New(nil, registry, functioninvoker.Config{Lookup: lookup})
 	return &LoopManager{
-		handler: &Handler{registry: registry},
+		handler: NewHandler(fnInvoker, DefaultConfig()),
+		invoker: fnInvoker,
 		enabled: true,
 	}
+}
+
+type lateBindingLookup struct {
+	fn *functionsquery.FunctionReadModel
+}
+
+func (l *lateBindingLookup) GetFunctionByID(context.Context, string, string) (*functionsquery.FunctionReadModel, error) {
+	return l.fn, nil
+}
+
+func (l *lateBindingLookup) GetFunctionByName(context.Context, string, string, bool) (*functionsquery.FunctionReadModel, error) {
+	return l.fn, nil
+}
+
+func (*lateBindingLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]string, error) {
+	return nil, nil
 }
 
 func TestIsolationBackendAvailabilityChangesAfterLateBinding(t *testing.T) {
@@ -80,19 +106,9 @@ func TestConcurrentExecuteDuringLateBindingIsRaceFree(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for attempt := 0; attempt < 50; attempt++ {
-				_, _ = manager.handler.registry.Execute(
-					context.Background(),
-					&executor.ExecutionContext{TenantID: "tenant-a"},
-					&executor.FunctionConfig{
-						ID:        "function-a",
-						Mode:      executor.ModeIsolated,
-						Runtime:   "nodejs20",
-						Code:      "export default () => 'ok'",
-						MemoryMB:  512,
-						TimeoutMs: 5000,
-					},
-					&executor.ToolCall{ID: "call-a"},
-				)
+				_, _ = manager.invoker.Invoke(context.Background(), functioninvoker.Request{
+					TenantID: "tenant-a", FunctionID: "function-a", Source: functioninvoker.SourceAPI, Arguments: map[string]interface{}{},
+				})
 			}
 		}()
 	}
@@ -102,20 +118,10 @@ func TestConcurrentExecuteDuringLateBindingIsRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 
-	result, err := manager.handler.registry.Execute(
-		context.Background(),
-		&executor.ExecutionContext{TenantID: "tenant-a"},
-		&executor.FunctionConfig{
-			ID:        "function-a",
-			Mode:      executor.ModeIsolated,
-			Runtime:   "nodejs20",
-			Code:      "export default () => 'ok'",
-			MemoryMB:  512,
-			TimeoutMs: 5000,
-		},
-		&executor.ToolCall{ID: "call-a"},
-	)
-	if err != nil || result == nil || !result.Success {
+	result, err := manager.invoker.Invoke(context.Background(), functioninvoker.Request{
+		TenantID: "tenant-a", FunctionID: "function-a", Source: functioninvoker.SourceAPI, Arguments: map[string]interface{}{},
+	})
+	if err != nil || result == nil || result.ToolResult == nil || !result.ToolResult.Success {
 		t.Fatalf("execute after bind: result=%+v err=%v", result, err)
 	}
 }

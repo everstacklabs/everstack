@@ -355,7 +355,13 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 					Warn("gateway: unknown isolated functions backend; isolated functions are disabled")
 			}
 
-			toolLoopMgr = toolloop.NewLoopManagerWithBackend(db, toolLoopEnabled, isolationBackend)
+			maxConcurrentPerTenant := 0
+			if features != nil {
+				maxConcurrentPerTenant = features.IsolatedFunctions.MaxConcurrentPerTenant
+			}
+			toolLoopMgr = toolloop.NewLoopManagerWithBackendAndConfig(db, toolLoopEnabled, isolationBackend, toolloop.ManagerConfig{
+				MaxConcurrentPerTenant: maxConcurrentPerTenant,
+			})
 			// Set backend resolver for per-function Docker host targeting
 			if backendMgr != nil {
 				toolLoopMgr.SetBackendResolver(backendMgr)

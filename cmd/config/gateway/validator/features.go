@@ -83,6 +83,9 @@ type IsolatedFunctionsFeaturesConfig struct {
 	// MaxEnvironmentsPerTenant caps function environments for one tenant.
 	MaxEnvironmentsPerTenant int `mapstructure:"max_environments_per_tenant"`
 
+	// MaxConcurrentPerTenant caps active function calls for one tenant.
+	MaxConcurrentPerTenant int `mapstructure:"max_concurrent_per_tenant"`
+
 	// DockerHost is the Docker daemon socket (default: auto-detect)
 	// Can also be set via DOCKER_HOST environment variable.
 	// Examples: "unix:///var/run/docker.sock", "tcp://localhost:2375"

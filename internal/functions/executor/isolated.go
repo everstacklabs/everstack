@@ -163,6 +163,7 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 		return &ToolResult{
 			Success:    false,
 			Error:      result.Error,
+			ErrorType:  string(result.ErrorType),
 			DurationMs: result.DurationMS,
 		}, nil
 	}
