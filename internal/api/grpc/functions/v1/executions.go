@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	functionspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -25,6 +26,9 @@ func (s *Server) InvokeFunction(ctx context.Context, req *connect.Request[functi
 	}
 	if s.invoker == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("function invocation is unavailable"))
+	}
+	if _, err := uuid.Parse(req.Msg.GetId()); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 	input := map[string]interface{}{}
 	if req.Msg.GetInput() != nil {
@@ -62,7 +66,10 @@ func (s *Server) InvokeFunction(ctx context.Context, req *connect.Request[functi
 		DurationMs:  result.DurationMs,
 	}
 	if !response.Success {
-		response.Error = publicExecutionError(result.ErrorType)
+		response.Error = truncateRunes(result.ErrorMessage, 8000)
+		if response.Error == "" {
+			response.Error = truncateRunes(result.ToolResult.Error, 8000)
+		}
 	}
 	return connect.NewResponse(response), nil
 }
@@ -72,12 +79,15 @@ func (s *Server) ListFunctionExecutions(ctx context.Context, req *connect.Reques
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
-	if _, err := s.requireOwnedFunction(ctx, tenantID, req.Msg.GetFunctionId()); err != nil {
-		return nil, err
+	if _, err := uuid.Parse(req.Msg.GetFunctionId()); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 	qry, err := functionsquery.NewListFunctionExecutionsQuery(tenantID, req.Msg.GetFunctionId(), int(req.Msg.GetPageSize()), req.Msg.GetPageToken())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if _, err := s.requireOwnedFunction(ctx, tenantID, req.Msg.GetFunctionId()); err != nil {
+		return nil, err
 	}
 	system, err := s.querySystem(ctx)
 	if err != nil {
@@ -94,7 +104,7 @@ func (s *Server) ListFunctionExecutions(ctx context.Context, req *connect.Reques
 	}
 	executions := make([]*functionspb.FunctionExecution, 0, len(result.Executions))
 	for index := range result.Executions {
-		executions = append(executions, functionExecutionToProto(&result.Executions[index]))
+		executions = append(executions, functionExecutionToListProto(&result.Executions[index]))
 	}
 	return connect.NewResponse(&functionspb.ListFunctionExecutionsResponse{
 		Executions:    executions,
@@ -106,6 +116,9 @@ func (s *Server) GetFunctionExecution(ctx context.Context, req *connect.Request[
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+	if _, err := uuid.Parse(req.Msg.GetId()); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function execution not found"))
 	}
 	system, err := s.querySystem(ctx)
 	if err != nil {
@@ -187,21 +200,6 @@ func mapInvokeError(err error) error {
 	}
 }
 
-func publicExecutionError(errorType string) string {
-	switch errorType {
-	case "timeout":
-		return "function execution timed out"
-	case "oom":
-		return "function execution exceeded its memory limit"
-	case "syntax":
-		return "function execution failed because the code has a syntax error"
-	case "network":
-		return "function execution failed because a network request was blocked"
-	default:
-		return "function execution failed"
-	}
-}
-
 func protoValue(value interface{}) (*structpb.Value, error) {
 	converted, err := structpb.NewValue(value)
 	if err == nil {
@@ -216,6 +214,27 @@ func protoValue(value interface{}) (*structpb.Value, error) {
 		return nil, unmarshalErr
 	}
 	return structpb.NewValue(normalized)
+}
+
+func functionExecutionToListProto(execution *functionsquery.FunctionExecutionReadModel) *functionspb.FunctionExecution {
+	message := functionExecutionToProto(execution)
+	message.ErrorMessage = truncateRunes(message.ErrorMessage, 500)
+	message.InputPreview = truncateRunes(message.InputPreview, 500)
+	message.OutputPreview = truncateRunes(message.OutputPreview, 500)
+	return message
+}
+
+func truncateRunes(value string, max int) string {
+	runes := []rune(value)
+	if max <= 0 || len(runes) <= max {
+		return value
+	}
+	const marker = " [truncated]"
+	markerRunes := []rune(marker)
+	if max <= len(markerRunes) {
+		return string(markerRunes[:max])
+	}
+	return string(runes[:max-len(markerRunes)]) + marker
 }
 
 func functionExecutionToProto(execution *functionsquery.FunctionExecutionReadModel) *functionspb.FunctionExecution {

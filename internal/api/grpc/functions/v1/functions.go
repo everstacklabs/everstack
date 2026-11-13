@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	functionspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -49,7 +50,6 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
-
 	// Extract user ID from context
 	userID := contextkeys.GetUserID(ctx)
 
@@ -150,6 +150,9 @@ func (s *Server) GetFunction(ctx context.Context, req *connect.Request[functions
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+	if _, err := uuid.Parse(req.Msg.GetId()); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 
 	q := functionsquery.NewGetFunctionByIDQuery(req.Msg.GetId(), tenantID)
@@ -286,6 +289,9 @@ func (s *Server) ListFunctions(ctx context.Context, req *connect.Request[functio
 // requireOwnedFunction returns NotFound unless a function with this id exists
 // for the tenant.
 func requireOwnedFunction(ctx context.Context, sys *cqrs.System, id, tenantID string) error {
+	if _, err := uuid.Parse(id); err != nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+	}
 	res, err := sys.QueryBus.Execute(ctx, functionsquery.NewGetFunctionByIDQuery(id, tenantID))
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err)
@@ -313,6 +319,9 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+	if _, err := uuid.Parse(req.Msg.GetId()); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 	userID := contextkeys.GetUserID(ctx)
 
@@ -418,6 +427,9 @@ func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functi
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+	if _, err := uuid.Parse(req.Msg.GetId()); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 	userID := contextkeys.GetUserID(ctx)
 

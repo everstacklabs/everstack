@@ -2,6 +2,8 @@ package v1
 
 import (
 	"context"
+	"database/sql"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
@@ -16,13 +18,22 @@ import (
 	functionspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 )
 
+const (
+	functionAID  = "11111111-1111-4111-8111-111111111111"
+	functionBID  = "22222222-2222-4222-8222-222222222222"
+	executionAID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	executionBID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+)
+
 type stubFunctionInvoker struct {
 	result  *functioninvoker.Result
 	err     error
 	request functioninvoker.Request
+	calls   int
 }
 
 func (s *stubFunctionInvoker) Invoke(_ context.Context, request functioninvoker.Request) (*functioninvoker.Result, error) {
+	s.calls++
 	s.request = request
 	return s.result, s.err
 }
@@ -52,7 +63,7 @@ func TestInvokeFunctionMapsTypedErrors(t *testing.T) {
 			invoker := &stubFunctionInvoker{err: test.err}
 			server := CreateServerWithContext(context.Background(), invoker)
 			ctx := contextkeys.WithTenantID(context.Background(), "tenant-a")
-			_, err := server.InvokeFunction(ctx, connect.NewRequest(&functionspb.InvokeFunctionRequest{Id: "fn-a"}))
+			_, err := server.InvokeFunction(ctx, connect.NewRequest(&functionspb.InvokeFunctionRequest{Id: functionAID}))
 			if got := connect.CodeOf(err); got != test.wantCode {
 				t.Fatalf("InvokeFunction() code = %v, want %v (err = %v)", got, test.wantCode, err)
 			}
@@ -66,40 +77,66 @@ func TestInvokeFunctionMapsTypedErrors(t *testing.T) {
 	}
 }
 
-func TestInvokeFunctionReturnsExecutionFailureAsResponse(t *testing.T) {
+func TestInvokeFunctionReturnsBoundedExecutionFailureAsResponse(t *testing.T) {
+	longError := strings.Repeat("界", 9000)
 	invoker := &stubFunctionInvoker{result: &functioninvoker.Result{
-		ExecutionID:  "exec-a",
-		ToolResult:   &executor.ToolResult{Success: false, Error: "/gateway/private/key=secret"},
+		ExecutionID:  executionAID,
+		ToolResult:   &executor.ToolResult{Success: false, Error: longError},
 		ErrorType:    "runtime",
-		ErrorMessage: "/gateway/private/key=secret",
+		ErrorMessage: longError,
 		DurationMs:   42,
 	}}
 	server := CreateServerWithContext(context.Background(), invoker)
 	ctx := contextkeys.WithTenantID(context.Background(), "tenant-a")
-	response, err := server.InvokeFunction(ctx, connect.NewRequest(&functionspb.InvokeFunctionRequest{Id: "fn-a"}))
+	response, err := server.InvokeFunction(ctx, connect.NewRequest(&functionspb.InvokeFunctionRequest{Id: functionAID}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Msg.GetSuccess() || response.Msg.GetExecutionId() != "exec-a" || response.Msg.GetErrorType() != "runtime" || response.Msg.GetDurationMs() != 42 {
+	if response.Msg.GetSuccess() || response.Msg.GetExecutionId() != executionAID || response.Msg.GetErrorType() != "runtime" || response.Msg.GetDurationMs() != 42 {
 		t.Fatalf("response = %+v", response.Msg)
 	}
-	if got := response.Msg.GetError(); got != "function execution failed" {
-		t.Fatalf("error = %q", got)
-	}
-	if strings.Contains(response.Msg.GetError(), "gateway") || strings.Contains(response.Msg.GetError(), "secret") {
-		t.Fatalf("private execution error leaked: %q", response.Msg.GetError())
+	if got := response.Msg.GetError(); len([]rune(got)) != 8000 || !strings.HasSuffix(got, " [truncated]") {
+		t.Fatalf("error was not rune-bounded: runes=%d suffix=%q", len([]rune(got)), got[len(got)-20:])
 	}
 }
 
 func TestInvokeFunctionRequiresTenant(t *testing.T) {
 	invoker := &stubFunctionInvoker{}
 	server := CreateServerWithContext(context.Background(), invoker)
-	_, err := server.InvokeFunction(context.Background(), connect.NewRequest(&functionspb.InvokeFunctionRequest{Id: "fn-a"}))
+	_, err := server.InvokeFunction(context.Background(), connect.NewRequest(&functionspb.InvokeFunctionRequest{Id: functionAID}))
 	if got := connect.CodeOf(err); got != connect.CodePermissionDenied {
 		t.Fatalf("InvokeFunction() code = %v, want %v", got, connect.CodePermissionDenied)
 	}
 	if invoker.request.TenantID != "" {
 		t.Fatal("invoker was called without a tenant")
+	}
+}
+
+func TestInvokeFunctionRejectsMalformedIDBeforeInvoker(t *testing.T) {
+	invoker := &stubFunctionInvoker{}
+	server := CreateServerWithContext(context.Background(), invoker)
+	ctx := contextkeys.WithTenantID(context.Background(), "tenant-a")
+	_, err := server.InvokeFunction(ctx, connect.NewRequest(&functionspb.InvokeFunctionRequest{Id: "not-a-uuid"}))
+	if got := connect.CodeOf(err); got != connect.CodeNotFound {
+		t.Fatalf("InvokeFunction() code = %v, want %v", got, connect.CodeNotFound)
+	}
+	if invoker.calls != 0 {
+		t.Fatalf("invoker called %d times for malformed id", invoker.calls)
+	}
+}
+
+func TestInvokeFunctionPreservesEmptyExecutionID(t *testing.T) {
+	invoker := &stubFunctionInvoker{result: &functioninvoker.Result{
+		ToolResult: &executor.ToolResult{Success: true, Content: "done"},
+	}}
+	server := CreateServerWithContext(context.Background(), invoker)
+	ctx := contextkeys.WithTenantID(context.Background(), "tenant-a")
+	response, err := server.InvokeFunction(ctx, connect.NewRequest(&functionspb.InvokeFunctionRequest{Id: functionAID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Msg.GetExecutionId() != "" {
+		t.Fatalf("execution id = %q, want empty", response.Msg.GetExecutionId())
 	}
 }
 
@@ -169,7 +206,7 @@ func TestListFunctionExecutionsRequiresOwnedFunction(t *testing.T) {
 	owned := &ownedFunctionHandler{}
 	listed := &listExecutionsHandler{result: &functionsquery.ListFunctionExecutionsResult{}}
 	ctx := executionQueryContext("tenant-a", owned, listed)
-	_, err := CreateServer().ListFunctionExecutions(ctx, connect.NewRequest(&functionspb.ListFunctionExecutionsRequest{FunctionId: "fn-b"}))
+	_, err := CreateServer().ListFunctionExecutions(ctx, connect.NewRequest(&functionspb.ListFunctionExecutionsRequest{FunctionId: functionBID}))
 	if got := connect.CodeOf(err); got != connect.CodeNotFound {
 		t.Fatalf("ListFunctionExecutions() code = %v, want %v", got, connect.CodeNotFound)
 	}
@@ -180,19 +217,19 @@ func TestListFunctionExecutionsRequiresOwnedFunction(t *testing.T) {
 
 func TestListFunctionExecutionsIsTenantScopedAndClampsPageSize(t *testing.T) {
 	startedAt := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
-	owned := &ownedFunctionHandler{function: &functionsquery.FunctionReadModel{ID: "fn-a", TenantID: "tenant-a"}}
+	owned := &ownedFunctionHandler{function: &functionsquery.FunctionReadModel{ID: functionAID, TenantID: "tenant-a"}}
 	listed := &listExecutionsHandler{result: &functionsquery.ListFunctionExecutionsResult{Executions: []functionsquery.FunctionExecutionReadModel{{
-		ID: "exec-a", FunctionID: "fn-a", TenantID: "tenant-a", Mode: "isolated", StartedAt: startedAt, Success: true,
+		ID: executionAID, FunctionID: functionAID, TenantID: "tenant-a", Mode: "isolated", StartedAt: startedAt, Success: true,
 	}}}}
 	ctx := executionQueryContext("tenant-a", owned, listed)
-	response, err := CreateServer().ListFunctionExecutions(ctx, connect.NewRequest(&functionspb.ListFunctionExecutionsRequest{FunctionId: "fn-a", PageSize: 999}))
+	response, err := CreateServer().ListFunctionExecutions(ctx, connect.NewRequest(&functionspb.ListFunctionExecutionsRequest{FunctionId: functionAID, PageSize: 999}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if listed.tenantID != "tenant-a" || listed.pageSize != 200 {
 		t.Fatalf("tenant = %q, page size = %d", listed.tenantID, listed.pageSize)
 	}
-	if len(response.Msg.GetExecutions()) != 1 || response.Msg.GetExecutions()[0].GetId() != "exec-a" {
+	if len(response.Msg.GetExecutions()) != 1 || response.Msg.GetExecutions()[0].GetId() != executionAID {
 		t.Fatalf("response = %+v", response.Msg)
 	}
 }
@@ -200,7 +237,7 @@ func TestListFunctionExecutionsIsTenantScopedAndClampsPageSize(t *testing.T) {
 func TestGetFunctionExecutionHidesOtherTenant(t *testing.T) {
 	getExecution := &getExecutionHandler{}
 	ctx := executionQueryContext("tenant-a", getExecution)
-	_, err := CreateServer().GetFunctionExecution(ctx, connect.NewRequest(&functionspb.GetFunctionExecutionRequest{Id: "exec-b"}))
+	_, err := CreateServer().GetFunctionExecution(ctx, connect.NewRequest(&functionspb.GetFunctionExecutionRequest{Id: executionBID}))
 	if got := connect.CodeOf(err); got != connect.CodeNotFound {
 		t.Fatalf("GetFunctionExecution() code = %v, want %v", got, connect.CodeNotFound)
 	}
@@ -211,14 +248,76 @@ func TestGetFunctionExecutionHidesOtherTenant(t *testing.T) {
 
 func TestGetFunctionExecutionReturnsOwnedExecution(t *testing.T) {
 	getExecution := &getExecutionHandler{result: &functionsquery.FunctionExecutionReadModel{
-		ID: "exec-a", FunctionID: "fn-a", TenantID: "tenant-a", Mode: "webhook", StartedAt: time.Now().UTC(), Success: true,
+		ID: executionAID, FunctionID: functionAID, TenantID: "tenant-a", Mode: "webhook", StartedAt: time.Now().UTC(), Success: true,
+		ErrorMessage: sql.NullString{String: strings.Repeat("stored", 100), Valid: true},
 	}}
 	ctx := executionQueryContext("tenant-a", getExecution)
-	response, err := CreateServer().GetFunctionExecution(ctx, connect.NewRequest(&functionspb.GetFunctionExecutionRequest{Id: "exec-a"}))
+	response, err := CreateServer().GetFunctionExecution(ctx, connect.NewRequest(&functionspb.GetFunctionExecutionRequest{Id: executionAID}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Msg.GetId() != "exec-a" || response.Msg.GetFunctionId() != "fn-a" {
+	if response.Msg.GetId() != executionAID || response.Msg.GetFunctionId() != functionAID || response.Msg.GetErrorMessage() != strings.Repeat("stored", 100) {
 		t.Fatalf("response = %+v", response.Msg)
+	}
+}
+
+func TestExecutionRPCsRejectMalformedIDsBeforeQueries(t *testing.T) {
+	owned := &ownedFunctionHandler{function: &functionsquery.FunctionReadModel{ID: functionAID, TenantID: "tenant-a"}}
+	listed := &listExecutionsHandler{result: &functionsquery.ListFunctionExecutionsResult{}}
+	getExecution := &getExecutionHandler{}
+	ctx := executionQueryContext("tenant-a", owned, listed, getExecution)
+	server := CreateServer()
+
+	_, listErr := server.ListFunctionExecutions(ctx, connect.NewRequest(&functionspb.ListFunctionExecutionsRequest{FunctionId: "not-a-uuid"}))
+	if got := connect.CodeOf(listErr); got != connect.CodeNotFound {
+		t.Fatalf("ListFunctionExecutions() code = %v, want %v", got, connect.CodeNotFound)
+	}
+	_, getErr := server.GetFunctionExecution(ctx, connect.NewRequest(&functionspb.GetFunctionExecutionRequest{Id: "not-a-uuid"}))
+	if got := connect.CodeOf(getErr); got != connect.CodeNotFound {
+		t.Fatalf("GetFunctionExecution() code = %v, want %v", got, connect.CodeNotFound)
+	}
+	if owned.calls != 0 || listed.calls != 0 || getExecution.calls != 0 {
+		t.Fatalf("query handlers called for malformed ids: owned=%d listed=%d get=%d", owned.calls, listed.calls, getExecution.calls)
+	}
+}
+
+func TestListFunctionExecutionsRejectsMalformedCursorID(t *testing.T) {
+	owned := &ownedFunctionHandler{function: &functionsquery.FunctionReadModel{ID: functionAID, TenantID: "tenant-a"}}
+	listed := &listExecutionsHandler{result: &functionsquery.ListFunctionExecutionsResult{}}
+	ctx := executionQueryContext("tenant-a", owned, listed)
+	token := base64.RawURLEncoding.EncodeToString([]byte(`{"started_at":"2026-11-13T10:00:00Z","id":"not-a-uuid"}`))
+	_, err := CreateServer().ListFunctionExecutions(ctx, connect.NewRequest(&functionspb.ListFunctionExecutionsRequest{
+		FunctionId: functionAID,
+		PageToken:  token,
+	}))
+	if got := connect.CodeOf(err); got != connect.CodeInvalidArgument {
+		t.Fatalf("ListFunctionExecutions() code = %v, want %v", got, connect.CodeInvalidArgument)
+	}
+	if listed.calls != 0 {
+		t.Fatalf("list query called %d times for malformed cursor", listed.calls)
+	}
+}
+
+func TestListFunctionExecutionsBoundsPreviewFields(t *testing.T) {
+	longValue := strings.Repeat("界", 600)
+	owned := &ownedFunctionHandler{function: &functionsquery.FunctionReadModel{ID: functionAID, TenantID: "tenant-a"}}
+	listed := &listExecutionsHandler{result: &functionsquery.ListFunctionExecutionsResult{Executions: []functionsquery.FunctionExecutionReadModel{{
+		ID: executionAID, FunctionID: functionAID, TenantID: "tenant-a", Mode: "webhook", StartedAt: time.Now().UTC(),
+		ErrorMessage:  sql.NullString{String: longValue, Valid: true},
+		InputPreview:  sql.NullString{String: longValue, Valid: true},
+		OutputPreview: sql.NullString{String: longValue, Valid: true},
+	}}}}
+	ctx := executionQueryContext("tenant-a", owned, listed)
+	response, err := CreateServer().ListFunctionExecutions(ctx, connect.NewRequest(&functionspb.ListFunctionExecutionsRequest{FunctionId: functionAID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := response.Msg.GetExecutions()[0]
+	for name, value := range map[string]string{
+		"error_message": item.GetErrorMessage(), "input_preview": item.GetInputPreview(), "output_preview": item.GetOutputPreview(),
+	} {
+		if len([]rune(value)) != 500 || !strings.HasSuffix(value, " [truncated]") {
+			t.Fatalf("%s was not rune-bounded: runes=%d", name, len([]rune(value)))
+		}
 	}
 }

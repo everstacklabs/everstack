@@ -12,6 +12,8 @@ import (
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 )
 
+const lateBindingFunctionID = "33333333-3333-4333-8333-333333333333"
+
 type lateBindingBackend struct {
 	startEntered chan struct{}
 	startRelease chan struct{}
@@ -43,7 +45,7 @@ func newLateBindingLoopManager() *LoopManager {
 	registry := executor.NewRegistry()
 	registry.RegisterExecutor(executor.NewWebhookExecutor())
 	lookup := &lateBindingLookup{fn: &functionsquery.FunctionReadModel{
-		ID: "function-a", TenantID: "tenant-a", Name: "function-a", Mode: string(executor.ModeIsolated),
+		ID: lateBindingFunctionID, TenantID: "tenant-a", Name: "function-a", Mode: string(executor.ModeIsolated),
 		Runtime: sql.NullString{String: "nodejs20", Valid: true}, Code: sql.NullString{String: "export default () => 'ok'", Valid: true},
 		Enabled: true, MemoryMB: 512, TimeoutMs: 5000,
 	}}
@@ -107,7 +109,7 @@ func TestConcurrentExecuteDuringLateBindingIsRaceFree(t *testing.T) {
 			defer wg.Done()
 			for attempt := 0; attempt < 50; attempt++ {
 				_, _ = manager.invoker.Invoke(context.Background(), functioninvoker.Request{
-					TenantID: "tenant-a", FunctionID: "function-a", Source: functioninvoker.SourceAPI, Arguments: map[string]interface{}{},
+					TenantID: "tenant-a", FunctionID: lateBindingFunctionID, Source: functioninvoker.SourceAPI, Arguments: map[string]interface{}{},
 				})
 			}
 		}()
@@ -119,7 +121,7 @@ func TestConcurrentExecuteDuringLateBindingIsRaceFree(t *testing.T) {
 	wg.Wait()
 
 	result, err := manager.invoker.Invoke(context.Background(), functioninvoker.Request{
-		TenantID: "tenant-a", FunctionID: "function-a", Source: functioninvoker.SourceAPI, Arguments: map[string]interface{}{},
+		TenantID: "tenant-a", FunctionID: lateBindingFunctionID, Source: functioninvoker.SourceAPI, Arguments: map[string]interface{}{},
 	})
 	if err != nil || result == nil || result.ToolResult == nil || !result.ToolResult.Success {
 		t.Fatalf("execute after bind: result=%+v err=%v", result, err)

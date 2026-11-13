@@ -14,6 +14,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/functions/executor"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -25,11 +26,15 @@ type fakeLookup struct {
 	fallbackFlags []bool
 	byIDErr       error
 	byNameErr     error
+	byIDCalls     int
 }
 
 func lookupKey(tenant, value string) string { return tenant + "\x00" + value }
 
 func (f *fakeLookup) GetFunctionByID(_ context.Context, id, tenantID string) (*functionsquery.FunctionReadModel, error) {
+	f.mu.Lock()
+	f.byIDCalls++
+	f.mu.Unlock()
 	if f.byIDErr != nil {
 		return nil, f.byIDErr
 	}
@@ -78,9 +83,13 @@ func (f *fakeExecutor) Execute(ctx context.Context, _ *executor.ExecutionContext
 
 func testFunction(id, tenant, name string, enabled bool) *functionsquery.FunctionReadModel {
 	return &functionsquery.FunctionReadModel{
-		ID: id, TenantID: tenant, Name: name, Mode: string(executor.ModeWebhook),
+		ID: testUUID(id), TenantID: tenant, Name: name, Mode: string(executor.ModeWebhook),
 		Enabled: enabled, TimeoutMs: 1000, MemoryMB: 512,
 	}
+}
+
+func testUUID(value string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(value)).String()
 }
 
 func newTestInvoker(lookup FunctionLookup, max int, exec executor.Executor) *Invoker {
@@ -94,7 +103,7 @@ func newTestInvoker(lookup FunctionLookup, max int, exec executor.Executor) *Inv
 func TestInvokerTenantScopedLookup(t *testing.T) {
 	lookup := &fakeLookup{
 		byID: map[string]*functionsquery.FunctionReadModel{
-			lookupKey("tenant-b", "fn-b"): testFunction("fn-b", "tenant-b", "shared", true),
+			lookupKey("tenant-b", testUUID("fn-b")): testFunction("fn-b", "tenant-b", "shared", true),
 		},
 		byName: map[string]*functionsquery.FunctionReadModel{
 			lookupKey("tenant-b", "shared"): testFunction("fn-b", "tenant-b", "shared", true),
@@ -104,7 +113,7 @@ func TestInvokerTenantScopedLookup(t *testing.T) {
 		return &executor.ToolResult{Success: true}, nil
 	}})
 	for _, req := range []Request{
-		{TenantID: "tenant-a", FunctionID: "fn-b", Source: SourceAPI, Arguments: map[string]interface{}{}},
+		{TenantID: "tenant-a", FunctionID: testUUID("fn-b"), Source: SourceAPI, Arguments: map[string]interface{}{}},
 		{TenantID: "tenant-a", FunctionName: "shared", Source: SourceAgent, Arguments: map[string]interface{}{}},
 	} {
 		if _, err := invoker.Invoke(context.Background(), req); !errors.Is(err, ErrFunctionNotFound) {
@@ -287,7 +296,7 @@ func TestInvokerRefusedCallsDoNotRecordExecutionOrUsage(t *testing.T) {
 	}{
 		{
 			name: "function not found",
-			req:  Request{TenantID: "tenant-a", FunctionID: "missing", Source: SourceAPI, Arguments: map[string]interface{}{}},
+			req:  Request{TenantID: "tenant-a", FunctionID: testUUID("missing"), Source: SourceAPI, Arguments: map[string]interface{}{}},
 			want: ErrFunctionNotFound,
 		},
 		{
@@ -349,6 +358,20 @@ func TestInvokerRefusedCallsDoNotRecordExecutionOrUsage(t *testing.T) {
 				_ = rawDB.Close()
 			}
 		})
+	}
+}
+
+func TestInvokerRejectsMalformedFunctionIDBeforeLookup(t *testing.T) {
+	lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{}}
+	invoker := newTestInvoker(lookup, 1, nil)
+	_, err := invoker.Invoke(context.Background(), Request{
+		TenantID: "tenant-a", FunctionID: "not-a-uuid", Source: SourceAPI, Arguments: map[string]interface{}{},
+	})
+	if !errors.Is(err, ErrFunctionNotFound) {
+		t.Fatalf("Invoke() error = %v, want not found", err)
+	}
+	if lookup.byIDCalls != 0 {
+		t.Fatalf("lookup called %d times for malformed id", lookup.byIDCalls)
 	}
 }
 
@@ -436,6 +459,46 @@ func TestInvokerBoundsAndRedactsExecutionErrors(t *testing.T) {
 	}
 	if got := result.ToolResult.Error; len([]rune(got)) > 8000 || !strings.HasSuffix(got, " [truncated]") || strings.Contains(got, secret) {
 		t.Fatalf("returned error was not safely bounded and redacted: runes=%d contains_secret=%v suffix=%q", len([]rune(got)), strings.Contains(got, secret), got[len(got)-20:])
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvokerRedactsProxyHeaderValuesFromErrors(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	const secret = "argument-header-secret"
+	fn := testFunction("proxy", "tenant-a", "proxy", true)
+	fn.Mode = string(executor.ModeProxy)
+	fn.ProxyHeaderMapping = []byte(`{"Authorization":"auth.token"}`)
+	lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{lookupKey("tenant-a", fn.ID): fn}}
+	registry := executor.NewRegistry()
+	registry.RegisterExecutor(&fakeExecutor{mode: executor.ModeProxy, fn: func(context.Context, map[string]interface{}) (*executor.ToolResult, error) {
+		return &executor.ToolResult{Success: false, Error: "upstream echoed " + secret}, errors.New("proxy returned status 500")
+	}})
+	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(
+		sqlmock.AnyArg(), fn.ID, sqlmock.AnyArg(), "tenant-a", "proxy", "api", nil,
+		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false,
+		"executor_error", stringArgumentMatch(func(value string) bool {
+			return !strings.Contains(value, secret) && strings.Contains(value, "[redacted]")
+		}), sqlmock.AnyArg(), sqlmock.AnyArg(),
+	).WillReturnResult(sqlmock.NewResult(1, 1))
+
+	result, invokeErr := invoker.Invoke(context.Background(), Request{
+		TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI,
+		Arguments: map[string]interface{}{"auth": map[string]interface{}{"token": secret}},
+	})
+	if invokeErr != nil || result == nil || result.ToolResult == nil {
+		t.Fatalf("result = %+v, err = %v", result, invokeErr)
+	}
+	if strings.Contains(result.ToolResult.Error, secret) || !strings.Contains(result.ToolResult.Error, "[redacted]") {
+		t.Fatalf("returned proxy error was not redacted: %q", result.ToolResult.Error)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

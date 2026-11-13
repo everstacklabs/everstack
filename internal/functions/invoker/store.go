@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -34,6 +35,9 @@ func SetSingleTenant(single bool) {
 func (l *DBFunctionLookup) GetFunctionByID(ctx context.Context, id, tenantID string) (*functionsquery.FunctionReadModel, error) {
 	if tenantID == "" {
 		return nil, ErrTenantRequired
+	}
+	if _, err := uuid.Parse(id); err != nil {
+		return nil, sql.ErrNoRows
 	}
 	var fn functionsquery.FunctionReadModel
 	if err := l.db.GetContext(ctx, &fn, `

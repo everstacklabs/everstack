@@ -189,6 +189,9 @@ func (i *Invoker) Lookup(ctx context.Context, req Request) (*functionsquery.Func
 		err error
 	)
 	if strings.TrimSpace(req.FunctionID) != "" {
+		if _, parseErr := uuid.Parse(req.FunctionID); parseErr != nil {
+			return nil, ErrFunctionNotFound
+		}
 		fn, err = i.lookup.GetFunctionByID(ctx, req.FunctionID, req.TenantID)
 	} else if strings.TrimSpace(req.FunctionName) != "" {
 		fn, err = i.lookup.GetFunctionByName(ctx, req.FunctionName, req.TenantID, req.Source == SourceTool)

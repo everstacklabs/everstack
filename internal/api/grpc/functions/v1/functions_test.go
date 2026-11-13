@@ -19,7 +19,9 @@ func (missingFunctionQueryHandler) Handle(context.Context, querypkg.Query) (inte
 	return nil, nil
 }
 
-type missingFunctionByIDQueryHandler struct{}
+type missingFunctionByIDQueryHandler struct {
+	calls int
+}
 
 type mutableIsolationState struct {
 	available bool
@@ -32,9 +34,10 @@ func (s *mutableIsolationState) IsolationBackendName() (string, string) {
 	return s.backend, s.target
 }
 
-func (missingFunctionByIDQueryHandler) QueryType() string { return "GetFunctionByID" }
+func (*missingFunctionByIDQueryHandler) QueryType() string { return "GetFunctionByID" }
 
-func (missingFunctionByIDQueryHandler) Handle(context.Context, querypkg.Query) (interface{}, error) {
+func (h *missingFunctionByIDQueryHandler) Handle(context.Context, querypkg.Query) (interface{}, error) {
+	h.calls++
 	return nil, nil
 }
 
@@ -59,13 +62,17 @@ func TestGetFunctionByNameReturnsNotFoundForMissingFunction(t *testing.T) {
 }
 
 func TestGetFunctionReturnsNotFoundForMissingFunction(t *testing.T) {
-	ctx := functionQueryContext(missingFunctionByIDQueryHandler{})
+	handler := &missingFunctionByIDQueryHandler{}
+	ctx := functionQueryContext(handler)
 
 	_, err := CreateServer().GetFunction(ctx, connect.NewRequest(&functionspb.GetFunctionRequest{
 		Id: "function-1",
 	}))
 	if got := connect.CodeOf(err); got != connect.CodeNotFound {
 		t.Fatalf("GetFunction() code = %v, want %v (err = %v)", got, connect.CodeNotFound, err)
+	}
+	if handler.calls != 0 {
+		t.Fatalf("query handler called %d times for malformed id", handler.calls)
 	}
 }
 

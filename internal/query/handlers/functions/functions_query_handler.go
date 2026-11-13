@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -86,6 +87,9 @@ type ListFunctionExecutionsQuery struct {
 }
 
 func NewListFunctionExecutionsQuery(tenantID, functionID string, pageSize int, pageToken string) (*ListFunctionExecutionsQuery, error) {
+	if _, err := uuid.Parse(functionID); err != nil {
+		return nil, fmt.Errorf("invalid function id")
+	}
 	if pageSize <= 0 {
 		pageSize = defaultExecutionPageSize
 	}
@@ -99,7 +103,10 @@ func NewListFunctionExecutionsQuery(tenantID, functionID string, pageSize int, p
 			return nil, fmt.Errorf("invalid page token")
 		}
 		var parsed functionExecutionCursor
-		if err := json.Unmarshal(decoded, &parsed); err != nil || parsed.StartedAt.IsZero() || parsed.ID == "" {
+		if err := json.Unmarshal(decoded, &parsed); err != nil || parsed.StartedAt.IsZero() {
+			return nil, fmt.Errorf("invalid page token")
+		}
+		if _, err := uuid.Parse(parsed.ID); err != nil {
 			return nil, fmt.Errorf("invalid page token")
 		}
 		cursor = &parsed
@@ -121,6 +128,14 @@ func (q ListFunctionExecutionsQuery) Validate() error {
 	}
 	if q.FunctionID == "" {
 		return fmt.Errorf("function_id cannot be empty")
+	}
+	if _, err := uuid.Parse(q.FunctionID); err != nil {
+		return fmt.Errorf("function_id must be a UUID")
+	}
+	if q.Cursor != nil {
+		if _, err := uuid.Parse(q.Cursor.ID); err != nil {
+			return fmt.Errorf("cursor id must be a UUID")
+		}
 	}
 	return nil
 }
@@ -144,6 +159,14 @@ func (h *ListFunctionExecutionsQueryHandler) Handle(ctx context.Context, raw que
 	qry, ok := raw.(*ListFunctionExecutionsQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected ListFunctionExecutionsQuery")
+	}
+	if _, err := uuid.Parse(qry.FunctionID); err != nil {
+		return nil, fmt.Errorf("invalid function id")
+	}
+	if qry.Cursor != nil {
+		if _, err := uuid.Parse(qry.Cursor.ID); err != nil {
+			return nil, fmt.Errorf("invalid cursor id")
+		}
 	}
 	queryText := `
 		SELECT id, function_id, request_id, tenant_id, mode, source,
@@ -196,6 +219,9 @@ func (q GetFunctionExecutionQuery) Validate() error {
 	if q.ID == "" {
 		return fmt.Errorf("id cannot be empty")
 	}
+	if _, err := uuid.Parse(q.ID); err != nil {
+		return fmt.Errorf("id must be a UUID")
+	}
 	return nil
 }
 
@@ -213,6 +239,9 @@ func (h *GetFunctionExecutionQueryHandler) Handle(ctx context.Context, raw query
 	qry, ok := raw.(*GetFunctionExecutionQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected GetFunctionExecutionQuery")
+	}
+	if _, err := uuid.Parse(qry.ID); err != nil {
+		return nil, nil
 	}
 	var execution FunctionExecutionReadModel
 	err := h.db.GetContext(ctx, &execution, `
@@ -251,6 +280,9 @@ func (q GetFunctionByIDQuery) QueryType() string { return "GetFunctionByID" }
 func (q GetFunctionByIDQuery) Validate() error {
 	if q.ID == "" {
 		return fmt.Errorf("id cannot be empty")
+	}
+	if _, err := uuid.Parse(q.ID); err != nil {
+		return fmt.Errorf("id must be a UUID")
 	}
 	// tenant_id is optional for self-hosted mode - will use "default" if empty
 	return nil
@@ -324,6 +356,9 @@ func (h *FunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	qry, ok := q.(*GetFunctionByIDQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected GetFunctionByIDQuery")
+	}
+	if _, err := uuid.Parse(qry.ID); err != nil {
+		return nil, nil
 	}
 
 	correlationID := correlation.GetCorrelationID(ctx)
