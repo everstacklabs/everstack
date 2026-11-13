@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
 )
 
 // IsolatedExecutor executes functions using an isolation backend (Docker or Firecracker).
@@ -225,4 +225,9 @@ func (e *IsolatedExecutor) BackendName() string {
 		return e.backend.Name()
 	}
 	return "none"
+}
+
+// Backend returns the configured isolation backend.
+func (e *IsolatedExecutor) Backend() isolation.Backend {
+	return e.backend
 }

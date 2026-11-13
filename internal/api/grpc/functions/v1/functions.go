@@ -17,14 +17,14 @@ import (
 )
 
 func (s *Server) GetIsolationStatus(ctx context.Context, req *connect.Request[functionspb.GetIsolationStatusRequest]) (*connect.Response[functionspb.GetIsolationStatusResponse], error) {
-	available := false
 	dockerHost := ""
-	message := "Docker is not available. Isolated functions require a running Docker daemon."
-
-	if s.ctx != nil {
-		if avail, ok := s.ctx.Value(contextkeys.IsolationAvailable).(bool); ok && avail {
-			available = true
-			message = "Docker isolation backend is available."
+	available, backend, target := s.isolationStatus()
+	message := "Code functions are not available: no sandbox backend is configured."
+	if available {
+		if backend == "sandbox" && target != "" {
+			message = "Functions run on the sandbox backend (" + target + ")."
+		} else {
+			message = "Functions run on the " + backend + " backend."
 		}
 	}
 
@@ -96,16 +96,11 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	// Map execution mode
 	mode := executionModeToString(req.Msg.GetMode())
 
-	// Guard: block isolated function creation when Docker is not available
+	// Guard isolated function creation when no execution backend is available.
 	if mode == "isolated" {
-		isolationAvailable := false
-		if s.ctx != nil {
-			if avail, ok := s.ctx.Value(contextkeys.IsolationAvailable).(bool); ok {
-				isolationAvailable = avail
-			}
-		}
+		isolationAvailable, _, _ := s.isolationStatus()
 		if !isolationAvailable {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Docker is not available. Isolated functions require a running Docker daemon."))
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Code functions are not available: no sandbox backend is configured."))
 		}
 	}
 
@@ -353,16 +348,11 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 		}
 	}
 
-	// Guard: block switching to isolated mode when Docker is not available
+	// Guard switching to isolated mode when no execution backend is available.
 	if cmd.Mode != nil && *cmd.Mode == "isolated" {
-		isolationAvailable := false
-		if s.ctx != nil {
-			if avail, ok := s.ctx.Value(contextkeys.IsolationAvailable).(bool); ok {
-				isolationAvailable = avail
-			}
-		}
+		isolationAvailable, _, _ := s.isolationStatus()
 		if !isolationAvailable {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Docker is not available. Isolated functions require a running Docker daemon."))
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Code functions are not available: no sandbox backend is configured."))
 		}
 	}
 
@@ -424,6 +414,31 @@ func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functi
 		Success: true,
 		Message: "function deletion dispatched",
 	}), nil
+}
+
+type isolationAvailability interface {
+	HasIsolationBackend() bool
+	IsolationBackendName() (string, string)
+}
+
+func (s *Server) isolationStatus() (available bool, backend, target string) {
+	if s == nil || s.ctx == nil {
+		return false, "", ""
+	}
+	value := s.ctx.Value(contextkeys.IsolationAvailable)
+	switch state := value.(type) {
+	case isolationAvailability:
+		if !state.HasIsolationBackend() {
+			return false, "", ""
+		}
+		backend, target = state.IsolationBackendName()
+		return true, backend, target
+	case bool:
+		if state {
+			return true, "docker", ""
+		}
+	}
+	return false, "", ""
 }
 
 // Helper functions

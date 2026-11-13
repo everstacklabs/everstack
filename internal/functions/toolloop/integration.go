@@ -3,6 +3,8 @@ package toolloop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"sync"
 
 	"github.com/everstacklabs/everstack/internal/functions/executor"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
@@ -13,8 +15,11 @@ import (
 
 // LoopManager manages the tool execution loop for chat completions.
 type LoopManager struct {
+	mu               sync.RWMutex
+	bindMu           sync.Mutex
 	handler          *Handler
 	isolatedExecutor *executor.IsolatedExecutor
+	backendResolver  isolation.BackendResolver
 	enabled          bool
 }
 
@@ -52,36 +57,108 @@ func NewLoopManagerWithBackend(db *sqlx.DB, enabled bool, backend isolation.Back
 
 // StartIsolationBackend starts the isolation backend if configured.
 func (m *LoopManager) StartIsolationBackend(ctx context.Context) error {
-	if m.isolatedExecutor != nil {
-		return m.isolatedExecutor.Start(ctx)
+	m.mu.RLock()
+	isolatedExecutor := m.isolatedExecutor
+	m.mu.RUnlock()
+	if isolatedExecutor != nil {
+		return isolatedExecutor.Start(ctx)
 	}
 	return nil
 }
 
 // StopIsolationBackend stops the isolation backend if configured.
 func (m *LoopManager) StopIsolationBackend(ctx context.Context) error {
-	if m.isolatedExecutor != nil {
-		return m.isolatedExecutor.Stop(ctx)
+	m.mu.RLock()
+	isolatedExecutor := m.isolatedExecutor
+	m.mu.RUnlock()
+	if isolatedExecutor != nil {
+		return isolatedExecutor.Stop(ctx)
 	}
 	return nil
 }
 
 // IsolationStats returns statistics from the isolation backend.
 func (m *LoopManager) IsolationStats() isolation.BackendStats {
-	if m.isolatedExecutor != nil {
-		return m.isolatedExecutor.Stats()
+	m.mu.RLock()
+	isolatedExecutor := m.isolatedExecutor
+	m.mu.RUnlock()
+	if isolatedExecutor != nil {
+		return isolatedExecutor.Stats()
 	}
 	return isolation.BackendStats{}
 }
 
 // HasIsolationBackend returns whether an isolation backend is configured and available.
 func (m *LoopManager) HasIsolationBackend() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	return m.isolatedExecutor != nil
+}
+
+// SetIsolationBackend starts and publishes an isolation backend after construction.
+func (m *LoopManager) SetIsolationBackend(ctx context.Context, backend isolation.Backend) error {
+	if backend == nil {
+		return fmt.Errorf("isolation backend is nil")
+	}
+	m.bindMu.Lock()
+	defer m.bindMu.Unlock()
+	m.mu.RLock()
+	if !m.enabled || m.handler == nil {
+		m.mu.RUnlock()
+		return fmt.Errorf("tool loop manager is disabled")
+	}
+	if m.isolatedExecutor != nil {
+		m.mu.RUnlock()
+		return fmt.Errorf("isolation backend is already configured")
+	}
+	resolver := m.backendResolver
+	handler := m.handler
+	m.mu.RUnlock()
+	isolatedExecutor := executor.NewIsolatedExecutor(backend)
+	if resolver != nil {
+		isolatedExecutor.SetBackendResolver(resolver)
+	}
+	if err := isolatedExecutor.Start(ctx); err != nil {
+		return err
+	}
+	handler.registry.RegisterExecutor(isolatedExecutor)
+	m.mu.Lock()
+	m.isolatedExecutor = isolatedExecutor
+	m.mu.Unlock()
+	return nil
+}
+
+// IsolationBackendName returns the generic backend name and optional sandbox target.
+func (m *LoopManager) IsolationBackendName() (string, string) {
+	if m == nil {
+		return "", ""
+	}
+	m.mu.RLock()
+	isolatedExecutor := m.isolatedExecutor
+	m.mu.RUnlock()
+	if isolatedExecutor == nil {
+		return "", ""
+	}
+	name := isolatedExecutor.BackendName()
+	target := ""
+	if provider, ok := isolatedExecutor.Backend().(interface{ SandboxBackendName() string }); ok {
+		target = provider.SandboxBackendName()
+	}
+	return name, target
 }
 
 // SetBackendResolver sets the backend resolver for per-function Docker host targeting.
 func (m *LoopManager) SetBackendResolver(resolver isolation.BackendResolver) {
-	if m.isolatedExecutor != nil && resolver != nil {
+	if resolver == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.backendResolver = resolver
+	if m.isolatedExecutor != nil {
 		m.isolatedExecutor.SetBackendResolver(resolver)
 	}
 }
