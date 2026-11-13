@@ -98,7 +98,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/email"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
-	functionexecutor "github.com/everstacklabs/everstack/internal/functions/executor"
+	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/sandboxenv"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
@@ -2004,7 +2004,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Register Functions gRPC service (for serverless function management)
+	var directFunctionInvoker *functioninvoker.Invoker
+	if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+		directFunctionInvoker = toolLoopMgr.Invoker()
+	}
 	functionsServer := functions.CreateServerWithContext(ctx)
+	if directFunctionInvoker != nil {
+		functionsServer = functions.CreateServerWithContext(ctx, directFunctionInvoker)
+	}
 	if err := apis.RegisterService(ctx, functionsServer); err != nil {
 		return nil, err
 	}
@@ -3449,10 +3456,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if openAIAgentsService != nil {
 			toolStore, toolStoreErr := openaiapitools.NewPostgresStore(agentsDB, 2*time.Minute)
 			approvalGate, approvalErr := openaiapitools.NewPostgresApprovalGate(agentsDB, 15*time.Minute)
-			functionRegistry := functionexecutor.NewRegistry()
-			functionRegistry.RegisterExecutor(functionexecutor.NewWebhookExecutor())
-			functionRegistry.RegisterExecutor(functionexecutor.NewProxyExecutor())
-			functionAdapter, functionErr := openaiapitools.NewFunctionAdapter(agentsDB, functionRegistry)
+			var functionAdapter *openaiapitools.FunctionAdapter
+			var functionErr error
+			if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+				functionAdapter, functionErr = openaiapitools.NewFunctionAdapter(toolLoopMgr.Invoker())
+			} else {
+				functionErr = errors.New("function invoker is unavailable")
+			}
 			toolManager, toolErr := openaiapitools.NewManager(toolStore, functionAdapter, mcpRegistry, approvalGate, 30*time.Second)
 			if toolStoreErr == nil && approvalErr == nil && functionErr == nil && toolErr == nil {
 				adapter := openaiapi.ToolsAdapter{Manager: toolManager, Approvals: approvalGate}

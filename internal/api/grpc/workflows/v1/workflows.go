@@ -12,6 +12,7 @@ import (
 	workflowscmd "github.com/everstacklabs/everstack/internal/commands/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -693,7 +694,11 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		Router:   s.router,
 		ToolLoop: s.toolLoop,
 	})
-	eng.RegisterExecutor(&executors.FunctionExecutor{ServerCtx: s.ctx})
+	var workflowFunctionInvoker *functioninvoker.Invoker
+	if s.toolLoop != nil {
+		workflowFunctionInvoker = s.toolLoop.Invoker()
+	}
+	eng.RegisterExecutor(&executors.FunctionExecutor{Invoker: workflowFunctionInvoker})
 	eng.RegisterExecutor(&executors.HTTPRequestExecutor{})
 	eng.RegisterExecutor(&executors.WebhookExecutor{})
 	eng.RegisterExecutor(&executors.IfElseExecutor{})

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
 	functionspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -21,7 +22,12 @@ var _ interface {
 } = (*Server)(nil)
 
 type Server struct {
-	ctx context.Context // Context containing CQRS system
+	ctx     context.Context
+	invoker functionInvoker
+}
+
+type functionInvoker interface {
+	Invoke(context.Context, functioninvoker.Request) (*functioninvoker.Result, error)
 }
 
 type GrpcServer struct {
@@ -33,8 +39,12 @@ func CreateServer() *Server {
 	return &Server{}
 }
 
-func CreateServerWithContext(ctx context.Context) *Server {
-	return &Server{ctx: ctx}
+func CreateServerWithContext(ctx context.Context, invokers ...functionInvoker) *Server {
+	server := &Server{ctx: ctx}
+	if len(invokers) > 0 {
+		server.invoker = invokers[0]
+	}
+	return server
 }
 
 func CreateClassicServer() functionspb.FunctionsServiceServer {
@@ -89,6 +99,33 @@ func (g *GrpcServer) CreateFunction(ctx context.Context, req *functionspb.Create
 func (g *GrpcServer) GetFunction(ctx context.Context, req *functionspb.GetFunctionRequest) (*functionspb.GetFunctionResponse, error) {
 	cReq := &connect.Request[functionspb.GetFunctionRequest]{Msg: req}
 	resp, err := g.base.GetFunction(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) InvokeFunction(ctx context.Context, req *functionspb.InvokeFunctionRequest) (*functionspb.InvokeFunctionResponse, error) {
+	cReq := &connect.Request[functionspb.InvokeFunctionRequest]{Msg: req}
+	resp, err := g.base.InvokeFunction(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListFunctionExecutions(ctx context.Context, req *functionspb.ListFunctionExecutionsRequest) (*functionspb.ListFunctionExecutionsResponse, error) {
+	cReq := &connect.Request[functionspb.ListFunctionExecutionsRequest]{Msg: req}
+	resp, err := g.base.ListFunctionExecutions(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetFunctionExecution(ctx context.Context, req *functionspb.GetFunctionExecutionRequest) (*functionspb.FunctionExecution, error) {
+	cReq := &connect.Request[functionspb.GetFunctionExecutionRequest]{Msg: req}
+	resp, err := g.base.GetFunctionExecution(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}
