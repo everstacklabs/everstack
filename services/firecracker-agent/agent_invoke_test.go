@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -12,7 +13,12 @@ import (
 
 func newTestAgentServer(t *testing.T, fake *fakeEnvBackend) *AgentServer {
 	t.Helper()
-	m := NewFunctionEnvManager(fake, "/tmp/function", nil, time.Minute)
+	m := envmanager.New(fake, envmanager.Options{
+		Image:        "base",
+		IDPrefix:     envmanager.DefaultIDPrefix,
+		IdleLifetime: time.Minute,
+		GuestWorkDir: "/tmp/function",
+	})
 	t.Cleanup(m.Stop)
 	s := NewAgentServer(nil, "test-node")
 	s.SetFunctionEnvManager(m)

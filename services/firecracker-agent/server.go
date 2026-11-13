@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
@@ -22,7 +23,7 @@ import (
 type AgentServer struct {
 	fcpb.UnimplementedFirecrackerAgentServer
 	backend  *firecracker.FirecrackerBackend
-	funcEnvs *FunctionEnvManager
+	funcEnvs *envmanager.Manager
 	nodeName string
 
 	// rootfsRefs collects the gateways' referenced-image reports for the
@@ -95,7 +96,7 @@ func (s *AgentServer) SetBackend(b *firecracker.FirecrackerBackend) {
 // SetFunctionEnvManager installs the isolated-function runtime after the
 // backend is ready. Until set, InvokeFunction returns Unavailable — the
 // readiness gate keeps callers away before this point anyway.
-func (s *AgentServer) SetFunctionEnvManager(m *FunctionEnvManager) {
+func (s *AgentServer) SetFunctionEnvManager(m *envmanager.Manager) {
 	s.funcEnvs = m
 }
 

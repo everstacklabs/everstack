@@ -16,13 +16,12 @@ package fcagent
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sync/atomic"
 
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
+	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/fnexec"
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
@@ -110,7 +109,7 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 		FunctionId:   req.FunctionID,
 		TenantId:     req.TenantID,
 		RequestId:    req.RequestID,
-		EnvKey:       computeEnvKey(req),
+		EnvKey:       envmanager.ComputeEnvKey(req),
 		Runtime:      string(req.Runtime),
 		Code:         req.Code,
 		Packages:     req.Packages,
@@ -217,29 +216,4 @@ func marshalArgs(args map[string]interface{}) string {
 		return ""
 	}
 	return string(b)
-}
-
-// computeEnvKey derives the persistent-environment key for an
-// invocation. It hashes everything that determines how the env's VM is
-// built and what runs in it — runtime, code, packages, resource sizing,
-// and network policy — plus function/tenant identity so distinct
-// functions never share an env even with byte-identical code. Any change
-// to these spins a fresh env on the agent and lets the old one idle out.
-//
-// This is the phase-1 stand-in for the phase-2 content-addressed
-// function revision: once revisions exist, the revision's content hash
-// becomes this key directly.
-func computeEnvKey(req isolation.ExecutionRequest) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "runtime=%s\x00", req.Runtime)
-	fmt.Fprintf(h, "mem=%d\x00vcpu=%d\x00net=%s\x00", req.MemoryMB, req.VCPUs, req.NetworkMode)
-	for _, host := range req.AllowedHosts {
-		fmt.Fprintf(h, "host=%s\x00", host)
-	}
-	for _, p := range req.Packages {
-		fmt.Fprintf(h, "pkg=%s\x00", p)
-	}
-	fmt.Fprintf(h, "fn=%s\x00tenant=%s\x00code=", req.FunctionID, req.TenantID)
-	h.Write([]byte(req.Code))
-	return hex.EncodeToString(h.Sum(nil))
 }
