@@ -226,14 +226,17 @@ func (b *Backend) Stop(ctx context.Context) error {
 		}
 	}
 	managerErr := b.manager.StopAndWait(ctx)
-	destroyParent := ctx
-	if ctx.Err() != nil {
-		destroyParent = context.Background()
-	}
-	destroyCtx, cancel := context.WithTimeout(destroyParent, defaultStopTimeout)
+	destroyCtx, cancel := context.WithTimeout(context.Background(), defaultStopTimeout)
 	defer cancel()
 	destroyErr := b.manager.DestroyAll(destroyCtx)
 	return errors.Join(waitErr, managerErr, destroyErr)
+}
+
+// RetireFunction retires all environments for one tenant-owned function.
+func (b *Backend) RetireFunction(tenantID, functionID string) {
+	if b != nil {
+		b.manager.RetireFunction(tenantID, functionID)
+	}
 }
 
 // SupportsRuntime reports whether fnexec supports the runtime.

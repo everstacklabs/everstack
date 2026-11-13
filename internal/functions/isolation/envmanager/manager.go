@@ -68,6 +68,21 @@ type CapacityError struct {
 	Kind     string
 }
 
+// RuntimeUnavailableError is safe to return to the function owner. The cause
+// is retained for logs but is deliberately excluded from Error because it may
+// contain backend identifiers or host paths.
+type RuntimeUnavailableError struct {
+	Runtime isolation.Runtime
+	Image   string
+	Cause   error
+}
+
+func (e *RuntimeUnavailableError) Error() string {
+	return fmt.Sprintf("runtime %s is not available in image %s", e.Runtime, e.Image)
+}
+
+func (e *RuntimeUnavailableError) Unwrap() error { return e.Cause }
+
 func (e *CapacityError) Error() string {
 	if e == nil {
 		return "function environment capacity reached"
@@ -187,8 +202,8 @@ func (m *Manager) InvokeWithObserver(
 
 	regKey := registryKey(spec.TenantID, spec.FunctionID, envKey)
 	env, stale, err := m.reserve(regKey, spec)
-	if stale != nil {
-		m.destroyEnvironment(stale, 15*time.Second)
+	if len(stale) > 0 {
+		m.destroyEnvironmentsAsync(stale, 15*time.Second)
 	}
 	if err != nil {
 		return nil, false, err
@@ -222,22 +237,32 @@ func registryKey(tenantID, functionID, envKey string) string {
 	return tenantID + "\x00" + functionID + "\x00" + envKey
 }
 
-func (m *Manager) reserve(regKey string, spec EnvSpec) (*environment, *environment, error) {
+func (m *Manager) reserve(regKey string, spec EnvSpec) (*environment, []*environment, error) {
 	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	var stale *environment
+	var stale []*environment
 	if existing, ok := m.envs[regKey]; ok && m.expiredByAge(existing, now) {
 		m.retireLocked(existing)
 		if existing.active.Load() == 0 {
 			delete(m.retired, existing)
-			stale = existing
+			stale = append(stale, existing)
 		}
 	}
 
 	env, ok := m.envs[regKey]
 	if !ok {
+		for _, existing := range m.envs {
+			if existing.tenantID != spec.TenantID || existing.functionID != spec.FunctionID {
+				continue
+			}
+			m.retireLocked(existing)
+			if existing.active.Load() == 0 {
+				delete(m.retired, existing)
+				stale = append(stale, existing)
+			}
+		}
 		if m.opts.MaxEnvs > 0 && m.environmentCountLocked() >= m.opts.MaxEnvs {
 			return nil, stale, &CapacityError{Limit: m.opts.MaxEnvs, Kind: "total"}
 		}
@@ -301,8 +326,16 @@ func (m *Manager) release(env *environment, retire bool) {
 	}
 	m.mu.Unlock()
 	if remove {
-		m.destroyEnvironment(env, 15*time.Second)
+		m.destroyEnvironmentsAsync([]*environment{env}, 15*time.Second)
 	}
+}
+
+func (m *Manager) destroyEnvironmentsAsync(envs []*environment, timeout time.Duration) {
+	go func() {
+		for _, env := range envs {
+			m.destroyEnvironment(env, timeout)
+		}
+	}()
 }
 
 func (m *Manager) environmentFailed(env *environment) bool {
@@ -410,7 +443,9 @@ func (m *Manager) checkRuntime(ctx context.Context, sandboxID string, runtime is
 	if image == "" {
 		image = "the configured sandbox image"
 	}
-	return fmt.Errorf("runtime %s is not available in image %s: %s", runtime, image, detail)
+	logger.WithFields("runtime", runtime, "image", image, "error", detail).
+		Warn("function environment runtime probe failed")
+	return &RuntimeUnavailableError{Runtime: runtime, Image: image, Cause: errors.New(detail)}
 }
 
 func runtimeProbe(runtime isolation.Runtime) []string {
@@ -571,20 +606,69 @@ func (m *Manager) DestroyAll(ctx context.Context) error {
 		envs = append(envs, env)
 	}
 	m.mu.Unlock()
+	jobs := make(chan *environment)
+	results := make(chan error, len(envs))
+	workerCount := 4
+	if len(envs) < workerCount {
+		workerCount = len(envs)
+	}
+	var workers sync.WaitGroup
+	for range workerCount {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for env := range jobs {
+				env.ensureMu.Lock()
+				id := env.sandboxID
+				env.sandboxID = ""
+				env.ensureMu.Unlock()
+				if id == "" {
+					continue
+				}
+				if err := m.backend.Destroy(ctx, id); err != nil {
+					results <- fmt.Errorf("destroy function environment %s: %w", id, err)
+				}
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for _, env := range envs {
+			jobs <- env
+		}
+	}()
+	workers.Wait()
+	close(results)
 	var errs []error
-	for _, env := range envs {
-		env.ensureMu.Lock()
-		id := env.sandboxID
-		env.sandboxID = ""
-		env.ensureMu.Unlock()
-		if id == "" {
-			continue
-		}
-		if err := m.backend.Destroy(ctx, id); err != nil {
-			errs = append(errs, fmt.Errorf("destroy function environment %s: %w", id, err))
-		}
+	for err := range results {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// RetireFunction prevents new calls from using any current environment for a
+// tenant and function. Idle environments are destroyed immediately; active
+// environments are destroyed after their final call returns.
+func (m *Manager) RetireFunction(tenantID, functionID string) {
+	if m == nil || tenantID == "" || functionID == "" {
+		return
+	}
+	var idle []*environment
+	m.mu.Lock()
+	for _, env := range m.envs {
+		if env.tenantID != tenantID || env.functionID != functionID {
+			continue
+		}
+		m.retireLocked(env)
+		if env.active.Load() == 0 {
+			delete(m.retired, env)
+			idle = append(idle, env)
+		}
+	}
+	m.mu.Unlock()
+	if len(idle) > 0 {
+		m.destroyEnvironmentsAsync(idle, 15*time.Second)
+	}
 }
 
 // ComputeEnvKey hashes all environment-defining inputs for an invocation.

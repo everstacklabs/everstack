@@ -24,6 +24,7 @@ type fakeSandboxBackend struct {
 	execRelease        chan struct{}
 	execOnce           sync.Once
 	runtimeCalls       []sandbox.ExecRequest
+	destroyContextErrs []error
 }
 
 func (f *fakeSandboxBackend) Name() string { return "fake" }
@@ -66,10 +67,11 @@ func (f *fakeSandboxBackend) ReadFile(context.Context, string, string) ([]byte, 
 func (f *fakeSandboxBackend) ListFiles(context.Context, string, string) ([]sandbox.FileInfo, error) {
 	return nil, nil
 }
-func (f *fakeSandboxBackend) Destroy(_ context.Context, id string) error {
+func (f *fakeSandboxBackend) Destroy(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.destroyed = append(f.destroyed, id)
+	f.destroyContextErrs = append(f.destroyContextErrs, ctx.Err())
 	return nil
 }
 func (f *fakeSandboxBackend) Status(context.Context, string) (*sandbox.Instance, error) {
@@ -290,6 +292,25 @@ func TestStopRefusesLateExecuteAndWaitsForInflight(t *testing.T) {
 	created, _, destroyed := fake.snapshot()
 	if len(created) != 1 || len(destroyed) != 1 || destroyed[0] != created[0] {
 		t.Fatalf("created = %v destroyed = %v, want one managed environment", created, destroyed)
+	}
+}
+
+func TestStopDestroysEnvironmentsWithFreshContextAfterDeadline(t *testing.T) {
+	fake := &fakeSandboxBackend{}
+	backend, err := New(fake, "docker", DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.Execute(context.Background(), functionRequest()); err != nil {
+		t.Fatal(err)
+	}
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = backend.Stop(expired)
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.destroyContextErrs) != 1 || fake.destroyContextErrs[0] != nil {
+		t.Fatalf("destroy contexts = %v, want one fresh context", fake.destroyContextErrs)
 	}
 }
 

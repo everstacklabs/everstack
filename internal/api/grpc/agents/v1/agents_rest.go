@@ -371,6 +371,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	var body struct {
 		TenantID             string   `json:"tenant_id"`
 		SessionID            string   `json:"session_id"`
+		Name                 string   `json:"name"`
 		Image                string   `json:"image"`
 		CPULimit             float64  `json:"cpu_limit"`
 		MemoryMB             float64  `json:"memory_mb"`
@@ -436,6 +437,9 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	if body.IdleRetentionSeconds != 0 {
 		cfg.IdleRetentionSeconds = body.IdleRetentionSeconds
 	}
+	if body.Name != "" {
+		cfg.Name = body.Name
+	}
 
 	// Auto-include the port-exposure base domain so sandbox-hosted apps
 	// can reach their own exposed URLs when in whitelist mode.
@@ -454,6 +458,8 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 		} else if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
 			status = http.StatusTooManyRequests
 		} else if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
+			status = http.StatusBadRequest
+		} else if sandbox.IsValidationError(err) {
 			status = http.StatusBadRequest
 		}
 		http.Error(w, string(errResp), status)
@@ -488,6 +494,7 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	var body struct {
 		TenantID             string   `json:"tenantId"`
 		SessionID            string   `json:"sessionId"`
+		Name                 string   `json:"name"`
 		Image                string   `json:"image"`
 		CpuLimit             float64  `json:"cpuLimit"`
 		MemoryMb             float64  `json:"memoryMb"`
@@ -559,6 +566,9 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	if body.IdleRetentionSeconds != 0 {
 		cfg.IdleRetentionSeconds = body.IdleRetentionSeconds
 	}
+	if body.Name != "" {
+		cfg.Name = body.Name
+	}
 
 	s.injectPortExposureDomain(&cfg)
 
@@ -577,6 +587,8 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 		} else if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
 			status, code = http.StatusTooManyRequests, "resource_exhausted"
 		} else if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
+			status, code = http.StatusBadRequest, "invalid_argument"
+		} else if sandbox.IsValidationError(err) {
 			status, code = http.StatusBadRequest, "invalid_argument"
 		}
 		w.WriteHeader(status)

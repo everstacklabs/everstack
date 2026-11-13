@@ -28,6 +28,7 @@ type fakeBackend struct {
 	dispatchStarted    chan struct{}
 	dispatchRelease    chan struct{}
 	dispatchOnce       sync.Once
+	destroyDelay       time.Duration
 }
 
 func newFakeBackend() *fakeBackend {
@@ -88,6 +89,9 @@ func (f *fakeBackend) Exec(ctx context.Context, id string, req sandbox.ExecReque
 func (f *fakeBackend) WriteFile(context.Context, string, string, []byte) error { return nil }
 
 func (f *fakeBackend) Destroy(_ context.Context, id string) error {
+	if f.destroyDelay > 0 {
+		time.Sleep(f.destroyDelay)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.destroyed = append(f.destroyed, id)
@@ -110,6 +114,20 @@ func (f *fakeBackend) destroyedIDs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.destroyed...)
+}
+
+func waitForDestroyed(t *testing.T, backend *fakeBackend, count int) []string {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for {
+		if destroyed := backend.destroyedIDs(); len(destroyed) >= count {
+			return destroyed
+		}
+		if time.Now().After(deadline) {
+			return backend.destroyedIDs()
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func (f *fakeBackend) commands() [][]string {
@@ -193,11 +211,54 @@ func TestManagerReusesEnvironmentAndReplacesItWhenCodeChanges(t *testing.T) {
 	if got := len(backend.createdIDs()); got != 2 {
 		t.Fatalf("created environments = %d, want 2", got)
 	}
+	if got := waitForDestroyed(t, backend, 1); len(got) != 1 {
+		t.Fatalf("stale environment was not retired: %v", got)
+	}
 	backend.mu.Lock()
 	createdConfig := backend.createdConfigs[0]
 	backend.mu.Unlock()
 	if createdConfig.SessionID != "" || createdConfig.Name != "" {
 		t.Fatalf("function environment identity = session %q name %q, want internal labels only", createdConfig.SessionID, createdConfig.Name)
+	}
+}
+
+func TestRetireFunctionDestroysOnlyMatchingTenantAndFunction(t *testing.T) {
+	backend := newFakeBackend()
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	for _, identity := range [][2]string{{"tenant-a", "function-a"}, {"tenant-a", "function-b"}, {"tenant-b", "function-a"}} {
+		request := testRequest(identity[0], identity[1], "code")
+		invoke(t, manager, testSpec(identity[0], identity[1]), request)
+	}
+	manager.RetireFunction("tenant-a", "function-a")
+	if got := waitForDestroyed(t, backend, 1); len(got) != 1 {
+		t.Fatalf("destroyed = %v, want one scoped environment", got)
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if len(manager.envs) != 2 {
+		t.Fatalf("remaining environments = %d, want 2", len(manager.envs))
+	}
+}
+
+func TestDestroyAllRunsInParallel(t *testing.T) {
+	backend := newFakeBackend()
+	backend.destroyDelay = 250 * time.Millisecond
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	manager.Stop()
+	for index := 0; index < 4; index++ {
+		env := &environment{key: fmt.Sprintf("key-%d", index), sandboxID: fmt.Sprintf("fn-%d", index)}
+		manager.envs[env.key] = env
+	}
+	started := time.Now()
+	if err := manager.DestroyAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed >= 600*time.Millisecond {
+		t.Fatalf("parallel destruction took %v", elapsed)
+	}
+	if got := len(backend.destroyedIDs()); got != 4 {
+		t.Fatalf("destroyed = %d, want 4", got)
 	}
 }
 
@@ -293,7 +354,7 @@ func TestTimeoutRetiresEnvironment(t *testing.T) {
 		t.Fatalf("first invoke = result %+v cold %v err %v", result, cold, err)
 	}
 	first := backend.createdIDs()[0]
-	if got := backend.destroyedIDs(); len(got) != 1 || got[0] != first {
+	if got := waitForDestroyed(t, backend, 1); len(got) != 1 || got[0] != first {
 		t.Fatalf("destroyed after timeout = %v, want [%s]", got, first)
 	}
 
@@ -302,6 +363,26 @@ func TestTimeoutRetiresEnvironment(t *testing.T) {
 	backend.mu.Unlock()
 	if !invoke(t, manager, spec, request) {
 		t.Fatal("invocation after timeout must use a fresh environment")
+	}
+}
+
+func TestTimeoutReturnsBeforeSlowEnvironmentDestruction(t *testing.T) {
+	backend := newFakeBackend()
+	backend.dispatchTimedOut = true
+	backend.destroyDelay = 300 * time.Millisecond
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	started := time.Now()
+	result, _, err := manager.Invoke(context.Background(), ComputeEnvKey(request), testSpec(request.TenantID, request.FunctionID), request)
+	if err != nil || result == nil || result.ErrorType != isolation.ErrorTypeTimeout {
+		t.Fatalf("result = %+v, err = %v", result, err)
+	}
+	if elapsed := time.Since(started); elapsed >= 150*time.Millisecond {
+		t.Fatalf("timeout response waited for teardown: %v", elapsed)
+	}
+	if got := waitForDestroyed(t, backend, 1); len(got) != 1 {
+		t.Fatalf("timed out environment was not destroyed: %v", got)
 	}
 }
 
@@ -321,7 +402,7 @@ func TestContextDeadlineRetiresEnvironment(t *testing.T) {
 		t.Fatalf("invoke = result %+v cold %v err %v", result, cold, err)
 	}
 	first := backend.createdIDs()[0]
-	if got := backend.destroyedIDs(); len(got) != 1 || got[0] != first {
+	if got := waitForDestroyed(t, backend, 1); len(got) != 1 || got[0] != first {
 		t.Fatalf("destroyed after context deadline = %v, want [%s]", got, first)
 	}
 }
@@ -505,7 +586,7 @@ func TestMaxAgeReplacesEnvironmentOnlyAfterItIsIdle(t *testing.T) {
 	if got := len(backend.createdIDs()); got != 2 {
 		t.Fatalf("created environments = %d, want 2", got)
 	}
-	destroyed := backend.destroyedIDs()
+	destroyed := waitForDestroyed(t, backend, 1)
 	if len(destroyed) != 1 || destroyed[0] != first {
 		t.Fatalf("destroyed = %v, want [%s]", destroyed, first)
 	}
@@ -569,7 +650,7 @@ func TestMaxAgeRetiresBusyEnvironmentForNewInvocations(t *testing.T) {
 			t.Fatalf("invoke: %v", err)
 		}
 	}
-	if got := len(backend.destroyedIDs()); got != 1 {
+	if got := len(waitForDestroyed(t, backend, 1)); got != 1 {
 		t.Fatalf("destroyed retired environments after becoming idle = %d, want 1", got)
 	}
 	backend.dispatchStarted = nil

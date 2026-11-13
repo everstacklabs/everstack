@@ -17,6 +17,9 @@ func TestValidateUserSandboxIdentityRejectsFunctionPrefix(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "reserved prefix") {
 				t.Fatalf("error = %v, want reserved prefix validation", err)
 			}
+			if !IsValidationError(err) {
+				t.Fatalf("error type = %T, want validation error", err)
+			}
 		})
 	}
 	if err := ValidateUserSandboxIdentity("safe-session", "safe-name"); err != nil {

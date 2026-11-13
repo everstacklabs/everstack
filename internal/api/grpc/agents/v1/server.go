@@ -49,6 +49,8 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -821,7 +823,7 @@ func (g *GrpcServer) GetSandboxInstance(ctx context.Context, req *agentspb.GetSa
 	cReq := &connect.Request[agentspb.GetSandboxInstanceRequest]{Msg: req}
 	resp, err := g.base.GetSandboxInstance(ctx, cReq)
 	if err != nil {
-		return nil, err
+		return nil, connectToGRPCStatus(err)
 	}
 	return resp.Msg, nil
 }
@@ -879,9 +881,17 @@ func (g *GrpcServer) CreateSandbox(ctx context.Context, req *agentspb.CreateSand
 	cReq := &connect.Request[agentspb.CreateSandboxRequest]{Msg: req}
 	resp, err := g.base.CreateSandbox(ctx, cReq)
 	if err != nil {
-		return nil, err
+		return nil, connectToGRPCStatus(err)
 	}
 	return resp.Msg, nil
+}
+
+func connectToGRPCStatus(err error) error {
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) {
+		return err
+	}
+	return status.Error(codes.Code(connectErr.Code()), connectErr.Message())
 }
 
 func (g *GrpcServer) RecreateSandbox(ctx context.Context, req *agentspb.RecreateSandboxRequest) (*agentspb.CreateSandboxResponse, error) {

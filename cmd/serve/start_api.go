@@ -176,6 +176,7 @@ var (
 	globalOTELShutdown         func()
 	globalCollectorShutdown    func() error
 	globalAgentsShutdown       func(context.Context) error
+	globalFunctionsShutdown    func(context.Context) error
 	globalEventsShutdown       func(context.Context) error
 	globalSandboxProxyShutdown func(context.Context) error
 )
@@ -3419,6 +3420,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if sessionShutdown != nil {
 				shutdownErr = sessionShutdown(shutdownCtx)
 			}
+			return shutdownErr
+		}
+		globalFunctionsShutdown = func(shutdownCtx context.Context) error {
+			var shutdownErr error
 			if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
 				if err := toolLoopMgr.StopIsolationBackend(shutdownCtx); err != nil {
 					shutdownErr = errors.Join(shutdownErr, err)
@@ -4190,6 +4195,18 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 	}
 
 	err := server.Shutdown(ctx)
+	// Function executions have now drained up to the HTTP shutdown deadline.
+	// Environment cleanup gets a fresh budget because ctx may already be
+	// expired. This call is synchronous so the process cannot exit while its
+	// function containers are still being removed.
+	if globalFunctionsShutdown != nil {
+		fmt.Printf("[Shutdown] Shutting down function environments and sandboxes...\n")
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		if cleanupErr := globalFunctionsShutdown(cleanupCtx); cleanupErr != nil {
+			logger.WithFields("error", cleanupErr.Error()).Warn("Error shutting down function environments and sandboxes")
+		}
+		cancel()
+	}
 	// The bot-activity flush and the event-writer drain are independent, so
 	// they run together: one after the other, their worst cases (15 s and
 	// eventsDrainTimeout) on top of the drains above overran the pod's
