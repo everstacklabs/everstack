@@ -133,12 +133,25 @@ func TestSupportsRuntime(t *testing.T) {
 // scriptExecer records writes/execs and returns a scripted result for the
 // final runtime command (identified by a non-mkdir/non-install command).
 type scriptExecer struct {
-	mu        sync.Mutex
-	writes    map[string][]byte
-	runStdout string
-	execCmds  [][]string
-	execCalls []ExecCall
+	mu          sync.Mutex
+	writes      map[string][]byte
+	runStdout   string
+	runTimedOut bool
+	execCmds    [][]string
+	execCalls   []ExecCall
 }
+
+type installerExecer struct {
+	call    ExecCall
+	outcome *ExecOutcome
+}
+
+func (e *installerExecer) Exec(_ context.Context, call ExecCall) (*ExecOutcome, error) {
+	e.call = call
+	return e.outcome, nil
+}
+
+func (*installerExecer) WriteFile(context.Context, string, []byte) error { return nil }
 
 func newScriptExecer(runStdout string) *scriptExecer {
 	return &scriptExecer{writes: map[string][]byte{}, runStdout: runStdout}
@@ -152,7 +165,7 @@ func (e *scriptExecer) Exec(_ context.Context, cmd ExecCall) (*ExecOutcome, erro
 	// The runtime command is the one that carries the wrapper path.
 	joined := strings.Join(cmd.Command, " ")
 	if strings.Contains(joined, "wrapper.") {
-		return &ExecOutcome{Stdout: e.runStdout, ExitCode: 0}, nil
+		return &ExecOutcome{Stdout: e.runStdout, ExitCode: 0, TimedOut: e.runTimedOut}, nil
 	}
 	return &ExecOutcome{ExitCode: 0}, nil
 }
@@ -198,6 +211,42 @@ func TestDispatch_NodeHappyPath(t *testing.T) {
 	}
 }
 
+func TestInstallPackagesUsesBoundedNonInteractiveCommandsAndStderrTail(t *testing.T) {
+	longStderr := strings.Repeat("x", 2500) + " useful npm failure"
+	ex := &installerExecer{outcome: &ExecOutcome{ExitCode: 1, Stderr: longStderr}}
+	err := installPackages(context.Background(), ex, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Packages: []string{"left-pad"}, TimeoutMS: 60000,
+	}, runtimeConfig{Runtime: isolation.RuntimeNodeJS20}, "/tmp/function")
+	if err == nil || !strings.Contains(err.Error(), "useful npm failure") || len(strings.TrimPrefix(err.Error(), "npm install failed: ")) > 2000 {
+		t.Fatalf("install error = %v", err)
+	}
+	command := strings.Join(ex.call.Command, " ")
+	for _, flag := range []string{"--no-audit", "--no-fund", "--no-progress", "--fetch-retries=1"} {
+		if !strings.Contains(command, flag) {
+			t.Fatalf("npm command %q missing %q", command, flag)
+		}
+	}
+	if ex.call.TimeoutMS >= 30000 {
+		t.Fatalf("install timeout = %dms, want under 30s", ex.call.TimeoutMS)
+	}
+}
+
+func TestDispatchRejectsPackagesWithoutNetworkBeforeInstallOrRuntime(t *testing.T) {
+	ex := newScriptExecer("")
+	result := Dispatch(context.Background(), ex, "/tmp/function", false, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimePython3, Code: "def handler(args): return args", Packages: []string{"requests"}, NetworkMode: isolation.NetworkDeny,
+	})
+	if result.Success || result.ErrorType != isolation.ErrorTypeSetup || !strings.Contains(result.Error, "has no network access") {
+		t.Fatalf("result = %+v", result)
+	}
+	for _, call := range ex.execCmds {
+		joined := strings.Join(call, " ")
+		if strings.Contains(joined, "pip install") || strings.Contains(joined, "wrapper.py") {
+			t.Fatalf("unexpected execution after denied package preflight: %q", joined)
+		}
+	}
+}
+
 func TestDispatchWithOptionsWrapsRuntimeAndCleansScratch(t *testing.T) {
 	ex := newScriptExecer(`{"__result__":"hi"}`)
 	req := isolation.ExecutionRequest{
@@ -234,6 +283,22 @@ func TestDispatchWithOptionsWrapsRuntimeAndCleansScratch(t *testing.T) {
 	}
 	if cleanupCall == nil || len(cleanupCall.Command) != 3 || !strings.HasPrefix(cleanupCall.Command[2], "/tmp/function/") {
 		t.Fatalf("cleanup call = %+v", cleanupCall)
+	}
+}
+
+func TestTimedOutDispatchSkipsGuestCleanupForEnvironmentRetirement(t *testing.T) {
+	ex := newScriptExecer("")
+	ex.runTimedOut = true
+	result := DispatchWithOptions(context.Background(), ex, "/tmp/function", DispatchOptions{CleanupOnExit: true}, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Code: "export default () => new Promise(() => {})", TimeoutMS: 3000,
+	})
+	if result.ErrorType != isolation.ErrorTypeTimeout {
+		t.Fatalf("result = %+v", result)
+	}
+	for _, call := range ex.execCmds {
+		if len(call) >= 2 && call[0] == "rm" {
+			t.Fatalf("timeout waited for guest cleanup: %v", call)
+		}
 	}
 }
 

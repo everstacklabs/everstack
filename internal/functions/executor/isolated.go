@@ -61,6 +61,14 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 		}, fmt.Errorf("runtime is not configured")
 	}
 
+	if len(config.Packages) > 0 && (config.NetworkMode == "" || config.NetworkMode == "deny") {
+		return &ToolResult{
+			Success:   false,
+			Error:     "This function lists packages but has no network access. Set its network mode to allow, or to whitelist with the package index host.",
+			ErrorType: string(isolation.ErrorTypeSetup),
+		}, nil
+	}
+
 	// Map runtime string to isolation.Runtime
 	runtime := mapRuntime(config.Runtime)
 	if runtime == "" {
@@ -143,10 +151,7 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 			"correlation_id", execCtx.CorrelationID,
 		).Error("isolated execution failed")
 
-		return &ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("execution failed: %v", err),
-		}, err
+		return &ToolResult{Success: false, Error: "function execution failed", ErrorType: "executor_error"}, err
 	}
 
 	// Log execution result
@@ -238,4 +243,12 @@ func (e *IsolatedExecutor) BackendName() string {
 // Backend returns the configured isolation backend.
 func (e *IsolatedExecutor) Backend() isolation.Backend {
 	return e.backend
+}
+
+// RetireFunction prevents an outdated persistent environment from accepting
+// another invocation after its function changes or is removed.
+func (e *IsolatedExecutor) RetireFunction(tenantID, functionID string) {
+	if backend, ok := e.backend.(interface{ RetireFunction(string, string) }); ok {
+		backend.RetireFunction(tenantID, functionID)
+	}
 }

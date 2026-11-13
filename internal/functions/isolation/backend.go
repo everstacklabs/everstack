@@ -125,6 +125,8 @@ const (
 	ErrorTypeSyntax  ErrorType = "syntax"
 	ErrorTypeRuntime ErrorType = "runtime"
 	ErrorTypeNetwork ErrorType = "network"
+	ErrorTypeSetup   ErrorType = "setup"
+	ErrorTypePackage ErrorType = "package_install"
 )
 
 // BackendStats contains metrics about the backend.

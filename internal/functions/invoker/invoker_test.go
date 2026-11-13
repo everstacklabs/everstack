@@ -13,6 +13,8 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/functions/executor"
+	"github.com/everstacklabs/everstack/internal/functions/isolation"
+	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -285,6 +287,36 @@ func TestInvokerNoExecutorIsTyped(t *testing.T) {
 	invoker := newTestInvoker(lookup, 1, nil)
 	if _, err := invoker.Invoke(context.Background(), Request{TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, Arguments: map[string]interface{}{}}); !errors.Is(err, ErrNoExecutorAvailable) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestIsolatedPublicErrorsExposeOnlyTenantAndKnownSetupFailures(t *testing.T) {
+	rawStack := "file:///tmp/function.mjs:1\nError: tenant boom\n    at /tmp/function.mjs:1:1"
+	typeName, message := isolatedPublicError(&executor.ToolResult{Error: rawStack, ErrorType: string(isolation.ErrorTypeRuntime)}, nil)
+	if typeName != "runtime" || message != "Error: tenant boom" {
+		t.Fatalf("tenant error = (%q, %q)", typeName, message)
+	}
+
+	internal := errors.New("docker container abc at /private/host/path")
+	typeName, message = isolatedPublicError(&executor.ToolResult{Error: internal.Error()}, internal)
+	if typeName != "executor_error" || message != "function execution failed" {
+		t.Fatalf("internal error leaked: (%q, %q)", typeName, message)
+	}
+
+	unavailable := &envmanager.RuntimeUnavailableError{Runtime: isolation.RuntimeDeno, Image: "runtime:test", Cause: internal}
+	typeName, message = isolatedPublicError(&executor.ToolResult{}, unavailable)
+	if typeName != "setup" || message != "runtime deno is not available in image runtime:test" || strings.Contains(message, "private") {
+		t.Fatalf("runtime error = (%q, %q)", typeName, message)
+	}
+}
+
+func TestBuildFunctionConfigKeepsNetworkPolicy(t *testing.T) {
+	fn := testFunction("network", "tenant-a", "network", true)
+	fn.NetworkMode = sql.NullString{String: "whitelist", Valid: true}
+	fn.AllowedHosts = []string{"pypi.org", "10.0.0.0/8"}
+	config := buildFunctionConfig(fn)
+	if config.NetworkMode != "whitelist" || len(config.AllowedHosts) != 2 {
+		t.Fatalf("network config = %+v", config)
 	}
 }
 

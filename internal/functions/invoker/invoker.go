@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/functions/executor"
+	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
@@ -175,6 +176,17 @@ func (i *Invoker) HasExecutor(mode executor.ExecutionMode) bool {
 	return i != nil && i.registry.HasExecutor(mode)
 }
 
+// RetireFunctionEnvironments prevents stale persistent environments from
+// accepting calls after a function is disabled or deleted.
+func (i *Invoker) RetireFunctionEnvironments(tenantID, functionID string) {
+	if i == nil || i.registry == nil {
+		return
+	}
+	if retiree, ok := i.registry.Executor(executor.ModeIsolated).(interface{ RetireFunction(string, string) }); ok {
+		retiree.RetireFunction(tenantID, functionID)
+	}
+}
+
 func (i *Invoker) Lookup(ctx context.Context, req Request) (*functionsquery.FunctionReadModel, error) {
 	if i == nil || i.lookup == nil {
 		return nil, ErrFunctionNotFound
@@ -314,7 +326,7 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 	if toolResult.DurationMs <= 0 {
 		toolResult.DurationMs = time.Since(startedAt).Milliseconds()
 	}
-	if toolResult.Error == "" && executionErr != nil {
+	if toolResult.Error == "" && executionErr != nil && config.Mode != executor.ModeIsolated {
 		toolResult.Error = executionErr.Error()
 	}
 	toolResult.Error = boundExecutionError(config, args, toolResult.Error)
@@ -322,12 +334,20 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 	errorType := toolResult.ErrorType
 	errorMessage := ""
 	if !toolResult.Success || executionErr != nil {
-		errorMessage = toolResult.Error
-		if errorType == "" {
+		if config.Mode == executor.ModeIsolated {
+			errorType, errorMessage = isolatedPublicError(toolResult, executionErr)
 			if executionErr != nil {
-				errorType = "executor_error"
-			} else {
-				errorType = "execution_error"
+				toolResult.Error = "function execution failed"
+				toolResult.ErrorType = "executor_error"
+			}
+		} else {
+			errorMessage = toolResult.Error
+			if errorType == "" {
+				if executionErr != nil {
+					errorType = "executor_error"
+				} else {
+					errorType = "execution_error"
+				}
 			}
 		}
 	}
@@ -344,6 +364,49 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		ErrorMessage:   errorMessage,
 		DurationMs:     toolResult.DurationMs,
 	}, nil
+}
+
+func isolatedPublicError(result *executor.ToolResult, executionErr error) (string, string) {
+	var unavailable *envmanager.RuntimeUnavailableError
+	if errors.As(executionErr, &unavailable) {
+		return string(isolation.ErrorTypeSetup), unavailable.Error()
+	}
+	if executionErr != nil {
+		return "executor_error", "function execution failed"
+	}
+	switch isolation.ErrorType(result.ErrorType) {
+	case isolation.ErrorTypeTimeout:
+		return result.ErrorType, "execution timeout exceeded"
+	case isolation.ErrorTypeSetup, isolation.ErrorTypePackage:
+		return result.ErrorType, result.Error
+	case isolation.ErrorTypeRuntime, isolation.ErrorTypeSyntax, isolation.ErrorTypeOOM:
+		return result.ErrorType, tenantCodeErrorMessage(result.Error)
+	default:
+		return "execution_error", "function execution failed"
+	}
+}
+
+func tenantCodeErrorMessage(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "function execution failed"
+	}
+	lines := strings.Split(raw, "\n")
+	for index := len(lines) - 1; index >= 0; index-- {
+		line := strings.TrimSpace(lines[index])
+		if line == "" || strings.HasPrefix(line, "at ") || strings.Contains(line, "throw new ") {
+			continue
+		}
+		if strings.Contains(line, "Error:") || strings.Contains(line, "Exception:") {
+			return line
+		}
+	}
+	for index := len(lines) - 1; index >= 0; index-- {
+		if line := strings.TrimSpace(lines[index]); line != "" && !strings.HasPrefix(line, "at ") {
+			return line
+		}
+	}
+	return raw
 }
 
 func logRefusedInvocation(req Request, err error) {

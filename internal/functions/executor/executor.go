@@ -118,6 +118,13 @@ func (r *Registry) HasExecutor(mode ExecutionMode) bool {
 	return ok
 }
 
+// Executor returns the executor registered for a mode.
+func (r *Registry) Executor(mode ExecutionMode) Executor {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.executors[mode]
+}
+
 // Execute routes the tool call to the appropriate executor.
 func (r *Registry) Execute(ctx context.Context, execCtx *ExecutionContext, config *FunctionConfig, toolCall *ToolCall) (*ToolResult, error) {
 	r.mu.RLock()
