@@ -2,6 +2,7 @@
 package status
 
 import (
+	"errors"
 	"fmt"
 
 	"connectrpc.com/connect"
@@ -47,7 +48,13 @@ func run(cmd *cobra.Command) error {
 
 	lines := make([]line, 0, 7)
 	identity, identityErr := factory.Whoami(cmd.Context())
-	if identityErr != nil {
+	if errors.Is(identityErr, client.ErrNoUserSession) {
+		org := session.OrgID
+		if org == "" {
+			org = "set by the API key"
+		}
+		lines = append(lines, available("Logged in", "with an API key"), available("Organization", org))
+	} else if identityErr != nil {
 		lines = append(lines, unavailable("Logged in", identityErr.Error()), unavailable("Organization", identityErr.Error()))
 	} else {
 		who := identity.Email

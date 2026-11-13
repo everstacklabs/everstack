@@ -55,7 +55,11 @@ func newLogsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "logs <name|id>",
 		Short: "List function execution records",
-		Long:  "List execution records with input and output previews; this is not a live stdout stream.",
+		Long: strings.TrimSpace(`
+List execution records with input and output previews; this is not a live stdout stream.
+
+With --follow, the most recent records are printed first (up to --limit), then new
+ones as they finish, until you press Ctrl-C.`),
 		Example: "  " + strings.TrimSpace(`
   evs functions logs summarize
   evs functions logs summarize --execution exec_123

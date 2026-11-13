@@ -263,6 +263,10 @@ func (f *Factory) Memory() memorypbconnect.MemoryServiceClient {
 	return memorypbconnect.NewMemoryServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
+// ErrNoUserSession means the credential is valid but is not tied to a person,
+// which is what an API key looks like to the identity endpoint.
+var ErrNoUserSession = errors.New("this credential is an API key, not a signed-in person")
+
 // Whoami calls the CLI identity endpoint, which supports both API keys and
 // device-auth Bearer tokens.
 func (f *Factory) Whoami(ctx context.Context) (*WhoamiResult, error) {
@@ -272,7 +276,7 @@ func (f *Factory) Whoami(ctx context.Context) (*WhoamiResult, error) {
 	}
 	identity := resp.Msg
 	if identity.GetUserId() == "" {
-		return nil, fmt.Errorf("server returned an empty session")
+		return nil, ErrNoUserSession
 	}
 	return &WhoamiResult{
 		UserID:  identity.GetUserId(),

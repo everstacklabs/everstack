@@ -162,7 +162,17 @@ func newDeployCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "deploy <name>",
 		Short: "Deploy a function",
-		Long:  "Deploy a webhook, proxy, or isolated-code function to Everstack.",
+		Long: strings.TrimSpace(`
+Deploy a webhook, proxy, or isolated-code function to Everstack.
+
+Isolated-code functions run your source in a sandbox. Runtimes: node, python, deno.
+The function receives the input object and returns a JSON-serializable value:
+
+  Node    export default async function (input) { return { sum: input.a + input.b } }
+  Python  def handler(input): return {"upper": input["text"].upper()}
+
+Functions have no network access unless you pass --network allow, or
+--network whitelist with one --allow-host per host. Packages need network access.`),
 		Example: "  " + strings.TrimSpace(`
   evs functions deploy summarize --mode isolated --runtime python -f function.py
   evs functions deploy webhook --mode webhook --url https://example.com/hook --method POST
@@ -233,7 +243,7 @@ func newDeployCmd() *cobra.Command {
 	cmd.Flags().StringVar(&description, "description", "", "function description")
 	cmd.Flags().StringVar(&modeName, "mode", "", "execution mode: webhook, proxy, or isolated")
 	cmd.Flags().StringVarP(&file, "file", "f", "", "function source file, or - for stdin")
-	cmd.Flags().StringVar(&runtimeName, "runtime", "", "isolated runtime name")
+	cmd.Flags().StringVar(&runtimeName, "runtime", "", "isolated runtime: node, python or deno")
 	cmd.Flags().StringSliceVar(&packages, "package", nil, "isolated runtime package (repeatable)")
 	cmd.Flags().StringVar(&networkMode, "network", "deny", "isolated network mode: deny, allow, or whitelist")
 	cmd.Flags().StringSliceVar(&allowedHosts, "allow-host", nil, "host allowed in whitelist network mode (repeatable)")
