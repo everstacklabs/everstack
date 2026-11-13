@@ -51,3 +51,24 @@ func TestFunctionProjectionsPersistNetworkPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFunctionUpdateProjectionPreservesOmittedNetworkPolicy(t *testing.T) {
+	raw, mock, err := sqlmock.New(sqlmock.ValueConverterOption(functionArrayConverter{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	manager := NewProjectionManager(sqlx.NewDb(raw, "sqlmock"), nil)
+	update, _ := json.Marshal(map[string]interface{}{
+		"id": "function-a", "tenant_id": "tenant-a", "updated_at": "2026-11-13T12:01:00Z",
+		"isolated": map[string]interface{}{"runtime": "python3", "code": "pass", "packages": []interface{}{"requests"}},
+	})
+	mock.ExpectExec(`(?s)UPDATE functions SET updated_at = .*runtime = .*code = .*packages = .*WHERE id = .*tenant_id =`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := manager.handleFunctionUpdated(context.Background(), Event{Payload: update}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -26,10 +26,20 @@ const (
 )
 
 type stubFunctionInvoker struct {
-	result  *functioninvoker.Result
-	err     error
-	request functioninvoker.Request
-	calls   int
+	result          *functioninvoker.Result
+	err             error
+	request         functioninvoker.Request
+	calls           int
+	retired         int
+	disabledRetired int
+}
+
+func (s *stubFunctionInvoker) RetireFunctionEnvironments(string, string) {
+	s.retired++
+}
+
+func (s *stubFunctionInvoker) RetireDisabledFunctionEnvironments(string, string) {
+	s.disabledRetired++
 }
 
 func (s *stubFunctionInvoker) Invoke(_ context.Context, request functioninvoker.Request) (*functioninvoker.Result, error) {

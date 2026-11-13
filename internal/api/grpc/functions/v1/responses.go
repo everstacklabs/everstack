@@ -66,7 +66,14 @@ func updateResponseFallback(current *functionspb.Function, req *functionspb.Upda
 		updated.Isolated = proto.Clone(req.GetIsolated()).(*functionspb.IsolatedConfig)
 		updated.Isolated.DockerHost = ""
 		if updated.Isolated.NetworkMode == "" {
-			updated.Isolated.NetworkMode = "deny"
+			if current.GetIsolated() != nil {
+				updated.Isolated.NetworkMode = current.GetIsolated().GetNetworkMode()
+				updated.Isolated.AllowedHosts = append([]string(nil), current.GetIsolated().GetAllowedHosts()...)
+			} else {
+				updated.Isolated.NetworkMode = "deny"
+			}
+		} else if updated.Isolated.NetworkMode == "deny" {
+			updated.Isolated.AllowedHosts = nil
 		}
 	}
 	if req.TimeoutMs != nil {
@@ -97,12 +104,44 @@ func updateIsVisible(model *functionsquery.FunctionReadModel, req *functionspb.U
 	}
 	if isolated := req.GetIsolated(); isolated != nil {
 		mode := isolated.GetNetworkMode()
+		hosts := isolated.GetAllowedHosts()
 		if mode == "" {
-			mode = "deny"
+			mode = model.NetworkMode.String
+			hosts = model.AllowedHosts
+		} else if mode == "deny" {
+			hosts = nil
 		}
-		if model.Runtime.String != isolated.GetRuntime() || model.Code.String != isolated.GetCode() || !reflect.DeepEqual([]string(model.Packages), isolated.GetPackages()) || model.NetworkMode.String != mode || !reflect.DeepEqual([]string(model.AllowedHosts), isolated.GetAllowedHosts()) {
+		if model.Runtime.String != isolated.GetRuntime() || model.Code.String != isolated.GetCode() || !reflect.DeepEqual([]string(model.Packages), isolated.GetPackages()) || model.NetworkMode.String != mode || !reflect.DeepEqual([]string(model.AllowedHosts), hosts) {
 			return false
 		}
 	}
 	return true
+}
+
+func updateRequiresEnvironmentRetirement(current *functionsquery.FunctionReadModel, req *functionspb.UpdateFunctionRequest) bool {
+	if current == nil {
+		return true
+	}
+	if req.Mode != nil && req.GetMode() != functionspb.ExecutionMode_EXECUTION_MODE_UNSPECIFIED && current.Mode != executionModeToString(req.GetMode()) {
+		return true
+	}
+	if req.MemoryMb != nil && current.MemoryMB != req.GetMemoryMb() {
+		return true
+	}
+	isolated := req.GetIsolated()
+	if isolated == nil {
+		return false
+	}
+	if current.Runtime.String != isolated.GetRuntime() || current.Code.String != isolated.GetCode() || !reflect.DeepEqual([]string(current.Packages), isolated.GetPackages()) {
+		return true
+	}
+	if isolated.GetNetworkMode() == "" {
+		return false
+	}
+	mode := isolated.GetNetworkMode()
+	hosts := isolated.GetAllowedHosts()
+	if mode == "deny" {
+		hosts = nil
+	}
+	return current.NetworkMode.String != mode || !reflect.DeepEqual([]string(current.AllowedHosts), hosts)
 }

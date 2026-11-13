@@ -84,12 +84,13 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 		if validationErr != nil {
 			return nil, validationErr
 		}
+		allowedHosts := append([]string(nil), req.Msg.GetIsolated().GetAllowedHosts()...)
 		isolatedCfg = &functionscmd.IsolatedConfig{
 			Runtime:      req.Msg.GetIsolated().GetRuntime(),
 			Code:         req.Msg.GetIsolated().GetCode(),
 			Packages:     req.Msg.GetIsolated().GetPackages(),
-			NetworkMode:  networkMode,
-			AllowedHosts: req.Msg.GetIsolated().GetAllowedHosts(),
+			NetworkMode:  &networkMode,
+			AllowedHosts: &allowedHosts,
 		}
 	}
 
@@ -375,7 +376,7 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	}
 	if req.Msg.GetIsolated() != nil {
 		logIgnoredDockerHost(req.Msg.GetIsolated(), "update")
-		networkMode, validationErr := validateIsolatedNetwork(req.Msg.GetIsolated())
+		networkMode, allowedHosts, validationErr := validateIsolatedNetworkUpdate(req.Msg.GetIsolated())
 		if validationErr != nil {
 			return nil, validationErr
 		}
@@ -384,7 +385,7 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 			Code:         req.Msg.GetIsolated().GetCode(),
 			Packages:     req.Msg.GetIsolated().GetPackages(),
 			NetworkMode:  networkMode,
-			AllowedHosts: req.Msg.GetIsolated().GetAllowedHosts(),
+			AllowedHosts: allowedHosts,
 		}
 	}
 
@@ -412,8 +413,17 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
-		retiree.RetireFunctionEnvironments(tenantID, req.Msg.GetId())
+	disabled := req.Msg.Enabled != nil && !req.Msg.GetEnabled()
+	if disabled {
+		if retiree, ok := s.invoker.(interface{ RetireDisabledFunctionEnvironments(string, string) }); ok {
+			retiree.RetireDisabledFunctionEnvironments(tenantID, req.Msg.GetId())
+		} else if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
+			retiree.RetireFunctionEnvironments(tenantID, req.Msg.GetId())
+		}
+	} else if updateRequiresEnvironmentRetirement(current, req.Msg) {
+		if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
+			retiree.RetireFunctionEnvironments(tenantID, req.Msg.GetId())
+		}
 	}
 
 	function := updateResponseFallback(readModelToProto(current), req.Msg)
@@ -452,7 +462,9 @@ func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functi
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
+	if retiree, ok := s.invoker.(interface{ RetireDisabledFunctionEnvironments(string, string) }); ok {
+		retiree.RetireDisabledFunctionEnvironments(tenantID, req.Msg.GetId())
+	} else if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
 		retiree.RetireFunctionEnvironments(tenantID, req.Msg.GetId())
 	}
 
