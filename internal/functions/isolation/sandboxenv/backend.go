@@ -310,6 +310,13 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 	} else {
 		b.execLogger.LogExecutionCompleted(req, result, warm)
 	}
+	if errors.Is(err, sandbox.ErrAllowlistedNetworkUnavailable) {
+		return &isolation.ExecutionResult{
+			Success:   false,
+			Error:     sandbox.ErrAllowlistedNetworkUnavailable.Error(),
+			ErrorType: isolation.ErrorTypeSetup,
+		}, nil
+	}
 	return result, err
 }
 

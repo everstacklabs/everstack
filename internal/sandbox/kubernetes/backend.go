@@ -414,6 +414,9 @@ func (b *KubernetesBackend) Destroy(ctx context.Context, id string) error {
 
 	name := podName(id)
 	gracePeriod := int64(5)
+	if sandbox.IsFunctionEnvironmentID(id) {
+		gracePeriod = 0
+	}
 
 	// Delete the pod
 	err := b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, name, metav1.DeleteOptions{

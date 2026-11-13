@@ -25,6 +25,7 @@ type fakeSandboxBackend struct {
 	execOnce           sync.Once
 	runtimeCalls       []sandbox.ExecRequest
 	destroyContextErrs []error
+	createErr          error
 }
 
 func (f *fakeSandboxBackend) Name() string { return "fake" }
@@ -32,9 +33,34 @@ func (f *fakeSandboxBackend) Name() string { return "fake" }
 func (f *fakeSandboxBackend) Create(_ context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
 	f.created = append(f.created, id)
 	f.createdConfigs = append(f.createdConfigs, cfg)
 	return &sandbox.Instance{ID: id, Config: cfg, CreatedAt: time.Now()}, nil
+}
+
+func TestWhitelistWithoutEgressReturnsSafeSetupError(t *testing.T) {
+	fake := &fakeSandboxBackend{createErr: sandbox.ErrAllowlistedNetworkUnavailable}
+	backend, err := New(fake, "docker", DefaultConfig())
+	if err != nil {
+		t.Fatalf("new backend: %v", err)
+	}
+	t.Cleanup(func() { _ = backend.Stop(context.Background()) })
+	req := functionRequest()
+	req.NetworkMode = isolation.NetworkWhitelist
+	result, err := backend.Execute(context.Background(), req)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if result == nil || result.Success || result.ErrorType != isolation.ErrorTypeSetup {
+		t.Fatalf("result = %+v", result)
+	}
+	want := "Allowlisted network access is not available on this gateway: no egress controller is configured."
+	if result.Error != want {
+		t.Fatalf("error = %q, want %q", result.Error, want)
+	}
 }
 
 func (f *fakeSandboxBackend) Exec(_ context.Context, _ string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {

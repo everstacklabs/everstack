@@ -22,6 +22,10 @@ var ErrSandboxNotRunning = errors.New("sandbox is not running")
 // sandbox as gone.
 var ErrSandboxRouteMissing = errors.New("sandbox route is missing")
 
+// ErrAllowlistedNetworkUnavailable is safe to return to a function owner when
+// whitelist enforcement cannot be provided by the configured sandbox backend.
+var ErrAllowlistedNetworkUnavailable = errors.New("Allowlisted network access is not available on this gateway: no egress controller is configured.")
+
 // Status represents the lifecycle state of a sandbox instance.
 type Status string
 

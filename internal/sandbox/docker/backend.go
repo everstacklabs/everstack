@@ -45,6 +45,8 @@ type DockerBackend struct {
 	proxyMu     sync.Mutex
 	portProxies map[string]map[int]*portProxy // sandbox ID → port → proxy
 	egress      egress.Controller             // optional egress sidecar controller
+	stop        func(context.Context, string, container.StopOptions) error
+	remove      func(context.Context, string, container.RemoveOptions) error
 }
 
 // DockerConfig holds configuration for the Docker sandbox backend.
@@ -367,7 +369,7 @@ func (b *DockerBackend) startEgressControl(ctx context.Context, id string, confi
 		return nil
 	}
 	if b.egress == nil {
-		return fmt.Errorf("docker whitelist egress controller not configured")
+		return sandbox.ErrAllowlistedNetworkUnavailable
 	}
 	if err := b.egress.Start(ctx, id, egress.EgressConfig{
 		Mode:         egress.EgressWhitelist,
@@ -729,18 +731,34 @@ func (b *DockerBackend) Destroy(ctx context.Context, id string) error {
 	}
 	b.logsMu.Unlock()
 
-	timeout := 5
-	if err := b.client.ContainerStop(ctx, id, container.StopOptions{Timeout: &timeout}); err != nil {
-		logger.WithFields("sandbox_id", id, "error", err.Error()).
-			Debug("docker_sandbox: stop failed, forcing remove")
+	if !sandbox.IsFunctionEnvironmentID(id) {
+		timeout := 5
+		if err := b.stopContainer(ctx, id, container.StopOptions{Timeout: &timeout}); err != nil {
+			logger.WithFields("sandbox_id", id, "error", err.Error()).
+				Debug("docker_sandbox: stop failed, forcing remove")
+		}
 	}
 
-	if err := b.client.ContainerRemove(ctx, id, container.RemoveOptions{Force: true}); err != nil {
+	if err := b.removeContainer(ctx, id, container.RemoveOptions{Force: true}); err != nil {
 		return fmt.Errorf("failed to remove container: %w", err)
 	}
 
 	logger.WithFields("sandbox_id", id).Debug("docker_sandbox: container destroyed")
 	return nil
+}
+
+func (b *DockerBackend) stopContainer(ctx context.Context, id string, options container.StopOptions) error {
+	if b.stop != nil {
+		return b.stop(ctx, id, options)
+	}
+	return b.client.ContainerStop(ctx, id, options)
+}
+
+func (b *DockerBackend) removeContainer(ctx context.Context, id string, options container.RemoveOptions) error {
+	if b.remove != nil {
+		return b.remove(ctx, id, options)
+	}
+	return b.client.ContainerRemove(ctx, id, options)
 }
 
 // Status returns the current state of a sandbox container.
