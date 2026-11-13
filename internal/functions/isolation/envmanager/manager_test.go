@@ -262,6 +262,24 @@ func TestManagerProbesGuestTimeoutOncePerEnvironment(t *testing.T) {
 	}
 }
 
+func TestManagerCleansScratchAfterRuntimeFailure(t *testing.T) {
+	backend := newFakeBackend()
+	backend.dispatchExitCode = 1
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	result, _, err := manager.Invoke(context.Background(), ComputeEnvKey(request), testSpec(request.TenantID, request.FunctionID), request)
+	if err != nil || result == nil || result.Success {
+		t.Fatalf("invoke = result %+v err %v, want runtime failure", result, err)
+	}
+	for _, command := range backend.commands() {
+		if len(command) == 3 && command[0] == "rm" && command[1] == "-rf" {
+			return
+		}
+	}
+	t.Fatal("runtime failure did not remove invocation scratch directory")
+}
+
 func TestTimeoutRetiresEnvironment(t *testing.T) {
 	backend := newFakeBackend()
 	backend.dispatchTimedOut = true

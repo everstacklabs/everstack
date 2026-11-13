@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -258,7 +259,12 @@ func (b *KubernetesBackend) applyRequiredNetworkPolicy(ctx context.Context, podN
 		return nil
 	}
 	if err := b.applyNetworkPolicy(ctx, id, config); err != nil {
-		_ = b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, podName, metav1.DeleteOptions{})
+		if deleteErr := b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, podName, metav1.DeleteOptions{}); deleteErr != nil {
+			return errors.Join(
+				fmt.Errorf("apply sandbox network policy: %w", err),
+				fmt.Errorf("delete pod after network policy failure: %w", deleteErr),
+			)
+		}
 		return fmt.Errorf("apply sandbox network policy: %w", err)
 	}
 	return nil
