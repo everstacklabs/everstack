@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	usagecmd "github.com/everstacklabs/everstack/internal/commands/handlers/usage"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -25,10 +26,12 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 	errorType string,
 	errorMessage string,
 	startedAt time.Time,
-) {
+) bool {
 	if i.db == nil || fn == nil {
-		return
+		return false
 	}
+	recordingCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 
 	completedAt := time.Now().UTC()
 	durationMs := completedAt.Sub(startedAt).Milliseconds()
@@ -47,6 +50,7 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 		}
 		outputPreview = truncatePreview(executor.FormatToolResult(result), 4000)
 	}
+	storedErrorMessage := truncateRunes(errorMessage, 2000)
 
 	const execInsert = `
 		INSERT INTO function_executions (
@@ -59,11 +63,13 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 			$12, $13, $14, $15
 		)
 	`
-	if _, err := i.db.ExecContext(ctx, execInsert,
+	executionInserted := true
+	if _, err := i.db.ExecContext(recordingCtx, execInsert,
 		executionID, fn.ID, requestID, req.TenantID, fn.Mode, string(req.Source), nullableString(req.ToolCallID),
 		startedAt, completedAt, durationMs, success,
-		nullableString(errorType), nullableString(errorMessage), truncateJSONPreview(args, 2000), outputPreview,
+		nullableString(errorType), nullableString(storedErrorMessage), truncateJSONPreview(args, 2000), outputPreview,
 	); err != nil {
+		executionInserted = false
 		logger.WithFields(
 			"function_id", fn.ID,
 			"execution_id", executionID,
@@ -85,7 +91,7 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 		"success":        success,
 		"duration_ms":    durationMs,
 		"error_type":     errorType,
-		"error_message":  errorMessage,
+		"error_message":  storedErrorMessage,
 		"correlation_id": req.CorrelationID,
 	}
 	periodStart := startedAt
@@ -119,8 +125,11 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 		PeriodEnd:      &periodEnd,
 	}
 
+	i.emitBillingUsageCommand(recordingCtx, req, invocationUsage)
+	i.emitBillingUsageCommand(recordingCtx, req, durationUsage)
 	for _, record := range []usage.BillingUsageRecord{invocationUsage, durationUsage} {
 	}
+	return executionInserted
 }
 
 func (i *Invoker) emitBillingUsageCommand(ctx context.Context, req Request, record usage.BillingUsageRecord) {
@@ -152,6 +161,19 @@ func truncatePreview(value string, max int) string {
 		return value
 	}
 	return value[:max]
+}
+
+func truncateRunes(value string, max int) string {
+	if max <= 0 || utf8.RuneCountInString(value) <= max {
+		return value
+	}
+	const marker = " [truncated]"
+	markerRunes := []rune(marker)
+	if max <= len(markerRunes) {
+		return string(markerRunes[:max])
+	}
+	runes := []rune(value)
+	return string(runes[:max-len(markerRunes)]) + marker
 }
 
 func nullableString(value string) interface{} {

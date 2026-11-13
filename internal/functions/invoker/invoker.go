@@ -12,6 +12,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/functions/executor"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -225,6 +226,9 @@ func (i *Invoker) ListEnabledFunctionNames(ctx context.Context, tenantID string,
 func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 	fn, err := i.Lookup(ctx, req)
 	if err != nil {
+		if errors.Is(err, ErrFunctionNotFound) || errors.Is(err, ErrFunctionDisabled) {
+			logRefusedInvocation(req, err)
+		}
 		return nil, err
 	}
 
@@ -237,13 +241,17 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 
 	args, inputErr := normalizeArguments(req.Arguments)
 	if inputErr != nil {
+		if errors.Is(inputErr, ErrInputTooLarge) {
+			logRefusedInvocation(req, inputErr)
+			return nil, inputErr
+		}
 		i.recordFunctionExecutionAndUsage(ctx, req, fn, executionID, requestID, args, nil, "validation_error", inputErr.Error(), startedAt)
 		return nil, inputErr
 	}
 
 	if !i.acquire(req.TenantID) {
 		limitErr := &ConcurrencyLimitError{Limit: i.maxConcurrent}
-		i.recordFunctionExecutionAndUsage(ctx, req, fn, executionID, requestID, args, nil, "concurrency_limit", limitErr.Error(), startedAt)
+		logRefusedInvocation(req, limitErr)
 		return nil, limitErr
 	}
 	defer i.release(req.TenantID)
@@ -254,7 +262,7 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 	}
 	if !i.registry.HasExecutor(config.Mode) {
 		execErr := &NoExecutorError{Mode: config.Mode}
-		i.recordFunctionExecutionAndUsage(ctx, req, fn, executionID, requestID, args, nil, "executor_unavailable", execErr.Error(), startedAt)
+		logRefusedInvocation(req, execErr)
 		return nil, execErr
 	}
 
@@ -293,6 +301,7 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 	if toolResult.DurationMs <= 0 {
 		toolResult.DurationMs = time.Since(startedAt).Milliseconds()
 	}
+	toolResult.Error = boundExecutionError(config, args, toolResult.Error)
 
 	errorType := toolResult.ErrorType
 	errorMessage := ""
@@ -310,7 +319,9 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		}
 	}
 
-	i.recordFunctionExecutionAndUsage(ctx, req, fn, executionID, requestID, args, toolResult, errorType, errorMessage, startedAt)
+	if !i.recordFunctionExecutionAndUsage(ctx, req, fn, executionID, requestID, args, toolResult, errorType, errorMessage, startedAt) {
+		executionID = ""
+	}
 	return &Result{
 		ExecutionID:    executionID,
 		Function:       fn,
@@ -320,6 +331,60 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		ErrorMessage:   errorMessage,
 		DurationMs:     toolResult.DurationMs,
 	}, nil
+}
+
+func logRefusedInvocation(req Request, err error) {
+	logger.WithFields(
+		"tenant_id", req.TenantID,
+		"function_id", req.FunctionID,
+		"function_name", req.FunctionName,
+		"source", req.Source,
+		"reason", err.Error(),
+	).Debug("function invoker: refused invocation")
+}
+
+func boundExecutionError(config *executor.FunctionConfig, args map[string]interface{}, message string) string {
+	if message == "" {
+		return ""
+	}
+	for _, value := range configuredHeaderValues(config, args) {
+		if value != "" {
+			message = strings.ReplaceAll(message, value, "[redacted]")
+		}
+	}
+	return truncateRunes(message, 8000)
+}
+
+func configuredHeaderValues(config *executor.FunctionConfig, args map[string]interface{}) []string {
+	values := make([]string, 0, len(config.WebhookHeaders)+len(config.ProxyHeaderMapping))
+	for _, value := range config.WebhookHeaders {
+		values = append(values, value)
+	}
+	for _, path := range config.ProxyHeaderMapping {
+		if strings.HasPrefix(path, "$") {
+			values = append(values, strings.TrimPrefix(path, "$"))
+			continue
+		}
+		if value := mappedStringValue(args, path); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+func mappedStringValue(args map[string]interface{}, path string) string {
+	var current interface{} = args
+	for _, part := range strings.Split(path, ".") {
+		values, ok := current.(map[string]interface{})
+		if !ok {
+			return ""
+		}
+		current = values[part]
+	}
+	if current == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v", current)
 }
 
 func safeExecute(registry *executor.Registry, ctx context.Context, execCtx *executor.ExecutionContext, config *executor.FunctionConfig, call *executor.ToolCall) (result *executor.ToolResult, err error) {

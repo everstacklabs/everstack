@@ -3,7 +3,9 @@ package invoker
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,11 +23,16 @@ type fakeLookup struct {
 	byName        map[string]*functionsquery.FunctionReadModel
 	fallback      *functionsquery.FunctionReadModel
 	fallbackFlags []bool
+	byIDErr       error
+	byNameErr     error
 }
 
 func lookupKey(tenant, value string) string { return tenant + "\x00" + value }
 
 func (f *fakeLookup) GetFunctionByID(_ context.Context, id, tenantID string) (*functionsquery.FunctionReadModel, error) {
+	if f.byIDErr != nil {
+		return nil, f.byIDErr
+	}
 	if fn := f.byID[lookupKey(tenantID, id)]; fn != nil {
 		return fn, nil
 	}
@@ -36,6 +43,9 @@ func (f *fakeLookup) GetFunctionByName(_ context.Context, name, tenantID string,
 	f.mu.Lock()
 	f.fallbackFlags = append(f.fallbackFlags, allowFallback)
 	f.mu.Unlock()
+	if f.byNameErr != nil {
+		return nil, f.byNameErr
+	}
 	if fn := f.byName[lookupKey(tenantID, name)]; fn != nil {
 		return fn, nil
 	}
@@ -43,6 +53,13 @@ func (f *fakeLookup) GetFunctionByName(_ context.Context, name, tenantID string,
 		return f.fallback, nil
 	}
 	return nil, sql.ErrNoRows
+}
+
+type stringArgumentMatch func(string) bool
+
+func (match stringArgumentMatch) Match(value driver.Value) bool {
+	text, ok := value.(string)
+	return ok && match(text)
 }
 
 func (f *fakeLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]string, error) {
@@ -252,6 +269,201 @@ func TestInvokerRecordsExecutionAndUsageOnceWithSource(t *testing.T) {
 	})
 	if err != nil || result == nil || result.ExecutionID == "" {
 		t.Fatalf("result = %+v, err = %v", result, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvokerRefusedCallsDoNotRecordExecutionOrUsage(t *testing.T) {
+	enabled := testFunction("fn-enabled", "tenant-a", "enabled", true)
+	disabled := testFunction("fn-disabled", "tenant-a", "disabled", false)
+
+	tests := []struct {
+		name  string
+		setup func(*Invoker)
+		req   Request
+		want  error
+	}{
+		{
+			name: "function not found",
+			req:  Request{TenantID: "tenant-a", FunctionID: "missing", Source: SourceAPI, Arguments: map[string]interface{}{}},
+			want: ErrFunctionNotFound,
+		},
+		{
+			name: "function disabled",
+			req:  Request{TenantID: "tenant-a", FunctionID: disabled.ID, Source: SourceAPI, Arguments: map[string]interface{}{}},
+			want: ErrFunctionDisabled,
+		},
+		{
+			name: "input too large",
+			req:  Request{TenantID: "tenant-a", FunctionID: enabled.ID, Source: SourceAPI, Arguments: make([]byte, MaxInputBytes+1)},
+			want: ErrInputTooLarge,
+		},
+		{
+			name: "concurrency limit",
+			setup: func(invoker *Invoker) {
+				invoker.active["tenant-a"] = invoker.maxConcurrent
+			},
+			req:  Request{TenantID: "tenant-a", FunctionID: enabled.ID, Source: SourceAPI, Arguments: map[string]interface{}{}},
+			want: ErrTooManyConcurrent,
+		},
+		{
+			name: "executor unavailable",
+			req:  Request{TenantID: "tenant-a", FunctionID: enabled.ID, Source: SourceAPI, Arguments: map[string]interface{}{}},
+			want: ErrNoExecutorAvailable,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, forbiddenInsert := range []string{`INSERT INTO function_executions`, `INSERT INTO billing_usage_records`} {
+				rawDB, mock, err := sqlmock.New()
+				if err != nil {
+					t.Fatal(err)
+				}
+				db := sqlx.NewDb(rawDB, "sqlmock")
+				lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{
+					lookupKey("tenant-a", enabled.ID):  enabled,
+					lookupKey("tenant-a", disabled.ID): disabled,
+				}}
+				registry := executor.NewRegistry()
+				if test.name != "executor unavailable" {
+					registry.RegisterExecutor(&fakeExecutor{mode: executor.ModeWebhook, fn: func(context.Context, map[string]interface{}) (*executor.ToolResult, error) {
+						t.Fatal("executor called for refused invocation")
+						return nil, nil
+					}})
+				}
+				invoker := New(db, registry, Config{Lookup: lookup, MaxConcurrentPerTenant: 1})
+				if test.setup != nil {
+					test.setup(invoker)
+				}
+				mock.ExpectExec(forbiddenInsert).WillReturnResult(sqlmock.NewResult(1, 1))
+				_, invokeErr := invoker.Invoke(context.Background(), test.req)
+				if !errors.Is(invokeErr, test.want) {
+					t.Fatalf("Invoke() error = %v, want %v", invokeErr, test.want)
+				}
+				if expectationsErr := mock.ExpectationsWereMet(); expectationsErr == nil {
+					t.Fatalf("refused invocation performed forbidden insert matching %q", forbiddenInsert)
+				}
+				_ = rawDB.Close()
+			}
+		})
+	}
+}
+
+func TestInvokerRecordsMalformedArgumentsAsValidationFailure(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	fn := testFunction("fn", "tenant-a", "fn", true)
+	lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{lookupKey("tenant-a", fn.ID): fn}}
+	invoker := New(db, executor.NewRegistry(), Config{Lookup: lookup})
+	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(
+		sqlmock.AnyArg(), fn.ID, sqlmock.AnyArg(), "tenant-a", "webhook", "tool", "call-1",
+		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false,
+		"validation_error", sqlmock.AnyArg(), `null`, "",
+	).WillReturnResult(sqlmock.NewResult(1, 1))
+
+	_, invokeErr := invoker.Invoke(context.Background(), Request{
+		TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceTool, ToolCallID: "call-1", Arguments: `{not-json}`,
+	})
+	if !errors.Is(invokeErr, ErrInvalidArguments) {
+		t.Fatalf("Invoke() error = %v, want invalid arguments", invokeErr)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvokerRecordingSurvivesCallerCancellation(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	fn := testFunction("fn", "tenant-a", "fn", true)
+	lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{lookupKey("tenant-a", fn.ID): fn}}
+	ctx, cancel := context.WithCancel(context.Background())
+	registry := executor.NewRegistry()
+	registry.RegisterExecutor(&fakeExecutor{mode: executor.ModeWebhook, fn: func(context.Context, map[string]interface{}) (*executor.ToolResult, error) {
+		cancel()
+		return &executor.ToolResult{Success: true, Content: "side effect completed"}, nil
+	}})
+	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectExec(`INSERT INTO function_executions`).WillReturnResult(sqlmock.NewResult(1, 1))
+
+	result, invokeErr := invoker.Invoke(ctx, Request{TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, Arguments: map[string]interface{}{}})
+	if invokeErr != nil || result == nil || !result.ToolResult.Success {
+		t.Fatalf("result = %+v, err = %v", result, invokeErr)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvokerBoundsAndRedactsExecutionErrors(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	const secret = "configured-header-secret"
+	fn := testFunction("fn", "tenant-a", "fn", true)
+	fn.WebhookHeaders = []byte(`{"Authorization":"configured-header-secret"}`)
+	lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{lookupKey("tenant-a", fn.ID): fn}}
+	registry := executor.NewRegistry()
+	registry.RegisterExecutor(&fakeExecutor{mode: executor.ModeWebhook, fn: func(context.Context, map[string]interface{}) (*executor.ToolResult, error) {
+		return &executor.ToolResult{Success: false, Error: "upstream: " + secret + strings.Repeat("界", 9000)}, errors.New("webhook returned status 500")
+	}})
+	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(
+		sqlmock.AnyArg(), fn.ID, sqlmock.AnyArg(), "tenant-a", "webhook", "api", nil,
+		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false,
+		"executor_error", stringArgumentMatch(func(value string) bool {
+			return len([]rune(value)) <= 2000 && strings.HasSuffix(value, " [truncated]") && !strings.Contains(value, secret)
+		}), `{}`, sqlmock.AnyArg(),
+	).WillReturnResult(sqlmock.NewResult(1, 1))
+
+	result, invokeErr := invoker.Invoke(context.Background(), Request{TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, Arguments: map[string]interface{}{}})
+	if invokeErr != nil || result == nil || result.ToolResult == nil {
+		t.Fatalf("result = %+v, err = %v", result, invokeErr)
+	}
+	if got := result.ToolResult.Error; len([]rune(got)) > 8000 || !strings.HasSuffix(got, " [truncated]") || strings.Contains(got, secret) {
+		t.Fatalf("returned error was not safely bounded and redacted: runes=%d contains_secret=%v suffix=%q", len([]rune(got)), strings.Contains(got, secret), got[len(got)-20:])
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvokerReturnsEmptyExecutionIDWhenExecutionInsertFails(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	fn := testFunction("fn", "tenant-a", "fn", true)
+	lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{lookupKey("tenant-a", fn.ID): fn}}
+	registry := executor.NewRegistry()
+	registry.RegisterExecutor(&fakeExecutor{mode: executor.ModeWebhook, fn: func(context.Context, map[string]interface{}) (*executor.ToolResult, error) {
+		return &executor.ToolResult{Success: true, Content: "done"}, nil
+	}})
+	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectExec(`INSERT INTO function_executions`).WillReturnError(errors.New("function deleted"))
+
+	result, invokeErr := invoker.Invoke(context.Background(), Request{TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, Arguments: map[string]interface{}{}})
+	if invokeErr != nil || result == nil {
+		t.Fatalf("result = %+v, err = %v", result, invokeErr)
+	}
+	if result.ExecutionID != "" {
+		t.Fatalf("execution id = %q, want empty after insert failure", result.ExecutionID)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
