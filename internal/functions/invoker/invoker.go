@@ -40,7 +40,7 @@ var (
 	ErrInputTooLarge       = errors.New("function input is too large")
 	ErrTooManyConcurrent   = errors.New("too many concurrent function executions")
 	ErrNoExecutorAvailable = errors.New("no executor available for function mode")
-	ErrEnvironmentCapacity = errors.New("function execution capacity is exhausted")
+	ErrEnvironmentCapacity = errors.New("function environment capacity reached")
 	ErrTenantRequired      = errors.New("function invocation requires a tenant")
 	ErrInvalidArguments    = errors.New("invalid function arguments")
 	ErrInvalidSource       = errors.New("invalid function invocation source")

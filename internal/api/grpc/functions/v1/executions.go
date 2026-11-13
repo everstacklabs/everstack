@@ -185,8 +185,10 @@ func mapInvokeError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("function is disabled"))
 	case errors.Is(err, functioninvoker.ErrInputTooLarge), errors.Is(err, functioninvoker.ErrInvalidArguments):
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("function input is invalid or too large"))
-	case errors.Is(err, functioninvoker.ErrTooManyConcurrent), errors.Is(err, functioninvoker.ErrEnvironmentCapacity):
+	case errors.Is(err, functioninvoker.ErrTooManyConcurrent):
 		return connect.NewError(connect.CodeResourceExhausted, errors.New("function execution capacity is exhausted"))
+	case errors.Is(err, functioninvoker.ErrEnvironmentCapacity):
+		return connect.NewError(connect.CodeResourceExhausted, errors.New("function environment capacity reached"))
 	case errors.Is(err, functioninvoker.ErrNoExecutorAvailable):
 		var unavailable *functioninvoker.NoExecutorError
 		if errors.As(err, &unavailable) && unavailable.Mode == "isolated" {

@@ -49,7 +49,7 @@ func TestInvokeFunctionMapsTypedErrors(t *testing.T) {
 		{name: "disabled", err: functioninvoker.ErrFunctionDisabled, wantCode: connect.CodeFailedPrecondition},
 		{name: "input too large", err: &functioninvoker.InputTooLargeError{Size: functioninvoker.MaxInputBytes + 1, Limit: functioninvoker.MaxInputBytes}, wantCode: connect.CodeInvalidArgument},
 		{name: "concurrency", err: &functioninvoker.ConcurrencyLimitError{Limit: 20}, wantCode: connect.CodeResourceExhausted},
-		{name: "environment capacity", err: functioninvoker.ErrEnvironmentCapacity, wantCode: connect.CodeResourceExhausted},
+		{name: "environment capacity", err: functioninvoker.ErrEnvironmentCapacity, wantCode: connect.CodeResourceExhausted, wantMessage: "function environment capacity reached"},
 		{
 			name:        "code backend unavailable",
 			err:         &functioninvoker.NoExecutorError{Mode: executor.ModeIsolated},
