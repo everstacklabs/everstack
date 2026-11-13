@@ -345,7 +345,7 @@ func TestInvokeFailedExecutionAndJSONOutput(t *testing.T) {
 		ExecutionId: "exec-json", Success: true, Result: result, DurationMs: 12,
 	}}
 	jsonServer := newFunctionsServer(t, jsonHandler)
-	stdout, stderr, err = executeFunctions(t, jsonServer.URL, strings.NewReader("{}"), "-o", "json", "invoke", "summarize")
+	stdout, stderr, err = executeFunctions(t, jsonServer.URL, strings.NewReader("{}"), "invoke", "summarize", "--json")
 	if err != nil || stderr != "" {
 		t.Fatalf("stderr=%q err=%v", stderr, err)
 	}
@@ -391,7 +391,7 @@ func TestLogsListPaginatesToLimit(t *testing.T) {
 	}
 
 	handler.listCalls = 0
-	jsonOut, _, err := executeFunctions(t, server.URL, nil, "-o", "json", "logs", "summarize", "--limit", "3")
+	jsonOut, _, err := executeFunctions(t, server.URL, nil, "logs", "summarize", "--limit", "3", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
