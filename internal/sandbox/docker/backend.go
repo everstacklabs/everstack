@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +27,6 @@ import (
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
-	isolationdocker "github.com/everstacklabs/everstack/internal/functions/isolation/docker"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/egress"
@@ -66,16 +66,30 @@ func DefaultDockerConfig() DockerConfig {
 	}
 }
 
+// CommonSocketPaths returns common Docker socket paths for the current OS.
+func CommonSocketPaths() []string {
+	paths := []string{"/var/run/docker.sock", "/run/docker.sock"}
+	if runtime.GOOS == "darwin" {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			paths = append(paths,
+				filepath.Join(home, ".docker", "run", "docker.sock"),
+				filepath.Join(home, ".orbstack", "run", "docker.sock"),
+				filepath.Join(home, ".colima", "default", "docker.sock"),
+			)
+		}
+	}
+	return paths
+}
+
 // New creates a new Docker sandbox backend.
-// Reuses Docker socket detection from the existing isolation package.
 func New(cfg DockerConfig) (*DockerBackend, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	host := cfg.Host
 	if host == "" {
-		// Auto-detect Docker socket using the shared utility from isolation/docker
-		paths := isolationdocker.CommonSocketPaths()
+		paths := CommonSocketPaths()
 		for _, p := range paths {
 			socketHost := "unix://" + p
 			opts := []client.Opt{

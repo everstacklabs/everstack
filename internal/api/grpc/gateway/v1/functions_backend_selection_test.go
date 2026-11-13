@@ -22,11 +22,15 @@ func TestResolveIsolatedFunctionsBackendInheritsFirecrackerAgent(t *testing.T) {
 	}
 }
 
-func TestResolveIsolatedFunctionsBackendKeepsExplicitDocker(t *testing.T) {
-	t.Setenv("EVS_ISOLATED_FUNCTIONS_BACKEND", "")
-	features := &validator.FeaturesConfig{}
-	features.IsolatedFunctions.Backend = "docker"
-	if got := resolveIsolatedFunctionsBackend(features); got != "docker" {
-		t.Fatalf("backend = %q, want docker", got)
+func TestResolveIsolatedFunctionsBackendMapsRemovedBackendsToSandbox(t *testing.T) {
+	for _, backend := range []string{"docker", "firecracker"} {
+		t.Run(backend, func(t *testing.T) {
+			t.Setenv("EVS_ISOLATED_FUNCTIONS_BACKEND", "")
+			features := &validator.FeaturesConfig{}
+			features.IsolatedFunctions.Backend = backend
+			if got := resolveIsolatedFunctionsBackend(features); got != "sandbox" {
+				t.Fatalf("backend = %q, want sandbox", got)
+			}
+		})
 	}
 }

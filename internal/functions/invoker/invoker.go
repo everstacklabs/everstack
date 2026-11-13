@@ -583,9 +583,6 @@ func buildFunctionConfig(fn *functionsquery.FunctionReadModel) *executor.Functio
 	if config.MemoryMB == 0 {
 		config.MemoryMB = 512
 	}
-	if fn.DockerHost.Valid {
-		config.DockerHost = fn.DockerHost.String
-	}
 	return config
 }
 

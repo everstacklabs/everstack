@@ -34,6 +34,7 @@ func createResponseFallback(id, tenantID string, req *functionspb.CreateFunction
 	}
 	if req.GetIsolated() != nil {
 		function.Isolated = proto.Clone(req.GetIsolated()).(*functionspb.IsolatedConfig)
+		function.Isolated.DockerHost = ""
 		if function.Isolated.NetworkMode == "" {
 			function.Isolated.NetworkMode = "deny"
 		}
@@ -63,6 +64,7 @@ func updateResponseFallback(current *functionspb.Function, req *functionspb.Upda
 	}
 	if req.GetIsolated() != nil {
 		updated.Isolated = proto.Clone(req.GetIsolated()).(*functionspb.IsolatedConfig)
+		updated.Isolated.DockerHost = ""
 		if updated.Isolated.NetworkMode == "" {
 			updated.Isolated.NetworkMode = "deny"
 		}
@@ -98,7 +100,7 @@ func updateIsVisible(model *functionsquery.FunctionReadModel, req *functionspb.U
 		if mode == "" {
 			mode = "deny"
 		}
-		if model.Runtime.String != isolated.GetRuntime() || model.Code.String != isolated.GetCode() || !reflect.DeepEqual([]string(model.Packages), isolated.GetPackages()) || model.DockerHost.String != isolated.GetDockerHost() || model.NetworkMode.String != mode || !reflect.DeepEqual([]string(model.AllowedHosts), isolated.GetAllowedHosts()) {
+		if model.Runtime.String != isolated.GetRuntime() || model.Code.String != isolated.GetCode() || !reflect.DeepEqual([]string(model.Packages), isolated.GetPackages()) || model.NetworkMode.String != mode || !reflect.DeepEqual([]string(model.AllowedHosts), isolated.GetAllowedHosts()) {
 			return false
 		}
 	}

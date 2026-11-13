@@ -21,7 +21,6 @@ type LoopManager struct {
 	handler          *Handler
 	invoker          *functioninvoker.Invoker
 	isolatedExecutor *executor.IsolatedExecutor
-	backendResolver  isolation.BackendResolver
 	enabled          bool
 }
 
@@ -127,21 +126,13 @@ func (m *LoopManager) SetIsolationBackend(ctx context.Context, backend isolation
 		m.mu.RUnlock()
 		return fmt.Errorf("isolation backend is already configured")
 	}
-	resolver := m.backendResolver
 	fnInvoker := m.invoker
 	m.mu.RUnlock()
 	isolatedExecutor := executor.NewIsolatedExecutor(backend)
-	if resolver != nil {
-		isolatedExecutor.SetBackendResolver(resolver)
-	}
 	if err := isolatedExecutor.Start(ctx); err != nil {
 		return err
 	}
 	m.mu.Lock()
-	resolver = m.backendResolver
-	if resolver != nil {
-		isolatedExecutor.SetBackendResolver(resolver)
-	}
 	fnInvoker.RegisterExecutor(isolatedExecutor)
 	m.isolatedExecutor = isolatedExecutor
 	m.mu.Unlock()
@@ -174,19 +165,6 @@ func (m *LoopManager) IsolationBackendName() (string, string) {
 		target = provider.SandboxBackendName()
 	}
 	return name, target
-}
-
-// SetBackendResolver sets the backend resolver for per-function Docker host targeting.
-func (m *LoopManager) SetBackendResolver(resolver isolation.BackendResolver) {
-	if resolver == nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.backendResolver = resolver
-	if m.isolatedExecutor != nil {
-		m.isolatedExecutor.SetBackendResolver(resolver)
-	}
 }
 
 // IsEnabled returns whether the tool loop is enabled.

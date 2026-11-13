@@ -141,16 +141,6 @@ type BackendStats struct {
 	ColdStarts      int64
 	TotalDurationMs int64
 	TotalErrors     int64
-
-	// Pool metrics (optional)
-	PoolMetrics *PoolMetrics
-}
-
-// PoolMetrics contains container pool health metrics.
-type PoolMetrics struct {
-	TotalRecycled         int64
-	TotalEvictedIdle      int64
-	TotalEvictedUnhealthy int64
 }
 
 // RuntimeStats contains metrics for a specific runtime.
@@ -224,13 +214,4 @@ func (r *ExecutionRequest) ExecutionTimeout() time.Duration {
 		return 30 * time.Second
 	}
 	return time.Duration(r.TimeoutMS) * time.Millisecond
-}
-
-// BackendResolver resolves the appropriate isolation backend for a given Docker host.
-type BackendResolver interface {
-	// GetBackend returns the backend for the given Docker host.
-	// Empty string returns the global default backend.
-	GetBackend(ctx context.Context, dockerHost string) (Backend, error)
-	// GlobalHost returns the configured global Docker host.
-	GlobalHost() string
 }
