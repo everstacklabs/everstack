@@ -45,7 +45,7 @@ func (s *Server) CreateWorkflow(ctx context.Context, req *connect.Request[workfl
 	// (Phase 1c of editions-and-billing.md), so this stays a CE-only gate —
 	// but tenant-scoped, like every other count.
 	if err := enterprise.CheckCELimit(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
-		`SELECT COUNT(*) FROM workflows WHERE tenant_id = $1 AND deleted_at IS NULL`,
+		`SELECT COUNT(*) FROM workflows WHERE tenant_id = $1`,
 		[]interface{}{tenantID}, enterprise.CEMaxWorkflows, "workflow"); err != nil {
 		return nil, connect.NewError(connect.CodeResourceExhausted, err)
 	}
