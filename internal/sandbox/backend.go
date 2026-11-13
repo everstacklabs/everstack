@@ -3,7 +3,9 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
@@ -29,6 +31,37 @@ const (
 	StatusStopped Status = "stopped"
 	StatusFailed  Status = "failed"
 )
+
+// FunctionEnvironmentIDPrefix reserves backend instances for isolated functions.
+const FunctionEnvironmentIDPrefix = "fn-"
+
+// IsFunctionEnvironmentID reports whether an instance is reserved for functions.
+func IsFunctionEnvironmentID(id string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(id)), FunctionEnvironmentIDPrefix)
+}
+
+// ValidationError identifies caller-controlled sandbox configuration errors.
+type ValidationError struct{ Message string }
+
+func (e *ValidationError) Error() string { return e.Message }
+
+// IsValidationError reports whether err is safe to map to InvalidArgument.
+func IsValidationError(err error) bool {
+	var validationErr *ValidationError
+	return errors.As(err, &validationErr)
+}
+
+// ValidateUserSandboxIdentity rejects user-controlled identities reserved for
+// internal function environments.
+func ValidateUserSandboxIdentity(sessionID, name string) error {
+	if IsFunctionEnvironmentID(sessionID) {
+		return &ValidationError{Message: fmt.Sprintf("sandbox session id must not start with reserved prefix %q", FunctionEnvironmentIDPrefix)}
+	}
+	if IsFunctionEnvironmentID(name) {
+		return &ValidationError{Message: fmt.Sprintf("sandbox name must not start with reserved prefix %q", FunctionEnvironmentIDPrefix)}
+	}
+	return nil
+}
 
 // NetworkMode controls network access from within the sandbox.
 type NetworkMode string

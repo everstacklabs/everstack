@@ -35,9 +35,13 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 
 	labels := map[string]string{
 		prefix + "/id":         id,
-		prefix + "/session-id": config.SessionID,
 		prefix + "/tenant-id":  config.TenantID,
 		prefix + "/managed-by": "everstack",
+	}
+	if sandbox.IsFunctionEnvironmentID(id) {
+		labels[prefix+"/function-environment"] = "true"
+	} else {
+		labels[prefix+"/session-id"] = config.SessionID
 	}
 	if config.AgentID != "" {
 		labels[prefix+"/persistent"] = "true"

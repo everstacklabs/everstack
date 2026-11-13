@@ -729,8 +729,9 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 	}
 
 	// Extract isolated config if present (Phase 2)
-	var runtime, code *string
+	var runtime, code, networkMode *string
 	var packages []string
+	var allowedHosts []string
 	if isolated, ok := payload["isolated"].(map[string]interface{}); ok {
 		if r, ok := isolated["runtime"].(string); ok {
 			runtime = &r
@@ -742,6 +743,16 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 			for _, p := range pkgs {
 				if ps, ok := p.(string); ok {
 					packages = append(packages, ps)
+				}
+			}
+		}
+		if mode, ok := isolated["network_mode"].(string); ok {
+			networkMode = &mode
+		}
+		if hosts, ok := isolated["allowed_hosts"].([]interface{}); ok {
+			for _, host := range hosts {
+				if value, ok := host.(string); ok {
+					allowedHosts = append(allowedHosts, value)
 				}
 			}
 		}
@@ -767,27 +778,27 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 			id, tenant_id, name, description, mode, parameters,
 			webhook_url, webhook_method, webhook_headers, webhook_timeout_ms,
 			proxy_base_url, proxy_path, proxy_method, proxy_query_mapping, proxy_header_mapping, proxy_body_mapping, proxy_response_mapping,
-			runtime, code, packages,
+			runtime, code, packages, network_mode, allowed_hosts,
 			timeout_ms, memory_mb, max_retries, enabled, created_at, updated_at, docker_host
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10,
 			$11, $12, $13, $14, $15, $16, $17,
-			$18, $19, $20,
-			$21, $22, $23, $24, $25::timestamptz, $26::timestamptz, $27
+			$18, $19, $20, $21, $22,
+			$23, $24, $25, $26, $27::timestamptz, $28::timestamptz, $29
 		)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, mode=EXCLUDED.mode, parameters=EXCLUDED.parameters,
 			webhook_url=EXCLUDED.webhook_url, webhook_method=EXCLUDED.webhook_method, webhook_headers=EXCLUDED.webhook_headers, webhook_timeout_ms=EXCLUDED.webhook_timeout_ms,
 			proxy_base_url=EXCLUDED.proxy_base_url, proxy_path=EXCLUDED.proxy_path, proxy_method=EXCLUDED.proxy_method,
 			proxy_query_mapping=EXCLUDED.proxy_query_mapping, proxy_header_mapping=EXCLUDED.proxy_header_mapping, proxy_body_mapping=EXCLUDED.proxy_body_mapping, proxy_response_mapping=EXCLUDED.proxy_response_mapping,
-			runtime=EXCLUDED.runtime, code=EXCLUDED.code, packages=EXCLUDED.packages,
+			runtime=EXCLUDED.runtime, code=EXCLUDED.code, packages=EXCLUDED.packages, network_mode=EXCLUDED.network_mode, allowed_hosts=EXCLUDED.allowed_hosts,
 			timeout_ms=EXCLUDED.timeout_ms, memory_mb=EXCLUDED.memory_mb, max_retries=EXCLUDED.max_retries, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at, docker_host=EXCLUDED.docker_host
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["description"], payload["mode"], parametersJSON,
 		webhookURL, webhookMethod, webhookHeaders, webhookTimeoutMs,
 		proxyBaseURL, proxyPath, proxyMethod, proxyQueryMapping, proxyHeaderMapping, proxyBodyMapping, proxyResponseMapping,
-		runtime, code, packages,
+		runtime, code, packages, networkMode, allowedHosts,
 		payload["timeout_ms"], payload["memory_mb"], payload["max_retries"], payload["enabled"], payload["created_at"], payload["updated_at"],
 		dockerHost,
 	)
@@ -942,6 +953,22 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 			args = append(args, packages)
 			argIndex++
 		}
+		if mode, ok := isolated["network_mode"].(string); ok {
+			setClauses = append(setClauses, fmt.Sprintf("network_mode = $%d", argIndex))
+			args = append(args, mode)
+			argIndex++
+		}
+		if hosts, ok := isolated["allowed_hosts"].([]interface{}); ok {
+			allowedHosts := make([]string, 0, len(hosts))
+			for _, host := range hosts {
+				if value, ok := host.(string); ok {
+					allowedHosts = append(allowedHosts, value)
+				}
+			}
+			setClauses = append(setClauses, fmt.Sprintf("allowed_hosts = $%d", argIndex))
+			args = append(args, allowedHosts)
+			argIndex++
+		}
 	}
 
 	// Handle docker_host from isolated config
@@ -953,8 +980,15 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 		}
 	}
 
-	query := fmt.Sprintf("UPDATE functions SET %s WHERE id = $1",
-		joinStrings(setClauses, ", "))
+	// Scope to the owning tenant, like the delete below. The id alone is not
+	// an ownership check.
+	tenantID, _ := payload["tenant_id"].(string)
+	if tenantID == "" {
+		return fmt.Errorf("function updated event has no tenant")
+	}
+	args = append(args, tenantID)
+	query := fmt.Sprintf("UPDATE functions SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), len(args))
 
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err

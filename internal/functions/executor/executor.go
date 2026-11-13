@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,19 +31,20 @@ type ToolResult struct {
 	ToolCallID string      `json:"tool_call_id"`
 	Content    interface{} `json:"content"`
 	Error      string      `json:"error,omitempty"`
+	ErrorType  string      `json:"error_type,omitempty"`
 	Success    bool        `json:"success"`
 	DurationMs int64       `json:"duration_ms"`
 }
 
 // FunctionConfig represents a function's execution configuration.
 type FunctionConfig struct {
-	ID          string
-	TenantID    string
-	Name        string
-	Mode        ExecutionMode
-	TimeoutMs   int32
-	MaxRetries  int32
-	Parameters  map[string]interface{} // JSON Schema for validation
+	ID         string
+	TenantID   string
+	Name       string
+	Mode       ExecutionMode
+	TimeoutMs  int32
+	MaxRetries int32
+	Parameters map[string]interface{} // JSON Schema for validation
 
 	// Webhook mode config
 	WebhookURL       string
@@ -91,6 +93,7 @@ type Executor interface {
 
 // Registry manages function configurations and executor routing.
 type Registry struct {
+	mu        sync.RWMutex
 	executors map[ExecutionMode]Executor
 }
 
@@ -103,12 +106,30 @@ func NewRegistry() *Registry {
 
 // RegisterExecutor registers an executor for a specific mode.
 func (r *Registry) RegisterExecutor(executor Executor) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.executors[executor.Mode()] = executor
+}
+
+func (r *Registry) HasExecutor(mode ExecutionMode) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.executors[mode]
+	return ok
+}
+
+// Executor returns the executor registered for a mode.
+func (r *Registry) Executor(mode ExecutionMode) Executor {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.executors[mode]
 }
 
 // Execute routes the tool call to the appropriate executor.
 func (r *Registry) Execute(ctx context.Context, execCtx *ExecutionContext, config *FunctionConfig, toolCall *ToolCall) (*ToolResult, error) {
+	r.mu.RLock()
 	executor, ok := r.executors[config.Mode]
+	r.mu.RUnlock()
 	if !ok {
 		return &ToolResult{
 			ToolCallID: toolCall.ID,

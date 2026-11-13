@@ -19,11 +19,25 @@ func (missingFunctionQueryHandler) Handle(context.Context, querypkg.Query) (inte
 	return nil, nil
 }
 
-type missingFunctionByIDQueryHandler struct{}
+type missingFunctionByIDQueryHandler struct {
+	calls int
+}
 
-func (missingFunctionByIDQueryHandler) QueryType() string { return "GetFunctionByID" }
+type mutableIsolationState struct {
+	available bool
+	backend   string
+	target    string
+}
 
-func (missingFunctionByIDQueryHandler) Handle(context.Context, querypkg.Query) (interface{}, error) {
+func (s *mutableIsolationState) HasIsolationBackend() bool { return s.available }
+func (s *mutableIsolationState) IsolationBackendName() (string, string) {
+	return s.backend, s.target
+}
+
+func (*missingFunctionByIDQueryHandler) QueryType() string { return "GetFunctionByID" }
+
+func (h *missingFunctionByIDQueryHandler) Handle(context.Context, querypkg.Query) (interface{}, error) {
+	h.calls++
 	return nil, nil
 }
 
@@ -48,12 +62,42 @@ func TestGetFunctionByNameReturnsNotFoundForMissingFunction(t *testing.T) {
 }
 
 func TestGetFunctionReturnsNotFoundForMissingFunction(t *testing.T) {
-	ctx := functionQueryContext(missingFunctionByIDQueryHandler{})
+	handler := &missingFunctionByIDQueryHandler{}
+	ctx := functionQueryContext(handler)
 
 	_, err := CreateServer().GetFunction(ctx, connect.NewRequest(&functionspb.GetFunctionRequest{
 		Id: "function-1",
 	}))
 	if got := connect.CodeOf(err); got != connect.CodeNotFound {
 		t.Fatalf("GetFunction() code = %v, want %v (err = %v)", got, connect.CodeNotFound, err)
+	}
+	if handler.calls != 0 {
+		t.Fatalf("query handler called %d times for malformed id", handler.calls)
+	}
+}
+
+func TestGetIsolationStatusReadsLiveBackendState(t *testing.T) {
+	state := &mutableIsolationState{backend: "sandbox", target: "kubernetes"}
+	ctx := context.WithValue(context.Background(), contextkeys.IsolationAvailable, state)
+	server := CreateServerWithContext(ctx)
+
+	before, err := server.GetIsolationStatus(context.Background(), connect.NewRequest(&functionspb.GetIsolationStatusRequest{}))
+	if err != nil {
+		t.Fatalf("status before binding: %v", err)
+	}
+	if before.Msg.GetAvailable() {
+		t.Fatal("isolation reported available before binding")
+	}
+
+	state.available = true
+	after, err := server.GetIsolationStatus(context.Background(), connect.NewRequest(&functionspb.GetIsolationStatusRequest{}))
+	if err != nil {
+		t.Fatalf("status after binding: %v", err)
+	}
+	if !after.Msg.GetAvailable() {
+		t.Fatal("isolation reported unavailable after binding")
+	}
+	if got := after.Msg.GetMessage(); got != "Functions run on the sandbox backend (kubernetes)." {
+		t.Fatalf("message = %q", got)
 	}
 }

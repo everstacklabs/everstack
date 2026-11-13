@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
@@ -22,7 +23,7 @@ import (
 type AgentServer struct {
 	fcpb.UnimplementedFirecrackerAgentServer
 	backend  *firecracker.FirecrackerBackend
-	funcEnvs *FunctionEnvManager
+	funcEnvs *envmanager.Manager
 	nodeName string
 
 	// rootfsRefs collects the gateways' referenced-image reports for the
@@ -95,7 +96,7 @@ func (s *AgentServer) SetBackend(b *firecracker.FirecrackerBackend) {
 // SetFunctionEnvManager installs the isolated-function runtime after the
 // backend is ready. Until set, InvokeFunction returns Unavailable — the
 // readiness gate keeps callers away before this point anyway.
-func (s *AgentServer) SetFunctionEnvManager(m *FunctionEnvManager) {
+func (s *AgentServer) SetFunctionEnvManager(m *envmanager.Manager) {
 	s.funcEnvs = m
 }
 
@@ -103,7 +104,11 @@ func (s *AgentServer) CreateSandbox(ctx context.Context, req *fcpb.CreateSandbox
 	if req == nil || req.Config == nil {
 		return nil, fmt.Errorf("create sandbox: request or config is nil")
 	}
-	inst, err := s.backend.Create(ctx, req.Id, configFromProto(req.Config))
+	config := configFromProto(req.Config)
+	if err := sandbox.ValidateUserSandboxIdentity(config.SessionID, config.Name); err != nil {
+		return nil, err
+	}
+	inst, err := s.backend.Create(ctx, req.Id, config)
 	if err != nil {
 		log.Printf("firecracker-agent: create failed id=%s: %v", req.Id, err)
 		return nil, fmt.Errorf("node %s: create failed: %w", s.nodeName, err)

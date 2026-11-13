@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -55,19 +56,25 @@ type ExecOutcome struct {
 	TimedOut bool
 }
 
+// DispatchOptions controls one dispatch without changing guest lifecycle.
+type DispatchOptions struct {
+	CleanupOnExit   bool
+	UseGuestTimeout bool
+}
+
 // Dispatch runs one function invocation inside an already-running guest.
-//
-// guestWorkDir is the root under which a unique per-request scratch dir
-// is created (e.g. "/tmp/function"). When cleanupOnExit is true the
-// scratch dir is removed after the run — leave it false for warm envs
-// that will be reused (each request gets its own scratch dir anyway, so
-// leftover dirs are harmless and cleanup just adds an exec round-trip).
 func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit bool, req isolation.ExecutionRequest) *isolation.ExecutionResult {
+	return DispatchWithOptions(ctx, ex, guestWorkDir, DispatchOptions{CleanupOnExit: cleanupOnExit}, req)
+}
+
+// DispatchWithOptions runs one function invocation with explicit dispatch behavior.
+func DispatchWithOptions(ctx context.Context, ex Execer, guestWorkDir string, opts DispatchOptions, req isolation.ExecutionRequest) *isolation.ExecutionResult {
 	// Scratch dir is per-invocation. A uuid suffix is ALWAYS appended so
 	// two concurrent invocations can never share a workdir even if they
 	// carry the same (or empty) RequestID — filesystem isolation must not
 	// depend on caller-supplied ids being unique.
 	workDir := path.Join(guestWorkDir, SafeID(req.RequestID)+"-"+uuid.NewString()[:8])
+	skipCleanup := false
 
 	if _, err := ex.Exec(ctx, ExecCall{
 		Command:   []string{"mkdir", "-p", workDir},
@@ -76,8 +83,11 @@ func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit
 		return runtimeErr("failed to prepare workdir: %v", err)
 	}
 
-	if cleanupOnExit {
+	if opts.CleanupOnExit {
 		defer func() {
+			if skipCleanup || ctx.Err() != nil {
+				return
+			}
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			_, _ = ex.Exec(cleanupCtx, ExecCall{
@@ -168,8 +178,11 @@ func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit
 	}
 
 	if len(req.Packages) > 0 {
+		if req.NetworkMode == "" || req.NetworkMode == isolation.NetworkDeny {
+			return setupErr("This function lists packages but has no network access. Set its network mode to allow, or to whitelist with the package index host.")
+		}
 		if err := installPackages(ctx, ex, req, runtimeCfg, workDir); err != nil {
-			return runtimeErr("%s", err.Error())
+			return packageErr("%s", err.Error())
 		}
 	}
 
@@ -194,12 +207,22 @@ func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit
 		return runtimeErr("failed to protect function arguments: %v", err)
 	}
 	defer func() {
+		if skipCleanup || ctx.Err() != nil {
+			return
+		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, _ = ex.Exec(cleanupCtx, ExecCall{Command: []string{"rm", "-f", argsPath}, TimeoutMS: 5000})
 	}()
 
 	cmd, env := runtimeCfg.BuildCommand(codePath, wrapperPath, argsPath, req)
+	if opts.UseGuestTimeout && req.TimeoutMS > 0 {
+		seconds := req.TimeoutMS / 1000
+		if req.TimeoutMS%1000 != 0 {
+			seconds++
+		}
+		cmd = append([]string{"timeout", "-k", "2", strconv.Itoa(seconds)}, cmd...)
+	}
 	outcome, err := ex.Exec(ctx, ExecCall{
 		Command:   cmd,
 		WorkDir:   workDir,
@@ -207,7 +230,14 @@ func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit
 		TimeoutMS: req.TimeoutMS,
 	})
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			skipCleanup = true
+			return &isolation.ExecutionResult{Success: false, Error: "execution timeout exceeded", ErrorType: isolation.ErrorTypeTimeout}
+		}
 		return runtimeErr("runtime execution failed: %v", err)
+	}
+	if outcome.TimedOut {
+		skipCleanup = true
 	}
 
 	return ParseExecutionResult(outcome.Stdout, outcome.Stderr, outcome.ExitCode, outcome.TimedOut)
@@ -221,6 +251,14 @@ func runtimeErr(format string, args ...interface{}) *isolation.ExecutionResult {
 	}
 }
 
+func setupErr(message string) *isolation.ExecutionResult {
+	return &isolation.ExecutionResult{Success: false, Error: message, ErrorType: isolation.ErrorTypeSetup}
+}
+
+func packageErr(format string, args ...interface{}) *isolation.ExecutionResult {
+	return &isolation.ExecutionResult{Success: false, Error: fmt.Sprintf(format, args...), ErrorType: isolation.ErrorTypePackage}
+}
+
 func installPackages(ctx context.Context, ex Execer, req isolation.ExecutionRequest, runtimeCfg runtimeConfig, workDir string) error {
 	switch req.Runtime {
 	case isolation.RuntimeNodeJS20:
@@ -228,20 +266,7 @@ func installPackages(ctx context.Context, ex Execer, req isolation.ExecutionRequ
 		if err := ex.WriteFile(ctx, path.Join(workDir, "package.json"), []byte(pkgJSON)); err != nil {
 			return fmt.Errorf("failed to write package.json: %w", err)
 		}
-		cmd := append([]string{"npm", "install", "--prefix", workDir}, req.Packages...)
-		res, err := ex.Exec(ctx, ExecCall{
-			Command:   cmd,
-			WorkDir:   workDir,
-			TimeoutMS: InstallTimeoutMs(req.TimeoutMS),
-		})
-		if err != nil {
-			return fmt.Errorf("npm install failed: %w", err)
-		}
-		if res.ExitCode != 0 {
-			return fmt.Errorf("npm install failed: %s", strings.TrimSpace(nonEmpty(res.Stderr, res.Stdout)))
-		}
-	case isolation.RuntimePython3:
-		cmd := []string{"python3", "-m", "pip", "install", "--target", workDir}
+		cmd := []string{"npm", "install", "--prefix", workDir, "--no-audit", "--no-fund", "--no-progress", "--loglevel=error", "--fetch-retries=1", "--fetch-timeout=10000"}
 		cmd = append(cmd, req.Packages...)
 		res, err := ex.Exec(ctx, ExecCall{
 			Command:   cmd,
@@ -249,10 +274,24 @@ func installPackages(ctx context.Context, ex Execer, req isolation.ExecutionRequ
 			TimeoutMS: InstallTimeoutMs(req.TimeoutMS),
 		})
 		if err != nil {
-			return fmt.Errorf("pip install failed: %w", err)
+			return fmt.Errorf("npm install failed: %s", installerReason(res))
 		}
-		if res.ExitCode != 0 {
-			return fmt.Errorf("pip install failed: %s", strings.TrimSpace(nonEmpty(res.Stderr, res.Stdout)))
+		if res.ExitCode != 0 || res.TimedOut {
+			return fmt.Errorf("npm install failed: %s", installerReason(res))
+		}
+	case isolation.RuntimePython3:
+		cmd := []string{"python3", "-m", "pip", "install", "--target", workDir, "--disable-pip-version-check", "--no-input", "--progress-bar", "off", "--retries", "1", "--timeout", "10"}
+		cmd = append(cmd, req.Packages...)
+		res, err := ex.Exec(ctx, ExecCall{
+			Command:   cmd,
+			WorkDir:   workDir,
+			TimeoutMS: InstallTimeoutMs(req.TimeoutMS),
+		})
+		if err != nil {
+			return fmt.Errorf("pip install failed: %s", installerReason(res))
+		}
+		if res.ExitCode != 0 || res.TimedOut {
+			return fmt.Errorf("pip install failed: %s", installerReason(res))
 		}
 	case isolation.RuntimeDeno:
 		// Deno resolves URL/module imports directly — no install step.
@@ -430,16 +469,29 @@ func SupportsRuntime(rt isolation.Runtime) bool {
 // InstallTimeoutMs clamps the package-install timeout to a sane window
 // independent of the (usually shorter) per-invocation execution timeout.
 func InstallTimeoutMs(timeoutMS int) int {
-	if timeoutMS <= 0 {
-		return 60000
+	const installTimeoutMS = 20000
+	if timeoutMS > 0 && timeoutMS < installTimeoutMS {
+		return timeoutMS
 	}
-	if timeoutMS < 30000 {
-		return 30000
+	return installTimeoutMS
+}
+
+func installerReason(outcome *ExecOutcome) string {
+	if outcome == nil {
+		return "installer did not return an error message"
 	}
-	if timeoutMS > 120000 {
-		return 120000
+	reason := strings.TrimSpace(nonEmpty(outcome.Stderr, outcome.Stdout))
+	if reason == "" {
+		if outcome.TimedOut {
+			return "installer timed out"
+		}
+		return "installer did not return an error message"
 	}
-	return timeoutMS
+	const limit = 2000
+	if len(reason) > limit {
+		return reason[len(reason)-limit:]
+	}
+	return reason
 }
 
 func nonEmpty(primary, fallback string) string {

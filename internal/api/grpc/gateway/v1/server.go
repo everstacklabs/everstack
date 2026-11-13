@@ -104,7 +104,8 @@ type Server struct {
 	otelLogger log.Logger
 
 	// Tool loop manager for serverless function execution
-	toolLoop *toolloop.LoopManager
+	toolLoop                  *toolloop.LoopManager
+	sandboxIsolationRequested bool
 
 	// Voice clone profile repository for resolving profile IDs to provider voice IDs
 	voiceCloneRepo voice_clone.Repository
@@ -144,8 +145,11 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 		otelLogger = otelProvider.Logger("everstack-gateway")
 	}
 
+	isolationBackendType := resolveIsolatedFunctionsBackend(features)
+
 	// Initialize tool loop manager if DB is available
 	var toolLoopMgr *toolloop.LoopManager
+	sandboxIsolationRequested := isolationBackendType == "sandbox"
 	if dbAny := ctx.Value(contextkeys.PrimaryDB); dbAny != nil {
 		if db, ok := dbAny.(*sqlx.DB); ok {
 			// Check if tool loop is enabled via context or features
@@ -156,25 +160,15 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 				}
 			}
 
+			// Initialize isolation backends that are available before the sandbox manager.
+			// The generic sandbox backend is bound later in cmd/serve.
 			var isolationBackend isolation.Backend
 			var backendMgr *docker.BackendManager
 
-			isolationBackendType := "docker"
-			if features != nil {
-				sandboxBackend := strings.ToLower(strings.TrimSpace(features.Sandbox.Backend))
-				if sandboxBackend == "firecracker-agent" || strings.TrimSpace(features.Sandbox.FirecrackerAgent.Service) != "" {
-					isolationBackendType = "firecracker-agent"
-				}
-			}
-			if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_BACKEND")); v != "" {
-				isolationBackendType = strings.ToLower(v)
-			}
-			if features != nil && strings.TrimSpace(features.IsolatedFunctions.Backend) != "" {
-				isolationBackendType = strings.ToLower(strings.TrimSpace(features.IsolatedFunctions.Backend))
-			}
-
 			switch isolationBackendType {
-			case "", "docker":
+			case "sandbox":
+				logger.Info("gateway: sandbox isolation backend will be bound after sandbox initialization")
+			case "docker":
 				dockerCfg := docker.DefaultConfig()
 				if features != nil {
 					if features.IsolatedFunctions.DockerHost != "" {
@@ -361,7 +355,13 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 					Warn("gateway: unknown isolated functions backend; isolated functions are disabled")
 			}
 
-			toolLoopMgr = toolloop.NewLoopManagerWithBackend(db, toolLoopEnabled, isolationBackend)
+			maxConcurrentPerTenant := 0
+			if features != nil {
+				maxConcurrentPerTenant = features.IsolatedFunctions.MaxConcurrentPerTenant
+			}
+			toolLoopMgr = toolloop.NewLoopManagerWithBackendAndConfig(db, toolLoopEnabled, isolationBackend, toolloop.ManagerConfig{
+				MaxConcurrentPerTenant: maxConcurrentPerTenant,
+			})
 			// Set backend resolver for per-function Docker host targeting
 			if backendMgr != nil {
 				toolLoopMgr.SetBackendResolver(backendMgr)
@@ -381,13 +381,14 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 	}
 
 	s := &Server{
-		cfg:          cfg,
-		feat:         features,
-		ctx:          ctx,
-		failedKeys:   make(map[string]bool),
-		otelProvider: otelProvider,
-		otelLogger:   otelLogger,
-		toolLoop:     toolLoopMgr,
+		cfg:                       cfg,
+		feat:                      features,
+		ctx:                       ctx,
+		failedKeys:                make(map[string]bool),
+		otelProvider:              otelProvider,
+		otelLogger:                otelLogger,
+		toolLoop:                  toolLoopMgr,
+		sandboxIsolationRequested: sandboxIsolationRequested,
 	}
 
 	// Try to load providers from database first (if repos available in context)
@@ -433,6 +434,23 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 	logger.Warn("gateway: no database available, using YAML config (not recommended for production)")
 	s.bootstrapFromConfig()
 	return s
+}
+
+func resolveIsolatedFunctionsBackend(features *validator.FeaturesConfig) string {
+	backendType := "sandbox"
+	if features != nil {
+		sandboxBackend := strings.ToLower(strings.TrimSpace(features.Sandbox.Backend))
+		if sandboxBackend == "firecracker-agent" || strings.TrimSpace(features.Sandbox.FirecrackerAgent.Service) != "" {
+			backendType = "firecracker-agent"
+		}
+	}
+	if value := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_BACKEND")); value != "" {
+		backendType = strings.ToLower(value)
+	}
+	if features != nil && strings.TrimSpace(features.IsolatedFunctions.Backend) != "" {
+		backendType = strings.ToLower(strings.TrimSpace(features.IsolatedFunctions.Backend))
+	}
+	return backendType
 }
 
 // CreateClassicServer builds the classic gRPC server backed by the same implementation.
@@ -1411,6 +1429,11 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 // GetToolLoopManager returns the tool loop manager for serverless function execution.
 func (s *Server) GetToolLoopManager() *toolloop.LoopManager {
 	return s.toolLoop
+}
+
+// UsesSandboxIsolationBackend reports whether functions await late sandbox binding.
+func (s *Server) UsesSandboxIsolationBackend() bool {
+	return s.sandboxIsolationRequested
 }
 
 // SetVoiceCloneRepo sets the voice clone profile repository for resolving

@@ -1,6 +1,4 @@
-// Package isolation provides isolated function execution backends.
-// Currently supports Docker for self-hosted deployments.
-// Firecracker support planned for cloud/multi-tenant deployments.
+// Package isolation provides pluggable isolated function execution backends.
 package isolation
 
 import (
@@ -10,7 +8,7 @@ import (
 
 // Backend is the interface for isolated execution backends.
 type Backend interface {
-	// Name returns the backend name (e.g., "docker")
+	// Name returns the backend name, for example "sandbox" or "docker".
 	Name() string
 
 	// Start initializes the backend
@@ -127,6 +125,8 @@ const (
 	ErrorTypeSyntax  ErrorType = "syntax"
 	ErrorTypeRuntime ErrorType = "runtime"
 	ErrorTypeNetwork ErrorType = "network"
+	ErrorTypeSetup   ErrorType = "setup"
+	ErrorTypePackage ErrorType = "package_install"
 )
 
 // BackendStats contains metrics about the backend.
