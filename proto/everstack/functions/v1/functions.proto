@@ -39,7 +39,8 @@ message IsolatedConfig {
   string runtime = 1;
   string code = 2;
   repeated string packages = 3;
-  string docker_host = 4;
+  // Deprecated: ignored.
+  string docker_host = 4 [deprecated = true];
   string network_mode = 5;
   repeated string allowed_hosts = 6;
 }
@@ -194,6 +195,7 @@ message GetIsolationStatusRequest {}
 // GetIsolationStatusResponse returns isolation backend availability
 message GetIsolationStatusResponse {
   bool available = 1;
-  string docker_host = 2;
+  // Deprecated: ignored.
+  string docker_host = 2 [deprecated = true];
   string message = 3;
 }

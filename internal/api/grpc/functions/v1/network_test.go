@@ -71,17 +71,17 @@ func TestFunctionResponseIncludesStoredNetworkPolicy(t *testing.T) {
 func TestCreateAndUpdateFallbacksReturnFullFunction(t *testing.T) {
 	created := createResponseFallback("function-a", "tenant-a", &functionspb.CreateFunctionRequest{
 		Name: "fn", Description: stringPointer("description"), Mode: functionspb.ExecutionMode_EXECUTION_MODE_ISOLATED,
-		Isolated:  &functionspb.IsolatedConfig{Runtime: "nodejs20", Code: "export default () => 1"},
+		Isolated:  &functionspb.IsolatedConfig{Runtime: "nodejs20", Code: "export default () => 1", DockerHost: "tcp://legacy:2375"},
 		TimeoutMs: int32Pointer(3000), MemoryMb: int32Pointer(512), MaxRetries: int32Pointer(2),
 	})
-	if created.GetName() != "fn" || created.GetDescription() != "description" || created.GetIsolated().GetCode() == "" || created.GetTimeoutMs() != 3000 || !created.GetEnabled() {
+	if created.GetName() != "fn" || created.GetDescription() != "description" || created.GetIsolated().GetCode() == "" || created.GetIsolated().GetDockerHost() != "" || created.GetTimeoutMs() != 3000 || !created.GetEnabled() {
 		t.Fatalf("create fallback = %+v", created)
 	}
 	updated := updateResponseFallback(created, &functionspb.UpdateFunctionRequest{
 		Name: stringPointer("renamed"), Enabled: boolPointer(false),
-		Isolated: &functionspb.IsolatedConfig{Runtime: "nodejs20", Code: "export default () => 2", NetworkMode: "allow"},
+		Isolated: &functionspb.IsolatedConfig{Runtime: "nodejs20", Code: "export default () => 2", DockerHost: "tcp://legacy:2375", NetworkMode: "allow"},
 	})
-	if updated.GetName() != "renamed" || updated.GetEnabled() || updated.GetIsolated().GetCode() != "export default () => 2" || updated.GetIsolated().GetNetworkMode() != "allow" {
+	if updated.GetName() != "renamed" || updated.GetEnabled() || updated.GetIsolated().GetCode() != "export default () => 2" || updated.GetIsolated().GetDockerHost() != "" || updated.GetIsolated().GetNetworkMode() != "allow" {
 		t.Fatalf("update fallback = %+v", updated)
 	}
 }

@@ -3,7 +3,6 @@ package executor
 import (
 	"context"
 	"fmt"
-	"sync"
 
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -12,9 +11,7 @@ import (
 
 // IsolatedExecutor executes functions using a configured isolation backend.
 type IsolatedExecutor struct {
-	backend         isolation.Backend
-	resolverMu      sync.RWMutex
-	backendResolver isolation.BackendResolver
+	backend isolation.Backend
 }
 
 // NewIsolatedExecutor creates a new isolated executor with the given backend.
@@ -22,21 +19,6 @@ func NewIsolatedExecutor(backend isolation.Backend) *IsolatedExecutor {
 	return &IsolatedExecutor{
 		backend: backend,
 	}
-}
-
-// NewIsolatedExecutorWithResolver creates an isolated executor with a backend resolver for per-function host targeting.
-func NewIsolatedExecutorWithResolver(backend isolation.Backend, resolver isolation.BackendResolver) *IsolatedExecutor {
-	return &IsolatedExecutor{
-		backend:         backend,
-		backendResolver: resolver,
-	}
-}
-
-// SetBackendResolver sets the backend resolver for per-function Docker host targeting.
-func (e *IsolatedExecutor) SetBackendResolver(resolver isolation.BackendResolver) {
-	e.resolverMu.Lock()
-	defer e.resolverMu.Unlock()
-	e.backendResolver = resolver
 }
 
 // Mode returns the execution mode.
@@ -102,27 +84,7 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 		AllowedHosts:  config.AllowedHosts,
 	}
 
-	// Resolve backend: use per-function host if configured, otherwise use default
 	execBackend := e.backend
-	e.resolverMu.RLock()
-	backendResolver := e.backendResolver
-	e.resolverMu.RUnlock()
-	if config.DockerHost != "" && backendResolver != nil {
-		resolved, err := backendResolver.GetBackend(ctx, config.DockerHost)
-		if err != nil {
-			logger.WithFields(
-				"function_id", config.ID,
-				"docker_host", config.DockerHost,
-				"error", err.Error(),
-			).Error("failed to resolve Docker backend for function host")
-			return &ToolResult{
-				Success: false,
-				Error:   fmt.Sprintf("failed to resolve Docker backend for host %s: %v", config.DockerHost, err),
-			}, err
-		}
-		execBackend = resolved
-	}
-
 	// Check if backend supports this runtime
 	if !execBackend.SupportsRuntime(runtime) {
 		return &ToolResult{

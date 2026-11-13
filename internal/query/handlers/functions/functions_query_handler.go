@@ -42,7 +42,6 @@ type FunctionReadModel struct {
 	NetworkMode          sql.NullString `db:"network_mode" json:"network_mode"`
 	AllowedHosts         pq.StringArray `db:"allowed_hosts" json:"allowed_hosts"`
 	VCPUs                int32          `db:"vcpus" json:"vcpus"`
-	DockerHost           sql.NullString `db:"docker_host" json:"docker_host"`
 	TimeoutMs            int32          `db:"timeout_ms" json:"timeout_ms"`
 	MemoryMB             int32          `db:"memory_mb" json:"memory_mb"`
 	MaxRetries           int32          `db:"max_retries" json:"max_retries"`
@@ -50,6 +49,14 @@ type FunctionReadModel struct {
 	CreatedAt            string         `db:"created_at" json:"created_at"`
 	UpdatedAt            string         `db:"updated_at" json:"updated_at"`
 }
+
+const FunctionReadColumns = `
+	id, tenant_id, name, description, mode, parameters,
+	webhook_url, webhook_method, webhook_headers, webhook_timeout_ms,
+	proxy_base_url, proxy_path, proxy_method, proxy_query_mapping,
+	proxy_header_mapping, proxy_body_mapping, proxy_response_mapping,
+	runtime, code, packages, network_mode, allowed_hosts, vcpus,
+	timeout_ms, memory_mb, max_retries, enabled, created_at, updated_at`
 
 const (
 	defaultExecutionPageSize = 50
@@ -374,8 +381,7 @@ func (h *FunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	}
 
 	var out FunctionReadModel
-	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM functions
+	err := h.db.GetContext(ctx, &out, `SELECT `+FunctionReadColumns+` FROM functions
 		WHERE id = $1 AND tenant_id = $2
 	`, qry.ID, qry.TenantID)
 	if err != nil {
@@ -422,8 +428,7 @@ func (h *FunctionByNameQueryHandler) Handle(ctx context.Context, q query.Query) 
 	}
 
 	var out FunctionReadModel
-	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM functions
+	err := h.db.GetContext(ctx, &out, `SELECT `+FunctionReadColumns+` FROM functions
 		WHERE name = $1 AND tenant_id = $2 AND enabled = true
 	`, qry.Name, qry.TenantID)
 	if err != nil {
@@ -468,7 +473,7 @@ func (h *ListFunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (
 		return []FunctionReadModel{}, nil
 	}
 
-	queryStr := `SELECT * FROM functions WHERE tenant_id = $1`
+	queryStr := `SELECT ` + FunctionReadColumns + ` FROM functions WHERE tenant_id = $1`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 

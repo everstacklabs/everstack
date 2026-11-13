@@ -69,7 +69,6 @@ type FunctionConfig struct {
 	AllowedHosts []string // For whitelist mode
 	VCPUs        int
 	MemoryMB     int
-	DockerHost   string
 }
 
 // ExecutionContext provides context for tool execution.

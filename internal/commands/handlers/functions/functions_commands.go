@@ -32,7 +32,6 @@ type IsolatedConfig struct {
 	Runtime      string   `json:"runtime"`
 	Code         string   `json:"code"`
 	Packages     []string `json:"packages"`
-	DockerHost   string   `json:"docker_host,omitempty"`
 	NetworkMode  string   `json:"network_mode"`
 	AllowedHosts []string `json:"allowed_hosts"`
 }

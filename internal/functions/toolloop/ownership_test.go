@@ -88,7 +88,7 @@ func TestLiveDBFunctionLookupTenantFilter(t *testing.T) {
 	}
 	defer rawDB.Close()
 	lookup := functioninvoker.NewDBFunctionLookup(sqlx.NewDb(rawDB, "sqlmock"))
-	const query = `SELECT \* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
+	const query = `SELECT .* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
 	mock.ExpectQuery(query).WithArgs("weather", "tenant-a").WillReturnRows(sqlmock.NewRows([]string{"id", "name", "tenant_id", "enabled"}).AddRow("fn-a", "weather", "tenant-a", true))
 	fn, err := lookup.GetFunctionByName(context.Background(), "weather", "tenant-a", false)
 	if err != nil || fn.TenantID != "tenant-a" {
@@ -113,8 +113,8 @@ func TestSingleTenantLookupFindsLegacyOwnerButNeverGuesses(t *testing.T) {
 	}
 	defer rawDB.Close()
 	lookup := functioninvoker.NewDBFunctionLookup(sqlx.NewDb(rawDB, "sqlmock"))
-	const scoped = `SELECT \* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
-	const byName = `SELECT \* FROM functions WHERE name = \$1 AND enabled = true LIMIT 2`
+	const scoped = `SELECT .* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
+	const byName = `SELECT .* FROM functions WHERE name = \$1 AND enabled = true LIMIT 2`
 	cols := []string{"id", "name", "tenant_id", "enabled"}
 
 	mock.ExpectQuery(scoped).WithArgs("weather", "request-tenant").WillReturnError(sql.ErrNoRows)

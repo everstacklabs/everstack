@@ -40,8 +40,7 @@ func (l *DBFunctionLookup) GetFunctionByID(ctx context.Context, id, tenantID str
 		return nil, sql.ErrNoRows
 	}
 	var fn functionsquery.FunctionReadModel
-	if err := l.db.GetContext(ctx, &fn, `
-		SELECT * FROM functions
+	if err := l.db.GetContext(ctx, &fn, `SELECT `+functionsquery.FunctionReadColumns+` FROM functions
 		WHERE id = $1 AND tenant_id = $2
 	`, id, tenantID); err != nil {
 		return nil, err
@@ -54,14 +53,12 @@ func (l *DBFunctionLookup) GetFunctionByName(ctx context.Context, name, tenantID
 		return nil, ErrTenantRequired
 	}
 	var fn functionsquery.FunctionReadModel
-	err := l.db.GetContext(ctx, &fn, `
-		SELECT * FROM functions
+	err := l.db.GetContext(ctx, &fn, `SELECT `+functionsquery.FunctionReadColumns+` FROM functions
 		WHERE name = $1 AND tenant_id = $2 AND enabled = true
 	`, name, tenantID)
 	if errors.Is(err, sql.ErrNoRows) && allowSingleTenantFallback && singleTenant.Load() {
 		var rows []functionsquery.FunctionReadModel
-		if err = l.db.SelectContext(ctx, &rows, `
-			SELECT * FROM functions WHERE name = $1 AND enabled = true LIMIT 2
+		if err = l.db.SelectContext(ctx, &rows, `SELECT `+functionsquery.FunctionReadColumns+` FROM functions WHERE name = $1 AND enabled = true LIMIT 2
 		`, name); err != nil {
 			return nil, err
 		}

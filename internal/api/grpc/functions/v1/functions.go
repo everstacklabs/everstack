@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"connectrpc.com/connect"
 	functionscmd "github.com/everstacklabs/everstack/internal/commands/handlers/functions"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/everstacklabs/everstack/internal/query"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
@@ -18,7 +20,6 @@ import (
 )
 
 func (s *Server) GetIsolationStatus(ctx context.Context, req *connect.Request[functionspb.GetIsolationStatusRequest]) (*connect.Response[functionspb.GetIsolationStatusResponse], error) {
-	dockerHost := ""
 	available, backend, target := s.isolationStatus()
 	message := "Code functions are not available: no sandbox backend is configured."
 	if available {
@@ -30,9 +31,8 @@ func (s *Server) GetIsolationStatus(ctx context.Context, req *connect.Request[fu
 	}
 
 	return connect.NewResponse(&functionspb.GetIsolationStatusResponse{
-		Available:  available,
-		DockerHost: dockerHost,
-		Message:    message,
+		Available: available,
+		Message:   message,
 	}), nil
 }
 
@@ -79,6 +79,7 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 
 	var isolatedCfg *functionscmd.IsolatedConfig
 	if req.Msg.GetIsolated() != nil {
+		logIgnoredDockerHost(req.Msg.GetIsolated(), "create")
 		networkMode, validationErr := validateIsolatedNetwork(req.Msg.GetIsolated())
 		if validationErr != nil {
 			return nil, validationErr
@@ -87,7 +88,6 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 			Runtime:      req.Msg.GetIsolated().GetRuntime(),
 			Code:         req.Msg.GetIsolated().GetCode(),
 			Packages:     req.Msg.GetIsolated().GetPackages(),
-			DockerHost:   req.Msg.GetIsolated().GetDockerHost(),
 			NetworkMode:  networkMode,
 			AllowedHosts: req.Msg.GetIsolated().GetAllowedHosts(),
 		}
@@ -374,6 +374,7 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 		}
 	}
 	if req.Msg.GetIsolated() != nil {
+		logIgnoredDockerHost(req.Msg.GetIsolated(), "update")
 		networkMode, validationErr := validateIsolatedNetwork(req.Msg.GetIsolated())
 		if validationErr != nil {
 			return nil, validationErr
@@ -382,7 +383,6 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 			Runtime:      req.Msg.GetIsolated().GetRuntime(),
 			Code:         req.Msg.GetIsolated().GetCode(),
 			Packages:     req.Msg.GetIsolated().GetPackages(),
-			DockerHost:   req.Msg.GetIsolated().GetDockerHost(),
 			NetworkMode:  networkMode,
 			AllowedHosts: req.Msg.GetIsolated().GetAllowedHosts(),
 		}
@@ -604,11 +604,18 @@ func readModelToProto(rm *functionsquery.FunctionReadModel) *functionspb.Functio
 			Runtime:      rm.Runtime.String,
 			Code:         rm.Code.String,
 			Packages:     rm.Packages,
-			DockerHost:   rm.DockerHost.String,
 			NetworkMode:  networkMode,
 			AllowedHosts: rm.AllowedHosts,
 		}
 	}
 
 	return fn
+}
+
+func logIgnoredDockerHost(config *functionspb.IsolatedConfig, operation string) {
+	if config == nil || strings.TrimSpace(config.GetDockerHost()) == "" {
+		return
+	}
+	logger.WithFields("operation", operation).
+		Debug("functions: docker_host is deprecated and ignored")
 }
