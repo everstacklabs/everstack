@@ -306,7 +306,7 @@ func installPackages(ctx context.Context, ex Execer, req isolation.ExecutionRequ
 			TimeoutMS: InstallTimeoutMs(req.TimeoutMS),
 		})
 		if err != nil {
-			return infrastructureError("run npm installer", err)
+			return infrastructureError("run npm installer", scrubInstallerError(err, req.Packages))
 		}
 		if res.ExitCode != 0 || res.TimedOut {
 			return fmt.Errorf("npm install failed: %s", installerReason(res, req.Packages))
@@ -320,7 +320,7 @@ func installPackages(ctx context.Context, ex Execer, req isolation.ExecutionRequ
 			TimeoutMS: InstallTimeoutMs(req.TimeoutMS),
 		})
 		if err != nil {
-			return infrastructureError("run pip installer", err)
+			return infrastructureError("run pip installer", scrubInstallerError(err, req.Packages))
 		}
 		if res.ExitCode != 0 || res.TimedOut {
 			return fmt.Errorf("pip install failed: %s", installerReason(res, req.Packages))
@@ -545,6 +545,13 @@ func scrubInstallerOutput(message string, packages []string) string {
 	message = commandTokenPattern.ReplaceAllString(message, "$1[redacted]")
 	message = assignmentSecretPattern.ReplaceAllString(message, "$1[redacted]")
 	return message
+}
+
+func scrubInstallerError(err error, packages []string) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(scrubInstallerOutput(err.Error(), packages))
 }
 
 func nonEmpty(primary, fallback string) string {

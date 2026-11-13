@@ -146,6 +146,7 @@ type scriptExecer struct {
 type installerExecer struct {
 	call    ExecCall
 	outcome *ExecOutcome
+	err     error
 }
 
 type failingExecer struct{ err error }
@@ -155,7 +156,7 @@ func (e failingExecer) WriteFile(context.Context, string, []byte) error      { r
 
 func (e *installerExecer) Exec(_ context.Context, call ExecCall) (*ExecOutcome, error) {
 	e.call = call
-	return e.outcome, nil
+	return e.outcome, e.err
 }
 
 func (*installerExecer) WriteFile(context.Context, string, []byte) error { return nil }
@@ -271,6 +272,23 @@ func TestInstallerOutputScrubsCredentials(t *testing.T) {
 	}
 	if !strings.Contains(got, "https://registry.example.com/pkg?access_token=[redacted]") || !strings.Contains(got, "_authToken=[redacted]") {
 		t.Fatalf("scrubbed installer output = %q", got)
+	}
+}
+
+func TestInstallerBackendErrorsScrubCredentials(t *testing.T) {
+	packageSource := "https://user:package-secret@packages.example.com/private.tgz?token=query-secret"
+	ex := &installerExecer{err: errors.New("exec failed for " + packageSource + " --token cli-secret")}
+	err := installPackages(context.Background(), ex, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Packages: []string{packageSource}, TimeoutMS: 5000,
+	}, runtimeConfig{Runtime: isolation.RuntimeNodeJS20}, "/tmp/function")
+	var infrastructureErr *InfrastructureError
+	if !errors.As(err, &infrastructureErr) {
+		t.Fatalf("error = %v, want InfrastructureError", err)
+	}
+	for _, secret := range []string{"package-secret", "query-secret", "cli-secret", packageSource} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("installer backend error still contains %q: %v", secret, err)
+		}
 	}
 }
 
