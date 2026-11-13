@@ -283,6 +283,23 @@ func (s *Server) ListFunctions(ctx context.Context, req *connect.Request[functio
 	return connect.NewResponse(&functionspb.ListFunctionsResponse{Functions: functions}), nil
 }
 
+// requireOwnedFunction returns NotFound unless a function with this id exists
+// for the tenant.
+func requireOwnedFunction(ctx context.Context, sys *cqrs.System, id, tenantID string) error {
+	res, err := sys.QueryBus.Execute(ctx, functionsquery.NewGetFunctionByIDQuery(id, tenantID))
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	if rm, ok := data.(*functionsquery.FunctionReadModel); !ok || rm == nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+	}
+	return nil
+}
+
 func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functionspb.UpdateFunctionRequest]) (*connect.Response[functionspb.UpdateFunctionResponse], error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
@@ -298,6 +315,11 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	userID := contextkeys.GetUserID(ctx)
+
+	// The function must belong to the caller. Anything else reads as not found.
+	if err := requireOwnedFunction(ctx, sys, req.Msg.GetId(), tenantID); err != nil {
+		return nil, err
+	}
 
 	cmd := functionscmd.NewUpdateFunctionCommand(
 		req.Msg.GetId(),
