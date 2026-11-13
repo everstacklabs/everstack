@@ -28,18 +28,31 @@ type fakeBackend struct {
 	dispatchStarted    chan struct{}
 	dispatchRelease    chan struct{}
 	dispatchOnce       sync.Once
+	createStarted      chan struct{}
+	createRelease      chan struct{}
+	createOnce         sync.Once
 	destroyDelay       time.Duration
+	destroyFailures    int
+	destroyAttempts    map[string]int
 }
 
 func newFakeBackend() *fakeBackend {
-	return &fakeBackend{dead: make(map[string]bool), timeoutAvailable: true}
+	return &fakeBackend{dead: make(map[string]bool), timeoutAvailable: true, destroyAttempts: make(map[string]int)}
 }
 
 func (f *fakeBackend) Create(_ context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.created = append(f.created, id)
 	f.createdConfigs = append(f.createdConfigs, cfg)
+	started := f.createStarted
+	release := f.createRelease
+	f.mu.Unlock()
+	if started != nil {
+		f.createOnce.Do(func() { close(started) })
+	}
+	if release != nil {
+		<-release
+	}
 	return &sandbox.Instance{ID: id, Config: cfg, CreatedAt: time.Now()}, nil
 }
 
@@ -94,6 +107,11 @@ func (f *fakeBackend) Destroy(_ context.Context, id string) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.destroyAttempts[id]++
+	if f.destroyFailures > 0 {
+		f.destroyFailures--
+		return fmt.Errorf("temporary destroy failure for %s", id)
+	}
 	f.destroyed = append(f.destroyed, id)
 	return nil
 }
@@ -114,6 +132,23 @@ func (f *fakeBackend) destroyedIDs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.destroyed...)
+}
+
+func (f *fakeBackend) destroyAttemptCount(id string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.destroyAttempts[id]
+}
+
+func waitForDestroyAttempts(t *testing.T, backend *fakeBackend, id string, count int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for backend.destroyAttemptCount(id) < count {
+		if time.Now().After(deadline) {
+			t.Fatalf("destroy attempts for %s = %d, want at least %d", id, backend.destroyAttemptCount(id), count)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func waitForDestroyed(t *testing.T, backend *fakeBackend, count int) []string {
@@ -474,7 +509,7 @@ func TestManagerReapsIdleEnvironment(t *testing.T) {
 	first := backend.createdIDs()[0]
 	time.Sleep(20 * time.Millisecond)
 	manager.reapIdle()
-	if got := backend.destroyedIDs(); len(got) != 1 || got[0] != first {
+	if got := waitForDestroyed(t, backend, 1); len(got) != 1 || got[0] != first {
 		t.Fatalf("destroyed environments = %v, want [%s]", got, first)
 	}
 	manager.mu.Lock()
@@ -687,6 +722,125 @@ func TestRetiredEnvironmentCountsTowardCapacityUntilDestroyed(t *testing.T) {
 	close(backend.dispatchRelease)
 	if err := <-done; err != nil {
 		t.Fatalf("busy invocation: %v", err)
+	}
+}
+
+func TestDestroyRetriesKeepRetiredEnvironmentCounted(t *testing.T) {
+	backend := newFakeBackend()
+	manager := New(backend, Options{MaxEnvs: 1, IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	requestA := testRequest("tenant-a", "function-a", "a")
+	invoke(t, manager, testSpec(requestA.TenantID, requestA.FunctionID), requestA)
+	first := backend.createdIDs()[0]
+	backend.mu.Lock()
+	backend.destroyFailures = 2
+	backend.mu.Unlock()
+	manager.RetireFunction(requestA.TenantID, requestA.FunctionID)
+	waitForDestroyAttempts(t, backend, first, 1)
+
+	requestB := testRequest("tenant-b", "function-b", "b")
+	if _, _, err := manager.Invoke(context.Background(), ComputeEnvKey(requestB), testSpec(requestB.TenantID, requestB.FunctionID), requestB); !IsCapacityError(err) {
+		t.Fatalf("error while retired destroy was pending = %v, want capacity error", err)
+	}
+	if got := waitForDestroyed(t, backend, 1); len(got) != 1 || got[0] != first {
+		t.Fatalf("destroyed = %v, want retried environment %s", got, first)
+	}
+	if got := backend.destroyAttemptCount(first); got != 3 {
+		t.Fatalf("destroy attempts = %d, want 3", got)
+	}
+	if !invoke(t, manager, testSpec(requestB.TenantID, requestB.FunctionID), requestB) {
+		t.Fatal("new environment was not admitted after destroy succeeded")
+	}
+}
+
+func TestDestroyLeavesEnvironmentTrackedAfterBoundedFailures(t *testing.T) {
+	backend := newFakeBackend()
+	manager := New(backend, Options{MaxEnvs: 1, IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	requestA := testRequest("tenant-a", "function-a", "a")
+	invoke(t, manager, testSpec(requestA.TenantID, requestA.FunctionID), requestA)
+	first := backend.createdIDs()[0]
+	backend.mu.Lock()
+	backend.destroyFailures = 10
+	backend.mu.Unlock()
+	manager.RetireFunction(requestA.TenantID, requestA.FunctionID)
+	waitForDestroyAttempts(t, backend, first, destroyAttempts)
+	time.Sleep(2 * destroyRetryDelay)
+
+	manager.mu.Lock()
+	tracked := len(manager.retired)
+	manager.mu.Unlock()
+	if tracked != 1 || len(backend.destroyedIDs()) != 0 {
+		t.Fatalf("tracked retired environments = %d, destroyed = %v", tracked, backend.destroyedIDs())
+	}
+	requestB := testRequest("tenant-b", "function-b", "b")
+	if _, _, err := manager.Invoke(context.Background(), ComputeEnvKey(requestB), testSpec(requestB.TenantID, requestB.FunctionID), requestB); !IsCapacityError(err) {
+		t.Fatalf("error after bounded destroy failures = %v, want capacity error", err)
+	}
+}
+
+func TestRetireDisabledFunctionBlocksFreshEnvironmentAdmission(t *testing.T) {
+	backend := newFakeBackend()
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	spec := testSpec(request.TenantID, request.FunctionID)
+	invoke(t, manager, spec, request)
+	manager.RetireDisabledFunction(request.TenantID, request.FunctionID)
+	if _, _, err := manager.Invoke(context.Background(), ComputeEnvKey(request), spec, request); !errors.Is(err, ErrFunctionRetired) {
+		t.Fatalf("error = %v, want ErrFunctionRetired", err)
+	}
+	if got := len(backend.createdIDs()); got != 1 {
+		t.Fatalf("created environments = %d, want no post-retirement creation", got)
+	}
+}
+
+func TestRetireDisabledFunctionStopsCreationAlreadyInProgress(t *testing.T) {
+	backend := newFakeBackend()
+	backend.createStarted = make(chan struct{})
+	backend.createRelease = make(chan struct{})
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	spec := testSpec(request.TenantID, request.FunctionID)
+
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := manager.Invoke(context.Background(), ComputeEnvKey(request), spec, request)
+		result <- err
+	}()
+	<-backend.createStarted
+	manager.RetireDisabledFunction(request.TenantID, request.FunctionID)
+	close(backend.createRelease)
+
+	if err := <-result; !errors.Is(err, ErrFunctionRetired) {
+		t.Fatalf("error = %v, want ErrFunctionRetired", err)
+	}
+	if got := waitForDestroyed(t, backend, 1); len(got) != 1 {
+		t.Fatalf("destroyed environments = %v, want retired in-progress environment", got)
+	}
+	for _, command := range backend.commands() {
+		if commandHasWrapper(command) {
+			t.Fatalf("retired function was dispatched: %v", command)
+		}
+	}
+}
+
+func TestReaperRemovesExpiredFunctionAdmissionBlocks(t *testing.T) {
+	manager := New(newFakeBackend(), Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	key := functionRetirementKey("tenant-a", "function-a")
+	manager.mu.Lock()
+	manager.blocked[key] = time.Now().Add(-time.Second)
+	manager.mu.Unlock()
+
+	manager.reapIdle()
+
+	manager.mu.Lock()
+	_, blocked := manager.blocked[key]
+	manager.mu.Unlock()
+	if blocked {
+		t.Fatal("expired function admission block was not removed")
 	}
 }
 

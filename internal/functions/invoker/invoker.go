@@ -187,6 +187,17 @@ func (i *Invoker) RetireFunctionEnvironments(tenantID, functionID string) {
 	}
 }
 
+// RetireDisabledFunctionEnvironments also blocks fresh environment creation
+// while a disable or delete propagates to concurrent requests.
+func (i *Invoker) RetireDisabledFunctionEnvironments(tenantID, functionID string) {
+	if i == nil || i.registry == nil {
+		return
+	}
+	if retiree, ok := i.registry.Executor(executor.ModeIsolated).(interface{ RetireDisabledFunction(string, string) }); ok {
+		retiree.RetireDisabledFunction(tenantID, functionID)
+	}
+}
+
 func (i *Invoker) Lookup(ctx context.Context, req Request) (*functionsquery.FunctionReadModel, error) {
 	if i == nil || i.lookup == nil {
 		return nil, ErrFunctionNotFound
@@ -330,6 +341,7 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		toolResult.Error = executionErr.Error()
 	}
 	toolResult.Error = boundExecutionError(config, args, toolResult.Error)
+	resultExecutionErr := executionErr
 
 	errorType := toolResult.ErrorType
 	errorMessage := ""
@@ -337,8 +349,15 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		if config.Mode == executor.ModeIsolated {
 			errorType, errorMessage = isolatedPublicError(toolResult, executionErr)
 			if executionErr != nil {
+				logger.WithFields(
+					"function_id", fn.ID,
+					"tenant_id", req.TenantID,
+					"request_id", requestID,
+					"error", executionErr.Error(),
+				).Error("function invoker: isolated executor infrastructure failure")
 				toolResult.Error = "function execution failed"
 				toolResult.ErrorType = "executor_error"
+				resultExecutionErr = errors.New("function execution failed")
 			}
 		} else {
 			errorMessage = toolResult.Error
@@ -359,7 +378,7 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		ExecutionID:    executionID,
 		Function:       fn,
 		ToolResult:     toolResult,
-		ExecutionError: executionErr,
+		ExecutionError: resultExecutionErr,
 		ErrorType:      errorType,
 		ErrorMessage:   errorMessage,
 		DurationMs:     toolResult.DurationMs,

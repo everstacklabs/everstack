@@ -239,6 +239,14 @@ func (b *Backend) RetireFunction(tenantID, functionID string) {
 	}
 }
 
+// RetireDisabledFunction retires current environments and briefly blocks
+// recreation for a function that was disabled or deleted.
+func (b *Backend) RetireDisabledFunction(tenantID, functionID string) {
+	if b != nil {
+		b.manager.RetireDisabledFunction(tenantID, functionID)
+	}
+}
+
 // SupportsRuntime reports whether fnexec supports the runtime.
 func (b *Backend) SupportsRuntime(runtime isolation.Runtime) bool {
 	return fnexec.SupportsRuntime(runtime)
@@ -314,6 +322,21 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 		return &isolation.ExecutionResult{
 			Success:   false,
 			Error:     sandbox.ErrAllowlistedNetworkUnavailable.Error(),
+			ErrorType: isolation.ErrorTypeSetup,
+		}, nil
+	}
+	var setupErr *sandbox.FunctionEnvironmentSetupError
+	if errors.As(err, &setupErr) {
+		return &isolation.ExecutionResult{
+			Success:   false,
+			Error:     setupErr.Error(),
+			ErrorType: isolation.ErrorTypeSetup,
+		}, nil
+	}
+	if errors.Is(err, envmanager.ErrFunctionRetired) {
+		return &isolation.ExecutionResult{
+			Success:   false,
+			Error:     envmanager.ErrFunctionRetired.Error(),
 			ErrorType: isolation.ErrorTypeSetup,
 		}, nil
 	}

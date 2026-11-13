@@ -29,11 +29,11 @@ type ProxyConfig struct {
 
 // IsolatedConfig defines isolated runtime execution settings (Phase 2)
 type IsolatedConfig struct {
-	Runtime      string   `json:"runtime"`
-	Code         string   `json:"code"`
-	Packages     []string `json:"packages"`
-	NetworkMode  string   `json:"network_mode"`
-	AllowedHosts []string `json:"allowed_hosts"`
+	Runtime      string    `json:"runtime"`
+	Code         string    `json:"code"`
+	Packages     []string  `json:"packages"`
+	NetworkMode  *string   `json:"network_mode,omitempty"`
+	AllowedHosts *[]string `json:"allowed_hosts,omitempty"`
 }
 
 // CreateFunctionCommand creates a new function

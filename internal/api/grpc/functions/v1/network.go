@@ -7,6 +7,8 @@ import (
 	"unicode"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	functionspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 )
 
@@ -34,8 +36,54 @@ func validateIsolatedNetwork(config *functionspb.IsolatedConfig) (string, error)
 		if err := validateAllowedHost(host); err != nil {
 			return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid allowed host %q: %w", host, err))
 		}
+		if enterprise.ManagedGateway() {
+			if err := validateManagedAllowedHost(host); err != nil {
+				return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid allowed host %q: %w", host, err))
+			}
+		}
 	}
 	return mode, nil
+}
+
+func validateIsolatedNetworkUpdate(config *functionspb.IsolatedConfig) (*string, *[]string, error) {
+	mode := strings.ToLower(strings.TrimSpace(config.GetNetworkMode()))
+	if mode == "" {
+		if len(config.GetAllowedHosts()) > 0 {
+			return nil, nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("allowed_hosts requires an explicit network_mode"))
+		}
+		return nil, nil, nil
+	}
+	normalized, err := validateIsolatedNetwork(config)
+	if err != nil {
+		return nil, nil, err
+	}
+	hosts := append([]string(nil), config.GetAllowedHosts()...)
+	if normalized == "deny" {
+		hosts = []string{}
+	}
+	return &normalized, &hosts, nil
+}
+
+func validateManagedAllowedHost(host string) error {
+	if sandbox.IsRestrictedFunctionNetworkTarget(host) {
+		return fmt.Errorf("private or special IP ranges are not allowed on a managed gateway")
+	}
+	if net.ParseIP(host) != nil {
+		return nil
+	}
+	if _, _, err := net.ParseCIDR(host); err == nil {
+		return nil
+	}
+	lower := strings.ToLower(host)
+	if lower == "localhost" || lower == "metadata" || lower == "metadata.google.internal" {
+		return fmt.Errorf("internal hostnames are not allowed on a managed gateway")
+	}
+	for _, suffix := range []string{".local", ".internal", ".svc", ".cluster.local"} {
+		if strings.HasSuffix(lower, suffix) {
+			return fmt.Errorf("internal hostnames are not allowed on a managed gateway")
+		}
+	}
+	return nil
 }
 
 func validateAllowedHost(host string) error {

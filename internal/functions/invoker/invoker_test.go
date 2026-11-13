@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/executor"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
+	"github.com/everstacklabs/everstack/internal/functions/isolation/fnexec"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -76,6 +77,25 @@ func (f *fakeLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]
 type fakeExecutor struct {
 	mode executor.ExecutionMode
 	fn   func(context.Context, map[string]interface{}) (*executor.ToolResult, error)
+}
+
+type backendErrorExecer struct{ err error }
+
+func (e backendErrorExecer) Exec(context.Context, fnexec.ExecCall) (*fnexec.ExecOutcome, error) {
+	return nil, e.err
+}
+
+func (e backendErrorExecer) WriteFile(context.Context, string, []byte) error { return e.err }
+
+type backendFailureExecutor struct{ err error }
+
+func (e backendFailureExecutor) Mode() executor.ExecutionMode { return executor.ModeIsolated }
+
+func (e backendFailureExecutor) Execute(ctx context.Context, _ *executor.ExecutionContext, _ *executor.FunctionConfig, _ map[string]interface{}) (*executor.ToolResult, error) {
+	_, err := fnexec.DispatchWithOptions(ctx, backendErrorExecer{err: e.err}, "/tmp/function", fnexec.DispatchOptions{}, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Code: "export default () => 1",
+	})
+	return nil, err
 }
 
 type timeoutExecutor struct {
@@ -542,6 +562,52 @@ func TestInvokerBoundsAndRedactsExecutionErrors(t *testing.T) {
 	}
 	if got := result.ToolResult.Error; len([]rune(got)) > 8000 || !strings.HasSuffix(got, " [truncated]") || strings.Contains(got, secret) {
 		t.Fatalf("returned error was not safely bounded and redacted: runes=%d contains_secret=%v suffix=%q", len([]rune(got)), strings.Contains(got, secret), got[len(got)-20:])
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvokerDoesNotExposeBackendFailureDetails(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	private := "dial unix /run/containerd/private.sock: container abc123"
+	fn := testFunction("fn", "tenant-a", "fn", true)
+	fn.Mode = string(executor.ModeIsolated)
+	fn.Runtime = sql.NullString{String: "nodejs20", Valid: true}
+	fn.Code = sql.NullString{String: "export default () => 1", Valid: true}
+	lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{lookupKey("tenant-a", fn.ID): fn}}
+	registry := executor.NewRegistry()
+	registry.RegisterExecutor(backendFailureExecutor{err: errors.New(private)})
+	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(
+		sqlmock.AnyArg(), fn.ID, sqlmock.AnyArg(), "tenant-a", "isolated", "api", nil,
+		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false,
+		"executor_error", stringArgumentMatch(func(value string) bool {
+			return value == "function execution failed" && !strings.Contains(value, private)
+		}), `{}`, stringArgumentMatch(func(value string) bool {
+			return strings.Contains(value, "function execution failed") && !strings.Contains(value, "private.sock") && !strings.Contains(value, "abc123")
+		}),
+	).WillReturnResult(sqlmock.NewResult(1, 1))
+
+	result, invokeErr := invoker.Invoke(context.Background(), Request{
+		TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, Arguments: map[string]interface{}{},
+	})
+	if invokeErr != nil || result == nil || result.ToolResult == nil || result.ExecutionError == nil {
+		t.Fatalf("result = %+v, err = %v", result, invokeErr)
+	}
+	for name, value := range map[string]string{
+		"tool error":     result.ToolResult.Error,
+		"stored message": result.ErrorMessage,
+		"result error":   result.ExecutionError.Error(),
+	} {
+		if strings.Contains(value, "private.sock") || strings.Contains(value, "abc123") || value != "function execution failed" {
+			t.Fatalf("%s = %q", name, value)
+		}
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"net/netip"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -46,9 +47,21 @@ func (b *KubernetesBackend) applyNetworkPolicy(ctx context.Context, id string, c
 
 	switch config.NetworkMode {
 	case sandbox.NetworkAllow:
+		if functionEnvironment {
+			policy.Spec.PolicyTypes = append(policy.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
+			policy.Spec.Egress = functionAllowEgressRules()
+		}
 	case sandbox.NetworkWhitelist:
 		policy.Spec.PolicyTypes = append(policy.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
-		policy.Spec.Egress = b.whitelistEgressRules(id, config.AllowedHosts)
+		if functionEnvironment {
+			rules, err := functionWhitelistEgressRules(config.AllowedHosts)
+			if err != nil {
+				return err
+			}
+			policy.Spec.Egress = rules
+		} else {
+			policy.Spec.Egress = b.whitelistEgressRules(id, config.AllowedHosts)
+		}
 	case sandbox.NetworkDeny:
 		policy.Spec.PolicyTypes = append(policy.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
 		policy.Spec.Egress = []networkingv1.NetworkPolicyEgressRule{}
@@ -74,11 +87,7 @@ func (b *KubernetesBackend) whitelistEgressRules(id string, allowedHosts []strin
 		return []networkingv1.NetworkPolicyEgressRule{}
 	}
 
-	dnsPort := intstr.FromInt32(53)
-	udpProto := corev1.ProtocolUDP
-	rules := []networkingv1.NetworkPolicyEgressRule{{
-		Ports: []networkingv1.NetworkPolicyPort{{Port: &dnsPort, Protocol: &udpProto}},
-	}}
+	rules := []networkingv1.NetworkPolicyEgressRule{dnsEgressRule()}
 
 	var peers []networkingv1.NetworkPolicyPeer
 	for _, host := range allowedHosts {
@@ -95,6 +104,68 @@ func (b *KubernetesBackend) whitelistEgressRules(id string, allowedHosts []strin
 		rules = append(rules, networkingv1.NetworkPolicyEgressRule{To: peers})
 	}
 	return rules
+}
+
+func functionAllowEgressRules() []networkingv1.NetworkPolicyEgressRule {
+	v4Except, v6Except := functionNetworkExceptions()
+	return []networkingv1.NetworkPolicyEgressRule{
+		dnsEgressRule(),
+		{To: []networkingv1.NetworkPolicyPeer{
+			{IPBlock: &networkingv1.IPBlock{CIDR: "0.0.0.0/0", Except: v4Except}},
+			{IPBlock: &networkingv1.IPBlock{CIDR: "::/0", Except: v6Except}},
+		}},
+	}
+}
+
+func functionWhitelistEgressRules(allowedHosts []string) ([]networkingv1.NetworkPolicyEgressRule, error) {
+	if len(allowedHosts) == 0 {
+		return []networkingv1.NetworkPolicyEgressRule{}, nil
+	}
+	peers := make([]networkingv1.NetworkPolicyPeer, 0, len(allowedHosts))
+	for _, host := range allowedHosts {
+		prefix, err := functionNetworkPrefix(host)
+		if err != nil {
+			return nil, err
+		}
+		peers = append(peers, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: prefix}})
+	}
+	return []networkingv1.NetworkPolicyEgressRule{dnsEgressRule(), {To: peers}}, nil
+}
+
+func functionNetworkPrefix(host string) (string, error) {
+	if sandbox.IsRestrictedFunctionNetworkTarget(host) {
+		return "", &sandbox.FunctionEnvironmentSetupError{Message: "Private or special IP ranges are not supported for function allowlists on this gateway."}
+	}
+	if prefix, err := netip.ParsePrefix(host); err == nil {
+		return prefix.Masked().String(), nil
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return netip.PrefixFrom(addr, addr.BitLen()).String(), nil
+	}
+	return "", &sandbox.FunctionEnvironmentSetupError{Message: "Hostname allowlists are not supported on this gateway. Use IP ranges."}
+}
+
+func functionNetworkExceptions() ([]string, []string) {
+	var v4, v6 []string
+	for _, cidr := range sandbox.FunctionEnvironmentRestrictedCIDRs() {
+		prefix := netip.MustParsePrefix(cidr)
+		if prefix.Addr().Is4() {
+			v4 = append(v4, cidr)
+		} else {
+			v6 = append(v6, cidr)
+		}
+	}
+	return v4, v6
+}
+
+func dnsEgressRule() networkingv1.NetworkPolicyEgressRule {
+	dnsPort := intstr.FromInt32(53)
+	udpProto := corev1.ProtocolUDP
+	tcpProto := corev1.ProtocolTCP
+	return networkingv1.NetworkPolicyEgressRule{Ports: []networkingv1.NetworkPolicyPort{
+		{Port: &dnsPort, Protocol: &udpProto},
+		{Port: &dnsPort, Protocol: &tcpProto},
+	}}
 }
 
 // deleteNetworkPolicy removes the NetworkPolicy for a sandbox (best-effort).

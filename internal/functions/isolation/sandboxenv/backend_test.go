@@ -2,6 +2,7 @@ package sandboxenv
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -60,6 +61,27 @@ func TestWhitelistWithoutEgressReturnsSafeSetupError(t *testing.T) {
 	want := "Allowlisted network access is not available on this gateway: no egress controller is configured."
 	if result.Error != want {
 		t.Fatalf("error = %q, want %q", result.Error, want)
+	}
+}
+
+func TestFunctionNetworkSetupErrorReturnsSafeMessage(t *testing.T) {
+	fake := &fakeSandboxBackend{createErr: &sandbox.FunctionEnvironmentSetupError{
+		Message: "Hostname allowlists are not supported on this gateway. Use IP ranges.",
+		Cause:   errors.New("policy controller socket /run/private.sock"),
+	}}
+	backend, err := New(fake, "kubernetes", Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, executeErr := backend.Execute(context.Background(), isolation.ExecutionRequest{
+		TenantID: "tenant-a", FunctionID: "function-a", Runtime: isolation.RuntimeNodeJS20,
+		NetworkMode: isolation.NetworkWhitelist, AllowedHosts: []string{"example.com"},
+	})
+	if executeErr != nil {
+		t.Fatalf("Execute() error = %v", executeErr)
+	}
+	if result == nil || result.ErrorType != isolation.ErrorTypeSetup || strings.Contains(result.Error, "/run/private.sock") {
+		t.Fatalf("Execute() result = %+v", result)
 	}
 }
 

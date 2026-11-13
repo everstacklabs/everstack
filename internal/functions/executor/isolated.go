@@ -214,3 +214,11 @@ func (e *IsolatedExecutor) RetireFunction(tenantID, functionID string) {
 		backend.RetireFunction(tenantID, functionID)
 	}
 }
+
+// RetireDisabledFunction retires and temporarily blocks environments for a
+// function that was disabled or deleted.
+func (e *IsolatedExecutor) RetireDisabledFunction(tenantID, functionID string) {
+	if backend, ok := e.backend.(interface{ RetireDisabledFunction(string, string) }); ok {
+		backend.RetireDisabledFunction(tenantID, functionID)
+	}
+}

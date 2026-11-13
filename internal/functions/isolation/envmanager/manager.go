@@ -25,7 +25,12 @@ const (
 	defaultIdleLifetime = 10 * time.Minute
 	envReapInterval     = 30 * time.Second
 	healthProbeTimeout  = 3 * time.Second
+	destroyAttempts     = 3
+	destroyRetryDelay   = 25 * time.Millisecond
+	retiredAdmissionTTL = 60 * time.Second
 )
+
+var ErrFunctionRetired = errors.New("function is disabled or was deleted")
 
 // Backend is the sandbox surface required by Manager.
 type Backend interface {
@@ -107,6 +112,7 @@ type Manager struct {
 	mu      sync.Mutex
 	envs    map[string]*environment
 	retired map[*environment]struct{}
+	blocked map[string]time.Time
 
 	stop chan struct{}
 	done chan struct{}
@@ -122,7 +128,8 @@ type environment struct {
 	ensureMu     sync.Mutex
 	sandboxID    string
 	guestTimeout bool
-	retired      bool
+	retired      atomic.Bool
+	destroying   bool
 
 	active        atomic.Int32
 	lastUsedNano  atomic.Int64
@@ -147,6 +154,7 @@ func New(backend Backend, opts Options) *Manager {
 		opts:    opts,
 		envs:    make(map[string]*environment),
 		retired: make(map[*environment]struct{}),
+		blocked: make(map[string]time.Time),
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -221,10 +229,13 @@ func (m *Manager) InvokeWithObserver(
 
 	ex := &backendExecer{backend: m.backend, sandboxID: sandboxID}
 	startedAt := time.Now()
-	result := fnexec.DispatchWithOptions(ctx, ex, m.opts.GuestWorkDir, fnexec.DispatchOptions{
+	result, dispatchErr := fnexec.DispatchWithOptions(ctx, ex, m.opts.GuestWorkDir, fnexec.DispatchOptions{
 		CleanupOnExit:   true,
 		UseGuestTimeout: guestTimeout,
 	}, req)
+	if dispatchErr != nil {
+		return nil, coldStart, dispatchErr
+	}
 	if result != nil {
 		result.DurationMS = time.Since(startedAt).Milliseconds()
 		retire = result.ErrorType == isolation.ErrorTypeTimeout
@@ -242,11 +253,18 @@ func (m *Manager) reserve(regKey string, spec EnvSpec) (*environment, []*environ
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	blockedKey := functionRetirementKey(spec.TenantID, spec.FunctionID)
+	if until, ok := m.blocked[blockedKey]; ok {
+		if now.Before(until) {
+			return nil, nil, ErrFunctionRetired
+		}
+		delete(m.blocked, blockedKey)
+	}
+
 	var stale []*environment
 	if existing, ok := m.envs[regKey]; ok && m.expiredByAge(existing, now) {
 		m.retireLocked(existing)
 		if existing.active.Load() == 0 {
-			delete(m.retired, existing)
 			stale = append(stale, existing)
 		}
 	}
@@ -259,7 +277,6 @@ func (m *Manager) reserve(regKey string, spec EnvSpec) (*environment, []*environ
 			}
 			m.retireLocked(existing)
 			if existing.active.Load() == 0 {
-				delete(m.retired, existing)
 				stale = append(stale, existing)
 			}
 		}
@@ -305,7 +322,7 @@ func (m *Manager) retireLocked(env *environment) {
 	if m.envs[env.key] == env {
 		delete(m.envs, env.key)
 	}
-	env.retired = true
+	env.retired.Store(true)
 	m.retired[env] = struct{}{}
 }
 
@@ -317,12 +334,9 @@ func (m *Manager) release(env *environment, retire bool) {
 	}
 	remaining := env.active.Add(-1)
 	env.touch(now)
-	remove := remaining == 0 && (env.retired || m.environmentFailed(env))
+	remove := remaining == 0 && (env.retired.Load() || m.environmentFailed(env))
 	if remove {
-		if m.envs[env.key] == env {
-			delete(m.envs, env.key)
-		}
-		delete(m.retired, env)
+		m.retireLocked(env)
 	}
 	m.mu.Unlock()
 	if remove {
@@ -331,8 +345,21 @@ func (m *Manager) release(env *environment, retire bool) {
 }
 
 func (m *Manager) destroyEnvironmentsAsync(envs []*environment, timeout time.Duration) {
+	m.mu.Lock()
+	queued := make([]*environment, 0, len(envs))
+	for _, env := range envs {
+		if env == nil || env.active.Load() != 0 || env.destroying {
+			continue
+		}
+		env.destroying = true
+		queued = append(queued, env)
+	}
+	m.mu.Unlock()
+	if len(queued) == 0 {
+		return
+	}
 	go func() {
-		for _, env := range envs {
+		for _, env := range queued {
 			m.destroyEnvironment(env, timeout)
 		}
 	}()
@@ -350,8 +377,14 @@ func (m *Manager) expiredByAge(env *environment, now time.Time) bool {
 }
 
 func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpec) (string, bool, bool, error) {
+	if env.retired.Load() {
+		return "", false, false, ErrFunctionRetired
+	}
 	env.ensureMu.Lock()
 	defer env.ensureMu.Unlock()
+	if env.retired.Load() {
+		return "", false, false, ErrFunctionRetired
+	}
 
 	if env.sandboxID != "" {
 		if m.healthy(ctx, env.sandboxID) {
@@ -387,6 +420,9 @@ func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpe
 	}
 	env.sandboxID = id
 	env.createdAtNano.Store(time.Now().UnixNano())
+	if env.retired.Load() {
+		return "", false, false, ErrFunctionRetired
+	}
 
 	if m.opts.CheckRuntime {
 		if err := m.checkRuntime(ctx, id, spec.Runtime); err != nil {
@@ -490,11 +526,15 @@ func (m *Manager) reapIdle() {
 	now := time.Now()
 	var reap []*environment
 	m.mu.Lock()
-	for key, env := range m.envs {
+	for key, until := range m.blocked {
+		if !now.Before(until) {
+			delete(m.blocked, key)
+		}
+	}
+	for _, env := range m.envs {
 		if m.expiredByAge(env, now) {
 			m.retireLocked(env)
 			if env.active.Load() == 0 {
-				delete(m.retired, env)
 				reap = append(reap, env)
 			}
 			continue
@@ -506,35 +546,54 @@ func (m *Manager) reapIdle() {
 		if now.Sub(lastUsed) < m.opts.IdleLifetime && !m.expiredByAge(env, now) {
 			continue
 		}
-		delete(m.envs, key)
+		m.retireLocked(env)
 		reap = append(reap, env)
 	}
 	for env := range m.retired {
 		if env.active.Load() == 0 {
-			delete(m.retired, env)
 			reap = append(reap, env)
 		}
 	}
 	m.mu.Unlock()
-	for _, env := range reap {
-		m.destroyEnvironment(env, 15*time.Second)
-	}
+	m.destroyEnvironmentsAsync(reap, 15*time.Second)
 }
 
 func (m *Manager) destroyEnvironment(env *environment, timeout time.Duration) {
 	env.ensureMu.Lock()
 	id := env.sandboxID
-	env.sandboxID = ""
-	env.ensureMu.Unlock()
 	if id == "" {
+		env.ensureMu.Unlock()
+		m.finishEnvironmentDestroy(env, true)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if err := m.backend.Destroy(ctx, id); err != nil {
-		logger.WithFields("env_key", env.key, "sandbox_id", id, "error", err.Error()).
-			Warn("failed to destroy function environment")
+	var destroyErr error
+	for attempt := 1; attempt <= destroyAttempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		destroyErr = m.backend.Destroy(ctx, id)
+		cancel()
+		if destroyErr == nil {
+			env.sandboxID = ""
+			env.ensureMu.Unlock()
+			m.finishEnvironmentDestroy(env, true)
+			return
+		}
+		if attempt < destroyAttempts {
+			time.Sleep(time.Duration(attempt) * destroyRetryDelay)
+		}
 	}
+	env.ensureMu.Unlock()
+	m.finishEnvironmentDestroy(env, false)
+	logger.WithFields("env_key", env.key, "sandbox_id", id, "error", destroyErr.Error(), "attempts", destroyAttempts).
+		Error("failed to destroy function environment after retries")
+}
+
+func (m *Manager) finishEnvironmentDestroy(env *environment, succeeded bool) {
+	m.mu.Lock()
+	env.destroying = false
+	if succeeded {
+		delete(m.retired, env)
+	}
+	m.mu.Unlock()
 }
 
 // Sweep destroys unmanaged function environments old enough to be leftovers.
@@ -650,18 +709,30 @@ func (m *Manager) DestroyAll(ctx context.Context) error {
 // tenant and function. Idle environments are destroyed immediately; active
 // environments are destroyed after their final call returns.
 func (m *Manager) RetireFunction(tenantID, functionID string) {
+	m.retireFunction(tenantID, functionID, false)
+}
+
+// RetireDisabledFunction blocks new environment creation briefly while
+// deleting or disabling a function propagates through concurrent requests.
+func (m *Manager) RetireDisabledFunction(tenantID, functionID string) {
+	m.retireFunction(tenantID, functionID, true)
+}
+
+func (m *Manager) retireFunction(tenantID, functionID string, blockAdmission bool) {
 	if m == nil || tenantID == "" || functionID == "" {
 		return
 	}
 	var idle []*environment
 	m.mu.Lock()
+	if blockAdmission {
+		m.blocked[functionRetirementKey(tenantID, functionID)] = time.Now().Add(retiredAdmissionTTL)
+	}
 	for _, env := range m.envs {
 		if env.tenantID != tenantID || env.functionID != functionID {
 			continue
 		}
 		m.retireLocked(env)
 		if env.active.Load() == 0 {
-			delete(m.retired, env)
 			idle = append(idle, env)
 		}
 	}
@@ -669,6 +740,10 @@ func (m *Manager) RetireFunction(tenantID, functionID string) {
 	if len(idle) > 0 {
 		m.destroyEnvironmentsAsync(idle, 15*time.Second)
 	}
+}
+
+func functionRetirementKey(tenantID, functionID string) string {
+	return tenantID + "\x00" + functionID
 }
 
 // ComputeEnvKey hashes all environment-defining inputs for an invocation.

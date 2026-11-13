@@ -3,9 +3,12 @@ package v1
 import (
 	"database/sql"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	functionspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 	"github.com/lib/pq"
@@ -53,6 +56,56 @@ func TestValidateIsolatedNetwork(t *testing.T) {
 	}
 }
 
+func TestManagedGatewayRejectsInternalFunctionDestinations(t *testing.T) {
+	previous := enterprise.ManagedGateway()
+	enterprise.SetManagedGateway(true)
+	t.Cleanup(func() { enterprise.SetManagedGateway(previous) })
+
+	for _, host := range []string{
+		"10.0.0.1",
+		"169.254.169.254/32",
+		"0.0.0.0/0",
+		"localhost",
+		"service.internal",
+		"database.svc",
+		"api.cluster.local",
+		"metadata.google.internal",
+		"metadata",
+	} {
+		_, err := validateIsolatedNetwork(&functionspb.IsolatedConfig{NetworkMode: "whitelist", AllowedHosts: []string{host}})
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), host) {
+			t.Fatalf("host %q error = %v, want InvalidArgument", host, err)
+		}
+	}
+}
+
+func TestSelfHostedGatewayAcceptsOperatorOwnedInternalDestinations(t *testing.T) {
+	previous := enterprise.ManagedGateway()
+	enterprise.SetManagedGateway(false)
+	t.Cleanup(func() { enterprise.SetManagedGateway(previous) })
+
+	for _, host := range []string{"10.0.0.1", "localhost", "database.svc", "metadata.google.internal"} {
+		if _, err := validateIsolatedNetwork(&functionspb.IsolatedConfig{NetworkMode: "whitelist", AllowedHosts: []string{host}}); err != nil {
+			t.Fatalf("self-hosted host %q rejected: %v", host, err)
+		}
+	}
+}
+
+func TestValidateIsolatedNetworkUpdatePreservesOmittedPolicy(t *testing.T) {
+	mode, hosts, err := validateIsolatedNetworkUpdate(&functionspb.IsolatedConfig{Runtime: "python3", Code: "pass"})
+	if err != nil || mode != nil || hosts != nil {
+		t.Fatalf("mode = %v, hosts = %v, err = %v", mode, hosts, err)
+	}
+	_, _, err = validateIsolatedNetworkUpdate(&functionspb.IsolatedConfig{AllowedHosts: []string{"pypi.org"}})
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("allowed_hosts without mode error = %v", err)
+	}
+	mode, hosts, err = validateIsolatedNetworkUpdate(&functionspb.IsolatedConfig{NetworkMode: "deny", AllowedHosts: []string{"pypi.org"}})
+	if err != nil || mode == nil || *mode != "deny" || hosts == nil || len(*hosts) != 0 {
+		t.Fatalf("deny reset mode = %v, hosts = %v, err = %v", mode, hosts, err)
+	}
+}
+
 func functionModelWithNetwork() *functionsquery.FunctionReadModel {
 	return &functionsquery.FunctionReadModel{
 		ID: "function-a", TenantID: "tenant-a", Name: "fn", Mode: "isolated", Enabled: true,
@@ -83,6 +136,39 @@ func TestCreateAndUpdateFallbacksReturnFullFunction(t *testing.T) {
 	})
 	if updated.GetName() != "renamed" || updated.GetEnabled() || updated.GetIsolated().GetCode() != "export default () => 2" || updated.GetIsolated().GetDockerHost() != "" || updated.GetIsolated().GetNetworkMode() != "allow" {
 		t.Fatalf("update fallback = %+v", updated)
+	}
+}
+
+func TestUpdateFallbackPreservesOmittedNetworkPolicy(t *testing.T) {
+	current := readModelToProto(functionModelWithNetwork())
+	updated := updateResponseFallback(current, &functionspb.UpdateFunctionRequest{
+		Isolated: &functionspb.IsolatedConfig{Runtime: "python3", Code: "updated", Packages: []string{"requests"}},
+	})
+	if updated.GetIsolated().GetNetworkMode() != "whitelist" || !reflect.DeepEqual(updated.GetIsolated().GetAllowedHosts(), []string{"pypi.org"}) {
+		t.Fatalf("network policy = %+v, want stored whitelist", updated.GetIsolated())
+	}
+	reset := updateResponseFallback(current, &functionspb.UpdateFunctionRequest{
+		Isolated: &functionspb.IsolatedConfig{Runtime: "python3", Code: "updated", NetworkMode: "deny", AllowedHosts: []string{"ignored.example"}},
+	})
+	if reset.GetIsolated().GetNetworkMode() != "deny" || len(reset.GetIsolated().GetAllowedHosts()) != 0 {
+		t.Fatalf("deny reset = %+v", reset.GetIsolated())
+	}
+}
+
+func TestEnvironmentRetirementUsesEffectiveSettings(t *testing.T) {
+	current := functionModelWithNetwork()
+	if updateRequiresEnvironmentRetirement(current, &functionspb.UpdateFunctionRequest{Name: stringPointer("renamed")}) {
+		t.Fatal("metadata-only update retired function environment")
+	}
+	if updateRequiresEnvironmentRetirement(current, &functionspb.UpdateFunctionRequest{Isolated: &functionspb.IsolatedConfig{
+		Runtime: "python3", Code: "pass",
+	}}) {
+		t.Fatal("omitted network fields changed effective environment settings")
+	}
+	if !updateRequiresEnvironmentRetirement(current, &functionspb.UpdateFunctionRequest{Isolated: &functionspb.IsolatedConfig{
+		Runtime: "python3", Code: "pass", NetworkMode: "deny",
+	}}) {
+		t.Fatal("explicit deny did not retire whitelist environment")
 	}
 }
 

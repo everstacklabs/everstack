@@ -2,7 +2,9 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -72,11 +74,82 @@ func TestFunctionEnvironmentDeniesIngressEvenWhenEgressAllowed(t *testing.T) {
 		t.Fatalf("apply network policy: %v", err)
 	}
 	policy := onlyPolicy(t, backend)
-	if len(policy.Spec.PolicyTypes) != 1 || policy.Spec.PolicyTypes[0] != networkingv1.PolicyTypeIngress {
-		t.Fatalf("policy types = %v, want ingress only", policy.Spec.PolicyTypes)
+	if len(policy.Spec.PolicyTypes) != 2 || policy.Spec.PolicyTypes[0] != networkingv1.PolicyTypeIngress || policy.Spec.PolicyTypes[1] != networkingv1.PolicyTypeEgress {
+		t.Fatalf("policy types = %v, want ingress and egress", policy.Spec.PolicyTypes)
 	}
 	if policy.Spec.Ingress == nil || len(policy.Spec.Ingress) != 0 {
 		t.Fatalf("ingress rules = %v, want explicit deny all", policy.Spec.Ingress)
+	}
+	if len(policy.Spec.Egress) != 2 {
+		t.Fatalf("egress rules = %v, want DNS and public-address rules", policy.Spec.Egress)
+	}
+	if len(policy.Spec.Egress[0].Ports) != 2 {
+		t.Fatalf("DNS ports = %v, want UDP and TCP 53", policy.Spec.Egress[0].Ports)
+	}
+	publicPeers := policy.Spec.Egress[1].To
+	if len(publicPeers) != 2 || publicPeers[0].IPBlock == nil || publicPeers[1].IPBlock == nil {
+		t.Fatalf("public peers = %v, want IPv4 and IPv6 ipBlocks", publicPeers)
+	}
+	if publicPeers[0].IPBlock.CIDR != "0.0.0.0/0" || publicPeers[1].IPBlock.CIDR != "::/0" {
+		t.Fatalf("public peers = %v, want default routes", publicPeers)
+	}
+	for _, want := range []string{"10.0.0.0/8", "169.254.0.0/16", "127.0.0.0/8"} {
+		if !slices.Contains(publicPeers[0].IPBlock.Except, want) {
+			t.Fatalf("IPv4 exceptions = %v, missing %s", publicPeers[0].IPBlock.Except, want)
+		}
+	}
+	for _, want := range []string{"fc00::/7", "fe80::/10", "::1/128"} {
+		if !slices.Contains(publicPeers[1].IPBlock.Except, want) {
+			t.Fatalf("IPv6 exceptions = %v, missing %s", publicPeers[1].IPBlock.Except, want)
+		}
+	}
+}
+
+func TestFunctionWhitelistAcceptsOnlyPublicIPRanges(t *testing.T) {
+	backend := newNetworkTestBackend()
+	err := backend.applyNetworkPolicy(context.Background(), "fn-function-a-1234", sandbox.InstanceConfig{
+		TenantID: "tenant-a", NetworkMode: sandbox.NetworkWhitelist,
+		AllowedHosts: []string{"8.8.8.8", "1.1.1.0/24", "2606:4700:4700::1111"},
+	})
+	if err != nil {
+		t.Fatalf("apply network policy: %v", err)
+	}
+	policy := onlyPolicy(t, backend)
+	if len(policy.Spec.Egress) != 2 || len(policy.Spec.Egress[1].To) != 3 {
+		t.Fatalf("egress rules = %v, want DNS plus three IP peers", policy.Spec.Egress)
+	}
+	got := []string{
+		policy.Spec.Egress[1].To[0].IPBlock.CIDR,
+		policy.Spec.Egress[1].To[1].IPBlock.CIDR,
+		policy.Spec.Egress[1].To[2].IPBlock.CIDR,
+	}
+	want := []string{"8.8.8.8/32", "1.1.1.0/24", "2606:4700:4700::1111/128"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("whitelist peers = %v, want %v", got, want)
+	}
+}
+
+func TestFunctionWhitelistRejectsHostnamesAndRestrictedRanges(t *testing.T) {
+	for name, host := range map[string]string{
+		"hostname": "example.com",
+		"private":  "10.0.0.0/8",
+		"metadata": "169.254.169.254",
+		"wide":     "0.0.0.0/0",
+	} {
+		t.Run(name, func(t *testing.T) {
+			backend := newNetworkTestBackend()
+			err := backend.applyNetworkPolicy(context.Background(), "fn-function-a-1234", sandbox.InstanceConfig{
+				TenantID: "tenant-a", NetworkMode: sandbox.NetworkWhitelist, AllowedHosts: []string{host},
+			})
+			var setupErr *sandbox.FunctionEnvironmentSetupError
+			if !errors.As(err, &setupErr) {
+				t.Fatalf("error = %v, want FunctionEnvironmentSetupError", err)
+			}
+			policies, listErr := backend.clientset.NetworkingV1().NetworkPolicies(backend.config.Namespace).List(context.Background(), metav1.ListOptions{})
+			if listErr != nil || len(policies.Items) != 0 {
+				t.Fatalf("policies = %v, err = %v, want none", policies.Items, listErr)
+			}
+		})
 	}
 }
 
