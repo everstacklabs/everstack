@@ -51,7 +51,7 @@ func New() *cobra.Command {
   evs functions get summarize
   evs functions deploy summarize --mode isolated --runtime python -f function.py`),
 	}
-	cmd.AddCommand(newListCmd(), newGetCmd(), newDeployCmd(), newDeleteCmd())
+	cmd.AddCommand(newListCmd(), newGetCmd(), newDeployCmd(), newInvokeCmd(), newLogsCmd(), newDeleteCmd())
 	quiet(cmd)
 	return cmd
 }
@@ -156,8 +156,8 @@ func newGetCmd() *cobra.Command {
 }
 
 func newDeployCmd() *cobra.Command {
-	var description, modeName, file, runtimeName, url, method, baseURL, path, parametersJSON string
-	var packages []string
+	var description, modeName, file, runtimeName, url, method, baseURL, path, parametersJSON, networkMode string
+	var packages, allowedHosts []string
 	var timeoutMS, memoryMB, maxRetries int32
 	cmd := &cobra.Command{
 		Use:   "deploy <name>",
@@ -172,6 +172,9 @@ func newDeployCmd() *cobra.Command {
 			mode, err := parseMode(modeName)
 			if err != nil {
 				return err
+			}
+			if mode != functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED && (cmd.Flags().Changed("network") || cmd.Flags().Changed("allow-host")) {
+				return fmt.Errorf("--network and --allow-host are only valid for isolated functions")
 			}
 			parameters, err := parseStruct(parametersJSON, "parameters")
 			if err != nil {
@@ -193,7 +196,13 @@ func newDeployCmd() *cobra.Command {
 				if readErr != nil {
 					return readErr
 				}
-				req.Isolated = &functionsv1.IsolatedConfig{Runtime: runtimeName, Code: string(code), Packages: packages}
+				if err := validateNetworkFlags(networkMode, allowedHosts); err != nil {
+					return err
+				}
+				req.Isolated = &functionsv1.IsolatedConfig{
+					Runtime: runtimeName, Code: string(code), Packages: packages,
+					NetworkMode: networkMode, AllowedHosts: allowedHosts,
+				}
 			case functionsv1.ExecutionMode_EXECUTION_MODE_WEBHOOK:
 				if url == "" {
 					return fmt.Errorf("--url is required for webhook functions")
@@ -226,6 +235,8 @@ func newDeployCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&file, "file", "f", "", "function source file, or - for stdin")
 	cmd.Flags().StringVar(&runtimeName, "runtime", "", "isolated runtime name")
 	cmd.Flags().StringSliceVar(&packages, "package", nil, "isolated runtime package (repeatable)")
+	cmd.Flags().StringVar(&networkMode, "network", "deny", "isolated network mode: deny, allow, or whitelist")
+	cmd.Flags().StringSliceVar(&allowedHosts, "allow-host", nil, "host allowed in whitelist network mode (repeatable)")
 	cmd.Flags().StringVar(&url, "url", "", "webhook URL")
 	cmd.Flags().StringVar(&baseURL, "base-url", "", "proxy base URL")
 	cmd.Flags().StringVar(&path, "path", "", "proxy path")
@@ -324,6 +335,9 @@ func printFunction(cmd *cobra.Command, item functionView) error {
 	if len(item.Proxy) > 0 {
 		rows = append(rows, []string{"Proxy", fmt.Sprint(item.Proxy)})
 	}
+	if len(item.Isolated) > 0 {
+		rows = append(rows, []string{"Isolated", fmt.Sprint(item.Isolated)})
+	}
 	printer.Table([]string{"FIELD", "VALUE"}, rows)
 	return nil
 }
@@ -351,7 +365,10 @@ func makeFunctionViewWithSecrets(item *functionsv1.Function, showSecrets bool) f
 		view.Proxy = map[string]any{"base_url": secretmask.URL(cfg.GetBaseUrl()), "path": cfg.GetPath(), "method": cfg.GetMethod(), "query_mapping": cfg.GetQueryMapping(), "header_mapping": secretmask.StringMap(cfg.GetHeaderMapping()), "body_mapping": cfg.GetBodyMapping(), "response_mapping": cfg.GetResponseMapping()}
 	}
 	if cfg := item.GetIsolated(); cfg != nil {
-		view.Isolated = map[string]any{"runtime": cfg.GetRuntime(), "code": cfg.GetCode(), "packages": cfg.GetPackages(), "docker_host": cfg.GetDockerHost()}
+		view.Isolated = map[string]any{
+			"runtime": cfg.GetRuntime(), "code": cfg.GetCode(), "packages": cfg.GetPackages(),
+			"network_mode": cfg.GetNetworkMode(), "allowed_hosts": cfg.GetAllowedHosts(),
+		}
 	}
 	if showSecrets {
 		if item.GetParameters() != nil {
@@ -393,6 +410,20 @@ func parseMode(value string) (functionsv1.ExecutionMode, error) {
 
 func modeLabel(mode functionsv1.ExecutionMode) string {
 	return strings.ToLower(strings.TrimPrefix(mode.String(), "EXECUTION_MODE_"))
+}
+
+func validateNetworkFlags(mode string, allowedHosts []string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "deny" && mode != "allow" && mode != "whitelist" {
+		return fmt.Errorf("--network must be deny, allow, or whitelist")
+	}
+	if mode == "whitelist" && len(allowedHosts) == 0 {
+		return fmt.Errorf("--network whitelist requires at least one --allow-host")
+	}
+	if mode != "whitelist" && len(allowedHosts) > 0 {
+		return fmt.Errorf("--allow-host can only be used with --network whitelist")
+	}
+	return nil
 }
 
 func parseStruct(value, field string) (*structpb.Struct, error) {

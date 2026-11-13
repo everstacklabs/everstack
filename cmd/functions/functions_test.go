@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -16,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const functionSecret = "secret-function-token"
@@ -26,6 +32,16 @@ type functionsHandler struct {
 	created     *functionsv1.CreateFunctionRequest
 	deletedID   string
 	getByIDHits int
+	invoked     *functionsv1.InvokeFunctionRequest
+	invokeResp  *functionsv1.InvokeFunctionResponse
+	invokeErr   error
+	executions  [][]*functionsv1.FunctionExecution
+	nextTokens  []string
+	listCalls   int
+	listErr     error
+	onList      func(int)
+	execution   *functionsv1.FunctionExecution
+	function    *functionsv1.Function
 }
 
 func testFunction() *functionsv1.Function {
@@ -42,14 +58,14 @@ func (h *functionsHandler) ListFunctions(_ context.Context, req *connect.Request
 	if h.empty || req.Msg.GetOffset() > 0 {
 		return connect.NewResponse(&functionsv1.ListFunctionsResponse{}), nil
 	}
-	return connect.NewResponse(&functionsv1.ListFunctionsResponse{Functions: []*functionsv1.Function{testFunction()}, Total: 1}), nil
+	return connect.NewResponse(&functionsv1.ListFunctionsResponse{Functions: []*functionsv1.Function{h.currentFunction()}, Total: 1}), nil
 }
 
 func (h *functionsHandler) GetFunctionByName(_ context.Context, req *connect.Request[functionsv1.GetFunctionByNameRequest]) (*connect.Response[functionsv1.GetFunctionByNameResponse], error) {
 	if req.Msg.GetName() != "summarize" {
 		return nil, connect.NewError(connect.CodeNotFound, nil)
 	}
-	return connect.NewResponse(&functionsv1.GetFunctionByNameResponse{Function: testFunction()}), nil
+	return connect.NewResponse(&functionsv1.GetFunctionByNameResponse{Function: h.currentFunction()}), nil
 }
 
 func (h *functionsHandler) GetFunction(_ context.Context, req *connect.Request[functionsv1.GetFunctionRequest]) (*connect.Response[functionsv1.GetFunctionResponse], error) {
@@ -57,7 +73,14 @@ func (h *functionsHandler) GetFunction(_ context.Context, req *connect.Request[f
 	if req.Msg.GetId() != "fn-1" {
 		return nil, connect.NewError(connect.CodeNotFound, nil)
 	}
-	return connect.NewResponse(&functionsv1.GetFunctionResponse{Function: testFunction()}), nil
+	return connect.NewResponse(&functionsv1.GetFunctionResponse{Function: h.currentFunction()}), nil
+}
+
+func (h *functionsHandler) currentFunction() *functionsv1.Function {
+	if h.function != nil {
+		return h.function
+	}
+	return testFunction()
 }
 
 func (h *functionsHandler) CreateFunction(_ context.Context, req *connect.Request[functionsv1.CreateFunctionRequest]) (*connect.Response[functionsv1.CreateFunctionResponse], error) {
@@ -71,6 +94,48 @@ func (h *functionsHandler) CreateFunction(_ context.Context, req *connect.Reques
 func (h *functionsHandler) DeleteFunction(_ context.Context, req *connect.Request[functionsv1.DeleteFunctionRequest]) (*connect.Response[functionsv1.DeleteFunctionResponse], error) {
 	h.deletedID = req.Msg.GetId()
 	return connect.NewResponse(&functionsv1.DeleteFunctionResponse{Success: true, Message: "deleted"}), nil
+}
+
+func (h *functionsHandler) InvokeFunction(_ context.Context, req *connect.Request[functionsv1.InvokeFunctionRequest]) (*connect.Response[functionsv1.InvokeFunctionResponse], error) {
+	h.invoked = req.Msg
+	if h.invokeErr != nil {
+		return nil, h.invokeErr
+	}
+	response := h.invokeResp
+	if response == nil {
+		result, _ := structpb.NewValue(map[string]any{"answer": "ok"})
+		response = &functionsv1.InvokeFunctionResponse{ExecutionId: "exec-1", Success: true, Result: result, DurationMs: 235}
+	}
+	return connect.NewResponse(response), nil
+}
+
+func (h *functionsHandler) ListFunctionExecutions(_ context.Context, req *connect.Request[functionsv1.ListFunctionExecutionsRequest]) (*connect.Response[functionsv1.ListFunctionExecutionsResponse], error) {
+	h.listCalls++
+	if h.onList != nil {
+		defer h.onList(h.listCalls)
+	}
+	if h.listErr != nil {
+		return nil, h.listErr
+	}
+	page := h.listCalls - 1
+	if page >= len(h.executions) {
+		page = len(h.executions) - 1
+	}
+	if page < 0 {
+		return connect.NewResponse(&functionsv1.ListFunctionExecutionsResponse{}), nil
+	}
+	next := ""
+	if page < len(h.nextTokens) {
+		next = h.nextTokens[page]
+	}
+	return connect.NewResponse(&functionsv1.ListFunctionExecutionsResponse{Executions: h.executions[page], NextPageToken: next}), nil
+}
+
+func (h *functionsHandler) GetFunctionExecution(_ context.Context, req *connect.Request[functionsv1.GetFunctionExecutionRequest]) (*connect.Response[functionsv1.FunctionExecution], error) {
+	if h.execution == nil || req.Msg.GetId() != h.execution.GetId() {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function execution not found"))
+	}
+	return connect.NewResponse(h.execution), nil
 }
 
 func TestListSupportsTableJSONAndEmptyStateWithoutSecrets(t *testing.T) {
@@ -152,6 +217,271 @@ func TestDeployReadsSourceFromStdinAndSendsRequest(t *testing.T) {
 	}
 }
 
+func TestDeployValidatesAndSendsNetworkSettings(t *testing.T) {
+	codeFile := filepath.Join(t.TempDir(), "function.js")
+	if err := os.WriteFile(codeFile, []byte("export default () => 'ok'"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "whitelist needs host", args: []string{"--network", "whitelist"}, want: "requires at least one --allow-host"},
+		{name: "host needs whitelist", args: []string{"--allow-host", "api.example.com"}, want: "can only be used with --network whitelist"},
+		{name: "invalid mode", args: []string{"--network", "private"}, want: "must be deny, allow, or whitelist"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := newFunctionsServer(t, &functionsHandler{})
+			args := []string{"deploy", "isolated", "--mode", "isolated", "--runtime", "node", "-f", codeFile}
+			_, _, err := executeFunctions(t, server.URL, nil, append(args, test.args...)...)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("error = %v, want %q", err, test.want)
+			}
+		})
+	}
+
+	handler := &functionsHandler{}
+	server := newFunctionsServer(t, handler)
+	_, _, err := executeFunctions(t, server.URL, nil, "deploy", "isolated", "--mode", "isolated", "--runtime", "node", "-f", codeFile,
+		"--network", "whitelist", "--allow-host", "api.example.com", "--allow-host", "10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolated := handler.created.GetIsolated()
+	if isolated.GetNetworkMode() != "whitelist" || len(isolated.GetAllowedHosts()) != 2 {
+		t.Fatalf("isolated network config = %#v", isolated)
+	}
+}
+
+func TestGetShowsIsolatedNetworkMode(t *testing.T) {
+	handler := &functionsHandler{function: &functionsv1.Function{
+		Id: "fn-1", Name: "summarize", Mode: functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED, Enabled: true,
+		Isolated: &functionsv1.IsolatedConfig{Runtime: "python", NetworkMode: "whitelist", AllowedHosts: []string{"api.example.com"}},
+	}}
+	server := newFunctionsServer(t, handler)
+	out, _, err := executeFunctions(t, server.URL, nil, "get", "summarize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "network_mode:whitelist") || !strings.Contains(out, "api.example.com") || strings.Contains(strings.ToLower(out), "docker") {
+		t.Fatalf("get output = %q", out)
+	}
+}
+
+func TestInvokeReadsEveryInputSource(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "input.json")
+	if err := os.WriteFile(file, []byte(`{"source":"file"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name  string
+		input io.Reader
+		args  []string
+		want  map[string]any
+	}{
+		{name: "inline", args: []string{"--input", `{"source":"inline"}`}, want: map[string]any{"source": "inline"}},
+		{name: "file", args: []string{"--input-file", file}, want: map[string]any{"source": "file"}},
+		{name: "stdin flag", input: strings.NewReader(`{"source":"dash"}`), args: []string{"--input-file", "-"}, want: map[string]any{"source": "dash"}},
+		{name: "implicit stdin", input: strings.NewReader(`{"source":"stdin"}`), want: map[string]any{"source": "stdin"}},
+		{name: "empty stdin defaults", input: strings.NewReader(""), want: map[string]any{}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler := &functionsHandler{}
+			server := newFunctionsServer(t, handler)
+			out, stderr, err := executeFunctions(t, server.URL, test.input, append([]string{"invoke", "summarize"}, test.args...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if handler.invoked.GetId() != "fn-1" || !mapsEqual(handler.invoked.GetInput().AsMap(), test.want) {
+				t.Fatalf("invoke request = %#v, want input %#v", handler.invoked, test.want)
+			}
+			if !strings.Contains(out, `"answer": "ok"`) || !strings.Contains(stderr, "ok in 235 ms  execution exec-1") {
+				t.Fatalf("stdout=%q stderr=%q", out, stderr)
+			}
+		})
+	}
+}
+
+func TestInvokeValidatesInputBeforeCallingServer(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		input io.Reader
+		args  []string
+		want  string
+	}{
+		{name: "invalid JSON", args: []string{"--input", "{"}, want: "valid JSON object"},
+		{name: "not object", args: []string{"--input", "[]"}, want: "must be a JSON object"},
+		{name: "too large", input: strings.NewReader(strings.Repeat("x", maxFunctionInputSize+1)), want: "larger than 1 MiB"},
+		{name: "two sources", args: []string{"--input", "{}", "--input-file", "-"}, want: "cannot be used together"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			handler := &functionsHandler{}
+			server := newFunctionsServer(t, handler)
+			_, _, err := executeFunctions(t, server.URL, test.input, append([]string{"invoke", "summarize"}, test.args...)...)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("error = %v, want %q", err, test.want)
+			}
+			if handler.invoked != nil || handler.getByIDHits != 0 {
+				t.Fatalf("server was called before validation: invoked=%#v getByID=%d", handler.invoked, handler.getByIDHits)
+			}
+		})
+	}
+}
+
+func TestInvokeFailedExecutionAndJSONOutput(t *testing.T) {
+	failedHandler := &functionsHandler{invokeResp: &functionsv1.InvokeFunctionResponse{
+		ExecutionId: "exec-failed", Success: false, Error: "dependency timed out", ErrorType: "runtime_error", DurationMs: 91,
+	}}
+	server := newFunctionsServer(t, failedHandler)
+	stdout, stderr, err := executeFunctions(t, server.URL, strings.NewReader("{}"), "invoke", "summarize")
+	if !errors.Is(err, errFunctionExecutionFailed) || stdout != "" || !strings.Contains(stderr, "runtime_error") || !strings.Contains(stderr, "dependency timed out") {
+		t.Fatalf("stdout=%q stderr=%q err=%v", stdout, stderr, err)
+	}
+
+	result, _ := structpb.NewValue([]any{"ok", 2.0})
+	jsonHandler := &functionsHandler{invokeResp: &functionsv1.InvokeFunctionResponse{
+		ExecutionId: "exec-json", Success: true, Result: result, DurationMs: 12,
+	}}
+	jsonServer := newFunctionsServer(t, jsonHandler)
+	stdout, stderr, err = executeFunctions(t, jsonServer.URL, strings.NewReader("{}"), "-o", "json", "invoke", "summarize")
+	if err != nil || stderr != "" {
+		t.Fatalf("stderr=%q err=%v", stderr, err)
+	}
+	var decoded invokeView
+	if err := json.Unmarshal([]byte(stdout), &decoded); err != nil {
+		t.Fatalf("decode JSON: %v\n%s", err, stdout)
+	}
+	if decoded.ExecutionID != "exec-json" || !decoded.Success || decoded.DurationMS != 12 {
+		t.Fatalf("JSON response = %#v", decoded)
+	}
+}
+
+func TestMapFunctionExecutionError(t *testing.T) {
+	concurrency := mapFunctionExecutionError(connect.NewError(connect.CodeResourceExhausted, errors.New("function execution capacity is exhausted")))
+	if !strings.Contains(concurrency.Error(), "too many concurrent executions for this account") {
+		t.Fatalf("concurrency error = %v", concurrency)
+	}
+	capacity := mapFunctionExecutionError(connect.NewError(connect.CodeResourceExhausted, errors.New("function environment capacity reached")))
+	if capacity.Error() != "function environment capacity reached" {
+		t.Fatalf("capacity error = %v", capacity)
+	}
+	disabled := mapFunctionExecutionError(connect.NewError(connect.CodeFailedPrecondition, errors.New("function is disabled")))
+	if disabled.Error() != "function is disabled" {
+		t.Fatalf("disabled error = %v", disabled)
+	}
+}
+
+func TestLogsListPaginatesToLimit(t *testing.T) {
+	handler := &functionsHandler{
+		executions: [][]*functionsv1.FunctionExecution{
+			{testExecution("exec-4", true, 4), testExecution("exec-3", false, 3)},
+			{testExecution("exec-2", true, 2), testExecution("exec-1", true, 1)},
+		},
+		nextTokens: []string{"page-2", ""},
+	}
+	server := newFunctionsServer(t, handler)
+	out, _, err := executeFunctions(t, server.URL, nil, "logs", "summarize", "--limit", "3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.listCalls != 2 || !strings.Contains(out, "exec-4") || !strings.Contains(out, "exec-3") || !strings.Contains(out, "exec-2") || strings.Contains(out, "exec-1") {
+		t.Fatalf("calls=%d output=%q", handler.listCalls, out)
+	}
+
+	handler.listCalls = 0
+	jsonOut, _, err := executeFunctions(t, server.URL, nil, "-o", "json", "logs", "summarize", "--limit", "3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded []functionExecutionView
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil || len(decoded) != 3 {
+		t.Fatalf("decode=%v executions=%d output=%s", err, len(decoded), jsonOut)
+	}
+}
+
+func TestLogsShowsSingleExecutionInFull(t *testing.T) {
+	handler := &functionsHandler{execution: testExecution("exec-1", false, 1)}
+	server := newFunctionsServer(t, handler)
+	out, _, err := executeFunctions(t, server.URL, nil, "logs", "summarize", "--execution", "exec-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Execution ID", "Input preview", `{"prompt":"hello"}`, "Output preview", "dependency timed out", "runtime_error"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestLogsFollowPrintsEachExecutionOnceOldestFirst(t *testing.T) {
+	originalInterval := functionLogsFollowInterval
+	originalDuration := functionLogsFollowMaxDuration
+	functionLogsFollowInterval = time.Millisecond
+	functionLogsFollowMaxDuration = time.Second
+	t.Cleanup(func() {
+		functionLogsFollowInterval = originalInterval
+		functionLogsFollowMaxDuration = originalDuration
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	handler := &functionsHandler{executions: [][]*functionsv1.FunctionExecution{
+		{testExecution("exec-2", true, 2), testExecution("exec-1", true, 1)},
+		{testExecution("exec-3", false, 3), testExecution("exec-2", true, 2), testExecution("exec-1", true, 1)},
+		{testExecution("exec-3", false, 3), testExecution("exec-2", true, 2)},
+	}}
+	handler.onList = func(call int) {
+		if call == 3 {
+			cancel()
+		}
+	}
+	server := newFunctionsServer(t, handler)
+	out, _, err := executeFunctionsContext(t, server.URL, ctx, nil, "logs", "summarize", "--follow", "--limit", "10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out, "exec-1") != 1 || strings.Count(out, "exec-2") != 1 || strings.Count(out, "exec-3") != 1 {
+		t.Fatalf("follow output repeated or missed executions:\n%s", out)
+	}
+	if !(strings.Index(out, "exec-1") < strings.Index(out, "exec-2") && strings.Index(out, "exec-2") < strings.Index(out, "exec-3")) {
+		t.Fatalf("follow output is not oldest first:\n%s", out)
+	}
+}
+
+func TestLogsFollowStopsAtMaximumDuration(t *testing.T) {
+	originalInterval := functionLogsFollowInterval
+	originalDuration := functionLogsFollowMaxDuration
+	functionLogsFollowInterval = time.Millisecond
+	functionLogsFollowMaxDuration = 5 * time.Millisecond
+	t.Cleanup(func() {
+		functionLogsFollowInterval = originalInterval
+		functionLogsFollowMaxDuration = originalDuration
+	})
+	server := newFunctionsServer(t, &functionsHandler{})
+	_, stderr, err := executeFunctions(t, server.URL, nil, "logs", "summarize", "--follow")
+	if err != nil || !strings.Contains(stderr, "Stopped following function executions after 30 minutes") {
+		t.Fatalf("stderr=%q err=%v", stderr, err)
+	}
+}
+
+func TestLogsFollowStopsAfterConsecutiveErrors(t *testing.T) {
+	originalInterval := functionLogsErrorInterval
+	originalErrors := functionLogsMaxConsecutiveError
+	functionLogsErrorInterval = time.Millisecond
+	functionLogsMaxConsecutiveError = 2
+	t.Cleanup(func() {
+		functionLogsErrorInterval = originalInterval
+		functionLogsMaxConsecutiveError = originalErrors
+	})
+	handler := &functionsHandler{listErr: connect.NewError(connect.CodeUnavailable, errors.New("temporary outage"))}
+	server := newFunctionsServer(t, handler)
+	_, stderr, err := executeFunctions(t, server.URL, nil, "logs", "summarize", "--follow")
+	if err == nil || !strings.Contains(err.Error(), "2 consecutive errors") || handler.listCalls != 2 || !strings.Contains(stderr, "retrying") {
+		t.Fatalf("calls=%d stderr=%q err=%v", handler.listCalls, stderr, err)
+	}
+}
+
 func TestDeleteRequiresConfirmationAndHonorsYes(t *testing.T) {
 	handler := &functionsHandler{}
 	server := newFunctionsServer(t, handler)
@@ -183,7 +513,30 @@ func newFunctionsServer(t *testing.T, handler functionsconnect.FunctionsServiceH
 	return server
 }
 
-func executeFunctions(t *testing.T, apiURL string, input *strings.Reader, args ...string) (string, string, error) {
+func testExecution(id string, success bool, second int) *functionsv1.FunctionExecution {
+	started := time.Date(2026, 11, 13, 10, 0, second, 0, time.UTC)
+	execution := &functionsv1.FunctionExecution{
+		Id: id, FunctionId: "fn-1", RequestId: "req-" + id, Mode: "isolated", Source: "api",
+		StartedAt: timestamppb.New(started), CompletedAt: timestamppb.New(started.Add(250 * time.Millisecond)),
+		DurationMs: 250, Success: success, InputPreview: `{"prompt":"hello"}`, OutputPreview: `{"answer":"world"}`,
+	}
+	if !success {
+		execution.ErrorType = "runtime_error"
+		execution.ErrorMessage = "dependency timed out"
+	}
+	return execution
+}
+
+func mapsEqual(left, right map[string]any) bool {
+	return reflect.DeepEqual(left, right)
+}
+
+func executeFunctions(t *testing.T, apiURL string, input io.Reader, args ...string) (string, string, error) {
+	t.Helper()
+	return executeFunctionsContext(t, apiURL, context.Background(), input, args...)
+}
+
+func executeFunctionsContext(t *testing.T, apiURL string, ctx context.Context, input io.Reader, args ...string) (string, string, error) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("EVS_API_URL", "")
@@ -199,7 +552,7 @@ func executeFunctions(t *testing.T, apiURL string, input *strings.Reader, args .
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	err := root.ExecuteContext(context.Background())
+	err := root.ExecuteContext(ctx)
 	return stdout.String(), stderr.String(), err
 }
 
