@@ -223,12 +223,8 @@ func (b *KubernetesBackend) Create(ctx context.Context, id string, config sandbo
 		return nil, fmt.Errorf("pod did not reach Running phase: %w", err)
 	}
 
-	// Apply network policy based on network mode
-	if config.NetworkMode != sandbox.NetworkAllow {
-		if err := b.applyNetworkPolicy(ctx, id, config); err != nil {
-			logger.WithFields("sandbox_id", id, "error", err.Error()).
-				Warn("k8s_sandbox: failed to apply network policy")
-		}
+	if err := b.applyRequiredNetworkPolicy(ctx, pod.Name, id, config); err != nil {
+		return nil, err
 	}
 
 	now := time.Now()
@@ -255,6 +251,17 @@ func (b *KubernetesBackend) Create(ctx context.Context, id string, config sandbo
 		LastUsedAt:  now,
 		Backend:     "kubernetes",
 	}, nil
+}
+
+func (b *KubernetesBackend) applyRequiredNetworkPolicy(ctx context.Context, podName, id string, config sandbox.InstanceConfig) error {
+	if config.NetworkMode == sandbox.NetworkAllow && !sandbox.IsFunctionEnvironmentID(id) {
+		return nil
+	}
+	if err := b.applyNetworkPolicy(ctx, id, config); err != nil {
+		_ = b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, podName, metav1.DeleteOptions{})
+		return fmt.Errorf("apply sandbox network policy: %w", err)
+	}
+	return nil
 }
 
 // waitForPodRunning watches the pod until it reaches the Running phase or the

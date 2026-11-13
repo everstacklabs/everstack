@@ -667,6 +667,9 @@ func (m *SandboxManager) IsBrowserHeadedEnabled(tenantID string) bool {
 // GetOrCreateTrooper returns the persistent trooper for an agent, creating
 // or reviving it as needed. Multiple sessions share the same trooper.
 func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, config.Name); err != nil {
+		return nil, err
+	}
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}
@@ -1019,7 +1022,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	defer m.createSem.Release(1)
 
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
-	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
+	inst, err := m.createBackendInstance(ctx, sandboxID, instanceConfig)
 	if err != nil {
 		m.mu.Lock()
 		delete(m.instances, sessionID)
@@ -1488,6 +1491,9 @@ func (m *SandboxManager) GetOrCreateAsync(ctx context.Context, sessionID, tenant
 }
 
 func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantID, instanceID string, config SandboxConfig, async bool) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, config.Name); err != nil {
+		return nil, err
+	}
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}
@@ -1839,7 +1845,7 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 		Info("finalizeCreate: calling backend.Create")
 
 	createStart := time.Now()
-	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
+	inst, err := m.createBackendInstance(ctx, sandboxID, instanceConfig)
 	logger.WithFields("sandbox_id", sandboxID, "duration_ms", time.Since(createStart).Milliseconds(), "err", fmt.Sprintf("%v", err)).
 		Info("finalizeCreate: backend.Create returned")
 	m.createSem.Release(1)
@@ -1880,6 +1886,13 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 		Info("sandbox_manager: created sandbox")
 
 	return inst, nil
+}
+
+func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID string, config InstanceConfig) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(config.SessionID, config.Name); err != nil {
+		return nil, err
+	}
+	return m.backend.Create(ctx, sandboxID, config)
 }
 
 // removePlaceholder evicts a pending instance from the in-memory maps if it
@@ -2003,7 +2016,7 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	recreateConfig.RepoHostPath = repoHostPath
 	recreateConfig.GitCommitSHA = commitSHA
 
-	recreated, recreateErr := m.backend.Create(ctx, oldInst.ID, recreateConfig)
+	recreated, recreateErr := m.createBackendInstance(ctx, oldInst.ID, recreateConfig)
 	if recreateErr != nil {
 		m.mu.Lock()
 		if cur, ok := m.instances[sessionID]; ok && cur.ID == oldInst.ID {
@@ -4874,6 +4887,9 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 // Sandboxes created through this path are automatically marked as keep-warm
 // since they are bound to active triggers.
 func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID string, savedConfig json.RawMessage) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, ""); err != nil {
+		return nil, err
+	}
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
 	m.mu.RUnlock()

@@ -104,7 +104,11 @@ func (s *AgentServer) CreateSandbox(ctx context.Context, req *fcpb.CreateSandbox
 	if req == nil || req.Config == nil {
 		return nil, fmt.Errorf("create sandbox: request or config is nil")
 	}
-	inst, err := s.backend.Create(ctx, req.Id, configFromProto(req.Config))
+	config := configFromProto(req.Config)
+	if err := sandbox.ValidateUserSandboxIdentity(config.SessionID, config.Name); err != nil {
+		return nil, err
+	}
+	inst, err := s.backend.Create(ctx, req.Id, config)
 	if err != nil {
 		log.Printf("firecracker-agent: create failed id=%s: %v", req.Id, err)
 		return nil, fmt.Errorf("node %s: create failed: %w", s.nodeName, err)
