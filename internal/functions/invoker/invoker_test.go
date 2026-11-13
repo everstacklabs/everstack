@@ -76,6 +76,28 @@ type fakeExecutor struct {
 	fn   func(context.Context, map[string]interface{}) (*executor.ToolResult, error)
 }
 
+type timeoutExecutor struct {
+	mode                  executor.ExecutionMode
+	configTimeout         time.Duration
+	executionTimeout      time.Duration
+	webhookTimeout        time.Duration
+	deadlineRemaining     time.Duration
+	deadlineWasConfigured bool
+}
+
+func (e *timeoutExecutor) Mode() executor.ExecutionMode { return e.mode }
+func (e *timeoutExecutor) Execute(ctx context.Context, execCtx *executor.ExecutionContext, config *executor.FunctionConfig, _ map[string]interface{}) (*executor.ToolResult, error) {
+	e.configTimeout = time.Duration(config.TimeoutMs) * time.Millisecond
+	e.executionTimeout = execCtx.Timeout
+	e.webhookTimeout = time.Duration(config.WebhookTimeoutMs) * time.Millisecond
+	deadline, ok := ctx.Deadline()
+	e.deadlineWasConfigured = ok
+	if ok {
+		e.deadlineRemaining = time.Until(deadline)
+	}
+	return &executor.ToolResult{Success: true, Content: "done"}, nil
+}
+
 func (f *fakeExecutor) Mode() executor.ExecutionMode { return f.mode }
 func (f *fakeExecutor) Execute(ctx context.Context, _ *executor.ExecutionContext, _ *executor.FunctionConfig, args map[string]interface{}) (*executor.ToolResult, error) {
 	return f.fn(ctx, args)
@@ -224,6 +246,35 @@ func TestInvokerTimeoutBoundsCall(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
 		t.Fatalf("call was not bounded: %v", elapsed)
+	}
+}
+
+func TestInvokerUsesExplicitTimeoutAsSingleDeadline(t *testing.T) {
+	for _, mode := range []executor.ExecutionMode{executor.ModeWebhook, executor.ModeProxy} {
+		t.Run(string(mode), func(t *testing.T) {
+			fn := testFunction("timeout-"+string(mode), "tenant-a", "fn", true)
+			fn.Mode = string(mode)
+			fn.TimeoutMs = 5000
+			fn.WebhookTimeoutMs = sql.NullInt32{Int32: 7000, Valid: true}
+			lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{lookupKey("tenant-a", fn.ID): fn}}
+			exec := &timeoutExecutor{mode: mode}
+			invoker := newTestInvoker(lookup, 1, exec)
+			const override = 125 * time.Millisecond
+
+			result, err := invoker.Invoke(context.Background(), Request{
+				TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceWorkflow,
+				Arguments: map[string]interface{}{}, TimeoutOverride: override,
+			})
+			if err != nil || result == nil || result.ToolResult == nil || !result.ToolResult.Success {
+				t.Fatalf("result = %+v, err = %v", result, err)
+			}
+			if exec.configTimeout != override || exec.executionTimeout != override || exec.webhookTimeout != 0 {
+				t.Fatalf("timeouts: config=%v execution=%v webhook=%v", exec.configTimeout, exec.executionTimeout, exec.webhookTimeout)
+			}
+			if !exec.deadlineWasConfigured || exec.deadlineRemaining <= 0 || exec.deadlineRemaining > override {
+				t.Fatalf("deadline remaining = %v, configured = %v", exec.deadlineRemaining, exec.deadlineWasConfigured)
+			}
+		})
 	}
 }
 
@@ -479,7 +530,7 @@ func TestInvokerRedactsProxyHeaderValuesFromErrors(t *testing.T) {
 	lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{lookupKey("tenant-a", fn.ID): fn}}
 	registry := executor.NewRegistry()
 	registry.RegisterExecutor(&fakeExecutor{mode: executor.ModeProxy, fn: func(context.Context, map[string]interface{}) (*executor.ToolResult, error) {
-		return &executor.ToolResult{Success: false, Error: "upstream echoed " + secret}, errors.New("proxy returned status 500")
+		return &executor.ToolResult{Success: false}, errors.New("proxy failure echoed " + secret)
 	}})
 	invoker := New(db, registry, Config{Lookup: lookup})
 	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(

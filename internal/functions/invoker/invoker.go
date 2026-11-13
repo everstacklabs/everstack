@@ -43,6 +43,7 @@ var (
 	ErrTenantRequired      = errors.New("function invocation requires a tenant")
 	ErrInvalidArguments    = errors.New("invalid function arguments")
 	ErrInvalidSource       = errors.New("invalid function invocation source")
+	ErrFunctionLookup      = errors.New("function lookup failed")
 )
 
 type InputTooLargeError struct {
@@ -97,16 +98,17 @@ func (e *InvalidArgumentsError) Is(target error) bool {
 }
 
 type Request struct {
-	TenantID      string
-	UserID        string
-	FunctionID    string
-	FunctionName  string
-	Arguments     interface{}
-	Source        Source
-	RequestID     string
-	CorrelationID string
-	TraceID       string
-	ToolCallID    string
+	TenantID        string
+	UserID          string
+	FunctionID      string
+	FunctionName    string
+	Arguments       interface{}
+	Source          Source
+	RequestID       string
+	CorrelationID   string
+	TraceID         string
+	ToolCallID      string
+	TimeoutOverride time.Duration
 }
 
 type Result struct {
@@ -232,7 +234,10 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		if errors.Is(err, ErrFunctionNotFound) || errors.Is(err, ErrFunctionDisabled) {
 			logRefusedInvocation(req, err)
 		}
-		return nil, err
+		if errors.Is(err, ErrFunctionNotFound) || errors.Is(err, ErrFunctionDisabled) || errors.Is(err, ErrTenantRequired) || errors.Is(err, ErrInvalidSource) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %v", ErrFunctionLookup, err)
 	}
 
 	requestID := strings.TrimSpace(req.RequestID)
@@ -273,6 +278,11 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 	if timeout <= i.timeoutOverhead {
 		timeout = 30*time.Second + i.timeoutOverhead
 	}
+	if req.TimeoutOverride > 0 {
+		timeout = req.TimeoutOverride
+		config.TimeoutMs = int32(timeout / time.Millisecond)
+		config.WebhookTimeoutMs = 0
+	}
 	execCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -304,15 +314,15 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 	if toolResult.DurationMs <= 0 {
 		toolResult.DurationMs = time.Since(startedAt).Milliseconds()
 	}
+	if toolResult.Error == "" && executionErr != nil {
+		toolResult.Error = executionErr.Error()
+	}
 	toolResult.Error = boundExecutionError(config, args, toolResult.Error)
 
 	errorType := toolResult.ErrorType
 	errorMessage := ""
 	if !toolResult.Success || executionErr != nil {
 		errorMessage = toolResult.Error
-		if errorMessage == "" && executionErr != nil {
-			errorMessage = executionErr.Error()
-		}
 		if errorType == "" {
 			if executionErr != nil {
 				errorType = "executor_error"

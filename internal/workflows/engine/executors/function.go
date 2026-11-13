@@ -41,25 +41,24 @@ func (e *FunctionExecutor) Execute(ctx context.Context, node *engine.GraphNode, 
 	if requestID == "" {
 		requestID = uuid.NewString()
 	}
-	callCtx := ctx
-	cancel := func() {}
+	timeoutOverride := time.Duration(0)
 	if timeoutMs := node.GetConfigInt("timeoutMs"); timeoutMs > 0 {
-		callCtx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond+10*time.Second)
+		timeoutOverride = time.Duration(timeoutMs) * time.Millisecond
 	}
-	defer cancel()
 
 	logger.WithFields(
 		"function_id", functionID,
 		"tenant_id", tenantID,
 	).Debug("function executor: executing function")
 
-	invocation, err := e.Invoker.Invoke(callCtx, functioninvoker.Request{
-		TenantID:      tenantID,
-		FunctionID:    functionID,
-		Arguments:     args,
-		Source:        functioninvoker.SourceWorkflow,
-		RequestID:     requestID,
-		CorrelationID: ec.CorrelationID,
+	invocation, err := e.Invoker.Invoke(ctx, functioninvoker.Request{
+		TenantID:        tenantID,
+		FunctionID:      functionID,
+		Arguments:       args,
+		Source:          functioninvoker.SourceWorkflow,
+		RequestID:       requestID,
+		CorrelationID:   ec.CorrelationID,
+		TimeoutOverride: timeoutOverride,
 	})
 	if err != nil {
 		logger.WithFields(

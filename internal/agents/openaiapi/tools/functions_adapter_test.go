@@ -11,6 +11,8 @@ import (
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 )
 
+const adapterFunctionID = "66666666-6666-4666-8666-666666666666"
+
 type adapterFunctionLookup struct {
 	fn *functionsquery.FunctionReadModel
 }
@@ -37,7 +39,7 @@ type adapterCodeExecutor struct {
 func (*adapterCodeExecutor) Mode() executor.ExecutionMode { return executor.ModeIsolated }
 func (e *adapterCodeExecutor) Execute(_ context.Context, execCtx *executor.ExecutionContext, config *executor.FunctionConfig, args map[string]interface{}) (*executor.ToolResult, error) {
 	e.called = true
-	if execCtx.TenantID != "instance-a" || config.ID != "fn-code" || config.MaxRetries != 0 || args["value"] != "ok" {
+	if execCtx.TenantID != "instance-a" || config.ID != adapterFunctionID || config.MaxRetries != 0 || args["value"] != "ok" {
 		return &executor.ToolResult{Success: false, Error: "unexpected invocation"}, nil
 	}
 	return &executor.ToolResult{Success: true, Content: map[string]interface{}{"value": "ok"}}, nil
@@ -45,7 +47,7 @@ func (e *adapterCodeExecutor) Execute(_ context.Context, execCtx *executor.Execu
 
 func TestFunctionAdapterDispatchesCodeThroughInvoker(t *testing.T) {
 	fn := &functionsquery.FunctionReadModel{
-		ID: "fn-code", TenantID: "instance-a", Name: "code", Mode: "isolated", Enabled: true,
+		ID: adapterFunctionID, TenantID: "instance-a", Name: "code", Mode: "isolated", Enabled: true,
 		Parameters: []byte(`{"type":"object"}`), TimeoutMs: 1000, MemoryMB: 512, MaxRetries: 3,
 	}
 	fn.Runtime = sql.NullString{String: "nodejs20", Valid: true}

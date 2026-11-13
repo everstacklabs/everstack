@@ -165,10 +165,11 @@ func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext
 		TraceID:       execCtx.TraceID,
 		ToolCallID:    toolCall.ID,
 	})
-	if errors.Is(err, functioninvoker.ErrFunctionNotFound) || errors.Is(err, functioninvoker.ErrFunctionDisabled) {
+	if errors.Is(err, functioninvoker.ErrFunctionNotFound) || errors.Is(err, functioninvoker.ErrFunctionDisabled) || errors.Is(err, functioninvoker.ErrFunctionLookup) {
 		logger.WithFields(
 			"function_name", toolCall.Function.Name,
 			"tenant_id", execCtx.TenantID,
+			"error", err.Error(),
 			"correlation_id", execCtx.CorrelationID,
 		).Warn("function not found")
 		return errorResult(fmt.Sprintf("function '%s' not found or not enabled", toolCall.Function.Name)), err
@@ -182,10 +183,16 @@ func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext
 		return errorResult(fmt.Sprintf("invalid arguments: %v", err)), err
 	}
 	if err != nil {
-		return errorResult(err.Error()), err
+		logger.WithFields(
+			"function_name", toolCall.Function.Name,
+			"tenant_id", execCtx.TenantID,
+			"error", err.Error(),
+			"correlation_id", execCtx.CorrelationID,
+		).Warn("function invocation failed")
+		return errorResult("function execution failed"), err
 	}
 	if result == nil || result.ToolResult == nil {
-		return errorResult("execution failed"), errors.New("function invocation returned no result")
+		return errorResult("function execution failed"), errors.New("function invocation returned no result")
 	}
 	if !result.ToolResult.Success {
 		errMsg := "execution failed"
