@@ -1149,6 +1149,9 @@ func (m *SandboxManager) restoreInstances() {
 	var cleanupLegacy []string
 
 	for _, inst := range instances {
+		if inst == nil || IsFunctionEnvironmentID(inst.ID) {
+			continue
+		}
 		sessionID := inst.Config.SessionID
 		if sessionID == "" {
 			continue
@@ -2425,7 +2428,7 @@ func (m *SandboxManager) DestroyBySessionPrefix(ctx context.Context, prefix stri
 	}
 
 	for _, inst := range instances {
-		if inst == nil || !sandboxInstanceMatchesPrefix(inst, inst.Config.SessionID, prefix) {
+		if inst == nil || IsFunctionEnvironmentID(inst.ID) || !sandboxInstanceMatchesPrefix(inst, inst.Config.SessionID, prefix) {
 			continue
 		}
 		if _, ok := destroyed[inst.ID]; ok {
@@ -3107,6 +3110,22 @@ func (m *SandboxManager) Healthy(ctx context.Context) error {
 // BackendName returns the name of the underlying backend.
 func (m *SandboxManager) BackendName() string {
 	return m.backend.Name()
+}
+
+// DefaultImage returns the effective image used when a sandbox does not select one.
+func (m *SandboxManager) DefaultImage() string {
+	if m == nil {
+		return ""
+	}
+	return m.globalConfig.DefaultImage
+}
+
+// DNSServers returns a copy of the sandbox backend DNS configuration.
+func (m *SandboxManager) DNSServers() []string {
+	if m == nil {
+		return nil
+	}
+	return append([]string(nil), m.globalConfig.DNSServers...)
 }
 
 // Backend returns the underlying backend handle. Exposed so the

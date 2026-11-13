@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
@@ -29,6 +30,14 @@ const (
 	StatusStopped Status = "stopped"
 	StatusFailed  Status = "failed"
 )
+
+// FunctionEnvironmentIDPrefix reserves backend instances for isolated functions.
+const FunctionEnvironmentIDPrefix = "fn-"
+
+// IsFunctionEnvironmentID reports whether an instance is reserved for functions.
+func IsFunctionEnvironmentID(id string) bool {
+	return strings.HasPrefix(id, FunctionEnvironmentIDPrefix)
+}
 
 // NetworkMode controls network access from within the sandbox.
 type NetworkMode string

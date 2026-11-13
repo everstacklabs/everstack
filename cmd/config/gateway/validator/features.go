@@ -71,8 +71,17 @@ type EdgeFeaturesConfig struct {
 // IsolatedFunctionsFeaturesConfig configures isolated function execution.
 type IsolatedFunctionsFeaturesConfig struct {
 	// Backend selects the isolated-function execution backend.
-	// Options: "docker" (default), "none". "firecracker" is reserved but not implemented yet.
+	// Options: "sandbox" (default), "docker", "firecracker", "firecracker-agent", and "none".
 	Backend string `mapstructure:"backend"`
+
+	// Image overrides the configured sandbox default image for function environments.
+	Image string `mapstructure:"image"`
+
+	// MaxEnvironments caps function environments across all tenants.
+	MaxEnvironments int `mapstructure:"max_environments"`
+
+	// MaxEnvironmentsPerTenant caps function environments for one tenant.
+	MaxEnvironmentsPerTenant int `mapstructure:"max_environments_per_tenant"`
 
 	// DockerHost is the Docker daemon socket (default: auto-detect)
 	// Can also be set via DOCKER_HOST environment variable.

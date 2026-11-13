@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	DefaultIDPrefix     = "fn-"
+	DefaultIDPrefix     = sandbox.FunctionEnvironmentIDPrefix
 	defaultGuestWorkDir = "/tmp/function"
 	defaultIdleLifetime = 10 * time.Minute
 	envReapInterval     = 30 * time.Second
@@ -105,9 +105,9 @@ type environment struct {
 	ensureMu  sync.Mutex
 	sandboxID string
 
-	active       atomic.Int32
-	lastUsedNano atomic.Int64
-	createdAt    time.Time
+	active        atomic.Int32
+	lastUsedNano  atomic.Int64
+	createdAtNano atomic.Int64
 }
 
 func (e *environment) touch(now time.Time) { e.lastUsedNano.Store(now.UnixNano()) }
@@ -262,7 +262,8 @@ func (m *Manager) environmentFailed(env *environment) bool {
 }
 
 func (m *Manager) expiredByAge(env *environment, now time.Time) bool {
-	return m.opts.MaxAge > 0 && !env.createdAt.IsZero() && now.Sub(env.createdAt) >= m.opts.MaxAge
+	createdAtNano := env.createdAtNano.Load()
+	return m.opts.MaxAge > 0 && createdAtNano != 0 && now.Sub(time.Unix(0, createdAtNano)) >= m.opts.MaxAge
 }
 
 func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpec) (string, bool, error) {
@@ -301,7 +302,7 @@ func (m *Manager) ensureAlive(ctx context.Context, env *environment, spec EnvSpe
 		return "", false, err
 	}
 	env.sandboxID = id
-	env.createdAt = time.Now()
+	env.createdAtNano.Store(time.Now().UnixNano())
 
 	if m.opts.CheckRuntime {
 		if err := m.checkRuntime(ctx, id, spec.Runtime); err != nil {
