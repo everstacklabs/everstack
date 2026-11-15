@@ -43,7 +43,7 @@ func TestRestrictedConnectCacheTTLAndInvalidation(t *testing.T) {
 		ctx := cacheContext(store)
 		interceptors := []*APIKeyConnectInterceptor{NewAPIKeyInterceptor(false), NewAPIKeyInterceptorWithSessionDB(false, nil, nil)}
 		for _, i := range interceptors {
-			if _, _, _, _, valid := i.validateCached(ctx, "key", "digest"); !valid {
+			if _, _, _, _, valid, _ := i.validateCached(ctx, "key", "digest"); !valid {
 				t.Fatal("lookup failed")
 			}
 			cached, _ := i.cache.Load("digest")
@@ -79,7 +79,7 @@ func TestRestrictedConnectCacheTTLAndInvalidation(t *testing.T) {
 func TestRestrictedConnectCacheCannotRepopulateAfterInvalidation(t *testing.T) {
 	store := &cacheSurfaceStore{surfaces: []string{"inference"}, during: func() { apikey.InvalidateCaches("", "cache-test-key") }}
 	i := NewAPIKeyInterceptor(false)
-	if _, _, _, _, valid := i.validateCached(cacheContext(store), "key", "digest"); valid {
+	if _, _, _, _, valid, _ := i.validateCached(cacheContext(store), "key", "digest"); valid {
 		t.Fatal("pre-change lookup authenticated after invalidation")
 	}
 	if _, exists := i.cache.Load("digest"); exists {

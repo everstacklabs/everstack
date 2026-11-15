@@ -3,6 +3,7 @@ package apikey
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -144,7 +145,7 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	var out APIKeyReadModel
 	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, created_at, updated_at FROM api_keys WHERE hash IN ($1, $2) AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash, apikeylib.StoredHashPrefix+qry.Hash)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		logger.WithFields(
