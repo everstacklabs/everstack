@@ -1,6 +1,11 @@
 package issues
 
 import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
@@ -18,8 +23,12 @@ func newStatusCmd(action string, status issuesv1.IssueStatus) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			fingerprint, err := resolveIssueFingerprint(cmd.Context(), factory.Issues(), args[0])
+			if err != nil {
+				return err
+			}
 			resp, err := factory.Issues().UpdateIssueStatus(cmd.Context(), connect.NewRequest(&issuesv1.UpdateIssueStatusRequest{
-				Fingerprint: args[0],
+				Fingerprint: fingerprint,
 				Status:      status,
 			}))
 			if err != nil {
@@ -36,6 +45,56 @@ func newStatusCmd(action string, status issuesv1.IssueStatus) *cobra.Command {
 			printer.Table([]string{"FINGERPRINT", "STATUS", "ERROR"}, [][]string{{item.Fingerprint, item.Status, item.Title}})
 			return nil
 		},
+	}
+}
+
+type issueStatusClient interface {
+	ListIssues(context.Context, *connect.Request[issuesv1.ListIssuesRequest]) (*connect.Response[issuesv1.ListIssuesResponse], error)
+}
+
+func resolveIssueFingerprint(ctx context.Context, client issueStatusClient, reference string) (string, error) {
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return "", fmt.Errorf("issue fingerprint is required")
+	}
+	var exact string
+	matches := make(map[string]struct{})
+	offset := int32(0)
+	for {
+		resp, err := client.ListIssues(ctx, connect.NewRequest(&issuesv1.ListIssuesRequest{Limit: issuePageSize, Offset: offset}))
+		if err != nil {
+			return "", cmdutil.MapError(err)
+		}
+		page := resp.Msg.GetIssues()
+		for _, issue := range page {
+			fingerprint := issue.GetFingerprint()
+			if fingerprint == reference {
+				exact = fingerprint
+			}
+			if strings.HasPrefix(fingerprint, reference) {
+				matches[fingerprint] = struct{}{}
+			}
+		}
+		offset += int32(len(page))
+		if len(page) == 0 || len(page) < int(issuePageSize) || resp.Msg.GetTotal() > 0 && offset >= resp.Msg.GetTotal() {
+			break
+		}
+	}
+	if exact != "" {
+		return exact, nil
+	}
+	candidates := make([]string, 0, len(matches))
+	for fingerprint := range matches {
+		candidates = append(candidates, fingerprint)
+	}
+	sort.Strings(candidates)
+	switch len(candidates) {
+	case 0:
+		return "", fmt.Errorf("issue fingerprint %q was not found", reference)
+	case 1:
+		return candidates[0], nil
+	default:
+		return "", fmt.Errorf("issue fingerprint %q is ambiguous; candidates: %s", reference, strings.Join(candidates, ", "))
 	}
 }
 
