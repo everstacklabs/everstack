@@ -3,6 +3,7 @@ package alerts
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -281,9 +282,15 @@ func newTargetsUpdateCmd() *cobra.Command {
 			var headers map[string]any
 			var err error
 			if cmd.Flags().Changed("webhook-url-file") {
+				if strings.TrimSpace(webhookURLFile) == "" {
+					return fmt.Errorf("webhook URL file must contain a non-empty URL")
+				}
 				webhookURL, err = readSecret(cmd, webhookURLFile, "Webhook URL: ")
 				if err != nil {
 					return err
+				}
+				if webhookURL == "" {
+					return fmt.Errorf("webhook URL file must contain a non-empty URL")
 				}
 				req.WebhookUrl = &webhookURL
 			}
