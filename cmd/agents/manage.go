@@ -29,6 +29,8 @@ func ManagementCommands(options *connectionOptions) []*cobra.Command {
 		newAgentListCmd(options),
 		newAgentGetCmd(options),
 		newAgentDeleteCmd(options),
+		newAgentSleepCmd(options),
+		newAgentWakeCmd(options),
 		newSessionsCmd(options),
 		newTriggersCmd(options),
 		newDeploymentsCmd(options),
@@ -38,6 +40,81 @@ func ManagementCommands(options *connectionOptions) []*cobra.Command {
 		markManagementCommandQuiet(command)
 	}
 	return commands
+}
+
+type agentLifecycleActionView struct {
+	ID        string `json:"id" yaml:"id"`
+	Name      string `json:"name" yaml:"name"`
+	Lifecycle string `json:"lifecycle,omitempty" yaml:"lifecycle,omitempty"`
+	Sleeping  bool   `json:"sleeping" yaml:"sleeping"`
+	Message   string `json:"message,omitempty" yaml:"message,omitempty"`
+}
+
+func newAgentSleepCmd(options *connectionOptions) *cobra.Command {
+	return &cobra.Command{
+		Use:   "sleep <agent>",
+		Short: "Put a persistent agent to sleep",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			factory, err := requireFactory(*options)
+			if err != nil {
+				return err
+			}
+			agent, err := resolveAgent(cmd.Context(), factory, args[0])
+			if err != nil {
+				return err
+			}
+			resp, err := factory.Agents().SleepAgent(cmd.Context(), connect.NewRequest(&agentsv1.SleepAgentRequest{AgentId: agent.GetId()}))
+			if err != nil {
+				return cmdutil.MapError(err)
+			}
+			view := agentLifecycleActionView{ID: agent.GetId(), Name: agent.GetName(), Lifecycle: "sleeping", Sleeping: resp.Msg.GetSuccess(), Message: resp.Msg.GetMessage()}
+			return printAgentLifecycleAction(cmd, view)
+		},
+	}
+}
+
+func newAgentWakeCmd(options *connectionOptions) *cobra.Command {
+	return &cobra.Command{
+		Use:   "wake <agent>",
+		Short: "Wake a sleeping persistent agent",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			factory, err := requireFactory(*options)
+			if err != nil {
+				return err
+			}
+			agent, err := resolveAgent(cmd.Context(), factory, args[0])
+			if err != nil {
+				return err
+			}
+			resp, err := factory.Agents().WakeAgent(cmd.Context(), connect.NewRequest(&agentsv1.WakeAgentRequest{AgentId: agent.GetId()}))
+			if err != nil {
+				return cmdutil.MapError(err)
+			}
+			woken := resp.Msg.GetAgent()
+			view := agentLifecycleActionView{
+				ID:        woken.GetId(),
+				Name:      woken.GetName(),
+				Lifecycle: enumLabel(woken.GetLifecycleStatus().String(), "AGENT_LIFECYCLE_STATUS_"),
+				Sleeping:  false,
+				Message:   "agent is awake",
+			}
+			return printAgentLifecycleAction(cmd, view)
+		},
+	}
+}
+
+func printAgentLifecycleAction(cmd *cobra.Command, view agentLifecycleActionView) error {
+	if printed, err := cmdutil.PrintStructured(cmd, view); printed {
+		return err
+	}
+	printer, err := cmdutil.Printer(cmd)
+	if err != nil {
+		return err
+	}
+	printer.Table([]string{"ID", "NAME", "LIFECYCLE", "SLEEPING", "MESSAGE"}, [][]string{{view.ID, view.Name, view.Lifecycle, fmt.Sprint(view.Sleeping), view.Message}})
+	return nil
 }
 
 func markManagementCommandQuiet(command *cobra.Command) {
