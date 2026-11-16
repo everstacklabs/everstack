@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,20 +29,27 @@ const functionSecret = "secret-function-token"
 
 type functionsHandler struct {
 	functionsconnect.UnimplementedFunctionsServiceHandler
-	empty       bool
-	created     *functionsv1.CreateFunctionRequest
-	deletedID   string
-	getByIDHits int
-	invoked     *functionsv1.InvokeFunctionRequest
-	invokeResp  *functionsv1.InvokeFunctionResponse
-	invokeErr   error
-	executions  [][]*functionsv1.FunctionExecution
-	nextTokens  []string
-	listCalls   int
-	listErr     error
-	onList      func(int)
-	execution   *functionsv1.FunctionExecution
-	function    *functionsv1.Function
+	empty             bool
+	created           *functionsv1.CreateFunctionRequest
+	updated           *functionsv1.UpdateFunctionRequest
+	updateErr         error
+	createCalls       int
+	updateCalls       int
+	deletedID         string
+	getByIDHits       int
+	getByNameErr      error
+	functionPages     [][]*functionsv1.Function
+	functionListCalls int
+	invoked           *functionsv1.InvokeFunctionRequest
+	invokeResp        *functionsv1.InvokeFunctionResponse
+	invokeErr         error
+	executions        [][]*functionsv1.FunctionExecution
+	nextTokens        []string
+	listCalls         int
+	listErr           error
+	onList            func(int)
+	execution         *functionsv1.FunctionExecution
+	function          *functionsv1.Function
 }
 
 func testFunction() *functionsv1.Function {
@@ -55,6 +63,14 @@ func testFunction() *functionsv1.Function {
 }
 
 func (h *functionsHandler) ListFunctions(_ context.Context, req *connect.Request[functionsv1.ListFunctionsRequest]) (*connect.Response[functionsv1.ListFunctionsResponse], error) {
+	h.functionListCalls++
+	if h.functionPages != nil {
+		page := int(req.Msg.GetOffset() / req.Msg.GetLimit())
+		if page >= len(h.functionPages) {
+			return connect.NewResponse(&functionsv1.ListFunctionsResponse{}), nil
+		}
+		return connect.NewResponse(&functionsv1.ListFunctionsResponse{Functions: h.functionPages[page]}), nil
+	}
 	if h.empty || req.Msg.GetOffset() > 0 {
 		return connect.NewResponse(&functionsv1.ListFunctionsResponse{}), nil
 	}
@@ -62,6 +78,9 @@ func (h *functionsHandler) ListFunctions(_ context.Context, req *connect.Request
 }
 
 func (h *functionsHandler) GetFunctionByName(_ context.Context, req *connect.Request[functionsv1.GetFunctionByNameRequest]) (*connect.Response[functionsv1.GetFunctionByNameResponse], error) {
+	if h.getByNameErr != nil {
+		return nil, h.getByNameErr
+	}
 	if req.Msg.GetName() != "summarize" {
 		return nil, connect.NewError(connect.CodeNotFound, nil)
 	}
@@ -84,9 +103,22 @@ func (h *functionsHandler) currentFunction() *functionsv1.Function {
 }
 
 func (h *functionsHandler) CreateFunction(_ context.Context, req *connect.Request[functionsv1.CreateFunctionRequest]) (*connect.Response[functionsv1.CreateFunctionResponse], error) {
+	h.createCalls++
 	h.created = req.Msg
 	return connect.NewResponse(&functionsv1.CreateFunctionResponse{Function: &functionsv1.Function{
 		Id: "fn-new", Name: req.Msg.GetName(), Description: req.Msg.GetDescription(), Mode: req.Msg.GetMode(),
+		Parameters: req.Msg.GetParameters(), Webhook: req.Msg.GetWebhook(), Proxy: req.Msg.GetProxy(), Isolated: req.Msg.GetIsolated(), Enabled: true,
+	}}), nil
+}
+
+func (h *functionsHandler) UpdateFunction(_ context.Context, req *connect.Request[functionsv1.UpdateFunctionRequest]) (*connect.Response[functionsv1.UpdateFunctionResponse], error) {
+	h.updateCalls++
+	h.updated = req.Msg
+	if h.updateErr != nil {
+		return nil, h.updateErr
+	}
+	return connect.NewResponse(&functionsv1.UpdateFunctionResponse{Function: &functionsv1.Function{
+		Id: req.Msg.GetId(), Name: h.currentFunction().GetName(), Description: h.currentFunction().GetDescription(), Mode: h.currentFunction().GetMode(),
 		Parameters: req.Msg.GetParameters(), Webhook: req.Msg.GetWebhook(), Proxy: req.Msg.GetProxy(), Isolated: req.Msg.GetIsolated(), Enabled: true,
 	}}), nil
 }
@@ -197,7 +229,7 @@ func TestGetShowSecretsPrintsWarningAndRawValues(t *testing.T) {
 	}
 }
 
-func TestDeployReadsSourceFromStdinAndSendsRequest(t *testing.T) {
+func TestDeployFirstDeployCreatesFunction(t *testing.T) {
 	handler := &functionsHandler{}
 	server := newFunctionsServer(t, handler)
 	const source = "export default () => 'ok'"
@@ -212,8 +244,162 @@ func TestDeployReadsSourceFromStdinAndSendsRequest(t *testing.T) {
 	if handler.created.GetIsolated().GetRuntime() != "node" || handler.created.GetIsolated().GetCode() != source || len(handler.created.GetIsolated().GetPackages()) != 1 {
 		t.Fatalf("isolated config = %#v", handler.created.GetIsolated())
 	}
-	if !strings.Contains(out, "Deployed function") || strings.Contains(out, source) {
+	if handler.createCalls != 1 || handler.updateCalls != 0 {
+		t.Fatalf("create calls = %d, update calls = %d", handler.createCalls, handler.updateCalls)
+	}
+	if !strings.Contains(out, "Created function transform (fn-new)") || strings.Contains(out, source) {
 		t.Fatalf("deploy output = %q", out)
+	}
+}
+
+func TestDeployExistingFunctionUpdatesCodeAndPreservesOmittedSettings(t *testing.T) {
+	codeFile := filepath.Join(t.TempDir(), "function.js")
+	const source = "export default () => 'new code'"
+	if err := os.WriteFile(codeFile, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parameters, _ := structpb.NewStruct(map[string]any{"region": "eu"})
+	handler := &functionsHandler{function: &functionsv1.Function{
+		Id: "fn-1", Name: "summarize", Description: "keep me", Mode: functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED,
+		Parameters: parameters, TimeoutMs: 9000, MemoryMb: 256, MaxRetries: 3, Enabled: true,
+		Isolated: &functionsv1.IsolatedConfig{
+			Runtime: "node", Code: "old code", Packages: []string{"zod"},
+			NetworkMode: "whitelist", AllowedHosts: []string{"api.example.com"},
+		},
+	}}
+	server := newFunctionsServer(t, handler)
+	out, _, err := executeFunctions(t, server.URL, nil,
+		"deploy", "summarize", "--mode", "isolated", "--runtime", "node", "-f", codeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.createCalls != 0 || handler.updateCalls != 1 || handler.updated == nil {
+		t.Fatalf("create calls = %d, update calls = %d, request = %#v", handler.createCalls, handler.updateCalls, handler.updated)
+	}
+	isolated := handler.updated.GetIsolated()
+	if isolated.GetRuntime() != "node" || isolated.GetCode() != source || !reflect.DeepEqual(isolated.GetPackages(), []string{"zod"}) {
+		t.Fatalf("isolated update = %#v", isolated)
+	}
+	if isolated.GetNetworkMode() != "" || isolated.AllowedHosts != nil {
+		t.Fatalf("omitted network request = %#v, want empty mode and nil hosts", isolated)
+	}
+	if handler.updated.Description != nil || handler.updated.Parameters != nil || handler.updated.TimeoutMs != nil || handler.updated.MemoryMb != nil || handler.updated.MaxRetries != nil {
+		t.Fatalf("omitted settings were sent: %#v", handler.updated)
+	}
+	if !strings.Contains(out, "Updated function summarize (fn-1)") {
+		t.Fatalf("deploy output = %q", out)
+	}
+}
+
+func TestDeployExistingFunctionAppliesExplicitNetworkDeny(t *testing.T) {
+	codeFile := filepath.Join(t.TempDir(), "function.py")
+	if err := os.WriteFile(codeFile, []byte("def handler(input): return input"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &functionsHandler{function: &functionsv1.Function{
+		Id: "fn-1", Name: "summarize", Mode: functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED, Enabled: true,
+		Isolated: &functionsv1.IsolatedConfig{Runtime: "python", Code: "old", NetworkMode: "whitelist", AllowedHosts: []string{"api.example.com"}},
+	}}
+	server := newFunctionsServer(t, handler)
+	_, _, err := executeFunctions(t, server.URL, nil,
+		"deploy", "summarize", "--mode", "isolated", "--runtime", "python", "-f", codeFile, "--network", "deny")
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolated := handler.updated.GetIsolated()
+	if isolated.GetNetworkMode() != "deny" || len(isolated.GetAllowedHosts()) != 0 {
+		t.Fatalf("isolated network update = %#v", isolated)
+	}
+}
+
+func TestDeployCreateOnlyRefusesExistingFunctionWithoutWriting(t *testing.T) {
+	handler := &functionsHandler{}
+	server := newFunctionsServer(t, handler)
+	_, _, err := executeFunctions(t, server.URL, nil,
+		"deploy", "summarize", "--mode", "webhook", "--url", "https://example.com/new", "--create-only")
+	if err == nil || !strings.Contains(err.Error(), "function summarize already exists") {
+		t.Fatalf("error = %v", err)
+	}
+	if handler.createCalls != 0 || handler.updateCalls != 0 {
+		t.Fatalf("create calls = %d, update calls = %d", handler.createCalls, handler.updateCalls)
+	}
+}
+
+func TestDeployStructuredOutputIncludesAction(t *testing.T) {
+	createHandler := &functionsHandler{}
+	createServer := newFunctionsServer(t, createHandler)
+	out, _, err := executeFunctions(t, createServer.URL, nil, "-o", "json",
+		"deploy", "transform", "--mode", "webhook", "--url", "https://example.com/hook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
+		t.Fatalf("decode deploy JSON: %v\n%s", err, out)
+	}
+	if decoded["action"] != "created" || decoded["name"] != "transform" || decoded["id"] != "fn-new" {
+		t.Fatalf("deploy JSON = %#v", decoded)
+	}
+
+	updateHandler := &functionsHandler{}
+	updateServer := newFunctionsServer(t, updateHandler)
+	out, _, err = executeFunctions(t, updateServer.URL, nil, "-o", "json",
+		"deploy", "summarize", "--mode", "webhook", "--url", "https://example.com/new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded = nil
+	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
+		t.Fatalf("decode update JSON: %v\n%s", err, out)
+	}
+	if decoded["action"] != "updated" || decoded["name"] != "summarize" || decoded["id"] != "fn-1" {
+		t.Fatalf("update JSON = %#v", decoded)
+	}
+
+	yamlHandler := &functionsHandler{}
+	yamlServer := newFunctionsServer(t, yamlHandler)
+	out, _, err = executeFunctions(t, yamlServer.URL, nil, "-o", "yaml",
+		"deploy", "transform", "--mode", "webhook", "--url", "https://example.com/hook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "action: created") || !strings.Contains(out, "name: transform") {
+		t.Fatalf("deploy YAML = %q", out)
+	}
+}
+
+func TestDeployLookupFallsBackToEveryListPage(t *testing.T) {
+	firstPage := make([]*functionsv1.Function, functionPageSize)
+	for i := range firstPage {
+		firstPage[i] = &functionsv1.Function{Id: fmt.Sprintf("fn-%d", i), Name: fmt.Sprintf("other-%d", i)}
+	}
+	target := &functionsv1.Function{
+		Id: "fn-page-two", Name: "page-two", Mode: functionsv1.ExecutionMode_EXECUTION_MODE_WEBHOOK, Enabled: true,
+		Webhook: &functionsv1.WebhookConfig{Url: "https://example.com/old", Method: "PUT"},
+	}
+	handler := &functionsHandler{
+		getByNameErr:  connect.NewError(connect.CodeUnimplemented, errors.New("not supported")),
+		functionPages: [][]*functionsv1.Function{firstPage, {target}},
+		function:      target,
+	}
+	server := newFunctionsServer(t, handler)
+	_, _, err := executeFunctions(t, server.URL, nil,
+		"deploy", "page-two", "--mode", "webhook", "--url", "https://example.com/new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.functionListCalls != 2 || handler.updated.GetId() != "fn-page-two" {
+		t.Fatalf("list calls = %d, update = %#v", handler.functionListCalls, handler.updated)
+	}
+}
+
+func TestDeployWrapsRejectedModeChangeWithRecovery(t *testing.T) {
+	handler := &functionsHandler{updateErr: connect.NewError(connect.CodeInvalidArgument, errors.New("cannot change execution mode"))}
+	server := newFunctionsServer(t, handler)
+	_, _, err := executeFunctions(t, server.URL, nil,
+		"deploy", "summarize", "--mode", "proxy", "--base-url", "https://example.com")
+	if err == nil || !strings.Contains(err.Error(), "cannot change execution mode") || !strings.Contains(err.Error(), "delete") {
+		t.Fatalf("error = %v", err)
 	}
 }
 
