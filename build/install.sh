@@ -91,15 +91,42 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Resolve latest version if not pinned
+# Resolve latest version if not pinned. github.com redirects /releases/latest
+# to /releases/tag/<tag>; that is tried first because the REST API allows 60
+# unauthenticated requests an hour per IP, which an office network or a CI
+# runner can use up. The API is the fallback, and the only way with wget.
+latest_from_redirect() {
+  command -v curl >/dev/null 2>&1 || return 0
+  local url
+  url=$(curl -fsSLI --retry 3 -o /dev/null -w '%{url_effective}' \
+    "https://github.com/${RELEASES_REPO}/releases/latest" 2>/dev/null) || return 0
+  case "$url" in
+    */releases/tag/*) printf '%s\n' "${url##*/releases/tag/}" ;;
+  esac
+}
+
+latest_from_api() {
+  local api="https://api.github.com/repos/${RELEASES_REPO}/releases/latest" body=""
+  if command -v curl >/dev/null 2>&1; then
+    body=$(curl -fsSL --retry 3 "$api" 2>/dev/null) || return 0
+  elif command -v wget >/dev/null 2>&1; then
+    body=$(wget -qO- "$api" 2>/dev/null) || return 0
+  fi
+  printf '%s\n' "$body" \
+    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    | head -n 1
+}
+
 if [[ -z "$VERSION" || "$VERSION" == "latest" ]]; then
   echo "Fetching latest version..."
-  VERSION=$(
-    curl -fsSL "https://api.github.com/repos/${RELEASES_REPO}/releases/latest" \
-      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
-  )
+  VERSION=$(latest_from_redirect)
+  if [[ -z "$VERSION" ]]; then
+    VERSION=$(latest_from_api)
+  fi
   if [[ -z "$VERSION" || "$VERSION" == "null" ]]; then
-    echo "error: could not fetch latest version from GitHub" >&2
+    echo "error: could not fetch the latest version from GitHub" >&2
+    echo "Pick one from https://github.com/${RELEASES_REPO}/releases and pass it with:" >&2
+    echo "  curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version vX.Y.Z" >&2
     exit 1
   fi
 fi
