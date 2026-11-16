@@ -70,9 +70,9 @@ func New() *cobra.Command {
 		Use:     "sites",
 		Short:   "Publish and manage static sites on Everstack",
 		Long:    "A site is a versioned directory of static files hosted by Everstack at an evs.run URL.",
-		Example: "  evs sites publish ./dist --name product-docs\n  evs sites list\n  evs sites get product-docs",
+		Example: "  evs sites deploy ./dist --name product-docs\n  evs sites list\n  evs sites get product-docs",
 	}
-	cmd.AddCommand(newPublishCmd(), newListCmd(), newGetCmd(), newDeleteCmd(), newCapabilitiesCmd())
+	cmd.AddCommand(newDeployCmd(), newListCmd(), newGetCmd(), newUpdateCmd(), newOpenCmd(), newDeleteCmd(), newCapabilitiesCmd())
 	for _, sub := range cmd.Commands() {
 		sub.SilenceUsage = true
 		sub.SilenceErrors = true
@@ -80,17 +80,40 @@ func New() *cobra.Command {
 	return cmd
 }
 
-func newPublishCmd() *cobra.Command {
+func newDeployCmd() *cobra.Command {
 	var name string
-	var spaFallback, noIndex, includeSecrets, followSymlinks bool
+	var spaFallback, noSpa, noIndex, index, newSite, includeSecrets, followSymlinks bool
 	cmd := &cobra.Command{
-		Use:     "publish <dir>",
-		Short:   "Publish a directory as a static site",
-		Long:    "A site publish inventories local files, uploads each presigned object, and finalizes a new Everstack site version. Only root .gitignore and .evsignore files are read, with .evsignore rules applied last.",
-		Example: "  evs sites publish ./dist\n  evs sites publish ./public --name docs --spa\n  evs sites publish ./dist --name private-preview --noindex",
-		Args:    cobra.ExactArgs(1),
+		Use:     "deploy [dir]",
+		Aliases: []string{"publish"},
+		Short:   "Deploy a directory as a static site",
+		Long:    "A site deploy inventories local files, uploads each presigned object, and finalizes a new Everstack site version. The first successful deploy links the current directory so later deploys can omit the site name and directory. Only root .gitignore and .evsignore files are read, with .evsignore rules applied last.",
+		Example: "  evs sites deploy ./dist\n  evs sites deploy\n  evs sites deploy ./public --name docs --spa\n  evs sites deploy --new",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			files, secrets, skippedSymlinks, err := collectFiles(args[0], followSymlinks)
+			link, err := readSiteLink()
+			if err != nil {
+				return err
+			}
+			directory := ""
+			if len(args) == 1 {
+				directory = args[0]
+			} else if link != nil {
+				directory = filepath.FromSlash(link.Dir)
+			}
+			if directory == "" {
+				return errors.New("pass the directory to deploy, for example: evs sites deploy ./dist")
+			}
+
+			targetName := name
+			linkedName := false
+			if targetName == "" && link != nil && !newSite {
+				targetName = link.Name
+				linkedName = true
+				fmt.Fprintf(cmd.ErrOrStderr(), "Deploying to %s (linked in %s)\n", targetName, siteLinkPath)
+			}
+
+			files, secrets, skippedSymlinks, err := collectFiles(directory, followSymlinks)
 			if err != nil {
 				return err
 			}
@@ -113,12 +136,33 @@ func newPublishCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			existing, err := existingSite(cmd, factory, targetName)
+			if err != nil {
+				return err
+			}
+			if existing != nil {
+				if !cmd.Flags().Changed("spa") && !cmd.Flags().Changed("no-spa") {
+					spaFallback = existing.GetSpaFallback()
+				}
+				if !cmd.Flags().Changed("noindex") && !cmd.Flags().Changed("index") {
+					noIndex = existing.GetAccess() == hostingv1.SiteAccess_SITE_ACCESS_NOINDEX
+				}
+			}
+			if cmd.Flags().Changed("no-spa") {
+				spaFallback = !noSpa
+			}
+			if cmd.Flags().Changed("index") {
+				noIndex = !index
+			}
 			access := hostingv1.SiteAccess_SITE_ACCESS_PUBLIC
 			if noIndex {
 				access = hostingv1.SiteAccess_SITE_ACCESS_NOINDEX
 			}
-			started, err := factory.Sites().PublishSite(cmd.Context(), connect.NewRequest(&hostingv1.PublishSiteRequest{Slug: name, Files: manifest, SpaFallback: spaFallback, Access: access}))
+			started, err := factory.Sites().PublishSite(cmd.Context(), connect.NewRequest(&hostingv1.PublishSiteRequest{Slug: targetName, Files: manifest, SpaFallback: spaFallback, Access: access}))
 			if err != nil {
+				if linkedName && linkedSiteUnavailable(err) {
+					return fmt.Errorf("the linked site %s is not available to this organization; run evs sites deploy --new to create a new site: %w", targetName, cmdutil.MapError(err))
+				}
 				return cmdutil.MapError(err)
 			}
 			for _, upload := range started.Msg.GetUploads() {
@@ -135,6 +179,16 @@ func newPublishCmd() *cobra.Command {
 				return publishFailure(cmdutil.MapError(err), started.Msg.GetVersion())
 			}
 			out := publishView{Name: finished.Msg.GetSlug(), Version: finished.Msg.GetVersion(), URL: finished.Msg.GetUrl(), Files: len(files)}
+			if link == nil || link.Name != out.Name || newSite {
+				linkedDir, err := siteLinkDirectory(directory)
+				if err != nil {
+					return err
+				}
+				if err := writeSiteLink(siteLink{Name: out.Name, Dir: linkedDir}); err != nil {
+					return err
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "Linked this directory to %s in %s. Run evs sites deploy to update it.\n", out.Name, siteLinkPath)
+			}
 			if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
 				return err
 			}
@@ -144,9 +198,14 @@ func newPublishCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&name, "name", "", "site name, generated by the server when omitted")
 	cmd.Flags().BoolVar(&spaFallback, "spa", false, "serve index.html for missing routes")
+	cmd.Flags().BoolVar(&noSpa, "no-spa", false, "do not serve index.html for missing routes")
 	cmd.Flags().BoolVar(&noIndex, "noindex", false, "ask search engines not to index the site")
+	cmd.Flags().BoolVar(&index, "index", false, "allow search engines to index the site")
+	cmd.Flags().BoolVar(&newSite, "new", false, "create a new site and replace the directory link")
 	cmd.Flags().BoolVar(&includeSecrets, "include-secrets", false, "allow files with obvious secret names")
 	cmd.Flags().BoolVar(&followSymlinks, "follow-symlinks", false, "follow symlinks whose resolved targets remain inside the publish root")
+	cmd.MarkFlagsMutuallyExclusive("spa", "no-spa")
+	cmd.MarkFlagsMutuallyExclusive("noindex", "index")
 	return cmd
 }
 
@@ -175,7 +234,7 @@ func newListCmd() *cobra.Command {
 			return err
 		}
 		if len(items) == 0 {
-			fmt.Fprintln(cmd.OutOrStdout(), "No sites published. Publish one with `evs sites publish <dir>`.")
+			fmt.Fprintln(cmd.OutOrStdout(), "No sites deployed. Deploy one with `evs sites deploy <dir>`.")
 			return nil
 		}
 		printer, err := cmdutil.Printer(cmd)
@@ -201,17 +260,21 @@ func newGetCmd() *cobra.Command {
 		if err != nil {
 			return cmdutil.MapError(err)
 		}
-		out := view(resp.Msg.GetSite())
-		if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
-			return err
-		}
-		printer, err := cmdutil.Printer(cmd)
-		if err != nil {
-			return err
-		}
-		printer.Table([]string{"NAME", "STATUS", "ACCESS", "VERSION", "FILES", "BYTES", "URL"}, [][]string{{out.Name, out.Status, out.Access, fmt.Sprint(out.Version), fmt.Sprint(out.Files), fmt.Sprint(out.Bytes), out.URL}})
-		return nil
+		return printSite(cmd, resp.Msg.GetSite())
 	}}
+}
+
+func printSite(cmd *cobra.Command, site *hostingv1.Site) error {
+	out := view(site)
+	if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
+		return err
+	}
+	printer, err := cmdutil.Printer(cmd)
+	if err != nil {
+		return err
+	}
+	printer.Table([]string{"NAME", "STATUS", "ACCESS", "VERSION", "FILES", "BYTES", "URL"}, [][]string{{out.Name, out.Status, out.Access, fmt.Sprint(out.Version), fmt.Sprint(out.Files), fmt.Sprint(out.Bytes), out.URL}})
+	return nil
 }
 
 func newDeleteCmd() *cobra.Command {
@@ -285,6 +348,9 @@ func collectFiles(root string, followSymlinks bool) ([]localFile, []string, []st
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if filepath.Base(root) == ".everstack" {
+		return []localFile{}, []string{}, []string{}, nil
+	}
 	resolvedRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, nil, nil, err
@@ -313,6 +379,9 @@ func collectFiles(root string, followSymlinks bool) ([]localFile, []string, []st
 			if isVCSPath(relative) {
 				continue
 			}
+			if entry.Name() == ".everstack" && info.IsDir() {
+				continue
+			}
 			if info.Mode()&os.ModeSymlink != 0 {
 				resolved, err := filepath.EvalSymlinks(filePath)
 				if err != nil {
@@ -328,6 +397,9 @@ func collectFiles(root string, followSymlinks bool) ([]localFile, []string, []st
 				resolvedInfo, err := os.Stat(resolved)
 				if err != nil {
 					return err
+				}
+				if entry.Name() == ".everstack" && resolvedInfo.IsDir() {
+					continue
 				}
 				if matcher.match(relative, resolvedInfo.IsDir()) {
 					continue
