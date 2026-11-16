@@ -79,8 +79,15 @@ func (h *fileStorageHandler) GetPresignedDownloadURL(_ context.Context, _ *conne
 func (h *fileStorageHandler) ListObjects(_ context.Context, req *connect.Request[storagev1.ListObjectsRequest]) (*connect.Response[storagev1.ListObjectsResponse], error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	copyRequest := *req.Msg
-	h.listRequests = append(h.listRequests, &copyRequest)
+	copyRequest := &storagev1.ListObjectsRequest{
+		TenantId:      req.Msg.GetTenantId(),
+		Purpose:       req.Msg.GetPurpose(),
+		ReferenceId:   req.Msg.GetReferenceId(),
+		ReferenceType: req.Msg.GetReferenceType(),
+		PageSize:      req.Msg.GetPageSize(),
+		PageToken:     req.Msg.GetPageToken(),
+	}
+	h.listRequests = append(h.listRequests, copyRequest)
 	if h.listResponse == nil {
 		return connect.NewResponse(&storagev1.ListObjectsResponse{}), nil
 	}
