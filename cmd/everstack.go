@@ -104,11 +104,15 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	var automaticUpdateCheck *updatecheck.Check
 	rootCmd := &cobra.Command{
 		Use:   "evs",
-		Short: "The Everstack CLI lets you interact with Everstack",
-		Long:  "The Everstack CLI lets you interact with Everstack",
-		// RunE: func(cmd *cobra.Command, args []string) error {
-		// 	return errors.New("Welcome to Everstack CLI, {username from zitadel}")
-		// },
+		Short: "Command line for Everstack",
+		Long: `evs is the command line for Everstack. Deploy agents, functions and sites,
+call models, and inspect traces, logs and evaluations from your terminal.
+
+Get started:
+  evs login              Sign in to your Everstack account
+  evs status             Check your account and setup
+  evs init my-agent      Create an agent project
+  evs deploy my-agent    Deploy it`,
 		Version: build.Version(),
 	}
 	rootCmd.SetVersionTemplate("{{.Version}}\n")
