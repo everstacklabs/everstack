@@ -80,3 +80,25 @@ func TestListExecutionsFiltersByTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestListEventTriggersFiltersBySourceTenant(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	store := NewPostgresStore(sqlx.NewDb(rawDB, "sqlmock"))
+
+	query := regexp.QuoteMeta(`SELECT * FROM agent_triggers
+		WHERE trigger_type = 'event' AND enabled = TRUE AND circuit_state != 'open'
+		AND event_source_agent_id = $1::UUID AND event_type = $2 AND tenant_id = $3`)
+	mock.ExpectQuery(query).
+		WithArgs("agent-1", "session.end", "tenant-a").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	if _, err := store.ListEventTriggers(context.Background(), "agent-1", "session.end", "tenant-a"); err != nil {
+		t.Fatalf("ListEventTriggers: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

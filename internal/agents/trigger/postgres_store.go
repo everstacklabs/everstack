@@ -197,12 +197,12 @@ func (s *PostgresStore) GetTriggerByWebhookPath(ctx context.Context, path string
 
 // ─── Event Queries ────────────────────────────────────────────────────
 
-func (s *PostgresStore) ListEventTriggers(ctx context.Context, sourceAgentID, eventType string) ([]*Trigger, error) {
+func (s *PostgresStore) ListEventTriggers(ctx context.Context, sourceAgentID, eventType, tenantID string) ([]*Trigger, error) {
 	var rows []postgresTriggerRow
 	q := `SELECT * FROM agent_triggers
 		WHERE trigger_type = 'event' AND enabled = TRUE AND circuit_state != 'open'
-		AND event_source_agent_id = $1::UUID AND event_type = $2`
-	if err := s.db.SelectContext(ctx, &rows, q, sourceAgentID, eventType); err != nil {
+		AND event_source_agent_id = $1::UUID AND event_type = $2 AND tenant_id = $3`
+	if err := s.db.SelectContext(ctx, &rows, q, sourceAgentID, eventType, tenantID); err != nil {
 		return nil, fmt.Errorf("list event triggers: %w", err)
 	}
 	return materializeTriggers(rows), nil

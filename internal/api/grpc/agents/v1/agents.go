@@ -781,7 +781,7 @@ func (s *Server) ListAgents(ctx context.Context, req *connect.Request[agentspb.L
 	}), nil
 }
 
-func requireOwnedAgent(ctx context.Context, bus query.QueryBus, agentID, tenantID string) (*agentsquery.AgentDefinitionReadModel, error) {
+func requireOwnedAgentFromBus(ctx context.Context, bus query.QueryBus, agentID, tenantID string) (*agentsquery.AgentDefinitionReadModel, error) {
 	res, err := bus.Execute(ctx, agentsquery.NewGetAgentByIDQuery(agentID, tenantID))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -795,6 +795,17 @@ func requireOwnedAgent(ctx context.Context, bus query.QueryBus, agentID, tenantI
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
 	}
 	return rm, nil
+}
+
+func (s *Server) requireOwnedAgent(ctx context.Context, agentID, tenantID string) (*agentsquery.AgentDefinitionReadModel, error) {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+	return requireOwnedAgentFromBus(ctx, sys.QueryBus, agentID, tenantID)
 }
 
 func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.UpdateAgentRequest]) (*connect.Response[agentspb.UpdateAgentResponse], error) {
@@ -813,7 +824,7 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 	userID := contextkeys.GetUserID(ctx)
 
-	rm, err := requireOwnedAgent(ctx, sys.QueryBus, req.Msg.GetId(), tenantID)
+	rm, err := requireOwnedAgentFromBus(ctx, sys.QueryBus, req.Msg.GetId(), tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -1131,7 +1142,7 @@ func (s *Server) DeleteAgent(ctx context.Context, req *connect.Request[agentspb.
 	if err != nil {
 		return nil, err
 	}
-	if _, err := requireOwnedAgent(ctx, sys.QueryBus, req.Msg.GetId(), tenantID); err != nil {
+	if _, err := requireOwnedAgentFromBus(ctx, sys.QueryBus, req.Msg.GetId(), tenantID); err != nil {
 		return nil, err
 	}
 	userID := contextkeys.GetUserID(ctx)

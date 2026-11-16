@@ -18,7 +18,7 @@ type Store interface {
 	GetTriggerByWebhookPath(ctx context.Context, path string) (*Trigger, error)
 
 	// Event queries
-	ListEventTriggers(ctx context.Context, sourceAgentID, eventType string) ([]*Trigger, error)
+	ListEventTriggers(ctx context.Context, sourceAgentID, eventType, tenantID string) ([]*Trigger, error)
 
 	// Circuit breaker
 	IncrementFailures(ctx context.Context, id string) (int, error)
