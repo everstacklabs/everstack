@@ -1584,16 +1584,20 @@ func (pm *ProjectionManager) handleAgentDeleted(ctx context.Context, event Event
 
 	// Clean up crons and webhooks scoped to this agent's sessions.
 	// Disable rather than delete so history is preserved.
-	pm.db.ExecContext(ctx, `
+	if _, err := pm.db.ExecContext(ctx, `
 		UPDATE sandbox_crons SET enabled = FALSE, updated_at = NOW()
 		WHERE tenant_id = $2
-		AND session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1 AND tenant_id = $2)
-	`, agentID, tenantID)
-	pm.db.ExecContext(ctx, `
+		AND session_id IN (SELECT id::text FROM agent_sessions WHERE agent_id = $1 AND tenant_id::text = $2)
+	`, agentID, tenantID); err != nil {
+		return fmt.Errorf("disable agent sandbox crons: %w", err)
+	}
+	if _, err := pm.db.ExecContext(ctx, `
 		UPDATE sandbox_webhooks SET enabled = FALSE, updated_at = NOW()
 		WHERE tenant_id = $2
-		AND session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1 AND tenant_id = $2)
-	`, agentID, tenantID)
+		AND session_id IN (SELECT id::text FROM agent_sessions WHERE agent_id = $1 AND tenant_id::text = $2)
+	`, agentID, tenantID); err != nil {
+		return fmt.Errorf("disable agent sandbox webhooks: %w", err)
+	}
 
 	return nil
 }
