@@ -23,6 +23,7 @@ func TestExecExitsWithTheRemoteExitCode(t *testing.T) {
 	}{
 		{"success", map[string]any{"stdout": "hello\n", "exit_code": 0}, 0},
 		{"failure", map[string]any{"stdout": "partial\n", "stderr": "boom\n", "exit_code": 3}, 3},
+		{"invalid exit", map[string]any{"stdout": "", "exit_code": 300}, 1},
 		{"timeout", map[string]any{"stdout": "", "exit_code": -1, "timed_out": true}, 124},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -31,7 +32,16 @@ func TestExecExitsWithTheRemoteExitCode(t *testing.T) {
 			t.Setenv("EVS_TENANT_ID", "tenant-1")
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(tc.response)
+				switch {
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/process/sessions"):
+					_, _ = w.Write([]byte(`{"session_id":"session-1"}`))
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/process/sessions/session-1/exec"):
+					_ = json.NewEncoder(w).Encode(tc.response)
+				case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/process/sessions/session-1"):
+					_, _ = w.Write([]byte(`{"deleted":true}`))
+				default:
+					http.NotFound(w, r)
+				}
 			}))
 			t.Cleanup(server.Close)
 			t.Setenv("EVS_API_URL", server.URL)

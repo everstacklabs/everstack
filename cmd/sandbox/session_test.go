@@ -329,15 +329,31 @@ func TestExecUsesVerifiedHostScopeFromActiveLogin(t *testing.T) {
 	t.Setenv("EVS_TENANT_ID", "")
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]interface{}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Errorf("decode request: %v", err)
-		}
-		if got, ok := body["tenant_id"]; ok {
-			t.Errorf("tenant_id = %#v, want no client-supplied tenant override", got)
-		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"stdout":"","stderr":"","exit_code":0}`))
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/process/sessions"):
+			var body map[string]interface{}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode create request: %v", err)
+			}
+			if got, ok := body["tenant_id"]; ok {
+				t.Errorf("tenant_id = %#v, want no client-supplied tenant override", got)
+			}
+			_, _ = w.Write([]byte(`{"session_id":"session-1"}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/process/sessions/session-1/exec"):
+			var body map[string]interface{}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode exec request: %v", err)
+			}
+			if got, ok := body["tenant_id"]; ok {
+				t.Errorf("tenant_id = %#v, want no client-supplied tenant override", got)
+			}
+			_, _ = w.Write([]byte(`{"output":"","exit_code":0,"timed_out":false}`))
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/process/sessions/session-1"):
+			_, _ = w.Write([]byte(`{"deleted":true}`))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(server.Close)
 
