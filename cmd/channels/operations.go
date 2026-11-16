@@ -38,6 +38,7 @@ type channelSessionView struct {
 
 func newUpdateCmd() *cobra.Command {
 	var name, agentID, sessionMode, credentialsPath, responseFormat, instanceAffinity string
+	var platformConfig []string
 	var enabled bool
 	var maxMessages, maxSessions, maxResponse, idleTTL, coalesce int32
 	var maxTokens int64
@@ -80,17 +81,30 @@ func newUpdateCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if len(credentials) == 0 {
+					return fmt.Errorf("credentials file must contain a non-empty JSON or YAML object")
+				}
 				req.Credentials, err = structpb.NewStruct(credentials)
 				if err != nil {
 					return fmt.Errorf("invalid credentials: %w", err)
 				}
 			}
 			if cmd.Flags().Changed("setting") {
+				parsedSettings, err := parsePlatformSettings(platformConfig)
+				if err != nil {
+					return err
+				}
 				settings := make(map[string]any, len(platformConfig))
 				if current := item.GetPlatformConfig(); current != nil {
 					for key, value := range current.AsMap() {
 						settings[key] = value
 					}
+				}
+				for key, value := range parsedSettings {
+					if current, exists := settings[key]; exists && current != nil && value != nil && platformSettingType(current) != platformSettingType(value) {
+						return fmt.Errorf("platform setting %q is a %s; provide a typed %s value", key, platformSettingType(current), platformSettingType(current))
+					}
+					settings[key] = value
 				}
 				req.PlatformConfig, err = structpb.NewStruct(settings)
 				if err != nil {
@@ -142,6 +156,7 @@ func newUpdateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&enabled, "enabled", true, "enable the channel")
 	cmd.Flags().StringVar(&sessionMode, "session-mode", "", "session mode: shared, per-user, or thread")
 	cmd.Flags().StringVar(&credentialsPath, "credentials-file", "", "read channel credentials from a JSON or YAML file")
+	cmd.Flags().StringArrayVar(&platformConfig, "setting", nil, "platform setting as key=value (repeatable; values accept YAML scalars and flow lists)")
 	cmd.Flags().Int32Var(&maxMessages, "max-messages-per-minute", 0, "per-channel message rate limit")
 	cmd.Flags().Int32Var(&maxSessions, "max-sessions-per-user", 0, "maximum sessions per user")
 	cmd.Flags().StringVar(&responseFormat, "response-format", "", "response format: auto, plain, or rich")

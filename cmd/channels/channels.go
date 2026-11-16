@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -153,7 +154,7 @@ func newGetCmd() *cobra.Command {
 
 func newCreateCmd() *cobra.Command {
 	var definitionPath, name, agentID, sessionMode, credentialsPath, responseFormat, instanceAffinity string
-	var platformConfig map[string]string
+	var platformConfig []string
 	var maxMessages, maxSessions, maxResponse, idleTTL, coalesce int32
 	var maxTokens int64
 	cmd := &cobra.Command{
@@ -172,7 +173,11 @@ func newCreateCmd() *cobra.Command {
 					definition.Platform = args[0]
 				}
 			} else {
-				for key, value := range platformConfig {
+				settings, err := parsePlatformSettings(platformConfig)
+				if err != nil {
+					return err
+				}
+				for key, value := range settings {
 					if definition.PlatformConfig == nil {
 						definition.PlatformConfig = map[string]any{}
 					}
@@ -228,7 +233,7 @@ func newCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&agentID, "agent-id", "", "agent ID to receive messages")
 	cmd.Flags().StringVar(&sessionMode, "session-mode", "thread", "session mode: shared, per-user, or thread")
 	cmd.Flags().StringVar(&credentialsPath, "credentials-file", "", "read channel credentials from a JSON or YAML file")
-	cmd.Flags().StringToStringVar(&platformConfig, "setting", nil, "platform setting as key=value")
+	cmd.Flags().StringArrayVar(&platformConfig, "setting", nil, "platform setting as key=value (repeatable; values accept YAML scalars and flow lists)")
 	cmd.Flags().Int32Var(&maxMessages, "max-messages-per-minute", 0, "per-channel message rate limit")
 	cmd.Flags().Int32Var(&maxSessions, "max-sessions-per-user", 0, "maximum sessions per user")
 	cmd.Flags().StringVar(&responseFormat, "response-format", "", "response format: auto, plain, or rich")
@@ -445,6 +450,66 @@ func readSecretObject(cmd *cobra.Command, path string) (map[string]any, error) {
 		}
 	}
 	return value, nil
+}
+
+func parsePlatformSettings(items []string) (map[string]any, error) {
+	settings := make(map[string]any, len(items))
+	for _, item := range items {
+		key, raw, ok := strings.Cut(item, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			return nil, fmt.Errorf("platform setting %q must use key=value", item)
+		}
+		value, err := parsePlatformSettingValue(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse platform setting %q: %w", key, err)
+		}
+		settings[key] = value
+	}
+	return settings, nil
+}
+
+func parsePlatformSettingValue(raw string) (any, error) {
+	trimmed := strings.TrimSpace(raw)
+	lower := strings.ToLower(trimmed)
+	_, numberErr := strconv.ParseFloat(trimmed, 64)
+	typed := numberErr == nil || lower == "true" || lower == "false" || lower == "null" || lower == "~" ||
+		strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, `"`) || strings.HasPrefix(trimmed, "'")
+	if !typed {
+		return raw, nil
+	}
+	var value any
+	if err := yaml.Unmarshal([]byte(trimmed), &value); err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var normalized any
+	if err := json.Unmarshal(encoded, &normalized); err != nil {
+		return nil, err
+	}
+	return normalized, nil
+}
+
+func platformSettingType(value any) string {
+	switch value.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	case float64:
+		return "number"
+	case []any:
+		return "list"
+	case map[string]any:
+		return "object"
+	default:
+		return fmt.Sprintf("%T", value)
+	}
 }
 
 func redactError(err error, values map[string]any) error {
