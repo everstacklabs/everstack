@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -64,10 +63,10 @@ var (
 		return ok && term.IsTerminal(int(file.Fd()))
 	}
 	updateEdition        = edition.Current
-	updateCurrentVersion = build.Version
+	updateReleaseVersion = build.ReleaseVersion
 	updateExecutable     = os.Executable
 	updateEvalSymlinks   = filepath.EvalSymlinks
-	cliReleaseVersion    = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	startUpdateCheck     = updatecheck.Start
 
 	//go:embed config/gateway/defaults/server.yaml
 	serverDefaults []byte
@@ -127,7 +126,8 @@ Get started:
 			return
 		}
 		if shouldCheckForUpdates(cmd) {
-			automaticUpdateCheck = updatecheck.Start(updateCurrentVersion())
+			releaseVersion, _ := updateReleaseVersion()
+			automaticUpdateCheck = startUpdateCheck(releaseVersion)
 		}
 	}
 	rootCmd.PersistentPostRun = func(cmd *cobra.Command, _ []string) {
@@ -225,8 +225,6 @@ Get started:
 }
 
 var updateCheckSkippedCommands = map[string]struct{}{
-	"__complete":                        {},
-	"__completeNoDesc":                  {},
 	"completion":                        {},
 	"help":                              {},
 	"version":                           {},
@@ -244,7 +242,7 @@ func shouldCheckForUpdates(command *cobra.Command) bool {
 	if command == nil || command.Root() == nil {
 		return false
 	}
-	for ancestor := command; ancestor != nil; ancestor = ancestor.Parent() {
+	for ancestor := command.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
 		if ancestor.Hidden {
 			return false
 		}
@@ -277,7 +275,7 @@ func shouldCheckForUpdates(command *cobra.Command) bool {
 	if os.Getenv("CI") != "" || updateEdition() != "ce" {
 		return false
 	}
-	if !cliReleaseVersion.MatchString(updateCurrentVersion()) {
+	if _, ok := updateReleaseVersion(); !ok {
 		return false
 	}
 	return stderrIsTerminal(command.ErrOrStderr())

@@ -3,6 +3,7 @@ package update
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -169,8 +170,10 @@ func TestUpdatePreflightRefusals(t *testing.T) {
 			name: "development current version",
 			prepare: func(t *testing.T, _ string) {
 				currentVersion = func() string { return "development-a1b2c3d" }
+				currentReleaseVersion = func() (string, bool) { return "", false }
 			},
-			want: "this build (development-a1b2c3d) is not a release build; pass `--version vX.Y.Z`",
+			args: []string{"--version", testTargetVersion},
+			want: "this is a development build (development-a1b2c3d); install a release with: curl -fsSL https://get.everstack.ai/install.sh | bash",
 		},
 		{
 			name: "version below safety floor",
@@ -204,6 +207,81 @@ func TestUpdateReportsUpToDate(t *testing.T) {
 	}
 	if stdout != "evs v0.1.45 is up to date.\n" {
 		t.Fatalf("stdout = %q", stdout)
+	}
+}
+
+func TestUpdateReportsUpToDateAsJSON(t *testing.T) {
+	path := prepareExecutable(t, []byte("original\n"))
+	setCommandDependencies(t, path, "http://example.invalid")
+
+	stdout, stderr, err := execute(t, "--version", "v0.1.45", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stderr != "" {
+		t.Fatalf("stderr = %q", stderr)
+	}
+	var got updateResult
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("invalid JSON %q: %v", stdout, err)
+	}
+	want := updateResult{PreviousVersion: "v0.1.45", Version: "v0.1.45", Path: path, Updated: false}
+	if got != want {
+		t.Fatalf("result = %#v, want %#v", got, want)
+	}
+}
+
+func TestUpdateRequiresConfirmationForExplicitDowngrade(t *testing.T) {
+	path := prepareExecutable(t, []byte("original\n"))
+	server := newReleaseServer(t, validFixture(t, "v0.1.44"))
+	setCommandDependencies(t, path, server.URL)
+
+	_, _, err := execute(t, "--version", "v0.1.44")
+	if err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Fatalf("downgrade error = %v", err)
+	}
+	if got := readFile(t, path); string(got) != "original\n" {
+		t.Fatalf("executable changed without confirmation: %q", got)
+	}
+
+	stdout, _, err := execute(t, "--yes", "--version", "v0.1.44")
+	if err != nil {
+		t.Fatalf("confirmed downgrade failed: %v", err)
+	}
+	if !strings.Contains(stdout, "Updated evs v0.1.45 -> v0.1.44") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+}
+
+func TestUpdateUsesLatestVersionWithoutVersionFlag(t *testing.T) {
+	path := prepareExecutable(t, []byte("original\n"))
+	server := newReleaseServer(t, validFixture(t, testTargetVersion))
+	setCommandDependencies(t, path, server.URL)
+	latestVersion = func(context.Context) (string, error) { return testTargetVersion, nil }
+
+	stdout, _, err := execute(t)
+	if err != nil {
+		t.Fatalf("latest update failed: %v", err)
+	}
+	if !strings.Contains(stdout, "Updated evs v0.1.45 -> v0.1.46") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+}
+
+func TestUpdateNeverDowngradesToOlderLatestVersion(t *testing.T) {
+	path := prepareExecutable(t, []byte("original\n"))
+	setCommandDependencies(t, path, "http://example.invalid")
+	latestVersion = func(context.Context) (string, error) { return "v0.1.44", nil }
+
+	stdout, _, err := execute(t)
+	if err != nil {
+		t.Fatalf("older latest check failed: %v", err)
+	}
+	if stdout != "evs v0.1.45 is up to date.\n" {
+		t.Fatalf("stdout = %q", stdout)
+	}
+	if got := readFile(t, path); string(got) != "original\n" {
+		t.Fatalf("executable was downgraded: %q", got)
 	}
 }
 
@@ -274,6 +352,8 @@ func setCommandDependencies(t *testing.T, path, baseURL string) {
 	previousExecutable := executable
 	previousEvalSymlinks := evalSymlinks
 	previousCurrentVersion := currentVersion
+	previousCurrentReleaseVersion := currentReleaseVersion
+	previousLatestVersion := latestVersion
 	previousGOOS := runtimeGOOS
 	previousGOARCH := runtimeGOARCH
 	previousBaseURL := releaseDownloadBaseURL
@@ -281,6 +361,8 @@ func setCommandDependencies(t *testing.T, path, baseURL string) {
 	executable = func() (string, error) { return path, nil }
 	evalSymlinks = func(value string) (string, error) { return value, nil }
 	currentVersion = func() string { return "v0.1.45" }
+	currentReleaseVersion = func() (string, bool) { return "v0.1.45", true }
+	latestVersion = func(context.Context) (string, error) { return testTargetVersion, nil }
 	runtimeGOOS = "darwin"
 	runtimeGOARCH = "arm64"
 	releaseDownloadBaseURL = baseURL
@@ -289,6 +371,8 @@ func setCommandDependencies(t *testing.T, path, baseURL string) {
 		executable = previousExecutable
 		evalSymlinks = previousEvalSymlinks
 		currentVersion = previousCurrentVersion
+		currentReleaseVersion = previousCurrentReleaseVersion
+		latestVersion = previousLatestVersion
 		runtimeGOOS = previousGOOS
 		runtimeGOARCH = previousGOARCH
 		releaseDownloadBaseURL = previousBaseURL

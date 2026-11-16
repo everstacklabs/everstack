@@ -39,6 +39,7 @@ var (
 	executable             = os.Executable
 	evalSymlinks           = filepath.EvalSymlinks
 	currentVersion         = build.Version
+	currentReleaseVersion  = build.ReleaseVersion
 	latestVersion          = updatecheck.LatestVersion
 	runtimeGOOS            = runtime.GOOS
 	runtimeGOARCH          = runtime.GOARCH
@@ -89,6 +90,11 @@ func run(cmd *cobra.Command, opts options) error {
 	if currentEdition := editionCurrent(); currentEdition != "ce" {
 		return fmt.Errorf("evs update only replaces Community Edition release builds and this is an %s build, so update it the way it was installed", currentEdition)
 	}
+	currentDisplay := currentVersion()
+	current, currentIsRelease := currentReleaseVersion()
+	if !currentIsRelease {
+		return fmt.Errorf("this is a development build (%s); install a release with: curl -fsSL https://get.everstack.ai/install.sh | bash", currentDisplay)
+	}
 
 	resolvedPath, err := resolveExecutable()
 	if err != nil {
@@ -99,12 +105,6 @@ func run(cmd *cobra.Command, opts options) error {
 	}
 	if !supportedPlatform(runtimeGOOS, runtimeGOARCH) {
 		return fmt.Errorf("no release build for %s/%s", runtimeGOOS, runtimeGOARCH)
-	}
-
-	current := currentVersion()
-	currentIsRelease := validReleaseVersion(current)
-	if !currentIsRelease && opts.version == "" {
-		return fmt.Errorf("this build (%s) is not a release build; pass `--version vX.Y.Z` to replace it with a release", current)
 	}
 
 	target, err := resolveTarget(cmd.Context(), opts.version)
@@ -118,7 +118,8 @@ func run(cmd *cobra.Command, opts options) error {
 		return fmt.Errorf("release version %s must be %s or newer", target, minSafeVersion)
 	}
 
-	updateAvailable := !currentIsRelease || semver.Compare(target, current) > 0
+	comparison := semver.Compare(target, current)
+	updateAvailable := comparison > 0
 	if opts.check {
 		return printCheck(cmd, checkResult{
 			CurrentVersion:  current,
@@ -126,9 +127,16 @@ func run(cmd *cobra.Command, opts options) error {
 			UpdateAvailable: updateAvailable,
 		})
 	}
-	if target == current || (opts.version == "" && currentIsRelease && semver.Compare(target, current) <= 0) {
+	if target == current || (opts.version == "" && comparison < 0) {
+		result := updateResult{PreviousVersion: current, Version: current, Path: resolvedPath, Updated: false}
+		if printed, err := cmdutil.PrintStructured(cmd, result); printed {
+			return err
+		}
 		fmt.Fprintf(cmd.OutOrStdout(), "evs %s is up to date.\n", current)
 		return nil
+	}
+	if comparison < 0 && !cmdutil.Confirm(cmd, fmt.Sprintf("Downgrade evs from %s to %s?", current, target)) {
+		return fmt.Errorf("evs downgrade from %s to %s cancelled; pass --yes to confirm the downgrade", current, target)
 	}
 
 	if err := verifyDirectoryWritable(resolvedPath); err != nil {
