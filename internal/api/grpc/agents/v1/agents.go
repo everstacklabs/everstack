@@ -784,6 +784,22 @@ func (s *Server) ListAgents(ctx context.Context, req *connect.Request[agentspb.L
 	}), nil
 }
 
+func requireOwnedAgent(ctx context.Context, bus query.QueryBus, agentID, tenantID string) (*agentsquery.AgentDefinitionReadModel, error) {
+	res, err := bus.Execute(ctx, agentsquery.NewGetAgentByIDQuery(agentID, tenantID))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	rm, ok := data.(*agentsquery.AgentDefinitionReadModel)
+	if !ok || rm == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+	}
+	return rm, nil
+}
+
 func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.UpdateAgentRequest]) (*connect.Response[agentspb.UpdateAgentResponse], error) {
 
 	sys, err := cqrs.GetSystemFromContext(ctx)
@@ -800,18 +816,9 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 	userID := contextkeys.GetUserID(ctx)
 
-	// Load current agent state to detect changes for reprovision
-	var rm *agentsquery.AgentDefinitionReadModel
-	{
-		q := agentsquery.NewGetAgentByIDQuery(req.Msg.GetId(), tenantID)
-		res, qErr := sys.QueryBus.Execute(ctx, q)
-		if qErr == nil && res != nil {
-			var data interface{} = res
-			if resp, ok := res.(*query.Response); ok {
-				data = resp.Data
-			}
-			rm, _ = data.(*agentsquery.AgentDefinitionReadModel)
-		}
+	rm, err := requireOwnedAgent(ctx, sys.QueryBus, req.Msg.GetId(), tenantID)
+	if err != nil {
+		return nil, err
 	}
 
 	cmd := agentscmd.NewUpdateAgentCommand(req.Msg.GetId(), tenantID, userID, "")
@@ -1125,6 +1132,9 @@ func (s *Server) DeleteAgent(ctx context.Context, req *connect.Request[agentspb.
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	if _, err := requireOwnedAgent(ctx, sys.QueryBus, req.Msg.GetId(), tenantID); err != nil {
 		return nil, err
 	}
 	userID := contextkeys.GetUserID(ctx)

@@ -1313,6 +1313,10 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		logger.Warn("handleAgentUpdated: db is nil, skipping projection")
 		return nil
 	}
+	tenantID := getString(payload, "tenant_id")
+	if tenantID == "" {
+		return errors.New("agent.updated projection requires tenant_id")
+	}
 	logger.WithFields(
 		"agent_id", payload["id"],
 		"has_config", payload["config"] != nil,
@@ -1530,8 +1534,9 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE agent_definitions SET %s WHERE id = $1",
-		joinStrings(setClauses, ", "))
+	query := fmt.Sprintf("UPDATE agent_definitions SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), argIndex)
+	args = append(args, tenantID)
 
 	result, err := pm.db.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -1562,13 +1567,17 @@ func (pm *ProjectionManager) handleAgentDeleted(ctx context.Context, event Event
 	}
 
 	agentID, _ := payload["id"].(string)
+	tenantID := getString(payload, "tenant_id")
+	if tenantID == "" {
+		return errors.New("agent.deleted projection requires tenant_id")
+	}
 	deletedAt := payload["deleted_at"]
 
 	_, err := pm.db.ExecContext(ctx, `
 		UPDATE agent_definitions
 		SET deleted_at = $2::timestamptz, enabled = FALSE, updated_at = $2::timestamptz
-		WHERE id = $1 AND deleted_at IS NULL
-	`, agentID, deletedAt)
+		WHERE id = $1 AND tenant_id = $3 AND deleted_at IS NULL
+	`, agentID, deletedAt, tenantID)
 	if err != nil {
 		return err
 	}
@@ -1577,12 +1586,14 @@ func (pm *ProjectionManager) handleAgentDeleted(ctx context.Context, event Event
 	// Disable rather than delete so history is preserved.
 	pm.db.ExecContext(ctx, `
 		UPDATE sandbox_crons SET enabled = FALSE, updated_at = NOW()
-		WHERE session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1)
-	`, agentID)
+		WHERE tenant_id = $2
+		AND session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1 AND tenant_id = $2)
+	`, agentID, tenantID)
 	pm.db.ExecContext(ctx, `
 		UPDATE sandbox_webhooks SET enabled = FALSE, updated_at = NOW()
-		WHERE session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1)
-	`, agentID)
+		WHERE tenant_id = $2
+		AND session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1 AND tenant_id = $2)
+	`, agentID, tenantID)
 
 	return nil
 }
