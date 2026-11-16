@@ -4195,6 +4195,18 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 	}
 
 	err := server.Shutdown(ctx)
+	shutdownBudgetSpent := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	if shutdownBudgetSpent {
+		// Requests still running when the budget ran out (a long function
+		// call, a streaming completion) would otherwise keep running while the
+		// environments under them are removed and the process exits, and a
+		// function call cut off that way is never recorded. Close cancels
+		// their contexts so they end now and are recorded as failed.
+		logger.WithFields("error", err.Error()).Warn("requests were still running when the shutdown budget ran out; stopping them")
+		if closeErr := server.Close(); closeErr != nil {
+			logger.WithFields("error", closeErr.Error()).Warn("Error closing remaining connections")
+		}
+	}
 	// Function executions have now drained up to the HTTP shutdown deadline.
 	// Environment cleanup gets a fresh budget because ctx may already be
 	// expired. This call is synchronous so the process cannot exit while its
@@ -4235,7 +4247,7 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 		}()
 	}
 	flushes.Wait()
-	if err != nil {
+	if err != nil && !shutdownBudgetSpent {
 		return fmt.Errorf("could not shutdown gracefully: %w", err)
 	}
 	logger.New().Info("server shutdown gracefully")
