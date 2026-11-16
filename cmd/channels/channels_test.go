@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -16,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1/channelsconnect"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type channelsHandler struct {
@@ -25,6 +27,31 @@ type channelsHandler struct {
 	deleted  string
 	tested   string
 	channels []*channelsv1.ChannelConfig
+	updated  *channelsv1.UpdateChannelRequest
+	statuses *channelsv1.ListChannelStatusesRequest
+	sessions *channelsv1.ListChannelSessionsRequest
+}
+
+func (h *channelsHandler) UpdateChannel(_ context.Context, req *connect.Request[channelsv1.UpdateChannelRequest]) (*connect.Response[channelsv1.UpdateChannelResponse], error) {
+	h.updated = req.Msg
+	channel := &channelsv1.ChannelConfig{Id: req.Msg.GetId(), Name: "support", Platform: channelsv1.Platform_PLATFORM_SLACK, Enabled: true, SessionMode: channelsv1.SessionMode_SESSION_MODE_THREAD}
+	if req.Msg.Name != nil {
+		channel.Name = req.Msg.GetName()
+	}
+	if req.Msg.Enabled != nil {
+		channel.Enabled = req.Msg.GetEnabled()
+	}
+	return connect.NewResponse(&channelsv1.UpdateChannelResponse{Channel: channel}), nil
+}
+
+func (h *channelsHandler) ListChannelStatuses(_ context.Context, req *connect.Request[channelsv1.ListChannelStatusesRequest]) (*connect.Response[channelsv1.ListChannelStatusesResponse], error) {
+	h.statuses = req.Msg
+	return connect.NewResponse(&channelsv1.ListChannelStatusesResponse{Statuses: []*channelsv1.ChannelStatusInfo{{ChannelId: "channel-1", Status: channelsv1.ChannelStatus_CHANNEL_STATUS_CONNECTED, MessagesReceived: 5, MessagesSent: 4, ActiveSessions: 2}}}), nil
+}
+
+func (h *channelsHandler) ListChannelSessions(_ context.Context, req *connect.Request[channelsv1.ListChannelSessionsRequest]) (*connect.Response[channelsv1.ListChannelSessionsResponse], error) {
+	h.sessions = req.Msg
+	return connect.NewResponse(&channelsv1.ListChannelSessionsResponse{Sessions: []*channelsv1.ChannelSessionMapping{{Id: "mapping-1", ChannelConfigId: req.Msg.GetChannelId(), PlatformChannelRef: "C123", PlatformUserId: "U123", PlatformUserName: "Ada", AgentSessionId: "session-1", LastMessageAt: timestamppb.New(time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC))}}}), nil
 }
 
 func (h *channelsHandler) ListChannels(context.Context, *connect.Request[channelsv1.ListChannelsRequest]) (*connect.Response[channelsv1.ListChannelsResponse], error) {
@@ -35,7 +62,8 @@ func (h *channelsHandler) ListChannels(context.Context, *connect.Request[channel
 		return connect.NewResponse(&channelsv1.ListChannelsResponse{Channels: h.channels}), nil
 	}
 	credentials, _ := structpb.NewStruct(map[string]any{"bot_token": "must-not-render"})
-	return connect.NewResponse(&channelsv1.ListChannelsResponse{Channels: []*channelsv1.ChannelConfig{{Id: "channel-1", Name: "support", Platform: channelsv1.Platform_PLATFORM_SLACK, Enabled: true, Credentials: credentials, SessionMode: channelsv1.SessionMode_SESSION_MODE_THREAD}}}), nil
+	platformConfig, _ := structpb.NewStruct(map[string]any{"prefix": "!", "workspace": "acme"})
+	return connect.NewResponse(&channelsv1.ListChannelsResponse{Channels: []*channelsv1.ChannelConfig{{Id: "channel-1", Name: "support", Platform: channelsv1.Platform_PLATFORM_SLACK, Enabled: true, Credentials: credentials, PlatformConfig: platformConfig, SessionMode: channelsv1.SessionMode_SESSION_MODE_THREAD}}}), nil
 }
 
 func (h *channelsHandler) GetChannel(_ context.Context, req *connect.Request[channelsv1.GetChannelRequest]) (*connect.Response[channelsv1.GetChannelResponse], error) {
@@ -156,6 +184,78 @@ func TestResolveChannelPrefersIDAndRejectsAmbiguousNames(t *testing.T) {
 	_, _, err = executeChannels(t, server.URL, nil, "get", "shared")
 	if err == nil || !strings.Contains(err.Error(), "channel-id") || !strings.Contains(err.Error(), "second") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestUpdateSendsOnlyChangedFieldsAndNeverPrintsCredentials(t *testing.T) {
+	handler := &channelsHandler{}
+	server := newChannelsServer(t, handler)
+	credentials := t.TempDir() + "/credentials.json"
+	if err := os.WriteFile(credentials, []byte(`{"bot_token":"secret-value"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"update", "support", "--name", "production", "--enabled=false", "--credentials-file", credentials, "--setting", "prefix=?"}
+	out, stderr, err := executeChannels(t, server.URL, nil, args...)
+	if err != nil || !strings.Contains(out, "production") {
+		t.Fatalf("table output=%q stderr=%q err=%v", out, stderr, err)
+	}
+	jsonArgs := append([]string{"-o", "json"}, args...)
+	jsonOut, jsonErr, err := executeChannels(t, server.URL, nil, jsonArgs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out+stderr+jsonOut+jsonErr, "secret-value") || strings.Contains(jsonOut, "credentials") {
+		t.Fatalf("credentials leaked: table=%q JSON=%q stderr=%q", out, jsonOut, stderr+jsonErr)
+	}
+	var decoded channelView
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil || decoded.Name != "production" || decoded.Enabled {
+		t.Fatalf("JSON output=%s err=%v", jsonOut, err)
+	}
+	req := handler.updated
+	if req.GetId() != "channel-1" || req.GetTenantId() != "tenant-1" || req.Name == nil || req.GetName() != "production" || req.Enabled == nil || req.GetEnabled() || req.GetCredentials().AsMap()["bot_token"] != "secret-value" || req.GetPlatformConfig().AsMap()["prefix"] != "?" || req.GetPlatformConfig().AsMap()["workspace"] != "acme" || req.AgentId != nil || req.SessionMode != nil || req.MaxMessagesPerMinute != nil || req.MaxSessionsPerUser != nil || req.ResponseFormat != nil || req.MaxResponseLength != nil || req.MaxTokensPerDay != nil || req.IdleSessionTtlSeconds != nil || req.CoalesceWindowMs != nil || req.InstanceAffinity != nil {
+		t.Fatalf("update request=%+v", req)
+	}
+}
+
+func TestStatusSendsTenantAndPrintsTableAndJSON(t *testing.T) {
+	handler := &channelsHandler{}
+	server := newChannelsServer(t, handler)
+	out, _, err := executeChannels(t, server.URL, nil, "status")
+	if err != nil || !strings.Contains(out, "CHANNEL ID") || !strings.Contains(out, "connected") {
+		t.Fatalf("table output=%q err=%v", out, err)
+	}
+	jsonOut, _, err := executeChannels(t, server.URL, nil, "-o", "json", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil || len(decoded["statuses"].([]any)) != 1 {
+		t.Fatalf("JSON output=%s err=%v", jsonOut, err)
+	}
+	if handler.statuses.GetTenantId() != "tenant-1" {
+		t.Fatalf("status request=%+v", handler.statuses)
+	}
+}
+
+func TestSessionsResolvesChannelAndPrintsTableAndJSON(t *testing.T) {
+	handler := &channelsHandler{}
+	server := newChannelsServer(t, handler)
+	args := []string{"sessions", "support", "--limit", "25"}
+	out, _, err := executeChannels(t, server.URL, nil, args...)
+	if err != nil || !strings.Contains(out, "AGENT SESSION") || !strings.Contains(out, "session-1") {
+		t.Fatalf("table output=%q err=%v", out, err)
+	}
+	jsonArgs := append([]string{"-o", "json"}, args...)
+	jsonOut, _, err := executeChannels(t, server.URL, nil, jsonArgs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil || len(decoded["sessions"].([]any)) != 1 {
+		t.Fatalf("JSON output=%s err=%v", jsonOut, err)
+	}
+	if handler.sessions.GetChannelId() != "channel-1" || handler.sessions.GetTenantId() != "tenant-1" || handler.sessions.GetLimit() != 25 {
+		t.Fatalf("sessions request=%+v", handler.sessions)
 	}
 }
 

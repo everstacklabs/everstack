@@ -72,7 +72,7 @@ func New() *cobra.Command {
 		Long:    "A channel connects a messaging platform such as Slack, Discord, or Telegram to an Everstack agent.",
 		Example: "  evs channels list\n  evs channels get support-slack\n  evs channels create slack --name support-slack --agent-id agent-123",
 	}
-	cmd.AddCommand(newListCmd(), newGetCmd(), newCreateCmd(), newDeleteCmd(), newTestCmd())
+	cmd.AddCommand(newListCmd(), newGetCmd(), newCreateCmd(), newUpdateCmd(), newDeleteCmd(), newTestCmd(), newStatusCmd(), newSessionsCmd())
 	for _, sub := range cmd.Commands() {
 		sub.SilenceUsage = true
 		sub.SilenceErrors = true
