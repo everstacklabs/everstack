@@ -327,8 +327,26 @@ func TestDeployWrapsUnavailableLinkedSiteError(t *testing.T) {
 	}
 	server := newSitesServer(t, handler)
 	_, _, err := executeSites(t, server.URL, "deploy")
-	if err == nil || !strings.Contains(err.Error(), "the linked site former-site is not available to this organization; run evs sites deploy --new to create a new site") {
+	if err == nil || err.Error() != "the linked site former-site is not available to this organization; run `evs sites deploy --new` to deploy as a new site" {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestDeployExplainsATakenSiteName(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	writeTestFile(t, workingDirectory, "dist/index.html", "ok")
+	handler := &sitesHandler{
+		getErr:     connect.NewError(connect.CodeNotFound, errors.New("not found")),
+		publishErr: connect.NewError(connect.CodeAlreadyExists, errors.New("slug already in use")),
+	}
+	server := newSitesServer(t, handler)
+	_, _, err := executeSites(t, server.URL, "deploy", "dist", "--name", "taken-site")
+	if err == nil || err.Error() != "the site name taken-site is already taken; choose another --name, or leave it out to get a generated name" {
+		t.Fatalf("err=%v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(workingDirectory, siteLinkPath)); !os.IsNotExist(statErr) {
+		t.Fatalf("a failed deploy wrote the link file: %v", statErr)
 	}
 }
 

@@ -161,7 +161,10 @@ func newDeployCmd() *cobra.Command {
 			started, err := factory.Sites().PublishSite(cmd.Context(), connect.NewRequest(&hostingv1.PublishSiteRequest{Slug: targetName, Files: manifest, SpaFallback: spaFallback, Access: access}))
 			if err != nil {
 				if linkedName && linkedSiteUnavailable(err) {
-					return fmt.Errorf("the linked site %s is not available to this organization; run evs sites deploy --new to create a new site: %w", targetName, cmdutil.MapError(err))
+					return fmt.Errorf("the linked site %s is not available to this organization; run `evs sites deploy --new` to deploy as a new site", targetName)
+				}
+				if targetName != "" && connect.CodeOf(err) == connect.CodeAlreadyExists {
+					return fmt.Errorf("the site name %s is already taken; choose another --name, or leave it out to get a generated name", targetName)
 				}
 				return cmdutil.MapError(err)
 			}
@@ -192,7 +195,7 @@ func newDeployCmd() *cobra.Command {
 			if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Published %d files to %s\n", len(files), out.URL)
+			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %d files to %s\n", len(files), out.URL)
 			return nil
 		},
 	}
