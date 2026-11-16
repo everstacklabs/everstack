@@ -122,6 +122,10 @@ Get started:
 	cmdutil.AddGlobalFlags(rootCmd)
 
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		// Flags and arguments are parsed and validated before this hook, so a
+		// mistake there still prints usage. An error from the command itself
+		// is not a usage mistake and must not dump the help text.
+		cmd.SilenceUsage = true
 		if cmd.Name() == "__complete" || cmd.Name() == "__completeNoDesc" {
 			cmd.SetErr(io.Discard)
 			return
@@ -155,7 +159,7 @@ Get started:
 
 	cobra.OnInitialize(initConfig, initDefaults)
 
-	rootCmd.PersistentFlags().StringArrayVar(&configFiles, "config", nil, "path to config file to overwrite system defaults")
+	rootCmd.PersistentFlags().StringArrayVar(&configFiles, "config", nil, "server config file, for evs serve and evs migrate")
 	rootCmd.PersistentFlags().BoolVar(&noUpdateCheck, "no-update-check", false, "disable automatic update checks (env: EVS_NO_UPDATE_CHECK)")
 
 	// Set embedded services defaults (security policies, activation, etc.)

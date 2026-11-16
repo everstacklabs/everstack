@@ -33,7 +33,6 @@ func New() *cobra.Command {
 	cmd.AddCommand(newGetCmd())
 	cmd.AddCommand(newOverviewCmd())
 	cmd.AddCommand(newExecCmd())
-	cmd.AddCommand(newShellCmd())
 	cmd.AddCommand(newLogsCmd())
 	cmd.AddCommand(newStatsCmd())
 	cmd.AddCommand(newEventsCmd())

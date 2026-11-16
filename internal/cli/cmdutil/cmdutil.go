@@ -182,3 +182,10 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
+
+// ExitCodeError ends the process with Code without printing anything more:
+// the command has already shown what happened (for example the output of a
+// remote command that failed).
+type ExitCodeError struct{ Code int }
+
+func (e *ExitCodeError) Error() string { return fmt.Sprintf("exit status %d", e.Code) }

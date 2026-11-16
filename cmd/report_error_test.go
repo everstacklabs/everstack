@@ -53,3 +53,25 @@ func TestReportErrorAddsHelpOnlyForCommandLineMistakes(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeErrorsDoNotPrintUsage(t *testing.T) {
+	t.Setenv("EVS_NO_UPDATE_CHECK", "1")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("EVS_API_KEY", "")
+	t.Setenv("EVS_API_URL", "")
+
+	run := func(args ...string) string {
+		root := New(io.Discard, strings.NewReader(""), nil, nil)
+		out := &bytes.Buffer{}
+		root.SetOut(out)
+		root.SetErr(out)
+		root.SetArgs(args)
+		_, _ = root.ExecuteC()
+		return out.String()
+	}
+	// Valid command line, no credentials: the command itself fails. This
+	// command does not silence usage on its own, so it shows the root fix.
+	if out := run("sandbox", "exec", "sandbox-1", "--", "true"); strings.Contains(out, "Usage:") {
+		t.Fatalf("a runtime error printed usage:\n%s", out)
+	}
+}

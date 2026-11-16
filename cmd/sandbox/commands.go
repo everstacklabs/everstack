@@ -234,7 +234,7 @@ func newExecCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "exec <sandbox-id> -- <command...>",
-		Short: "Execute a command in a sandbox (phase 0 scaffold endpoint)",
+		Short: "Run a command in a sandbox",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireScaffoldScope(cmd); err != nil {
@@ -261,7 +261,7 @@ func newExecCmd() *cobra.Command {
 			resp, err := newClient(cmd).ExecSandboxCommand(args[0], payload)
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox exec", "POST /v1/sandbox/instances/{sandbox_id}/exec")
+					return missingEndpointError("evs sandbox exec", "POST /v1/sandbox/instances/{sandbox_id}/exec")
 				}
 				return err
 			}
@@ -284,11 +284,23 @@ func newExecCmd() *cobra.Command {
 					fmt.Fprintln(cmd.ErrOrStderr())
 				}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "exit_code=%d timed_out=%v duration_ms=%d\n",
-				int(numberField(resp, "exit_code", "exitCode")),
-				boolField(resp, "timed_out", "timedOut"),
-				int(numberField(resp, "duration_ms", "durationMs")),
-			)
+			exitCode := int(numberField(resp, "exit_code", "exitCode"))
+			timedOut := boolField(resp, "timed_out", "timedOut")
+			// The status line goes to stderr so piped output stays the
+			// command's own, and evs exits with the command's exit code so
+			// scripts can rely on it (124 for a timeout, as timeout(1) does).
+			fmt.Fprintf(cmd.ErrOrStderr(), "exit_code=%d timed_out=%v duration_ms=%d\n",
+				exitCode, timedOut, int(numberField(resp, "duration_ms", "durationMs")))
+			if timedOut {
+				return &cmdutil.ExitCodeError{Code: 124}
+			}
+			if exitCode != 0 {
+				code := exitCode
+				if code < 0 || code > 255 {
+					code = 1
+				}
+				return &cmdutil.ExitCodeError{Code: code}
+			}
 			return nil
 		},
 	}
@@ -297,17 +309,6 @@ func newExecCmd() *cobra.Command {
 	cmd.Flags().IntVar(&timeoutSeconds, "timeout-seconds", 0, "command timeout in seconds")
 	cmd.Flags().StringArrayVar(&envPairs, "env", nil, "environment variables (KEY=VALUE)")
 	return cmd
-}
-
-func newShellCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "shell <sandbox-id>",
-		Short: "Open an interactive shell (CLI transport scaffold)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return fmt.Errorf("interactive shell over CLI is scaffolded only; use `mf sandbox exec` for now")
-		},
-	}
 }
 
 func newLogsCmd() *cobra.Command {
@@ -474,7 +475,7 @@ func newDestroyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "destroy <sandbox-id>",
 		Aliases: []string{"delete"},
-		Short:   "Destroy sandbox using current session-based API",
+		Short:   "Destroy a sandbox",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client := newClient(cmd)
@@ -504,7 +505,7 @@ func newDestroyCmd() *cobra.Command {
 func newStopCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "stop <sandbox-id>",
-		Short: "Stop a sandbox (phase 3 scaffold endpoint)",
+		Short: "Stop a sandbox",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireScaffoldScope(cmd); err != nil {
@@ -513,7 +514,7 @@ func newStopCmd() *cobra.Command {
 			resp, err := newClient(cmd).StopSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox stop", "POST /v1/sandbox/instances/{sandbox_id}/stop")
+					return missingEndpointError("evs sandbox stop", "POST /v1/sandbox/instances/{sandbox_id}/stop")
 				}
 				return err
 			}
@@ -525,7 +526,7 @@ func newStopCmd() *cobra.Command {
 func newReviveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "revive <sandbox-id>",
-		Short: "Revive a stopped sandbox (phase 3 scaffold endpoint)",
+		Short: "Start a stopped sandbox again",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireScaffoldScope(cmd); err != nil {
@@ -534,7 +535,7 @@ func newReviveCmd() *cobra.Command {
 			resp, err := newClient(cmd).ReviveSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox revive", "POST /v1/sandbox/instances/{sandbox_id}/revive")
+					return missingEndpointError("evs sandbox revive", "POST /v1/sandbox/instances/{sandbox_id}/revive")
 				}
 				return err
 			}
@@ -546,7 +547,7 @@ func newReviveCmd() *cobra.Command {
 func newTerminateCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "terminate <sandbox-id>",
-		Short: "Terminate a sandbox permanently (phase 3 scaffold endpoint)",
+		Short: "Terminate a sandbox permanently",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireScaffoldScope(cmd); err != nil {
@@ -555,7 +556,7 @@ func newTerminateCmd() *cobra.Command {
 			resp, err := newClient(cmd).TerminateSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox terminate", "POST /v1/sandbox/instances/{sandbox_id}/terminate")
+					return missingEndpointError("evs sandbox terminate", "POST /v1/sandbox/instances/{sandbox_id}/terminate")
 				}
 				return err
 			}
@@ -766,7 +767,7 @@ func newSSHInfoCmd() *cobra.Command {
 			resp, err := newClient(cmd).GetSandboxSSHInfo(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox ssh-info", "GET /v1/sandbox/instances/{sandbox_id}/ssh-info")
+					return missingEndpointError("evs sandbox ssh-info", "GET /v1/sandbox/instances/{sandbox_id}/ssh-info")
 				}
 				return err
 			}
@@ -783,8 +784,9 @@ func newSSHCmd() *cobra.Command {
 		directSSH    bool
 	)
 	cmd := &cobra.Command{
-		Use:   "ssh <sandbox-id-or-name>",
-		Short: "Open interactive shell to a sandbox",
+		Use:     "ssh <sandbox-id-or-name>",
+		Aliases: []string{"shell"},
+		Short:   "Open an interactive shell in a sandbox",
 		Long: `Open an interactive shell to a sandbox.
 
 By default, connects via WebSocket through the HTTP API port (firewall-friendly).
@@ -833,7 +835,7 @@ Use --identity-file to specify a key explicitly.`,
 				}
 				auth, err := signShellAuth(signID, identityFile)
 				if err != nil {
-					return fmt.Errorf("shell authentication failed: %w\n\nEnsure your public key is registered:\n  mf sandbox ssh-keys add --name \"my-key\" --file ~/.ssh/<your-key>.pub\n\nOr specify the key explicitly:\n  mf sandbox ssh %s --identity-file ~/.ssh/<your-key>", err, args[0])
+					return fmt.Errorf("shell authentication failed: %w\n\nEnsure your public key is registered:\n  evs sandbox ssh-keys add --name \"my-key\" --file ~/.ssh/<your-key>.pub\n\nOr specify the key explicitly:\n  evs sandbox ssh %s --identity-file ~/.ssh/<your-key>", err, args[0])
 				}
 
 				fmt.Fprintf(cmd.ErrOrStderr(), "  %sauth:%s  %s (%s)\n\n", ansiDim, ansiReset, auth.Fingerprint, auth.Algorithm)
@@ -846,7 +848,7 @@ Use --identity-file to specify a key explicitly.`,
 			info, err := newClient(cmd).GetSandboxSSHInfo(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox ssh", "GET /v1/sandbox/instances/{sandbox_id}/ssh-info")
+					return missingEndpointError("evs sandbox ssh", "GET /v1/sandbox/instances/{sandbox_id}/ssh-info")
 				}
 				return err
 			}
@@ -932,7 +934,7 @@ func parseSSHConnectionString(connectionString string) ([]string, error) {
 func newSSHKeysCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ssh-keys",
-		Short: "Manage SSH keys for sandbox access (phase 4 scaffold endpoint)",
+		Short: "Manage SSH keys for sandbox access",
 	}
 	cmd.AddCommand(newSSHKeysAddCmd())
 	cmd.AddCommand(newSSHKeysListCmd())
@@ -970,7 +972,7 @@ func newSSHKeysAddCmd() *cobra.Command {
 			resp, err := newClient(cmd).AddSSHKey(name, publicKey)
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox ssh-keys add", "POST /v1/settings/ssh-keys")
+					return missingEndpointError("evs sandbox ssh-keys add", "POST /v1/settings/ssh-keys")
 				}
 				return err
 			}
@@ -991,7 +993,7 @@ func newSSHKeysListCmd() *cobra.Command {
 			keys, err := newClient(cmd).ListSSHKeys()
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox ssh-keys list", "GET /v1/settings/ssh-keys")
+					return missingEndpointError("evs sandbox ssh-keys list", "GET /v1/settings/ssh-keys")
 				}
 				return err
 			}
@@ -1028,7 +1030,7 @@ func newSSHKeysDeleteCmd() *cobra.Command {
 			resp, err := newClient(cmd).DeleteSSHKey(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox ssh-keys delete", "DELETE /v1/settings/ssh-keys/{key_id}")
+					return missingEndpointError("evs sandbox ssh-keys delete", "DELETE /v1/settings/ssh-keys/{key_id}")
 				}
 				return err
 			}
