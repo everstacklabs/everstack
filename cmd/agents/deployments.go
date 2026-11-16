@@ -31,7 +31,13 @@ type deploymentKeyView struct {
 
 func newDeploymentsCmd(options *connectionOptions) *cobra.Command {
 	group := &cobra.Command{Use: "deployments", Short: "Manage agent API deployments"}
-	group.AddCommand(newDeploymentsListCmd(options), newDeploymentGetCmd(options), newDeploymentKeysCmd(options))
+	group.AddCommand(
+		newDeploymentCreateCmd(options),
+		newDeploymentsListCmd(options),
+		newDeploymentGetCmd(options),
+		newDeploymentUpdateCmd(options),
+		newDeploymentKeysCmd(options),
+	)
 	return group
 }
 
