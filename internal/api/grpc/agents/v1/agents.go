@@ -642,6 +642,12 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 
 	// Hold the quota slot until the read model reflects this agent so the
 	// next serialized creator counts it (bounded wait; see ResourceSlot).
+	// Return only once the agent can be read back, so a caller that attaches
+	// a trigger, revision, memory or link right away finds it. Plans without
+	// an agent cap get a no-op slot, whose Confirm does not wait for this.
+	if _, err := s.loadAgentWithRetry(ctx, sys, cmd.ID, tenantID); err != nil {
+		logger.WithFields("agent_id", cmd.ID, "error", err.Error()).Warn("agent not readable yet after create")
+	}
 	slot.Confirm(ctx)
 	persistentSlot.Confirm(ctx)
 
