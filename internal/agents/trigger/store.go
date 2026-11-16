@@ -30,7 +30,7 @@ type Store interface {
 	// Executions
 	RecordExecution(ctx context.Context, e *Execution) error
 	CompleteExecution(ctx context.Context, id string, status ExecutionStatus, output, errorMsg string, durationMs int) error
-	ListExecutions(ctx context.Context, triggerID string, limit, offset int) ([]*Execution, int, error)
+	ListExecutions(ctx context.Context, triggerID, tenantID string, limit, offset int) ([]*Execution, int, error)
 
 	// Concurrency check
 	CountRunningExecutions(ctx context.Context, triggerID string) (int, error)

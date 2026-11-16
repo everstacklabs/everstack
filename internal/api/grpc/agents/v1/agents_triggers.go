@@ -317,7 +317,17 @@ func (s *Server) ListAgentTriggerExecutions(ctx context.Context, req *connect.Re
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("triggers not configured"))
 	}
 
-	executions, total, err := s.triggerStore.ListExecutions(ctx, req.Msg.GetTriggerId(), int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	// NotFound, not PermissionDenied, so another tenant's trigger ids are
+	// not confirmed to exist.
+	if _, err := s.triggerStore.GetTrigger(ctx, req.Msg.GetTriggerId(), tenantID); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("trigger not found"))
+	}
+
+	executions, total, err := s.triggerStore.ListExecutions(ctx, req.Msg.GetTriggerId(), tenantID, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}

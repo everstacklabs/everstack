@@ -273,20 +273,20 @@ func (s *PostgresStore) CompleteExecution(ctx context.Context, id string, status
 	return err
 }
 
-func (s *PostgresStore) ListExecutions(ctx context.Context, triggerID string, limit, offset int) ([]*Execution, int, error) {
+func (s *PostgresStore) ListExecutions(ctx context.Context, triggerID, tenantID string, limit, offset int) ([]*Execution, int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 
 	var total int
-	countQ := `SELECT COUNT(*) FROM agent_trigger_executions WHERE trigger_id = $1`
-	if err := s.db.GetContext(ctx, &total, countQ, triggerID); err != nil {
+	countQ := `SELECT COUNT(*) FROM agent_trigger_executions WHERE trigger_id = $1 AND tenant_id = $2`
+	if err := s.db.GetContext(ctx, &total, countQ, triggerID, tenantID); err != nil {
 		return nil, 0, fmt.Errorf("count executions: %w", err)
 	}
 
 	var executions []*Execution
-	q := `SELECT * FROM agent_trigger_executions WHERE trigger_id = $1 ORDER BY started_at DESC LIMIT $2 OFFSET $3`
-	if err := s.db.SelectContext(ctx, &executions, q, triggerID, limit, offset); err != nil {
+	q := `SELECT * FROM agent_trigger_executions WHERE trigger_id = $1 AND tenant_id = $2 ORDER BY started_at DESC LIMIT $3 OFFSET $4`
+	if err := s.db.SelectContext(ctx, &executions, q, triggerID, tenantID, limit, offset); err != nil {
 		return nil, 0, fmt.Errorf("list executions: %w", err)
 	}
 	return executions, total, nil

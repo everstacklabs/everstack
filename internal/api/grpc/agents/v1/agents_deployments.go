@@ -240,6 +240,9 @@ func (s *Server) CreateDeploymentKey(ctx context.Context, req *connect.Request[a
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnedDeployment(ctx, req.Msg.GetDeploymentId(), tenantID); err != nil {
+		return nil, err
+	}
 
 	// Generate the key
 	rawKey, keyHash, keyPrefix, ok := deployment.GenerateDeploymentKey(ctx)
@@ -275,7 +278,15 @@ func (s *Server) ListDeploymentKeys(ctx context.Context, req *connect.Request[ag
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("deployments not configured"))
 	}
 
-	keys, err := s.deploymentStore.ListKeys(ctx, req.Msg.GetDeploymentId())
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireOwnedDeployment(ctx, req.Msg.GetDeploymentId(), tenantID); err != nil {
+		return nil, err
+	}
+
+	keys, err := s.deploymentStore.ListKeys(ctx, req.Msg.GetDeploymentId(), tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -295,7 +306,14 @@ func (s *Server) RevokeDeploymentKey(ctx context.Context, req *connect.Request[a
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("deployments not configured"))
 	}
 
-	if err := s.deploymentStore.RevokeKey(ctx, req.Msg.GetKeyId()); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.deploymentStore.RevokeKey(ctx, req.Msg.GetKeyId(), tenantID); err != nil {
+		if errors.Is(err, deployment.ErrKeyNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("deployment key not found"))
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -309,7 +327,15 @@ func (s *Server) ListDeploymentInvocations(ctx context.Context, req *connect.Req
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("deployments not configured"))
 	}
 
-	invocations, total, err := s.deploymentStore.ListInvocations(ctx, req.Msg.GetDeploymentId(), int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireOwnedDeployment(ctx, req.Msg.GetDeploymentId(), tenantID); err != nil {
+		return nil, err
+	}
+
+	invocations, total, err := s.deploymentStore.ListInvocations(ctx, req.Msg.GetDeploymentId(), tenantID, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -323,6 +349,19 @@ func (s *Server) ListDeploymentInvocations(ctx context.Context, req *connect.Req
 		Invocations: pb,
 		Total:       int32(total),
 	}), nil
+}
+
+// requireOwnedDeployment answers NotFound unless the deployment belongs to
+// the caller's tenant, so another tenant's deployment ids are neither usable
+// nor confirmed to exist.
+func (s *Server) requireOwnedDeployment(ctx context.Context, deploymentID, tenantID string) error {
+	if deploymentID == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("deployment_id is required"))
+	}
+	if _, err := s.deploymentStore.GetDeployment(ctx, deploymentID, tenantID); err != nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("deployment not found"))
+	}
+	return nil
 }
 
 // ─── Proto Converters ─────────────────────────────────────────────────

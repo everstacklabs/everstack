@@ -498,6 +498,9 @@ func (s *Server) SleepTrooper(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("trooper manager not available"))
 	}
 
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetTrooperId()); err != nil {
+		return nil, err
+	}
 	if err := s.trooperMgr.Sleep(ctx, req.Msg.GetTrooperId()); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -513,6 +516,9 @@ func (s *Server) WakeTrooper(ctx context.Context, req *connect.Request[agentspb.
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("trooper manager not available"))
 	}
 
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetTrooperId()); err != nil {
+		return nil, err
+	}
 	if err := s.trooperMgr.Wake(ctx, req.Msg.GetTrooperId()); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -1081,4 +1087,36 @@ func stringToProtoTrooperLinkStatus(s string) agentspb.TrooperLinkStatus {
 	default:
 		return agentspb.TrooperLinkStatus_TROOPER_LINK_STATUS_UNSPECIFIED
 	}
+}
+
+// requireOwnedTrooper answers NotFound unless the trooper belongs to the
+// caller's tenant. The trooper manager looks troopers up by id alone, so the
+// check has to happen before it is called.
+func (s *Server) requireOwnedTrooper(ctx context.Context, trooperID string) error {
+	if trooperID == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("trooper_id is required"))
+	}
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return err
+	}
+	res, err := sys.QueryBus.Execute(ctx, troopersquery.NewGetTrooperByIDQuery(trooperID, tenantID))
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	if rm, ok := data.(*troopersquery.TrooperReadModel); !ok || rm == nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("trooper not found"))
+	}
+	return nil
 }

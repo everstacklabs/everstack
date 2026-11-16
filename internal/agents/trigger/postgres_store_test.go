@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"regexp"
 	"testing"
 	"time"
 
@@ -56,5 +57,26 @@ func TestPostgresStoreListTriggersHandlesNullableColumns(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
+// Trigger executions are listed only for the tenant that owns the trigger.
+func TestListExecutionsFiltersByTenant(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	store := NewPostgresStore(sqlx.NewDb(rawDB, "sqlmock"))
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM agent_trigger_executions WHERE trigger_id = $1 AND tenant_id = $2")).
+		WithArgs("trg-1", "tenant-a").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(regexp.QuoteMeta("FROM agent_trigger_executions WHERE trigger_id = $1 AND tenant_id = $2")).
+		WithArgs("trg-1", "tenant-a", 50, 0).WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	if _, _, err := store.ListExecutions(context.Background(), "trg-1", "tenant-a", 0, 0); err != nil {
+		t.Fatalf("ListExecutions: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
