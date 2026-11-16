@@ -2,6 +2,7 @@ package agents
 
 import (
 	"fmt"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -21,8 +22,51 @@ type sessionView struct {
 
 func newSessionsCmd(options *connectionOptions) *cobra.Command {
 	group := &cobra.Command{Use: "sessions", Short: "Manage agent sessions"}
-	group.AddCommand(newSessionsListCmd(options), newSessionGetCmd(options), newSessionCancelCmd(options))
+	group.AddCommand(newSessionsListCmd(options), newSessionGetCmd(options), newSessionCancelCmd(options), newSessionSteerCmd(options))
 	return group
+}
+
+func newSessionSteerCmd(options *connectionOptions) *cobra.Command {
+	return &cobra.Command{
+		Use:   "steer <session-id> <message>",
+		Short: "Send guidance to an agent session",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			factory, err := requireFactory(*options)
+			if err != nil {
+				return err
+			}
+			resp, err := factory.Agents().SteerSession(cmd.Context(), connect.NewRequest(&agentsv1.SteerSessionRequest{
+				SessionId: args[0],
+				Role:      "user",
+				Content:   args[1],
+			}))
+			if err != nil {
+				return cmdutil.MapError(err)
+			}
+			if !resp.Msg.GetAccepted() {
+				message := strings.TrimSpace(resp.Msg.GetMessage())
+				if message == "" {
+					message = "request was not accepted"
+				}
+				return fmt.Errorf("steer session %s: %s", args[0], message)
+			}
+			result := struct {
+				SessionID string `json:"session_id" yaml:"session_id"`
+				Accepted  bool   `json:"accepted" yaml:"accepted"`
+				Message   string `json:"message" yaml:"message"`
+			}{SessionID: args[0], Accepted: resp.Msg.GetAccepted(), Message: resp.Msg.GetMessage()}
+			if printed, err := cmdutil.PrintStructured(cmd, result); printed {
+				return err
+			}
+			printer, err := cmdutil.Printer(cmd)
+			if err != nil {
+				return err
+			}
+			printer.Table([]string{"SESSION", "ACCEPTED", "MESSAGE"}, [][]string{{result.SessionID, fmt.Sprint(result.Accepted), result.Message}})
+			return nil
+		},
+	}
 }
 
 func newSessionGetCmd(options *connectionOptions) *cobra.Command {
