@@ -8,13 +8,19 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
+	"unicode"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -24,10 +30,12 @@ import (
 )
 
 const (
-	defaultFileLimit       = 50
-	maxFilePageSize        = 100
-	transferBaseTimeout    = 30 * time.Second
-	unknownTransferTimeout = 30 * time.Minute
+	defaultFileLimit      = 50
+	maxFilePageSize       = 100
+	transferDialTimeout   = 30 * time.Second
+	transferTLSTimeout    = 30 * time.Second
+	transferHeaderTimeout = 30 * time.Second
+	transferIdleTimeout   = 60 * time.Second
 )
 
 type objectView struct {
@@ -37,6 +45,18 @@ type objectView struct {
 	ContentType string `json:"content_type" yaml:"content_type"`
 	Purpose     string `json:"purpose" yaml:"purpose"`
 	CreatedAt   string `json:"created_at,omitempty" yaml:"created_at,omitempty"`
+}
+
+type fileDownloadView struct {
+	ID    string `json:"id" yaml:"id"`
+	Path  string `json:"path" yaml:"path"`
+	Bytes int64  `json:"bytes" yaml:"bytes"`
+}
+
+type fileURLView struct {
+	ID               string `json:"id" yaml:"id"`
+	URL              string `json:"url" yaml:"url"`
+	ExpiresInSeconds int64  `json:"expires_in_seconds" yaml:"expires_in_seconds"`
 }
 
 func newFilesCmd() *cobra.Command {
@@ -227,11 +247,14 @@ func newFilesDownloadCmd() *cobra.Command {
 		Example: "  evs storage files download object-123\n  evs storage files download object-123 --to .\n  evs storage files download object-123 --to report.pdf --force",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			transferContext, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			cmd.SetContext(transferContext)
 			factory, session, err := newFactory(cmd)
 			if err != nil {
 				return err
 			}
-			resolved, objectSize, err := resolveDownloadDestination(cmd, factory.Storage(), session.TenantID, args[0], destination)
+			resolved, objectSize, checksum, err := resolveDownloadDestination(cmd, factory.Storage(), session.TenantID, args[0], destination)
 			if err != nil {
 				return err
 			}
@@ -252,7 +275,11 @@ func newFilesDownloadCmd() *cobra.Command {
 			if presigned.Msg.GetDownloadUrl() == "" {
 				return errors.New("storage service did not return a download capability")
 			}
-			if err := downloadFile(cmd, presigned.Msg.GetDownloadUrl(), resolved, objectSize, force); err != nil {
+			bytesDownloaded, err := downloadFile(cmd, presigned.Msg.GetDownloadUrl(), resolved, objectSize, checksum, force)
+			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, fileDownloadView{ID: args[0], Path: resolved, Bytes: bytesDownloaded}); handled || err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Downloaded %s to %s\n", args[0], resolved)
@@ -286,7 +313,14 @@ func newFilesURLCmd() *cobra.Command {
 			if resp.Msg.GetDownloadUrl() == "" {
 				return errors.New("storage service did not return a download capability")
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), resp.Msg.GetDownloadUrl())
+			validated, err := validatePresignedURL(resp.Msg.GetDownloadUrl())
+			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, fileURLView{ID: args[0], URL: validated.String(), ExpiresInSeconds: resp.Msg.GetExpiresInSeconds()}); handled || err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), validated.String())
 			fmt.Fprintf(cmd.ErrOrStderr(), "Link valid for %s; anyone with the link can download the file.\n", (time.Duration(resp.Msg.GetExpiresInSeconds()) * time.Second).String())
 			return nil
 		},
@@ -366,12 +400,27 @@ func putFile(cmd *cobra.Command, uploadURL string, headers map[string]string, fi
 	if err != nil || !info.Mode().IsRegular() || info.Size() != file.size {
 		return errors.New("upload file changed after its checksum was computed")
 	}
-	body, err := os.Open(file.path)
+	validated, err := validatePresignedURL(uploadURL)
 	if err != nil {
-		return errors.New("open upload file for transfer")
+		return err
 	}
-	defer body.Close()
-	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPut, uploadURL, body)
+	transferContext, cancel := context.WithCancel(cmd.Context())
+	defer cancel()
+	var body io.ReadCloser = http.NoBody
+	if file.size > 0 {
+		body, err = os.Open(file.path)
+		if err != nil {
+			return errors.New("open upload file for transfer")
+		}
+		defer body.Close()
+	}
+	var watchdog *idleWatchdog
+	if file.size > 0 {
+		watchdog = newIdleWatchdog(transferIdleTimeout, cancel)
+		body = &watchdogReadCloser{ReadCloser: body, watchdog: watchdog}
+		defer watchdog.Stop()
+	}
+	req, err := http.NewRequestWithContext(transferContext, http.MethodPut, validated.String(), body)
 	if err != nil {
 		return errors.New("prepare upload request")
 	}
@@ -379,9 +428,16 @@ func putFile(cmd *cobra.Command, uploadURL string, headers map[string]string, fi
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-	transferClient := newTransferClient(file.size, req.URL)
+	transferClient := newTransferClient(req.URL)
+	defer transferClient.CloseIdleConnections()
 	resp, err := transferClient.Do(req)
 	if err != nil {
+		if watchdog != nil && watchdog.TimedOut() {
+			return fmt.Errorf("upload %s: timed out uploading data", file.name)
+		}
+		if isTimeout(err) {
+			return fmt.Errorf("upload %s: timed out during connection or response headers", file.name)
+		}
 		return fmt.Errorf("upload %s: transfer failed", file.name)
 	}
 	defer resp.Body.Close()
@@ -394,143 +450,288 @@ func putFile(cmd *cobra.Command, uploadURL string, headers map[string]string, fi
 }
 
 type storageObjectClient interface {
-	ListObjects(context.Context, *connect.Request[storagev1.ListObjectsRequest]) (*connect.Response[storagev1.ListObjectsResponse], error)
+	GetUploadStatus(context.Context, *connect.Request[storagev1.GetUploadStatusRequest]) (*connect.Response[storagev1.GetUploadStatusResponse], error)
 }
 
-func resolveDownloadDestination(cmd *cobra.Command, storageClient storageObjectClient, tenantID, objectID, destination string) (string, int64, error) {
+func resolveDownloadDestination(cmd *cobra.Command, storageClient storageObjectClient, tenantID, objectID, destination string) (string, int64, string, error) {
+	object, err := findObject(cmd, storageClient, tenantID, objectID)
+	if err != nil {
+		return "", 0, "", err
+	}
 	if destination != "" {
 		info, err := os.Stat(destination)
 		if err == nil && !info.IsDir() {
-			return destination, -1, nil
+			return destination, object.GetSizeBytes(), object.GetChecksumSha256(), nil
 		}
 		if err != nil && !os.IsNotExist(err) {
-			return "", 0, fmt.Errorf("inspect download destination: %w", err)
+			return "", 0, "", fmt.Errorf("inspect download destination: %w", err)
 		}
 		if os.IsNotExist(err) {
-			return destination, -1, nil
+			return destination, object.GetSizeBytes(), object.GetChecksumSha256(), nil
 		}
 	}
 
-	object, err := findObject(cmd, storageClient, tenantID, objectID)
-	if err != nil {
-		return "", 0, err
-	}
 	name, err := safeObjectFilename(object.GetFilename())
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
 	if destination == "" {
-		return name, object.GetSizeBytes(), nil
+		return name, object.GetSizeBytes(), object.GetChecksumSha256(), nil
 	}
-	return filepath.Join(destination, name), object.GetSizeBytes(), nil
+	return filepath.Join(destination, name), object.GetSizeBytes(), object.GetChecksumSha256(), nil
 }
 
 func findObject(cmd *cobra.Command, storageClient storageObjectClient, tenantID, objectID string) (*storagev1.StorageObject, error) {
-	token := ""
-	seenTokens := make(map[string]struct{})
-	for {
-		resp, err := storageClient.ListObjects(cmd.Context(), connect.NewRequest(&storagev1.ListObjectsRequest{
-			TenantId:  tenantID,
-			PageSize:  maxFilePageSize,
-			PageToken: token,
-		}))
-		if err != nil {
-			return nil, cmdutil.MapError(err)
-		}
-		for _, object := range resp.Msg.GetObjects() {
-			if object.GetId() == objectID {
-				return object, nil
-			}
-		}
-		next := resp.Msg.GetNextPageToken()
-		if next == "" {
-			return nil, fmt.Errorf("stored file %q was not found", objectID)
-		}
-		if next == token {
-			return nil, errors.New("storage service returned a repeated page token")
-		}
-		if _, exists := seenTokens[next]; exists {
-			return nil, errors.New("storage service returned a repeated page token")
-		}
-		seenTokens[next] = struct{}{}
-		token = next
+	resp, err := storageClient.GetUploadStatus(cmd.Context(), connect.NewRequest(&storagev1.GetUploadStatusRequest{TenantId: tenantID, ObjectId: objectID}))
+	if err != nil {
+		return nil, cmdutil.MapError(err)
 	}
+	upload := resp.Msg.GetUpload()
+	if upload == nil || upload.GetFilename() == "" {
+		return nil, errors.New("storage service did not return stored file metadata")
+	}
+	size := upload.GetActualSizeBytes()
+	checksum := upload.GetActualChecksumSha256()
+	if checksum == "" {
+		checksum = upload.GetExpectedChecksumSha256()
+		if size == 0 && upload.GetExpectedSizeBytes() != 0 {
+			size = upload.GetExpectedSizeBytes()
+		}
+	}
+	return &storagev1.StorageObject{Id: objectID, Filename: upload.GetFilename(), SizeBytes: size, ChecksumSha256: checksum}, nil
 }
 
 func safeObjectFilename(filename string) (string, error) {
+	if strings.Contains(filename, ":") || strings.IndexFunc(filename, unicode.IsControl) >= 0 {
+		return "", fmt.Errorf("stored object has unsafe filename %q; pass --to with a safe file path", filename)
+	}
 	normalized := strings.ReplaceAll(filename, "\\", "/")
 	name := path.Base(normalized)
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\\`) || strings.HasPrefix(name, "-") {
+	stem := strings.ToUpper(strings.SplitN(name, ".", 2)[0])
+	reserved := stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
+		(len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9')
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\\:`) || strings.HasPrefix(name, "-") || strings.HasPrefix(name, ".") || reserved || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return "", fmt.Errorf("stored object has unsafe filename %q; pass --to with a safe file path", filename)
 	}
 	return name, nil
 }
 
-func downloadFile(cmd *cobra.Command, downloadURL, destination string, size int64, force bool) error {
-	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, downloadURL, nil)
+func downloadFile(cmd *cobra.Command, downloadURL, destination string, size int64, checksum string, force bool) (int64, error) {
+	return downloadFileWithIdleTimeoutResult(cmd, downloadURL, destination, size, checksum, force, transferIdleTimeout)
+}
+
+func downloadFileWithIdleTimeout(cmd *cobra.Command, downloadURL, destination string, size int64, checksum string, force bool, idleTimeout time.Duration) error {
+	_, err := downloadFileWithIdleTimeoutResult(cmd, downloadURL, destination, size, checksum, force, idleTimeout)
+	return err
+}
+
+func downloadFileWithIdleTimeoutResult(cmd *cobra.Command, downloadURL, destination string, size int64, checksum string, force bool, idleTimeout time.Duration) (int64, error) {
+	validated, err := validatePresignedURL(downloadURL)
 	if err != nil {
-		return errors.New("prepare download request")
+		return 0, err
 	}
-	resp, err := newTransferClient(size, req.URL).Do(req)
+	transferContext, cancel := context.WithCancel(cmd.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(transferContext, http.MethodGet, validated.String(), nil)
 	if err != nil {
-		return errors.New("download transfer failed")
+		return 0, errors.New("prepare download request")
+	}
+	client := newTransferClient(req.URL)
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		if isTimeout(err) {
+			return 0, errors.New("download timed out during connection or response headers")
+		}
+		return 0, errors.New("download transfer failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("download server returned %s", httpStatus(resp.StatusCode))
+		return 0, fmt.Errorf("download server returned %s", httpStatus(resp.StatusCode))
 	}
 
 	directory := filepath.Dir(destination)
-	temporary, err := os.CreateTemp(directory, ".evs-download-*")
+	temporary, err := createDownloadTemp(directory)
 	if err != nil {
-		return fmt.Errorf("create temporary download file: %w", err)
+		return 0, fmt.Errorf("create temporary download file: %w", err)
 	}
 	temporaryPath := temporary.Name()
-	keepTemporary := false
 	defer func() {
 		_ = temporary.Close()
-		if !keepTemporary {
-			_ = os.Remove(temporaryPath)
-		}
+		_ = os.Remove(temporaryPath)
 	}()
 
-	if _, err := io.Copy(temporary, resp.Body); err != nil {
-		return errors.New("download transfer failed")
+	watchdog := newIdleWatchdog(idleTimeout, cancel)
+	defer watchdog.Stop()
+	reader := io.Reader(&watchdogReader{Reader: resp.Body, watchdog: watchdog})
+	if size >= 0 {
+		reader = io.LimitReader(reader, size+1)
 	}
-	if err := temporary.Sync(); err != nil {
-		return fmt.Errorf("sync downloaded file: %w", err)
+	hash := sha256.New()
+	copied, err := io.Copy(io.MultiWriter(temporary, hash), reader)
+	watchdog.Stop()
+	if err != nil {
+		if watchdog.TimedOut() {
+			return 0, errors.New("download timed out downloading data")
+		}
+		return 0, errors.New("download transfer failed")
 	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close downloaded file: %w", err)
+	if size >= 0 && copied != size {
+		return 0, fmt.Errorf("download size mismatch: expected %d bytes, received %d", size, copied)
 	}
-	if !force {
-		if _, err := os.Lstat(destination); err == nil {
-			return fmt.Errorf("destination %s already exists; use --force to overwrite it", destination)
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("inspect download destination: %w", err)
+	if checksum != "" {
+		actual := hex.EncodeToString(hash.Sum(nil))
+		if !strings.EqualFold(actual, strings.TrimSpace(checksum)) {
+			return 0, errors.New("download checksum mismatch")
 		}
 	}
-	if err := os.Rename(temporaryPath, destination); err != nil {
-		return fmt.Errorf("replace download destination: %w", err)
+	if err := temporary.Sync(); err != nil {
+		return 0, fmt.Errorf("sync downloaded file: %w", err)
 	}
-	keepTemporary = true
-	return nil
+	if err := temporary.Close(); err != nil {
+		return 0, fmt.Errorf("close downloaded file: %w", err)
+	}
+	if force {
+		if err := os.Rename(temporaryPath, destination); err != nil {
+			return 0, fmt.Errorf("replace download destination: %w", err)
+		}
+		return copied, nil
+	}
+	if err := os.Link(temporaryPath, destination); err != nil {
+		if os.IsExist(err) {
+			return 0, fmt.Errorf("destination %s already exists; use --force to overwrite it", destination)
+		}
+		return 0, fmt.Errorf("publish download destination: %w", err)
+	}
+	if err := os.Remove(temporaryPath); err != nil {
+		return 0, fmt.Errorf("remove temporary download file: %w", err)
+	}
+	return copied, nil
 }
 
-func newTransferClient(size int64, original *url.URL) *http.Client {
-	timeout := unknownTransferTimeout
-	if size < 0 {
-		return &http.Client{Timeout: timeout, CheckRedirect: transferRedirectPolicy(original)}
+func createDownloadTemp(directory string) (*os.File, error) {
+	for range 10 {
+		name := filepath.Join(directory, ".evs-download-"+uuid.NewString())
+		file, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o666)
+		if err == nil {
+			return file, nil
+		}
+		if !os.IsExist(err) {
+			return nil, err
+		}
 	}
-	timeout = transferBaseTimeout + time.Duration((size+(1<<20)-1)/(1<<20))*time.Second
+	return nil, errors.New("could not allocate a unique temporary filename")
+}
+
+func newTransferClient(original *url.URL) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: transferDialTimeout, KeepAlive: 30 * time.Second}).DialContext
+	transport.TLSHandshakeTimeout = transferTLSTimeout
+	transport.ResponseHeaderTimeout = transferHeaderTimeout
 	return &http.Client{
-		Timeout:       timeout,
+		Transport:     transport,
 		CheckRedirect: transferRedirectPolicy(original),
 	}
 }
 
-func transferRedirectPolicy(original *url.URL) func(*http.Request, []*http.Request) error {
+type idleWatchdog struct {
+	mu       sync.Mutex
+	timer    *time.Timer
+	timeout  time.Duration
+	cancel   context.CancelFunc
+	stopped  bool
+	timedOut atomic.Bool
+}
+
+func newIdleWatchdog(timeout time.Duration, cancel context.CancelFunc) *idleWatchdog {
+	watchdog := &idleWatchdog{timeout: timeout, cancel: cancel}
+	watchdog.timer = time.AfterFunc(timeout, func() {
+		watchdog.mu.Lock()
+		defer watchdog.mu.Unlock()
+		if watchdog.stopped {
+			return
+		}
+		watchdog.timedOut.Store(true)
+		watchdog.cancel()
+	})
+	return watchdog
+}
+
+func (w *idleWatchdog) Progress() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.stopped {
+		w.timer.Reset(w.timeout)
+	}
+}
+
+func (w *idleWatchdog) Stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.stopped {
+		w.stopped = true
+		w.timer.Stop()
+	}
+}
+
+func (w *idleWatchdog) TimedOut() bool { return w.timedOut.Load() }
+
+type watchdogReader struct {
+	io.Reader
+	watchdog *idleWatchdog
+}
+
+func (r *watchdogReader) Read(buffer []byte) (int, error) {
+	count, err := r.Reader.Read(buffer)
+	if count > 0 {
+		r.watchdog.Progress()
+	}
+	if err == io.EOF {
+		r.watchdog.Stop()
+	}
+	return count, err
+}
+
+type watchdogReadCloser struct {
+	io.ReadCloser
+	watchdog *idleWatchdog
+}
+
+func (r *watchdogReadCloser) Read(buffer []byte) (int, error) {
+	count, err := r.ReadCloser.Read(buffer)
+	if count > 0 {
+		r.watchdog.Progress()
+	}
+	if err == io.EOF {
+		r.watchdog.Stop()
+	}
+	return count, err
+}
+
+func isTimeout(err error) bool {
+	var netError net.Error
+	return errors.As(err, &netError) && netError.Timeout()
+}
+
+func validatePresignedURL(value string) (*url.URL, error) {
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" {
+		return nil, errors.New("storage service returned an invalid presigned URL")
+	}
+	if strings.EqualFold(parsed.Scheme, "https") {
+		return parsed, nil
+	}
+	if strings.EqualFold(parsed.Scheme, "http") && isLocalhost(parsed.Hostname()) {
+		return parsed, nil
+	}
+	if strings.EqualFold(parsed.Scheme, "http") {
+		return nil, errors.New("refusing a presigned URL that uses plain HTTP for a non-loopback host")
+	}
+	return nil, errors.New("storage service returned a presigned URL with an unsupported scheme")
+}
+
+func transferRedirectPolicy(_ *url.URL) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
@@ -538,7 +739,7 @@ func transferRedirectPolicy(original *url.URL) func(*http.Request, []*http.Reque
 		if strings.EqualFold(req.URL.Scheme, "https") {
 			return nil
 		}
-		if original != nil && strings.EqualFold(original.Scheme, "http") && isLocalhost(original.Hostname()) {
+		if strings.EqualFold(req.URL.Scheme, "http") && isLocalhost(req.URL.Hostname()) {
 			return nil
 		}
 		return errors.New("refusing to follow an insecure redirect")
@@ -546,7 +747,7 @@ func transferRedirectPolicy(original *url.URL) func(*http.Request, []*http.Reque
 }
 
 func isLocalhost(host string) bool {
-	return strings.EqualFold(host, "localhost") || host == "127.0.0.1"
+	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1"
 }
 
 func httpStatus(code int) string {

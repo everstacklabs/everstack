@@ -24,6 +24,7 @@ type issuesHandler struct {
 	mu      sync.Mutex
 	request *issuesv1.ListIssuesRequest
 	empty   bool
+	items   []*issuesv1.Issue
 	updates []*issuesv1.UpdateIssueStatusRequest
 }
 
@@ -42,6 +43,9 @@ func (h *issuesHandler) ListIssues(_ context.Context, req *connect.Request[issue
 	h.mu.Unlock()
 	if h.empty || req.Msg.GetOffset() > 0 {
 		return connect.NewResponse(&issuesv1.ListIssuesResponse{}), nil
+	}
+	if h.items != nil {
+		return connect.NewResponse(&issuesv1.ListIssuesResponse{Issues: h.items, Total: int32(len(h.items))}), nil
 	}
 	return connect.NewResponse(&issuesv1.ListIssuesResponse{Issues: []*issuesv1.Issue{testIssue()}}), nil
 }
@@ -162,6 +166,51 @@ func TestIssueStatusCommandsSendServerStatusesAndPrintTableAndJSON(t *testing.T)
 			handler.mu.Unlock()
 			if len(updates) != 2 || updates[0].GetFingerprint() != "fingerprint-123456" || updates[0].GetStatus() != tt.status {
 				t.Fatalf("updates = %+v", updates)
+			}
+		})
+	}
+}
+
+func TestIssueStatusResolvesUniqueFingerprintPrefix(t *testing.T) {
+	handler := &issuesHandler{items: []*issuesv1.Issue{
+		{Fingerprint: "a91f32c4d5e6f789", Title: "first"},
+		{Fingerprint: "b82e21d3c4f5a678", Title: "second"},
+	}}
+	_, err := executeIssues(t, newIssuesServer(t, handler).URL, "resolve", "a91f32c4d5e6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(handler.updates) != 1 || handler.updates[0].GetFingerprint() != "a91f32c4d5e6f789" {
+		t.Fatalf("updates=%+v", handler.updates)
+	}
+}
+
+func TestIssueStatusRejectsAmbiguousOrMissingFingerprint(t *testing.T) {
+	items := []*issuesv1.Issue{
+		{Fingerprint: "a91f32c4d5e6f789", Title: "first"},
+		{Fingerprint: "a91f32c4eeee1111", Title: "second"},
+	}
+	for _, tt := range []struct {
+		name string
+		ref  string
+		want []string
+	}{
+		{name: "ambiguous", ref: "a91f32c4", want: []string{"ambiguous", "a91f32c4d5e6f789", "a91f32c4eeee1111"}},
+		{name: "missing", ref: "deadbeef", want: []string{"not found"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := &issuesHandler{items: items}
+			_, err := executeIssues(t, newIssuesServer(t, handler).URL, "ignore", tt.ref)
+			if err == nil {
+				t.Fatal("expected resolution error")
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("err=%v missing %q", err, want)
+				}
+			}
+			if len(handler.updates) != 0 {
+				t.Fatalf("unresolved fingerprint was sent: %+v", handler.updates)
 			}
 		})
 	}

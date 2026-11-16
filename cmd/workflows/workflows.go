@@ -314,14 +314,20 @@ func newRunCmd() *cobra.Command {
 				}
 				result.Status, result.Output, result.Error = execution.GetStatus(), execution.GetOutputContent(), execution.GetErrorMessage()
 			}
-			if handled, printErr := cmdutil.PrintStructured(cmd, result); handled || printErr != nil {
+			handled, printErr := cmdutil.PrintStructured(cmd, result)
+			if printErr != nil {
 				return printErr
 			}
-			printer, err := cmdutil.Printer(cmd)
-			if err != nil {
-				return err
+			if !handled {
+				printer, err := cmdutil.Printer(cmd)
+				if err != nil {
+					return err
+				}
+				printer.Table([]string{"FIELD", "VALUE"}, [][]string{{"Execution ID", result.ExecutionID}, {"Status", result.Status}, {"Output", result.Output}, {"Error", result.Error}})
 			}
-			printer.Table([]string{"FIELD", "VALUE"}, [][]string{{"Execution ID", result.ExecutionID}, {"Status", result.Status}, {"Output", result.Output}, {"Error", result.Error}})
+			if wait && result.Status == "failed" {
+				return &cmdutil.ExitCodeError{Code: 1}
+			}
 			return nil
 		},
 	}

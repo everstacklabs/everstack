@@ -17,6 +17,7 @@ import (
 type workflowReplayResult struct {
 	ExecutionID string `json:"execution_id" yaml:"execution_id"`
 	Status      string `json:"status" yaml:"status"`
+	Error       string `json:"error,omitempty" yaml:"error,omitempty"`
 }
 
 func newReplayCmd() *cobra.Command {
@@ -49,6 +50,7 @@ func newReplayCmd() *cobra.Command {
 				}
 				if event.GetError() != "" || event.GetType() == "error" {
 					result.Status = "failed"
+					result.Error = event.GetError()
 				}
 				if event.GetType() == "done" && result.Status != "failed" {
 					result.Status = "completed"
@@ -75,15 +77,22 @@ func newReplayCmd() *cobra.Command {
 					return waitErr
 				}
 				result.Status = execution.GetStatus()
+				result.Error = execution.GetErrorMessage()
 			}
-			if handled, printErr := cmdutil.PrintStructured(cmd, result); handled || printErr != nil {
+			handled, printErr := cmdutil.PrintStructured(cmd, result)
+			if printErr != nil {
 				return printErr
 			}
-			printer, err := cmdutil.Printer(cmd)
-			if err != nil {
-				return err
+			if !handled {
+				printer, err := cmdutil.Printer(cmd)
+				if err != nil {
+					return err
+				}
+				printer.Table([]string{"RUN ID", "STATUS", "ERROR"}, [][]string{{result.ExecutionID, result.Status, result.Error}})
 			}
-			printer.Table([]string{"RUN ID", "STATUS"}, [][]string{{result.ExecutionID, result.Status}})
+			if result.Status == "failed" {
+				return &cmdutil.ExitCodeError{Code: 1}
+			}
 			return nil
 		},
 	}

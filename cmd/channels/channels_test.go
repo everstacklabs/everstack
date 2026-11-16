@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,22 @@ func TestCreateReadsCredentialsFromStdin(t *testing.T) {
 	}
 }
 
+func TestCreateParsesTypedSettings(t *testing.T) {
+	handler := &channelsHandler{}
+	_, _, err := executeChannels(t, newChannelsServer(t, handler).URL, strings.NewReader("{}"), "create", "slack", "--name", "support", "--setting", "allowed_channels=[C1, C2]", "--setting", "notify=false", "--setting", "retries=3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := handler.created.GetPlatformConfig().AsMap()
+	channels, ok := settings["allowed_channels"].([]any)
+	if !ok || len(channels) != 2 || channels[0] != "C1" || channels[1] != "C2" {
+		t.Fatalf("allowed_channels=%#v", settings["allowed_channels"])
+	}
+	if settings["notify"] != false || settings["retries"] != float64(3) {
+		t.Fatalf("settings=%#v", settings)
+	}
+}
+
 func TestDeleteRequiresConfirmationAndHonorsYes(t *testing.T) {
 	handler := &channelsHandler{}
 	server := newChannelsServer(t, handler)
@@ -214,6 +231,52 @@ func TestUpdateSendsOnlyChangedFieldsAndNeverPrintsCredentials(t *testing.T) {
 	req := handler.updated
 	if req.GetId() != "channel-1" || req.GetTenantId() != "tenant-1" || req.Name == nil || req.GetName() != "production" || req.Enabled == nil || req.GetEnabled() || req.GetCredentials().AsMap()["bot_token"] != "secret-value" || req.GetPlatformConfig().AsMap()["prefix"] != "?" || req.GetPlatformConfig().AsMap()["workspace"] != "acme" || req.AgentId != nil || req.SessionMode != nil || req.MaxMessagesPerMinute != nil || req.MaxSessionsPerUser != nil || req.ResponseFormat != nil || req.MaxResponseLength != nil || req.MaxTokensPerDay != nil || req.IdleSessionTtlSeconds != nil || req.CoalesceWindowMs != nil || req.InstanceAffinity != nil {
 		t.Fatalf("update request=%+v", req)
+	}
+}
+
+func TestUpdateParsesTypedSettingsAndRejectsTypeChanges(t *testing.T) {
+	current, err := structpb.NewStruct(map[string]any{"allowed_channels": []any{"C0"}, "notify": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := &channelsHandler{channels: []*channelsv1.ChannelConfig{{Id: "channel-1", Name: "support", PlatformConfig: current}}}
+	server := newChannelsServer(t, handler)
+	_, _, err = executeChannels(t, server.URL, nil, "update", "support", "--setting", "allowed_channels=[C1, C2]", "--setting", "notify=false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := handler.updated.GetPlatformConfig().AsMap()
+	channels, ok := settings["allowed_channels"].([]any)
+	if !ok || len(channels) != 2 || channels[0] != "C1" || channels[1] != "C2" || settings["notify"] != false {
+		t.Fatalf("settings=%#v", settings)
+	}
+
+	handler.updated = nil
+	_, _, err = executeChannels(t, server.URL, nil, "update", "support", "--setting", "allowed_channels=C1")
+	if err == nil || !strings.Contains(err.Error(), "allowed_channels") || !strings.Contains(err.Error(), "list") {
+		t.Fatalf("err=%v", err)
+	}
+	if handler.updated != nil {
+		t.Fatalf("update sent after type mismatch: %+v", handler.updated)
+	}
+}
+
+func TestUpdateRefusesEmptyOrNullCredentials(t *testing.T) {
+	for _, content := range []string{"", " \n", "null\n", "{}\n"} {
+		t.Run(strings.TrimSpace(content), func(t *testing.T) {
+			handler := &channelsHandler{}
+			path := filepath.Join(t.TempDir(), "credentials.yaml")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := executeChannels(t, newChannelsServer(t, handler).URL, nil, "update", "support", "--credentials-file", path)
+			if err == nil || !strings.Contains(err.Error(), "non-empty") {
+				t.Fatalf("content=%q err=%v", content, err)
+			}
+			if handler.updated != nil {
+				t.Fatalf("update sent with content %q", content)
+			}
+		})
 	}
 }
 

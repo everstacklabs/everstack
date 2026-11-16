@@ -367,6 +367,28 @@ func TestTargetGetAndUpdatePrintTableAndJSONAndSendOnlyChangedFields(t *testing.
 	}
 }
 
+func TestTargetUpdateRefusesEmptyWebhookURLFile(t *testing.T) {
+	for _, content := range []string{"", " \n"} {
+		t.Run(strings.TrimSpace(content), func(t *testing.T) {
+			handler := &alertsHandler{}
+			path := filepath.Join(t.TempDir(), "webhook-url.txt")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := executeAlerts(t, newAlertsServer(t, handler).URL, nil, "targets", "update", "target-1", "--webhook-url-file", path)
+			if err == nil || !strings.Contains(err.Error(), "non-empty") {
+				t.Fatalf("content=%q err=%v", content, err)
+			}
+			handler.mu.Lock()
+			updated := handler.updatedTarget
+			handler.mu.Unlock()
+			if updated != nil {
+				t.Fatalf("update sent with empty webhook URL: %+v", updated)
+			}
+		})
+	}
+}
+
 func newAlertsServer(t *testing.T, handler alertsconnect.AlertsServiceHandler) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
