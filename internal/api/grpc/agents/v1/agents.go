@@ -1966,6 +1966,29 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	}), nil
 }
 
+func (s *Server) requireOwnedSession(ctx context.Context, sessionID, tenantID string) (*agentsquery.SessionWithTurns, error) {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+	res, err := sys.QueryBus.Execute(ctx, agentsquery.NewGetSessionByIDQuery(sessionID, tenantID))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	swt, ok := data.(*agentsquery.SessionWithTurns)
+	if !ok || swt == nil || swt.Session.TenantID != tenantID {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+	}
+	return swt, nil
+}
+
 func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentspb.CancelSessionRequest]) (*connect.Response[agentspb.CancelSessionResponse], error) {
 
 	sys, err := cqrs.GetSystemFromContext(ctx)
@@ -1981,14 +2004,7 @@ func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentsp
 		return nil, err
 	}
 
-	// Verify session exists and belongs to this tenant before cancelling
-	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
-	sessionRes, err := sys.QueryBus.Execute(ctx, sessionQ)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if sessionRes == nil {
-		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -2030,27 +2046,15 @@ func (s *Server) CompleteSession(ctx context.Context, req *connect.Request[agent
 		return nil, err
 	}
 
-	// Verify session exists and belongs to this tenant
-	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
-	sessionRes, err := sys.QueryBus.Execute(ctx, sessionQ)
+	swt, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if sessionRes == nil {
-		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
 		return nil, err
 	}
 
 	// Check the session isn't already in a terminal state
-	var sessionData interface{} = sessionRes
-	if resp, ok := sessionRes.(*query.Response); ok {
-		sessionData = resp.Data
-	}
-	if swt, ok := sessionData.(*agentsquery.SessionWithTurns); ok {
-		if swt.Session.Status == "completed" || swt.Session.Status == "cancelled" || swt.Session.Status == "failed" {
-			err := connect.NewError(connect.CodeFailedPrecondition, errors.New("session is already "+swt.Session.Status))
-			return nil, err
-		}
+	if swt.Session.Status == "completed" || swt.Session.Status == "cancelled" || swt.Session.Status == "failed" {
+		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("session is already "+swt.Session.Status))
+		return nil, err
 	}
 
 	userID := contextkeys.GetUserID(ctx)
@@ -4746,7 +4750,11 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 }
 
 func (s *Server) DestroySandbox(ctx context.Context, req *connect.Request[agentspb.DestroySandboxRequest]) (*connect.Response[agentspb.DestroySandboxResponse], error) {
-	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -4802,13 +4810,16 @@ func (s *Server) ListSandboxExecutions(ctx context.Context, req *connect.Request
 }
 
 func (s *Server) GetSandboxStats(ctx context.Context, req *connect.Request[agentspb.GetSandboxStatsRequest]) (*connect.Response[agentspb.GetSandboxStatsResponse], error) {
-	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
 		return nil, err
 	}
 
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, err
 	}
 
 	stats, err := s.sandboxMgr.Stats(ctx, req.Msg.GetSessionId())
@@ -4901,8 +4912,11 @@ func (s *Server) ExposePort(ctx context.Context, req *connect.Request[agentspb.E
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -4930,8 +4944,11 @@ func (s *Server) UnexposePort(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -4950,8 +4967,11 @@ func (s *Server) ListExposedPorts(ctx context.Context, req *connect.Request[agen
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -4982,12 +5002,15 @@ func (s *Server) DetectListeningPorts(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
 		return nil, err
 	}
 
 	sessionID := req.Msg.GetSessionId()
+	if _, err := s.requireOwnedSession(ctx, sessionID, tenantID); err != nil {
+		return nil, err
+	}
 
 	detected, err := s.sandboxMgr.DetectListeningPorts(ctx, sessionID)
 	if err != nil {
