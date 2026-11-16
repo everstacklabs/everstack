@@ -118,13 +118,18 @@ func TestResolveInstanceFromHost_DotlessMissDoesNotCacheLabel(t *testing.T) {
 	defer db.Close()
 	xdb := sqlx.NewDb(db, "sqlmock")
 	row := func() *sqlmock.Rows {
+		return sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug", "gateway_url"}).
+			AddRow("instance-1", "org-1", "acme", "https://acme-a1b2c3.eu-gra-1.everstack.ai")
 	}
-	for _, spoof := range []string{"acme-d0771e", "acme-d0771e:8089"} {
-		mock.ExpectQuery(tenantConfigLookup).WithArgs("acme-d0771e").WillReturnRows(row())
+	for _, spoof := range []string{"acme-a1b2c3", "acme-a1b2c3:8089"} {
+		mock.ExpectQuery(tenantConfigLookup).WithArgs("acme-a1b2c3").WillReturnRows(row())
 		if _, err := resolveInstanceFromHost(context.Background(), xdb, spoof); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("%s: err = %v, want sql.ErrNoRows", spoof, err)
 		}
-		mock.ExpectQuery(tenantConfigLookup).WithArgs("acme-d0771e").WillReturnRows(row())
+		mock.ExpectQuery(tenantConfigLookup).WithArgs("acme-a1b2c3").WillReturnRows(row())
+		if scope, err := resolveInstanceFromHost(context.Background(), xdb, "acme-a1b2c3.eu-gra-1.everstack.ai"); err != nil || scope.InstanceID != "instance-1" {
+			t.Fatalf("after %s miss, canonical host: scope=%+v err=%v", spoof, scope, err)
+		}
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

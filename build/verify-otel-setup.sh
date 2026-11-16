@@ -48,7 +48,9 @@ echo ""
 
 # Check 3: Gateway Config
 echo "3️⃣  Checking Gateway Config..."
-CONFIG_FILE="/home/user/Documents/projects/development/startups/everstack/everstack/examples/gateway_hybrid.yaml"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
+CONFIG_FILE="$REPO_ROOT/examples/gateway_hybrid.yaml"
 if [ -f "$CONFIG_FILE" ]; then
     echo -e "   ${GREEN}✓${NC} Config file exists: $CONFIG_FILE"
     
@@ -74,7 +76,7 @@ echo ""
 
 # Check 4: Network connectivity
 echo "4️⃣  Checking Network Connectivity..."
-COLLECTOR_IP="100.64.0.1"
+COLLECTOR_IP="localhost"
 COLLECTOR_PORT="4317"
 
 if nc -zv $COLLECTOR_IP $COLLECTOR_PORT 2>&1 | grep -q "succeeded\|open"; then

@@ -13,6 +13,7 @@ import (
 )
 
 func TestEmbeddedSPAHandlerInjectsRuntimeEnvIntoExactRootIndex(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "https://prod-a1b2c3.dev.eu-gra-1.everstack.ai/", nil)
 	req = req.WithContext(contextkeys.WithRequestInstanceScope(authedAs(req.Context(), "instance-1"), contextkeys.RequestInstanceScope{
 		InstanceID: "instance-1", OrganizationID: "org-1", OrganizationSlug: "everstack",
 	}))

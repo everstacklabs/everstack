@@ -35,6 +35,7 @@ func TestSPAShell_AnalyticsEnvFollowsVerifiedSession(t *testing.T) {
 	t.Setenv("EVS_POSTHOG_KEY", "phc_cloud_project")
 	t.Setenv("EVS_POSTHOG_HOST", "https://ph.everstack.ai")
 
+	const host = "prod-a1b2c3.eu-gra-1.everstack.ai"
 	const userID = "00000000-0000-0000-0000-000000000009"
 
 	serveHost := func(t *testing.T, reqHost string, cookies []*http.Cookie, expect func(sqlmock.Sqlmock)) string {
@@ -71,7 +72,7 @@ func TestSPAShell_AnalyticsEnvFollowsVerifiedSession(t *testing.T) {
 	}
 	hostRow := func(mock sqlmock.Sqlmock) {
 		mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
-			WithArgs("prod-3fa6c9").
+			WithArgs("prod-a1b2c3").
 			WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).
 				AddRow("instance-1", "org-1", "everstack"))
 	}

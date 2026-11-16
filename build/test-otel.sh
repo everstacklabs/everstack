@@ -14,7 +14,7 @@ RED='\033[0;31m'
 NC='\033[0m' # No Color
 
 # Configuration
-GATEWAY_URL="${GATEWAY_URL:-http://100.64.0.1:8089}"
+GATEWAY_URL="${GATEWAY_URL:-http://localhost:8089}"
 CLICKHOUSE_HOST="${CLICKHOUSE_HOST:-localhost}"
 API_KEY="${EVS_API_KEY:-sk-mf-test}"
 
