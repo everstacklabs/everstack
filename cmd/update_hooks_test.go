@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/updatecheck"
 	"github.com/spf13/cobra"
 )
 
@@ -112,24 +113,10 @@ func TestShouldCheckForUpdatesSkipConditions(t *testing.T) {
 	}
 	updateEdition = func() string { return "ce" }
 
-	updateCurrentVersion = func() string { return "development-a1b2c3d" }
+	updateReleaseVersion = func() (string, bool) { return "", false }
 	_, command = newStatusCommand(t)
 	if shouldCheckForUpdates(command) {
 		t.Fatal("development build was not skipped")
-	}
-}
-
-func TestShouldCheckForUpdatesSkipsEveryReservedTopLevelName(t *testing.T) {
-	restore := setUpdateHookDependencies(t, true)
-	defer restore()
-	for name := range updateCheckSkippedCommands {
-		root := &cobra.Command{Use: "evs"}
-		root.SetErr(io.Discard)
-		command := &cobra.Command{Use: name}
-		root.AddCommand(command)
-		if shouldCheckForUpdates(command) {
-			t.Fatalf("reserved command %q was not skipped", name)
-		}
 	}
 }
 
@@ -172,21 +159,30 @@ func TestAutomaticUpdateHintSkippedWhenStderrIsNotTerminal(t *testing.T) {
 	}
 }
 
-func TestCompletionWithCachedUpdateProducesNoStderr(t *testing.T) {
+func TestCompletionNeverStartsUpdateCheck(t *testing.T) {
 	restore := setUpdateHookDependencies(t, true)
 	defer restore()
 	seedUpdateCache(t, "v9.9.9")
+	starts := 0
+	shouldStartUpdateCheck = func(*cobra.Command) bool { return true }
+	startUpdateCheck = func(string) *updatecheck.Check {
+		starts++
+		return nil
+	}
 
 	root := New(io.Discard, strings.NewReader(""), nil, nil)
-	var stderr strings.Builder
-	root.SetOut(io.Discard)
-	root.SetErr(&stderr)
-	root.SetArgs([]string{"__complete", "ag", ""})
+	var stdout strings.Builder
+	root.SetOut(&stdout)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"__complete", "ag"})
 	if err := root.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q", stderr.String())
+	if starts != 0 {
+		t.Fatalf("update check started %d times", starts)
+	}
+	if !strings.Contains(stdout.String(), "agents") {
+		t.Fatalf("completion returned no agents candidate: %q", stdout.String())
 	}
 }
 
@@ -194,7 +190,9 @@ func setUpdateHookDependencies(t *testing.T, terminal bool) func() {
 	t.Helper()
 	previousTerminal := stderrIsTerminal
 	previousEdition := updateEdition
-	previousVersion := updateCurrentVersion
+	previousReleaseVersion := updateReleaseVersion
+	previousStartUpdateCheck := startUpdateCheck
+	previousShouldStartUpdateCheck := shouldStartUpdateCheck
 	previousExecutable := updateExecutable
 	previousEvalSymlinks := updateEvalSymlinks
 	previousNoUpdateCheck := noUpdateCheck
@@ -205,7 +203,9 @@ func setUpdateHookDependencies(t *testing.T, terminal bool) func() {
 	t.Setenv("CI", "")
 	stderrIsTerminal = func(io.Writer) bool { return terminal }
 	updateEdition = func() string { return "ce" }
-	updateCurrentVersion = func() string { return "v0.1.45" }
+	updateReleaseVersion = func() (string, bool) { return "v0.1.45", true }
+	startUpdateCheck = updatecheck.Start
+	shouldStartUpdateCheck = shouldCheckForUpdates
 	updateExecutable = func() (string, error) { return filepath.Join(home, "bin", "evs"), nil }
 	updateEvalSymlinks = func(path string) (string, error) { return path, nil }
 	if err := os.MkdirAll(filepath.Join(home, "bin"), 0o755); err != nil {
@@ -215,7 +215,9 @@ func setUpdateHookDependencies(t *testing.T, terminal bool) func() {
 	return func() {
 		stderrIsTerminal = previousTerminal
 		updateEdition = previousEdition
-		updateCurrentVersion = previousVersion
+		updateReleaseVersion = previousReleaseVersion
+		startUpdateCheck = previousStartUpdateCheck
+		shouldStartUpdateCheck = previousShouldStartUpdateCheck
 		updateExecutable = previousExecutable
 		updateEvalSymlinks = previousEvalSymlinks
 		noUpdateCheck = previousNoUpdateCheck

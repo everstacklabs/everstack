@@ -12,10 +12,12 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/build"
@@ -27,24 +29,26 @@ import (
 )
 
 const (
-	minSafeVersion    = "v0.1.25"
-	maxChecksumsSize  = 64 << 10
-	maxCompressedSize = 200 << 20
-	maxBinarySize     = 1 << 30
+	minSafeVersion   = "v0.1.25"
+	maxChecksumsSize = 64 << 10
 )
 
 var (
-	releaseDownloadBaseURL = "https://github.com/everstacklabs/everstack/releases/download"
-	editionCurrent         = edition.Current
-	executable             = os.Executable
-	evalSymlinks           = filepath.EvalSymlinks
-	currentVersion         = build.Version
-	latestVersion          = updatecheck.LatestVersion
-	runtimeGOOS            = runtime.GOOS
-	runtimeGOARCH          = runtime.GOARCH
-	releaseVersionPattern  = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
-	sumsHTTPClient         = &http.Client{Timeout: 30 * time.Second}
-	downloadHTTPClient     = &http.Client{Timeout: 10 * time.Minute}
+	maxCompressedSize      int64 = 200 << 20
+	maxBinarySize          int64 = 1 << 30
+	downloadTempDir              = ""
+	releaseDownloadBaseURL       = "https://github.com/everstacklabs/everstack/releases/download"
+	editionCurrent               = edition.Current
+	executable                   = os.Executable
+	evalSymlinks                 = filepath.EvalSymlinks
+	currentVersion               = build.Version
+	currentReleaseVersion        = build.ReleaseVersion
+	latestVersion                = updatecheck.LatestVersion
+	runtimeGOOS                  = runtime.GOOS
+	runtimeGOARCH                = runtime.GOARCH
+	releaseVersionPattern        = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	sumsHTTPClient               = &http.Client{Timeout: 30 * time.Second, CheckRedirect: httpsOnlyRedirect}
+	downloadHTTPClient           = &http.Client{Timeout: 10 * time.Minute, CheckRedirect: httpsOnlyRedirect}
 )
 
 type options struct {
@@ -77,6 +81,9 @@ func New() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			cmd.SetContext(ctx)
 			return run(cmd, opts)
 		},
 	}
@@ -88,6 +95,11 @@ func New() *cobra.Command {
 func run(cmd *cobra.Command, opts options) error {
 	if currentEdition := editionCurrent(); currentEdition != "ce" {
 		return fmt.Errorf("evs update only replaces Community Edition release builds and this is an %s build, so update it the way it was installed", currentEdition)
+	}
+	currentDisplay := currentVersion()
+	current, currentIsRelease := currentReleaseVersion()
+	if !currentIsRelease {
+		return fmt.Errorf("this is a development build (%s); install a release with: curl -fsSL https://get.everstack.ai/install.sh | bash", currentDisplay)
 	}
 
 	resolvedPath, err := resolveExecutable()
@@ -101,12 +113,6 @@ func run(cmd *cobra.Command, opts options) error {
 		return fmt.Errorf("no release build for %s/%s", runtimeGOOS, runtimeGOARCH)
 	}
 
-	current := currentVersion()
-	currentIsRelease := validReleaseVersion(current)
-	if !currentIsRelease && opts.version == "" {
-		return fmt.Errorf("this build (%s) is not a release build; pass `--version vX.Y.Z` to replace it with a release", current)
-	}
-
 	target, err := resolveTarget(cmd.Context(), opts.version)
 	if err != nil {
 		return err
@@ -118,7 +124,8 @@ func run(cmd *cobra.Command, opts options) error {
 		return fmt.Errorf("release version %s must be %s or newer", target, minSafeVersion)
 	}
 
-	updateAvailable := !currentIsRelease || semver.Compare(target, current) > 0
+	comparison := semver.Compare(target, current)
+	updateAvailable := comparison > 0
 	if opts.check {
 		return printCheck(cmd, checkResult{
 			CurrentVersion:  current,
@@ -126,9 +133,16 @@ func run(cmd *cobra.Command, opts options) error {
 			UpdateAvailable: updateAvailable,
 		})
 	}
-	if target == current || (opts.version == "" && currentIsRelease && semver.Compare(target, current) <= 0) {
+	if target == current || (opts.version == "" && comparison < 0) {
+		result := updateResult{PreviousVersion: current, Version: current, Path: resolvedPath, Updated: false}
+		if printed, err := cmdutil.PrintStructured(cmd, result); printed {
+			return err
+		}
 		fmt.Fprintf(cmd.OutOrStdout(), "evs %s is up to date.\n", current)
 		return nil
+	}
+	if comparison < 0 && !cmdutil.Confirm(cmd, fmt.Sprintf("Downgrade evs from %s to %s?", current, target)) {
+		return fmt.Errorf("evs downgrade from %s to %s cancelled; pass --yes to confirm the downgrade", current, target)
 	}
 
 	if err := verifyDirectoryWritable(resolvedPath); err != nil {
@@ -143,9 +157,13 @@ func run(cmd *cobra.Command, opts options) error {
 	}
 
 	fmt.Fprintf(cmd.ErrOrStderr(), "Downloading evs %s for %s/%s...\n", target, runtimeGOOS, runtimeGOARCH)
-	archivePath, actualHash, err := downloadArchive(cmd.Context(), base+"/"+asset)
-	if archivePath != "" {
-		defer os.Remove(archivePath)
+	archive, actualHash, err := downloadArchive(cmd.Context(), base+"/"+asset)
+	if archive != nil {
+		archivePath := archive.Name()
+		defer func() {
+			_ = archive.Close()
+			_ = os.Remove(archivePath)
+		}()
 	}
 	if err != nil {
 		return err
@@ -155,7 +173,7 @@ func run(cmd *cobra.Command, opts options) error {
 	}
 	fmt.Fprintln(cmd.ErrOrStderr(), "Checksum verified.")
 
-	candidatePath, err := decompressCandidate(archivePath, filepath.Dir(resolvedPath))
+	candidatePath, err := decompressCandidate(archive, filepath.Dir(resolvedPath))
 	if candidatePath != "" {
 		defer os.Remove(candidatePath)
 	}
@@ -167,6 +185,9 @@ func run(cmd *cobra.Command, opts options) error {
 	}
 	if err := os.Rename(candidatePath, resolvedPath); err != nil {
 		return fmt.Errorf("replace %s: %w", resolvedPath, err)
+	}
+	if err := syncDirectory(filepath.Dir(resolvedPath)); err != nil {
+		return fmt.Errorf("sync replacement directory: %w", err)
 	}
 
 	result := updateResult{PreviousVersion: current, Version: target, Path: resolvedPath, Updated: true}
@@ -272,47 +293,50 @@ func downloadExpectedHash(ctx context.Context, url, asset string) (string, error
 	return hash, nil
 }
 
-func downloadArchive(ctx context.Context, url string) (path, hash string, err error) {
+func downloadArchive(ctx context.Context, url string) (file *os.File, hash string, err error) {
 	resp, err := get(ctx, downloadHTTPClient, url)
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 	if resp.ContentLength > maxCompressedSize {
-		return "", "", errors.New("release archive exceeds 200 MiB")
+		return nil, "", errors.New("release archive exceeds 200 MiB")
 	}
 
-	file, err := os.CreateTemp("", ".evs-update-*")
+	file, err = os.CreateTemp(downloadTempDir, ".evs-update-*")
 	if err != nil {
-		return "", "", fmt.Errorf("create archive temporary file: %w", err)
+		return nil, "", fmt.Errorf("create archive temporary file: %w", err)
 	}
-	path = file.Name()
+	path := file.Name()
 	defer func() {
-		if closeErr := file.Close(); err == nil && closeErr != nil {
-			err = closeErr
-		}
 		if err != nil {
+			_ = file.Close()
 			_ = os.Remove(path)
+			file = nil
 		}
 	}()
 
 	hasher := sha256.New()
 	written, copyErr := io.Copy(io.MultiWriter(file, hasher), io.LimitReader(resp.Body, maxCompressedSize+1))
 	if copyErr != nil {
-		return path, "", fmt.Errorf("download %s: %w", url, copyErr)
+		return file, "", fmt.Errorf("download %s: %w", url, copyErr)
 	}
 	if written > maxCompressedSize {
-		return path, "", errors.New("release archive exceeds 200 MiB")
+		return file, "", errors.New("release archive exceeds 200 MiB")
 	}
-	return path, hex.EncodeToString(hasher.Sum(nil)), nil
+	if _, err = file.Seek(0, io.SeekStart); err != nil {
+		return file, "", fmt.Errorf("rewind release archive: %w", err)
+	}
+	return file, hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-func decompressCandidate(archivePath, targetDir string) (path string, err error) {
-	archive, err := os.Open(archivePath)
-	if err != nil {
-		return "", fmt.Errorf("open release archive: %w", err)
+func decompressCandidate(archive *os.File, targetDir string) (path string, err error) {
+	if archive == nil {
+		return "", errors.New("release archive is not open")
 	}
-	defer archive.Close()
+	if _, err := archive.Seek(0, io.SeekStart); err != nil {
+		return "", fmt.Errorf("rewind release archive: %w", err)
+	}
 	zr, err := gzip.NewReader(archive)
 	if err != nil {
 		return "", fmt.Errorf("open release gzip: %w", err)
@@ -343,7 +367,22 @@ func decompressCandidate(archivePath, targetDir string) (path string, err error)
 	if err := file.Chmod(0o755); err != nil {
 		return path, fmt.Errorf("make replacement executable: %w", err)
 	}
+	if err := file.Sync(); err != nil {
+		return path, fmt.Errorf("sync replacement executable: %w", err)
+	}
 	return path, nil
+}
+
+func syncDirectory(path string) error {
+	directory, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	if err := directory.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		return err
+	}
+	return nil
 }
 
 func verifyCandidate(ctx context.Context, path, target string) error {
@@ -390,6 +429,13 @@ func get(ctx context.Context, client *http.Client, url string) (*http.Response, 
 		return nil, fmt.Errorf("request %s: %s", url, resp.Status)
 	}
 	return resp, nil
+}
+
+func httpsOnlyRedirect(req *http.Request, _ []*http.Request) error {
+	if !strings.EqualFold(req.URL.Scheme, "https") {
+		return fmt.Errorf("refuse non-https redirect to %s", req.URL.String())
+	}
+	return nil
 }
 
 func readLimited(reader io.Reader, limit int64, tooLargeMessage string) ([]byte, error) {

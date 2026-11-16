@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -63,11 +62,12 @@ var (
 		file, ok := writer.(*os.File)
 		return ok && term.IsTerminal(int(file.Fd()))
 	}
-	updateEdition        = edition.Current
-	updateCurrentVersion = build.Version
-	updateExecutable     = os.Executable
-	updateEvalSymlinks   = filepath.EvalSymlinks
-	cliReleaseVersion    = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	updateEdition          = edition.Current
+	updateReleaseVersion   = build.ReleaseVersion
+	updateExecutable       = os.Executable
+	updateEvalSymlinks     = filepath.EvalSymlinks
+	startUpdateCheck       = updatecheck.Start
+	shouldStartUpdateCheck = shouldCheckForUpdates
 
 	//go:embed config/gateway/defaults/server.yaml
 	serverDefaults []byte
@@ -126,8 +126,9 @@ Get started:
 			cmd.SetErr(io.Discard)
 			return
 		}
-		if shouldCheckForUpdates(cmd) {
-			automaticUpdateCheck = updatecheck.Start(updateCurrentVersion())
+		if shouldStartUpdateCheck(cmd) {
+			releaseVersion, _ := updateReleaseVersion()
+			automaticUpdateCheck = startUpdateCheck(releaseVersion)
 		}
 	}
 	rootCmd.PersistentPostRun = func(cmd *cobra.Command, _ []string) {
@@ -277,7 +278,7 @@ func shouldCheckForUpdates(command *cobra.Command) bool {
 	if os.Getenv("CI") != "" || updateEdition() != "ce" {
 		return false
 	}
-	if !cliReleaseVersion.MatchString(updateCurrentVersion()) {
+	if _, ok := updateReleaseVersion(); !ok {
 		return false
 	}
 	return stderrIsTerminal(command.ErrOrStderr())

@@ -1,7 +1,9 @@
 package updatecheck
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -34,7 +36,7 @@ func TestFetchLatestTagFallsBackToLocationHeader(t *testing.T) {
 	}))
 	defer api.Close()
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Location", "/everstacklabs/everstack/releases/tag/v0.1.46")
+		w.Header().Set("Location", "https://github.com/everstacklabs/everstack/releases/tag/v0.1.46")
 		w.WriteHeader(http.StatusFound)
 	}))
 	defer redirect.Close()
@@ -42,6 +44,69 @@ func TestFetchLatestTagFallsBackToLocationHeader(t *testing.T) {
 
 	if got := fetchLatestTag(context.Background()); got != "v0.1.46" {
 		t.Fatalf("fetchLatestTag() = %q", got)
+	}
+}
+
+func TestLatestVersionUsesForegroundLookupWithoutCacheFallback(t *testing.T) {
+	setCacheHome(t)
+	writeCacheForTest(t, cacheFile{LastChecked: time.Now(), LatestTag: "v9.9.9"})
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "api unavailable", http.StatusServiceUnavailable)
+	}))
+	defer api.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "redirect unavailable", http.StatusBadGateway)
+	}))
+	defer redirect.Close()
+	setReleaseURLs(t, api.URL, redirect.URL)
+
+	got, err := LatestVersion(context.Background())
+	if err == nil {
+		t.Fatalf("LatestVersion() = %q, nil", got)
+	}
+	if got != "" || !strings.Contains(err.Error(), "503 Service Unavailable") || !strings.Contains(err.Error(), "502 Bad Gateway") {
+		t.Fatalf("LatestVersion() = %q, %v", got, err)
+	}
+}
+
+func TestLatestVersionUsesDedicatedLongerTimeout(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(50 * time.Millisecond)
+		fmt.Fprint(w, `{"tag_name":"v0.1.46"}`)
+	}))
+	defer api.Close()
+	setReleaseURLs(t, api.URL, api.URL+"/unused")
+
+	originalBackground := updateHTTPClient
+	originalForeground := foregroundHTTPClient
+	updateHTTPClient = &http.Client{Timeout: time.Millisecond}
+	foregroundHTTPClient = &http.Client{Timeout: time.Second, CheckRedirect: httpsOnlyRedirect}
+	t.Cleanup(func() {
+		updateHTTPClient = originalBackground
+		foregroundHTTPClient = originalForeground
+	})
+
+	got, err := LatestVersion(context.Background())
+	if err != nil || got != "v0.1.46" {
+		t.Fatalf("LatestVersion() = %q, %v", got, err)
+	}
+}
+
+func TestLatestVersionRejectsNonHTTPSReleaseRedirect(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer api.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://example.com/releases/tag/v0.1.46")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirect.Close()
+	setReleaseURLs(t, api.URL, redirect.URL)
+
+	_, err := LatestVersion(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "non-https") {
+		t.Fatalf("LatestVersion() error = %v", err)
 	}
 }
 
@@ -54,6 +119,45 @@ func TestStartReadsFreshCacheAndHintReturnsKnownUpdate(t *testing.T) {
 		t.Fatal("Start returned nil")
 	}
 	if got := check.Hint(0); got != "A new evs release is available: v0.1.45 -> v0.1.46" {
+		t.Fatalf("Hint() = %q", got)
+	}
+}
+
+func TestStartRecordsFailedRefreshAttempt(t *testing.T) {
+	setCacheHome(t)
+	writeCacheForTest(t, cacheFile{LastChecked: time.Now().Add(-48 * time.Hour), LatestTag: "v0.1.44"})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	setReleaseURLs(t, server.URL, server.URL)
+	started := time.Now()
+
+	check := Start("v0.1.45")
+	if check == nil {
+		t.Fatal("Start returned nil")
+	}
+	_ = check.Hint(time.Second)
+	cache := readCache()
+	if cache.LastChecked.Before(started) {
+		t.Fatalf("LastChecked = %s, want at or after %s", cache.LastChecked, started)
+	}
+	if cache.LatestTag != "v0.1.44" {
+		t.Fatalf("LatestTag = %q", cache.LatestTag)
+	}
+}
+
+func TestStartTreatsFutureTimestampAsStale(t *testing.T) {
+	setCacheHome(t)
+	writeCacheForTest(t, cacheFile{LastChecked: time.Now().Add(24 * time.Hour), LatestTag: "v0.1.44"})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"tag_name":"v0.1.46"}`)
+	}))
+	defer server.Close()
+	setReleaseURLs(t, server.URL, server.URL+"/unused")
+
+	check := Start("v0.1.45")
+	if got := check.Hint(time.Second); got != "A new evs release is available: v0.1.45 -> v0.1.46" {
 		t.Fatalf("Hint() = %q", got)
 	}
 }
@@ -126,6 +230,68 @@ func setCacheHome(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Setenv("LocalAppData", filepath.Join(home, "AppData", "Local"))
 	}
+}
+
+func TestCacheDisabledWhenUserCacheDirectoryIsUnavailable(t *testing.T) {
+	original := userCacheDir
+	userCacheDir = func() (string, error) { return "", errors.New("no cache home") }
+	t.Cleanup(func() { userCacheDir = original })
+
+	file, dir := cachePath()
+	if file != "" || dir != "" {
+		t.Fatalf("cachePath() = %q, %q", file, dir)
+	}
+	writeCachedLatest("v0.1.46")
+	if got := readCache(); got != (cacheFile{}) {
+		t.Fatalf("readCache() = %#v", got)
+	}
+}
+
+func TestReadCacheRequiresSmallRegularFile(t *testing.T) {
+	setCacheHome(t)
+	file, dir := cachePath()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("directory", func(t *testing.T) {
+		if err := os.Mkdir(file, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := readCache(); got != (cacheFile{}) {
+			t.Fatalf("readCache() = %#v", got)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("oversized", func(t *testing.T) {
+		data := fmt.Sprintf(`{"lastChecked":%q,"latestTag":"v9.9.9","padding":%q}`,
+			time.Now().Format(time.RFC3339Nano), bytes.Repeat([]byte("x"), cacheFileLimit))
+		if err := os.WriteFile(file, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := readCache(); got != (cacheFile{}) {
+			t.Fatalf("readCache() = %#v", got)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("symlink", func(t *testing.T) {
+		target := filepath.Join(dir, "regular-cache.json")
+		if err := os.WriteFile(target, []byte(fmt.Sprintf(`{"lastChecked":%q,"latestTag":"v9.9.9"}`, time.Now().Format(time.RFC3339Nano))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, file); err != nil {
+			t.Fatal(err)
+		}
+		if got := readCache(); got != (cacheFile{}) {
+			t.Fatalf("readCache() = %#v", got)
+		}
+	})
 }
 
 func writeCacheForTest(t *testing.T, cache cacheFile) {

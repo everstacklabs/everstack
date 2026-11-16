@@ -3,16 +3,28 @@ package build
 import (
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
 
 var (
-	version  = ""
-	commit   = ""
-	date     = ""
-	dateTime time.Time
+	version        = ""
+	commit         = ""
+	date           = ""
+	dateTime       time.Time
+	linkedVersion  string
+	releaseVersion = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 )
+
+func init() {
+	linkedVersion = version
+}
+
+// ReleaseVersion reports the version embedded by release build ldflags.
+func ReleaseVersion() (string, bool) {
+	return linkedVersion, releaseVersion.MatchString(linkedVersion)
+}
 
 func Version() string {
 	if version != "" {
