@@ -64,22 +64,44 @@ func TestSingleTenantFallbackRechecksAFormerlySingleTenantDatabase(t *testing.T)
 	t.Cleanup(func() { _ = rawDB.Close() })
 	s := &Server{db: sqlx.NewDb(rawDB, "sqlmock")}
 
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM organizations")).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT id::text FROM organizations LIMIT 1")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT id::text FROM organizations LIMIT 2")).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(ownerTenant))
 	if tenantID, ok := s.singleTenantFallback(context.Background()); !ok || tenantID != ownerTenant {
 		t.Fatalf("first fallback = %q, %v", tenantID, ok)
 	}
 
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM organizations")).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT id::text FROM organizations LIMIT 2")).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(ownerTenant).AddRow(otherTenant))
 	if tenantID, ok := s.singleTenantFallback(context.Background()); ok || tenantID != "" {
 		t.Fatalf("second fallback = %q, %v", tenantID, ok)
 	}
 
 	if tenantID, ok := s.singleTenantFallback(context.Background()); ok || tenantID != "" {
 		t.Fatalf("disabled fallback = %q, %v", tenantID, ok)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSingleTenantFallbackRetriesAfterAnEmptyDatabase(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+	s := &Server{db: sqlx.NewDb(rawDB, "sqlmock")}
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT id::text FROM organizations LIMIT 2")).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	if tenantID, ok := s.singleTenantFallback(context.Background()); ok || tenantID != "" {
+		t.Fatalf("empty fallback = %q, %v", tenantID, ok)
+	}
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT id::text FROM organizations LIMIT 2")).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(ownerTenant))
+	if tenantID, ok := s.singleTenantFallback(context.Background()); !ok || tenantID != ownerTenant {
+		t.Fatalf("populated fallback = %q, %v", tenantID, ok)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

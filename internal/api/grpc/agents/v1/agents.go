@@ -139,28 +139,27 @@ func (s *Server) resolveTenantID(ctx context.Context, _ string) (string, error) 
 
 // singleTenantFallback returns the only organization id in the database
 // when there is exactly one. Positive results are rechecked so a later
-// organization disables the fallback. A negative result remains disabled.
+// organization disables the fallback. An empty database remains eligible
+// for a later retry while more than one organization disables the fallback.
 func (s *Server) singleTenantFallback(ctx context.Context) (string, bool) {
 	if s.singleTenantFallbackDisabled.Load() {
 		return "", false
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
-	var count int
-	if err := s.db.GetContext(lookupCtx, &count,
-		`SELECT COUNT(*) FROM organizations`); err != nil {
+	var orgIDs []string
+	if err := s.db.SelectContext(lookupCtx, &orgIDs,
+		`SELECT id::text FROM organizations LIMIT 2`); err != nil {
 		return "", false
 	}
-	if count != 1 {
+	if len(orgIDs) > 1 {
 		s.singleTenantFallbackDisabled.Store(true)
 		return "", false
 	}
-	var orgID string
-	if err := s.db.GetContext(lookupCtx, &orgID,
-		`SELECT id::text FROM organizations LIMIT 1`); err != nil {
+	if len(orgIDs) != 1 {
 		return "", false
 	}
-	return orgID, true
+	return orgIDs[0], true
 }
 
 func protoAgentModeToString(mode agentspb.AgentMode) string {
