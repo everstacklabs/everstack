@@ -50,7 +50,7 @@ The CLI is useful for CI/CD pipelines, scripted operations, evaluation runs, and
 brew install everstacklabs/tap/evs
 ```
 
-Upgrade later with `brew upgrade evs`.
+Upgrade later with `brew upgrade everstacklabs/tap/evs`. Homebrew also installs shell completions for bash, zsh and fish.
 
 ### Install script
 
@@ -58,7 +58,7 @@ Upgrade later with `brew upgrade evs`.
 curl -fsSL https://get.everstack.ai/install.sh | bash
 ```
 
-The script auto-detects your OS and architecture, downloads the binary, verifies the SHA256 checksum, and installs it to `/usr/local/bin`.
+The script auto-detects your OS and architecture, downloads the binary, verifies the SHA256 checksum, and installs it to `~/.local/bin`. It never asks for `sudo`. If that directory is not on your `PATH`, the script adds it to your shell startup file (zsh, bash or fish) and tells you to open a new terminal.
 
 ```bash
 evs --version
@@ -77,19 +77,43 @@ evs --version
 | Flag | Description | Default |
 | --- | --- | --- |
 | `--version` | Install a specific version (`vX.Y.Z`) or `latest` | `latest` |
-| `--bin-dir` | Installation directory | `/usr/local/bin` |
+| `--bin-dir` | Installation directory (or set `EVS_INSTALL_DIR`) | `~/.local/bin` |
+| `--no-modify-path` | Do not add the install directory to your shell startup file | `false` |
 | `--no-verify` | Skip SHA256 checksum verification | `false` |
 
 ```bash
 # Install a specific version
-curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.1.22
+curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.1.45
 
-# Install to a custom directory (no sudo needed)
-curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/.local/bin
+# Install to a directory of your choice
+curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/bin
 ```
 
 Available versions are listed at
 [github.com/everstacklabs/everstack](https://github.com/everstacklabs/everstack/releases).
+
+<Callout>
+  Older versions of the install script put `evs` in `/usr/local/bin` with
+  `sudo`. The current script leaves that copy where it is, installs a per-user
+  copy in `~/.local/bin`, and puts that directory first on your `PATH`, so a new
+  terminal runs the new copy. The old copy is no longer used.
+</Callout>
+
+**Update:**
+
+```bash
+evs update
+```
+
+`evs update` downloads the latest release, checks it against `SHA256SUMS.txt`, and replaces the binary in place. `evs update --check` only reports whether a newer version exists. If you installed with Homebrew, use `brew upgrade everstacklabs/tap/evs` instead.
+
+**Shell completion:**
+
+Homebrew sets this up for you. With the install script, run `evs completion --help` for the setup steps for bash, zsh, fish and PowerShell. For zsh, for example, add this line to `~/.zshrc`:
+
+```bash
+source <(evs completion zsh)
+```
 
 **Authenticate:**
 

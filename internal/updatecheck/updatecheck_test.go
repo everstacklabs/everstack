@@ -5,7 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestFetchLatestTagUsesReleaseRepositoryResponse(t *testing.T) {
@@ -16,13 +21,78 @@ func TestFetchLatestTagUsesReleaseRepositoryResponse(t *testing.T) {
 		fmt.Fprint(w, `{"tag_name":"v0.1.45"}`)
 	}))
 	defer server.Close()
-	previousURL := latestReleaseURL
-	latestReleaseURL = server.URL
-	t.Cleanup(func() { latestReleaseURL = previousURL })
+	setReleaseURLs(t, server.URL, server.URL+"/unused")
 
 	if got := fetchLatestTag(context.Background()); got != "v0.1.45" {
 		t.Fatalf("fetchLatestTag() = %q", got)
 	}
+}
+
+func TestFetchLatestTagFallsBackToLocationHeader(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer api.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/everstacklabs/everstack/releases/tag/v0.1.46")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirect.Close()
+	setReleaseURLs(t, api.URL, redirect.URL)
+
+	if got := fetchLatestTag(context.Background()); got != "v0.1.46" {
+		t.Fatalf("fetchLatestTag() = %q", got)
+	}
+}
+
+func TestStartReadsFreshCacheAndHintReturnsKnownUpdate(t *testing.T) {
+	setCacheHome(t)
+	writeCacheForTest(t, cacheFile{LastChecked: time.Now(), LatestTag: "v0.1.46"})
+
+	check := Start("v0.1.45")
+	if check == nil {
+		t.Fatal("Start returned nil")
+	}
+	if got := check.Hint(0); got != "A new evs release is available: v0.1.45 -> v0.1.46" {
+		t.Fatalf("Hint() = %q", got)
+	}
+}
+
+func TestStartDisabledByEnvironment(t *testing.T) {
+	t.Setenv("EVS_NO_UPDATE_CHECK", "true")
+	if check := Start("v0.1.45"); check != nil {
+		t.Fatal("Start returned a check while disabled")
+	}
+}
+
+func TestUpgradeCommand(t *testing.T) {
+	t.Run("Homebrew", func(t *testing.T) {
+		got := UpgradeCommand("/opt/homebrew/Cellar/evs/0.1.45/bin/evs")
+		if got != "brew upgrade everstacklabs/tap/evs" {
+			t.Fatalf("UpgradeCommand() = %q", got)
+		}
+	})
+	t.Run("writable directory", func(t *testing.T) {
+		got := UpgradeCommand(filepath.Join(t.TempDir(), "evs"))
+		if got != "evs update" {
+			t.Fatalf("UpgradeCommand() = %q", got)
+		}
+	})
+	t.Run("unwritable directory", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can write to read-only directories")
+		}
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		got := UpgradeCommand(filepath.Join(dir, "evs"))
+		want := "curl -fsSL https://get.everstack.ai/install.sh | bash"
+		if got != want {
+			t.Fatalf("UpgradeCommand() = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestNewerVersionAvailableIgnoresDevelopmentBuilds(t *testing.T) {
@@ -33,5 +103,53 @@ func TestNewerVersionAvailableIgnoresDevelopmentBuilds(t *testing.T) {
 	}
 	if !newerVersionAvailable("v0.1.44", "v0.1.45") {
 		t.Fatal("stable older version was not recognized")
+	}
+}
+
+func setReleaseURLs(t *testing.T, apiURL, redirectURL string) {
+	t.Helper()
+	previousAPI := latestReleaseURL
+	previousRedirect := latestReleaseRedirectURL
+	latestReleaseURL = apiURL
+	latestReleaseRedirectURL = redirectURL
+	t.Cleanup(func() {
+		latestReleaseURL = previousAPI
+		latestReleaseRedirectURL = previousRedirect
+	})
+}
+
+func setCacheHome(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	if runtime.GOOS == "windows" {
+		t.Setenv("LocalAppData", filepath.Join(home, "AppData", "Local"))
+	}
+}
+
+func writeCacheForTest(t *testing.T, cache cacheFile) {
+	t.Helper()
+	file, dir := cachePath()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Sprintf(`{"lastChecked":%q,"latestTag":%q}`, cache.LastChecked.Format(time.RFC3339Nano), cache.LatestTag)
+	if err := os.WriteFile(file, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpgradeCommandDoesNotLeaveProbeFiles(t *testing.T) {
+	dir := t.TempDir()
+	_ = UpgradeCommand(filepath.Join(dir, "evs"))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".evs-update-") {
+			t.Fatalf("probe file remains: %s", entry.Name())
+		}
 	}
 }

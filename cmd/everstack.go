@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	agentscmd "github.com/everstacklabs/everstack/cmd/agents"
 	alertscmd "github.com/everstacklabs/everstack/cmd/alerts"
@@ -39,19 +42,32 @@ import (
 	"github.com/everstacklabs/everstack/cmd/status"
 	"github.com/everstacklabs/everstack/cmd/storage"
 	tracescmd "github.com/everstacklabs/everstack/cmd/traces"
+	updatecmd "github.com/everstacklabs/everstack/cmd/update"
 	"github.com/everstacklabs/everstack/cmd/version"
 	workflowscmd "github.com/everstacklabs/everstack/cmd/workflows"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/edition"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	"github.com/everstacklabs/everstack/internal/updatecheck"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"golang.org/x/term"
 )
 
 var (
 	configFiles   []string
 	noUpdateCheck bool
+
+	stderrIsTerminal = func(writer io.Writer) bool {
+		file, ok := writer.(*os.File)
+		return ok && term.IsTerminal(int(file.Fd()))
+	}
+	updateEdition        = edition.Current
+	updateCurrentVersion = build.Version
+	updateExecutable     = os.Executable
+	updateEvalSymlinks   = filepath.EvalSymlinks
+	cliReleaseVersion    = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 	//go:embed config/gateway/defaults/server.yaml
 	serverDefaults []byte
@@ -85,24 +101,50 @@ var (
 )
 
 func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server) *cobra.Command {
+	var automaticUpdateCheck *updatecheck.Check
 	rootCmd := &cobra.Command{
 		Use:   "evs",
-		Short: "The Everstack CLI lets you interact with Everstack",
-		Long:  "The Everstack CLI lets you interact with Everstack",
-		// RunE: func(cmd *cobra.Command, args []string) error {
-		// 	return errors.New("Welcome to Everstack CLI, {username from zitadel}")
-		// },
+		Short: "Command line for Everstack",
+		Long: `evs is the command line for Everstack. Deploy agents, functions and sites,
+call models, and inspect traces, logs and evaluations from your terminal.
+
+Get started:
+  evs login              Sign in to your Everstack account
+  evs status             Check your account and setup
+  evs init my-agent      Create an agent project
+  evs deploy my-agent    Deploy it`,
 		Version: build.Version(),
 	}
 	rootCmd.SetVersionTemplate("{{.Version}}\n")
+	// main prints the returned error exactly once (see ReportError). Letting
+	// cobra print it too showed every unsilenced error twice.
+	rootCmd.SilenceErrors = true
 	cmdutil.AddGlobalFlags(rootCmd)
 
-	// Ensure flags are parsed before running update check
-	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
-		if noUpdateCheck {
-			_ = os.Setenv("EVS_NO_UPDATE_CHECK", "1")
+	rootCmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		if cmd.Name() == "__complete" || cmd.Name() == "__completeNoDesc" {
+			cmd.SetErr(io.Discard)
+			return
 		}
-		updatecheck.CheckForUpdate(rootCmd.Version)
+		if shouldCheckForUpdates(cmd) {
+			automaticUpdateCheck = updatecheck.Start(updateCurrentVersion())
+		}
+	}
+	rootCmd.PersistentPostRun = func(cmd *cobra.Command, _ []string) {
+		if automaticUpdateCheck == nil {
+			return
+		}
+		hint := automaticUpdateCheck.Hint(2 * time.Second)
+		if hint == "" {
+			return
+		}
+		upgradeCommand := "curl -fsSL https://get.everstack.ai/install.sh | bash"
+		if path, err := updateExecutable(); err == nil {
+			if resolved, resolveErr := updateEvalSymlinks(path); resolveErr == nil {
+				upgradeCommand = updatecheck.UpgradeCommand(resolved)
+			}
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "\n%s\nTo update, run: %s\n", hint, upgradeCommand)
 	}
 
 	viper.AutomaticEnv()
@@ -134,6 +176,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(backfill.NewStorageCredentialBackfillCommand())
 	rootCmd.AddCommand(backfill.NewManagedStorageDefaultBackfillCommand())
 	rootCmd.AddCommand(version.New())
+	rootCmd.AddCommand(updatecmd.New())
 	rootCmd.AddCommand(otel.New())
 	rootCmd.AddCommand(memory.New())
 	rootCmd.AddCommand(sandbox.New())
@@ -179,6 +222,65 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	registerInternalCommands(rootCmd)
 	rejectUnknownSubcommands(rootCmd)
 	return rootCmd
+}
+
+var updateCheckSkippedCommands = map[string]struct{}{
+	"__complete":                        {},
+	"__completeNoDesc":                  {},
+	"completion":                        {},
+	"help":                              {},
+	"version":                           {},
+	"update":                            {},
+	"serve":                             {},
+	"migrate":                           {},
+	"backfill-eval-hashes":              {},
+	"backfill-storage-credentials":      {},
+	"backfill-managed-storage-defaults": {},
+	"features":                          {},
+	"otel":                              {},
+}
+
+func shouldCheckForUpdates(command *cobra.Command) bool {
+	if command == nil || command.Root() == nil {
+		return false
+	}
+	for ancestor := command; ancestor != nil; ancestor = ancestor.Parent() {
+		if ancestor.Hidden {
+			return false
+		}
+	}
+
+	root := command.Root()
+	topLevel := command
+	for topLevel.Parent() != nil && topLevel.Parent() != root {
+		topLevel = topLevel.Parent()
+	}
+	if topLevel == root {
+		return false
+	}
+	if _, skipped := updateCheckSkippedCommands[topLevel.Name()]; skipped {
+		return false
+	}
+	if noUpdateCheck {
+		return false
+	}
+	if flag := root.PersistentFlags().Lookup("no-update-check"); flag != nil {
+		disabled, err := root.PersistentFlags().GetBool("no-update-check")
+		if err == nil && disabled {
+			return false
+		}
+	}
+	value := os.Getenv("EVS_NO_UPDATE_CHECK")
+	if strings.EqualFold(value, "1") || strings.EqualFold(value, "true") {
+		return false
+	}
+	if os.Getenv("CI") != "" || updateEdition() != "ce" {
+		return false
+	}
+	if !cliReleaseVersion.MatchString(updateCurrentVersion()) {
+		return false
+	}
+	return stderrIsTerminal(command.ErrOrStderr())
 }
 
 // rejectUnknownSubcommands makes every command group fail loudly on a
@@ -315,5 +417,35 @@ func mergeDefaultsWithViper(defaults *validator.DefaultConfigs) {
 	// Store agents defaults
 	if len(defaults.Agents) > 0 {
 		viper.Set("defaults.agents", string(defaults.Agents))
+	}
+}
+
+// usageErrorPrefixes are the cobra errors that mean the command line itself
+// was wrong, where pointing at --help is the useful next step.
+var usageErrorPrefixes = []string{
+	"unknown command ",
+	"unknown flag: ",
+	"unknown shorthand flag: ",
+	"flag needs an argument: ",
+	"invalid argument ",
+	"accepts ",
+	"requires at least ",
+	"requires at most ",
+	"if any flags in the group ",
+}
+
+// ReportError writes a command's error to w once, adding a pointer to --help
+// for command-line mistakes that do not already carry one.
+func ReportError(w io.Writer, failed *cobra.Command, err error) {
+	msg := err.Error()
+	fmt.Fprintln(w, "Error:", msg)
+	if failed == nil || strings.Contains(msg, "--help") {
+		return
+	}
+	for _, prefix := range usageErrorPrefixes {
+		if strings.HasPrefix(msg, prefix) {
+			fmt.Fprintf(w, "Run '%s --help' for usage.\n", failed.CommandPath())
+			return
+		}
 	}
 }
