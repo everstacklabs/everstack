@@ -628,7 +628,7 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		telemetry.RecordError(span, connErr)
 		return nil, connErr
 	}
-	inst, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Recreate(ctx, sandboxcp.RecreateRequest{
+	inst, err := s.lifecycleService().Recreate(ctx, sandboxcp.RecreateRequest{
 		SandboxID: msg.GetSandboxId(),
 		SessionID: sessionID,
 		TenantID:  tenantID,

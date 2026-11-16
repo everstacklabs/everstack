@@ -4806,7 +4806,7 @@ func (s *Server) DestroySandbox(ctx context.Context, req *connect.Request[agents
 		return nil, err
 	}
 
-	result, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Destroy(ctx, req.Msg.GetSessionId())
+	result, err := s.lifecycleService().Destroy(ctx, req.Msg.GetSessionId())
 	if err != nil {
 		if errors.Is(err, sandboxcp.ErrLifecycleSessionIDRequired) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
