@@ -6,6 +6,7 @@ type EmailType string
 const (
 	EmailTypeInvitation       EmailType = "invitation"
 	EmailTypeWelcome          EmailType = "welcome"
+	EmailTypeFounderNote      EmailType = "founder_note"
 	EmailTypePaymentSuccess   EmailType = "payment_success"
 	EmailTypePaymentFailed    EmailType = "payment_failed"
 	EmailTypeUsageWarning     EmailType = "usage_warning"
