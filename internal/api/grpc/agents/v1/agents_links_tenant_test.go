@@ -64,11 +64,11 @@ func TestAgentLinkAndBindingHandlersRequireOwnedAgent(t *testing.T) {
 		{
 			name: "create link",
 			foreign: func(s *Server, ctx context.Context) error {
-				_, err := s.CreateAgentLink(ctx, connect.NewRequest(&agentspb.CreateAgentLinkRequest{SourceAgentId: "foreign-agent", TargetType: "external", TargetId: "remote"}))
+				_, err := s.CreateAgentLink(ctx, connect.NewRequest(&agentspb.CreateAgentLinkRequest{SourceAgentId: "foreign-agent", TargetType: "agent", TargetId: "agent-2"}))
 				return err
 			},
 			owner: func(s *Server, ctx context.Context) error {
-				_, err := s.CreateAgentLink(ctx, connect.NewRequest(&agentspb.CreateAgentLinkRequest{SourceAgentId: "agent-1", TargetType: "external", TargetId: "remote"}))
+				_, err := s.CreateAgentLink(ctx, connect.NewRequest(&agentspb.CreateAgentLinkRequest{SourceAgentId: "agent-1", TargetType: "agent", TargetId: "agent-2"}))
 				return err
 			},
 		},
@@ -186,10 +186,10 @@ func TestTrooperLinkAndBindingHandlersRequireOwnedTrooper(t *testing.T) {
 		lists   bool
 	}{
 		{"create link", func(s *Server, ctx context.Context) error {
-			_, err := s.CreateTrooperLink(ctx, connect.NewRequest(&agentspb.CreateTrooperLinkRequest{SourceTrooperId: "foreign-trooper", TargetType: "external", TargetId: "remote"}))
+			_, err := s.CreateTrooperLink(ctx, connect.NewRequest(&agentspb.CreateTrooperLinkRequest{SourceTrooperId: "foreign-trooper", TargetType: "trooper", TargetId: "trooper-2"}))
 			return err
 		}, func(s *Server, ctx context.Context) error {
-			_, err := s.CreateTrooperLink(ctx, connect.NewRequest(&agentspb.CreateTrooperLinkRequest{SourceTrooperId: "trooper-1", TargetType: "external", TargetId: "remote"}))
+			_, err := s.CreateTrooperLink(ctx, connect.NewRequest(&agentspb.CreateTrooperLinkRequest{SourceTrooperId: "trooper-1", TargetType: "trooper", TargetId: "trooper-2"}))
 			return err
 		}, false},
 		{"list links", func(s *Server, ctx context.Context) error {
@@ -277,6 +277,45 @@ func TestTrooperLinkAndBindingHandlersRequireOwnedTrooper(t *testing.T) {
 			t.Fatalf("checks = %d, dispatches = %d", checks, commands.dispatched)
 		}
 	})
+}
+
+func TestCreateLinksRejectUnknownTargetTypes(t *testing.T) {
+	tests := []struct {
+		name string
+		call func(*Server, context.Context) error
+	}{
+		{
+			name: "agent link",
+			call: func(s *Server, ctx context.Context) error {
+				_, err := s.CreateAgentLink(ctx, connect.NewRequest(&agentspb.CreateAgentLinkRequest{
+					SourceAgentId: "agent-1", TargetType: "external", TargetId: "remote",
+				}))
+				return err
+			},
+		},
+		{
+			name: "trooper link",
+			call: func(s *Server, ctx context.Context) error {
+				_, err := s.CreateTrooperLink(ctx, connect.NewRequest(&agentspb.CreateTrooperLinkRequest{
+					SourceTrooperId: "trooper-1", TargetType: "external", TargetId: "remote",
+				}))
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			commands := &recordingCommandBus{}
+			err := tt.call(&Server{}, linkSweepContext(&linkSweepQueryBus{}, commands))
+			if connect.CodeOf(err) != connect.CodeInvalidArgument {
+				t.Fatalf("error = %v, want InvalidArgument", err)
+			}
+			if commands.dispatched != 0 {
+				t.Fatalf("dispatches = %d", commands.dispatched)
+			}
+		})
+	}
 }
 
 func TestGetTrooperReadsTheOwnedTrooper(t *testing.T) {

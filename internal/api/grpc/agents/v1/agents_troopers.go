@@ -574,6 +574,8 @@ func (s *Server) CreateTrooperLink(ctx context.Context, req *connect.Request[age
 		if err := s.requireOwnedTrooper(ctx, req.Msg.GetTargetId()); err != nil {
 			return nil, err
 		}
+	default:
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("target_type must be agent or trooper"))
 	}
 	userID := contextkeys.GetUserID(ctx)
 
