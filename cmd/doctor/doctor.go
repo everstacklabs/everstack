@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -26,6 +27,15 @@ import (
 var (
 	latestVersion  = updatecheck.LatestVersion
 	currentVersion = build.Version
+	upgradeCommand = func() string {
+		path, err := os.Executable()
+		if err == nil {
+			if resolved, resolveErr := filepath.EvalSymlinks(path); resolveErr == nil {
+				path = resolved
+			}
+		}
+		return updatecheck.UpgradeCommand(path)
+	}
 )
 
 var errChecksFailed = errors.New("one or more doctor checks failed")
@@ -148,7 +158,7 @@ func checkVersion(parent context.Context) check {
 		return warned("CLI version", "current "+current+"; unrecognized latest version "+latest, "Check https://docs.everstack.ai/getting-started/installation.")
 	}
 	if semver.Compare(currentSemver, latestSemver) < 0 {
-		return warned("CLI version", current+" is behind "+latest, "Upgrade Everstack with your original installation method.")
+		return warned("CLI version", current+" is behind "+latest, "Run `"+upgradeCommand()+"`.")
 	}
 	return passed("CLI version", current+" (latest "+latest+")")
 }
