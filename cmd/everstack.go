@@ -112,6 +112,9 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 		Version: build.Version(),
 	}
 	rootCmd.SetVersionTemplate("{{.Version}}\n")
+	// main prints the returned error exactly once (see ReportError). Letting
+	// cobra print it too showed every unsilenced error twice.
+	rootCmd.SilenceErrors = true
 	cmdutil.AddGlobalFlags(rootCmd)
 
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
@@ -410,5 +413,35 @@ func mergeDefaultsWithViper(defaults *validator.DefaultConfigs) {
 	// Store agents defaults
 	if len(defaults.Agents) > 0 {
 		viper.Set("defaults.agents", string(defaults.Agents))
+	}
+}
+
+// usageErrorPrefixes are the cobra errors that mean the command line itself
+// was wrong, where pointing at --help is the useful next step.
+var usageErrorPrefixes = []string{
+	"unknown command ",
+	"unknown flag: ",
+	"unknown shorthand flag: ",
+	"flag needs an argument: ",
+	"invalid argument ",
+	"accepts ",
+	"requires at least ",
+	"requires at most ",
+	"if any flags in the group ",
+}
+
+// ReportError writes a command's error to w once, adding a pointer to --help
+// for command-line mistakes that do not already carry one.
+func ReportError(w io.Writer, failed *cobra.Command, err error) {
+	msg := err.Error()
+	fmt.Fprintln(w, "Error:", msg)
+	if failed == nil || strings.Contains(msg, "--help") {
+		return
+	}
+	for _, prefix := range usageErrorPrefixes {
+		if strings.HasPrefix(msg, prefix) {
+			fmt.Fprintf(w, "Run '%s --help' for usage.\n", failed.CommandPath())
+			return
+		}
 	}
 }
