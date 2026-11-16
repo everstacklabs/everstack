@@ -580,6 +580,12 @@ func newEventsCmd() *cobra.Command {
 	return cmd
 }
 
+// How long destroy waits for a terminated sandbox to settle before purging.
+var (
+	destroyRetryAttempts = 20
+	destroyRetryDelay    = 500 * time.Millisecond
+)
+
 func newDestroyCmd() *cobra.Command {
 	var sessionID string
 	cmd := &cobra.Command{
@@ -597,7 +603,24 @@ func newDestroyCmd() *cobra.Command {
 					return err
 				}
 			}
+			if !cmdutil.Confirm(cmd, fmt.Sprintf("Destroy sandbox %q and delete its data?", args[0])) {
+				return fmt.Errorf("sandbox destroy cancelled; pass --yes to confirm")
+			}
 			resp, err := client.DestroySandboxBySession(resolvedSession)
+			if err != nil && strings.Contains(err.Error(), "requires terminated state") {
+				// A running sandbox has to be terminated before it can be
+				// destroyed. Do that, then retry while termination settles.
+				if _, termErr := client.TerminateSandbox(args[0]); termErr != nil {
+					return fmt.Errorf("terminate sandbox before destroying it: %w", termErr)
+				}
+				for attempt := 0; attempt < destroyRetryAttempts; attempt++ {
+					resp, err = client.DestroySandboxBySession(resolvedSession)
+					if err == nil || !strings.Contains(err.Error(), "requires terminated state") {
+						break
+					}
+					time.Sleep(destroyRetryDelay)
+				}
+			}
 			if err != nil {
 				return err
 			}

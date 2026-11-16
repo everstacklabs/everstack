@@ -251,7 +251,7 @@ func TestPortedCommandsUseConnectWithSavedDeviceLogin(t *testing.T) {
 		{"overview", agentsconnect.AgentsServiceGetSandboxOverviewProcedure, []string{"overview"}},
 		{"stats", agentsconnect.AgentsServiceGetSandboxStatsProcedure, []string{"stats", "sandbox-1", "--session-id", "session-1"}},
 		{"events", agentsconnect.AgentsServiceListSandboxEventsProcedure, []string{"events", "sandbox-1"}},
-		{"destroy", agentsconnect.AgentsServiceDestroySandboxProcedure, []string{"destroy", "sandbox-1", "--session-id", "session-1"}},
+		{"destroy", agentsconnect.AgentsServiceDestroySandboxProcedure, []string{"destroy", "sandbox-1", "--session-id", "session-1", "--yes"}},
 		{"stop", agentsconnect.AgentsServiceStopSandboxProcedure, []string{"stop", "sandbox-1"}},
 		{"revive", agentsconnect.AgentsServiceReviveSandboxProcedure, []string{"revive", "sandbox-1"}},
 		{"terminate", agentsconnect.AgentsServiceTerminateSandboxProcedure, []string{"terminate", "sandbox-1"}},
@@ -270,8 +270,10 @@ func TestPortedCommandsUseConnectWithSavedDeviceLogin(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			expectedPath = tt.path
 			requestSeen = false
-			cmd := sandbox.New()
-			cmd.SetArgs(tt.args)
+			cmd := &cobra.Command{Use: "evs"}
+			cmdutil.AddGlobalFlags(cmd)
+			cmd.AddCommand(sandbox.New())
+			cmd.SetArgs(append([]string{"sandbox"}, tt.args...))
 			cmd.SilenceUsage = true
 			cmd.SetOut(io.Discard)
 			cmd.SetErr(io.Discard)
