@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 
@@ -592,6 +593,28 @@ func readStringMapFile(cmd *cobra.Command, path, label string) (map[string]strin
 	return decoded, nil
 }
 
+func readNonEmptyStringMapFile(cmd *cobra.Command, path, label string) (map[string]string, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, fmt.Errorf("%s file must contain a non-empty JSON object", label)
+	}
+	data, err := readPath(cmd, path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", label, err)
+	}
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		return nil, fmt.Errorf("%s file must contain a non-empty JSON object", label)
+	}
+	var decoded map[string]string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return nil, fmt.Errorf("parse %s JSON: %w", label, err)
+	}
+	if len(decoded) == 0 {
+		return nil, fmt.Errorf("%s file must contain a non-empty JSON object", label)
+	}
+	return decoded, nil
+}
+
 func readPath(cmd *cobra.Command, path string) ([]byte, error) {
 	if path == "-" {
 		return io.ReadAll(cmd.InOrStdin())
@@ -616,6 +639,35 @@ func redactError(err error, auth *structpb.Struct, maps ...map[string]string) er
 		}
 	}
 	return fmt.Errorf("%s", message)
+}
+
+func redactHealthError(message string, server *mcpv1.McpServer) string {
+	if message == "" || server == nil {
+		return message
+	}
+	rawURL := server.GetUrl()
+	if rawURL != "" {
+		message = strings.ReplaceAll(message, rawURL, secretmask.URL(rawURL))
+		if parsed, err := url.Parse(rawURL); err == nil {
+			for _, values := range parsed.Query() {
+				for _, value := range values {
+					if value != "" {
+						message = strings.ReplaceAll(message, value, "[REDACTED]")
+					}
+				}
+			}
+			if parsed.User != nil {
+				if password, ok := parsed.User.Password(); ok && password != "" {
+					message = strings.ReplaceAll(message, password, "[REDACTED]")
+				}
+			}
+		}
+	}
+	var environment map[string]string
+	if server.GetStdioConfig() != nil {
+		environment = server.GetStdioConfig().GetEnv()
+	}
+	return redactError(fmt.Errorf("%s", message), server.GetAuthConfig(), server.GetHeaders(), environment).Error()
 }
 
 func collectStrings(value any, target *[]string) {

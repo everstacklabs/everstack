@@ -32,6 +32,7 @@ type mcpHandler struct {
 	getRequests []string
 	updated     *mcpv1.UpdateMcpServerRequest
 	health      *mcpv1.GetMcpServerHealthRequest
+	healthError string
 	federated   *mcpv1.ListFederatedToolsRequest
 }
 
@@ -52,7 +53,7 @@ func (h *mcpHandler) UpdateMcpServer(_ context.Context, req *connect.Request[mcp
 
 func (h *mcpHandler) GetMcpServerHealth(_ context.Context, req *connect.Request[mcpv1.GetMcpServerHealthRequest]) (*connect.Response[mcpv1.GetMcpServerHealthResponse], error) {
 	h.health = req.Msg
-	return connect.NewResponse(&mcpv1.GetMcpServerHealthResponse{Status: mcpv1.McpServerHealthStatus_MCP_SERVER_HEALTH_STATUS_HEALTHY, LastCheck: timestamppb.New(time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC))}), nil
+	return connect.NewResponse(&mcpv1.GetMcpServerHealthResponse{Status: mcpv1.McpServerHealthStatus_MCP_SERVER_HEALTH_STATUS_HEALTHY, LastCheck: timestamppb.New(time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)), Error: h.healthError}), nil
 }
 
 func (h *mcpHandler) ListFederatedTools(_ context.Context, req *connect.Request[mcpv1.ListFederatedToolsRequest]) (*connect.Response[mcpv1.ListFederatedToolsResponse], error) {
@@ -272,6 +273,52 @@ func TestHealthSendsResolvedIDAndPrintsTableAndJSON(t *testing.T) {
 	}
 	if handler.health.GetId() != "mcp-1" {
 		t.Fatalf("health request = %+v", handler.health)
+	}
+}
+
+func TestHealthMasksServerURLAndHeaderSecrets(t *testing.T) {
+	handler := &mcpHandler{healthError: "dial https://user:password@mcp.example.com/tools?token=" + mcpSecret + " with Authorization " + mcpSecret + " failed"}
+	server := newMCPServer(t, handler)
+	for _, args := range [][]string{{"health", "docs"}, {"-o", "json", "health", "docs"}} {
+		out, stderr, err := executeMCP(t, server.URL, nil, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out+stderr, mcpSecret) || strings.Contains(out+stderr, "password@") || strings.Contains(out+stderr, "?token=") {
+			t.Fatalf("health leaked a secret: stdout=%q stderr=%q", out, stderr)
+		}
+		if !strings.Contains(out, "https://mcp.example.com/tools") || !strings.Contains(out, "[REDACTED]") {
+			t.Fatalf("health output=%q", out)
+		}
+	}
+}
+
+func TestUpdateRefusesEmptyEnvironmentFile(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		arg  string
+	}{
+		{name: "empty flag", arg: ""},
+		{name: "empty object", arg: "{}"},
+		{name: "null", arg: "null"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := &mcpHandler{}
+			value := tt.arg
+			if tt.arg != "" {
+				value = filepath.Join(t.TempDir(), "env.json")
+				if err := os.WriteFile(value, []byte(tt.arg), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, _, err := executeMCP(t, newMCPServer(t, handler).URL, nil, "update", "docs", "--env-file="+value)
+			if err == nil || !strings.Contains(err.Error(), "non-empty") {
+				t.Fatalf("err=%v", err)
+			}
+			if handler.updated != nil {
+				t.Fatalf("update sent with empty environment: %+v", handler.updated)
+			}
+		})
 	}
 }
 

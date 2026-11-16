@@ -91,6 +91,7 @@ func newUpdateCmd() *cobra.Command {
 					stdio.Args = args
 				}
 				if cmd.Flags().Changed("env-file") {
+					stdio.Env, err = readNonEmptyStringMapFile(cmd, envFile, "environment")
 					if err != nil {
 						return err
 					}
@@ -162,6 +163,7 @@ func newHealthCmd() *cobra.Command {
 			if err != nil {
 				return cmdutil.MapError(err)
 			}
+			out := healthView{Server: server.GetName(), ServerID: server.GetId(), Status: healthLabel(resp.Msg.GetStatus()), LastCheck: timestamp(resp.Msg.GetLastCheck()), Error: redactHealthError(resp.Msg.GetError(), server)}
 			if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
 				return err
 			}
