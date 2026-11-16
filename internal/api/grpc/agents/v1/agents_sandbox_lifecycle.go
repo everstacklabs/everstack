@@ -29,7 +29,7 @@ func (s *Server) StopSandbox(ctx context.Context, req *connect.Request[agentspb.
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
-	result, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Stop(ctx, sandboxID)
+	result, err := s.lifecycleService().Stop(ctx, sandboxID)
 	if err != nil {
 		return nil, mapLifecycleError(err)
 	}
@@ -73,7 +73,7 @@ func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentsp
 		}
 	}
 
-	result, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Revive(ctx, sandboxID)
+	result, err := s.lifecycleService().Revive(ctx, sandboxID)
 	if err != nil {
 		return nil, mapLifecycleError(err)
 	}
@@ -94,7 +94,7 @@ func (s *Server) TerminateSandbox(ctx context.Context, req *connect.Request[agen
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
-	result, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Terminate(ctx, sandboxID)
+	result, err := s.lifecycleService().Terminate(ctx, sandboxID)
 	if err != nil {
 		return nil, mapLifecycleError(err)
 	}
@@ -310,4 +310,20 @@ func lifecycleInstanceToProto(inst *sandboxcp.LifecycleInstance) *agentspb.Sandb
 		pb.ExpiresAt = timestamppb.New(inst.ExpiresAt)
 	}
 	return pb
+}
+
+// lifecycleService builds the sandbox lifecycle service without handing it a
+// typed nil. A nil *Repository (no lifecycle reconciler) or nil manager stored
+// in an interface is not == nil, so the service would call a method on it and
+// panic instead of falling back or reporting the service as not configured.
+func (s *Server) lifecycleService() *sandboxcp.LifecycleService {
+	var repo sandboxcp.LifecycleRepository
+	if s.lifecycleRepo != nil {
+		repo = s.lifecycleRepo
+	}
+	var manager sandboxcp.LifecycleManager
+	if s.sandboxMgr != nil {
+		manager = s.sandboxMgr
+	}
+	return sandboxcp.NewLifecycleService(repo, manager)
 }
