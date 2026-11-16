@@ -138,13 +138,11 @@ func (s *Server) resolveTenantID(ctx context.Context, _ string) (string, error) 
 }
 
 // singleTenantFallback returns the only organization id in the database
-// when — and only when — there is exactly one. In a multi-tenant
-// deployment any other answer would mean serving foreign data, so we
-// refuse. The result is cached on the Server because every sandbox RPC
-// hits this path; a COUNT(*) on each call would be wasteful.
+// when there is exactly one. Positive results are rechecked so a later
+// organization disables the fallback. A negative result remains disabled.
 func (s *Server) singleTenantFallback(ctx context.Context) (string, bool) {
-	if cached := s.singleTenantCache.Load(); cached != nil {
-		return cached.tenantID, cached.ok
+	if s.singleTenantFallbackDisabled.Load() {
+		return "", false
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
@@ -154,7 +152,7 @@ func (s *Server) singleTenantFallback(ctx context.Context) (string, bool) {
 		return "", false
 	}
 	if count != 1 {
-		s.singleTenantCache.Store(&singleTenantCacheEntry{ok: false})
+		s.singleTenantFallbackDisabled.Store(true)
 		return "", false
 	}
 	var orgID string
@@ -162,7 +160,6 @@ func (s *Server) singleTenantFallback(ctx context.Context) (string, bool) {
 		`SELECT id::text FROM organizations LIMIT 1`); err != nil {
 		return "", false
 	}
-	s.singleTenantCache.Store(&singleTenantCacheEntry{tenantID: orgID, ok: true})
 	return orgID, true
 }
 

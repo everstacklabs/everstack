@@ -3,10 +3,13 @@ package v1
 import (
 	"context"
 	"errors"
+	"regexp"
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/DATA-DOG/go-sqlmock"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/jmoiron/sqlx"
 )
 
 // TestResolveTenantID_FailClosedWithoutContext pins the post-P0
@@ -50,5 +53,35 @@ func TestResolveTenantID_PrefersContextTenant(t *testing.T) {
 	}
 	if tid != "ctx-tenant" {
 		t.Fatalf("expected context tenant id, got %q", tid)
+	}
+}
+
+func TestSingleTenantFallbackRechecksAFormerlySingleTenantDatabase(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+	s := &Server{db: sqlx.NewDb(rawDB, "sqlmock")}
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM organizations")).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT id::text FROM organizations LIMIT 1")).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(ownerTenant))
+	if tenantID, ok := s.singleTenantFallback(context.Background()); !ok || tenantID != ownerTenant {
+		t.Fatalf("first fallback = %q, %v", tenantID, ok)
+	}
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM organizations")).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+	if tenantID, ok := s.singleTenantFallback(context.Background()); ok || tenantID != "" {
+		t.Fatalf("second fallback = %q, %v", tenantID, ok)
+	}
+
+	if tenantID, ok := s.singleTenantFallback(context.Background()); ok || tenantID != "" {
+		t.Fatalf("disabled fallback = %q, %v", tenantID, ok)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
