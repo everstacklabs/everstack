@@ -68,6 +68,10 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 		}
 
 		ctx := context.WithValue(r.Context(), resolvedSandboxCtxKey{}, inst)
+		if vars["sandbox_id"] != "" {
+			vars["sandbox_id"] = inst.ID
+			r = mux.SetURLVars(r, vars)
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
