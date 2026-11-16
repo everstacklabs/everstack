@@ -25,13 +25,15 @@ const workflowSecret = "workflow-secret-token"
 
 type workflowsHandler struct {
 	workflowsconnect.UnimplementedWorkflowsServiceHandler
-	empty       bool
-	created     *workflowsv1.CreateWorkflowRequest
-	updated     *workflowsv1.UpdateWorkflowRequest
-	deletedID   string
-	runRequest  *workflowsv1.ExecuteWorkflowRequest
-	getRequests []string
-	pendingRun  bool
+	empty         bool
+	created       *workflowsv1.CreateWorkflowRequest
+	updated       *workflowsv1.UpdateWorkflowRequest
+	deletedID     string
+	publishedID   string
+	unpublishedID string
+	runRequest    *workflowsv1.ExecuteWorkflowRequest
+	getRequests   []string
+	pendingRun    bool
 }
 
 func testWorkflow() *workflowsv1.Workflow {
@@ -71,6 +73,20 @@ func (h *workflowsHandler) UpdateWorkflow(_ context.Context, req *connect.Reques
 func (h *workflowsHandler) DeleteWorkflow(_ context.Context, req *connect.Request[workflowsv1.DeleteWorkflowRequest]) (*connect.Response[workflowsv1.DeleteWorkflowResponse], error) {
 	h.deletedID = req.Msg.GetId()
 	return connect.NewResponse(&workflowsv1.DeleteWorkflowResponse{Success: true, Message: "deleted"}), nil
+}
+
+func (h *workflowsHandler) PublishWorkflow(_ context.Context, req *connect.Request[workflowsv1.PublishWorkflowRequest]) (*connect.Response[workflowsv1.PublishWorkflowResponse], error) {
+	h.publishedID = req.Msg.GetId()
+	workflow := testWorkflow()
+	workflow.Enabled = true
+	return connect.NewResponse(&workflowsv1.PublishWorkflowResponse{Workflow: workflow, PublishedVersion: workflow.GetVersion()}), nil
+}
+
+func (h *workflowsHandler) UnpublishWorkflow(_ context.Context, req *connect.Request[workflowsv1.UnpublishWorkflowRequest]) (*connect.Response[workflowsv1.UnpublishWorkflowResponse], error) {
+	h.unpublishedID = req.Msg.GetId()
+	workflow := testWorkflow()
+	workflow.Enabled = false
+	return connect.NewResponse(&workflowsv1.UnpublishWorkflowResponse{Workflow: workflow}), nil
 }
 
 func (h *workflowsHandler) ExecuteWorkflow(_ context.Context, req *connect.Request[workflowsv1.ExecuteWorkflowRequest], stream *connect.ServerStream[workflowsv1.ExecuteWorkflowEvent]) error {
@@ -210,6 +226,63 @@ func TestDeleteRequiresConfirmationAndHonorsYes(t *testing.T) {
 	}
 	if handler.deletedID != "wf-1" || !strings.Contains(out, "Deleted workflow") {
 		t.Fatalf("deleted ID = %q, output = %q", handler.deletedID, out)
+	}
+}
+
+func TestPublishResolvesNameAndPrintsState(t *testing.T) {
+	handler := &workflowsHandler{}
+	server := newWorkflowsServer(t, handler)
+	out, _, err := executeWorkflows(t, server.URL, nil, "publish", "support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.publishedID != "wf-1" {
+		t.Fatalf("published ID = %q", handler.publishedID)
+	}
+	for _, want := range []string{"support", "wf-1", "true"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("publish output missing %q: %s", want, out)
+		}
+	}
+
+	jsonOut, _, err := executeWorkflows(t, server.URL, nil, "-o", "json", "publish", "wf-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
+		t.Fatalf("decode publish JSON: %v\n%s", err, jsonOut)
+	}
+	if decoded["name"] != "support" || decoded["id"] != "wf-1" || decoded["published"] != true {
+		t.Fatalf("publish JSON = %#v", decoded)
+	}
+}
+
+func TestUnpublishRequiresConfirmationAndHonorsYes(t *testing.T) {
+	handler := &workflowsHandler{}
+	server := newWorkflowsServer(t, handler)
+	withClosedStdin(t, func() {
+		_, _, err := executeWorkflows(t, server.URL, nil, "unpublish", "support")
+		if err == nil || !strings.Contains(err.Error(), "cancelled") {
+			t.Fatalf("unpublish without confirmation error = %v", err)
+		}
+	})
+	if handler.unpublishedID != "" {
+		t.Fatalf("unpublish ran without confirmation for %q", handler.unpublishedID)
+	}
+	jsonOut, _, err := executeWorkflows(t, server.URL, nil, "--yes", "-o", "json", "unpublish", "support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.unpublishedID != "wf-1" {
+		t.Fatalf("unpublished ID = %q", handler.unpublishedID)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
+		t.Fatalf("decode unpublish JSON: %v\n%s", err, jsonOut)
+	}
+	if decoded["name"] != "support" || decoded["id"] != "wf-1" || decoded["published"] != false {
+		t.Fatalf("unpublish JSON = %#v", decoded)
 	}
 }
 

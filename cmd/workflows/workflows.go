@@ -74,7 +74,7 @@ func New() *cobra.Command {
   evs workflows push support -f workflow.yaml
   evs workflows run support -d '{"messages":[{"role":"user","content":"Help me"}]}'`),
 	}
-	cmd.AddCommand(newListCmd(), newGetCmd(), newPushCmd(), newRunCmd(), newDeleteCmd(), newVersionsCmd())
+	cmd.AddCommand(newListCmd(), newGetCmd(), newPushCmd(), newRunCmd(), newDeleteCmd(), newVersionsCmd(), newPublishCmd(), newUnpublishCmd())
 	quiet(cmd)
 	return cmd
 }
