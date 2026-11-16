@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	agentscmd "github.com/everstacklabs/everstack/cmd/agents"
 	alertscmd "github.com/everstacklabs/everstack/cmd/alerts"
@@ -39,19 +42,32 @@ import (
 	"github.com/everstacklabs/everstack/cmd/status"
 	"github.com/everstacklabs/everstack/cmd/storage"
 	tracescmd "github.com/everstacklabs/everstack/cmd/traces"
+	updatecmd "github.com/everstacklabs/everstack/cmd/update"
 	"github.com/everstacklabs/everstack/cmd/version"
 	workflowscmd "github.com/everstacklabs/everstack/cmd/workflows"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/edition"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	"github.com/everstacklabs/everstack/internal/updatecheck"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"golang.org/x/term"
 )
 
 var (
 	configFiles   []string
 	noUpdateCheck bool
+
+	stderrIsTerminal = func(writer io.Writer) bool {
+		file, ok := writer.(*os.File)
+		return ok && term.IsTerminal(int(file.Fd()))
+	}
+	updateEdition        = edition.Current
+	updateCurrentVersion = build.Version
+	updateExecutable     = os.Executable
+	updateEvalSymlinks   = filepath.EvalSymlinks
+	cliReleaseVersion    = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 	//go:embed config/gateway/defaults/server.yaml
 	serverDefaults []byte
@@ -85,6 +101,7 @@ var (
 )
 
 func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server) *cobra.Command {
+	var automaticUpdateCheck *updatecheck.Check
 	rootCmd := &cobra.Command{
 		Use:   "evs",
 		Short: "The Everstack CLI lets you interact with Everstack",
@@ -97,12 +114,30 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.SetVersionTemplate("{{.Version}}\n")
 	cmdutil.AddGlobalFlags(rootCmd)
 
-	// Ensure flags are parsed before running update check
-	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
-		if noUpdateCheck {
-			_ = os.Setenv("EVS_NO_UPDATE_CHECK", "1")
+	rootCmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		if cmd.Name() == "__complete" || cmd.Name() == "__completeNoDesc" {
+			cmd.SetErr(io.Discard)
+			return
 		}
-		updatecheck.CheckForUpdate(rootCmd.Version)
+		if shouldCheckForUpdates(cmd) {
+			automaticUpdateCheck = updatecheck.Start(updateCurrentVersion())
+		}
+	}
+	rootCmd.PersistentPostRun = func(cmd *cobra.Command, _ []string) {
+		if automaticUpdateCheck == nil {
+			return
+		}
+		hint := automaticUpdateCheck.Hint(2 * time.Second)
+		if hint == "" {
+			return
+		}
+		upgradeCommand := "curl -fsSL https://get.everstack.ai/install.sh | bash"
+		if path, err := updateExecutable(); err == nil {
+			if resolved, resolveErr := updateEvalSymlinks(path); resolveErr == nil {
+				upgradeCommand = updatecheck.UpgradeCommand(resolved)
+			}
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "\n%s\nTo update, run: %s\n", hint, upgradeCommand)
 	}
 
 	viper.AutomaticEnv()
@@ -134,6 +169,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(backfill.NewStorageCredentialBackfillCommand())
 	rootCmd.AddCommand(backfill.NewManagedStorageDefaultBackfillCommand())
 	rootCmd.AddCommand(version.New())
+	rootCmd.AddCommand(updatecmd.New())
 	rootCmd.AddCommand(otel.New())
 	rootCmd.AddCommand(memory.New())
 	rootCmd.AddCommand(sandbox.New())
@@ -179,6 +215,65 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	registerInternalCommands(rootCmd)
 	rejectUnknownSubcommands(rootCmd)
 	return rootCmd
+}
+
+var updateCheckSkippedCommands = map[string]struct{}{
+	"__complete":                        {},
+	"__completeNoDesc":                  {},
+	"completion":                        {},
+	"help":                              {},
+	"version":                           {},
+	"update":                            {},
+	"serve":                             {},
+	"migrate":                           {},
+	"backfill-eval-hashes":              {},
+	"backfill-storage-credentials":      {},
+	"backfill-managed-storage-defaults": {},
+	"features":                          {},
+	"otel":                              {},
+}
+
+func shouldCheckForUpdates(command *cobra.Command) bool {
+	if command == nil || command.Root() == nil {
+		return false
+	}
+	for ancestor := command; ancestor != nil; ancestor = ancestor.Parent() {
+		if ancestor.Hidden {
+			return false
+		}
+	}
+
+	root := command.Root()
+	topLevel := command
+	for topLevel.Parent() != nil && topLevel.Parent() != root {
+		topLevel = topLevel.Parent()
+	}
+	if topLevel == root {
+		return false
+	}
+	if _, skipped := updateCheckSkippedCommands[topLevel.Name()]; skipped {
+		return false
+	}
+	if noUpdateCheck {
+		return false
+	}
+	if flag := root.PersistentFlags().Lookup("no-update-check"); flag != nil {
+		disabled, err := root.PersistentFlags().GetBool("no-update-check")
+		if err == nil && disabled {
+			return false
+		}
+	}
+	value := os.Getenv("EVS_NO_UPDATE_CHECK")
+	if strings.EqualFold(value, "1") || strings.EqualFold(value, "true") {
+		return false
+	}
+	if os.Getenv("CI") != "" || updateEdition() != "ce" {
+		return false
+	}
+	if !cliReleaseVersion.MatchString(updateCurrentVersion()) {
+		return false
+	}
+	return stderrIsTerminal(command.ErrOrStderr())
 }
 
 // rejectUnknownSubcommands makes every command group fail loudly on a
