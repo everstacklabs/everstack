@@ -249,10 +249,15 @@ Functions have no network access unless you pass --network allow, or
 							effectiveNetworkMode = "deny"
 						}
 					}
-					if !hostsChanged && effectiveNetworkMode == "whitelist" {
-						effectiveAllowedHosts = append([]string(nil), currentIsolated.GetAllowedHosts()...)
-					} else if effectiveNetworkMode != "whitelist" {
-						effectiveAllowedHosts = nil
+					// Hosts the user passed are kept as given, so the check
+					// below refuses them unless the mode is whitelist instead
+					// of dropping them silently.
+					if !hostsChanged {
+						if effectiveNetworkMode == "whitelist" {
+							effectiveAllowedHosts = append([]string(nil), currentIsolated.GetAllowedHosts()...)
+						} else {
+							effectiveAllowedHosts = nil
+						}
 					}
 				}
 				if effectiveNetworkMode != "" {
@@ -341,13 +346,12 @@ Functions have no network access unless you pass --network allow, or
 				}
 				resp, updateErr := factory.Functions().UpdateFunction(cmd.Context(), connect.NewRequest(req))
 				if updateErr != nil {
-					mapped := cmdutil.MapError(updateErr)
-					if changesFunctionKind(existing, mode, runtimeName) {
-						return fmt.Errorf("update function %s: %w; delete and deploy the function again to change its execution mode or runtime family", name, mapped)
-					}
-					return fmt.Errorf("update function %s: %w", name, mapped)
+					return fmt.Errorf("update function %s: %w", name, cmdutil.MapError(updateErr))
 				}
 				deployed = resp.Msg.GetFunction()
+				if !existing.GetEnabled() {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Note: function %s is disabled. It was updated and stays disabled.\n", name)
+				}
 			}
 
 			view := makeFunctionView(deployed)
@@ -435,9 +439,9 @@ func findFunctionByName(ctx context.Context, factory *client.Factory, name strin
 	}
 	if err != nil {
 		switch connect.CodeOf(err) {
-		case connect.CodeNotFound:
-			return nil, nil
-		case connect.CodeUnimplemented:
+		// Lookup by name only finds enabled functions. A disabled one still
+		// owns its name, so check the full list before creating.
+		case connect.CodeNotFound, connect.CodeUnimplemented:
 		default:
 			return nil, cmdutil.MapError(err)
 		}
@@ -463,16 +467,6 @@ func findFunctionByName(ctx context.Context, factory *client.Factory, name strin
 		return nil, err
 	}
 	return found, nil
-}
-
-func changesFunctionKind(existing *functionsv1.Function, mode functionsv1.ExecutionMode, runtimeName string) bool {
-	if existing.GetMode() != mode {
-		return true
-	}
-	if mode != functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED {
-		return false
-	}
-	return runtimeFamily(existing.GetIsolated().GetRuntime()) != runtimeFamily(runtimeName)
 }
 
 func runtimeFamily(value string) string {

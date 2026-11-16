@@ -393,13 +393,58 @@ func TestDeployLookupFallsBackToEveryListPage(t *testing.T) {
 	}
 }
 
-func TestDeployWrapsRejectedModeChangeWithRecovery(t *testing.T) {
-	handler := &functionsHandler{updateErr: connect.NewError(connect.CodeInvalidArgument, errors.New("cannot change execution mode"))}
+func TestDeployReportsUpdateErrorsWithoutSuggestingDeletion(t *testing.T) {
+	handler := &functionsHandler{updateErr: connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox backend unavailable"))}
 	server := newFunctionsServer(t, handler)
 	_, _, err := executeFunctions(t, server.URL, nil,
 		"deploy", "summarize", "--mode", "proxy", "--base-url", "https://example.com")
-	if err == nil || !strings.Contains(err.Error(), "cannot change execution mode") || !strings.Contains(err.Error(), "delete") {
+	if err == nil || !strings.Contains(err.Error(), "sandbox backend unavailable") || strings.Contains(err.Error(), "delete") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestRedeployRefusesAllowHostOutsideWhitelist(t *testing.T) {
+	codeFile := filepath.Join(t.TempDir(), "function.js")
+	if err := os.WriteFile(codeFile, []byte("export default () => 'ok'"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	existing := testFunction()
+	existing.Mode = functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED
+	existing.Isolated = &functionsv1.IsolatedConfig{Runtime: "node", Code: "old", NetworkMode: "deny"}
+	handler := &functionsHandler{function: existing}
+	server := newFunctionsServer(t, handler)
+	_, _, err := executeFunctions(t, server.URL, nil,
+		"deploy", "summarize", "--mode", "isolated", "--runtime", "node", "-f", codeFile, "--allow-host", "api.example.com")
+	if err == nil || !strings.Contains(err.Error(), "can only be used with --network whitelist") {
+		t.Fatalf("error = %v, want the whitelist refusal", err)
+	}
+	if handler.updateCalls != 0 {
+		t.Fatalf("UpdateFunction called %d times with dropped hosts", handler.updateCalls)
+	}
+}
+
+func TestRedeployFindsADisabledFunction(t *testing.T) {
+	codeFile := filepath.Join(t.TempDir(), "function.js")
+	if err := os.WriteFile(codeFile, []byte("export default () => 'ok'"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	disabled := testFunction()
+	disabled.Enabled = false
+	handler := &functionsHandler{
+		getByNameErr:  connect.NewError(connect.CodeNotFound, errors.New("not found")),
+		functionPages: [][]*functionsv1.Function{{disabled}},
+	}
+	server := newFunctionsServer(t, handler)
+	_, stderr, err := executeFunctions(t, server.URL, nil,
+		"deploy", disabled.GetName(), "--mode", "isolated", "--runtime", "node", "-f", codeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.createCalls != 0 || handler.updateCalls != 1 {
+		t.Fatalf("create=%d update=%d, want an update of the disabled function", handler.createCalls, handler.updateCalls)
+	}
+	if !strings.Contains(stderr, "is disabled") {
+		t.Fatalf("stderr=%q", stderr)
 	}
 }
 
