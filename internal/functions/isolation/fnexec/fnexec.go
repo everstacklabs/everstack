@@ -255,6 +255,10 @@ func DispatchWithOptions(ctx context.Context, ex Execer, guestWorkDir string, op
 		TimeoutMS: req.TimeoutMS,
 	})
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			skipCleanup = true
+			return cancelledResult(), nil
+		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 			skipCleanup = true
 			return &isolation.ExecutionResult{Success: false, Error: "execution timeout exceeded", ErrorType: isolation.ErrorTypeTimeout}, nil
@@ -266,9 +270,18 @@ func DispatchWithOptions(ctx context.Context, ex Execer, guestWorkDir string, op
 	}
 	if outcome.TimedOut {
 		skipCleanup = true
+		// Sandbox backends report any interrupted exec as timed out. If the
+		// call's own context was cancelled rather than expiring, say so.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return cancelledResult(), nil
+		}
 	}
 
 	return ParseExecutionResult(outcome.Stdout, outcome.Stderr, outcome.ExitCode, outcome.TimedOut), nil
+}
+
+func cancelledResult() *isolation.ExecutionResult {
+	return &isolation.ExecutionResult{Success: false, Error: "execution cancelled before it finished", ErrorType: isolation.ErrorTypeCancelled}
 }
 
 func infrastructureError(operation string, err error) error {

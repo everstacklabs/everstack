@@ -238,7 +238,9 @@ func (m *Manager) InvokeWithObserver(
 	}
 	if result != nil {
 		result.DurationMS = time.Since(startedAt).Milliseconds()
-		retire = result.ErrorType == isolation.ErrorTypeTimeout
+		// A cancelled call may leave its process running in the
+		// environment, exactly like a timeout, so neither is reused.
+		retire = result.ErrorType == isolation.ErrorTypeTimeout || result.ErrorType == isolation.ErrorTypeCancelled
 	}
 	retire = retire || errors.Is(ctx.Err(), context.DeadlineExceeded)
 	return result, coldStart, nil

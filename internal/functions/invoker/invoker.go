@@ -396,6 +396,8 @@ func isolatedPublicError(result *executor.ToolResult, executionErr error) (strin
 	switch isolation.ErrorType(result.ErrorType) {
 	case isolation.ErrorTypeTimeout:
 		return result.ErrorType, "execution timeout exceeded"
+	case isolation.ErrorTypeCancelled:
+		return result.ErrorType, "execution cancelled before it finished"
 	case isolation.ErrorTypeSetup, isolation.ErrorTypePackage:
 		return result.ErrorType, result.Error
 	case isolation.ErrorTypeRuntime, isolation.ErrorTypeSyntax, isolation.ErrorTypeOOM:
