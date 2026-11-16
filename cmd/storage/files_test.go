@@ -241,7 +241,7 @@ func TestFilesDownloadUsesSafeBaseNameAndRefusesOverwrite(t *testing.T) {
 	if !strings.Contains(stdout, "Downloaded object-1 to passwd") {
 		t.Fatalf("stdout=%q", stdout)
 	}
-	if len(handler.statusRequests) != 1 || len(handler.listRequests) != 0 {
+	if len(handler.statusRequests) != 1 || handler.statusRequests[0].GetObjectId() != "object-1" || len(handler.listRequests) != 0 {
 		t.Fatalf("status requests=%v list requests=%v", handler.statusRequests, handler.listRequests)
 	}
 	probe := filepath.Join(workingDirectory, "mode-probe")
