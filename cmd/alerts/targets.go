@@ -92,6 +92,25 @@ func newTargetsListCmd() *cobra.Command {
 	return cmd
 }
 
+func newTargetsGetCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "get <target-id>",
+		Short: "Show a notification target",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			factory, session, err := newFactory(cmd)
+			if err != nil {
+				return err
+			}
+			resp, err := factory.Alerts().GetNotificationTarget(cmd.Context(), connect.NewRequest(&alertsv1.GetNotificationTargetRequest{Id: args[0], TenantId: session.TenantID}))
+			if err != nil {
+				return cmdutil.MapError(err)
+			}
+			return printTarget(cmd, makeTargetView(resp.Msg.GetTarget()))
+		},
+	}
+}
+
 func newTargetsCreateCmd() *cobra.Command {
 	var (
 		file               string
@@ -214,6 +233,104 @@ func newTargetsCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&webhookURLFile, "webhook-url-file", "", "file containing the webhook URL")
 	cmd.Flags().StringVar(&webhookHeadersFile, "webhook-headers-file", "", "YAML or JSON file containing webhook headers")
 	return cmd
+}
+
+func newTargetsUpdateCmd() *cobra.Command {
+	var name, targetType, channelConfigID, platformChannelRef, minSeverity, webhookURLFile, webhookHeadersFile string
+	var emails []string
+	var enabled bool
+	cmd := &cobra.Command{
+		Use:   "update <target-id>",
+		Short: "Update a notification target",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !anyTargetUpdateFlagChanged(cmd) {
+				return fmt.Errorf("provide at least one field flag")
+			}
+			req := &alertsv1.UpdateNotificationTargetRequest{Id: args[0]}
+			if cmd.Flags().Changed("name") {
+				req.Name = &name
+			}
+			if cmd.Flags().Changed("type") {
+				parsed, err := parseTargetType(targetType)
+				if err != nil {
+					return err
+				}
+				req.TargetType = &parsed
+			}
+			if cmd.Flags().Changed("channel-config-id") {
+				req.ChannelConfigId = &channelConfigID
+			}
+			if cmd.Flags().Changed("platform-channel-ref") {
+				req.PlatformChannelRef = &platformChannelRef
+			}
+			if cmd.Flags().Changed("email") {
+				req.EmailAddresses = emails
+			}
+			if cmd.Flags().Changed("min-severity") {
+				parsed, err := parseSeverity(minSeverity)
+				if err != nil {
+					return err
+				}
+				req.MinSeverity = &parsed
+			}
+			if cmd.Flags().Changed("enabled") {
+				req.Enabled = &enabled
+			}
+			var webhookURL string
+			var headers map[string]any
+			var err error
+			if cmd.Flags().Changed("webhook-url-file") {
+				webhookURL, err = readSecret(cmd, webhookURLFile, "Webhook URL: ")
+				if err != nil {
+					return err
+				}
+				req.WebhookUrl = &webhookURL
+			}
+			if cmd.Flags().Changed("webhook-headers-file") {
+				if err := readDefinition(webhookHeadersFile, &headers); err != nil {
+					return err
+				}
+				req.WebhookHeaders, err = toStruct(headers)
+				if err != nil {
+					return err
+				}
+			}
+			factory, session, err := newFactory(cmd)
+			if err != nil {
+				return err
+			}
+			req.TenantId = session.TenantID
+			resp, err := factory.Alerts().UpdateNotificationTarget(cmd.Context(), connect.NewRequest(req))
+			if err != nil {
+				secrets := []string{webhookURL}
+				for _, value := range headers {
+					secrets = append(secrets, fmt.Sprint(value))
+				}
+				return redactError(err, secrets...)
+			}
+			return printTarget(cmd, makeTargetView(resp.Msg.GetTarget()))
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "target name")
+	cmd.Flags().StringVar(&targetType, "type", "", "channel, webhook, or email")
+	cmd.Flags().StringVar(&channelConfigID, "channel-config-id", "", "Everstack channel configuration ID")
+	cmd.Flags().StringVar(&platformChannelRef, "platform-channel-ref", "", "platform channel reference")
+	cmd.Flags().StringSliceVar(&emails, "email", nil, "email address; repeat for more recipients")
+	cmd.Flags().StringVar(&minSeverity, "min-severity", "", "critical, warning, or info")
+	cmd.Flags().BoolVar(&enabled, "enabled", true, "enable the target")
+	cmd.Flags().StringVar(&webhookURLFile, "webhook-url-file", "", "file containing the webhook URL")
+	cmd.Flags().StringVar(&webhookHeadersFile, "webhook-headers-file", "", "YAML or JSON file containing webhook headers")
+	return cmd
+}
+
+func anyTargetUpdateFlagChanged(cmd *cobra.Command) bool {
+	for _, name := range []string{"name", "type", "channel-config-id", "platform-channel-ref", "email", "min-severity", "enabled", "webhook-url-file", "webhook-headers-file"} {
+		if cmd.Flags().Changed(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func newTargetsDeleteCmd() *cobra.Command {

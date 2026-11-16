@@ -77,7 +77,7 @@ func New() *cobra.Command {
   evs mcp add docs --transport streamable-http --url https://mcp.example.com
   evs mcp tools docs`),
 	}
-	cmd.AddCommand(newListCmd(), newGetCmd(), newAddCmd(), newRemoveCmd(), newToolsCmd(), newCallCmd())
+	cmd.AddCommand(newListCmd(), newGetCmd(), newAddCmd(), newUpdateCmd(), newRemoveCmd(), newToolsCmd(), newFederatedToolsCmd(), newHealthCmd(), newCallCmd())
 	quiet(cmd)
 	return cmd
 }

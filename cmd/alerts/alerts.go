@@ -19,7 +19,7 @@ func New() *cobra.Command {
 			"  evs alerts rules create -f latency-rule.yaml\n" +
 			"  evs alerts targets list",
 	}
-	cmd.AddCommand(newRulesCmd(), newTargetsCmd())
+	cmd.AddCommand(newRulesCmd(), newTargetsCmd(), newAcknowledgeCmd(), newResolveCmd(), newEventsCmd(), newSummaryCmd())
 	silenceSubcommands(cmd)
 	return cmd
 }
@@ -46,7 +46,7 @@ func newTargetsCmd() *cobra.Command {
 			"  evs alerts targets create --name on-call --type email --email ops@example.com\n" +
 			"  evs alerts targets test target-123",
 	}
-	cmd.AddCommand(newTargetsListCmd(), newTargetsCreateCmd(), newTargetsDeleteCmd(), newTargetsTestCmd())
+	cmd.AddCommand(newTargetsListCmd(), newTargetsGetCmd(), newTargetsCreateCmd(), newTargetsUpdateCmd(), newTargetsDeleteCmd(), newTargetsTestCmd())
 	return cmd
 }
 

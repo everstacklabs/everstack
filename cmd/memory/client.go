@@ -215,6 +215,15 @@ func (c *Client) AddDocuments(tenantID, collectionName string, docs []DocumentIn
 	return resp.Msg.GetDocumentIds(), int(resp.Msg.GetChunksCreated()), nil
 }
 
+// DeleteDocument deletes one document from a collection.
+func (c *Client) DeleteDocument(collectionName, documentID string) error {
+	if err := c.connectReady(); err != nil {
+		return err
+	}
+	_, err := c.rpc.DeleteDocument(c.callContext(), connect.NewRequest(&memorypb.DeleteDocumentRequest{CollectionName: collectionName, DocumentId: documentID}))
+	return cliClient.MapError(err)
+}
+
 // ── Query method ────────────────────────────────────────────────────
 
 // QueryCollection queries a collection.

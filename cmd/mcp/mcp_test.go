@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -17,6 +18,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/mcp/v1/mcpconnect"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const mcpSecret = "mcp-secret-token"
@@ -28,6 +30,34 @@ type mcpHandler struct {
 	removedID   string
 	called      *mcpv1.CallToolRequest
 	getRequests []string
+	updated     *mcpv1.UpdateMcpServerRequest
+	health      *mcpv1.GetMcpServerHealthRequest
+	federated   *mcpv1.ListFederatedToolsRequest
+}
+
+func (h *mcpHandler) UpdateMcpServer(_ context.Context, req *connect.Request[mcpv1.UpdateMcpServerRequest]) (*connect.Response[mcpv1.UpdateMcpServerResponse], error) {
+	h.updated = req.Msg
+	server := testServer()
+	if req.Msg.Name != nil {
+		server.Name = req.Msg.GetName()
+	}
+	if req.Msg.Enabled != nil {
+		server.Enabled = req.Msg.GetEnabled()
+	}
+	if req.Msg.GetAuthConfig() != nil {
+		server.AuthConfig = req.Msg.GetAuthConfig()
+	}
+	return connect.NewResponse(&mcpv1.UpdateMcpServerResponse{Server: server}), nil
+}
+
+func (h *mcpHandler) GetMcpServerHealth(_ context.Context, req *connect.Request[mcpv1.GetMcpServerHealthRequest]) (*connect.Response[mcpv1.GetMcpServerHealthResponse], error) {
+	h.health = req.Msg
+	return connect.NewResponse(&mcpv1.GetMcpServerHealthResponse{Status: mcpv1.McpServerHealthStatus_MCP_SERVER_HEALTH_STATUS_HEALTHY, LastCheck: timestamppb.New(time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC))}), nil
+}
+
+func (h *mcpHandler) ListFederatedTools(_ context.Context, req *connect.Request[mcpv1.ListFederatedToolsRequest]) (*connect.Response[mcpv1.ListFederatedToolsResponse], error) {
+	h.federated = req.Msg
+	return connect.NewResponse(&mcpv1.ListFederatedToolsResponse{Tools: []*mcpv1.McpTool{{Id: "tool-1", ServerId: "mcp-1", Name: "search", Description: "Search documentation"}}}), nil
 }
 
 func testServer() *mcpv1.McpServer {
@@ -196,6 +226,74 @@ func TestToolsAndCall(t *testing.T) {
 	}
 	if !strings.Contains(call, "found") || strings.Contains(call, mcpSecret) {
 		t.Fatalf("call output = %q", call)
+	}
+}
+
+func TestUpdateSendsOnlyChangedFieldsAndNeverPrintsSecrets(t *testing.T) {
+	handler := &mcpHandler{}
+	server := newMCPServer(t, handler)
+	credentials := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(credentials, []byte(`{"token":"`+mcpSecret+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"update", "docs", "--name", "private-docs", "--enabled=false", "--credentials-file", credentials}
+	out, stderr, err := executeMCP(t, server.URL, nil, args...)
+	if err != nil || !strings.Contains(out, "private-docs") {
+		t.Fatalf("table output = %s, stderr = %s, err = %v", out, stderr, err)
+	}
+	jsonArgs := append([]string{"-o", "json"}, args...)
+	jsonOut, jsonErr, err := executeMCP(t, server.URL, nil, jsonArgs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out+stderr+jsonOut+jsonErr, mcpSecret) || !strings.Contains(jsonOut, "[REDACTED]") {
+		t.Fatalf("secret handling failed; table=%q JSON=%q stderr=%q", out, jsonOut, stderr+jsonErr)
+	}
+	req := handler.updated
+	if req.GetId() != "mcp-1" || req.Name == nil || req.GetName() != "private-docs" || req.Enabled == nil || req.GetEnabled() || req.GetAuthConfig().AsMap()["token"] != mcpSecret || req.Url != nil || req.TransportType != nil || req.AuthType != nil || req.ToolFilter != nil || req.StdioConfig != nil || len(req.GetHeaders()) != 0 {
+		t.Fatalf("update request = %+v", req)
+	}
+}
+
+func TestHealthSendsResolvedIDAndPrintsTableAndJSON(t *testing.T) {
+	handler := &mcpHandler{}
+	server := newMCPServer(t, handler)
+	out, _, err := executeMCP(t, server.URL, nil, "health", "docs")
+	if err != nil || !strings.Contains(out, "STATUS") || !strings.Contains(out, "healthy") {
+		t.Fatalf("table output = %s, err = %v", out, err)
+	}
+	jsonOut, _, err := executeMCP(t, server.URL, nil, "-o", "json", "health", "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded healthView
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil || decoded.ServerID != "mcp-1" || decoded.Status != "healthy" {
+		t.Fatalf("JSON output = %s, err = %v", jsonOut, err)
+	}
+	if handler.health.GetId() != "mcp-1" {
+		t.Fatalf("health request = %+v", handler.health)
+	}
+}
+
+func TestFederatedToolsSendsFiltersAndPrintsTableAndJSON(t *testing.T) {
+	handler := &mcpHandler{}
+	server := newMCPServer(t, handler)
+	args := []string{"federated-tools", "--server", "docs", "--name-prefix", "sea"}
+	out, _, err := executeMCP(t, server.URL, nil, args...)
+	if err != nil || !strings.Contains(out, "SERVER ID") || !strings.Contains(out, "search") {
+		t.Fatalf("table output = %s, err = %v", out, err)
+	}
+	jsonArgs := append([]string{"-o", "json"}, args...)
+	jsonOut, _, err := executeMCP(t, server.URL, nil, jsonArgs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil || len(decoded["tools"].([]any)) != 1 {
+		t.Fatalf("JSON output = %s, err = %v", jsonOut, err)
+	}
+	if strings.Join(handler.federated.GetServerIds(), ",") != "mcp-1" || handler.federated.GetNamePrefix() != "sea" {
+		t.Fatalf("federated request = %+v", handler.federated)
 	}
 }
 

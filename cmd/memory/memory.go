@@ -32,12 +32,48 @@ func New() *cobra.Command {
 	}
 
 	cmd.AddCommand(newCollectionsCmd())
+	cmd.AddCommand(newDocumentsCmd())
 	cmd.AddCommand(newQueryCmd())
 	cmd.AddCommand(newAddCmd())
 	cmd.AddCommand(newAnalyticsCmd())
 	cmd.AddCommand(newSetupCmd())
 
 	return cmd
+}
+
+func newDocumentsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "documents",
+		Short: "Manage memory documents",
+	}
+	cmd.AddCommand(newDocumentsDeleteCmd())
+	return cmd
+}
+
+func newDocumentsDeleteCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "delete <collection> <document-id>",
+		Short: "Delete a document from a collection",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmdutil.Confirm(cmd, fmt.Sprintf("Delete document %q from collection %q?", args[1], args[0])) {
+				return fmt.Errorf("document deletion cancelled")
+			}
+			if err := newClient(cmd).DeleteDocument(args[0], args[1]); err != nil {
+				return err
+			}
+			out := map[string]any{"collection": args[0], "document_id": args[1], "deleted": true}
+			if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
+				return err
+			}
+			printer, err := cmdutil.Printer(cmd)
+			if err != nil {
+				return err
+			}
+			printer.Table([]string{"COLLECTION", "DOCUMENT ID", "DELETED"}, [][]string{{args[0], args[1], "true"}})
+			return nil
+		},
+	}
 }
 
 // ── collections ─────────────────────────────────────────────────────

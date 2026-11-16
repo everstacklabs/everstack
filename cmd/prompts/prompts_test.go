@@ -30,7 +30,13 @@ type promptsHandler struct {
 	deletedID      string
 	getRequests    []*promptsv1.GetPromptRequest
 	labelsRequest  *promptsv1.SetPromptLabelsRequest
+	updated        *promptsv1.UpdatePromptRequest
 	latestMessages []*promptsv1.PromptMessage
+}
+
+func (h *promptsHandler) UpdatePrompt(_ context.Context, req *connect.Request[promptsv1.UpdatePromptRequest]) (*connect.Response[promptsv1.UpdatePromptResponse], error) {
+	h.updated = req.Msg
+	return connect.NewResponse(&promptsv1.UpdatePromptResponse{Prompt: &promptsv1.Prompt{Id: req.Msg.GetId()}}), nil
 }
 
 func testPrompt() *promptsv1.Prompt {
@@ -245,6 +251,29 @@ func TestDeleteRequiresConfirmationAndHonorsYes(t *testing.T) {
 	}
 	if handler.deletedID != "prompt-1" || !strings.Contains(out, "Archived prompt") {
 		t.Fatalf("deleted ID = %q, output = %q", handler.deletedID, out)
+	}
+}
+
+func TestUpdateChangesOnlyPassedMetadataAndPrintsTableAndJSON(t *testing.T) {
+	handler := &promptsHandler{}
+	server := newPromptsServer(t, handler)
+	args := []string{"update", "support-reply", "--name", "support-answer", "--tag", "support", "--tag", "production"}
+	out, _, err := executePrompts(t, server.URL, nil, args...)
+	if err != nil || !strings.Contains(out, "support-answer") || !strings.Contains(out, "support, production") {
+		t.Fatalf("table output = %s, err = %v", out, err)
+	}
+	jsonArgs := append([]string{"-o", "json"}, args...)
+	jsonOut, _, err := executePrompts(t, server.URL, nil, jsonArgs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded promptSummary
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil || decoded.Name != "support-answer" || strings.Join(decoded.Tags, ",") != "support,production" {
+		t.Fatalf("JSON output = %s, err = %v", jsonOut, err)
+	}
+	req := handler.updated
+	if req.GetId() != "prompt-1" || req.Name == nil || req.GetName() != "support-answer" || req.Description != nil || !req.GetSetTags() || strings.Join(req.GetTags(), ",") != "support,production" {
+		t.Fatalf("update request = %+v", req)
 	}
 }
 
