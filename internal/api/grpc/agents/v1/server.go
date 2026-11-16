@@ -636,7 +636,18 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 
 // GrpcServer wrapper methods for classic gRPC
 
+func connectToGRPCStatus(err error) error {
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) {
+		return err
+	}
+	return status.Error(codes.Code(connectErr.Code()), connectErr.Message())
+}
+
 func (g *GrpcServer) CreateAgent(ctx context.Context, req *agentspb.CreateAgentRequest) (*agentspb.CreateAgentResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateAgentRequest]{Msg: req}
 	resp, err := g.base.CreateAgent(ctx, cReq)
 	if err != nil {
@@ -646,6 +657,9 @@ func (g *GrpcServer) CreateAgent(ctx context.Context, req *agentspb.CreateAgentR
 }
 
 func (g *GrpcServer) GetAgent(ctx context.Context, req *agentspb.GetAgentRequest) (*agentspb.GetAgentResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetAgentRequest]{Msg: req}
 	resp, err := g.base.GetAgent(ctx, cReq)
 	if err != nil {
@@ -655,6 +669,9 @@ func (g *GrpcServer) GetAgent(ctx context.Context, req *agentspb.GetAgentRequest
 }
 
 func (g *GrpcServer) ListAgents(ctx context.Context, req *agentspb.ListAgentsRequest) (*agentspb.ListAgentsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListAgentsRequest]{Msg: req}
 	resp, err := g.base.ListAgents(ctx, cReq)
 	if err != nil {
@@ -664,6 +681,9 @@ func (g *GrpcServer) ListAgents(ctx context.Context, req *agentspb.ListAgentsReq
 }
 
 func (g *GrpcServer) UpdateAgent(ctx context.Context, req *agentspb.UpdateAgentRequest) (*agentspb.UpdateAgentResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.UpdateAgentRequest]{Msg: req}
 	resp, err := g.base.UpdateAgent(ctx, cReq)
 	if err != nil {
@@ -673,6 +693,9 @@ func (g *GrpcServer) UpdateAgent(ctx context.Context, req *agentspb.UpdateAgentR
 }
 
 func (g *GrpcServer) DeleteAgent(ctx context.Context, req *agentspb.DeleteAgentRequest) (*agentspb.DeleteAgentResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DeleteAgentRequest]{Msg: req}
 	resp, err := g.base.DeleteAgent(ctx, cReq)
 	if err != nil {
@@ -682,6 +705,9 @@ func (g *GrpcServer) DeleteAgent(ctx context.Context, req *agentspb.DeleteAgentR
 }
 
 func (g *GrpcServer) ImportAgentFromOpencode(ctx context.Context, req *agentspb.ImportAgentFromOpencodeRequest) (*agentspb.ImportAgentFromOpencodeResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ImportAgentFromOpencodeRequest]{Msg: req}
 	resp, err := g.base.ImportAgentFromOpencode(ctx, cReq)
 	if err != nil {
@@ -691,6 +717,9 @@ func (g *GrpcServer) ImportAgentFromOpencode(ctx context.Context, req *agentspb.
 }
 
 func (g *GrpcServer) ExportAgentToOpencode(ctx context.Context, req *agentspb.ExportAgentToOpencodeRequest) (*agentspb.ExportAgentToOpencodeResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ExportAgentToOpencodeRequest]{Msg: req}
 	resp, err := g.base.ExportAgentToOpencode(ctx, cReq)
 	if err != nil {
@@ -700,6 +729,9 @@ func (g *GrpcServer) ExportAgentToOpencode(ctx context.Context, req *agentspb.Ex
 }
 
 func (g *GrpcServer) CreateSession(ctx context.Context, req *agentspb.CreateSessionRequest) (*agentspb.CreateSessionResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateSessionRequest]{Msg: req}
 	resp, err := g.base.CreateSession(ctx, cReq)
 	if err != nil {
@@ -709,6 +741,9 @@ func (g *GrpcServer) CreateSession(ctx context.Context, req *agentspb.CreateSess
 }
 
 func (g *GrpcServer) GetSession(ctx context.Context, req *agentspb.GetSessionRequest) (*agentspb.GetSessionResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetSessionRequest]{Msg: req}
 	resp, err := g.base.GetSession(ctx, cReq)
 	if err != nil {
@@ -718,6 +753,9 @@ func (g *GrpcServer) GetSession(ctx context.Context, req *agentspb.GetSessionReq
 }
 
 func (g *GrpcServer) ListSessions(ctx context.Context, req *agentspb.ListSessionsRequest) (*agentspb.ListSessionsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListSessionsRequest]{Msg: req}
 	resp, err := g.base.ListSessions(ctx, cReq)
 	if err != nil {
@@ -727,6 +765,9 @@ func (g *GrpcServer) ListSessions(ctx context.Context, req *agentspb.ListSession
 }
 
 func (g *GrpcServer) RunTurn(ctx context.Context, req *agentspb.RunTurnRequest) (*agentspb.RunTurnResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.RunTurnRequest]{Msg: req}
 	resp, err := g.base.RunTurn(ctx, cReq)
 	if err != nil {
@@ -736,6 +777,9 @@ func (g *GrpcServer) RunTurn(ctx context.Context, req *agentspb.RunTurnRequest) 
 }
 
 func (g *GrpcServer) CancelSession(ctx context.Context, req *agentspb.CancelSessionRequest) (*agentspb.CancelSessionResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CancelSessionRequest]{Msg: req}
 	resp, err := g.base.CancelSession(ctx, cReq)
 	if err != nil {
@@ -745,6 +789,9 @@ func (g *GrpcServer) CancelSession(ctx context.Context, req *agentspb.CancelSess
 }
 
 func (g *GrpcServer) CompleteSession(ctx context.Context, req *agentspb.CompleteSessionRequest) (*agentspb.CompleteSessionResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CompleteSessionRequest]{Msg: req}
 	resp, err := g.base.CompleteSession(ctx, cReq)
 	if err != nil {
@@ -755,6 +802,9 @@ func (g *GrpcServer) CompleteSession(ctx context.Context, req *agentspb.Complete
 
 // RunTurnStream wraps the Connect streaming handler for classic gRPC.
 func (g *GrpcServer) RunTurnStream(req *agentspb.RunTurnStreamRequest, stream grpc.ServerStreamingServer[agentspb.AgentEvent]) error {
+	if err := g.base.checkSandboxOwnership(stream.Context(), req); err != nil {
+		return connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.RunTurnStreamRequest]{Msg: req}
 	adapter := &grpcAgentEventStreamAdapter{stream: stream}
 	return g.base.runTurnStreamInternal(stream.Context(), cReq, adapter)
@@ -762,6 +812,9 @@ func (g *GrpcServer) RunTurnStream(req *agentspb.RunTurnStreamRequest, stream gr
 
 // SteerSession wraps the Connect handler for classic gRPC.
 func (g *GrpcServer) SteerSession(ctx context.Context, req *agentspb.SteerSessionRequest) (*agentspb.SteerSessionResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.SteerSessionRequest]{Msg: req}
 	resp, err := g.base.SteerSession(ctx, cReq)
 	if err != nil {
@@ -772,6 +825,9 @@ func (g *GrpcServer) SteerSession(ctx context.Context, req *agentspb.SteerSessio
 
 // SubmitReview wraps the Connect handler for classic gRPC.
 func (g *GrpcServer) SubmitReview(ctx context.Context, req *agentspb.SubmitReviewRequest) (*agentspb.SubmitReviewResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.SubmitReviewRequest]{Msg: req}
 	resp, err := g.base.SubmitReview(ctx, cReq)
 	if err != nil {
@@ -782,6 +838,9 @@ func (g *GrpcServer) SubmitReview(ctx context.Context, req *agentspb.SubmitRevie
 
 // GetReview wraps the Connect handler for classic gRPC.
 func (g *GrpcServer) GetReview(ctx context.Context, req *agentspb.GetReviewRequest) (*agentspb.GetReviewResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetReviewRequest]{Msg: req}
 	resp, err := g.base.GetReview(ctx, cReq)
 	if err != nil {
@@ -792,6 +851,9 @@ func (g *GrpcServer) GetReview(ctx context.Context, req *agentspb.GetReviewReque
 
 // ListReviews wraps the Connect handler for classic gRPC.
 func (g *GrpcServer) ListReviews(ctx context.Context, req *agentspb.ListReviewsRequest) (*agentspb.ListReviewsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListReviewsRequest]{Msg: req}
 	resp, err := g.base.ListReviews(ctx, cReq)
 	if err != nil {
@@ -803,6 +865,9 @@ func (g *GrpcServer) ListReviews(ctx context.Context, req *agentspb.ListReviewsR
 // Sandbox GrpcServer wrappers
 
 func (g *GrpcServer) GetSandboxOverview(ctx context.Context, req *agentspb.GetSandboxOverviewRequest) (*agentspb.GetSandboxOverviewResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetSandboxOverviewRequest]{Msg: req}
 	resp, err := g.base.GetSandboxOverview(ctx, cReq)
 	if err != nil {
@@ -812,6 +877,9 @@ func (g *GrpcServer) GetSandboxOverview(ctx context.Context, req *agentspb.GetSa
 }
 
 func (g *GrpcServer) ListSandboxInstances(ctx context.Context, req *agentspb.ListSandboxInstancesRequest) (*agentspb.ListSandboxInstancesResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListSandboxInstancesRequest]{Msg: req}
 	resp, err := g.base.ListSandboxInstances(ctx, cReq)
 	if err != nil {
@@ -821,6 +889,9 @@ func (g *GrpcServer) ListSandboxInstances(ctx context.Context, req *agentspb.Lis
 }
 
 func (g *GrpcServer) GetSandboxInstance(ctx context.Context, req *agentspb.GetSandboxInstanceRequest) (*agentspb.GetSandboxInstanceResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetSandboxInstanceRequest]{Msg: req}
 	resp, err := g.base.GetSandboxInstance(ctx, cReq)
 	if err != nil {
@@ -830,6 +901,9 @@ func (g *GrpcServer) GetSandboxInstance(ctx context.Context, req *agentspb.GetSa
 }
 
 func (g *GrpcServer) DestroySandbox(ctx context.Context, req *agentspb.DestroySandboxRequest) (*agentspb.DestroySandboxResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DestroySandboxRequest]{Msg: req}
 	resp, err := g.base.DestroySandbox(ctx, cReq)
 	if err != nil {
@@ -839,6 +913,9 @@ func (g *GrpcServer) DestroySandbox(ctx context.Context, req *agentspb.DestroySa
 }
 
 func (g *GrpcServer) ListSandboxExecutions(ctx context.Context, req *agentspb.ListSandboxExecutionsRequest) (*agentspb.ListSandboxExecutionsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListSandboxExecutionsRequest]{Msg: req}
 	resp, err := g.base.ListSandboxExecutions(ctx, cReq)
 	if err != nil {
@@ -848,6 +925,9 @@ func (g *GrpcServer) ListSandboxExecutions(ctx context.Context, req *agentspb.Li
 }
 
 func (g *GrpcServer) GetSandboxStats(ctx context.Context, req *agentspb.GetSandboxStatsRequest) (*agentspb.GetSandboxStatsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetSandboxStatsRequest]{Msg: req}
 	resp, err := g.base.GetSandboxStats(ctx, cReq)
 	if err != nil {
@@ -859,6 +939,9 @@ func (g *GrpcServer) GetSandboxStats(ctx context.Context, req *agentspb.GetSandb
 // Spawn Tree GrpcServer wrappers
 
 func (g *GrpcServer) GetSpawnTree(ctx context.Context, req *agentspb.GetSpawnTreeRequest) (*agentspb.GetSpawnTreeResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetSpawnTreeRequest]{Msg: req}
 	resp, err := g.base.GetSpawnTree(ctx, cReq)
 	if err != nil {
@@ -868,6 +951,9 @@ func (g *GrpcServer) GetSpawnTree(ctx context.Context, req *agentspb.GetSpawnTre
 }
 
 func (g *GrpcServer) ListSpawnNodes(ctx context.Context, req *agentspb.ListSpawnNodesRequest) (*agentspb.ListSpawnNodesResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListSpawnNodesRequest]{Msg: req}
 	resp, err := g.base.ListSpawnNodes(ctx, cReq)
 	if err != nil {
@@ -879,6 +965,9 @@ func (g *GrpcServer) ListSpawnNodes(ctx context.Context, req *agentspb.ListSpawn
 // Sandbox + Memory GrpcServer wrappers (delegates to ConnectRPC methods on Server)
 
 func (g *GrpcServer) CreateSandbox(ctx context.Context, req *agentspb.CreateSandboxRequest) (*agentspb.CreateSandboxResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateSandboxRequest]{Msg: req}
 	resp, err := g.base.CreateSandbox(ctx, cReq)
 	if err != nil {
@@ -887,15 +976,10 @@ func (g *GrpcServer) CreateSandbox(ctx context.Context, req *agentspb.CreateSand
 	return resp.Msg, nil
 }
 
-func connectToGRPCStatus(err error) error {
-	var connectErr *connect.Error
-	if !errors.As(err, &connectErr) {
-		return err
-	}
-	return status.Error(codes.Code(connectErr.Code()), connectErr.Message())
-}
-
 func (g *GrpcServer) RecreateSandbox(ctx context.Context, req *agentspb.RecreateSandboxRequest) (*agentspb.CreateSandboxResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.RecreateSandboxRequest]{Msg: req}
 	resp, err := g.base.RecreateSandbox(ctx, cReq)
 	if err != nil {
@@ -905,6 +989,9 @@ func (g *GrpcServer) RecreateSandbox(ctx context.Context, req *agentspb.Recreate
 }
 
 func (g *GrpcServer) ListSandboxTemplates(ctx context.Context, req *agentspb.ListSandboxTemplatesRequest) (*agentspb.ListSandboxTemplatesResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListSandboxTemplatesRequest]{Msg: req}
 	resp, err := g.base.ListSandboxTemplates(ctx, cReq)
 	if err != nil {
@@ -914,6 +1001,9 @@ func (g *GrpcServer) ListSandboxTemplates(ctx context.Context, req *agentspb.Lis
 }
 
 func (g *GrpcServer) GetSandboxTemplate(ctx context.Context, req *agentspb.GetSandboxTemplateRequest) (*agentspb.GetSandboxTemplateResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetSandboxTemplateRequest]{Msg: req}
 	resp, err := g.base.GetSandboxTemplate(ctx, cReq)
 	if err != nil {
@@ -923,6 +1013,9 @@ func (g *GrpcServer) GetSandboxTemplate(ctx context.Context, req *agentspb.GetSa
 }
 
 func (g *GrpcServer) SetupMemory(ctx context.Context, req *agentspb.SetupMemoryRequest) (*agentspb.SetupMemoryResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.SetupMemoryRequest]{Msg: req}
 	resp, err := g.base.SetupMemory(ctx, cReq)
 	if err != nil {
@@ -934,6 +1027,9 @@ func (g *GrpcServer) SetupMemory(ctx context.Context, req *agentspb.SetupMemoryR
 // Sandbox Events GrpcServer wrappers
 
 func (g *GrpcServer) ListSandboxEvents(ctx context.Context, req *agentspb.ListSandboxEventsRequest) (*agentspb.ListSandboxEventsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListSandboxEventsRequest]{Msg: req}
 	resp, err := g.base.ListSandboxEvents(ctx, cReq)
 	if err != nil {
@@ -945,6 +1041,9 @@ func (g *GrpcServer) ListSandboxEvents(ctx context.Context, req *agentspb.ListSa
 // Port Exposure GrpcServer wrappers
 
 func (g *GrpcServer) ExposePort(ctx context.Context, req *agentspb.ExposePortRequest) (*agentspb.ExposePortResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ExposePortRequest]{Msg: req}
 	resp, err := g.base.ExposePort(ctx, cReq)
 	if err != nil {
@@ -954,6 +1053,9 @@ func (g *GrpcServer) ExposePort(ctx context.Context, req *agentspb.ExposePortReq
 }
 
 func (g *GrpcServer) UnexposePort(ctx context.Context, req *agentspb.UnexposePortRequest) (*agentspb.UnexposePortResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.UnexposePortRequest]{Msg: req}
 	resp, err := g.base.UnexposePort(ctx, cReq)
 	if err != nil {
@@ -963,6 +1065,9 @@ func (g *GrpcServer) UnexposePort(ctx context.Context, req *agentspb.UnexposePor
 }
 
 func (g *GrpcServer) ListExposedPorts(ctx context.Context, req *agentspb.ListExposedPortsRequest) (*agentspb.ListExposedPortsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListExposedPortsRequest]{Msg: req}
 	resp, err := g.base.ListExposedPorts(ctx, cReq)
 	if err != nil {
@@ -972,6 +1077,9 @@ func (g *GrpcServer) ListExposedPorts(ctx context.Context, req *agentspb.ListExp
 }
 
 func (g *GrpcServer) DetectListeningPorts(ctx context.Context, req *agentspb.DetectListeningPortsRequest) (*agentspb.DetectListeningPortsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DetectListeningPortsRequest]{Msg: req}
 	resp, err := g.base.DetectListeningPorts(ctx, cReq)
 	if err != nil {
@@ -983,6 +1091,9 @@ func (g *GrpcServer) DetectListeningPorts(ctx context.Context, req *agentspb.Det
 // Cron GrpcServer wrappers
 
 func (g *GrpcServer) CreateCron(ctx context.Context, req *agentspb.CreateCronRequest) (*agentspb.CreateCronResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateCronRequest]{Msg: req}
 	resp, err := g.base.CreateCron(ctx, cReq)
 	if err != nil {
@@ -992,6 +1103,9 @@ func (g *GrpcServer) CreateCron(ctx context.Context, req *agentspb.CreateCronReq
 }
 
 func (g *GrpcServer) UpdateCron(ctx context.Context, req *agentspb.UpdateCronRequest) (*agentspb.UpdateCronResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.UpdateCronRequest]{Msg: req}
 	resp, err := g.base.UpdateCron(ctx, cReq)
 	if err != nil {
@@ -1001,6 +1115,9 @@ func (g *GrpcServer) UpdateCron(ctx context.Context, req *agentspb.UpdateCronReq
 }
 
 func (g *GrpcServer) DeleteCron(ctx context.Context, req *agentspb.DeleteCronRequest) (*agentspb.DeleteCronResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DeleteCronRequest]{Msg: req}
 	resp, err := g.base.DeleteCron(ctx, cReq)
 	if err != nil {
@@ -1010,6 +1127,9 @@ func (g *GrpcServer) DeleteCron(ctx context.Context, req *agentspb.DeleteCronReq
 }
 
 func (g *GrpcServer) ListCrons(ctx context.Context, req *agentspb.ListCronsRequest) (*agentspb.ListCronsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListCronsRequest]{Msg: req}
 	resp, err := g.base.ListCrons(ctx, cReq)
 	if err != nil {
@@ -1021,6 +1141,9 @@ func (g *GrpcServer) ListCrons(ctx context.Context, req *agentspb.ListCronsReque
 // Webhook GrpcServer wrappers
 
 func (g *GrpcServer) CreateWebhook(ctx context.Context, req *agentspb.CreateWebhookRequest) (*agentspb.CreateWebhookResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateWebhookRequest]{Msg: req}
 	resp, err := g.base.CreateWebhook(ctx, cReq)
 	if err != nil {
@@ -1030,6 +1153,9 @@ func (g *GrpcServer) CreateWebhook(ctx context.Context, req *agentspb.CreateWebh
 }
 
 func (g *GrpcServer) DeleteWebhook(ctx context.Context, req *agentspb.DeleteWebhookRequest) (*agentspb.DeleteWebhookResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DeleteWebhookRequest]{Msg: req}
 	resp, err := g.base.DeleteWebhook(ctx, cReq)
 	if err != nil {
@@ -1039,6 +1165,9 @@ func (g *GrpcServer) DeleteWebhook(ctx context.Context, req *agentspb.DeleteWebh
 }
 
 func (g *GrpcServer) ListWebhooks(ctx context.Context, req *agentspb.ListWebhooksRequest) (*agentspb.ListWebhooksResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListWebhooksRequest]{Msg: req}
 	resp, err := g.base.ListWebhooks(ctx, cReq)
 	if err != nil {
@@ -1050,6 +1179,9 @@ func (g *GrpcServer) ListWebhooks(ctx context.Context, req *agentspb.ListWebhook
 // Triggers GrpcServer wrapper
 
 func (g *GrpcServer) ListTriggers(ctx context.Context, req *agentspb.ListTriggersRequest) (*agentspb.ListTriggersResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListTriggersRequest]{Msg: req}
 	resp, err := g.base.ListTriggers(ctx, cReq)
 	if err != nil {
@@ -1135,6 +1267,9 @@ func (a *connectAgentEventStreamAdapter) Send(msg *agentspb.AgentEvent, _ map[st
 // GitHub GrpcServer wrappers
 
 func (g *GrpcServer) ListGitHubInstallations(ctx context.Context, req *agentspb.ListGitHubInstallationsRequest) (*agentspb.ListGitHubInstallationsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListGitHubInstallationsRequest]{Msg: req}
 	resp, err := g.base.ListGitHubInstallations(ctx, cReq)
 	if err != nil {
@@ -1144,6 +1279,9 @@ func (g *GrpcServer) ListGitHubInstallations(ctx context.Context, req *agentspb.
 }
 
 func (g *GrpcServer) RemoveGitHubInstallation(ctx context.Context, req *agentspb.RemoveGitHubInstallationRequest) (*agentspb.RemoveGitHubInstallationResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.RemoveGitHubInstallationRequest]{Msg: req}
 	resp, err := g.base.RemoveGitHubInstallation(ctx, cReq)
 	if err != nil {
@@ -1153,6 +1291,9 @@ func (g *GrpcServer) RemoveGitHubInstallation(ctx context.Context, req *agentspb
 }
 
 func (g *GrpcServer) LinkGitHubInstallation(ctx context.Context, req *agentspb.LinkGitHubInstallationRequest) (*agentspb.LinkGitHubInstallationResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.LinkGitHubInstallationRequest]{Msg: req}
 	resp, err := g.base.LinkGitHubInstallation(ctx, cReq)
 	if err != nil {
@@ -1162,6 +1303,9 @@ func (g *GrpcServer) LinkGitHubInstallation(ctx context.Context, req *agentspb.L
 }
 
 func (g *GrpcServer) ListGitHubRepositories(ctx context.Context, req *agentspb.ListGitHubRepositoriesRequest) (*agentspb.ListGitHubRepositoriesResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListGitHubRepositoriesRequest]{Msg: req}
 	resp, err := g.base.ListGitHubRepositories(ctx, cReq)
 	if err != nil {
@@ -1171,6 +1315,9 @@ func (g *GrpcServer) ListGitHubRepositories(ctx context.Context, req *agentspb.L
 }
 
 func (g *GrpcServer) ListGitHubBranches(ctx context.Context, req *agentspb.ListGitHubBranchesRequest) (*agentspb.ListGitHubBranchesResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListGitHubBranchesRequest]{Msg: req}
 	resp, err := g.base.ListGitHubBranches(ctx, cReq)
 	if err != nil {
@@ -1182,6 +1329,9 @@ func (g *GrpcServer) ListGitHubBranches(ctx context.Context, req *agentspb.ListG
 // Sandbox Lifecycle GrpcServer wrappers
 
 func (g *GrpcServer) StopSandbox(ctx context.Context, req *agentspb.StopSandboxRequest) (*agentspb.StopSandboxResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.StopSandboxRequest]{Msg: req}
 	resp, err := g.base.StopSandbox(ctx, cReq)
 	if err != nil {
@@ -1191,6 +1341,9 @@ func (g *GrpcServer) StopSandbox(ctx context.Context, req *agentspb.StopSandboxR
 }
 
 func (g *GrpcServer) ReviveSandbox(ctx context.Context, req *agentspb.ReviveSandboxRequest) (*agentspb.ReviveSandboxResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ReviveSandboxRequest]{Msg: req}
 	resp, err := g.base.ReviveSandbox(ctx, cReq)
 	if err != nil {
@@ -1200,8 +1353,23 @@ func (g *GrpcServer) ReviveSandbox(ctx context.Context, req *agentspb.ReviveSand
 }
 
 func (g *GrpcServer) TerminateSandbox(ctx context.Context, req *agentspb.TerminateSandboxRequest) (*agentspb.TerminateSandboxResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.TerminateSandboxRequest]{Msg: req}
 	resp, err := g.base.TerminateSandbox(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) UpdateSandboxAutoIntervals(ctx context.Context, req *agentspb.UpdateSandboxAutoIntervalsRequest) (*agentspb.UpdateSandboxAutoIntervalsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	cReq := &connect.Request[agentspb.UpdateSandboxAutoIntervalsRequest]{Msg: req}
+	resp, err := g.base.UpdateSandboxAutoIntervals(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}
@@ -1211,6 +1379,9 @@ func (g *GrpcServer) TerminateSandbox(ctx context.Context, req *agentspb.Termina
 // SSH GrpcServer wrappers
 
 func (g *GrpcServer) AddSSHKey(ctx context.Context, req *agentspb.AddSSHKeyRequest) (*agentspb.AddSSHKeyResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.AddSSHKeyRequest]{Msg: req}
 	resp, err := g.base.AddSSHKey(ctx, cReq)
 	if err != nil {
@@ -1220,6 +1391,9 @@ func (g *GrpcServer) AddSSHKey(ctx context.Context, req *agentspb.AddSSHKeyReque
 }
 
 func (g *GrpcServer) ListSSHKeys(ctx context.Context, req *agentspb.ListSSHKeysRequest) (*agentspb.ListSSHKeysResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListSSHKeysRequest]{Msg: req}
 	resp, err := g.base.ListSSHKeys(ctx, cReq)
 	if err != nil {
@@ -1229,6 +1403,9 @@ func (g *GrpcServer) ListSSHKeys(ctx context.Context, req *agentspb.ListSSHKeysR
 }
 
 func (g *GrpcServer) DeleteSSHKey(ctx context.Context, req *agentspb.DeleteSSHKeyRequest) (*agentspb.DeleteSSHKeyResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DeleteSSHKeyRequest]{Msg: req}
 	resp, err := g.base.DeleteSSHKey(ctx, cReq)
 	if err != nil {
@@ -1238,6 +1415,9 @@ func (g *GrpcServer) DeleteSSHKey(ctx context.Context, req *agentspb.DeleteSSHKe
 }
 
 func (g *GrpcServer) GrantSandboxSSHAccess(ctx context.Context, req *agentspb.GrantSandboxSSHAccessRequest) (*agentspb.GrantSandboxSSHAccessResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GrantSandboxSSHAccessRequest]{Msg: req}
 	resp, err := g.base.GrantSandboxSSHAccess(ctx, cReq)
 	if err != nil {
@@ -1247,6 +1427,9 @@ func (g *GrpcServer) GrantSandboxSSHAccess(ctx context.Context, req *agentspb.Gr
 }
 
 func (g *GrpcServer) RevokeSandboxSSHAccess(ctx context.Context, req *agentspb.RevokeSandboxSSHAccessRequest) (*agentspb.RevokeSandboxSSHAccessResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.RevokeSandboxSSHAccessRequest]{Msg: req}
 	resp, err := g.base.RevokeSandboxSSHAccess(ctx, cReq)
 	if err != nil {
@@ -1256,6 +1439,9 @@ func (g *GrpcServer) RevokeSandboxSSHAccess(ctx context.Context, req *agentspb.R
 }
 
 func (g *GrpcServer) GetSandboxSSHInfo(ctx context.Context, req *agentspb.GetSandboxSSHInfoRequest) (*agentspb.GetSandboxSSHInfoResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetSandboxSSHInfoRequest]{Msg: req}
 	resp, err := g.base.GetSandboxSSHInfo(ctx, cReq)
 	if err != nil {
@@ -1265,6 +1451,9 @@ func (g *GrpcServer) GetSandboxSSHInfo(ctx context.Context, req *agentspb.GetSan
 }
 
 func (g *GrpcServer) CreateSandboxSSHToken(ctx context.Context, req *agentspb.CreateSandboxSSHTokenRequest) (*agentspb.CreateSandboxSSHTokenResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateSandboxSSHTokenRequest]{Msg: req}
 	resp, err := g.base.CreateSandboxSSHToken(ctx, cReq)
 	if err != nil {
@@ -1274,6 +1463,9 @@ func (g *GrpcServer) CreateSandboxSSHToken(ctx context.Context, req *agentspb.Cr
 }
 
 func (g *GrpcServer) ListSandboxSSHTokens(ctx context.Context, req *agentspb.ListSandboxSSHTokensRequest) (*agentspb.ListSandboxSSHTokensResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListSandboxSSHTokensRequest]{Msg: req}
 	resp, err := g.base.ListSandboxSSHTokens(ctx, cReq)
 	if err != nil {
@@ -1283,6 +1475,9 @@ func (g *GrpcServer) ListSandboxSSHTokens(ctx context.Context, req *agentspb.Lis
 }
 
 func (g *GrpcServer) RevokeSandboxSSHToken(ctx context.Context, req *agentspb.RevokeSandboxSSHTokenRequest) (*agentspb.RevokeSandboxSSHTokenResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.RevokeSandboxSSHTokenRequest]{Msg: req}
 	resp, err := g.base.RevokeSandboxSSHToken(ctx, cReq)
 	if err != nil {
@@ -1292,6 +1487,9 @@ func (g *GrpcServer) RevokeSandboxSSHToken(ctx context.Context, req *agentspb.Re
 }
 
 func (g *GrpcServer) GetSandboxPreviewUrl(ctx context.Context, req *agentspb.GetSandboxPreviewUrlRequest) (*agentspb.GetSandboxPreviewUrlResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetSandboxPreviewUrlRequest]{Msg: req}
 	resp, err := g.base.GetSandboxPreviewUrl(ctx, cReq)
 	if err != nil {
@@ -1301,6 +1499,9 @@ func (g *GrpcServer) GetSandboxPreviewUrl(ctx context.Context, req *agentspb.Get
 }
 
 func (g *GrpcServer) ResizeSandbox(ctx context.Context, req *agentspb.ResizeSandboxRequest) (*agentspb.ResizeSandboxResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ResizeSandboxRequest]{Msg: req}
 	resp, err := g.base.ResizeSandbox(ctx, cReq)
 	if err != nil {
@@ -1310,6 +1511,9 @@ func (g *GrpcServer) ResizeSandbox(ctx context.Context, req *agentspb.ResizeSand
 }
 
 func (g *GrpcServer) ListSandboxVolumes(ctx context.Context, req *agentspb.ListSandboxVolumesRequest) (*agentspb.ListSandboxVolumesResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListSandboxVolumesRequest]{Msg: req}
 	resp, err := g.base.ListSandboxVolumes(ctx, cReq)
 	if err != nil {
@@ -1319,6 +1523,9 @@ func (g *GrpcServer) ListSandboxVolumes(ctx context.Context, req *agentspb.ListS
 }
 
 func (g *GrpcServer) CreateSandboxVolume(ctx context.Context, req *agentspb.CreateSandboxVolumeRequest) (*agentspb.CreateSandboxVolumeResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateSandboxVolumeRequest]{Msg: req}
 	resp, err := g.base.CreateSandboxVolume(ctx, cReq)
 	if err != nil {
@@ -1328,6 +1535,9 @@ func (g *GrpcServer) CreateSandboxVolume(ctx context.Context, req *agentspb.Crea
 }
 
 func (g *GrpcServer) DeleteSandboxVolume(ctx context.Context, req *agentspb.DeleteSandboxVolumeRequest) (*agentspb.DeleteSandboxVolumeResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DeleteSandboxVolumeRequest]{Msg: req}
 	resp, err := g.base.DeleteSandboxVolume(ctx, cReq)
 	if err != nil {
@@ -1337,6 +1547,9 @@ func (g *GrpcServer) DeleteSandboxVolume(ctx context.Context, req *agentspb.Dele
 }
 
 func (g *GrpcServer) ContentSearch(ctx context.Context, req *agentspb.ContentSearchRequest) (*agentspb.ContentSearchResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ContentSearchRequest]{Msg: req}
 	resp, err := g.base.ContentSearch(ctx, cReq)
 	if err != nil {
@@ -1346,6 +1559,9 @@ func (g *GrpcServer) ContentSearch(ctx context.Context, req *agentspb.ContentSea
 }
 
 func (g *GrpcServer) GlobalReplace(ctx context.Context, req *agentspb.GlobalReplaceRequest) (*agentspb.GlobalReplaceResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GlobalReplaceRequest]{Msg: req}
 	resp, err := g.base.GlobalReplace(ctx, cReq)
 	if err != nil {
@@ -1355,6 +1571,9 @@ func (g *GrpcServer) GlobalReplace(ctx context.Context, req *agentspb.GlobalRepl
 }
 
 func (g *GrpcServer) SandboxLSP(ctx context.Context, req *agentspb.SandboxLSPRequest) (*agentspb.SandboxLSPResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.SandboxLSPRequest]{Msg: req}
 	resp, err := g.base.SandboxLSP(ctx, cReq)
 	if err != nil {
@@ -1364,6 +1583,9 @@ func (g *GrpcServer) SandboxLSP(ctx context.Context, req *agentspb.SandboxLSPReq
 }
 
 func (g *GrpcServer) SandboxLSPInfo(ctx context.Context, req *agentspb.SandboxLSPInfoRequest) (*agentspb.SandboxLSPInfoResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.SandboxLSPInfoRequest]{Msg: req}
 	resp, err := g.base.SandboxLSPInfo(ctx, cReq)
 	if err != nil {
@@ -1373,6 +1595,9 @@ func (g *GrpcServer) SandboxLSPInfo(ctx context.Context, req *agentspb.SandboxLS
 }
 
 func (g *GrpcServer) SandboxMetricsHistory(ctx context.Context, req *agentspb.SandboxMetricsHistoryRequest) (*agentspb.SandboxMetricsHistoryResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.SandboxMetricsHistoryRequest]{Msg: req}
 	resp, err := g.base.SandboxMetricsHistory(ctx, cReq)
 	if err != nil {
@@ -1382,6 +1607,9 @@ func (g *GrpcServer) SandboxMetricsHistory(ctx context.Context, req *agentspb.Sa
 }
 
 func (g *GrpcServer) SandboxMetricsBatch(ctx context.Context, req *agentspb.SandboxMetricsBatchRequest) (*agentspb.SandboxMetricsBatchResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.SandboxMetricsBatchRequest]{Msg: req}
 	resp, err := g.base.SandboxMetricsBatch(ctx, cReq)
 	if err != nil {
@@ -1391,6 +1619,9 @@ func (g *GrpcServer) SandboxMetricsBatch(ctx context.Context, req *agentspb.Sand
 }
 
 func (g *GrpcServer) ComputerUse(ctx context.Context, req *agentspb.ComputerUseRequest) (*agentspb.ComputerUseResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ComputerUseRequest]{Msg: req}
 	resp, err := g.base.ComputerUse(ctx, cReq)
 	if err != nil {
@@ -1400,6 +1631,9 @@ func (g *GrpcServer) ComputerUse(ctx context.Context, req *agentspb.ComputerUseR
 }
 
 func (g *GrpcServer) ComputerUseInfo(ctx context.Context, req *agentspb.ComputerUseInfoRequest) (*agentspb.ComputerUseInfoResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ComputerUseInfoRequest]{Msg: req}
 	resp, err := g.base.ComputerUseInfo(ctx, cReq)
 	if err != nil {
@@ -1411,6 +1645,9 @@ func (g *GrpcServer) ComputerUseInfo(ctx context.Context, req *agentspb.Computer
 // Agent Memory GrpcServer wrappers
 
 func (g *GrpcServer) ListAgentMemories(ctx context.Context, req *agentspb.ListAgentMemoriesRequest) (*agentspb.ListAgentMemoriesResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListAgentMemoriesRequest]{Msg: req}
 	resp, err := g.base.ListAgentMemories(ctx, cReq)
 	if err != nil {
@@ -1420,6 +1657,9 @@ func (g *GrpcServer) ListAgentMemories(ctx context.Context, req *agentspb.ListAg
 }
 
 func (g *GrpcServer) CreateAgentMemory(ctx context.Context, req *agentspb.CreateAgentMemoryRequest) (*agentspb.CreateAgentMemoryResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateAgentMemoryRequest]{Msg: req}
 	resp, err := g.base.CreateAgentMemory(ctx, cReq)
 	if err != nil {
@@ -1429,6 +1669,9 @@ func (g *GrpcServer) CreateAgentMemory(ctx context.Context, req *agentspb.Create
 }
 
 func (g *GrpcServer) UpdateAgentMemory(ctx context.Context, req *agentspb.UpdateAgentMemoryRequest) (*agentspb.UpdateAgentMemoryResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.UpdateAgentMemoryRequest]{Msg: req}
 	resp, err := g.base.UpdateAgentMemory(ctx, cReq)
 	if err != nil {
@@ -1438,6 +1681,9 @@ func (g *GrpcServer) UpdateAgentMemory(ctx context.Context, req *agentspb.Update
 }
 
 func (g *GrpcServer) DeactivateAgentMemory(ctx context.Context, req *agentspb.DeactivateAgentMemoryRequest) (*agentspb.DeactivateAgentMemoryResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DeactivateAgentMemoryRequest]{Msg: req}
 	resp, err := g.base.DeactivateAgentMemory(ctx, cReq)
 	if err != nil {
@@ -1447,6 +1693,9 @@ func (g *GrpcServer) DeactivateAgentMemory(ctx context.Context, req *agentspb.De
 }
 
 func (g *GrpcServer) DeleteAgentMemory(ctx context.Context, req *agentspb.DeleteAgentMemoryRequest) (*agentspb.DeleteAgentMemoryResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DeleteAgentMemoryRequest]{Msg: req}
 	resp, err := g.base.DeleteAgentMemory(ctx, cReq)
 	if err != nil {
@@ -1458,6 +1707,9 @@ func (g *GrpcServer) DeleteAgentMemory(ctx context.Context, req *agentspb.Delete
 // Deployment GrpcServer wrappers
 
 func (g *GrpcServer) DeployAgent(ctx context.Context, req *agentspb.DeployAgentRequest) (*agentspb.DeployAgentResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DeployAgentRequest]{Msg: req}
 	resp, err := g.base.DeployAgent(ctx, cReq)
 	if err != nil {
@@ -1467,6 +1719,9 @@ func (g *GrpcServer) DeployAgent(ctx context.Context, req *agentspb.DeployAgentR
 }
 
 func (g *GrpcServer) ListDeployments(ctx context.Context, req *agentspb.ListDeploymentsRequest) (*agentspb.ListDeploymentsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListDeploymentsRequest]{Msg: req}
 	resp, err := g.base.ListDeployments(ctx, cReq)
 	if err != nil {
@@ -1476,6 +1731,9 @@ func (g *GrpcServer) ListDeployments(ctx context.Context, req *agentspb.ListDepl
 }
 
 func (g *GrpcServer) GetDeployment(ctx context.Context, req *agentspb.GetDeploymentRequest) (*agentspb.GetDeploymentResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetDeploymentRequest]{Msg: req}
 	resp, err := g.base.GetDeployment(ctx, cReq)
 	if err != nil {
@@ -1485,6 +1743,9 @@ func (g *GrpcServer) GetDeployment(ctx context.Context, req *agentspb.GetDeploym
 }
 
 func (g *GrpcServer) UpdateDeployment(ctx context.Context, req *agentspb.UpdateDeploymentRequest) (*agentspb.UpdateDeploymentResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.UpdateDeploymentRequest]{Msg: req}
 	resp, err := g.base.UpdateDeployment(ctx, cReq)
 	if err != nil {
@@ -1494,6 +1755,9 @@ func (g *GrpcServer) UpdateDeployment(ctx context.Context, req *agentspb.UpdateD
 }
 
 func (g *GrpcServer) CreateDeploymentKey(ctx context.Context, req *agentspb.CreateDeploymentKeyRequest) (*agentspb.CreateDeploymentKeyResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateDeploymentKeyRequest]{Msg: req}
 	resp, err := g.base.CreateDeploymentKey(ctx, cReq)
 	if err != nil {
@@ -1503,6 +1767,9 @@ func (g *GrpcServer) CreateDeploymentKey(ctx context.Context, req *agentspb.Crea
 }
 
 func (g *GrpcServer) ListDeploymentKeys(ctx context.Context, req *agentspb.ListDeploymentKeysRequest) (*agentspb.ListDeploymentKeysResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListDeploymentKeysRequest]{Msg: req}
 	resp, err := g.base.ListDeploymentKeys(ctx, cReq)
 	if err != nil {
@@ -1512,6 +1779,9 @@ func (g *GrpcServer) ListDeploymentKeys(ctx context.Context, req *agentspb.ListD
 }
 
 func (g *GrpcServer) RevokeDeploymentKey(ctx context.Context, req *agentspb.RevokeDeploymentKeyRequest) (*agentspb.RevokeDeploymentKeyResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.RevokeDeploymentKeyRequest]{Msg: req}
 	resp, err := g.base.RevokeDeploymentKey(ctx, cReq)
 	if err != nil {
@@ -1521,6 +1791,9 @@ func (g *GrpcServer) RevokeDeploymentKey(ctx context.Context, req *agentspb.Revo
 }
 
 func (g *GrpcServer) ListDeploymentInvocations(ctx context.Context, req *agentspb.ListDeploymentInvocationsRequest) (*agentspb.ListDeploymentInvocationsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListDeploymentInvocationsRequest]{Msg: req}
 	resp, err := g.base.ListDeploymentInvocations(ctx, cReq)
 	if err != nil {
@@ -1532,6 +1805,9 @@ func (g *GrpcServer) ListDeploymentInvocations(ctx context.Context, req *agentsp
 // Trigger GrpcServer wrappers
 
 func (g *GrpcServer) CreateAgentTrigger(ctx context.Context, req *agentspb.CreateAgentTriggerRequest) (*agentspb.CreateAgentTriggerResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.CreateAgentTriggerRequest]{Msg: req}
 	resp, err := g.base.CreateAgentTrigger(ctx, cReq)
 	if err != nil {
@@ -1541,6 +1817,9 @@ func (g *GrpcServer) CreateAgentTrigger(ctx context.Context, req *agentspb.Creat
 }
 
 func (g *GrpcServer) ListAgentTriggers(ctx context.Context, req *agentspb.ListAgentTriggersRequest) (*agentspb.ListAgentTriggersResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListAgentTriggersRequest]{Msg: req}
 	resp, err := g.base.ListAgentTriggers(ctx, cReq)
 	if err != nil {
@@ -1550,6 +1829,9 @@ func (g *GrpcServer) ListAgentTriggers(ctx context.Context, req *agentspb.ListAg
 }
 
 func (g *GrpcServer) GetAgentTrigger(ctx context.Context, req *agentspb.GetAgentTriggerRequest) (*agentspb.GetAgentTriggerResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.GetAgentTriggerRequest]{Msg: req}
 	resp, err := g.base.GetAgentTrigger(ctx, cReq)
 	if err != nil {
@@ -1559,6 +1841,9 @@ func (g *GrpcServer) GetAgentTrigger(ctx context.Context, req *agentspb.GetAgent
 }
 
 func (g *GrpcServer) UpdateAgentTrigger(ctx context.Context, req *agentspb.UpdateAgentTriggerRequest) (*agentspb.UpdateAgentTriggerResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.UpdateAgentTriggerRequest]{Msg: req}
 	resp, err := g.base.UpdateAgentTrigger(ctx, cReq)
 	if err != nil {
@@ -1568,6 +1853,9 @@ func (g *GrpcServer) UpdateAgentTrigger(ctx context.Context, req *agentspb.Updat
 }
 
 func (g *GrpcServer) DeleteAgentTrigger(ctx context.Context, req *agentspb.DeleteAgentTriggerRequest) (*agentspb.DeleteAgentTriggerResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.DeleteAgentTriggerRequest]{Msg: req}
 	resp, err := g.base.DeleteAgentTrigger(ctx, cReq)
 	if err != nil {
@@ -1577,6 +1865,9 @@ func (g *GrpcServer) DeleteAgentTrigger(ctx context.Context, req *agentspb.Delet
 }
 
 func (g *GrpcServer) TestAgentTrigger(ctx context.Context, req *agentspb.TestAgentTriggerRequest) (*agentspb.TestAgentTriggerResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.TestAgentTriggerRequest]{Msg: req}
 	resp, err := g.base.TestAgentTrigger(ctx, cReq)
 	if err != nil {
@@ -1586,6 +1877,9 @@ func (g *GrpcServer) TestAgentTrigger(ctx context.Context, req *agentspb.TestAge
 }
 
 func (g *GrpcServer) ListAgentTriggerExecutions(ctx context.Context, req *agentspb.ListAgentTriggerExecutionsRequest) (*agentspb.ListAgentTriggerExecutionsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	cReq := &connect.Request[agentspb.ListAgentTriggerExecutionsRequest]{Msg: req}
 	resp, err := g.base.ListAgentTriggerExecutions(ctx, cReq)
 	if err != nil {
@@ -1597,6 +1891,9 @@ func (g *GrpcServer) ListAgentTriggerExecutions(ctx context.Context, req *agents
 // ─── Trooper GrpcServer wrappers ──────────────────────────────────────────
 
 func (g *GrpcServer) CreateTrooper(ctx context.Context, req *agentspb.CreateTrooperRequest) (*agentspb.CreateTrooperResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.CreateTrooper(ctx, &connect.Request[agentspb.CreateTrooperRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1605,6 +1902,9 @@ func (g *GrpcServer) CreateTrooper(ctx context.Context, req *agentspb.CreateTroo
 }
 
 func (g *GrpcServer) GetTrooper(ctx context.Context, req *agentspb.GetTrooperRequest) (*agentspb.GetTrooperResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.GetTrooper(ctx, &connect.Request[agentspb.GetTrooperRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1613,6 +1913,9 @@ func (g *GrpcServer) GetTrooper(ctx context.Context, req *agentspb.GetTrooperReq
 }
 
 func (g *GrpcServer) ListTroopers(ctx context.Context, req *agentspb.ListTroopersRequest) (*agentspb.ListTroopersResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.ListTroopers(ctx, &connect.Request[agentspb.ListTroopersRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1621,6 +1924,9 @@ func (g *GrpcServer) ListTroopers(ctx context.Context, req *agentspb.ListTrooper
 }
 
 func (g *GrpcServer) UpdateTrooper(ctx context.Context, req *agentspb.UpdateTrooperRequest) (*agentspb.UpdateTrooperResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.UpdateTrooper(ctx, &connect.Request[agentspb.UpdateTrooperRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1629,6 +1935,9 @@ func (g *GrpcServer) UpdateTrooper(ctx context.Context, req *agentspb.UpdateTroo
 }
 
 func (g *GrpcServer) DeleteTrooper(ctx context.Context, req *agentspb.DeleteTrooperRequest) (*agentspb.DeleteTrooperResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.DeleteTrooper(ctx, &connect.Request[agentspb.DeleteTrooperRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1637,6 +1946,9 @@ func (g *GrpcServer) DeleteTrooper(ctx context.Context, req *agentspb.DeleteTroo
 }
 
 func (g *GrpcServer) ProvisionTrooper(ctx context.Context, req *agentspb.ProvisionTrooperRequest) (*agentspb.ProvisionTrooperResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.ProvisionTrooper(ctx, &connect.Request[agentspb.ProvisionTrooperRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1645,6 +1957,9 @@ func (g *GrpcServer) ProvisionTrooper(ctx context.Context, req *agentspb.Provisi
 }
 
 func (g *GrpcServer) SleepTrooper(ctx context.Context, req *agentspb.SleepTrooperRequest) (*agentspb.SleepTrooperResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.SleepTrooper(ctx, &connect.Request[agentspb.SleepTrooperRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1653,6 +1968,9 @@ func (g *GrpcServer) SleepTrooper(ctx context.Context, req *agentspb.SleepTroope
 }
 
 func (g *GrpcServer) WakeTrooper(ctx context.Context, req *agentspb.WakeTrooperRequest) (*agentspb.WakeTrooperResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.WakeTrooper(ctx, &connect.Request[agentspb.WakeTrooperRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1661,6 +1979,9 @@ func (g *GrpcServer) WakeTrooper(ctx context.Context, req *agentspb.WakeTrooperR
 }
 
 func (g *GrpcServer) CreateTrooperLink(ctx context.Context, req *agentspb.CreateTrooperLinkRequest) (*agentspb.CreateTrooperLinkResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.CreateTrooperLink(ctx, &connect.Request[agentspb.CreateTrooperLinkRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1669,6 +1990,9 @@ func (g *GrpcServer) CreateTrooperLink(ctx context.Context, req *agentspb.Create
 }
 
 func (g *GrpcServer) ListTrooperLinks(ctx context.Context, req *agentspb.ListTrooperLinksRequest) (*agentspb.ListTrooperLinksResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.ListTrooperLinks(ctx, &connect.Request[agentspb.ListTrooperLinksRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1677,6 +2001,9 @@ func (g *GrpcServer) ListTrooperLinks(ctx context.Context, req *agentspb.ListTro
 }
 
 func (g *GrpcServer) DeleteTrooperLink(ctx context.Context, req *agentspb.DeleteTrooperLinkRequest) (*agentspb.DeleteTrooperLinkResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.DeleteTrooperLink(ctx, &connect.Request[agentspb.DeleteTrooperLinkRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1685,6 +2012,9 @@ func (g *GrpcServer) DeleteTrooperLink(ctx context.Context, req *agentspb.Delete
 }
 
 func (g *GrpcServer) BindChannelToTrooper(ctx context.Context, req *agentspb.BindChannelToTrooperRequest) (*agentspb.BindChannelToTrooperResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.BindChannelToTrooper(ctx, &connect.Request[agentspb.BindChannelToTrooperRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1693,6 +2023,9 @@ func (g *GrpcServer) BindChannelToTrooper(ctx context.Context, req *agentspb.Bin
 }
 
 func (g *GrpcServer) UnbindChannelFromTrooper(ctx context.Context, req *agentspb.UnbindChannelFromTrooperRequest) (*agentspb.UnbindChannelFromTrooperResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.UnbindChannelFromTrooper(ctx, &connect.Request[agentspb.UnbindChannelFromTrooperRequest]{Msg: req})
 	if err != nil {
 		return nil, err
@@ -1701,6 +2034,9 @@ func (g *GrpcServer) UnbindChannelFromTrooper(ctx context.Context, req *agentspb
 }
 
 func (g *GrpcServer) ListTrooperChannelBindings(ctx context.Context, req *agentspb.ListTrooperChannelBindingsRequest) (*agentspb.ListTrooperChannelBindingsResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.ListTrooperChannelBindings(ctx, &connect.Request[agentspb.ListTrooperChannelBindingsRequest]{Msg: req})
 	if err != nil {
 		return nil, err

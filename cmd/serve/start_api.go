@@ -2151,8 +2151,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Wire user input (ask_user) HTTP handler (pre-registered on router before /v1 middleware chain)
-	userInputHandler = http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP)
-	stopTurnHandler = http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP)
+	// Both handlers require a verified principal and check that the session
+	// belongs to the caller's tenant; the wrapper only adds the CLI login
+	// token as an accepted credential.
+	sessionRawAuthDB := cookieSessionAuthDB
+	if sessionRawAuthDB == nil {
+		sessionRawAuthDB = agentsDB
+	}
+	userInputHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP), cliDeviceTokens, sessionRawAuthDB)
+	stopTurnHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP), cliDeviceTokens, sessionRawAuthDB)
 	agentCapabilitiesHandler = http.HandlerFunc(agentsServer.HandleAgentCapabilitiesHTTP)
 
 	// Initialize sandbox backend if Docker or Kubernetes is available
@@ -2620,16 +2627,37 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			agentsServer.ReconcilePersistentAgents(ctx)
 		}()
 
-		// Wire sandbox HTTP handlers (pre-registered on router before /v1 middleware chain)
+		// Wire sandbox HTTP handlers (pre-registered on router before /v1 middleware chain).
+		//
+		// These routes sit outside the /v1 auth chain, so each one must carry
+		// its own caller check. Every handler below is wired through one of:
+		//   - rawSandboxOwned: verified principal AND the sandbox named in the
+		//     path belongs to the caller's tenant (404 otherwise).
+		//   - rawTenantVerified: verified principal, for tenant-wide routes
+		//     whose handler scopes by the caller's tenant itself.
+		//   - bare http.HandlerFunc: only for handlers that authenticate inside
+		//     (shell and browser stream accept an SSH signature; the instance
+		//     verbs, fs and process handlers call ownedSandboxHTTP and act on the
+		//     instance it returns).
+		// rawRouteAuthWiringTest keeps this list honest.
+		rawAuthDB := cookieSessionAuthDB
+		if rawAuthDB == nil {
+			rawAuthDB = agentsDB
+		}
+		rawSandboxOwned := func(h http.HandlerFunc) http.Handler {
+			return withRawDeviceTokenAuth(agentsServer.RequireSandboxOwnership(h), cliDeviceTokens, rawAuthDB)
+		}
+		rawTenantVerified := func(h http.HandlerFunc) http.Handler {
+		}
 		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
 		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
-		sandboxLifecycleEventsHandler = http.HandlerFunc(agentsServer.HandleSandboxEvents)
-		sandboxLogsHandler = http.HandlerFunc(agentsServer.HandleSandboxLogsHTTP)
-		sandboxStatsHandler = http.HandlerFunc(agentsServer.HandleSandboxStatsHTTP)
-		sandboxEventsHandler = http.HandlerFunc(agentsServer.HandleSandboxEventsHTTP)
-		sandboxFilesHandler = http.HandlerFunc(agentsServer.HandleSandboxFilesHTTP)
-		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
-		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
+		sandboxLifecycleEventsHandler = rawTenantVerified(agentsServer.HandleSandboxEvents)
+		sandboxLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxLogsHTTP)
+		sandboxStatsHandler = rawSandboxOwned(agentsServer.HandleSandboxStatsHTTP)
+		sandboxEventsHandler = rawSandboxOwned(agentsServer.HandleSandboxEventsHTTP)
+		sandboxFilesHandler = rawSandboxOwned(agentsServer.HandleSandboxFilesHTTP)
+		sandboxFileSearchHandler = rawSandboxOwned(agentsServer.HandleSearchSandboxFilesHTTP)
+		sandboxSSHInfoHandler = rawSandboxOwned(agentsServer.HandleSandboxSSHInfoHTTP)
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
@@ -2650,10 +2678,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxProcessExecHandler = http.HandlerFunc(agentsServer.HandleProcessSessionExec)
 		sandboxProcessCommandHandler = http.HandlerFunc(agentsServer.HandleProcessCommandStatus)
 		sandboxProcessLogsHandler = http.HandlerFunc(agentsServer.HandleProcessCommandLogs)
-		imageBuildHandler = http.HandlerFunc(agentsServer.HandleBuildImage)
-		otlpGetHandler = http.HandlerFunc(agentsServer.HandleGetOTLPConfig)
-		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)
-		otlpTestHandler = http.HandlerFunc(agentsServer.HandleTestOTLPConfig)
+		imageBuildHandler = rawTenantVerified(agentsServer.HandleBuildImage)
+		otlpGetHandler = rawTenantVerified(agentsServer.HandleGetOTLPConfig)
+		otlpUpsertHandler = rawTenantVerified(agentsServer.HandleUpsertOTLPConfig)
+		otlpTestHandler = rawTenantVerified(agentsServer.HandleTestOTLPConfig)
 		mcpConfigHandler = http.HandlerFunc(agentsServer.HandleMCPConfig)
 		// Volumes (POR-77) migrated to ConnectRPC — no raw handler wiring.
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
@@ -2662,49 +2690,54 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if agentsDB != nil {
 			lcRepo := sandboxlcwebhooks.NewRepository(agentsDB)
 			agentsServer.SetLCWebhookRepository(lcRepo)
-			lcWebhookListHandler = http.HandlerFunc(agentsServer.HandleListLCWebhooks)
-			lcWebhookCreateHandler = http.HandlerFunc(agentsServer.HandleCreateLCWebhook)
-			lcWebhookDeleteHandler = http.HandlerFunc(agentsServer.HandleDeleteLCWebhook)
-			lcWebhookDeliveriesHandler = http.HandlerFunc(agentsServer.HandleListLCWebhookDeliveries)
-			lcWebhookTestHandler = http.HandlerFunc(agentsServer.HandleTestLCWebhook)
+			lcWebhookListHandler = rawTenantVerified(agentsServer.HandleListLCWebhooks)
+			lcWebhookCreateHandler = rawTenantVerified(agentsServer.HandleCreateLCWebhook)
+			lcWebhookDeleteHandler = rawTenantVerified(agentsServer.HandleDeleteLCWebhook)
+			lcWebhookDeliveriesHandler = rawTenantVerified(agentsServer.HandleListLCWebhookDeliveries)
+			lcWebhookTestHandler = rawTenantVerified(agentsServer.HandleTestLCWebhook)
 		}
 		// Named snapshots
 		if agentsDB != nil {
 			snapRepo := sandboxsnapshots.NewRepository(agentsDB)
 			agentsServer.SetSnapshotRepository(snapRepo)
-			snapshotListHandler = http.HandlerFunc(agentsServer.HandleListSnapshots)
-			snapshotCreateHandler = http.HandlerFunc(agentsServer.HandleCreateSnapshot)
-			snapshotGetHandler = http.HandlerFunc(agentsServer.HandleGetSnapshot)
-			snapshotDeleteHandler = http.HandlerFunc(agentsServer.HandleDeleteSnapshot)
+			snapshotListHandler = rawTenantVerified(agentsServer.HandleListSnapshots)
+			snapshotCreateHandler = rawTenantVerified(agentsServer.HandleCreateSnapshot)
+			snapshotGetHandler = rawTenantVerified(agentsServer.HandleGetSnapshot)
+			snapshotDeleteHandler = rawTenantVerified(agentsServer.HandleDeleteSnapshot)
 		}
 		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
 
-		sandboxCommandHandler = http.HandlerFunc(agentsServer.HandleSandboxCommand)
-		sandboxExecuteCodeHandler = http.HandlerFunc(agentsServer.HandleExecuteCode)
-		sandboxMetricsWatchHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsStream)
-		sandboxPingHandler = http.HandlerFunc(agentsServer.HandleSandboxPing)
-		sandboxCommandInterruptHandler = http.HandlerFunc(agentsServer.HandleSandboxCommandInterrupt)
-		sandboxCommandStatusHandler = http.HandlerFunc(agentsServer.HandleSandboxCommandStatus)
-		sandboxCommandLogsHandler = http.HandlerFunc(agentsServer.HandleSandboxCommandLogs)
-		sandboxCreateCodeCtxHandler = http.HandlerFunc(agentsServer.HandleCreateCodeContext)
-		sandboxListCodeCtxHandler = http.HandlerFunc(agentsServer.HandleListCodeContexts)
-		sandboxGetCodeCtxHandler = http.HandlerFunc(agentsServer.HandleGetCodeContext)
-		sandboxDeleteCodeCtxHandler = http.HandlerFunc(agentsServer.HandleDeleteCodeContext)
-		sandboxDeleteCodeCtxByLangHandler = http.HandlerFunc(agentsServer.HandleDeleteCodeContextsByLang)
-		sandboxInterruptCodeHandler = http.HandlerFunc(agentsServer.HandleInterruptCode)
-		sandboxFileInfoHandler = http.HandlerFunc(agentsServer.HandleFileInfo)
-		sandboxDeleteFilesHandler = http.HandlerFunc(agentsServer.HandleDeleteFiles)
-		sandboxFilePermissionsHandler = http.HandlerFunc(agentsServer.HandleFilePermissions)
-		sandboxMoveFilesHandler = http.HandlerFunc(agentsServer.HandleMoveFiles)
-		sandboxSearchFilesExecdHandler = http.HandlerFunc(agentsServer.HandleSearchFilesExecd)
-		sandboxBulkUploadHandler = http.HandlerFunc(agentsServer.HandleBulkUpload)
-		sandboxReplaceFileHandler = http.HandlerFunc(agentsServer.HandleReplaceFileContent)
-		sandboxUploadFileHandler = http.HandlerFunc(agentsServer.HandleUploadFile)
-		sandboxDownloadFileHandler = http.HandlerFunc(agentsServer.HandleDownloadFile)
-		sandboxCreateDirsHandler = http.HandlerFunc(agentsServer.HandleCreateDirectories)
-		sandboxDeleteDirsHandler = http.HandlerFunc(agentsServer.HandleDeleteDirectories)
-		sandboxMetricsHandler = http.HandlerFunc(agentsServer.HandleSandboxMetrics)
-		sandboxRenewExpirationHandler = http.HandlerFunc(agentsServer.HandleRenewExpiration)
+		// Wire sandbox execution API handlers. These run commands and read and
+		// write files inside a sandbox, so every one goes through
+		// rawSandboxOwned. The instance a cookie session resolves to is now
+		// selected by the request host (cookie_session_auth.go), which is what
+		// the earlier decision to leave these unwired was waiting on.
+		sandboxCommandHandler = rawSandboxOwned(agentsServer.HandleSandboxCommand)
+		sandboxExecuteCodeHandler = rawSandboxOwned(agentsServer.HandleExecuteCode)
+		sandboxMetricsWatchHandler = rawSandboxOwned(agentsServer.HandleSandboxMetricsStream)
+		sandboxPingHandler = rawSandboxOwned(agentsServer.HandleSandboxPing)
+		sandboxCommandInterruptHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandInterrupt)
+		sandboxCommandStatusHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandStatus)
+		sandboxCommandLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandLogs)
+		sandboxCreateCodeCtxHandler = rawSandboxOwned(agentsServer.HandleCreateCodeContext)
+		sandboxListCodeCtxHandler = rawSandboxOwned(agentsServer.HandleListCodeContexts)
+		sandboxGetCodeCtxHandler = rawSandboxOwned(agentsServer.HandleGetCodeContext)
+		sandboxDeleteCodeCtxHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContext)
+		sandboxDeleteCodeCtxByLangHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContextsByLang)
+		sandboxInterruptCodeHandler = rawSandboxOwned(agentsServer.HandleInterruptCode)
+		sandboxFileInfoHandler = rawSandboxOwned(agentsServer.HandleFileInfo)
+		sandboxDeleteFilesHandler = rawSandboxOwned(agentsServer.HandleDeleteFiles)
+		sandboxFilePermissionsHandler = rawSandboxOwned(agentsServer.HandleFilePermissions)
+		sandboxMoveFilesHandler = rawSandboxOwned(agentsServer.HandleMoveFiles)
+		sandboxSearchFilesExecdHandler = rawSandboxOwned(agentsServer.HandleSearchFilesExecd)
+		sandboxBulkUploadHandler = rawSandboxOwned(agentsServer.HandleBulkUpload)
+		sandboxReplaceFileHandler = rawSandboxOwned(agentsServer.HandleReplaceFileContent)
+		sandboxUploadFileHandler = rawSandboxOwned(agentsServer.HandleUploadFile)
+		sandboxDownloadFileHandler = rawSandboxOwned(agentsServer.HandleDownloadFile)
+		sandboxCreateDirsHandler = rawSandboxOwned(agentsServer.HandleCreateDirectories)
+		sandboxDeleteDirsHandler = rawSandboxOwned(agentsServer.HandleDeleteDirectories)
+		sandboxMetricsHandler = rawSandboxOwned(agentsServer.HandleSandboxMetrics)
+		sandboxRenewExpirationHandler = rawSandboxOwned(agentsServer.HandleRenewExpiration)
 
 		// Metrics history (POR-81)
 		if agentsDB != nil {

@@ -123,9 +123,11 @@ func (s *Server) HandleRestoreFromArchive(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusBadRequest, "sandbox_id is required")
 		return
 	}
-	if !s.requireSandboxOwnershipHTTP(w, r, sandboxID) {
+	ownedInst, ok := s.ownedSandboxHTTP(w, r, sandboxID)
+	if !ok {
 		return
 	}
+	sandboxID = ownedInst.ID
 	if !s.requireSandboxBillingHTTP(w, r) {
 		return
 	}
@@ -227,9 +229,11 @@ func (s *Server) HandleRecoverSandbox(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "sandbox_id is required")
 		return
 	}
-	if !s.requireSandboxOwnershipHTTP(w, r, sandboxID) {
+	ownedInst, ok := s.ownedSandboxHTTP(w, r, sandboxID)
+	if !ok {
 		return
 	}
+	sandboxID = ownedInst.ID
 
 	ctx := r.Context()
 	before, err := s.lifecycleRepo.GetByID(ctx, sandboxID)
