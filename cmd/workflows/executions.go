@@ -67,6 +67,12 @@ func newRunsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if verbose {
+				executions, err = hydrateWorkflowExecutions(cmd.Context(), factory, executions)
+				if err != nil {
+					return err
+				}
+			}
 			objects, convertErr := workflowExecutionObjects(executions, verbose)
 			if convertErr != nil {
 				return convertErr
@@ -205,6 +211,21 @@ func workflowExecutionObjects(executions []*workflowsv1.WorkflowExecution, verbo
 		objects = append(objects, redactMap(object))
 	}
 	return objects, nil
+}
+
+func hydrateWorkflowExecutions(ctx context.Context, factory *client.Factory, executions []*workflowsv1.WorkflowExecution) ([]*workflowsv1.WorkflowExecution, error) {
+	hydrated := make([]*workflowsv1.WorkflowExecution, 0, len(executions))
+	for _, execution := range executions {
+		resp, err := factory.Workflows().GetWorkflowExecution(ctx, connect.NewRequest(&workflowsv1.GetWorkflowExecutionRequest{ExecutionId: execution.GetId()}))
+		if err != nil {
+			return nil, cmdutil.MapError(err)
+		}
+		if resp.Msg.GetExecution() == nil {
+			return nil, fmt.Errorf("Everstack returned an empty workflow run for %q", execution.GetId())
+		}
+		hydrated = append(hydrated, resp.Msg.GetExecution())
+	}
+	return hydrated, nil
 }
 
 func makeWorkflowExecutionDetailView(execution *workflowsv1.WorkflowExecution) workflowExecutionDetailView {

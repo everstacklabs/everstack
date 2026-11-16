@@ -38,7 +38,7 @@ func newPublishCmd() *cobra.Command {
 			if err != nil {
 				return cmdutil.MapError(err)
 			}
-			return printWorkflowPublished(cmd, resp.Msg.GetWorkflow())
+			return printWorkflowPublished(cmd, resp.Msg.GetWorkflow(), workflow)
 		},
 	}
 }
@@ -68,16 +68,24 @@ func newUnpublishCmd() *cobra.Command {
 			if err != nil {
 				return cmdutil.MapError(err)
 			}
-			return printWorkflowPublished(cmd, resp.Msg.GetWorkflow())
+			return printWorkflowPublished(cmd, resp.Msg.GetWorkflow(), workflow)
 		},
 	}
 }
 
-func printWorkflowPublished(cmd *cobra.Command, workflow *workflowsv1.Workflow) error {
-	if workflow == nil {
+func printWorkflowPublished(cmd *cobra.Command, workflow, resolved *workflowsv1.Workflow) error {
+	if workflow == nil || resolved == nil {
 		return fmt.Errorf("Everstack returned an empty workflow")
 	}
-	view := workflowPublishedView{ID: workflow.GetId(), Name: workflow.GetName(), Published: workflow.GetEnabled()}
+	id := workflow.GetId()
+	if id == "" {
+		id = resolved.GetId()
+	}
+	name := workflow.GetName()
+	if name == "" {
+		name = resolved.GetName()
+	}
+	view := workflowPublishedView{ID: id, Name: name, Published: workflow.GetEnabled()}
 	if handled, err := cmdutil.PrintStructured(cmd, view); handled || err != nil {
 		return err
 	}

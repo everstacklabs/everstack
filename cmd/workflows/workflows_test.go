@@ -25,19 +25,19 @@ const workflowSecret = "workflow-secret-token"
 
 type workflowsHandler struct {
 	workflowsconnect.UnimplementedWorkflowsServiceHandler
-	empty           bool
-	created         *workflowsv1.CreateWorkflowRequest
-	updated         *workflowsv1.UpdateWorkflowRequest
-	deletedID       string
-	publishedID     string
-	unpublishedID   string
-	runRequest      *workflowsv1.ExecuteWorkflowRequest
-	replayRequest   *workflowsv1.ReplayWorkflowExecutionRequest
-	getRequests     []string
-	listRunRequests []*workflowsv1.ListWorkflowExecutionsRequest
-	getRunRequests  []string
-	executionPages  map[int32][]*workflowsv1.WorkflowExecution
-	pendingRun      bool
+	empty            bool
+	created          *workflowsv1.CreateWorkflowRequest
+	updated          *workflowsv1.UpdateWorkflowRequest
+	deletedID        string
+	publishRequest   *workflowsv1.PublishWorkflowRequest
+	unpublishRequest *workflowsv1.UnpublishWorkflowRequest
+	runRequest       *workflowsv1.ExecuteWorkflowRequest
+	replayRequest    *workflowsv1.ReplayWorkflowExecutionRequest
+	getRequests      []string
+	listRunRequests  []*workflowsv1.ListWorkflowExecutionsRequest
+	getRunRequests   []*workflowsv1.GetWorkflowExecutionRequest
+	executionPages   map[int32][]*workflowsv1.WorkflowExecution
+	pendingRun       bool
 }
 
 func testWorkflow() *workflowsv1.Workflow {
@@ -80,17 +80,13 @@ func (h *workflowsHandler) DeleteWorkflow(_ context.Context, req *connect.Reques
 }
 
 func (h *workflowsHandler) PublishWorkflow(_ context.Context, req *connect.Request[workflowsv1.PublishWorkflowRequest]) (*connect.Response[workflowsv1.PublishWorkflowResponse], error) {
-	h.publishedID = req.Msg.GetId()
-	workflow := testWorkflow()
-	workflow.Enabled = true
-	return connect.NewResponse(&workflowsv1.PublishWorkflowResponse{Workflow: workflow, PublishedVersion: workflow.GetVersion()}), nil
+	h.publishRequest = req.Msg
+	return connect.NewResponse(&workflowsv1.PublishWorkflowResponse{Workflow: &workflowsv1.Workflow{Id: req.Msg.GetId(), Enabled: true}, PublishedVersion: 3}), nil
 }
 
 func (h *workflowsHandler) UnpublishWorkflow(_ context.Context, req *connect.Request[workflowsv1.UnpublishWorkflowRequest]) (*connect.Response[workflowsv1.UnpublishWorkflowResponse], error) {
-	h.unpublishedID = req.Msg.GetId()
-	workflow := testWorkflow()
-	workflow.Enabled = false
-	return connect.NewResponse(&workflowsv1.UnpublishWorkflowResponse{Workflow: workflow}), nil
+	h.unpublishRequest = req.Msg
+	return connect.NewResponse(&workflowsv1.UnpublishWorkflowResponse{Workflow: &workflowsv1.Workflow{Id: req.Msg.GetId(), Enabled: false}}), nil
 }
 
 func (h *workflowsHandler) ExecuteWorkflow(_ context.Context, req *connect.Request[workflowsv1.ExecuteWorkflowRequest], stream *connect.ServerStream[workflowsv1.ExecuteWorkflowEvent]) error {
@@ -100,14 +96,17 @@ func (h *workflowsHandler) ExecuteWorkflow(_ context.Context, req *connect.Reque
 
 func (h *workflowsHandler) ReplayWorkflowExecution(_ context.Context, req *connect.Request[workflowsv1.ReplayWorkflowExecutionRequest], stream *connect.ServerStream[workflowsv1.ExecuteWorkflowEvent]) error {
 	h.replayRequest = req.Msg
-	return stream.Send(&workflowsv1.ExecuteWorkflowEvent{Type: "done", Data: map[string]string{"execution_id": "run-replayed"}})
+	return stream.Send(&workflowsv1.ExecuteWorkflowEvent{Type: "node.completed", Data: map[string]string{"execution_id": "run-replayed"}})
 }
 
 func (h *workflowsHandler) ListWorkflowExecutions(_ context.Context, req *connect.Request[workflowsv1.ListWorkflowExecutionsRequest]) (*connect.Response[workflowsv1.ListWorkflowExecutionsResponse], error) {
 	h.listRunRequests = append(h.listRunRequests, req.Msg)
 	executions := h.executionPages[req.Msg.GetOffset()]
 	if h.executionPages == nil {
-		executions = []*workflowsv1.WorkflowExecution{testExecution("run-1")}
+		execution := testExecution("run-1")
+		execution.EventsJson = ""
+		execution.LedgerJson = ""
+		executions = []*workflowsv1.WorkflowExecution{execution}
 	}
 	total := int32(0)
 	for _, page := range h.executionPages {
@@ -120,7 +119,7 @@ func (h *workflowsHandler) ListWorkflowExecutions(_ context.Context, req *connec
 }
 
 func (h *workflowsHandler) GetWorkflowExecution(_ context.Context, req *connect.Request[workflowsv1.GetWorkflowExecutionRequest]) (*connect.Response[workflowsv1.GetWorkflowExecutionResponse], error) {
-	h.getRunRequests = append(h.getRunRequests, req.Msg.GetExecutionId())
+	h.getRunRequests = append(h.getRunRequests, req.Msg)
 	status := "completed"
 	if h.pendingRun {
 		status = "running"
@@ -278,8 +277,8 @@ func TestPublishResolvesNameAndPrintsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if handler.publishedID != "wf-1" {
-		t.Fatalf("published ID = %q", handler.publishedID)
+	if handler.publishRequest == nil || handler.publishRequest.GetId() != "wf-1" || handler.publishRequest.GetTenantId() != "" {
+		t.Fatalf("publish request = %#v", handler.publishRequest)
 	}
 	for _, want := range []string{"support", "wf-1", "true"} {
 		if !strings.Contains(out, want) {
@@ -309,15 +308,15 @@ func TestUnpublishRequiresConfirmationAndHonorsYes(t *testing.T) {
 			t.Fatalf("unpublish without confirmation error = %v", err)
 		}
 	})
-	if handler.unpublishedID != "" {
-		t.Fatalf("unpublish ran without confirmation for %q", handler.unpublishedID)
+	if handler.unpublishRequest != nil {
+		t.Fatalf("unpublish ran without confirmation: %#v", handler.unpublishRequest)
 	}
 	jsonOut, _, err := executeWorkflows(t, server.URL, nil, "--yes", "-o", "json", "unpublish", "support")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if handler.unpublishedID != "wf-1" {
-		t.Fatalf("unpublished ID = %q", handler.unpublishedID)
+	if handler.unpublishRequest == nil || handler.unpublishRequest.GetId() != "wf-1" || handler.unpublishRequest.GetTenantId() != "" {
+		t.Fatalf("unpublish request = %#v", handler.unpublishRequest)
 	}
 	var decoded map[string]any
 	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
@@ -325,6 +324,15 @@ func TestUnpublishRequiresConfirmationAndHonorsYes(t *testing.T) {
 	}
 	if decoded["name"] != "support" || decoded["id"] != "wf-1" || decoded["published"] != false {
 		t.Fatalf("unpublish JSON = %#v", decoded)
+	}
+	table, _, err := executeWorkflows(t, server.URL, nil, "--yes", "unpublish", "wf-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"NAME", "ID", "PUBLISHED", "support", "wf-1", "false"} {
+		if !strings.Contains(table, want) {
+			t.Fatalf("unpublish table missing %q:\n%s", want, table)
+		}
 	}
 }
 
@@ -335,7 +343,7 @@ func TestRunsResolvesNameAndPrintsTableAndJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(handler.listRunRequests) != 1 || handler.listRunRequests[0].GetWorkflowId() != "wf-1" || handler.listRunRequests[0].GetPageSize() != 20 {
+	if len(handler.listRunRequests) != 1 || handler.listRunRequests[0].GetWorkflowId() != "wf-1" || handler.listRunRequests[0].GetPageSize() != 20 || handler.listRunRequests[0].GetTenantId() != "" {
 		t.Fatalf("list run requests = %#v", handler.listRunRequests)
 	}
 	for _, want := range []string{"RUN ID", "STATUS", "TRIGGER", "STARTED", "DURATION", "TOKENS", "ERROR", "run-1", "failed", "manual", "1.5s"} {
@@ -371,6 +379,9 @@ func TestRunsResolvesNameAndPrintsTableAndJSON(t *testing.T) {
 	}
 	if !strings.Contains(verboseOut, "events_json") || !strings.Contains(verboseOut, "ledger_json") {
 		t.Fatalf("verbose runs JSON = %s", verboseOut)
+	}
+	if len(handler.getRunRequests) != 1 || handler.getRunRequests[0].GetExecutionId() != "run-1" || handler.getRunRequests[0].GetTenantId() != "" {
+		t.Fatalf("verbose get run requests = %#v", handler.getRunRequests)
 	}
 }
 
@@ -416,7 +427,7 @@ func TestRunsGetPrintsExecutionDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(handler.getRunRequests) != 1 || handler.getRunRequests[0] != "run-1" {
+	if len(handler.getRunRequests) != 1 || handler.getRunRequests[0].GetExecutionId() != "run-1" || handler.getRunRequests[0].GetTenantId() != "" {
 		t.Fatalf("get run requests = %#v", handler.getRunRequests)
 	}
 	for _, want := range []string{"Status", "Trigger", "Started", "Completed", "Duration", "Model", "Provider", "Tokens", "Input messages", "Output", "Error", "gpt-test", "test-provider", "hello", "persisted answer"} {
@@ -440,14 +451,24 @@ func TestRunsGetPrintsExecutionDetails(t *testing.T) {
 
 func TestReplaySendsRunIDAndSupportsWait(t *testing.T) {
 	handler := &workflowsHandler{}
-	jsonOut, _, err := executeWorkflows(t, newWorkflowsServer(t, handler).URL, nil, "-o", "json", "replay", "run-1", "--wait")
+	server := newWorkflowsServer(t, handler)
+	table, _, err := executeWorkflows(t, server.URL, nil, "replay", "run-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if handler.replayRequest == nil || handler.replayRequest.GetExecutionId() != "run-1" {
+	for _, want := range []string{"RUN ID", "STATUS", "run-replayed", "completed"} {
+		if !strings.Contains(table, want) {
+			t.Fatalf("replay table missing %q:\n%s", want, table)
+		}
+	}
+	jsonOut, _, err := executeWorkflows(t, server.URL, nil, "-o", "json", "replay", "run-1", "--wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.replayRequest == nil || handler.replayRequest.GetExecutionId() != "run-1" || handler.replayRequest.GetTenantId() != "" {
 		t.Fatalf("replay request = %#v", handler.replayRequest)
 	}
-	if len(handler.getRunRequests) != 1 || handler.getRunRequests[0] != "run-replayed" {
+	if len(handler.getRunRequests) != 1 || handler.getRunRequests[0].GetExecutionId() != "run-replayed" || handler.getRunRequests[0].GetTenantId() != "" {
 		t.Fatalf("wait requests = %#v", handler.getRunRequests)
 	}
 	var decoded map[string]any

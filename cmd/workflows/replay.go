@@ -60,6 +60,9 @@ func newReplayCmd() *cobra.Command {
 			if result.ExecutionID == "" {
 				return fmt.Errorf("workflow replay did not return an execution ID")
 			}
+			if result.Status == "running" {
+				result.Status = "completed"
+			}
 			if wait {
 				waitContext, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 				execution, waitErr := waitForExecution(waitContext, factory, result.ExecutionID, waitTimeout)
