@@ -58,7 +58,7 @@ Upgrade later with `brew upgrade evs`.
 curl -fsSL https://get.everstack.ai/install.sh | bash
 ```
 
-The script auto-detects your OS and architecture, downloads the binary, verifies the SHA256 checksum, and installs it to `/usr/local/bin`.
+The script auto-detects your OS and architecture, downloads the binary, verifies the SHA256 checksum, and installs it to `~/.local/bin`. It never asks for `sudo`. If that directory is not on your `PATH`, the script adds it to your shell startup file (zsh, bash or fish) and tells you to open a new terminal.
 
 ```bash
 evs --version
@@ -77,15 +77,16 @@ evs --version
 | Flag | Description | Default |
 | --- | --- | --- |
 | `--version` | Install a specific version (`vX.Y.Z`) or `latest` | `latest` |
-| `--bin-dir` | Installation directory | `/usr/local/bin` |
+| `--bin-dir` | Installation directory (or set `EVS_INSTALL_DIR`) | `~/.local/bin` |
+| `--no-modify-path` | Do not add the install directory to your shell startup file | `false` |
 | `--no-verify` | Skip SHA256 checksum verification | `false` |
 
 ```bash
 # Install a specific version
 curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.1.22
 
-# Install to a custom directory (no sudo needed)
-curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/.local/bin
+# Install to a directory of your choice
+curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/bin
 ```
 
 Available versions are listed at

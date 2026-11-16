@@ -4,19 +4,40 @@
 # Usage:
 #   curl -fsSL https://get.everstack.ai/install.sh | bash
 #   curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.2.1
-#   curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/.local/bin
+#   curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/bin
 #
-# Flags:
-#   --version <vX.Y.Z|latest>    Version to install (default: latest)
-#   --bin-dir <path>             Install directory (default: /usr/local/bin)
-#   --no-verify                  Skip SHA256 checksum verification
-#   --check-version <vX.Y.Z>     Validate release eligibility and exit
-#   -h, --help                   Show this message
+# The installer never asks for sudo. It installs to ~/.local/bin unless told
+# otherwise, and adds that directory to your shell's PATH if it is missing.
 
 set -euo pipefail
 
+usage() {
+  cat <<'USAGE'
+Install the Everstack CLI (evs).
+
+Usage:
+  curl -fsSL https://get.everstack.ai/install.sh | bash
+  curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.2.1
+  curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/bin
+
+Flags:
+  --version <vX.Y.Z|latest>    Version to install (default: latest)
+  --bin-dir <path>             Install directory (default: ~/.local/bin, or
+                               $EVS_INSTALL_DIR when set)
+  --no-modify-path             Do not add the install directory to your shell
+                               startup file
+  --no-verify                  Skip SHA256 checksum verification
+  --check-version <vX.Y.Z>     Validate release eligibility and exit
+  -h, --help                   Show this message
+
+The installer never asks for sudo.
+USAGE
+}
+
 VERSION=""
-BIN_DIR="/usr/local/bin"
+BIN_DIR=""
+BIN_DIR_EXPLICIT=0
+MODIFY_PATH=1
 VERIFY=1
 CHECK_VERSION_ONLY=0
 RELEASES_REPO="everstacklabs/everstack"
@@ -56,13 +77,15 @@ while [[ $# -gt 0 ]]; do
       VERSION="$2"; shift 2 ;;
     --bin-dir)
       [[ $# -ge 2 ]] || { echo "error: --bin-dir requires a value" >&2; exit 2; }
-      BIN_DIR="$2"; shift 2 ;;
+      [[ -n "$2" ]] || { echo "error: --bin-dir requires a value" >&2; exit 2; }
+      BIN_DIR="$2"; BIN_DIR_EXPLICIT=1; shift 2 ;;
+    --no-modify-path) MODIFY_PATH=0; shift ;;
     --no-verify) VERIFY=0; shift ;;
     --check-version)
       [[ $# -ge 2 ]] || { echo "error: --check-version requires a value" >&2; exit 2; }
       VERSION="$2"; CHECK_VERSION_ONLY=1; shift 2 ;;
     -h|--help)
-      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      usage
       exit 0 ;;
     *) echo "Unknown flag: $1" >&2; exit 1 ;;
   esac
@@ -100,6 +123,39 @@ case "$arch" in
   arm64|aarch64) arch="arm64" ;;
   *) echo "error: unsupported architecture: $arch" >&2; exit 1 ;;
 esac
+
+# Pick the install directory. Order: --bin-dir, $EVS_INSTALL_DIR, the directory
+# of an evs this installer put somewhere we can still write (so an upgrade
+# replaces it instead of leaving two copies), then ~/.local/bin.
+path_has_dir() {
+  case ":${PATH}:" in
+    *":$1:"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if [[ "$BIN_DIR_EXPLICIT" -eq 0 && -n "${EVS_INSTALL_DIR:-}" ]]; then
+  BIN_DIR="$EVS_INSTALL_DIR"
+  BIN_DIR_EXPLICIT=1
+fi
+
+EXISTING_EVS=$(command -v evs 2>/dev/null || true)
+if [[ -z "$BIN_DIR" && -n "$EXISTING_EVS" && "$EXISTING_EVS" == /* ]]; then
+  existing_dir=$(dirname "$EXISTING_EVS")
+  # A symlink is a package manager's copy (Homebrew links into its Cellar);
+  # leave that one to the package manager.
+  if [[ ! -L "$EXISTING_EVS" && -w "$existing_dir" && -w "$EXISTING_EVS" ]]; then
+    BIN_DIR="$existing_dir"
+  fi
+fi
+
+if [[ -z "$BIN_DIR" ]]; then
+  if [[ -z "${HOME:-}" ]]; then
+    echo "error: HOME is not set; pass --bin-dir <path>" >&2
+    exit 1
+  fi
+  BIN_DIR="${HOME}/.local/bin"
+fi
 
 ARCHIVE="everstack-${os}-${arch}.gz"
 BASE_URL="https://github.com/${RELEASES_REPO}/releases/download/${VERSION}"
@@ -153,41 +209,99 @@ fi
 gunzip -c "${tmpdir}/${ARCHIVE}" > "${tmpdir}/evs"
 chmod +x "${tmpdir}/evs"
 
-# Create the target dir as the current user first. A not-yet-existing but
-# creatable dir (e.g. ~/.local/bin) would otherwise fail the -w test below
-# and needlessly escalate to sudo.
-mkdir -p "$BIN_DIR" 2>/dev/null || true
-
-# Fall back to sudo only if the dir still isn't writable (e.g. the default
-# /usr/local/bin, which is root-owned on macOS).
-SUDO=""
-if [[ ! -w "$BIN_DIR" ]]; then
-  if command -v sudo >/dev/null 2>&1; then
-    SUDO="sudo"
-    echo "Requesting sudo to install to ${BIN_DIR}..."
-  else
-    echo "error: ${BIN_DIR} is not writable and sudo is not available" >&2
-    echo "Re-run with --bin-dir pointing to a writable directory, e.g.:" >&2
-    echo "  curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/.local/bin" >&2
-    exit 1
-  fi
+# Install as the current user. This script never escalates: a directory we
+# cannot write is an error with a way forward, not a password prompt.
+if ! mkdir -p "$BIN_DIR" 2>/dev/null || [[ ! -w "$BIN_DIR" ]]; then
+  echo "error: cannot write to ${BIN_DIR}" >&2
+  echo "Choose a directory you own, for example:" >&2
+  echo "  curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/.local/bin" >&2
+  exit 1
 fi
+BIN_DIR=$(cd "$BIN_DIR" && pwd)
 
-$SUDO mkdir -p "$BIN_DIR"
-$SUDO install -m 0755 "${tmpdir}/evs" "${BIN_DIR}/evs"
+install -m 0755 "${tmpdir}/evs" "${BIN_DIR}/evs"
 
 # Keep 'everstack' as a backward-compatible alias
 if [[ ! -e "${BIN_DIR}/everstack" ]]; then
-  $SUDO ln -sf "${BIN_DIR}/evs" "${BIN_DIR}/everstack" 2>/dev/null || true
+  ln -sf "${BIN_DIR}/evs" "${BIN_DIR}/everstack" 2>/dev/null || true
 fi
 
-# Confirm installed version
 echo ""
-if command -v "${BIN_DIR}/evs" >/dev/null 2>&1; then
-  "${BIN_DIR}/evs" --version 2>/dev/null || echo "Installed ${VERSION}"
-else
-  echo "Installed ${VERSION} to ${BIN_DIR}/evs"
-  echo "Make sure ${BIN_DIR} is in your PATH."
+"${BIN_DIR}/evs" --version 2>/dev/null || echo "Installed ${VERSION}"
+echo "Installed to ${BIN_DIR}/evs"
+
+# Make `evs` reachable. Only the default location is added to a startup file;
+# a directory the caller chose is the caller's to manage.
+NEED_NEW_SHELL=0
+if ! path_has_dir "$BIN_DIR"; then
+  # Written with a literal $HOME so the line survives a moved home directory.
+  path_entry="$BIN_DIR"
+  if [[ -n "${HOME:-}" && "$BIN_DIR" == "${HOME}"/* ]]; then
+    path_entry="\$HOME${BIN_DIR#"${HOME}"}"
+  fi
+  export_line="export PATH=\"${path_entry}:\$PATH\""
+
+  rc_file=""
+  rc_line="$export_line"
+  if [[ "$MODIFY_PATH" -eq 1 && "$BIN_DIR_EXPLICIT" -eq 0 && -n "${HOME:-}" ]]; then
+    case "$(basename "${SHELL:-}")" in
+      zsh)  rc_file="${ZDOTDIR:-$HOME}/.zshrc" ;;
+      bash)
+        if [[ "$os" == "darwin" ]]; then
+          rc_file="${HOME}/.bash_profile"
+        else
+          rc_file="${HOME}/.bashrc"
+        fi ;;
+      fish)
+        rc_file="${HOME}/.config/fish/conf.d/evs.fish"
+        rc_line="fish_add_path \"${path_entry}\"" ;;
+    esac
+  fi
+
+  echo ""
+  if [[ -n "$rc_file" ]]; then
+    if [[ -f "$rc_file" ]] && grep -Fq "$rc_line" "$rc_file"; then
+      echo "${BIN_DIR} is already set up in ${rc_file}."
+      NEED_NEW_SHELL=1
+    elif mkdir -p "$(dirname "$rc_file")" 2>/dev/null \
+        && printf '\n# Everstack CLI\n%s\n' "$rc_line" >> "$rc_file" 2>/dev/null; then
+      echo "Added ${BIN_DIR} to your PATH in ${rc_file}."
+      NEED_NEW_SHELL=1
+    else
+      rc_file=""
+    fi
+  fi
+  if [[ -z "$rc_file" ]]; then
+    echo "${BIN_DIR} is not on your PATH. Add this line to your shell startup file:"
+    echo "  ${export_line}"
+  else
+    echo "Open a new terminal, or run this now:"
+    echo "  ${export_line}"
+  fi
+fi
+
+# An older copy elsewhere on PATH may keep answering to `evs`.
+if [[ -n "$EXISTING_EVS" && "$EXISTING_EVS" != "${BIN_DIR}/evs" ]]; then
+  hash -r 2>/dev/null || true
+  resolved=$(command -v evs 2>/dev/null || true)
+  echo ""
+  if [[ "$resolved" == "${BIN_DIR}/evs" ]]; then
+    echo "Note: an older evs is still installed at ${EXISTING_EVS}. The new one is used."
+  elif path_has_dir "$BIN_DIR"; then
+    echo "Note: an older evs at ${EXISTING_EVS} comes first on your PATH and is still the one that runs."
+    if [[ -L "$EXISTING_EVS" ]]; then
+      echo "A package manager installed it. Upgrade it there, or uninstall it to use this copy."
+    elif [[ -w "$(dirname "$EXISTING_EVS")" ]]; then
+      echo "Remove it to use the new one:"
+      echo "  rm ${EXISTING_EVS}"
+    else
+      echo "Remove it to use the new one (that directory needs administrator rights):"
+      echo "  sudo rm ${EXISTING_EVS}"
+    fi
+  else
+    echo "Note: an older evs is still installed at ${EXISTING_EVS}."
+    echo "The new one takes over in a new terminal, once ${BIN_DIR} is first on your PATH."
+  fi
 fi
 
 echo ""
