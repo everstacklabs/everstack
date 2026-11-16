@@ -492,6 +492,17 @@ func TestPresignedURLRequiresHTTPSExceptLoopback(t *testing.T) {
 	if _, err := validatePresignedURL("http://storage.example.test/object?secret=value"); err == nil || !strings.Contains(err.Error(), "plain HTTP") || strings.Contains(err.Error(), "secret=value") {
 		t.Fatalf("err=%v", err)
 	}
+	original, err := validatePresignedURL("http://localhost/object")
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirect, err := http.NewRequest(http.MethodGet, "http://storage.example.test/object", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transferRedirectPolicy(original)(redirect, []*http.Request{{URL: original}}); err == nil {
+		t.Fatal("allowed a loopback presigned URL to redirect to non-loopback HTTP")
+	}
 }
 
 func TestFilesDownloadIdleTimeoutNamesStageWithoutURL(t *testing.T) {

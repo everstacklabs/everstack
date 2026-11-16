@@ -731,7 +731,7 @@ func validatePresignedURL(value string) (*url.URL, error) {
 	return nil, errors.New("storage service returned a presigned URL with an unsupported scheme")
 }
 
-func transferRedirectPolicy(original *url.URL) func(*http.Request, []*http.Request) error {
+func transferRedirectPolicy(_ *url.URL) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
@@ -739,7 +739,7 @@ func transferRedirectPolicy(original *url.URL) func(*http.Request, []*http.Reque
 		if strings.EqualFold(req.URL.Scheme, "https") {
 			return nil
 		}
-		if original != nil && strings.EqualFold(original.Scheme, "http") && isLocalhost(original.Hostname()) {
+		if strings.EqualFold(req.URL.Scheme, "http") && isLocalhost(req.URL.Hostname()) {
 			return nil
 		}
 		return errors.New("refusing to follow an insecure redirect")
