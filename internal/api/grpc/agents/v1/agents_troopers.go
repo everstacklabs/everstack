@@ -215,6 +215,9 @@ func (s *Server) GetTrooper(ctx context.Context, req *connect.Request[agentspb.G
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetId()); err != nil {
+		return nil, err
+	}
 
 	q := troopersquery.NewGetTrooperByIDQuery(req.Msg.GetId(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
@@ -559,6 +562,19 @@ func (s *Server) CreateTrooperLink(ctx context.Context, req *connect.Request[age
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetSourceTrooperId()); err != nil {
+		return nil, err
+	}
+	switch strings.ToLower(strings.TrimSpace(req.Msg.GetTargetType())) {
+	case "agent":
+		if _, err := s.requireOwnedAgent(ctx, req.Msg.GetTargetId(), tenantID); err != nil {
+			return nil, err
+		}
+	case "trooper":
+		if err := s.requireOwnedTrooper(ctx, req.Msg.GetTargetId()); err != nil {
+			return nil, err
+		}
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	var config map[string]interface{}
@@ -606,6 +622,9 @@ func (s *Server) ListTrooperLinks(ctx context.Context, req *connect.Request[agen
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetTrooperId()); err != nil {
+		return nil, err
+	}
 
 	q := troopersquery.NewListTrooperLinksQuery(tenantID, req.Msg.GetTrooperId())
 	res, err := sys.QueryBus.Execute(ctx, q)
@@ -647,6 +666,9 @@ func (s *Server) DeleteTrooperLink(ctx context.Context, req *connect.Request[age
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnedTrooperLink(ctx, req.Msg.GetLinkId(), tenantID); err != nil {
+		return nil, err
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := trooperscmd.NewDeleteTrooperLinkCommand(req.Msg.GetLinkId(), tenantID, userID, "")
@@ -673,6 +695,12 @@ func (s *Server) BindChannelToTrooper(ctx context.Context, req *connect.Request[
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetTrooperId()); err != nil {
+		return nil, err
+	}
+	if err := s.requireOwnedChannelConfig(ctx, req.Msg.GetChannelConfigId(), tenantID); err != nil {
 		return nil, err
 	}
 	userID := contextkeys.GetUserID(ctx)
@@ -725,6 +753,12 @@ func (s *Server) UnbindChannelFromTrooper(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetTrooperId()); err != nil {
+		return nil, err
+	}
+	if err := s.requireOwnedChannelConfig(ctx, req.Msg.GetChannelConfigId(), tenantID); err != nil {
+		return nil, err
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := trooperscmd.NewUnbindChannelCommand(
@@ -753,6 +787,9 @@ func (s *Server) ListTrooperChannelBindings(ctx context.Context, req *connect.Re
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetTrooperId()); err != nil {
 		return nil, err
 	}
 
@@ -786,6 +823,23 @@ func (s *Server) ListTrooperChannelBindings(ctx context.Context, req *connect.Re
 		Bindings: protos,
 		Total:    int32(len(protos)),
 	}), nil
+}
+
+func (s *Server) requireOwnedTrooperLink(ctx context.Context, linkID, tenantID string) error {
+	if linkID == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("link_id is required"))
+	}
+	if s.db == nil {
+		return connect.NewError(connect.CodeInternal, errors.New("database not available"))
+	}
+	var owned bool
+	if err := s.db.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM trooper_links WHERE id = $1 AND tenant_id = $2)`, linkID, tenantID); err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	if !owned {
+		return connect.NewError(connect.CodeNotFound, errors.New("trooper link not found"))
+	}
+	return nil
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────

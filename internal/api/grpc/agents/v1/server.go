@@ -139,10 +139,11 @@ type Server struct {
 	projectRuntime agentprojectruntime.Runner
 
 	// Agent trigger store and executor (may be nil if not configured)
-	triggerStore    agenttrigger.Store
-	triggerExecutor *agenttrigger.Executor
-	runCronNow      func(context.Context, int64, string) error
-	steerSession    func(string, string, agentrt.SteerMessage) error
+	triggerStore         agenttrigger.Store
+	triggerExecutor      *agenttrigger.Executor
+	runCronNow           func(context.Context, int64, string) error
+	steerSession         func(string, string, agentrt.SteerMessage) error
+	requireChannelConfig func(context.Context, string, string) error
 
 	// Branch store for persisting full conversation traces (may be nil)
 	branchStore *agentrt.BranchStore
