@@ -214,7 +214,9 @@ func TestDoctorNamesTheUpgradeCommandWhenBehind(t *testing.T) {
 	latestVersion = func(context.Context) (string, error) { return "v1.2.4", nil }
 	currentVersion = func() string { return "v1.2.3" }
 	upgradeCommand = func() string { return "brew upgrade everstacklabs/tap/evs" }
-	t.Cleanup(func() { latestVersion, currentVersion, upgradeCommand = previousLatest, previousCurrent, previousUpgrade })
+	t.Cleanup(func() {
+		latestVersion, currentVersion, upgradeCommand = previousLatest, previousCurrent, previousUpgrade
+	})
 
 	got := checkVersion(context.Background())
 	if got.Status != "warn" || got.Fix != "Run `brew upgrade everstacklabs/tap/evs`." {
