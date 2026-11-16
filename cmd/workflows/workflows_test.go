@@ -25,13 +25,19 @@ const workflowSecret = "workflow-secret-token"
 
 type workflowsHandler struct {
 	workflowsconnect.UnimplementedWorkflowsServiceHandler
-	empty       bool
-	created     *workflowsv1.CreateWorkflowRequest
-	updated     *workflowsv1.UpdateWorkflowRequest
-	deletedID   string
-	runRequest  *workflowsv1.ExecuteWorkflowRequest
-	getRequests []string
-	pendingRun  bool
+	empty            bool
+	created          *workflowsv1.CreateWorkflowRequest
+	updated          *workflowsv1.UpdateWorkflowRequest
+	deletedID        string
+	publishRequest   *workflowsv1.PublishWorkflowRequest
+	unpublishRequest *workflowsv1.UnpublishWorkflowRequest
+	runRequest       *workflowsv1.ExecuteWorkflowRequest
+	replayRequest    *workflowsv1.ReplayWorkflowExecutionRequest
+	getRequests      []string
+	listRunRequests  []*workflowsv1.ListWorkflowExecutionsRequest
+	getRunRequests   []*workflowsv1.GetWorkflowExecutionRequest
+	executionPages   map[int32][]*workflowsv1.WorkflowExecution
+	pendingRun       bool
 }
 
 func testWorkflow() *workflowsv1.Workflow {
@@ -73,17 +79,68 @@ func (h *workflowsHandler) DeleteWorkflow(_ context.Context, req *connect.Reques
 	return connect.NewResponse(&workflowsv1.DeleteWorkflowResponse{Success: true, Message: "deleted"}), nil
 }
 
+func (h *workflowsHandler) PublishWorkflow(_ context.Context, req *connect.Request[workflowsv1.PublishWorkflowRequest]) (*connect.Response[workflowsv1.PublishWorkflowResponse], error) {
+	h.publishRequest = req.Msg
+	return connect.NewResponse(&workflowsv1.PublishWorkflowResponse{Workflow: &workflowsv1.Workflow{Id: req.Msg.GetId(), Enabled: true}, PublishedVersion: 3}), nil
+}
+
+func (h *workflowsHandler) UnpublishWorkflow(_ context.Context, req *connect.Request[workflowsv1.UnpublishWorkflowRequest]) (*connect.Response[workflowsv1.UnpublishWorkflowResponse], error) {
+	h.unpublishRequest = req.Msg
+	return connect.NewResponse(&workflowsv1.UnpublishWorkflowResponse{Workflow: &workflowsv1.Workflow{Id: req.Msg.GetId(), Enabled: false}}), nil
+}
+
 func (h *workflowsHandler) ExecuteWorkflow(_ context.Context, req *connect.Request[workflowsv1.ExecuteWorkflowRequest], stream *connect.ServerStream[workflowsv1.ExecuteWorkflowEvent]) error {
 	h.runRequest = req.Msg
 	return stream.Send(&workflowsv1.ExecuteWorkflowEvent{Type: "done", ChunkContent: "answer", Data: map[string]string{"execution_id": "exec-1"}})
 }
 
-func (h *workflowsHandler) GetWorkflowExecution(context.Context, *connect.Request[workflowsv1.GetWorkflowExecutionRequest]) (*connect.Response[workflowsv1.GetWorkflowExecutionResponse], error) {
+func (h *workflowsHandler) ReplayWorkflowExecution(_ context.Context, req *connect.Request[workflowsv1.ReplayWorkflowExecutionRequest], stream *connect.ServerStream[workflowsv1.ExecuteWorkflowEvent]) error {
+	h.replayRequest = req.Msg
+	return stream.Send(&workflowsv1.ExecuteWorkflowEvent{Type: "node.completed", Data: map[string]string{"execution_id": "run-replayed"}})
+}
+
+func (h *workflowsHandler) ListWorkflowExecutions(_ context.Context, req *connect.Request[workflowsv1.ListWorkflowExecutionsRequest]) (*connect.Response[workflowsv1.ListWorkflowExecutionsResponse], error) {
+	h.listRunRequests = append(h.listRunRequests, req.Msg)
+	executions := h.executionPages[req.Msg.GetOffset()]
+	if h.executionPages == nil {
+		execution := testExecution("run-1")
+		execution.EventsJson = ""
+		execution.LedgerJson = ""
+		executions = []*workflowsv1.WorkflowExecution{execution}
+	}
+	total := int32(0)
+	for _, page := range h.executionPages {
+		total += int32(len(page))
+	}
+	if h.executionPages == nil {
+		total = int32(len(executions))
+	}
+	return connect.NewResponse(&workflowsv1.ListWorkflowExecutionsResponse{Executions: executions, Total: total}), nil
+}
+
+func (h *workflowsHandler) GetWorkflowExecution(_ context.Context, req *connect.Request[workflowsv1.GetWorkflowExecutionRequest]) (*connect.Response[workflowsv1.GetWorkflowExecutionResponse], error) {
+	h.getRunRequests = append(h.getRunRequests, req.Msg)
 	status := "completed"
 	if h.pendingRun {
 		status = "running"
 	}
-	return connect.NewResponse(&workflowsv1.GetWorkflowExecutionResponse{Execution: &workflowsv1.WorkflowExecution{Id: "exec-1", WorkflowId: "wf-1", Status: status, OutputContent: "persisted answer"}}), nil
+	execution := testExecution(req.Msg.GetExecutionId())
+	execution.Status = status
+	execution.OutputContent = "persisted answer"
+	return connect.NewResponse(&workflowsv1.GetWorkflowExecutionResponse{Execution: execution}), nil
+}
+
+func testExecution(id string) *workflowsv1.WorkflowExecution {
+	return &workflowsv1.WorkflowExecution{
+		Id: id, WorkflowId: "wf-1", TriggerType: "manual", Status: "failed",
+		InputMessages: []*workflowsv1.ChatMessage{{Role: "user", Content: "hello"}},
+		OutputContent: "answer", ResolvedModel: "gpt-test", ResolvedProvider: "test-provider",
+		PromptTokens: 7, CompletionTokens: 5, TotalTokens: 12,
+		ErrorMessage: "this error message is deliberately longer than sixty characters so truncation is covered",
+		StartedAt:    time.Date(2026, time.November, 16, 12, 30, 0, 0, time.UTC).UnixMilli(),
+		CompletedAt:  time.Date(2026, time.November, 16, 12, 30, 1, 500000000, time.UTC).UnixMilli(),
+		DurationMs:   1500, EventsJson: `[{"type":"done"}]`, LedgerJson: `[{"node":"answer"}]`,
+	}
 }
 
 func (h *workflowsHandler) GetWorkflowVersionHistory(context.Context, *connect.Request[workflowsv1.GetWorkflowVersionHistoryRequest]) (*connect.Response[workflowsv1.GetWorkflowVersionHistoryResponse], error) {
@@ -210,6 +267,216 @@ func TestDeleteRequiresConfirmationAndHonorsYes(t *testing.T) {
 	}
 	if handler.deletedID != "wf-1" || !strings.Contains(out, "Deleted workflow") {
 		t.Fatalf("deleted ID = %q, output = %q", handler.deletedID, out)
+	}
+}
+
+func TestPublishResolvesNameAndPrintsState(t *testing.T) {
+	handler := &workflowsHandler{}
+	server := newWorkflowsServer(t, handler)
+	out, _, err := executeWorkflows(t, server.URL, nil, "publish", "support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.publishRequest == nil || handler.publishRequest.GetId() != "wf-1" || handler.publishRequest.GetTenantId() != "" {
+		t.Fatalf("publish request = %#v", handler.publishRequest)
+	}
+	for _, want := range []string{"support", "wf-1", "true"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("publish output missing %q: %s", want, out)
+		}
+	}
+
+	jsonOut, _, err := executeWorkflows(t, server.URL, nil, "-o", "json", "publish", "wf-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
+		t.Fatalf("decode publish JSON: %v\n%s", err, jsonOut)
+	}
+	if decoded["name"] != "support" || decoded["id"] != "wf-1" || decoded["published"] != true {
+		t.Fatalf("publish JSON = %#v", decoded)
+	}
+}
+
+func TestUnpublishRequiresConfirmationAndHonorsYes(t *testing.T) {
+	handler := &workflowsHandler{}
+	server := newWorkflowsServer(t, handler)
+	withClosedStdin(t, func() {
+		_, _, err := executeWorkflows(t, server.URL, nil, "unpublish", "support")
+		if err == nil || !strings.Contains(err.Error(), "cancelled") {
+			t.Fatalf("unpublish without confirmation error = %v", err)
+		}
+	})
+	if handler.unpublishRequest != nil {
+		t.Fatalf("unpublish ran without confirmation: %#v", handler.unpublishRequest)
+	}
+	jsonOut, _, err := executeWorkflows(t, server.URL, nil, "--yes", "-o", "json", "unpublish", "support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.unpublishRequest == nil || handler.unpublishRequest.GetId() != "wf-1" || handler.unpublishRequest.GetTenantId() != "" {
+		t.Fatalf("unpublish request = %#v", handler.unpublishRequest)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
+		t.Fatalf("decode unpublish JSON: %v\n%s", err, jsonOut)
+	}
+	if decoded["name"] != "support" || decoded["id"] != "wf-1" || decoded["published"] != false {
+		t.Fatalf("unpublish JSON = %#v", decoded)
+	}
+	table, _, err := executeWorkflows(t, server.URL, nil, "--yes", "unpublish", "wf-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"NAME", "ID", "PUBLISHED", "support", "wf-1", "false"} {
+		if !strings.Contains(table, want) {
+			t.Fatalf("unpublish table missing %q:\n%s", want, table)
+		}
+	}
+}
+
+func TestRunsResolvesNameAndPrintsTableAndJSON(t *testing.T) {
+	handler := &workflowsHandler{}
+	server := newWorkflowsServer(t, handler)
+	table, _, err := executeWorkflows(t, server.URL, nil, "runs", "support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(handler.listRunRequests) != 1 || handler.listRunRequests[0].GetWorkflowId() != "wf-1" || handler.listRunRequests[0].GetPageSize() != 20 || handler.listRunRequests[0].GetTenantId() != "" {
+		t.Fatalf("list run requests = %#v", handler.listRunRequests)
+	}
+	for _, want := range []string{"RUN ID", "STATUS", "TRIGGER", "STARTED", "DURATION", "TOKENS", "ERROR", "run-1", "failed", "manual", "1.5s"} {
+		if !strings.Contains(table, want) {
+			t.Fatalf("runs table missing %q:\n%s", want, table)
+		}
+	}
+	if strings.Contains(table, "truncation is covered") {
+		t.Fatalf("runs table did not truncate the error: %s", table)
+	}
+
+	jsonOut, _, err := executeWorkflows(t, server.URL, nil, "-o", "json", "runs", "support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
+		t.Fatalf("decode runs JSON: %v\n%s", err, jsonOut)
+	}
+	if len(decoded) != 1 || decoded[0]["id"] != "run-1" || decoded[0]["total_tokens"] != float64(12) {
+		t.Fatalf("runs JSON = %#v", decoded)
+	}
+	if _, ok := decoded[0]["events_json"]; ok {
+		t.Fatalf("runs JSON contains events_json: %s", jsonOut)
+	}
+	if _, ok := decoded[0]["ledger_json"]; ok {
+		t.Fatalf("runs JSON contains ledger_json: %s", jsonOut)
+	}
+
+	verboseOut, _, err := executeWorkflows(t, server.URL, nil, "-o", "json", "runs", "support", "--verbose")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(verboseOut, "events_json") || !strings.Contains(verboseOut, "ledger_json") {
+		t.Fatalf("verbose runs JSON = %s", verboseOut)
+	}
+	if len(handler.getRunRequests) != 1 || handler.getRunRequests[0].GetExecutionId() != "run-1" || handler.getRunRequests[0].GetTenantId() != "" {
+		t.Fatalf("verbose get run requests = %#v", handler.getRunRequests)
+	}
+}
+
+func TestRunsValidatesStatusBeforeCallingServer(t *testing.T) {
+	handler := &workflowsHandler{}
+	_, _, err := executeWorkflows(t, newWorkflowsServer(t, handler).URL, nil, "runs", "support", "--status", "queued")
+	if err == nil || !strings.Contains(err.Error(), "running, completed, or failed") {
+		t.Fatalf("invalid status error = %v", err)
+	}
+	if len(handler.listRunRequests) != 0 {
+		t.Fatalf("list run requests = %#v", handler.listRunRequests)
+	}
+}
+
+func TestRunsPaginatesUntilLimit(t *testing.T) {
+	handler := &workflowsHandler{executionPages: map[int32][]*workflowsv1.WorkflowExecution{
+		0: {testExecution("run-1"), testExecution("run-2")},
+		2: {testExecution("run-3"), testExecution("run-4")},
+	}}
+	jsonOut, _, err := executeWorkflows(t, newWorkflowsServer(t, handler).URL, nil, "-o", "json", "runs", "support", "--limit", "3", "--status", "completed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
+		t.Fatalf("decode paginated runs JSON: %v\n%s", err, jsonOut)
+	}
+	if len(decoded) != 3 {
+		t.Fatalf("runs count = %d, output = %s", len(decoded), jsonOut)
+	}
+	if len(handler.listRunRequests) != 2 {
+		t.Fatalf("list run requests = %#v", handler.listRunRequests)
+	}
+	first, second := handler.listRunRequests[0], handler.listRunRequests[1]
+	if first.GetOffset() != 0 || first.GetPageSize() != 3 || first.GetStatusFilter() != "completed" || second.GetOffset() != 2 || second.GetPageSize() != 1 {
+		t.Fatalf("list run requests = %#v", handler.listRunRequests)
+	}
+}
+
+func TestRunsGetPrintsExecutionDetails(t *testing.T) {
+	handler := &workflowsHandler{}
+	table, _, err := executeWorkflows(t, newWorkflowsServer(t, handler).URL, nil, "runs", "get", "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(handler.getRunRequests) != 1 || handler.getRunRequests[0].GetExecutionId() != "run-1" || handler.getRunRequests[0].GetTenantId() != "" {
+		t.Fatalf("get run requests = %#v", handler.getRunRequests)
+	}
+	for _, want := range []string{"Status", "Trigger", "Started", "Completed", "Duration", "Model", "Provider", "Tokens", "Input messages", "Output", "Error", "gpt-test", "test-provider", "hello", "persisted answer"} {
+		if !strings.Contains(table, want) {
+			t.Fatalf("runs get output missing %q:\n%s", want, table)
+		}
+	}
+
+	jsonOut, _, err := executeWorkflows(t, newWorkflowsServer(t, &workflowsHandler{}).URL, nil, "-o", "json", "runs", "get", "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
+		t.Fatalf("decode run JSON: %v\n%s", err, jsonOut)
+	}
+	if decoded["id"] != "run-1" || decoded["model"] != "gpt-test" || decoded["output_content"] != "persisted answer" {
+		t.Fatalf("run JSON = %#v", decoded)
+	}
+}
+
+func TestReplaySendsRunIDAndSupportsWait(t *testing.T) {
+	handler := &workflowsHandler{}
+	server := newWorkflowsServer(t, handler)
+	table, _, err := executeWorkflows(t, server.URL, nil, "replay", "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"RUN ID", "STATUS", "run-replayed", "completed"} {
+		if !strings.Contains(table, want) {
+			t.Fatalf("replay table missing %q:\n%s", want, table)
+		}
+	}
+	jsonOut, _, err := executeWorkflows(t, server.URL, nil, "-o", "json", "replay", "run-1", "--wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.replayRequest == nil || handler.replayRequest.GetExecutionId() != "run-1" || handler.replayRequest.GetTenantId() != "" {
+		t.Fatalf("replay request = %#v", handler.replayRequest)
+	}
+	if len(handler.getRunRequests) != 1 || handler.getRunRequests[0].GetExecutionId() != "run-replayed" || handler.getRunRequests[0].GetTenantId() != "" {
+		t.Fatalf("wait requests = %#v", handler.getRunRequests)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
+		t.Fatalf("decode replay JSON: %v\n%s", err, jsonOut)
+	}
+	if decoded["execution_id"] != "run-replayed" || decoded["status"] != "completed" {
+		t.Fatalf("replay JSON = %#v", decoded)
 	}
 }
 

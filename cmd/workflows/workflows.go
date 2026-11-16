@@ -74,7 +74,7 @@ func New() *cobra.Command {
   evs workflows push support -f workflow.yaml
   evs workflows run support -d '{"messages":[{"role":"user","content":"Help me"}]}'`),
 	}
-	cmd.AddCommand(newListCmd(), newGetCmd(), newPushCmd(), newRunCmd(), newDeleteCmd(), newVersionsCmd())
+	cmd.AddCommand(newListCmd(), newGetCmd(), newPushCmd(), newRunCmd(), newDeleteCmd(), newVersionsCmd(), newPublishCmd(), newUnpublishCmd(), newRunsCmd(), newReplayCmd())
 	quiet(cmd)
 	return cmd
 }
@@ -691,6 +691,10 @@ func redactMap(values map[string]any) map[string]any {
 
 func looksSecret(key string) bool {
 	lower := strings.ToLower(key)
+	switch lower {
+	case "prompt_tokens", "completion_tokens", "total_tokens":
+		return false
+	}
 	return strings.Contains(lower, "authorization") || strings.Contains(lower, "api-key") || strings.Contains(lower, "api_key") || strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "password")
 }
 
