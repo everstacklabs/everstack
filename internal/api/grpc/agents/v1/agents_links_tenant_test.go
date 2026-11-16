@@ -318,6 +318,24 @@ func TestCreateLinksRejectUnknownTargetTypes(t *testing.T) {
 	}
 }
 
+func TestRequireOwnedChannelConfigQueriesTheTenantScope(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+	s := &Server{db: sqlx.NewDb(rawDB, "sqlmock")}
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(SELECT 1 FROM channel_configs WHERE id = $1 AND tenant_id = $2)")).
+		WithArgs("channel-1", ownerTenant).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+
+	err = s.requireOwnedChannelConfig(context.Background(), "channel-1", ownerTenant)
+	wantNotFound(t, "channel config", err)
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGetTrooperReadsTheOwnedTrooper(t *testing.T) {
 	t.Run("foreign trooper is not found", func(t *testing.T) {
 		bus := &linkSweepQueryBus{}
