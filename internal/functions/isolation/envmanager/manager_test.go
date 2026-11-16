@@ -920,3 +920,31 @@ func TestComputeEnvKeyIsDeterministicAndIdentitySensitive(t *testing.T) {
 		t.Fatal("code must affect environment key")
 	}
 }
+
+// A call cancelled mid-run (the caller went away, or the gateway is shutting
+// down) may leave its process running, so its environment is retired like a
+// timed-out one, and the result says cancelled rather than timeout.
+func TestContextCancellationRetiresEnvironmentAndReportsCancelled(t *testing.T) {
+	backend := newFakeBackend()
+	backend.dispatchStarted = make(chan struct{})
+	backend.dispatchRelease = make(chan struct{})
+	manager := New(backend, Options{IdleLifetime: time.Minute})
+	t.Cleanup(manager.Stop)
+	request := testRequest("tenant-a", "function-a", "a")
+	spec := testSpec(request.TenantID, request.FunctionID)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-backend.dispatchStarted
+		cancel()
+	}()
+
+	result, _, err := manager.Invoke(ctx, ComputeEnvKey(request), spec, request)
+	if err != nil || result == nil || result.Success || result.ErrorType != isolation.ErrorTypeCancelled {
+		t.Fatalf("invoke = result %+v err %v, want a cancelled result", result, err)
+	}
+	first := backend.createdIDs()[0]
+	if got := waitForDestroyed(t, backend, 1); len(got) != 1 || got[0] != first {
+		t.Fatalf("destroyed after cancellation = %v, want [%s]", got, first)
+	}
+}

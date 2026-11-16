@@ -121,12 +121,15 @@ type ErrorType string
 const (
 	ErrorTypeNone    ErrorType = ""
 	ErrorTypeTimeout ErrorType = "timeout"
-	ErrorTypeOOM     ErrorType = "oom"
-	ErrorTypeSyntax  ErrorType = "syntax"
-	ErrorTypeRuntime ErrorType = "runtime"
-	ErrorTypeNetwork ErrorType = "network"
-	ErrorTypeSetup   ErrorType = "setup"
-	ErrorTypePackage ErrorType = "package_install"
+	// ErrorTypeCancelled means the call was stopped before its own timeout,
+	// because the caller went away or the gateway is shutting down.
+	ErrorTypeCancelled ErrorType = "cancelled"
+	ErrorTypeOOM       ErrorType = "oom"
+	ErrorTypeSyntax    ErrorType = "syntax"
+	ErrorTypeRuntime   ErrorType = "runtime"
+	ErrorTypeNetwork   ErrorType = "network"
+	ErrorTypeSetup     ErrorType = "setup"
+	ErrorTypePackage   ErrorType = "package_install"
 )
 
 // BackendStats contains metrics about the backend.
