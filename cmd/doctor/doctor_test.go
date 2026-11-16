@@ -192,3 +192,19 @@ func TestDoctorReportsAMissingLoginOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeVersionAcceptsOnlyReleases(t *testing.T) {
+	for value, want := range map[string]string{
+		"v0.1.45":               "v0.1.45",
+		"0.1.45":                "v0.1.45",
+		"v0.1.45-12-gabc1234":   "",
+		"v0.2.0-rc.1":           "",
+		"prod/20261111T193253Z": "",
+		"abc1234":               "",
+		"":                      "",
+	} {
+		if got := normalizeVersion(value); got != want {
+			t.Errorf("normalizeVersion(%q) = %q, want %q", value, got, want)
+		}
+	}
+}

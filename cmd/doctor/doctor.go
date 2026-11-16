@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -240,6 +241,9 @@ func failed(name, detail, fix string) check {
 	return check{Name: name, Status: "fail", Detail: detail, Fix: fix}
 }
 
+// normalizeVersion returns a release version (vX.Y.Z) or "". Anything else,
+// including git describe output such as v0.1.45-12-gabc1234, is a
+// development build.
 func normalizeVersion(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -248,8 +252,10 @@ func normalizeVersion(value string) string {
 	if !strings.HasPrefix(value, "v") {
 		value = "v" + value
 	}
-	if !semver.IsValid(value) {
+	if !releaseVersion.MatchString(value) || !semver.IsValid(value) {
 		return ""
 	}
 	return value
 }
+
+var releaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)

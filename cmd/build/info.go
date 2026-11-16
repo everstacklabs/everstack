@@ -79,8 +79,11 @@ func gitDescribeExact() string {
 	return execGit("describe", "--tags", "--exact-match", "--match", "v[0-9]*")
 }
 
+// gitLatestTag describes HEAD relative to the newest release tag, for example
+// v0.1.45-12-gabc1234. The distance suffix matters: a build from a later
+// commit must not report itself as the release it started from.
 func gitLatestTag() string {
-	return execGit("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+	return execGit("describe", "--tags", "--match", "v[0-9]*")
 }
 
 func gitCommitShort() string {
