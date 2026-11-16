@@ -3537,6 +3537,9 @@ func (s *Server) SubmitReview(ctx context.Context, req *connect.Request[agentspb
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.requireOwnedReview(ctx, req.Msg.GetReviewId(), tenantID); err != nil {
+		return nil, err
+	}
 
 	action := "approve"
 	if req.Msg.GetAction() == agentspb.ApprovalAction_APPROVAL_ACTION_DENY {
@@ -3565,7 +3568,11 @@ func (s *Server) SubmitReview(ctx context.Context, req *connect.Request[agentspb
 		ResolvedBy: req.Msg.GetResolvedBy(),
 	}
 
-	if err := s.sessionMgr.SubmitReview(ctx, req.Msg.GetReviewId(), tenantID, decision); err != nil {
+	submitReview := s.submitReview
+	if submitReview == nil {
+		submitReview = s.sessionMgr.SubmitReview
+	}
+	if err := submitReview(ctx, req.Msg.GetReviewId(), tenantID, decision); err != nil {
 		return connect.NewResponse(&agentspb.SubmitReviewResponse{
 			Accepted: false,
 			Message:  err.Error(),
@@ -3576,6 +3583,32 @@ func (s *Server) SubmitReview(ctx context.Context, req *connect.Request[agentspb
 		Accepted: true,
 		Message:  "review " + action + "d",
 	}), nil
+}
+
+func (s *Server) requireOwnedReview(ctx context.Context, reviewID, tenantID string) (*agentsquery.ApprovalReviewReadModel, error) {
+	if reviewID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("review_id is required"))
+	}
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+	res, err := sys.QueryBus.Execute(ctx, agentsquery.NewGetApprovalReviewByIDQuery(reviewID, tenantID))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	review, ok := data.(*agentsquery.ApprovalReviewReadModel)
+	if !ok || review == nil || review.TenantID != tenantID {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("review not found"))
+	}
+	return review, nil
 }
 
 func (s *Server) GetReview(ctx context.Context, req *connect.Request[agentspb.GetReviewRequest]) (*connect.Response[agentspb.GetReviewResponse], error) {

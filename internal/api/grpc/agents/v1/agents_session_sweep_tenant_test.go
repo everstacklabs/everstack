@@ -28,6 +28,10 @@ func (b *sessionSweepQueryBus) Execute(_ context.Context, q query.Query) (interf
 		if value.ID == "agent-1" && value.TenantID == ownerTenant {
 			data = &agentsquery.AgentDefinitionReadModel{ID: value.ID, TenantID: value.TenantID}
 		}
+	case *agentsquery.GetApprovalReviewByIDQuery:
+		if value.ReviewID == "review-1" && value.TenantID == ownerTenant {
+			data = &agentsquery.ApprovalReviewReadModel{ID: value.ReviewID, TenantID: value.TenantID}
+		}
 	case *troopersquery.GetTrooperByIDQuery:
 		if value.ID == "trooper-1" && value.TenantID == ownerTenant {
 			data = &troopersquery.TrooperReadModel{ID: value.ID, TenantID: value.TenantID}
@@ -85,6 +89,37 @@ func TestSteerSessionRequiresOwnedSession(t *testing.T) {
 		}
 		if calls != 1 {
 			t.Fatalf("steer calls = %d", calls)
+		}
+	})
+}
+
+func TestSubmitReviewRequiresOwnedReview(t *testing.T) {
+	t.Run("foreign review is not found before submission", func(t *testing.T) {
+		bus := &sessionSweepQueryBus{}
+		calls := 0
+		s := &Server{sessionMgr: &agentrt.SessionManager{}, submitReview: func(context.Context, string, string, agentrt.ApprovalDecision) error {
+			calls++
+			return nil
+		}}
+		_, err := s.SubmitReview(sessionSweepContext(bus), connect.NewRequest(&agentspb.SubmitReviewRequest{ReviewId: "foreign-review"}))
+		wantNotFound(t, "SubmitReview", err)
+		if calls != 0 {
+			t.Fatalf("submit calls = %d", calls)
+		}
+	})
+
+	t.Run("owner submits the review", func(t *testing.T) {
+		bus := &sessionSweepQueryBus{}
+		calls := 0
+		s := &Server{sessionMgr: &agentrt.SessionManager{}, submitReview: func(context.Context, string, string, agentrt.ApprovalDecision) error {
+			calls++
+			return nil
+		}}
+		if _, err := s.SubmitReview(sessionSweepContext(bus), connect.NewRequest(&agentspb.SubmitReviewRequest{ReviewId: "review-1"})); err != nil {
+			t.Fatalf("owner SubmitReview: %v", err)
+		}
+		if calls != 1 {
+			t.Fatalf("submit calls = %d", calls)
 		}
 	})
 }
