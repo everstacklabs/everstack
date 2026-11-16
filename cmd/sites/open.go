@@ -86,8 +86,9 @@ func defaultOpenSiteBrowser(target string) error {
 		command = "xdg-open"
 		args = []string{target}
 	case "windows":
-		command = "cmd"
-		args = []string{"/c", "start", target}
+		// Not "cmd /c start": cmd.exe treats & | ^ in the URL as operators.
+		command = "rundll32"
+		args = []string{"url.dll,FileProtocolHandler", target}
 	default:
 		return fmt.Errorf("unsupported platform %q", runtime.GOOS)
 	}
