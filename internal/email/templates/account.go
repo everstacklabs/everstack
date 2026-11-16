@@ -98,7 +98,15 @@ var accountTemplates = map[types.EmailType]*EmailTemplate{
 			Title:   "Welcome to Everstack",
 			Heading: "Hi {{if .user_name}}{{.user_name}}{{else}}there{{end}}, welcome to Everstack",
 			Button:  primaryButton("{{.cloud_url}}", "Open Everstack"),
-			Footer:  footer(`You are receiving this because you signed up for Everstack at {{.cloud_url}}{{if .account_email}} as {{.account_email}}{{end}}.`),
+			Extra: `
+    <p style="color: #18181b; font-size: 15px; line-height: 24px; margin: 28px 0 12px;">
+      <strong>Stuck on something? Just reply.</strong> This email comes straight to me, and I read and answer every one. The docs are at <a href="{{.docs_url}}" style="color: #6366f1; text-decoration: none;">{{.docs_url}}</a> if you want to dig deeper first.{{if .booking_url}} If you'd rather talk it through, <a href="{{.booking_url}}" style="color: #6366f1; text-decoration: none;">grab 20 minutes with me</a>.{{end}}
+    </p>
+    <p style="color: #18181b; font-size: 15px; line-height: 24px; margin: 0;">
+      Arnab<br>
+      <span style="color: #71717a; font-size: 13px;">Founder, Everstack</span>
+    </p>`,
+			Footer: footer(`You are receiving this because you signed up for Everstack at {{.cloud_url}}{{if .account_email}} as {{.account_email}}{{end}}.`),
 		}),
 	},
 }
