@@ -43,10 +43,30 @@ type APIError struct {
 
 func (e *APIError) Error() string {
 	trimmed := strings.TrimSpace(e.Body)
+	// The gateway answers with {"error": "..."} or {"message": "..."}; show
+	// that sentence rather than the raw request and body.
+	var body struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(trimmed), &body) == nil {
+		if msg := strings.TrimSpace(firstNonEmptyString(body.Error, body.Message)); msg != "" {
+			return fmt.Sprintf("%s (HTTP %d)", msg, e.StatusCode)
+		}
+	}
 	if trimmed == "" {
 		return fmt.Sprintf("%s %s failed with status %d", e.Method, e.Path, e.StatusCode)
 	}
 	return fmt.Sprintf("%s %s failed with status %d: %s", e.Method, e.Path, e.StatusCode, trimmed)
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func NewClient(baseURL, apiKey, tenantID string, timeout time.Duration) *Client {
@@ -710,9 +730,23 @@ func (c *Client) DeleteSSHKey(keyID string) (map[string]interface{}, error) {
 func isEndpointMissing(err error) bool {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
+		// A handler's own "not found" (for example an unknown sandbox) comes
+		// back as a JSON error. Only a route the gateway does not serve at all
+		// means the endpoint is missing.
+		if apiErr.hasJSONMessage() {
+			return false
+		}
 		return apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed || apiErr.StatusCode == http.StatusNotImplemented
 	}
 	return false
+}
+
+func (e *APIError) hasJSONMessage() bool {
+	var body struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	return json.Unmarshal([]byte(strings.TrimSpace(e.Body)), &body) == nil && firstNonEmptyString(body.Error, body.Message) != ""
 }
 
 func missingEndpointError(cmdName, endpoint string) error {

@@ -71,3 +71,14 @@ func TestExecExitsWithTheRemoteExitCode(t *testing.T) {
 		})
 	}
 }
+
+func TestSandboxErrorsShowTheServerMessage(t *testing.T) {
+	notFound := &sandbox.APIError{Method: "POST", Path: "/v1/sandbox/instances/sb/stop", StatusCode: 404, Body: `{"error":"sandbox not found"}`}
+	if got := notFound.Error(); got != "sandbox not found (HTTP 404)" {
+		t.Fatalf("Error() = %q", got)
+	}
+	unrouted := &sandbox.APIError{Method: "POST", Path: "/v1/x", StatusCode: 404, Body: "404 page not found"}
+	if got := unrouted.Error(); !strings.Contains(got, "failed with status 404") {
+		t.Fatalf("Error() for an unserved route = %q", got)
+	}
+}
