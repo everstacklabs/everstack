@@ -259,15 +259,28 @@ echo "Installed to ${BIN_DIR}/evs"
 
 # Make `evs` reachable. Only the default location is added to a startup file;
 # a directory the caller chose is the caller's to manage.
-NEED_NEW_SHELL=0
-if ! path_has_dir "$BIN_DIR"; then
-  # Written with a literal $HOME so the line survives a moved home directory.
-  path_entry="$BIN_DIR"
-  if [[ -n "${HOME:-}" && "$BIN_DIR" == "${HOME}"/* ]]; then
-    path_entry="\$HOME${BIN_DIR#"${HOME}"}"
-  fi
-  export_line="export PATH=\"${path_entry}:\$PATH\""
+# Written with a literal $HOME so the line survives a moved home directory.
+path_entry="$BIN_DIR"
+if [[ -n "${HOME:-}" && "$BIN_DIR" == "${HOME}"/* ]]; then
+  path_entry="\$HOME${BIN_DIR#"${HOME}"}"
+fi
+export_line="export PATH=\"${path_entry}:\$PATH\""
 
+# An older copy that this script (or an older version of it) installed, which
+# the shell still finds first. A package manager's copy (a symlink) is left to
+# the package manager.
+OLD_COPY_FIRST=0
+if [[ -n "$EXISTING_EVS" && "$EXISTING_EVS" != "${BIN_DIR}/evs" && ! -L "$EXISTING_EVS" ]] \
+    && path_has_dir "$BIN_DIR"; then
+  hash -r 2>/dev/null || true
+  [[ "$(command -v evs 2>/dev/null || true)" == "${BIN_DIR}/evs" ]] || OLD_COPY_FIRST=1
+fi
+
+# Make `evs` reachable: put the install directory on PATH, in front of any
+# older copy. Only the default location is written to a startup file; a
+# directory the caller chose is the caller's to manage.
+RC_WRITTEN=0
+if ! path_has_dir "$BIN_DIR" || [[ "$OLD_COPY_FIRST" -eq 1 ]]; then
   rc_file=""
   rc_line="$export_line"
   if [[ "$MODIFY_PATH" -eq 1 && "$BIN_DIR_EXPLICIT" -eq 0 && -n "${HOME:-}" ]]; then
@@ -281,7 +294,7 @@ if ! path_has_dir "$BIN_DIR"; then
         fi ;;
       fish)
         rc_file="${HOME}/.config/fish/conf.d/evs.fish"
-        rc_line="fish_add_path \"${path_entry}\"" ;;
+        rc_line="fish_add_path --move --prepend \"${path_entry}\"" ;;
     esac
   fi
 
@@ -289,45 +302,35 @@ if ! path_has_dir "$BIN_DIR"; then
   if [[ -n "$rc_file" ]]; then
     if [[ -f "$rc_file" ]] && grep -Fq "$rc_line" "$rc_file"; then
       echo "${BIN_DIR} is already set up in ${rc_file}."
-      NEED_NEW_SHELL=1
+      RC_WRITTEN=1
     elif mkdir -p "$(dirname "$rc_file")" 2>/dev/null \
         && printf '\n# Everstack CLI\n%s\n' "$rc_line" >> "$rc_file" 2>/dev/null; then
-      echo "Added ${BIN_DIR} to your PATH in ${rc_file}."
-      NEED_NEW_SHELL=1
-    else
-      rc_file=""
+      echo "Added ${BIN_DIR} to the front of your PATH in ${rc_file}."
+      RC_WRITTEN=1
     fi
   fi
-  if [[ -z "$rc_file" ]]; then
-    echo "${BIN_DIR} is not on your PATH. Add this line to your shell startup file:"
-    echo "  ${export_line}"
-  else
+  if [[ "$RC_WRITTEN" -eq 1 ]]; then
     echo "Open a new terminal, or run this now:"
-    echo "  ${export_line}"
+  else
+    echo "Put ${BIN_DIR} first on your PATH by adding this line to your shell startup file:"
   fi
+  echo "  ${export_line}"
 fi
 
-# An older copy elsewhere on PATH may keep answering to `evs`.
+# Say what happens to an older copy. Never suggest anything that needs
+# administrator rights: the old copy can stay where it is.
 if [[ -n "$EXISTING_EVS" && "$EXISTING_EVS" != "${BIN_DIR}/evs" ]]; then
   hash -r 2>/dev/null || true
-  resolved=$(command -v evs 2>/dev/null || true)
   echo ""
-  if [[ "$resolved" == "${BIN_DIR}/evs" ]]; then
-    echo "Note: an older evs is still installed at ${EXISTING_EVS}. The new one is used."
-  elif path_has_dir "$BIN_DIR"; then
-    echo "Note: an older evs at ${EXISTING_EVS} comes first on your PATH and is still the one that runs."
-    if [[ -L "$EXISTING_EVS" ]]; then
-      echo "A package manager installed it. Upgrade it there, or uninstall it to use this copy."
-    elif [[ -w "$(dirname "$EXISTING_EVS")" ]]; then
-      echo "Remove it to use the new one:"
-      echo "  rm ${EXISTING_EVS}"
-    else
-      echo "Remove it to use the new one (that directory needs administrator rights):"
-      echo "  sudo rm ${EXISTING_EVS}"
-    fi
+  if [[ "$(command -v evs 2>/dev/null || true)" == "${BIN_DIR}/evs" ]]; then
+    echo "Note: an older evs at ${EXISTING_EVS} is no longer used."
+  elif [[ -L "$EXISTING_EVS" ]]; then
+    echo "Note: a package manager installed the evs at ${EXISTING_EVS}, and it still runs first."
+    echo "Upgrade it there, or uninstall it to use this copy."
+  elif [[ "$RC_WRITTEN" -eq 1 ]]; then
+    echo "Note: an older evs at ${EXISTING_EVS} still runs in this terminal. New terminals use ${BIN_DIR}/evs."
   else
-    echo "Note: an older evs is still installed at ${EXISTING_EVS}."
-    echo "The new one takes over in a new terminal, once ${BIN_DIR} is first on your PATH."
+    echo "Note: an older evs at ${EXISTING_EVS} still runs first until ${BIN_DIR} is ahead of it on your PATH."
   fi
 fi
 

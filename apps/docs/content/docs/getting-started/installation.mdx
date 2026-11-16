@@ -92,6 +92,13 @@ curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/bin
 Available versions are listed at
 [github.com/everstacklabs/everstack](https://github.com/everstacklabs/everstack/releases).
 
+<Callout>
+  Older versions of the install script put `evs` in `/usr/local/bin` with
+  `sudo`. The current script leaves that copy where it is, installs a per-user
+  copy in `~/.local/bin`, and puts that directory first on your `PATH`, so a new
+  terminal runs the new copy. The old copy is no longer used.
+</Callout>
+
 **Update:**
 
 ```bash
@@ -99,13 +106,6 @@ evs update
 ```
 
 `evs update` downloads the latest release, checks it against `SHA256SUMS.txt`, and replaces the binary in place. `evs update --check` only reports whether a newer version exists. If you installed with Homebrew, use `brew upgrade everstacklabs/tap/evs` instead.
-
-<Callout>
-  Older versions of the install script put `evs` in `/usr/local/bin` with
-  `sudo`. The current script leaves that copy alone and installs a per-user copy
-  in `~/.local/bin`, which takes over in a new terminal. To remove the old copy:
-  `sudo rm /usr/local/bin/evs /usr/local/bin/everstack`.
-</Callout>
 
 **Shell completion:**
 
