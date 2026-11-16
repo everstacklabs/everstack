@@ -3,6 +3,7 @@ package v1
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -159,11 +160,34 @@ func (s *Server) handleRunCronNow(w http.ResponseWriter, r *http.Request, pathPa
 		http.Error(w, `{"error":{"code":"failed_precondition","message":"sandbox manager unavailable"}}`, http.StatusFailedDependency)
 		return
 	}
+	tenantID, err := s.resolveTenantID(r.Context(), "")
+	if err != nil {
+		http.Error(w, `{"error":{"code":"unauthenticated","message":"tenant context missing"}}`, http.StatusUnauthorized)
+		return
+	}
+	db := s.sandboxTriggerDB()
+	if db == nil {
+		http.Error(w, `{"error":{"code":"failed_precondition","message":"database unavailable"}}`, http.StatusFailedDependency)
+		return
+	}
+	var exists int
+	if err := db.GetContext(r.Context(), &exists, `SELECT 1 FROM sandbox_crons WHERE id = $1 AND tenant_id = $2`, cronID, tenantID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, `{"error":{"code":"not_found","message":"cron not found"}}`, http.StatusNotFound)
+			return
+		}
+		http.Error(w, `{"error":{"code":"internal","message":"failed to load cron"}}`, http.StatusInternalServerError)
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 
-	if err := s.sandboxMgr.RunCronNow(ctx, cronID); err != nil {
+	runCronNow := s.runCronNow
+	if runCronNow == nil {
+		runCronNow = s.sandboxMgr.RunCronNow
+	}
+	if err := runCronNow(ctx, cronID, tenantID); err != nil {
 		logger.WithFields("cron_id", cronID, "error", err.Error()).Error("handleRunCronNow: failed to run cron")
 		http.Error(w, fmt.Sprintf(`{"error":{"code":"internal","message":%q}}`, err.Error()), http.StatusInternalServerError)
 		return

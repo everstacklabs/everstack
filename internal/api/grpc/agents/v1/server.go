@@ -141,6 +141,7 @@ type Server struct {
 	// Agent trigger store and executor (may be nil if not configured)
 	triggerStore    agenttrigger.Store
 	triggerExecutor *agenttrigger.Executor
+	runCronNow      func(context.Context, int64, string) error
 
 	// Branch store for persisting full conversation traces (may be nil)
 	branchStore *agentrt.BranchStore

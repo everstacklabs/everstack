@@ -335,14 +335,14 @@ func (s *CronScheduler) calculateNextRun(schedule string) *time.Time {
 	return &next
 }
 
-// RunCronNow executes a persisted cron immediately.
-func (m *SandboxManager) RunCronNow(ctx context.Context, cronID int64) error {
+// RunCronNow executes a tenant-owned persisted cron immediately.
+func (m *SandboxManager) RunCronNow(ctx context.Context, cronID int64, tenantID string) error {
 	if m == nil || m.DB() == nil {
 		return fmt.Errorf("database not available")
 	}
 
 	var c SandboxCron
-	if err := m.DB().GetContext(ctx, &c, `SELECT * FROM sandbox_crons WHERE id = $1`, cronID); err != nil {
+	if err := m.DB().GetContext(ctx, &c, `SELECT * FROM sandbox_crons WHERE id = $1 AND tenant_id = $2`, cronID, tenantID); err != nil {
 		return fmt.Errorf("load cron %d: %w", cronID, err)
 	}
 

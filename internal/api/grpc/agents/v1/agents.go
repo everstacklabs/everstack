@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jmoiron/sqlx"
 	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -5113,16 +5115,27 @@ func sandboxCronToProto(c agentsquery.SandboxCronReadModel) *agentspb.SandboxCro
 	return pb
 }
 
+func (s *Server) sandboxTriggerDB() *sqlx.DB {
+	if s.db != nil {
+		return s.db
+	}
+	if s.sandboxMgr == nil {
+		return nil
+	}
+	return s.sandboxMgr.DB()
+}
+
 func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.UpdateCronRequest]) (*connect.Response[agentspb.UpdateCronResponse], error) {
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
 		return nil, err
 	}
 
-	db := s.sandboxMgr.DB()
+	db := s.sandboxTriggerDB()
 	if db == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
@@ -5158,15 +5171,14 @@ func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.U
 		argIdx++
 	}
 
-	queryStr := fmt.Sprintf("UPDATE sandbox_crons SET %s WHERE id = $1", strings.Join(sets, ", "))
-	if _, err := db.ExecContext(ctx, queryStr, args...); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update cron: %w", err))
-	}
-
-	// Fetch updated row
+	queryStr := fmt.Sprintf("UPDATE sandbox_crons SET %s WHERE id = $1 AND tenant_id = $%d RETURNING *", strings.Join(sets, ", "), argIdx)
+	args = append(args, tenantID)
 	var c agentsquery.SandboxCronReadModel
-	if err := db.GetContext(ctx, &c, `SELECT * FROM sandbox_crons WHERE id = $1`, req.Msg.GetId()); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to fetch updated cron: %w", err))
+	if err := db.GetContext(ctx, &c, queryStr, args...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("cron not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update cron: %w", err))
 	}
 
 	return connect.NewResponse(&agentspb.UpdateCronResponse{
@@ -5179,17 +5191,22 @@ func (s *Server) DeleteCron(ctx context.Context, req *connect.Request[agentspb.D
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
 		return nil, err
 	}
 
-	db := s.sandboxMgr.DB()
+	db := s.sandboxTriggerDB()
 	if db == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	if _, err := db.ExecContext(ctx, `DELETE FROM sandbox_crons WHERE id = $1`, req.Msg.GetId()); err != nil {
+	result, err := db.ExecContext(ctx, `DELETE FROM sandbox_crons WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete cron: %w", err))
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("cron not found"))
 	}
 
 	return connect.NewResponse(&agentspb.DeleteCronResponse{Success: true, Message: "Cron deleted"}), nil
@@ -5200,18 +5217,19 @@ func (s *Server) ListCrons(ctx context.Context, req *connect.Request[agentspb.Li
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
 		return nil, err
 	}
 
-	db := s.sandboxMgr.DB()
+	db := s.sandboxTriggerDB()
 	if db == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	whereClause := `WHERE 1=1`
-	countArgs := []interface{}{}
-	countArgIdx := 1
+	whereClause := `WHERE tenant_id = $1`
+	countArgs := []interface{}{tenantID}
+	countArgIdx := 2
 
 	if req.Msg.SandboxId != nil {
 		whereClause += fmt.Sprintf(" AND sandbox_id = $%d", countArgIdx)
@@ -5268,7 +5286,7 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 		return nil, err
 	}
 
-	db := s.sandboxMgr.DB()
+	db := s.sandboxTriggerDB()
 	if db == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
@@ -5350,17 +5368,22 @@ func (s *Server) DeleteWebhook(ctx context.Context, req *connect.Request[agentsp
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
 		return nil, err
 	}
 
-	db := s.sandboxMgr.DB()
+	db := s.sandboxTriggerDB()
 	if db == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	if _, err := db.ExecContext(ctx, `DELETE FROM sandbox_webhooks WHERE id = $1`, req.Msg.GetId()); err != nil {
+	result, err := db.ExecContext(ctx, `DELETE FROM sandbox_webhooks WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete webhook: %w", err))
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("webhook not found"))
 	}
 
 	return connect.NewResponse(&agentspb.DeleteWebhookResponse{Success: true, Message: "Webhook deleted"}), nil
@@ -5371,18 +5394,19 @@ func (s *Server) ListWebhooks(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
 		return nil, err
 	}
 
-	db := s.sandboxMgr.DB()
+	db := s.sandboxTriggerDB()
 	if db == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	whereClause := `WHERE 1=1`
-	countArgs := []interface{}{}
-	countArgIdx := 1
+	whereClause := `WHERE tenant_id = $1`
+	countArgs := []interface{}{tenantID}
+	countArgIdx := 2
 
 	if req.Msg.SandboxId != nil {
 		whereClause += fmt.Sprintf(" AND sandbox_id = $%d", countArgIdx)
@@ -5450,19 +5474,22 @@ func (s *Server) ListTriggers(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
 		return nil, err
 	}
 
-	db := s.sandboxMgr.DB()
+	db := s.sandboxTriggerDB()
 	if db == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
 	joinClause := `FROM sandbox_triggers st
-		WHERE 1=1`
-	countArgs := []interface{}{}
-	countArgIdx := 1
+		LEFT JOIN sandbox_crons sc ON st.trigger_type = 'cron' AND sc.id = st.trigger_id
+		LEFT JOIN sandbox_webhooks sw ON st.trigger_type = 'webhook' AND sw.id = st.trigger_id
+		WHERE COALESCE(sc.tenant_id, sw.tenant_id) = $1`
+	countArgs := []interface{}{tenantID}
+	countArgIdx := 2
 
 	if req.Msg.SandboxId != nil {
 		joinClause += fmt.Sprintf(" AND st.sandbox_id = $%d", countArgIdx)
