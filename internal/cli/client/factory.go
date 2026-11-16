@@ -294,7 +294,7 @@ func MapError(err error) error {
 	var connectErr *connect.Error
 	if errors.As(err, &connectErr) {
 		code := connectErr.Code()
-		msg := connectErr.Message()
+		msg := stripCodePrefixes(connectErr.Message())
 		switch code {
 		case connect.CodeUnauthenticated:
 			return unauthenticatedError(msg)
@@ -318,6 +318,26 @@ func MapError(err error) error {
 		}
 	}
 	return err
+}
+
+// stripCodePrefixes removes error-code prefixes such as "not_found: " that a
+// server adds when it wraps one RPC error inside another, so the user reads
+// "not found: object not found" rather than "not found: not_found: object
+// not found".
+func stripCodePrefixes(msg string) string {
+	for {
+		trimmed := false
+		for code := connect.CodeCanceled; code <= connect.CodeUnauthenticated; code++ {
+			prefix := code.String() + ": "
+			if strings.HasPrefix(msg, prefix) {
+				msg = strings.TrimPrefix(msg, prefix)
+				trimmed = true
+			}
+		}
+		if !trimmed {
+			return msg
+		}
+	}
 }
 
 // unauthenticatedError turns the server's refusal into the next step for the
