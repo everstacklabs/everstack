@@ -151,7 +151,8 @@ type Server struct {
 	codeContextMgr *sandbox.CodeContextManager
 
 	// Trooper manager (may be nil if trooper feature is disabled)
-	trooperMgr *trooper.Manager
+	trooperMgr       *trooper.Manager
+	provisionTrooper func(context.Context, trooper.ProvisionConfig) (string, error)
 
 	// Phase 5: Cross-agent message bus (may be nil if not configured)
 	messageBus *agentrt.AgentMessageBus

@@ -3143,6 +3143,10 @@ func (pm *ProjectionManager) handleTrooperUpdated(ctx context.Context, event Eve
 	if pm.db == nil {
 		return nil
 	}
+	tenantID := getString(payload, "tenant_id")
+	if tenantID == "" {
+		return errors.New("trooper.updated projection requires tenant_id")
+	}
 
 	id := getString(payload, "id")
 	now := time.Now().Format(time.RFC3339)
@@ -3170,9 +3174,9 @@ func (pm *ProjectionManager) handleTrooperUpdated(ctx context.Context, event Eve
 	}
 
 	_, err := pm.db.ExecContext(ctx, fmt.Sprintf(
-		"UPDATE troopers SET %s WHERE id = $%d",
-		strings.Join(sets, ", "), argIdx,
-	), append(args, id)...)
+		"UPDATE troopers SET %s WHERE id = $%d AND tenant_id = $%d",
+		strings.Join(sets, ", "), argIdx, argIdx+1,
+	), append(args, id, tenantID)...)
 	return err
 }
 
@@ -3184,11 +3188,15 @@ func (pm *ProjectionManager) handleTrooperDeleted(ctx context.Context, event Eve
 	if pm.db == nil {
 		return nil
 	}
+	tenantID := getString(payload, "tenant_id")
+	if tenantID == "" {
+		return errors.New("trooper.deleted projection requires tenant_id")
+	}
 
 	now := time.Now().Format(time.RFC3339)
 	_, err := pm.db.ExecContext(ctx,
-		"UPDATE troopers SET deleted_at = $1::timestamptz, updated_at = $1::timestamptz WHERE id = $2",
-		now, getString(payload, "id"),
+		"UPDATE troopers SET deleted_at = $1::timestamptz, updated_at = $1::timestamptz WHERE id = $2 AND tenant_id = $3",
+		now, getString(payload, "id"), tenantID,
 	)
 	return err
 }

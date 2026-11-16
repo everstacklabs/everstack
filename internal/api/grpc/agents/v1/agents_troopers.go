@@ -305,6 +305,9 @@ func (s *Server) UpdateTrooper(ctx context.Context, req *connect.Request[agentsp
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetId()); err != nil {
+		return nil, err
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := trooperscmd.NewUpdateTrooperCommand(req.Msg.GetId(), tenantID, userID, "")
@@ -387,6 +390,9 @@ func (s *Server) DeleteTrooper(ctx context.Context, req *connect.Request[agentsp
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetId()); err != nil {
+		return nil, err
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := trooperscmd.NewDeleteTrooperCommand(req.Msg.GetId(), tenantID, userID, "")
@@ -409,6 +415,9 @@ func (s *Server) ProvisionTrooper(ctx context.Context, req *connect.Request[agen
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireOwnedTrooper(ctx, req.Msg.GetTrooperId()); err != nil {
 		return nil, err
 	}
 
@@ -439,8 +448,8 @@ func (s *Server) ProvisionTrooper(ctx context.Context, req *connect.Request[agen
 		SELECT name, sandbox_image, sandbox_cpu_limit, sandbox_memory_mb, sandbox_disk_mb,
 			sandbox_network_mode, sandbox_ssh_enabled, sandbox_git_repo_url, sandbox_git_branch,
 			soul_md, identity_md, user_md, role_md, db_sqlite_path, db_lancedb_path, db_redb_path
-		FROM troopers WHERE id = $1 AND deleted_at IS NULL
-	`, req.Msg.GetTrooperId())
+		FROM troopers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+	`, req.Msg.GetTrooperId(), tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("trooper not found: %w", err))
 	}
@@ -454,7 +463,11 @@ func (s *Server) ProvisionTrooper(ctx context.Context, req *connect.Request[agen
 		gitBranch = *ws.SandboxGitBranch
 	}
 
-	sandboxID, err := s.trooperMgr.Provision(ctx, trooper.ProvisionConfig{
+	provisionTrooper := s.provisionTrooper
+	if provisionTrooper == nil {
+		provisionTrooper = s.trooperMgr.Provision
+	}
+	sandboxID, err := provisionTrooper(ctx, trooper.ProvisionConfig{
 		TrooperID:   req.Msg.GetTrooperId(),
 		TenantID:    tenantID,
 		Name:        ws.Name,
@@ -1090,8 +1103,7 @@ func stringToProtoTrooperLinkStatus(s string) agentspb.TrooperLinkStatus {
 }
 
 // requireOwnedTrooper answers NotFound unless the trooper belongs to the
-// caller's tenant. The trooper manager looks troopers up by id alone, so the
-// check has to happen before it is called.
+// caller's tenant.
 func (s *Server) requireOwnedTrooper(ctx context.Context, trooperID string) error {
 	if trooperID == "" {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("trooper_id is required"))
