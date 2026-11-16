@@ -50,7 +50,7 @@ The CLI is useful for CI/CD pipelines, scripted operations, evaluation runs, and
 brew install everstacklabs/tap/evs
 ```
 
-Upgrade later with `brew upgrade evs`.
+Upgrade later with `brew upgrade everstacklabs/tap/evs`. Homebrew also installs shell completions for bash, zsh and fish.
 
 ### Install script
 
@@ -83,7 +83,7 @@ evs --version
 
 ```bash
 # Install a specific version
-curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.1.22
+curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.1.45
 
 # Install to a directory of your choice
 curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/bin
@@ -91,6 +91,29 @@ curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/bin
 
 Available versions are listed at
 [github.com/everstacklabs/everstack](https://github.com/everstacklabs/everstack/releases).
+
+**Update:**
+
+```bash
+evs update
+```
+
+`evs update` downloads the latest release, checks it against `SHA256SUMS.txt`, and replaces the binary in place. `evs update --check` only reports whether a newer version exists. If you installed with Homebrew, use `brew upgrade everstacklabs/tap/evs` instead.
+
+<Callout>
+  Older versions of the install script put `evs` in `/usr/local/bin` with
+  `sudo`. The current script leaves that copy alone and installs a per-user copy
+  in `~/.local/bin`, which takes over in a new terminal. To remove the old copy:
+  `sudo rm /usr/local/bin/evs /usr/local/bin/everstack`.
+</Callout>
+
+**Shell completion:**
+
+Homebrew sets this up for you. With the install script, run `evs completion --help` for the setup steps for bash, zsh, fish and PowerShell. For zsh, for example, add this line to `~/.zshrc`:
+
+```bash
+source <(evs completion zsh)
+```
 
 **Authenticate:**
 
