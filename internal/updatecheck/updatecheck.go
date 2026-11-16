@@ -18,20 +18,30 @@ import (
 )
 
 const (
-	checkInterval = 24 * time.Hour
-	apiBodyLimit  = 64 << 10
+	checkInterval         = 24 * time.Hour
+	foregroundLookupLimit = 15 * time.Second
+	apiBodyLimit          = 64 << 10
+	cacheFileLimit        = 64 << 10
 )
 
 var (
 	latestReleaseURL         = "https://api.github.com/repos/everstacklabs/everstack/releases/latest"
 	latestReleaseRedirectURL = "https://github.com/everstacklabs/everstack/releases/latest"
-	updateHTTPClient         = &http.Client{Timeout: 2 * time.Second}
+	updateHTTPClient         = &http.Client{Timeout: 2 * time.Second, CheckRedirect: httpsOnlyRedirect}
 	redirectHTTPClient       = &http.Client{
 		Timeout: 2 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
+	foregroundHTTPClient         = &http.Client{Timeout: foregroundLookupLimit, CheckRedirect: httpsOnlyRedirect}
+	foregroundRedirectHTTPClient = &http.Client{
+		Timeout: foregroundLookupLimit,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	userCacheDir = os.UserCacheDir
 )
 
 type cacheFile struct {
@@ -56,7 +66,8 @@ func Start(currentVersion string) *Check {
 	}
 	cache := readCache()
 	check := &Check{current: currentVersion, latest: cache.LatestTag}
-	if !cache.LastChecked.IsZero() && time.Since(cache.LastChecked) < checkInterval {
+	now := time.Now()
+	if !cache.LastChecked.IsZero() && !cache.LastChecked.After(now) && now.Sub(cache.LastChecked) < checkInterval {
 		return check
 	}
 
@@ -67,12 +78,15 @@ func Start(currentVersion string) *Check {
 		defer func() { _ = recover() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if latest := fetchLatestTag(ctx); latest != "" {
+		latest, _ := fetchLatestTagWithClients(ctx, updateHTTPClient, redirectHTTPClient)
+		if latest != "" {
 			check.mu.Lock()
 			check.latest = latest
 			check.mu.Unlock()
-			writeCachedLatest(latest)
+			cache.LatestTag = latest
 		}
+		cache.LastChecked = time.Now()
+		writeCache(cache)
 	}()
 	return check
 }
@@ -111,17 +125,17 @@ func hintText(current, latest string) string {
 	return fmt.Sprintf("A new evs release is available: %s -> %s", current, latest)
 }
 
-// LatestVersion returns the newest published Everstack version. It prefers a
-// fresh network result and falls back to the update check cache.
+// LatestVersion returns the newest published Everstack version from a fresh
+// network lookup. It never falls back to the background update cache.
 func LatestVersion(ctx context.Context) (string, error) {
-	if latest := fetchLatestTag(ctx); latest != "" {
-		writeCachedLatest(latest)
-		return latest, nil
+	ctx, cancel := context.WithTimeout(ctx, foregroundLookupLimit)
+	defer cancel()
+	latest, err := fetchLatestTagWithClients(ctx, foregroundHTTPClient, foregroundRedirectHTTPClient)
+	if err != nil {
+		return "", err
 	}
-	if latest := readCache().LatestTag; latest != "" {
-		return latest, nil
-	}
-	return "", fmt.Errorf("could not determine the latest Everstack version")
+	writeCachedLatest(latest)
+	return latest, nil
 }
 
 // UpgradeCommand selects an update command for the resolved evs executable.
@@ -173,8 +187,20 @@ func newerVersionAvailable(currentVersion, latestVersion string) bool {
 
 func readCache() cacheFile {
 	file, _ := cachePath()
-	data, err := os.ReadFile(file)
+	if file == "" {
+		return cacheFile{}
+	}
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > cacheFileLimit {
+		return cacheFile{}
+	}
+	handle, err := os.Open(file)
 	if err != nil {
+		return cacheFile{}
+	}
+	defer handle.Close()
+	data, err := io.ReadAll(io.LimitReader(handle, cacheFileLimit+1))
+	if err != nil || len(data) > cacheFileLimit {
 		return cacheFile{}
 	}
 	var cache cacheFile
@@ -185,11 +211,18 @@ func readCache() cacheFile {
 }
 
 func writeCachedLatest(tag string) {
+	writeCache(cacheFile{LastChecked: time.Now(), LatestTag: tag})
+}
+
+func writeCache(cache cacheFile) {
 	file, dir := cachePath()
+	if file == "" || dir == "" {
+		return
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
 	}
-	data, err := json.Marshal(cacheFile{LastChecked: time.Now(), LatestTag: tag})
+	data, err := json.Marshal(cache)
 	if err != nil {
 		return
 	}
@@ -211,75 +244,107 @@ func writeCachedLatest(tag string) {
 }
 
 func cachePath() (filePath, dir string) {
-	base, err := os.UserCacheDir()
+	base, err := userCacheDir()
 	if err != nil || base == "" {
-		base = os.TempDir()
+		return "", ""
 	}
 	dir = filepath.Join(base, "everstack")
 	return filepath.Join(dir, "update-check.json"), dir
 }
 
 func fetchLatestTag(ctx context.Context) string {
-	if tag := fetchLatestTagFromAPI(ctx); tag != "" {
-		return tag
-	}
-	return fetchLatestTagFromRedirect(ctx)
+	tag, _ := fetchLatestTagWithClients(ctx, updateHTTPClient, redirectHTTPClient)
+	return tag
 }
 
-func fetchLatestTagFromAPI(ctx context.Context) string {
+func fetchLatestTagWithClients(ctx context.Context, apiClient, redirectClient *http.Client) (string, error) {
+	if tag, err := fetchLatestTagFromAPI(ctx, apiClient); err == nil {
+		return tag, nil
+	} else {
+		apiErr := err
+		tag, redirectErr := fetchLatestTagFromRedirect(ctx, redirectClient)
+		if redirectErr == nil {
+			return tag, nil
+		}
+		return "", fmt.Errorf("GitHub release API failed: %v; release redirect failed: %w", apiErr, redirectErr)
+	}
+}
+
+func fetchLatestTagFromAPI(ctx context.Context, client *http.Client) (string, error) {
 	req, err := newReleaseRequest(ctx, latestReleaseURL)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := updateHTTPClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ""
+		return "", fmt.Errorf("request %s: %s", latestReleaseURL, resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, apiBodyLimit+1))
-	if err != nil || len(body) > apiBodyLimit {
-		return ""
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", latestReleaseURL, err)
+	}
+	if len(body) > apiBodyLimit {
+		return "", fmt.Errorf("response from %s exceeds 64 KiB", latestReleaseURL)
 	}
 	var release struct {
 		TagName string `json:"tag_name"`
 	}
-	if json.Unmarshal(body, &release) != nil {
-		return ""
+	if err := json.Unmarshal(body, &release); err != nil {
+		return "", fmt.Errorf("decode %s: %w", latestReleaseURL, err)
 	}
-	return normalizeVersion(release.TagName)
+	tag := normalizeVersion(release.TagName)
+	if tag == "" {
+		return "", fmt.Errorf("response from %s has an invalid release tag %q", latestReleaseURL, release.TagName)
+	}
+	return tag, nil
 }
 
-func fetchLatestTagFromRedirect(ctx context.Context) string {
+func fetchLatestTagFromRedirect(ctx context.Context, client *http.Client) (string, error) {
 	req, err := newReleaseRequest(ctx, latestReleaseRedirectURL)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	resp, err := redirectHTTPClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
-		return ""
+		return "", fmt.Errorf("request %s: %s", latestReleaseRedirectURL, resp.Status)
 	}
 	location, err := resp.Location()
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("read release redirect: %w", err)
+	}
+	if !strings.EqualFold(location.Scheme, "https") {
+		return "", fmt.Errorf("refuse non-https release redirect to %s", location.String())
 	}
 	const marker = "/releases/tag/"
 	index := strings.LastIndex(location.Path, marker)
 	if index < 0 {
-		return ""
+		return "", fmt.Errorf("release redirect %s does not contain %s", location.String(), marker)
 	}
 	tag, err := url.PathUnescape(strings.TrimPrefix(location.Path[index:], marker))
 	if err != nil || strings.Contains(tag, "/") {
-		return ""
+		return "", fmt.Errorf("release redirect contains an invalid tag")
 	}
-	return normalizeVersion(tag)
+	normalized := normalizeVersion(tag)
+	if normalized == "" {
+		return "", fmt.Errorf("release redirect contains an invalid tag %q", tag)
+	}
+	return normalized, nil
+}
+
+func httpsOnlyRedirect(req *http.Request, _ []*http.Request) error {
+	if !strings.EqualFold(req.URL.Scheme, "https") {
+		return fmt.Errorf("refuse non-https redirect to %s", req.URL.String())
+	}
+	return nil
 }
 
 func newReleaseRequest(ctx context.Context, requestURL string) (*http.Request, error) {
