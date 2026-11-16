@@ -921,3 +921,37 @@ func TestLinkIsNotWrittenThroughASymlinkedDirectory(t *testing.T) {
 		t.Fatalf("permissions of the symlink target changed to %o", info.Mode().Perm())
 	}
 }
+
+func TestOpenPrintsInsteadOfOpeningWithoutATerminal(t *testing.T) {
+	handler := &sitesHandler{getSite: &hostingv1.Site{Slug: "docs", Url: "https://docs.evs.run"}}
+	server := newSitesServer(t, handler)
+	originalOpener, originalTerminal := openSiteBrowser, siteOutputIsTerminal
+	t.Cleanup(func() { openSiteBrowser, siteOutputIsTerminal = originalOpener, originalTerminal })
+	siteOutputIsTerminal = func(io.Writer) bool { return false }
+	openSiteBrowser = func(string) error {
+		t.Fatal("opened a browser without a terminal")
+		return nil
+	}
+	stdout, _, err := executeSites(t, server.URL, "open", "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(stdout) != "https://docs.evs.run" {
+		t.Fatalf("stdout=%q", stdout)
+	}
+}
+
+func TestLinkWithAnAbsoluteDirectoryIsRejected(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	writeTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"docs\",\"dir\":\"/etc\"}\n")
+	handler := &sitesHandler{}
+	server := newSitesServer(t, handler)
+	_, _, err := executeSites(t, server.URL, "deploy")
+	if err == nil || !strings.Contains(err.Error(), "invalid directory") {
+		t.Fatalf("err=%v", err)
+	}
+	if handler.published != nil {
+		t.Fatalf("published=%v", handler.published)
+	}
+}

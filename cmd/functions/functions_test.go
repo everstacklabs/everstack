@@ -805,3 +805,17 @@ func withClosedStdin(t *testing.T, run func()) {
 	run()
 	os.Stdin = original
 }
+
+func TestRedeployKeepsTheWebhookMethodWhenNotPassed(t *testing.T) {
+	existing := testFunction()
+	existing.Webhook.Method = "PUT"
+	handler := &functionsHandler{function: existing}
+	server := newFunctionsServer(t, handler)
+	if _, _, err := executeFunctions(t, server.URL, nil,
+		"deploy", "summarize", "--mode", "webhook", "--url", "https://example.com/new"); err != nil {
+		t.Fatal(err)
+	}
+	if got := handler.updated.GetWebhook().GetMethod(); got != "PUT" {
+		t.Fatalf("webhook method sent = %q, want the existing PUT kept", got)
+	}
+}
