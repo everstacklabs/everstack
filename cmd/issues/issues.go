@@ -45,7 +45,7 @@ func New() *cobra.Command {
 			"  evs issues list --since 24h\n" +
 			"  evs issues get a91f32c4",
 	}
-	cmd.AddCommand(newListCmd(), newGetCmd())
+	cmd.AddCommand(newListCmd(), newGetCmd(), newStatusCmd("resolve", issuesv1.IssueStatus_ISSUE_STATUS_RESOLVED), newStatusCmd("ignore", issuesv1.IssueStatus_ISSUE_STATUS_IGNORED), newStatusCmd("reopen", issuesv1.IssueStatus_ISSUE_STATUS_UNRESOLVED))
 	silenceSubcommands(cmd)
 	return cmd
 }

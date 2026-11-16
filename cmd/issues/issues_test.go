@@ -24,6 +24,16 @@ type issuesHandler struct {
 	mu      sync.Mutex
 	request *issuesv1.ListIssuesRequest
 	empty   bool
+	updates []*issuesv1.UpdateIssueStatusRequest
+}
+
+func (h *issuesHandler) UpdateIssueStatus(_ context.Context, req *connect.Request[issuesv1.UpdateIssueStatusRequest]) (*connect.Response[issuesv1.UpdateIssueStatusResponse], error) {
+	h.mu.Lock()
+	h.updates = append(h.updates, req.Msg)
+	h.mu.Unlock()
+	issue := testIssue()
+	issue.Status = req.Msg.GetStatus()
+	return connect.NewResponse(&issuesv1.UpdateIssueStatusResponse{Issue: issue}), nil
 }
 
 func (h *issuesHandler) ListIssues(_ context.Context, req *connect.Request[issuesv1.ListIssuesRequest]) (*connect.Response[issuesv1.ListIssuesResponse], error) {
@@ -116,6 +126,44 @@ func TestIssuesTimeRangeParsing(t *testing.T) {
 	}
 	if from.Hour() != 8 || !until.Equal(now.Add(-time.Hour)) {
 		t.Fatalf("range = %s to %s", from, until)
+	}
+}
+
+func TestIssueStatusCommandsSendServerStatusesAndPrintTableAndJSON(t *testing.T) {
+	tests := []struct {
+		command string
+		status  issuesv1.IssueStatus
+	}{
+		{command: "resolve", status: issuesv1.IssueStatus_ISSUE_STATUS_RESOLVED},
+		{command: "ignore", status: issuesv1.IssueStatus_ISSUE_STATUS_IGNORED},
+		{command: "reopen", status: issuesv1.IssueStatus_ISSUE_STATUS_UNRESOLVED},
+	}
+	for _, tt := range tests {
+		t.Run(tt.command, func(t *testing.T) {
+			handler := &issuesHandler{}
+			server := newIssuesServer(t, handler)
+			out, err := executeIssues(t, server.URL, tt.command, "fingerprint-123456")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, "FINGERPRINT") || !strings.Contains(out, enumName(tt.status.String(), "ISSUE_STATUS_")) {
+				t.Fatalf("table output = %s", out)
+			}
+			jsonOut, err := executeIssues(t, server.URL, "-o", "json", tt.command, "fingerprint-123456")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded issueView
+			if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil || decoded.Status != enumName(tt.status.String(), "ISSUE_STATUS_") {
+				t.Fatalf("JSON output = %s, err = %v", jsonOut, err)
+			}
+			handler.mu.Lock()
+			updates := append([]*issuesv1.UpdateIssueStatusRequest(nil), handler.updates...)
+			handler.mu.Unlock()
+			if len(updates) != 2 || updates[0].GetFingerprint() != "fingerprint-123456" || updates[0].GetStatus() != tt.status {
+				t.Fatalf("updates = %+v", updates)
+			}
+		})
 	}
 }
 
