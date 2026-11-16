@@ -945,6 +945,25 @@ func (m *SandboxManager) SeedInstancesForTest(instances map[string]*Instance) {
 	m.instancesBySandbox = instances
 }
 
+// SeedLiveInstancesForTest seeds instances like SeedInstancesForTest and also
+// registers them as live sessions, so lookups that read the session map (for
+// example ListInstances) find them too.
+func (m *SandboxManager) SeedLiveInstancesForTest(instances map[string]*Instance) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.instancesBySandbox = instances
+	if m.instances == nil {
+		m.instances = make(map[string]*Instance, len(instances))
+	}
+	for id, inst := range instances {
+		key := inst.Config.SessionID
+		if key == "" {
+			key = id
+		}
+		m.instances[key] = inst
+	}
+}
+
 // GetBySandboxIDOrNameScoped is the tenant-scoped form of GetBySandboxIDOrName.
 // It only returns an instance whose Config.TenantID equals tenantID, so a
 // caller authenticated for one tenant/instance cannot resolve another's

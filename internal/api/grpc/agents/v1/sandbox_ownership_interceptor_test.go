@@ -155,8 +155,13 @@ func TestGrpcServerSandboxOwnership(t *testing.T) {
 }
 
 func TestRegisterGatewayEnforcesSandboxOwnership(t *testing.T) {
+	manager := &sandbox.SandboxManager{}
+	manager.SeedLiveInstancesForTest(map[string]*sandbox.Instance{
+		"sbx-a": {ID: "sbx-a", Name: "web", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant-a", SessionID: "session-a"}},
+		"sbx-b": {ID: "sbx-b", Name: "web", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant-b", SessionID: "session-b"}},
+	})
 	base := &Server{
-		sandboxMgr:              ownershipTestManager(),
+		sandboxMgr:              manager,
 		sandboxOwnershipEnforce: true,
 	}
 	gatewayMux := runtime.NewServeMux()
@@ -192,7 +197,7 @@ func TestRegisterGatewayEnforcesSandboxOwnership(t *testing.T) {
 	if got := getSandbox("tenant-b"); got != http.StatusNotFound {
 		t.Fatalf("foreign tenant status = %d, want %d", got, http.StatusNotFound)
 	}
-	if got := getSandbox("tenant-a"); got == http.StatusNotFound {
-		t.Fatalf("owner status = %d, ownership check returned not found", got)
+	if got := getSandbox("tenant-a"); got != http.StatusOK {
+		t.Fatalf("owner status = %d, want %d", got, http.StatusOK)
 	}
 }
