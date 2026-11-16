@@ -77,7 +77,7 @@ func newRunsCmd() *cobra.Command {
 			if convertErr != nil {
 				return convertErr
 			}
-			if handled, printErr := cmdutil.PrintStructured(cmd, objects); handled || printErr != nil {
+			if handled, printErr := cmdutil.PrintStructured(cmd, map[string]any{"runs": objects}); handled || printErr != nil {
 				return printErr
 			}
 			if len(executions) == 0 {

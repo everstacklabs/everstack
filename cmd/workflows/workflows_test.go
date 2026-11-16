@@ -38,6 +38,8 @@ type workflowsHandler struct {
 	getRunRequests   []*workflowsv1.GetWorkflowExecutionRequest
 	executionPages   map[int32][]*workflowsv1.WorkflowExecution
 	pendingRun       bool
+	failedRun        bool
+	failedReplay     bool
 }
 
 func testWorkflow() *workflowsv1.Workflow {
@@ -96,6 +98,9 @@ func (h *workflowsHandler) ExecuteWorkflow(_ context.Context, req *connect.Reque
 
 func (h *workflowsHandler) ReplayWorkflowExecution(_ context.Context, req *connect.Request[workflowsv1.ReplayWorkflowExecutionRequest], stream *connect.ServerStream[workflowsv1.ExecuteWorkflowEvent]) error {
 	h.replayRequest = req.Msg
+	if h.failedReplay {
+		return stream.Send(&workflowsv1.ExecuteWorkflowEvent{Type: "error", Error: "replay exploded", Data: map[string]string{"execution_id": "run-replayed"}})
+	}
 	return stream.Send(&workflowsv1.ExecuteWorkflowEvent{Type: "node.completed", Data: map[string]string{"execution_id": "run-replayed"}})
 }
 
@@ -123,10 +128,15 @@ func (h *workflowsHandler) GetWorkflowExecution(_ context.Context, req *connect.
 	status := "completed"
 	if h.pendingRun {
 		status = "running"
+	} else if h.failedRun {
+		status = "failed"
 	}
 	execution := testExecution(req.Msg.GetExecutionId())
 	execution.Status = status
 	execution.OutputContent = "persisted answer"
+	if h.failedRun {
+		execution.ErrorMessage = "persisted workflow failure"
+	}
 	return connect.NewResponse(&workflowsv1.GetWorkflowExecutionResponse{Execution: execution}), nil
 }
 
@@ -359,17 +369,18 @@ func TestRunsResolvesNameAndPrintsTableAndJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded []map[string]any
+	var decoded map[string][]map[string]any
 	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
 		t.Fatalf("decode runs JSON: %v\n%s", err, jsonOut)
 	}
-	if len(decoded) != 1 || decoded[0]["id"] != "run-1" || decoded[0]["total_tokens"] != float64(12) {
+	runs := decoded["runs"]
+	if len(runs) != 1 || runs[0]["id"] != "run-1" || runs[0]["total_tokens"] != float64(12) {
 		t.Fatalf("runs JSON = %#v", decoded)
 	}
-	if _, ok := decoded[0]["events_json"]; ok {
+	if _, ok := runs[0]["events_json"]; ok {
 		t.Fatalf("runs JSON contains events_json: %s", jsonOut)
 	}
-	if _, ok := decoded[0]["ledger_json"]; ok {
+	if _, ok := runs[0]["ledger_json"]; ok {
 		t.Fatalf("runs JSON contains ledger_json: %s", jsonOut)
 	}
 
@@ -405,12 +416,12 @@ func TestRunsPaginatesUntilLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded []map[string]any
+	var decoded map[string][]map[string]any
 	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
 		t.Fatalf("decode paginated runs JSON: %v\n%s", err, jsonOut)
 	}
-	if len(decoded) != 3 {
-		t.Fatalf("runs count = %d, output = %s", len(decoded), jsonOut)
+	if len(decoded["runs"]) != 3 {
+		t.Fatalf("runs count = %d, output = %s", len(decoded["runs"]), jsonOut)
 	}
 	if len(handler.listRunRequests) != 2 {
 		t.Fatalf("list run requests = %#v", handler.listRunRequests)
@@ -477,6 +488,38 @@ func TestReplaySendsRunIDAndSupportsWait(t *testing.T) {
 	}
 	if decoded["execution_id"] != "run-replayed" || decoded["status"] != "completed" {
 		t.Fatalf("replay JSON = %#v", decoded)
+	}
+}
+
+func TestFailedReplayPrintsErrorAndReturnsExitCodeOne(t *testing.T) {
+	handler := &workflowsHandler{failedReplay: true}
+	stdout, _, err := executeWorkflows(t, newWorkflowsServer(t, handler).URL, nil, "-o", "json", "replay", "run-1")
+	var exitErr *cmdutil.ExitCodeError
+	if !errors.As(err, &exitErr) || exitErr.Code != 1 {
+		t.Fatalf("err=%v", err)
+	}
+	var result map[string]any
+	if decodeErr := json.Unmarshal([]byte(stdout), &result); decodeErr != nil {
+		t.Fatalf("decode output: %v, output=%q", decodeErr, stdout)
+	}
+	if result["status"] != "failed" || result["error"] != "replay exploded" {
+		t.Fatalf("result=%#v", result)
+	}
+}
+
+func TestFailedRunWaitPrintsErrorAndReturnsExitCodeOne(t *testing.T) {
+	handler := &workflowsHandler{failedRun: true}
+	stdout, _, err := executeWorkflows(t, newWorkflowsServer(t, handler).URL, nil, "-o", "json", "run", "support", "--wait")
+	var exitErr *cmdutil.ExitCodeError
+	if !errors.As(err, &exitErr) || exitErr.Code != 1 {
+		t.Fatalf("err=%v", err)
+	}
+	var result map[string]any
+	if decodeErr := json.Unmarshal([]byte(stdout), &result); decodeErr != nil {
+		t.Fatalf("decode output: %v, output=%q", decodeErr, stdout)
+	}
+	if result["status"] != "failed" || result["error"] != "persisted workflow failure" {
+		t.Fatalf("result=%#v", result)
 	}
 }
 
