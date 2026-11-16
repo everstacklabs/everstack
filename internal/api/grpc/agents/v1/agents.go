@@ -1552,6 +1552,14 @@ func (s *Server) ListSessions(ctx context.Context, req *connect.Request[agentspb
 	var agentID *string
 	if req.Msg.AgentId != nil {
 		agentID = req.Msg.AgentId
+		if _, err := s.requireOwnedAgent(ctx, *agentID, tenantID); err != nil {
+			return nil, err
+		}
+	}
+	if req.Msg.TrooperId != nil {
+		if err := s.requireOwnedTrooper(ctx, req.Msg.GetTrooperId()); err != nil {
+			return nil, err
+		}
 	}
 
 	var status *string
@@ -3483,24 +3491,7 @@ func (s *Server) SteerSession(ctx context.Context, req *connect.Request[agentspb
 		return nil, err
 	}
 
-	// Verify session belongs to this tenant before allowing steering.
-	// Without this check, any caller who knows a session ID could inject
-	// messages into another tenant's running session.
-	sys, err := cqrs.GetSystemFromContext(ctx)
-	if err != nil && s.ctx != nil {
-		sys, err = cqrs.GetSystemFromContext(s.ctx)
-	}
-	if err != nil {
-		err := connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
-		return nil, err
-	}
-	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
-	sessionRes, err := sys.QueryBus.Execute(ctx, sessionQ)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if sessionRes == nil {
-		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -3516,7 +3507,11 @@ func (s *Server) SteerSession(ctx context.Context, req *connect.Request[agentspb
 		Content: req.Msg.GetContent(),
 	}
 
-	if err := s.sessionMgr.SteerSession(req.Msg.GetSessionId(), tenantID, msg); err != nil {
+	steer := s.steerSession
+	if steer == nil {
+		steer = s.sessionMgr.SteerSession
+	}
+	if err := steer(req.Msg.GetSessionId(), tenantID, msg); err != nil {
 		return connect.NewResponse(&agentspb.SteerSessionResponse{
 			Accepted: false,
 			Message:  err.Error(),
@@ -3641,6 +3636,9 @@ func (s *Server) ListReviews(ctx context.Context, req *connect.Request[agentspb.
 	var sessionID *string
 	if req.Msg.SessionId != nil {
 		sessionID = req.Msg.SessionId
+		if _, err := s.requireOwnedSession(ctx, *sessionID, tenantID); err != nil {
+			return nil, err
+		}
 	}
 
 	var status *string
@@ -5607,8 +5605,11 @@ func (s *Server) GetSpawnTree(ctx context.Context, req *connect.Request[agentspb
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.requireOwnedSession(ctx, req.Msg.GetTreeId(), tenantID); err != nil {
+		return nil, err
+	}
 
-	q := agentsquery.NewGetSpawnTreeQuery(tenantID, req.Msg.GetTreeId())
+	q := agentsquery.NewGetSpawnTreeQuery(req.Msg.GetTreeId(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -5644,8 +5645,11 @@ func (s *Server) ListSpawnNodes(ctx context.Context, req *connect.Request[agents
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, err
+	}
 
-	q := agentsquery.NewListSpawnNodesQuery(tenantID, req.Msg.GetSessionId(), int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
+	q := agentsquery.NewListSpawnNodesQuery(req.Msg.GetSessionId(), tenantID, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)

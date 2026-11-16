@@ -142,6 +142,7 @@ type Server struct {
 	triggerStore    agenttrigger.Store
 	triggerExecutor *agenttrigger.Executor
 	runCronNow      func(context.Context, int64, string) error
+	steerSession    func(string, string, agentrt.SteerMessage) error
 
 	// Branch store for persisting full conversation traces (may be nil)
 	branchStore *agentrt.BranchStore
