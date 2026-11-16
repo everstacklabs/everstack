@@ -30,6 +30,7 @@ type triggerOwnershipStore struct {
 	listCalls   int
 	createCalls int
 	updateCalls int
+	deleteCalls int
 }
 
 func (s *triggerOwnershipStore) ListTriggers(context.Context, string, string) ([]*trigger.Trigger, error) {
@@ -61,6 +62,11 @@ func (s *triggerOwnershipStore) GetTrigger(_ context.Context, id, tenantID strin
 
 func (s *triggerOwnershipStore) UpdateTrigger(_ context.Context, _ *trigger.Trigger) error {
 	s.updateCalls++
+	return nil
+}
+
+func (s *triggerOwnershipStore) DeleteTrigger(context.Context, string, string) error {
+	s.deleteCalls++
 	return nil
 }
 
@@ -155,4 +161,27 @@ func TestListAgentTriggersRequiresOwnedAgent(t *testing.T) {
 	if store.listCalls != 1 {
 		t.Fatalf("list calls = %d", store.listCalls)
 	}
+}
+
+func TestDeleteAgentTriggerRequiresOwnedTrigger(t *testing.T) {
+	t.Run("foreign trigger is not found before delete", func(t *testing.T) {
+		store := &triggerOwnershipStore{}
+		s := &Server{triggerStore: store}
+		_, err := s.DeleteAgentTrigger(triggerOwnershipContext(ownerTenant), connect.NewRequest(&agentspb.DeleteAgentTriggerRequest{Id: "foreign-trigger"}))
+		wantNotFound(t, "DeleteAgentTrigger", err)
+		if store.deleteCalls != 0 {
+			t.Fatalf("delete calls = %d", store.deleteCalls)
+		}
+	})
+
+	t.Run("owner deletes the trigger", func(t *testing.T) {
+		store := &triggerOwnershipStore{}
+		s := &Server{triggerStore: store}
+		if _, err := s.DeleteAgentTrigger(triggerOwnershipContext(ownerTenant), connect.NewRequest(&agentspb.DeleteAgentTriggerRequest{Id: "trigger-1"})); err != nil {
+			t.Fatalf("owner DeleteAgentTrigger: %v", err)
+		}
+		if store.deleteCalls != 1 {
+			t.Fatalf("delete calls = %d", store.deleteCalls)
+		}
+	})
 }

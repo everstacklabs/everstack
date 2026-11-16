@@ -3,6 +3,7 @@ package trigger
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 type PostgresStore struct {
 	db *sqlx.DB
 }
+
+var ErrTriggerNotFound = errors.New("trigger not found")
 
 // postgresTriggerRow mirrors the nullable PostgreSQL representation while
 // keeping Trigger as the non-null domain model consumed by the runtime and API.
@@ -169,8 +172,14 @@ func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
 
 func (s *PostgresStore) DeleteTrigger(ctx context.Context, id, tenantID string) error {
 	q := `DELETE FROM agent_triggers WHERE id = $1 AND tenant_id = $2`
-	_, err := s.db.ExecContext(ctx, q, id, tenantID)
-	return err
+	result, err := s.db.ExecContext(ctx, q, id, tenantID)
+	if err != nil {
+		return err
+	}
+	if rows, err := result.RowsAffected(); err == nil && rows == 0 {
+		return ErrTriggerNotFound
+	}
+	return nil
 }
 
 // ─── Cron Queries ─────────────────────────────────────────────────────

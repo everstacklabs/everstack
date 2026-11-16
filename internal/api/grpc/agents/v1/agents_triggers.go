@@ -277,8 +277,14 @@ func (s *Server) DeleteAgentTrigger(ctx context.Context, req *connect.Request[ag
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.triggerStore.GetTrigger(ctx, req.Msg.GetId(), tenantID); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("trigger not found"))
+	}
 
 	if err := s.triggerStore.DeleteTrigger(ctx, req.Msg.GetId(), tenantID); err != nil {
+		if errors.Is(err, trigger.ErrTriggerNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("trigger not found"))
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 

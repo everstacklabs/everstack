@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"testing"
 	"time"
@@ -97,6 +98,25 @@ func TestListEventTriggersFiltersBySourceTenant(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	if _, err := store.ListEventTriggers(context.Background(), "agent-1", "session.end", "tenant-a"); err != nil {
 		t.Fatalf("ListEventTriggers: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteTriggerReturnsNotFoundForAnotherTenant(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	store := NewPostgresStore(sqlx.NewDb(rawDB, "sqlmock"))
+
+	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM agent_triggers WHERE id = $1 AND tenant_id = $2`)).
+		WithArgs("trigger-1", "tenant-b").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	if err := store.DeleteTrigger(context.Background(), "trigger-1", "tenant-b"); !errors.Is(err, ErrTriggerNotFound) {
+		t.Fatalf("DeleteTrigger error = %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
