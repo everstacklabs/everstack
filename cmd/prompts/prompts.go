@@ -60,7 +60,7 @@ func New() *cobra.Command {
   evs prompts push support-reply -f prompt.txt
   evs prompts versions support-reply`),
 	}
-	cmd.AddCommand(newListCmd(), newGetCmd(), newPushCmd(), newVersionsCmd(), newDeleteCmd())
+	cmd.AddCommand(newListCmd(), newGetCmd(), newPushCmd(), newUpdateCmd(), newVersionsCmd(), newDeleteCmd())
 	quiet(cmd)
 	return cmd
 }
