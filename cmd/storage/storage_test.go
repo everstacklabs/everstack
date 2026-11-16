@@ -115,6 +115,10 @@ func newStorageServer(t *testing.T, handler storageconnect.ObjectStorageServiceH
 }
 
 func executeStorage(t *testing.T, apiURL string, input *strings.Reader, args ...string) (string, string, error) {
+	return executeStorageContext(t, context.Background(), apiURL, input, args...)
+}
+
+func executeStorageContext(t *testing.T, ctx context.Context, apiURL string, input *strings.Reader, args ...string) (string, string, error) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	root := &cobra.Command{Use: "evs"}
@@ -127,6 +131,6 @@ func executeStorage(t *testing.T, apiURL string, input *strings.Reader, args ...
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	err := root.Execute()
+	err := root.ExecuteContext(ctx)
 	return stdout.String(), stderr.String(), err
 }

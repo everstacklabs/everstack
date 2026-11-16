@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,10 +33,23 @@ type fileStorageHandler struct {
 	downloadURL      string
 	downloadExpiry   int64
 	downloadURLCalls int
+	statusRequests   []*storagev1.GetUploadStatusRequest
+	status           *storagev1.StorageUpload
 	listRequests     []*storagev1.ListObjectsRequest
 	listResponse     func(*storagev1.ListObjectsRequest) *storagev1.ListObjectsResponse
 	deletedObject    string
 	usage            *storagev1.StorageUsage
+}
+
+func (h *fileStorageHandler) GetUploadStatus(_ context.Context, req *connect.Request[storagev1.GetUploadStatusRequest]) (*connect.Response[storagev1.GetUploadStatusResponse], error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.statusRequests = append(h.statusRequests, req.Msg)
+	status := h.status
+	if status == nil {
+		status = &storagev1.StorageUpload{ObjectId: req.Msg.GetObjectId(), Filename: req.Msg.GetObjectId(), ExpectedSizeBytes: -1}
+	}
+	return connect.NewResponse(&storagev1.GetUploadStatusResponse{Upload: status}), nil
 }
 
 func (h *fileStorageHandler) GetPresignedUploadURL(_ context.Context, req *connect.Request[storagev1.GetPresignedUploadURLRequest]) (*connect.Response[storagev1.GetPresignedUploadURLResponse], error) {
@@ -153,19 +167,48 @@ func TestFilesUploadSendsChecksumSizeHeadersAndCompletes(t *testing.T) {
 	}
 }
 
-func TestFilesUploadFailureDoesNotLeakPresignedURL(t *testing.T) {
-	uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
+func TestFilesUploadEmptyFileUsesZeroLengthBody(t *testing.T) {
+	var contentLength int64
+	var transferEncoding []string
+	uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		contentLength = r.ContentLength
+		transferEncoding = append([]string(nil), r.TransferEncoding...)
+		if data, err := io.ReadAll(r.Body); err != nil || len(data) != 0 {
+			t.Fatalf("body=%q err=%v", data, err)
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(uploadServer.Close)
-	presignedURL := uploadServer.URL + "/put?X-Amz-Signature=do-not-leak"
+
+	handler := &fileStorageHandler{uploadURL: uploadServer.URL + "/put?signature=secret"}
+	file := filepath.Join(t.TempDir(), "empty.bin")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeStorage(t, newStorageServer(t, handler).URL, nil, "files", "upload", file); err != nil {
+		t.Fatal(err)
+	}
+	if contentLength != 0 || len(transferEncoding) != 0 {
+		t.Fatalf("content length=%d transfer encoding=%v", contentLength, transferEncoding)
+	}
+}
+
+func TestFilesUploadFailureDoesNotLeakPresignedURL(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	presignedURL := "http://" + listener.Addr().String() + "/put?X-Amz-Signature=do-not-leak"
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
 	handler := &fileStorageHandler{uploadURL: presignedURL}
 	file := filepath.Join(t.TempDir(), "payload.bin")
 	if err := os.WriteFile(file, []byte("payload"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stdout, stderr, err := executeStorage(t, newStorageServer(t, handler).URL, nil, "files", "upload", file)
-	if err == nil || !strings.Contains(err.Error(), "403 Forbidden") {
+	if err == nil || !strings.Contains(err.Error(), "transfer failed") {
 		t.Fatalf("err=%v", err)
 	}
 	if strings.Contains(stdout+stderr+err.Error(), presignedURL) || strings.Contains(stdout+stderr+err.Error(), "do-not-leak") {
@@ -183,9 +226,7 @@ func TestFilesDownloadUsesSafeBaseNameAndRefusesOverwrite(t *testing.T) {
 	t.Cleanup(downloadServer.Close)
 	handler := &fileStorageHandler{
 		downloadURL: downloadServer.URL + "/get?signature=secret",
-		listResponse: func(*storagev1.ListObjectsRequest) *storagev1.ListObjectsResponse {
-			return &storagev1.ListObjectsResponse{Objects: []*storagev1.StorageObject{{Id: "object-1", Filename: "../../etc/passwd", SizeBytes: 10}}}
-		},
+		status:      &storagev1.StorageUpload{ObjectId: "object-1", Filename: "../../etc/passwd", ActualSizeBytes: 10},
 	}
 	workingDirectory := t.TempDir()
 	t.Chdir(workingDirectory)
@@ -200,6 +241,31 @@ func TestFilesDownloadUsesSafeBaseNameAndRefusesOverwrite(t *testing.T) {
 	if !strings.Contains(stdout, "Downloaded object-1 to passwd") {
 		t.Fatalf("stdout=%q", stdout)
 	}
+	if len(handler.statusRequests) != 1 || len(handler.listRequests) != 0 {
+		t.Fatalf("status requests=%v list requests=%v", handler.statusRequests, handler.listRequests)
+	}
+	probe := filepath.Join(workingDirectory, "mode-probe")
+	probeFile, err := os.OpenFile(probe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := probeFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wantMode, err := os.Stat(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloadMode, err := os.Stat(filepath.Join(workingDirectory, "passwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if downloadMode.Mode().Perm() != wantMode.Mode().Perm() {
+		t.Fatalf("download mode=%#o want=%#o", downloadMode.Mode().Perm(), wantMode.Mode().Perm())
+	}
+	if err := os.Remove(probe); err != nil {
+		t.Fatal(err)
+	}
 	_, _, err = executeStorage(t, newStorageServer(t, handler).URL, nil, "files", "download", "object-1")
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("err=%v", err)
@@ -210,12 +276,28 @@ func TestFilesDownloadUsesSafeBaseNameAndRefusesOverwrite(t *testing.T) {
 	}
 }
 
+func TestFilesDownloadRefusesHostileAndWindowsReservedNames(t *testing.T) {
+	for _, name := range []string{".env", "CON", "con.txt", "PRN.log", "AUX", "NUL.bin", "COM1.txt", "COM9", "LPT1", "LPT9.txt", "C:\\payload.txt", "bad:name", "line\nfeed", "escape\x1b[31m.txt"} {
+		t.Run(strings.ReplaceAll(name, "/", "_"), func(t *testing.T) {
+			handler := &fileStorageHandler{
+				downloadURL: "https://storage.example.test/get?signature=secret",
+				status:      &storagev1.StorageUpload{ObjectId: "object-unsafe", Filename: name, ActualSizeBytes: 1},
+			}
+			_, _, err := executeStorage(t, newStorageServer(t, handler).URL, nil, "files", "download", "object-unsafe")
+			if err == nil || !strings.Contains(err.Error(), "unsafe filename") {
+				t.Fatalf("name=%q err=%v", name, err)
+			}
+			if handler.downloadURLCalls != 0 {
+				t.Fatalf("download URL requested for %q", name)
+			}
+		})
+	}
+}
+
 func TestFilesDownloadRefusesUnsafeBaseName(t *testing.T) {
 	handler := &fileStorageHandler{
 		downloadURL: "https://storage.example.test/get?signature=secret",
-		listResponse: func(*storagev1.ListObjectsRequest) *storagev1.ListObjectsResponse {
-			return &storagev1.ListObjectsResponse{Objects: []*storagev1.StorageObject{{Id: "object-unsafe", Filename: ".."}}}
-		},
+		status:      &storagev1.StorageUpload{ObjectId: "object-unsafe", Filename: "..", ActualSizeBytes: 1},
 	}
 	_, _, err := executeStorage(t, newStorageServer(t, handler).URL, nil, "files", "download", "object-unsafe")
 	if err == nil || !strings.Contains(err.Error(), "unsafe filename") {
@@ -259,9 +341,7 @@ func TestFilesDownloadToDirectory(t *testing.T) {
 	t.Cleanup(downloadServer.Close)
 	handler := &fileStorageHandler{
 		downloadURL: downloadServer.URL,
-		listResponse: func(*storagev1.ListObjectsRequest) *storagev1.ListObjectsResponse {
-			return &storagev1.ListObjectsResponse{Objects: []*storagev1.StorageObject{{Id: "object-2", Filename: "report.txt", SizeBytes: 18}}}
-		},
+		status:      &storagev1.StorageUpload{ObjectId: "object-2", Filename: "report.txt", ActualSizeBytes: 18},
 	}
 	directory := t.TempDir()
 	_, _, err := executeStorage(t, newStorageServer(t, handler).URL, nil, "files", "download", "object-2", "--to", directory)
@@ -271,6 +351,161 @@ func TestFilesDownloadToDirectory(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(directory, "report.txt"))
 	if err != nil || string(data) != "directory download" {
 		t.Fatalf("data=%q err=%v", data, err)
+	}
+}
+
+func TestFilesDownloadStructuredOutputIncludesPathAndBytes(t *testing.T) {
+	const body = "downloaded"
+	digest := sha256.Sum256([]byte(body))
+	downloadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(downloadServer.Close)
+	destination := filepath.Join(t.TempDir(), "result.bin")
+	handler := &fileStorageHandler{
+		downloadURL: downloadServer.URL,
+		status: &storagev1.StorageUpload{
+			ObjectId: "object-1", Filename: "result.bin", ActualSizeBytes: int64(len(body)), ActualChecksumSha256: hex.EncodeToString(digest[:]),
+		},
+	}
+	stdout, _, err := executeStorage(t, newStorageServer(t, handler).URL, nil, "-o", "json", "files", "download", "object-1", "--to", destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result fileDownloadView
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil || result.ID != "object-1" || result.Path != destination || result.Bytes != int64(len(body)) {
+		t.Fatalf("output=%q result=%+v err=%v", stdout, result, err)
+	}
+}
+
+func TestFilesDownloadRejectsSizeAndChecksumMismatch(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		size     int64
+		checksum string
+		want     string
+	}{
+		{name: "size cap", body: "too-long", size: 3, want: "size mismatch"},
+		{name: "checksum", body: "payload", size: 7, checksum: strings.Repeat("0", 64), want: "checksum mismatch"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			downloadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			t.Cleanup(downloadServer.Close)
+			directory := t.TempDir()
+			destination := filepath.Join(directory, "payload.bin")
+			handler := &fileStorageHandler{
+				downloadURL: downloadServer.URL,
+				status: &storagev1.StorageUpload{
+					ObjectId: "object-1", Filename: "payload.bin", ActualSizeBytes: tt.size, ActualChecksumSha256: tt.checksum,
+				},
+			}
+			_, _, err := executeStorage(t, newStorageServer(t, handler).URL, nil, "files", "download", "object-1", "--to", destination)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err=%v", err)
+			}
+			if _, statErr := os.Stat(destination); !os.IsNotExist(statErr) {
+				t.Fatalf("destination exists after failure: %v", statErr)
+			}
+			entries, readErr := os.ReadDir(directory)
+			if readErr != nil || len(entries) != 0 {
+				t.Fatalf("entries=%v err=%v", entries, readErr)
+			}
+		})
+	}
+}
+
+func TestFilesDownloadCancellationRemovesTemporaryFile(t *testing.T) {
+	started := make(chan struct{})
+	downloadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, "part")
+		flusher.Flush()
+		close(started)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(downloadServer.Close)
+	directory := t.TempDir()
+	destination := filepath.Join(directory, "payload.bin")
+	handler := &fileStorageHandler{downloadURL: downloadServer.URL, status: &storagev1.StorageUpload{ObjectId: "object-1", Filename: "payload.bin", ActualSizeBytes: 8}}
+	server := newStorageServer(t, handler)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-started
+		cancel()
+	}()
+	if _, _, err := executeStorageContext(t, ctx, server.URL, nil, "files", "download", "object-1", "--to", destination); err == nil {
+		t.Fatal("expected cancellation error")
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("entries=%v err=%v", entries, err)
+	}
+}
+
+func TestFilesDownloadNoForceDoesNotReplaceDestinationCreatedDuringTransfer(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	downloadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, "new")
+		flusher.Flush()
+		close(started)
+		<-release
+	}))
+	t.Cleanup(downloadServer.Close)
+	directory := t.TempDir()
+	destination := filepath.Join(directory, "payload.bin")
+	handler := &fileStorageHandler{downloadURL: downloadServer.URL, status: &storagev1.StorageUpload{ObjectId: "object-1", Filename: "payload.bin", ActualSizeBytes: 3}}
+	server := newStorageServer(t, handler)
+	created := make(chan error, 1)
+	go func() {
+		<-started
+		created <- os.WriteFile(destination, []byte("winner"), 0o600)
+		close(release)
+	}()
+	_, _, err := executeStorage(t, server.URL, nil, "files", "download", "object-1", "--to", destination)
+	if createErr := <-created; createErr != nil {
+		t.Fatal(createErr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err=%v", err)
+	}
+	if err != nil && !strings.Contains(err.Error(), "already exists") {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(destination)
+	if err != nil || string(data) != "winner" {
+		t.Fatalf("destination=%q err=%v", data, err)
+	}
+}
+
+func TestPresignedURLRequiresHTTPSExceptLoopback(t *testing.T) {
+	for _, value := range []string{"http://localhost/object", "http://127.0.0.1/object", "http://[::1]/object", "https://storage.example.test/object"} {
+		if _, err := validatePresignedURL(value); err != nil {
+			t.Fatalf("validate %q: %v", value, err)
+		}
+	}
+	if _, err := validatePresignedURL("http://storage.example.test/object?secret=value"); err == nil || !strings.Contains(err.Error(), "plain HTTP") || strings.Contains(err.Error(), "secret=value") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestFilesDownloadIdleTimeoutNamesStageWithoutURL(t *testing.T) {
+	downloadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(downloadServer.Close)
+	destination := filepath.Join(t.TempDir(), "payload.bin")
+	cmd := newFilesDownloadCmd()
+	cmd.SetContext(context.Background())
+	err := downloadFileWithIdleTimeout(cmd, downloadServer.URL+"/get?secret=value", destination, -1, "", false, 20*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "timed out downloading data") || strings.Contains(err.Error(), "secret=value") {
+		t.Fatalf("err=%v", err)
 	}
 }
 
@@ -284,7 +519,7 @@ func TestFilesListPaginatesToLimit(t *testing.T) {
 						{Id: "object-1", Filename: "one.txt", SizeBytes: 1024, ContentType: "text/plain", Purpose: storagev1.ObjectPurpose_OBJECT_PURPOSE_EVAL_RESULT, CreatedAt: created},
 						{Id: "object-2", Filename: "two.txt", SizeBytes: 2048, ContentType: "text/plain", Purpose: storagev1.ObjectPurpose_OBJECT_PURPOSE_EVAL_RESULT, CreatedAt: created},
 					},
-					NextPageToken: "page-2",
+					NextPageToken: "2",
 				}
 			}
 			return &storagev1.ListObjectsResponse{Objects: []*storagev1.StorageObject{
@@ -300,7 +535,7 @@ func TestFilesListPaginatesToLimit(t *testing.T) {
 	if !strings.Contains(stdout, "object-1") || !strings.Contains(stdout, "object-3") || strings.Contains(stdout, "object-4") || !strings.Contains(stdout, "1.0 KiB") {
 		t.Fatalf("stdout=%q", stdout)
 	}
-	if len(handler.listRequests) != 2 || handler.listRequests[0].GetPageSize() != 3 || handler.listRequests[1].GetPageSize() != 1 || handler.listRequests[1].GetPageToken() != "page-2" {
+	if len(handler.listRequests) != 2 || handler.listRequests[0].GetPageSize() != 3 || handler.listRequests[1].GetPageSize() != 1 || handler.listRequests[1].GetPageToken() != "2" {
 		t.Fatalf("requests=%v", handler.listRequests)
 	}
 	if handler.listRequests[0].GetPurpose() != storagev1.ObjectPurpose_OBJECT_PURPOSE_EVAL_RESULT {
@@ -384,5 +619,13 @@ func TestFilesURLPrintsLinkAndWarning(t *testing.T) {
 	}
 	if strings.TrimSpace(stdout) != link || !strings.Contains(stderr, "15m0s") || !strings.Contains(stderr, "anyone with the link") {
 		t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
+	}
+	jsonOut, _, err := executeStorage(t, newStorageServer(t, handler).URL, nil, "-o", "json", "files", "url", "object-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result fileURLView
+	if err := json.Unmarshal([]byte(jsonOut), &result); err != nil || result.ID != "object-1" || result.URL != link || result.ExpiresInSeconds != 900 {
+		t.Fatalf("output=%q result=%+v err=%v", jsonOut, result, err)
 	}
 }
