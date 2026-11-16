@@ -2005,6 +2005,16 @@ func (s *Server) requireOwnedSession(ctx context.Context, sessionID, tenantID st
 	return swt, nil
 }
 
+func (s *Server) requireOwnedSandboxSession(ctx context.Context, sessionID, tenantID string) error {
+	if s.sandboxMgr == nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
+	if _, ok := s.resolveOwnedSandbox(ctx, map[string]string{"session_id": sessionID}, tenantID); !ok {
+		return connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
+	return nil
+}
+
 func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentspb.CancelSessionRequest]) (*connect.Response[agentspb.CancelSessionResponse], error) {
 
 	sys, err := cqrs.GetSystemFromContext(ctx)
@@ -4793,7 +4803,7 @@ func (s *Server) DestroySandbox(ctx context.Context, req *connect.Request[agents
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -4857,7 +4867,7 @@ func (s *Server) GetSandboxStats(ctx context.Context, req *connect.Request[agent
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
-	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -4955,7 +4965,7 @@ func (s *Server) ExposePort(ctx context.Context, req *connect.Request[agentspb.E
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -4987,7 +4997,7 @@ func (s *Server) UnexposePort(ctx context.Context, req *connect.Request[agentspb
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -5010,7 +5020,7 @@ func (s *Server) ListExposedPorts(ctx context.Context, req *connect.Request[agen
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.requireOwnedSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -5047,7 +5057,7 @@ func (s *Server) DetectListeningPorts(ctx context.Context, req *connect.Request[
 	}
 
 	sessionID := req.Msg.GetSessionId()
-	if _, err := s.requireOwnedSession(ctx, sessionID, tenantID); err != nil {
+	if err := s.requireOwnedSandboxSession(ctx, sessionID, tenantID); err != nil {
 		return nil, err
 	}
 

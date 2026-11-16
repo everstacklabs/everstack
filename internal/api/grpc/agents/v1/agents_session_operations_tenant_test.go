@@ -16,6 +16,8 @@ import (
 
 type ownedSessionQueryBus struct{}
 
+const manualSandboxSessionID = "manual_12345678-1234-1234-1234-123456789abc"
+
 func (ownedSessionQueryBus) Execute(_ context.Context, q query.Query) (interface{}, error) {
 	lookup, ok := q.(*agentsquery.GetSessionByIDQuery)
 	if !ok || lookup.ID != "session-1" || lookup.TenantID != ownerTenant {
@@ -119,6 +121,25 @@ func newSessionOperationServer(tenantID string) (*Server, *countingSandboxBacken
 	return &Server{sandboxMgr: mgr}, backend, commandBus, ctx
 }
 
+func newSandboxOperationServer(tenantID string) (*Server, *countingSandboxBackend, context.Context) {
+	backend := &countingSandboxBackend{}
+	mgr := sandbox.NewManager(backend, sandbox.GlobalSandboxConfig{})
+	inst := &sandbox.Instance{
+		ID:             "sandbox-1",
+		Status:         sandbox.StatusRunning,
+		LifecycleState: sandbox.LifecycleRunning,
+		Config: sandbox.InstanceConfig{
+			TenantID:    ownerTenant,
+			SessionID:   manualSandboxSessionID,
+			NetworkMode: sandbox.NetworkAllow,
+		},
+	}
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{manualSandboxSessionID: inst})
+	mgr.SeedInstancesForTest(map[string]*sandbox.Instance{"sandbox-1": inst})
+	ctx := cqrs.WithSystem(sessionPrincipal(tenantID), &cqrs.System{QueryBus: ownedSessionQueryBus{}})
+	return &Server{sandboxMgr: mgr}, backend, ctx
+}
+
 func (b *countingSandboxBackend) operationCount() int {
 	return b.destroys + b.stats + b.exposes + b.unexpose + b.detects
 }
@@ -173,42 +194,42 @@ func TestSandboxSessionOperationsRequireOwnedSession(t *testing.T) {
 		{
 			name: "destroy",
 			call: func(s *Server, ctx context.Context) error {
-				_, err := s.DestroySandbox(ctx, connect.NewRequest(&agentspb.DestroySandboxRequest{SessionId: "session-1"}))
+				_, err := s.DestroySandbox(ctx, connect.NewRequest(&agentspb.DestroySandboxRequest{SessionId: manualSandboxSessionID}))
 				return err
 			},
 		},
 		{
 			name: "stats",
 			call: func(s *Server, ctx context.Context) error {
-				_, err := s.GetSandboxStats(ctx, connect.NewRequest(&agentspb.GetSandboxStatsRequest{SessionId: "session-1"}))
+				_, err := s.GetSandboxStats(ctx, connect.NewRequest(&agentspb.GetSandboxStatsRequest{SessionId: manualSandboxSessionID}))
 				return err
 			},
 		},
 		{
 			name: "expose port",
 			call: func(s *Server, ctx context.Context) error {
-				_, err := s.ExposePort(ctx, connect.NewRequest(&agentspb.ExposePortRequest{SessionId: "session-1", Port: 8080, Protocol: "tcp"}))
+				_, err := s.ExposePort(ctx, connect.NewRequest(&agentspb.ExposePortRequest{SessionId: manualSandboxSessionID, Port: 8080, Protocol: "tcp"}))
 				return err
 			},
 		},
 		{
 			name: "unexpose port",
 			call: func(s *Server, ctx context.Context) error {
-				_, err := s.UnexposePort(ctx, connect.NewRequest(&agentspb.UnexposePortRequest{SessionId: "session-1", Port: 8080}))
+				_, err := s.UnexposePort(ctx, connect.NewRequest(&agentspb.UnexposePortRequest{SessionId: manualSandboxSessionID, Port: 8080}))
 				return err
 			},
 		},
 		{
 			name: "list exposed ports",
 			call: func(s *Server, ctx context.Context) error {
-				_, err := s.ListExposedPorts(ctx, connect.NewRequest(&agentspb.ListExposedPortsRequest{SessionId: "session-1"}))
+				_, err := s.ListExposedPorts(ctx, connect.NewRequest(&agentspb.ListExposedPortsRequest{SessionId: manualSandboxSessionID}))
 				return err
 			},
 		},
 		{
 			name: "detect listening ports",
 			call: func(s *Server, ctx context.Context) error {
-				_, err := s.DetectListeningPorts(ctx, connect.NewRequest(&agentspb.DetectListeningPortsRequest{SessionId: "session-1"}))
+				_, err := s.DetectListeningPorts(ctx, connect.NewRequest(&agentspb.DetectListeningPortsRequest{SessionId: manualSandboxSessionID}))
 				return err
 			},
 		},
@@ -216,7 +237,7 @@ func TestSandboxSessionOperationsRequireOwnedSession(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name+" another tenant gets not found", func(t *testing.T) {
-			s, backend, _, ctx := newSessionOperationServer(otherTenant)
+			s, backend, ctx := newSandboxOperationServer(otherTenant)
 			wantNotFound(t, tt.name, tt.call(s, ctx))
 			if backend.operationCount() != 0 {
 				t.Fatalf("backend operations = %d", backend.operationCount())
@@ -224,7 +245,7 @@ func TestSandboxSessionOperationsRequireOwnedSession(t *testing.T) {
 		})
 
 		t.Run(tt.name+" owner completes the operation", func(t *testing.T) {
-			s, _, _, ctx := newSessionOperationServer(ownerTenant)
+			s, _, ctx := newSandboxOperationServer(ownerTenant)
 			if err := tt.call(s, ctx); err != nil {
 				t.Fatalf("owner call: %v", err)
 			}
