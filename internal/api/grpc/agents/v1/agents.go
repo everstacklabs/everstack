@@ -5023,6 +5023,11 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
+	// The job will run by this session id. It must not be another tenant's.
+	if err := s.sessionIDAvailableToTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
 	var sandboxConfig []byte
 	if req.Msg.GetSandboxConfig() != nil {
 		sandboxConfig, _ = json.Marshal(req.Msg.GetSandboxConfig().AsMap())
@@ -5274,6 +5279,11 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 	path := req.Msg.GetPath()
 	if path == "" {
 		path = utils.GenerateRandomString(16)
+	}
+
+	// The job will run by this session id. It must not be another tenant's.
+	if err := s.sessionIDAvailableToTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
 	var sandboxConfig []byte
