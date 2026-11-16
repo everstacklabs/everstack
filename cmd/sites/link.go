@@ -39,10 +39,60 @@ func readSiteLink() (*siteLink, error) {
 	if !linkedSiteNamePattern.MatchString(link.Name) {
 		return nil, fmt.Errorf("%s contains invalid site name %q", siteLinkPath, link.Name)
 	}
-	if link.Dir == "" || filepath.IsAbs(filepath.FromSlash(link.Dir)) {
-		return nil, fmt.Errorf("%s contains invalid directory %q", siteLinkPath, link.Dir)
+	if link.Dir == "" || !filepath.IsLocal(filepath.FromSlash(link.Dir)) {
+		return nil, fmt.Errorf("%s contains invalid directory %q; fix or delete the file", siteLinkPath, link.Dir)
 	}
 	return &link, nil
+}
+
+// insideWorkingDirectory reports whether directory, with every symlink
+// resolved, is the working directory or below it.
+func insideWorkingDirectory(directory string) (bool, error) {
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return false, err
+	}
+	root, err := filepath.EvalSymlinks(workingDirectory)
+	if err != nil {
+		return false, err
+	}
+	target, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return false, err
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+	relative, err := filepath.Rel(root, target)
+	if err != nil {
+		return false, nil
+	}
+	return filepath.IsLocal(relative) || relative == ".", nil
+}
+
+// updateSiteLink records which site and directory this project deploys to,
+// when that changed. Failures are reported as warnings.
+func updateSiteLink(cmd *cobra.Command, link *siteLink, siteName, directory string, newSite bool) {
+	inside, err := insideWorkingDirectory(directory)
+	if err != nil || !inside {
+		if link == nil || link.Name != siteName {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Not linking %s to this directory: %s is outside it. Pass --name %s to deploy to this site again.\n", siteName, directory, siteName)
+		}
+		return
+	}
+	linkedDir, err := siteLinkDirectory(directory)
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not record the site link: %v\n", err)
+		return
+	}
+	if link != nil && link.Name == siteName && link.Dir == linkedDir && !newSite {
+		return
+	}
+	if err := writeSiteLink(siteLink{Name: siteName, Dir: linkedDir}); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: deployed, but could not record the site link: %v\n", err)
+		return
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "Linked this directory to %s in %s. Run evs sites deploy to update it.\n", siteName, siteLinkPath)
 }
 
 func siteLinkDirectory(directory string) (string, error) {
@@ -63,11 +113,20 @@ func siteLinkDirectory(directory string) (string, error) {
 
 func writeSiteLink(link siteLink) (err error) {
 	directory := filepath.Dir(filepath.FromSlash(siteLinkPath))
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return fmt.Errorf("create %s: %w", directory, err)
-	}
-	if err := os.Chmod(directory, 0o755); err != nil {
-		return fmt.Errorf("set permissions on %s: %w", directory, err)
+	// Never write through a symlinked .everstack, and never change the
+	// permissions of a directory the CLI did not create (in a home directory,
+	// .everstack is also the gateway's data directory).
+	if err := os.Mkdir(directory, 0o755); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("create %s: %w", directory, err)
+		}
+		info, statErr := os.Lstat(directory)
+		if statErr != nil {
+			return fmt.Errorf("inspect %s: %w", directory, statErr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("%s is not a plain directory; not writing the site link through it", directory)
+		}
 	}
 	data, err := json.Marshal(link)
 	if err != nil {

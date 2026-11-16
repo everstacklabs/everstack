@@ -188,7 +188,7 @@ func TestDeployCreatesAndReusesDirectoryLink(t *testing.T) {
 	if handler.published.GetSlug() != "docs" {
 		t.Fatalf("published=%v", handler.published)
 	}
-	if !strings.Contains(stderr, "Deploying to docs (linked in .everstack/site.json)") || strings.Contains(stderr, "Linked this directory") {
+	if !strings.Contains(stderr, "Deploying dist to docs (linked in .everstack/site.json)") || strings.Contains(stderr, "Linked this directory") {
 		t.Fatalf("stderr=%q", stderr)
 	}
 	assertTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"docs\",\"dir\":\"dist\"}\n")
@@ -806,4 +806,118 @@ func manifestLocalPaths(files []localFile) []string {
 	}
 	sort.Strings(paths)
 	return paths
+}
+
+func TestLinkedDirectoryMustStayInsideTheProject(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, project, outside string)
+	}{
+		{"dot-dot", func(t *testing.T, project, outside string) {
+			writeTestFile(t, project, siteLinkPath, "{\"name\":\"docs\",\"dir\":\"../outside\"}\n")
+		}},
+		{"symlink", func(t *testing.T, project, outside string) {
+			if err := os.Symlink(outside, filepath.Join(project, "dist")); err != nil {
+				t.Skip("symlinks unavailable:", err)
+			}
+			writeTestFile(t, project, siteLinkPath, "{\"name\":\"docs\",\"dir\":\"dist\"}\n")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			project := filepath.Join(base, "project")
+			outside := filepath.Join(base, "outside")
+			writeTestFile(t, outside, "private-notes.txt", "secret")
+			if err := os.MkdirAll(project, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(t, project, outside)
+			t.Chdir(project)
+			handler := &sitesHandler{getErr: connect.NewError(connect.CodeNotFound, errors.New("not found"))}
+			server := newSitesServer(t, handler)
+			_, _, err := executeSites(t, server.URL, "deploy")
+			if err == nil {
+				t.Fatal("deploy followed a link out of the project")
+			}
+			if handler.published != nil {
+				t.Fatalf("files were published: %v", handler.published)
+			}
+		})
+	}
+}
+
+func TestExplicitDirectoryOutsideTheProjectIsNotLinked(t *testing.T) {
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	writeTestFile(t, base, "outside/index.html", "ok")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	handler := &sitesHandler{getErr: connect.NewError(connect.CodeNotFound, errors.New("not found"))}
+	server := newSitesServer(t, handler)
+	handler.baseURL = server.URL
+	_, stderr, err := executeSites(t, server.URL, "deploy", "../outside")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr, "Not linking") {
+		t.Fatalf("stderr=%q", stderr)
+	}
+	if _, statErr := os.Stat(filepath.Join(project, siteLinkPath)); !os.IsNotExist(statErr) {
+		t.Fatalf("link written for a directory outside the project: %v", statErr)
+	}
+}
+
+func TestDeploySucceedsWhenTheLinkCannotBeWritten(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	project := t.TempDir()
+	writeTestFile(t, project, "dist/index.html", "ok")
+	t.Chdir(project)
+	if err := os.Chmod(project, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(project, 0o755) })
+	handler := &sitesHandler{getErr: connect.NewError(connect.CodeNotFound, errors.New("not found"))}
+	server := newSitesServer(t, handler)
+	handler.baseURL = server.URL
+	stdout, stderr, err := executeSites(t, server.URL, "deploy", "dist", "--name", "docs")
+	if err != nil {
+		t.Fatalf("a live deploy was reported as failed: %v", err)
+	}
+	if !strings.Contains(stdout, "Deployed") || !strings.Contains(stderr, "Warning: deployed, but could not record the site link") {
+		t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestLinkIsNotWrittenThroughASymlinkedDirectory(t *testing.T) {
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	private := filepath.Join(base, "private")
+	writeTestFile(t, project, "dist/index.html", "ok")
+	if err := os.MkdirAll(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(private, filepath.Join(project, ".everstack")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	t.Chdir(project)
+	handler := &sitesHandler{getErr: connect.NewError(connect.CodeNotFound, errors.New("not found"))}
+	server := newSitesServer(t, handler)
+	handler.baseURL = server.URL
+	if _, _, err := executeSites(t, server.URL, "deploy", "dist", "--name", "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(private, "site.json")); !os.IsNotExist(err) {
+		t.Fatalf("site.json written through the symlink: %v", err)
+	}
+	info, err := os.Stat(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("permissions of the symlink target changed to %o", info.Mode().Perm())
+	}
 }

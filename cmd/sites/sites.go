@@ -100,6 +100,16 @@ func newDeployCmd() *cobra.Command {
 				directory = args[0]
 			} else if link != nil {
 				directory = filepath.FromSlash(link.Dir)
+				// A link file can come from a cloned repository, so the
+				// directory it names must stay inside this project, even
+				// through symlinks. An explicit argument is the user's choice.
+				inside, err := insideWorkingDirectory(directory)
+				if err != nil {
+					return fmt.Errorf("%s names directory %q: %w", siteLinkPath, link.Dir, err)
+				}
+				if !inside {
+					return fmt.Errorf("%s names directory %q, which is outside this project; pass the directory to deploy explicitly", siteLinkPath, link.Dir)
+				}
 			}
 			if directory == "" {
 				return errors.New("pass the directory to deploy, for example: evs sites deploy ./dist")
@@ -110,7 +120,7 @@ func newDeployCmd() *cobra.Command {
 			if targetName == "" && link != nil && !newSite {
 				targetName = link.Name
 				linkedName = true
-				fmt.Fprintf(cmd.ErrOrStderr(), "Deploying to %s (linked in %s)\n", targetName, siteLinkPath)
+				fmt.Fprintf(cmd.ErrOrStderr(), "Deploying %s to %s (linked in %s)\n", directory, targetName, siteLinkPath)
 			}
 
 			files, secrets, skippedSymlinks, err := collectFiles(directory, followSymlinks)
@@ -182,16 +192,10 @@ func newDeployCmd() *cobra.Command {
 				return publishFailure(cmdutil.MapError(err), started.Msg.GetVersion())
 			}
 			out := publishView{Name: finished.Msg.GetSlug(), Version: finished.Msg.GetVersion(), URL: finished.Msg.GetUrl(), Files: len(files)}
-			if link == nil || link.Name != out.Name || newSite {
-				linkedDir, err := siteLinkDirectory(directory)
-				if err != nil {
-					return err
-				}
-				if err := writeSiteLink(siteLink{Name: out.Name, Dir: linkedDir}); err != nil {
-					return err
-				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "Linked this directory to %s in %s. Run evs sites deploy to update it.\n", out.Name, siteLinkPath)
-			}
+			// The site is live at this point. A link that cannot be written is
+			// a warning, never a failure: a CI job on a read-only checkout must
+			// still get the URL, and a retry would only add another version.
+			updateSiteLink(cmd, link, out.Name, directory, newSite)
 			if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
 				return err
 			}
