@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,26 +25,45 @@ import (
 
 type sitesHandler struct {
 	hostingconnect.UnimplementedSitesServiceHandler
-	baseURL   string
-	empty     bool
-	published *hostingv1.PublishSiteRequest
-	finalized *hostingv1.FinalizeSiteRequest
-	deleted   string
-	mu        sync.Mutex
-	uploaded  []string
+	baseURL     string
+	empty       bool
+	published   *hostingv1.PublishSiteRequest
+	publishErr  error
+	publishSlug string
+	finalized   *hostingv1.FinalizeSiteRequest
+	deleted     string
+	getSite     *hostingv1.Site
+	getErr      error
+	getSlug     string
+	updated     *hostingv1.UpdateSiteRequest
+	updateSite  *hostingv1.Site
+	mu          sync.Mutex
+	uploaded    []string
 }
 
 func (h *sitesHandler) PublishSite(_ context.Context, req *connect.Request[hostingv1.PublishSiteRequest]) (*connect.Response[hostingv1.PublishSiteResponse], error) {
 	h.published = req.Msg
+	if h.publishErr != nil {
+		return nil, h.publishErr
+	}
 	uploads := make([]*hostingv1.FileUpload, 0, len(req.Msg.GetFiles()))
 	for _, file := range req.Msg.GetFiles() {
 		uploads = append(uploads, &hostingv1.FileUpload{Path: file.GetPath(), UploadUrl: h.baseURL + "/upload/" + file.GetPath(), Headers: map[string]string{"x-upload-test": "yes"}})
 	}
+	slug := h.publishSlug
+	if slug == "" {
+		slug = req.Msg.GetSlug()
+	}
+	if slug == "" {
+		slug = "docs"
+	}
+	h.publishSlug = slug
+	return connect.NewResponse(&hostingv1.PublishSiteResponse{Slug: slug, Version: 2, Uploads: uploads, FinalizeToken: "finalize-token"}), nil
 }
 
 func (h *sitesHandler) FinalizeSite(_ context.Context, req *connect.Request[hostingv1.FinalizeSiteRequest]) (*connect.Response[hostingv1.FinalizeSiteResponse], error) {
 	h.finalized = req.Msg
-	return connect.NewResponse(&hostingv1.FinalizeSiteResponse{Slug: "docs", Version: 2, Url: "https://docs.evs.run"}), nil
+	return connect.NewResponse(&hostingv1.FinalizeSiteResponse{Slug: h.publishSlug, Version: 2, Url: "https://" + h.publishSlug + ".evs.run"}), nil
 }
 
 func (h *sitesHandler) ListSites(context.Context, *connect.Request[hostingv1.ListSitesRequest]) (*connect.Response[hostingv1.ListSitesResponse], error) {
@@ -53,8 +73,25 @@ func (h *sitesHandler) ListSites(context.Context, *connect.Request[hostingv1.Lis
 	return connect.NewResponse(&hostingv1.ListSitesResponse{Sites: []*hostingv1.Site{{Id: "site-1", Slug: "docs", Url: "https://docs.evs.run", Status: hostingv1.SiteStatus_SITE_STATUS_ACTIVE, Access: hostingv1.SiteAccess_SITE_ACCESS_PUBLIC, CurrentVersion: 2, FileCount: 2}}}), nil
 }
 
-func (h *sitesHandler) GetSite(context.Context, *connect.Request[hostingv1.GetSiteRequest]) (*connect.Response[hostingv1.GetSiteResponse], error) {
-	return connect.NewResponse(&hostingv1.GetSiteResponse{Site: &hostingv1.Site{Id: "site-1", Slug: "docs", Url: "https://docs.evs.run", Status: hostingv1.SiteStatus_SITE_STATUS_ACTIVE}}), nil
+func (h *sitesHandler) GetSite(_ context.Context, req *connect.Request[hostingv1.GetSiteRequest]) (*connect.Response[hostingv1.GetSiteResponse], error) {
+	h.getSlug = req.Msg.GetSlug()
+	if h.getErr != nil {
+		return nil, h.getErr
+	}
+	site := h.getSite
+	if site == nil {
+		site = &hostingv1.Site{Id: "site-1", Slug: "docs", Url: "https://docs.evs.run", Status: hostingv1.SiteStatus_SITE_STATUS_ACTIVE, Access: hostingv1.SiteAccess_SITE_ACCESS_PUBLIC}
+	}
+	return connect.NewResponse(&hostingv1.GetSiteResponse{Site: site}), nil
+}
+
+func (h *sitesHandler) UpdateSite(_ context.Context, req *connect.Request[hostingv1.UpdateSiteRequest]) (*connect.Response[hostingv1.UpdateSiteResponse], error) {
+	h.updated = req.Msg
+	site := h.updateSite
+	if site == nil {
+		site = &hostingv1.Site{Id: "site-1", Slug: req.Msg.GetSlug(), Url: "https://" + req.Msg.GetSlug() + ".evs.run", Status: hostingv1.SiteStatus_SITE_STATUS_ACTIVE, SpaFallback: req.Msg.GetSpaFallback(), Access: req.Msg.GetAccess()}
+	}
+	return connect.NewResponse(&hostingv1.UpdateSiteResponse{Site: site}), nil
 }
 
 func (h *sitesHandler) DeleteSite(_ context.Context, req *connect.Request[hostingv1.DeleteSiteRequest]) (*connect.Response[hostingv1.DeleteSiteResponse], error) {
@@ -66,7 +103,8 @@ func (h *sitesHandler) GetHostingCapabilities(context.Context, *connect.Request[
 	return connect.NewResponse(&hostingv1.HostingCapabilitiesResponse{HostingEnabled: true, BaseDomain: "evs.run"}), nil
 }
 
-func TestPublishUploadsOnlyIncludedFilesAndFinalizes(t *testing.T) {
+func TestPublishAliasUploadsOnlyIncludedFilesAndFinalizes(t *testing.T) {
+	t.Chdir(t.TempDir())
 	handler := &sitesHandler{}
 	server := newSitesServer(t, handler)
 	handler.baseURL = server.URL
@@ -95,7 +133,207 @@ func TestPublishUploadsOnlyIncludedFilesAndFinalizes(t *testing.T) {
 	}
 }
 
+func TestDeployNeverUploadsEverstackDirectories(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	handler := &sitesHandler{}
+	server := newSitesServer(t, handler)
+	handler.baseURL = server.URL
+	writeTestFile(t, workingDirectory, "site/index.html", "ok")
+	writeTestFile(t, workingDirectory, "site/.everstack/site.json", "do not upload")
+	writeTestFile(t, workingDirectory, "site/nested/.everstack/private.txt", "do not upload")
+	writeTestFile(t, workingDirectory, "site/nested/keep.txt", "keep")
+	_, _, err := executeSites(t, server.URL, "deploy", "site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(manifestPaths(handler.published.GetFiles()), ","); got != "index.html,nested/keep.txt" {
+		t.Fatalf("manifest=%s", got)
+	}
+}
+
+func TestDeployCreatesAndReusesDirectoryLink(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	handler := &sitesHandler{}
+	server := newSitesServer(t, handler)
+	handler.baseURL = server.URL
+	writeTestFile(t, workingDirectory, "dist/index.html", "ok")
+
+	_, stderr, err := executeSites(t, server.URL, "deploy", "dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr, "Linked this directory to docs in .everstack/site.json") {
+		t.Fatalf("stderr=%q", stderr)
+	}
+	assertTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"docs\",\"dir\":\"dist\"}\n")
+	linkInfo, err := os.Stat(filepath.Join(workingDirectory, filepath.FromSlash(siteLinkPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	directoryInfo, err := os.Stat(filepath.Join(workingDirectory, ".everstack"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkInfo.Mode().Perm() != 0o644 || directoryInfo.Mode().Perm() != 0o755 {
+		t.Fatalf("link mode=%o directory mode=%o", linkInfo.Mode().Perm(), directoryInfo.Mode().Perm())
+	}
+
+	handler.published = nil
+	_, stderr, err = executeSites(t, server.URL, "deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.published.GetSlug() != "docs" {
+		t.Fatalf("published=%v", handler.published)
+	}
+	if !strings.Contains(stderr, "Deploying to docs (linked in .everstack/site.json)") || strings.Contains(stderr, "Linked this directory") {
+		t.Fatalf("stderr=%q", stderr)
+	}
+	assertTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"docs\",\"dir\":\"dist\"}\n")
+}
+
+func TestDeployNameOverridesLinkAndRelinks(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	writeTestFile(t, workingDirectory, "dist/index.html", "ok")
+	writeTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"old-site\",\"dir\":\"dist\"}\n")
+	handler := &sitesHandler{}
+	server := newSitesServer(t, handler)
+	handler.baseURL = server.URL
+
+	_, stderr, err := executeSites(t, server.URL, "deploy", "--name", "new-site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.published.GetSlug() != "new-site" {
+		t.Fatalf("published=%v", handler.published)
+	}
+	if strings.Contains(stderr, "Deploying to old-site") || !strings.Contains(stderr, "Linked this directory to new-site") {
+		t.Fatalf("stderr=%q", stderr)
+	}
+	assertTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"new-site\",\"dir\":\"dist\"}\n")
+}
+
+func TestDeployNewIgnoresLinkedNameAndRelinks(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	writeTestFile(t, workingDirectory, "dist/index.html", "ok")
+	writeTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"old-site\",\"dir\":\"dist\"}\n")
+	handler := &sitesHandler{publishSlug: "fresh-site"}
+	server := newSitesServer(t, handler)
+	handler.baseURL = server.URL
+
+	_, stderr, err := executeSites(t, server.URL, "deploy", "--new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.published.GetSlug() != "" || handler.getSlug != "" {
+		t.Fatalf("published=%v getSlug=%q", handler.published, handler.getSlug)
+	}
+	if strings.Contains(stderr, "Deploying to old-site") || !strings.Contains(stderr, "Linked this directory to fresh-site") {
+		t.Fatalf("stderr=%q", stderr)
+	}
+	assertTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"fresh-site\",\"dir\":\"dist\"}\n")
+}
+
+func TestDeployRejectsInvalidLinkWithoutOverwritingIt(t *testing.T) {
+	tests := map[string]string{
+		"malformed JSON": "{not json\n",
+		"invalid name":   "{\"name\":\"NOT VALID\",\"dir\":\"dist\"}\n",
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			workingDirectory := t.TempDir()
+			t.Chdir(workingDirectory)
+			writeTestFile(t, workingDirectory, "dist/index.html", "ok")
+			writeTestFile(t, workingDirectory, siteLinkPath, content)
+			server := newSitesServer(t, &sitesHandler{})
+			_, _, err := executeSites(t, server.URL, "deploy", "dist", "--new")
+			if err == nil || !strings.Contains(err.Error(), siteLinkPath) {
+				t.Fatalf("err=%v", err)
+			}
+			assertTestFile(t, workingDirectory, siteLinkPath, content)
+		})
+	}
+}
+
+func TestDeployRequiresDirectoryWithoutLink(t *testing.T) {
+	t.Chdir(t.TempDir())
+	_, _, err := executeSites(t, newSitesServer(t, &sitesHandler{}).URL, "deploy")
+	if err == nil || err.Error() != "pass the directory to deploy, for example: evs sites deploy ./dist" {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestDeployPreservesAndOverridesSettings(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		getSite    *hostingv1.Site
+		getErr     error
+		wantSPA    bool
+		wantAccess hostingv1.SiteAccess
+	}{
+		{
+			name:       "redeploy keeps existing settings",
+			getSite:    &hostingv1.Site{Slug: "existing-site", SpaFallback: true, Access: hostingv1.SiteAccess_SITE_ACCESS_NOINDEX},
+			wantSPA:    true,
+			wantAccess: hostingv1.SiteAccess_SITE_ACCESS_NOINDEX,
+		},
+		{
+			name:       "no spa overrides existing setting",
+			args:       []string{"--no-spa"},
+			getSite:    &hostingv1.Site{Slug: "existing-site", SpaFallback: true, Access: hostingv1.SiteAccess_SITE_ACCESS_NOINDEX},
+			wantSPA:    false,
+			wantAccess: hostingv1.SiteAccess_SITE_ACCESS_NOINDEX,
+		},
+		{
+			name:       "new site uses defaults",
+			getErr:     connect.NewError(connect.CodeNotFound, errors.New("not found")),
+			wantSPA:    false,
+			wantAccess: hostingv1.SiteAccess_SITE_ACCESS_PUBLIC,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			workingDirectory := t.TempDir()
+			t.Chdir(workingDirectory)
+			writeTestFile(t, workingDirectory, "dist/index.html", "ok")
+			handler := &sitesHandler{getSite: test.getSite, getErr: test.getErr}
+			server := newSitesServer(t, handler)
+			handler.baseURL = server.URL
+			args := []string{"deploy", "dist", "--name", "existing-site"}
+			args = append(args, test.args...)
+			if _, _, err := executeSites(t, server.URL, args...); err != nil {
+				t.Fatal(err)
+			}
+			if handler.published.GetSpaFallback() != test.wantSPA || handler.published.GetAccess() != test.wantAccess {
+				t.Fatalf("published=%v", handler.published)
+			}
+		})
+	}
+}
+
+func TestDeployWrapsUnavailableLinkedSiteError(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	writeTestFile(t, workingDirectory, "dist/index.html", "ok")
+	writeTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"former-site\",\"dir\":\"dist\"}\n")
+	handler := &sitesHandler{
+		getErr:     connect.NewError(connect.CodeNotFound, errors.New("not found")),
+		publishErr: connect.NewError(connect.CodeAlreadyExists, errors.New("slug already in use")),
+	}
+	server := newSitesServer(t, handler)
+	_, _, err := executeSites(t, server.URL, "deploy")
+	if err == nil || !strings.Contains(err.Error(), "the linked site former-site is not available to this organization; run evs sites deploy --new to create a new site") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
 func TestPublishRefusesObviousSecrets(t *testing.T) {
+	t.Chdir(t.TempDir())
 	dir := t.TempDir()
 	writeTestFile(t, dir, "index.html", "ok")
 	writeTestFile(t, dir, ".env", "SECRET=value")
@@ -305,7 +543,7 @@ func TestListGetEmptyAndJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(empty, "evs sites publish") {
+	if !strings.Contains(empty, "evs sites deploy") {
 		t.Fatalf("empty=%q", empty)
 	}
 }
@@ -329,6 +567,146 @@ func TestDeleteRequiresConfirmationAndHonorsYes(t *testing.T) {
 	}
 	if handler.deleted != "docs" {
 		t.Fatalf("deleted=%q", handler.deleted)
+	}
+}
+
+func TestUpdateSendsOnlyExplicitSettingsAndUsesLinkName(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	handler := &sitesHandler{}
+	server := newSitesServer(t, handler)
+
+	output, _, err := executeSites(t, server.URL, "update", "named-site", "--spa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.updated.GetSlug() != "named-site" || handler.updated.SpaFallback == nil || !handler.updated.GetSpaFallback() || handler.updated.Access != nil {
+		t.Fatalf("updated=%v", handler.updated)
+	}
+	if !strings.Contains(output, "named-site") || !strings.Contains(output, "ACCESS") {
+		t.Fatalf("output=%q", output)
+	}
+
+	writeTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"linked-site\",\"dir\":\"dist\"}\n")
+	handler.updated = nil
+	_, _, err = executeSites(t, server.URL, "update", "--no-spa", "--index")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.updated.GetSlug() != "linked-site" || handler.updated.SpaFallback == nil || handler.updated.GetSpaFallback() || handler.updated.Access == nil || handler.updated.GetAccess() != hostingv1.SiteAccess_SITE_ACCESS_PUBLIC {
+		t.Fatalf("updated=%v", handler.updated)
+	}
+}
+
+func TestUpdateRequiresAtLeastOneSettingsFlag(t *testing.T) {
+	t.Chdir(t.TempDir())
+	_, _, err := executeSites(t, newSitesServer(t, &sitesHandler{}).URL, "update", "docs")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, flag := range []string{"--spa", "--no-spa", "--noindex", "--index"} {
+		if !strings.Contains(err.Error(), flag) {
+			t.Fatalf("err=%v", err)
+		}
+	}
+}
+
+func TestOpenUsesLinkedNameAndInjectableBrowser(t *testing.T) {
+	workingDirectory := t.TempDir()
+	t.Chdir(workingDirectory)
+	writeTestFile(t, workingDirectory, siteLinkPath, "{\"name\":\"linked-site\",\"dir\":\"dist\"}\n")
+	handler := &sitesHandler{getSite: &hostingv1.Site{Slug: "linked-site", Url: "https://linked-site.evs.run"}}
+	server := newSitesServer(t, handler)
+	originalOpener := openSiteBrowser
+	originalTerminal := siteOutputIsTerminal
+	t.Cleanup(func() {
+		openSiteBrowser = originalOpener
+		siteOutputIsTerminal = originalTerminal
+	})
+	siteOutputIsTerminal = func(io.Writer) bool { return true }
+	opened := ""
+	openSiteBrowser = func(target string) error {
+		opened = target
+		return nil
+	}
+
+	output, _, err := executeSites(t, server.URL, "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.getSlug != "linked-site" || opened != "https://linked-site.evs.run" || output != "" {
+		t.Fatalf("getSlug=%q opened=%q output=%q", handler.getSlug, opened, output)
+	}
+}
+
+func TestOpenPrintsWithoutOpening(t *testing.T) {
+	t.Chdir(t.TempDir())
+	handler := &sitesHandler{getSite: &hostingv1.Site{Slug: "docs", Url: "https://docs.evs.run"}}
+	server := newSitesServer(t, handler)
+	originalOpener := openSiteBrowser
+	originalTerminal := siteOutputIsTerminal
+	t.Cleanup(func() {
+		openSiteBrowser = originalOpener
+		siteOutputIsTerminal = originalTerminal
+	})
+	siteOutputIsTerminal = func(io.Writer) bool { return true }
+	opened := false
+	openSiteBrowser = func(string) error {
+		opened = true
+		return nil
+	}
+
+	output, _, err := executeSites(t, server.URL, "open", "docs", "--print")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output != "https://docs.evs.run\n" || opened {
+		t.Fatalf("output=%q opened=%v", output, opened)
+	}
+}
+
+func TestOpenPrintsWhenBrowserFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	handler := &sitesHandler{getSite: &hostingv1.Site{Slug: "docs", Url: "http://localhost:8080/site"}}
+	server := newSitesServer(t, handler)
+	originalOpener := openSiteBrowser
+	originalTerminal := siteOutputIsTerminal
+	t.Cleanup(func() {
+		openSiteBrowser = originalOpener
+		siteOutputIsTerminal = originalTerminal
+	})
+	siteOutputIsTerminal = func(io.Writer) bool { return true }
+	openSiteBrowser = func(string) error { return errors.New("browser unavailable") }
+
+	output, _, err := executeSites(t, server.URL, "open", "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output != "http://localhost:8080/site\n" {
+		t.Fatalf("output=%q", output)
+	}
+}
+
+func TestOpenRefusesUnsafeURL(t *testing.T) {
+	t.Chdir(t.TempDir())
+	handler := &sitesHandler{getSite: &hostingv1.Site{Slug: "docs", Url: "file:///tmp/site.html"}}
+	server := newSitesServer(t, handler)
+	originalOpener := openSiteBrowser
+	originalTerminal := siteOutputIsTerminal
+	t.Cleanup(func() {
+		openSiteBrowser = originalOpener
+		siteOutputIsTerminal = originalTerminal
+	})
+	siteOutputIsTerminal = func(io.Writer) bool { return true }
+	opened := false
+	openSiteBrowser = func(string) error {
+		opened = true
+		return nil
+	}
+
+	_, _, err := executeSites(t, server.URL, "open", "docs")
+	if err == nil || !strings.Contains(err.Error(), "refusing to open unsafe site URL") || opened {
+		t.Fatalf("err=%v opened=%v", err, opened)
 	}
 }
 
@@ -382,6 +760,18 @@ func writeTestFile(t *testing.T, root, relative, content string) {
 		t.Fatal(err)
 	}
 }
+
+func assertTestFile(t *testing.T, root, relative, want string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != want {
+		t.Fatalf("%s=%q want %q", relative, data, want)
+	}
+}
+
 func manifestPaths(files []*hostingv1.FileManifestEntry) []string {
 	paths := make([]string, 0, len(files))
 	for _, file := range files {
