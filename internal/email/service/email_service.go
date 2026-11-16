@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -61,7 +63,8 @@ type SendEmailRequest struct {
 	ReplyToOverride string                 `json:"reply_to_override,omitempty"`
 	// IdempotencyKey is forwarded to the provider so a retried send (lost
 	// response, timeout) is delivered once. Optional.
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty"`
+	Headers        map[string]string `json:"headers,omitempty"`
 }
 
 // SendEmailResponse is the response from sending an email
@@ -120,8 +123,10 @@ func (s *EmailService) SendEmail(ctx context.Context, req SendEmailRequest) (*Se
 		Tags:    tags,
 
 		IdempotencyKey: req.IdempotencyKey,
+		Headers:        req.Headers,
 	})
 	if err != nil {
+		logger.Errorf("%s", emailSendFailureLog(req.Type, to, err))
 		return nil, fmt.Errorf("failed to send email: %w", err)
 	}
 
@@ -165,6 +170,9 @@ func verificationData(to, code, expiresIn string, now time.Time) map[string]inte
 // caller set them: the cloud app, the org billing page, the docs and the
 // logo pair.
 func fillDefaults(cfg *config.Config, data map[string]interface{}) {
+	if _, ok := data["booking_url"]; !ok {
+		data["booking_url"] = cfg.BookingLink()
+	}
 	if _, ok := data["cloud_url"]; !ok {
 		cloudURL := cfg.CloudURL
 		if cloudURL == "" {
@@ -319,4 +327,18 @@ func logoDarkURL(cfg *config.Config, logoURL interface{}) string {
 		return config.DefaultLogoDarkURL
 	}
 	return ""
+}
+
+func emailSendFailureLog(kind types.EmailType, to string, err error) string {
+	classification := "provider error"
+	var timeout net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		classification = "timeout"
+	} else {
+		var status int
+		if _, scanErr := fmt.Sscanf(err.Error(), "resend API error (%d):", &status); scanErr == nil && status >= 100 && status <= 599 {
+			classification = fmt.Sprintf("provider status %d", status)
+		}
+	}
+	return fmt.Sprintf("email: send failed type=%s domain=%s error=%s", kind, recipientDomain(to), classification)
 }

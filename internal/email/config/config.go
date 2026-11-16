@@ -1,10 +1,13 @@
 package config
 
 import (
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/email/types"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
 // The built-in email logo: the dark wordmark (for light backgrounds) and its
@@ -27,6 +30,12 @@ type Config struct {
 	// LogoDarkURL is a light version of LogoURL, shown by mail clients in
 	// dark mode. Empty with the default LogoURL uses DefaultLogoDarkURL.
 	LogoDarkURL string `mapstructure:"logo_dark_url" yaml:"logo_dark_url" env:"LOGO_DARK_URL"`
+	// Booking is optional so a welcome or founder note still works without a
+	// calendar. Both unsubscribe keys remain usable for links already sent.
+	BookingURL                string `mapstructure:"booking_url" yaml:"booking_url" env:"BOOKING_URL"`
+	UnsubscribeSecret         string `mapstructure:"unsubscribe_secret" yaml:"unsubscribe_secret" env:"UNSUBSCRIBE_SECRET"`
+	UnsubscribeSecretPrevious string `mapstructure:"unsubscribe_secret_previous" yaml:"unsubscribe_secret_previous" env:"UNSUBSCRIBE_SECRET_PREVIOUS"`
+	UnsubscribeURL            string `mapstructure:"unsubscribe_url" yaml:"unsubscribe_url" env:"UNSUBSCRIBE_URL"`
 	// DevRedirectTo, when non-empty, overrides the To address of every outbound
 	// email. The original recipient is preserved in the subject line. Intended
 	// for dev/staging where you want to exercise the live Resend path without
@@ -85,6 +94,8 @@ func (c *Config) SenderFor(t types.EmailType) Sender {
 	switch t {
 	case types.EmailTypeInvitation:
 		return c.Senders.Invites
+	case types.EmailTypeWelcome, types.EmailTypeFounderNote:
+		return c.Senders.Arnab
 	case types.EmailTypePaymentSuccess, types.EmailTypePaymentFailed,
 		types.EmailTypeUsageWarning, types.EmailTypeUsageExceeded,
 		types.EmailTypeSubscriptionStarted, types.EmailTypeSubscriptionChanged,
@@ -184,4 +195,28 @@ func parseFrom(value string) (name, address string) {
 		return strings.TrimSpace(value[:open]), strings.TrimSpace(value[open+1 : close])
 	}
 	return "", value
+}
+
+// ApplyOutreachEnv is shared by the sender and the public unsubscribe route:
+// verifying links must work even when outbound email is not configured.
+func (c *Config) ApplyOutreachEnv() {
+	c.BookingURL = os.Getenv("EVS_SERVICES_EMAIL_BOOKING_URL")
+	c.UnsubscribeSecret = os.Getenv("EVS_SERVICES_EMAIL_UNSUBSCRIBE_SECRET")
+	c.UnsubscribeSecretPrevious = os.Getenv("EVS_SERVICES_EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS")
+	c.UnsubscribeURL = os.Getenv("EVS_SERVICES_EMAIL_UNSUBSCRIBE_URL")
+	c.BookingURL = c.BookingLink()
+}
+
+// BookingLink ignores an unsafe booking destination rather than rendering a
+// broken or insecure call to action. Never include configuration values in logs.
+func (c *Config) BookingLink() string {
+	if c.BookingURL == "" {
+		return ""
+	}
+	u, err := url.Parse(c.BookingURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		logger.Warn("email: ignoring invalid EVS_SERVICES_EMAIL_BOOKING_URL; an absolute https URL is required")
+		return ""
+	}
+	return c.BookingURL
 }
