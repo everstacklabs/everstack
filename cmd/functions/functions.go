@@ -40,6 +40,11 @@ type functionView struct {
 	UpdatedAt   string         `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
 }
 
+type functionDeployView struct {
+	Action       string `json:"action" yaml:"action"`
+	functionView `yaml:",inline"`
+}
+
 // New creates the `evs functions` command group.
 func New() *cobra.Command {
 	cmd := &cobra.Command{
@@ -159,11 +164,17 @@ func newDeployCmd() *cobra.Command {
 	var description, modeName, file, runtimeName, url, method, baseURL, path, parametersJSON, networkMode string
 	var packages, allowedHosts []string
 	var timeoutMS, memoryMB, maxRetries int32
+	var createOnly bool
 	cmd := &cobra.Command{
 		Use:   "deploy <name>",
 		Short: "Deploy a function",
 		Long: strings.TrimSpace(`
 Deploy a webhook, proxy, or isolated-code function to Everstack.
+
+Deploying an existing name updates that function. On update, mode and isolated
+code and runtime are applied. Description, parameters, packages, network policy,
+URLs, methods, paths, timeout, memory, and retries keep their current values when
+their flags are omitted. Use --create-only to refuse an existing name.
 
 Isolated-code functions run your source in a sandbox. Runtimes: node, python, deno.
 The function receives the input object and returns a JSON-serializable value:
@@ -179,6 +190,7 @@ Functions have no network access unless you pass --network allow, or
   cat function.js | evs functions deploy transform --mode isolated --runtime node -f -`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
 			mode, err := parseMode(modeName)
 			if err != nil {
 				return err
@@ -190,10 +202,21 @@ Functions have no network access unless you pass --network allow, or
 			if err != nil {
 				return err
 			}
-			req := &functionsv1.CreateFunctionRequest{
-				Name: args[0], Description: optionalString(description), Mode: mode, Parameters: parameters,
-				TimeoutMs: optionalInt32(timeoutMS), MemoryMb: optionalInt32(memoryMB), MaxRetries: optionalInt32(maxRetries),
+			factory, err := newFactory(cmd)
+			if err != nil {
+				return err
 			}
+			existing, err := findFunctionByName(cmd.Context(), factory, name)
+			if err != nil {
+				return err
+			}
+			if existing != nil && createOnly {
+				return fmt.Errorf("function %s already exists", name)
+			}
+
+			var webhook *functionsv1.WebhookConfig
+			var proxy *functionsv1.ProxyConfig
+			var isolated *functionsv1.IsolatedConfig
 			switch mode {
 			case functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED:
 				if runtimeName == "" {
@@ -206,37 +229,137 @@ Functions have no network access unless you pass --network allow, or
 				if readErr != nil {
 					return readErr
 				}
-				if err := validateNetworkFlags(networkMode, allowedHosts); err != nil {
-					return err
+				effectivePackages := append([]string(nil), packages...)
+				effectiveNetworkMode := networkMode
+				effectiveAllowedHosts := append([]string(nil), allowedHosts...)
+				currentIsolated := existing.GetIsolated()
+				updatingIsolated := existing != nil && existing.GetMode() == mode && currentIsolated != nil
+				if updatingIsolated && !cmd.Flags().Changed("package") {
+					effectivePackages = append([]string(nil), currentIsolated.GetPackages()...)
 				}
-				req.Isolated = &functionsv1.IsolatedConfig{
-					Runtime: runtimeName, Code: string(code), Packages: packages,
-					NetworkMode: networkMode, AllowedHosts: allowedHosts,
+				networkChanged := cmd.Flags().Changed("network")
+				hostsChanged := cmd.Flags().Changed("allow-host")
+				if updatingIsolated && !networkChanged && !hostsChanged {
+					effectiveNetworkMode = ""
+					effectiveAllowedHosts = nil
+				} else if updatingIsolated {
+					if !networkChanged {
+						effectiveNetworkMode = currentIsolated.GetNetworkMode()
+						if effectiveNetworkMode == "" {
+							effectiveNetworkMode = "deny"
+						}
+					}
+					if !hostsChanged && effectiveNetworkMode == "whitelist" {
+						effectiveAllowedHosts = append([]string(nil), currentIsolated.GetAllowedHosts()...)
+					} else if effectiveNetworkMode != "whitelist" {
+						effectiveAllowedHosts = nil
+					}
+				}
+				if effectiveNetworkMode != "" {
+					if err := validateNetworkFlags(effectiveNetworkMode, effectiveAllowedHosts); err != nil {
+						return err
+					}
+				}
+				isolated = &functionsv1.IsolatedConfig{
+					Runtime: runtimeName, Code: string(code), Packages: effectivePackages,
+					NetworkMode: effectiveNetworkMode, AllowedHosts: effectiveAllowedHosts,
 				}
 			case functionsv1.ExecutionMode_EXECUTION_MODE_WEBHOOK:
-				if url == "" {
+				effectiveURL := url
+				effectiveMethod := method
+				effectiveTimeout := timeoutMS
+				if existing != nil && existing.GetMode() == mode && existing.GetWebhook() != nil {
+					current := existing.GetWebhook()
+					if !cmd.Flags().Changed("url") {
+						effectiveURL = current.GetUrl()
+					}
+					if !cmd.Flags().Changed("method") {
+						effectiveMethod = current.GetMethod()
+					}
+					if !cmd.Flags().Changed("timeout-ms") {
+						effectiveTimeout = current.GetTimeoutMs()
+					}
+				}
+				if effectiveURL == "" {
 					return fmt.Errorf("--url is required for webhook functions")
 				}
-				req.Webhook = &functionsv1.WebhookConfig{Url: url, Method: method, TimeoutMs: timeoutMS}
+				webhook = &functionsv1.WebhookConfig{Url: effectiveURL, Method: effectiveMethod, TimeoutMs: effectiveTimeout}
 			case functionsv1.ExecutionMode_EXECUTION_MODE_PROXY:
-				if baseURL == "" {
+				effectiveBaseURL := baseURL
+				effectivePath := path
+				effectiveMethod := method
+				if existing != nil && existing.GetMode() == mode && existing.GetProxy() != nil {
+					current := existing.GetProxy()
+					if !cmd.Flags().Changed("base-url") {
+						effectiveBaseURL = current.GetBaseUrl()
+					}
+					if !cmd.Flags().Changed("path") {
+						effectivePath = current.GetPath()
+					}
+					if !cmd.Flags().Changed("method") {
+						effectiveMethod = current.GetMethod()
+					}
+				}
+				if effectiveBaseURL == "" {
 					return fmt.Errorf("--base-url is required for proxy functions")
 				}
-				req.Proxy = &functionsv1.ProxyConfig{BaseUrl: baseURL, Path: path, Method: method}
+				proxy = &functionsv1.ProxyConfig{BaseUrl: effectiveBaseURL, Path: effectivePath, Method: effectiveMethod}
 			}
-			factory, err := newFactory(cmd)
-			if err != nil {
-				return err
+
+			action := "created"
+			var deployed *functionsv1.Function
+			if existing == nil {
+				req := &functionsv1.CreateFunctionRequest{
+					Name: name, Description: optionalString(description), Mode: mode, Parameters: parameters,
+					Webhook: webhook, Proxy: proxy, Isolated: isolated,
+					TimeoutMs: optionalInt32(timeoutMS), MemoryMb: optionalInt32(memoryMB), MaxRetries: optionalInt32(maxRetries),
+				}
+				resp, createErr := factory.Functions().CreateFunction(cmd.Context(), connect.NewRequest(req))
+				if createErr != nil {
+					return cmdutil.MapError(createErr)
+				}
+				deployed = resp.Msg.GetFunction()
+			} else {
+				action = "updated"
+				req := &functionsv1.UpdateFunctionRequest{
+					Id: existing.GetId(), Mode: &mode, Webhook: webhook, Proxy: proxy, Isolated: isolated,
+				}
+				if cmd.Flags().Changed("description") {
+					req.Description = &description
+				}
+				if cmd.Flags().Changed("parameters") {
+					req.Parameters = parameters
+				}
+				if cmd.Flags().Changed("timeout-ms") {
+					req.TimeoutMs = &timeoutMS
+				}
+				if cmd.Flags().Changed("memory-mb") {
+					req.MemoryMb = &memoryMB
+				}
+				if cmd.Flags().Changed("max-retries") {
+					req.MaxRetries = &maxRetries
+				}
+				resp, updateErr := factory.Functions().UpdateFunction(cmd.Context(), connect.NewRequest(req))
+				if updateErr != nil {
+					mapped := cmdutil.MapError(updateErr)
+					if changesFunctionKind(existing, mode, runtimeName) {
+						return fmt.Errorf("update function %s: %w; delete and deploy the function again to change its execution mode or runtime family", name, mapped)
+					}
+					return fmt.Errorf("update function %s: %w", name, mapped)
+				}
+				deployed = resp.Msg.GetFunction()
 			}
-			resp, err := factory.Functions().CreateFunction(cmd.Context(), connect.NewRequest(req))
-			if err != nil {
-				return cmdutil.MapError(err)
-			}
-			view := makeFunctionView(resp.Msg.GetFunction())
-			if handled, printErr := cmdutil.PrintStructured(cmd, view); handled || printErr != nil {
+
+			view := makeFunctionView(deployed)
+			result := functionDeployView{Action: action, functionView: view}
+			if handled, printErr := cmdutil.PrintStructured(cmd, result); handled || printErr != nil {
 				return printErr
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deployed function %q (%s).\n", view.Name, view.ID)
+			if action == "created" {
+				fmt.Fprintf(cmd.OutOrStdout(), "Created function %s (%s)\n", view.Name, view.ID)
+			} else {
+				fmt.Fprintf(cmd.OutOrStdout(), "Updated function %s (%s)\n", view.Name, view.ID)
+			}
 			return nil
 		},
 	}
@@ -255,6 +378,7 @@ Functions have no network access unless you pass --network allow, or
 	cmd.Flags().Int32Var(&timeoutMS, "timeout-ms", 0, "execution timeout in milliseconds")
 	cmd.Flags().Int32Var(&memoryMB, "memory-mb", 0, "memory limit in megabytes")
 	cmd.Flags().Int32Var(&maxRetries, "max-retries", 0, "maximum retry count")
+	cmd.Flags().BoolVar(&createOnly, "create-only", false, "fail if a function with this name already exists")
 	_ = cmd.MarkFlagRequired("mode")
 	return cmd
 }
@@ -302,6 +426,67 @@ func newDeleteCmd() *cobra.Command {
 func newFactory(cmd *cobra.Command) (*client.Factory, error) {
 	factory, _, err := cmdutil.NewFactory(cmd, cliruntime.Overrides{}, 0)
 	return factory, err
+}
+
+func findFunctionByName(ctx context.Context, factory *client.Factory, name string) (*functionsv1.Function, error) {
+	resp, err := factory.Functions().GetFunctionByName(ctx, connect.NewRequest(&functionsv1.GetFunctionByNameRequest{Name: name}))
+	if err == nil && resp.Msg.GetFunction() != nil {
+		return resp.Msg.GetFunction(), nil
+	}
+	if err != nil {
+		switch connect.CodeOf(err) {
+		case connect.CodeNotFound:
+			return nil, nil
+		case connect.CodeUnimplemented:
+		default:
+			return nil, cmdutil.MapError(err)
+		}
+	}
+
+	var found *functionsv1.Function
+	err = cmdutil.Paginate(functionPageSize, func(limit, offset int32) ([]*functionsv1.Function, error) {
+		listResp, listErr := factory.Functions().ListFunctions(ctx, connect.NewRequest(&functionsv1.ListFunctionsRequest{
+			Limit: &limit, Offset: &offset,
+		}))
+		if listErr != nil {
+			return nil, listErr
+		}
+		return listResp.Msg.GetFunctions(), nil
+	}, func(item *functionsv1.Function) bool {
+		if item.GetName() == name {
+			found = item
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
+}
+
+func changesFunctionKind(existing *functionsv1.Function, mode functionsv1.ExecutionMode, runtimeName string) bool {
+	if existing.GetMode() != mode {
+		return true
+	}
+	if mode != functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED {
+		return false
+	}
+	return runtimeFamily(existing.GetIsolated().GetRuntime()) != runtimeFamily(runtimeName)
+}
+
+func runtimeFamily(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	switch {
+	case strings.HasPrefix(value, "node"):
+		return "node"
+	case strings.HasPrefix(value, "python"):
+		return "python"
+	case strings.HasPrefix(value, "deno"):
+		return "deno"
+	default:
+		return value
+	}
 }
 
 func resolveFunction(ctx context.Context, factory *client.Factory, value string) (*functionsv1.Function, error) {
