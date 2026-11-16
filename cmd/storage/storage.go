@@ -44,7 +44,7 @@ func New() *cobra.Command {
 		Long:    "An object storage configuration tells Everstack where to keep datasets, artifacts, uploads, and evaluation results.",
 		Example: "  evs storage list\n  evs storage configure s3 --bucket company-ai --region eu-west-1\n  evs storage delete storage-123",
 	}
-	cmd.AddCommand(newListCmd(), newConfigureCmd(), newDeleteCmd())
+	cmd.AddCommand(newListCmd(), newConfigureCmd(), newDeleteCmd(), newFilesCmd(), newUsageCmd())
 	for _, sub := range cmd.Commands() {
 		sub.SilenceUsage = true
 		sub.SilenceErrors = true
