@@ -108,10 +108,18 @@ func mapToProto(in map[string]interface{}, msg proto.Message) error {
 }
 
 func (c *Client) doJSON(method, path string, query url.Values, body interface{}, out interface{}) ([]byte, error) {
-	return c.doJSONWith(c.httpClient, method, path, query, body, out)
+	return c.doJSONContext(c.callContext(), method, path, query, body, out)
 }
 
 func (c *Client) doJSONWith(hc *http.Client, method, path string, query url.Values, body interface{}, out interface{}) ([]byte, error) {
+	return c.doJSONWithContext(c.callContext(), hc, method, path, query, body, out)
+}
+
+func (c *Client) doJSONContext(ctx context.Context, method, path string, query url.Values, body interface{}, out interface{}) ([]byte, error) {
+	return c.doJSONWithContext(ctx, c.httpClient, method, path, query, body, out)
+}
+
+func (c *Client) doJSONWithContext(ctx context.Context, hc *http.Client, method, path string, query url.Values, body interface{}, out interface{}) ([]byte, error) {
 	if c.initErr != nil {
 		return nil, c.initErr
 	}
@@ -133,7 +141,7 @@ func (c *Client) doJSONWith(hc *http.Client, method, path string, query url.Valu
 		bodyReader = bytes.NewReader(data)
 	}
 
-	req, err := http.NewRequest(method, fullURL, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
 	if err != nil {
 		return nil, err
 	}
@@ -507,15 +515,68 @@ func (c *Client) DetectListeningPorts(sessionID string) ([]map[string]interface{
 
 // --- Phase 0+ scaffolding endpoints ---
 
-func (c *Client) ExecSandboxCommand(sandboxID string, body map[string]interface{}) (map[string]interface{}, error) {
-	if c.tenantID != "" {
-		if _, ok := body["tenant_id"]; !ok {
-			body["tenant_id"] = c.tenantID
-		}
+func (c *Client) processRequestBody(body map[string]interface{}) map[string]interface{} {
+	requestBody := make(map[string]interface{}, len(body)+1)
+	for key, value := range body {
+		requestBody[key] = value
 	}
+	if c.tenantID != "" {
+		requestBody["tenant_id"] = c.tenantID
+	}
+	return requestBody
+}
+
+func (c *Client) CreateProcessSession(sandboxID string) (string, error) {
+	path := "/v1/sandbox/instances/" + url.PathEscape(sandboxID) + "/process/sessions"
 	var out map[string]interface{}
-	_, err := c.doJSON(http.MethodPost, "/v1/sandbox/instances/"+url.PathEscape(sandboxID)+"/exec", nil, body, &out)
+	_, err := c.doJSON(http.MethodPost, path, nil, c.processRequestBody(map[string]interface{}{}), &out)
+	if err != nil {
+		return "", err
+	}
+	sessionID := stringField(out, "session_id", "sessionId")
+	if sessionID == "" {
+		return "", fmt.Errorf("create process session response missing session_id")
+	}
+	return sessionID, nil
+}
+
+func (c *Client) ExecProcessSessionCommand(sandboxID, sessionID, command, cwd string, timeoutSeconds int, env map[string]string) (map[string]interface{}, error) {
+	body := map[string]interface{}{
+		"command":   command,
+		"run_async": false,
+	}
+	if timeoutSeconds > 0 {
+		body["timeout_seconds"] = timeoutSeconds
+	}
+	if len(env) > 0 {
+		body["env"] = env
+	}
+	if cwd != "" {
+		body["cwd"] = cwd
+	}
+	path := "/v1/sandbox/instances/" + url.PathEscape(sandboxID) + "/process/sessions/" + url.PathEscape(sessionID) + "/exec"
+	var out map[string]interface{}
+	_, err := c.doJSON(http.MethodPost, path, nil, c.processRequestBody(body), &out)
 	return out, err
+}
+
+func (c *Client) GetProcessCommand(ctx context.Context, sandboxID, sessionID, commandID string) (map[string]interface{}, error) {
+	path := "/v1/sandbox/instances/" + url.PathEscape(sandboxID) + "/process/sessions/" + url.PathEscape(sessionID) + "/commands/" + url.PathEscape(commandID)
+	var out map[string]interface{}
+	_, err := c.doJSONContext(ctx, http.MethodGet, path, nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetProcessCommandLogs(ctx context.Context, sandboxID, sessionID, commandID string) (string, error) {
+	path := "/v1/sandbox/instances/" + url.PathEscape(sandboxID) + "/process/sessions/" + url.PathEscape(sessionID) + "/commands/" + url.PathEscape(commandID) + "/logs"
+	body, err := c.doJSONContext(ctx, http.MethodGet, path, nil, nil, nil)
+	return string(body), err
+}
+
+func (c *Client) DeleteProcessSession(ctx context.Context, sandboxID, sessionID string) error {
+	path := "/v1/sandbox/instances/" + url.PathEscape(sandboxID) + "/process/sessions/" + url.PathEscape(sessionID)
+	_, err := c.doJSONContext(ctx, http.MethodDelete, path, nil, nil, nil)
+	return err
 }
 
 func (c *Client) StopSandbox(sandboxID string) (map[string]interface{}, error) {
