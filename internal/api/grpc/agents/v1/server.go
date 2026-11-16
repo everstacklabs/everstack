@@ -495,12 +495,13 @@ func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, h
 	// before the handler runs. This is the ConnectRPC-native counterpart of the
 	// RequireSandboxOwnership HTTP middleware (used only for the non-RPC
 	// streaming/multipart routes).
-	// Ownership check first, then whatever the caller supplied. connect
-	// accumulates interceptors across options, so ordering is preserved and the
-	// caller's other handler options pass through untouched.
-	all := append([]connect.HandlerOption{
-		connect.WithInterceptors(s.sandboxOwnershipInterceptor()),
-	}, opts...)
+	// The caller's options come first so their authentication interceptors
+	// (API keys among them) have put the caller's tenant in the context before
+	// the ownership check reads it. connect runs the first interceptor
+	// outermost, so installing the ownership check first made it run before
+	// authentication, and every API-key call addressing one sandbox failed.
+	all := append(append([]connect.HandlerOption{}, opts...),
+		connect.WithInterceptors(s.sandboxOwnershipInterceptor()))
 	return agentsconnect.NewAgentsServiceHandler(
 		s,
 		connect.WithHandlerOptions(all...),

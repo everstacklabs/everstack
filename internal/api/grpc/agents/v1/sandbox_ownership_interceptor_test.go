@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -16,6 +17,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 )
 
 func ownershipTestManager() *sandbox.SandboxManager {
@@ -199,5 +201,38 @@ func TestRegisterGatewayEnforcesSandboxOwnership(t *testing.T) {
 	}
 	if got := getSandbox("tenant-a"); got != http.StatusOK {
 		t.Fatalf("owner status = %d, want %d", got, http.StatusOK)
+	}
+}
+
+// The gateway passes its authentication interceptors to RegisterConnectServer.
+// The ownership check must run after them, or it never sees the caller's
+// tenant: a caller authenticated by such an interceptor must reach their own
+// sandbox and get NotFound for another tenant's.
+func TestSandboxOwnershipRunsAfterTheCallersAuthInterceptors(t *testing.T) {
+	s := &Server{sandboxMgr: ownershipTestManager(), sandboxOwnershipEnforce: true}
+	auth := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			return next(contextkeys.WithTenantID(ctx, req.Header().Get("X-Test-Tenant")), req)
+		}
+	})
+	path, handler := s.RegisterConnectServer(connect.WithInterceptors(auth))
+	mux := http.NewServeMux()
+	mux.Handle(path, handler)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client := agentsconnect.NewAgentsServiceClient(server.Client(), server.URL)
+
+	stop := func(tenant, sandboxID string) error {
+		req := connect.NewRequest(&agentspb.StopSandboxRequest{SandboxId: sandboxID})
+		req.Header().Set("X-Test-Tenant", tenant)
+		_, err := client.StopSandbox(context.Background(), req)
+		return err
+	}
+	if err := stop("tenant-b", "sbx-a"); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("another tenant's sandbox = %v, want NotFound from the ownership check", err)
+	}
+	err := stop("tenant-b", "sbx-b")
+	if code := connect.CodeOf(err); code == connect.CodePermissionDenied || (code == connect.CodeNotFound && strings.Contains(err.Error(), "sandbox not found")) {
+		t.Fatalf("the owner was stopped by the ownership check: %v", err)
 	}
 }
