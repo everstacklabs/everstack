@@ -73,12 +73,14 @@ func Date() time.Time {
 
 // --- git helpers used for development builds (when ldflags are not provided) ---
 
+// Only release tags (v1.2.3) count. The repository also carries deploy tags
+// such as prod/20261111T193253Z, which are not versions.
 func gitDescribeExact() string {
-	return execGit("describe", "--tags", "--exact-match")
+	return execGit("describe", "--tags", "--exact-match", "--match", "v[0-9]*")
 }
 
 func gitLatestTag() string {
-	return execGit("describe", "--tags", "--abbrev=0")
+	return execGit("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
 }
 
 func gitCommitShort() string {

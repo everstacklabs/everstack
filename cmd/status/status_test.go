@@ -87,3 +87,29 @@ func TestStatusDegradesWhenOneCallErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusReportsAMissingLoginOnce(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("EVS_API_KEY", "")
+	t.Setenv("EVS_API_URL", "")
+
+	root := &cobra.Command{Use: "evs"}
+	cmdutil.AddGlobalFlags(root)
+	root.AddCommand(New())
+	output := &bytes.Buffer{}
+	root.SetOut(output)
+	root.SetErr(output)
+	root.SetArgs([]string{"status"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if n := strings.Count(output.String(), "not logged in"); n != 1 {
+		t.Fatalf("status mentions the missing login %d times, want once:\n%s", n, output.String())
+	}
+	for _, want := range []string{"Logged in", "Running sandboxes"} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("status output missing %q:\n%s", want, output.String())
+		}
+	}
+}

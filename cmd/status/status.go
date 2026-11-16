@@ -37,13 +37,13 @@ func New() *cobra.Command {
 func run(cmd *cobra.Command) error {
 	factory, session, err := cmdutil.NewFactory(cmd, cliruntime.Overrides{}, 0)
 	if err != nil {
-		reason := err.Error()
-		return print(cmd, []line{
-			unavailable("Logged in", reason), unavailable("Organization", reason),
-			unavailable("API endpoint", reason), unavailable("Configured providers", reason),
-			unavailable("Model routing", reason), unavailable("Agents", reason),
-			unavailable("Running sandboxes", reason),
-		})
+		// Every other row needs a working credential, so report the cause
+		// once instead of repeating it on each row.
+		lines := []line{unavailable("Logged in", err.Error())}
+		for _, name := range []string{"Organization", "API endpoint", "Configured providers", "Model routing", "Agents", "Running sandboxes"} {
+			lines = append(lines, skipped(name))
+		}
+		return print(cmd, lines)
 	}
 
 	lines := make([]line, 0, 7)
@@ -156,8 +156,11 @@ func print(cmd *cobra.Command, lines []line) error {
 	rows := make([][]string, 0, len(lines))
 	for _, item := range lines {
 		value := item.Value
-		if item.Status == "unavailable" {
+		switch item.Status {
+		case "unavailable":
 			value = "unavailable: " + item.Reason
+		case "skipped":
+			value = "-"
 		}
 		rows = append(rows, []string{item.Name, value})
 	}
@@ -169,4 +172,7 @@ func print(cmd *cobra.Command, lines []line) error {
 func available(name, value string) line { return line{Name: name, Status: "ok", Value: value} }
 func unavailable(name, reason string) line {
 	return line{Name: name, Status: "unavailable", Reason: reason}
+}
+func skipped(name string) line {
+	return line{Name: name, Status: "skipped", Reason: "not checked without a login"}
 }

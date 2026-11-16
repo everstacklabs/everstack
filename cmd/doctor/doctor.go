@@ -56,9 +56,12 @@ func run(cmd *cobra.Command) error {
 	var modelsResponse *gatewayv1.ListModelsResponse
 	var modelsErr error
 	if resolveErr != nil {
+		// The remaining server checks need a credential. Failing each of them
+		// with the same cause, and a fix for a different problem, buries the
+		// one thing to do.
 		checks = append(checks,
-			failed("Login", resolveErr.Error(), "Run `evs login` or provide EVS_API_KEY."),
-			failed("API reachability", resolveErr.Error(), "Configure EVS_API_URL and verify the endpoint is reachable."),
+			failed("Login", resolveErr.Error(), "Run `evs login`, or set EVS_API_KEY."),
+			skippedCheck("API reachability"),
 		)
 	} else {
 		checks = append(checks, checkLogin(cmd, factory))
@@ -73,10 +76,7 @@ func run(cmd *cobra.Command) error {
 
 	var models map[string]struct{}
 	if factory == nil {
-		checks = append(checks,
-			failed("Providers", resolveErr.Error(), "Configure a provider with `evs providers add`."),
-			failed("Model routing", resolveErr.Error(), "Enable at least one model on a configured provider."),
-		)
+		checks = append(checks, skippedCheck("Providers"), skippedCheck("Model routing"))
 	} else {
 		checks = append(checks, checkProviders(cmd, factory))
 		modelCheck, routed := checkModels(modelsResponse, modelsErr)
@@ -104,6 +104,11 @@ func run(cmd *cobra.Command) error {
 
 func checkLogin(cmd *cobra.Command, factory *client.Factory) check {
 	identity, err := factory.Whoami(cmd.Context())
+	if errors.Is(err, client.ErrNoUserSession) {
+		// An API key is a valid way to run the CLI, typically in CI. It has
+		// no person behind it, which is not a failure.
+		return passed("Login", "using an API key")
+	}
 	if err != nil {
 		return failed("Login", err.Error(), "Run `evs login` again and select the intended organization.")
 	}
@@ -227,6 +232,9 @@ func print(cmd *cobra.Command, result report) error {
 func passed(name, detail string) check { return check{Name: name, Status: "pass", Detail: detail} }
 func warned(name, detail, fix string) check {
 	return check{Name: name, Status: "warn", Detail: detail, Fix: fix}
+}
+func skippedCheck(name string) check {
+	return check{Name: name, Status: "skip", Detail: "not checked without a login"}
 }
 func failed(name, detail, fix string) check {
 	return check{Name: name, Status: "fail", Detail: detail, Fix: fix}
