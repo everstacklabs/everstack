@@ -302,6 +302,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	// the polling FE in the meantime.
 	createCtx, createCancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer createCancel()
+	if err := s.sessionIDAvailableToTenant(ctx, sessionID, tenantID); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	logger.WithFields("session_id", sessionID, "tenant_id", tenantID, "image", cfg.Image).
 		Info("CreateSandbox: calling sandboxMgr.GetOrCreate")
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
@@ -630,6 +633,11 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		err := connect.NewError(connect.CodeUnavailable, errSandboxNotEnabled)
 		telemetry.RecordError(span, err)
 		return nil, err
+	}
+	if err := s.sessionIDAvailableToTenant(ctx, sessionID, tenantID); err != nil {
+		connErr := connect.NewError(connect.CodeInvalidArgument, err)
+		telemetry.RecordError(span, connErr)
+		return nil, connErr
 	}
 	inst, err := s.lifecycleService().Recreate(ctx, sandboxcp.RecreateRequest{
 		SandboxID: msg.GetSandboxId(),

@@ -3,6 +3,7 @@ package v1
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,10 +82,21 @@ func (s *sseEventSender) Send(msg *agentspb.AgentEvent, rawData map[string]inter
 func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
 	sessionID := pathParams["session_id"]
 	logger.WithFields("session_id", sessionID).Info("handleRunTurnStreamGateway: request received")
+	if sessionID == "" {
+		writeJSONError(w, http.StatusBadRequest, "session_id is required")
+		return
+	}
+	tenantID, ok := s.requireVerifiedTenantHTTP(w, r)
+	if !ok {
+		return
+	}
+	if !s.sessionOwnedByTenantHTTP(r, sessionID, tenantID) {
+		writeJSONError(w, http.StatusNotFound, "session not found")
+		return
+	}
 
 	// Parse JSON body
 	var body struct {
-		TenantID        string `json:"tenant_id"`
 		UserInput       string `json:"user_input"`
 		EnableStreaming bool   `json:"enable_streaming"`
 		EnableWebSearch bool   `json:"enable_web_search"`
@@ -97,12 +109,12 @@ func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	logger.WithFields("session_id", sessionID, "tenant_id", body.TenantID, "enable_streaming", body.EnableStreaming, "model_override", body.ModelOverride).
+	logger.WithFields("session_id", sessionID, "tenant_id", tenantID, "enable_streaming", body.EnableStreaming, "model_override", body.ModelOverride).
 		Info("handleRunTurnStreamGateway: request parsed")
 
 	// Build Connect-style request so we can reuse runTurnStreamInternal
 	protoReq := &agentspb.RunTurnStreamRequest{
-		TenantId:        body.TenantID,
+		TenantId:        tenantID,
 		SessionId:       sessionID,
 		UserInput:       body.UserInput,
 		EnableStreaming: body.EnableStreaming,
@@ -159,11 +171,33 @@ func (s *Server) handleRunCronNow(w http.ResponseWriter, r *http.Request, pathPa
 		http.Error(w, `{"error":{"code":"failed_precondition","message":"sandbox manager unavailable"}}`, http.StatusFailedDependency)
 		return
 	}
+	tenantID, ok := s.requireVerifiedTenantHTTP(w, r)
+	if !ok {
+		return
+	}
+	db := s.sandboxTriggerDB()
+	if db == nil {
+		http.Error(w, `{"error":{"code":"failed_precondition","message":"database unavailable"}}`, http.StatusFailedDependency)
+		return
+	}
+	var exists int
+	if err := db.GetContext(r.Context(), &exists, `SELECT 1 FROM sandbox_crons WHERE id = $1 AND tenant_id = $2`, cronID, tenantID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, `{"error":{"code":"not_found","message":"cron not found"}}`, http.StatusNotFound)
+			return
+		}
+		http.Error(w, `{"error":{"code":"internal","message":"failed to load cron"}}`, http.StatusInternalServerError)
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 
-	if err := s.sandboxMgr.RunCronNow(ctx, cronID); err != nil {
+	runCronNow := s.runCronNow
+	if runCronNow == nil {
+		runCronNow = s.sandboxMgr.RunCronNow
+	}
+	if err := runCronNow(ctx, cronID, tenantID); err != nil {
 		logger.WithFields("cron_id", cronID, "error", err.Error()).Error("handleRunCronNow: failed to run cron")
 		http.Error(w, fmt.Sprintf(`{"error":{"code":"internal","message":%q}}`, err.Error()), http.StatusInternalServerError)
 		return
@@ -185,6 +219,15 @@ func (s *Server) handleSubscribeSessionEvents(w http.ResponseWriter, r *http.Req
 	sessionID := pathParams["session_id"]
 	if sessionID == "" {
 		http.Error(w, `{"error":"session_id is required"}`, http.StatusBadRequest)
+		return
+	}
+
+	tenantID, ok := s.requireVerifiedTenantHTTP(w, r)
+	if !ok {
+		return
+	}
+	if !s.sessionOwnedByTenantHTTP(r, sessionID, tenantID) {
+		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
 	}
 
@@ -452,6 +495,10 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	// can reach their own exposed URLs when in whitelist mode.
 	s.injectPortExposureDomain(&cfg)
 
+	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
 	createCtx := context.WithoutCancel(r.Context())
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
@@ -581,6 +628,10 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 
 	// Use a detached context so container creation completes even if the
 	// HTTP client disconnects (e.g. browser navigates away).
+	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
 	createCtx := context.WithoutCancel(r.Context())
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
@@ -707,6 +758,10 @@ func (s *Server) handleRecreateSandboxConnect(w http.ResponseWriter, r *http.Req
 		EnvVars:        cfg.EnvVars,
 	}
 
+	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
 	recreateCtx := context.WithoutCancel(r.Context())
 	inst, err := s.sandboxMgr.GetOrCreate(recreateCtx, sessionID, tenantID, sandboxCfg)
 	if err != nil {
@@ -1600,33 +1655,17 @@ func (s *Server) handleSubscribeAgentLifecycle(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	tenantID, err := s.resolveTenantID(r.Context(), r.URL.Query().Get("tenant_id"))
-	if err != nil || tenantID == "" {
-		http.Error(w, `{"error":"invalid tenant"}`, http.StatusBadRequest)
+	tenantID, ok := s.requireVerifiedTenantHTTP(w, r)
+	if !ok {
 		return
 	}
-
-	// Verify the agent belongs to this tenant. Without this, anyone with a
-	// valid session could subscribe to another tenant's agent lifecycle
-	// channel — Redis Pub/Sub does not enforce isolation.
-	if s.db != nil {
-		var owned bool
-		checkCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		err := s.db.GetContext(checkCtx, &owned,
-			`SELECT EXISTS(SELECT 1 FROM agent_definitions
-			               WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL)`,
-			agentID, tenantID)
-		cancel()
-		if err != nil {
-			logger.WithFields("agent_id", agentID, "error", err.Error()).
-				Warn("subscribe_lifecycle: ownership check failed")
-			http.Error(w, `{"error":"server error"}`, http.StatusInternalServerError)
+	if _, err := s.requireOwnedAgent(r.Context(), agentID, tenantID); err != nil {
+		if connect.CodeOf(err) == connect.CodeNotFound {
+			writeJSONError(w, http.StatusNotFound, "agent not found")
 			return
 		}
-		if !owned {
-			http.Error(w, `{"error":"agent not found"}`, http.StatusNotFound)
-			return
-		}
+		writeJSONError(w, http.StatusInternalServerError, "failed to load agent")
+		return
 	}
 
 	flusher, ok := w.(http.Flusher)

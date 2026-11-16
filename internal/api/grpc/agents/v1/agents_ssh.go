@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -117,6 +118,9 @@ func (s *Server) DeleteSSHKey(ctx context.Context, req *connect.Request[agentspb
 	}
 
 	if err := s.sshKeyStore.DeleteKeyByTenant(ctx, req.Msg.KeyId, tenantID); err != nil {
+		if errors.Is(err, sshpkg.ErrSSHKeyNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, sshpkg.ErrSSHKeyNotFound)
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 

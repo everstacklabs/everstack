@@ -141,8 +141,12 @@ type Server struct {
 	projectRuntime agentprojectruntime.Runner
 
 	// Agent trigger store and executor (may be nil if not configured)
-	triggerStore    agenttrigger.Store
-	triggerExecutor *agenttrigger.Executor
+	triggerStore         agenttrigger.Store
+	triggerExecutor      *agenttrigger.Executor
+	runCronNow           func(context.Context, int64, string) error
+	steerSession         func(string, string, agentrt.SteerMessage) error
+	submitReview         func(context.Context, string, string, agentrt.ApprovalDecision) error
+	requireChannelConfig func(context.Context, string, string) error
 
 	// Branch store for persisting full conversation traces (may be nil)
 	branchStore *agentrt.BranchStore
@@ -152,7 +156,8 @@ type Server struct {
 	codeContextMgr *sandbox.CodeContextManager
 
 	// Trooper manager (may be nil if trooper feature is disabled)
-	trooperMgr *trooper.Manager
+	trooperMgr       *trooper.Manager
+	provisionTrooper func(context.Context, trooper.ProvisionConfig) (string, error)
 
 	// Phase 5: Cross-agent message bus (may be nil if not configured)
 	messageBus *agentrt.AgentMessageBus
@@ -186,19 +191,9 @@ type Server struct {
 	// gateway has restarted since the tenant's servers were last registered.
 	mcpHydrator McpRegistryHydrator
 
-	// Cached single-tenant fallback decision. resolveTenantID consults this
-	// when the auth context lacks a tenant id; the fallback only fires when
-	// there is exactly one organization in the database. See agents.go for
-	// the full rationale — this is the cross-tenant leak guard.
-	singleTenantCache atomic.Pointer[singleTenantCacheEntry]
-}
-
-// singleTenantCacheEntry is the cached result of "is this instance a
-// single-tenant deployment, and if so, which org id is it". `ok=false`
-// means there are zero or multiple orgs and the fallback must not fire.
-type singleTenantCacheEntry struct {
-	tenantID string
-	ok       bool
+	// Once a lookup observes zero or multiple organizations, the fallback
+	// remains disabled. Positive single-tenant results are rechecked.
+	singleTenantFallbackDisabled atomic.Bool
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.

@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -120,6 +121,61 @@ func (s *Server) sandboxSessionMatchesTenant(inst *sandbox.Instance) bool {
 		return true
 	}
 	return other.Config.TenantID == inst.Config.TenantID
+}
+
+// errSessionIDUnavailable is returned when a caller asks to create a sandbox
+// under a session id that already belongs to another tenant's sandbox.
+var errSessionIDUnavailable = errors.New("session_id is not available")
+
+// sessionIDAvailableToTenant refuses a sandbox create whose session id
+// already maps to a sandbox owned by a different tenant.
+//
+// A caller may choose the session id, and SandboxManager.GetOrCreate returns
+// the existing sandbox for a session id it already knows without comparing
+// the tenant when no instance id is passed. Without this check a caller who
+// supplied another tenant's session id got that tenant's sandbox back. The
+// check lives at the API boundary because GetOrCreate is also the agent
+// runtime's path on every turn.
+//
+// Both the in-memory map and the database are consulted. A failed lookup
+// refuses the create.
+func (s *Server) sessionIDAvailableToTenant(ctx context.Context, sessionID, tenantID string) error {
+	if s.sandboxMgr == nil || sessionID == "" {
+		return nil
+	}
+	if tenantID == "" {
+		return errSessionIDUnavailable
+	}
+	if inst, ok := s.sandboxMgr.GetInstance(sessionID); ok && inst != nil {
+		// An instance rehydrated after a restart may not have its tenant
+		// backfilled yet; an empty tenant is no evidence of another owner.
+		if inst.Config.TenantID != "" && inst.Config.TenantID != tenantID {
+			return errSessionIDUnavailable
+		}
+		return nil
+	}
+	if s.sandboxMgr.DB() == nil {
+		return nil
+	}
+	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	// Ask the tenant_id column, across every row for the session id, rather
+	// than the tenant recorded inside the config JSON of the latest row.
+	var taken bool
+	err := s.sandboxMgr.DB().GetContext(dbCtx, &taken,
+		`SELECT EXISTS (
+			SELECT 1 FROM sandbox_instances
+			WHERE session_id = $1 AND tenant_id <> $2 AND tenant_id <> ''
+		)`, sessionID, tenantID)
+	if err != nil {
+		logger.WithFields("tenant_id", tenantID, "error", err.Error()).
+			Warn("sandbox create: session ownership lookup failed; refusing")
+		return errSessionIDUnavailable
+	}
+	if taken {
+		return errSessionIDUnavailable
+	}
+	return nil
 }
 
 // ownedSandboxHTTP is the in-handler form of RequireSandboxOwnership: it

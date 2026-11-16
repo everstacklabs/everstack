@@ -945,6 +945,14 @@ func (m *SandboxManager) SeedInstancesForTest(instances map[string]*Instance) {
 	m.instancesBySandbox = instances
 }
 
+// SeedSessionsForTest installs the session-keyed in-memory instance map.
+// Test-only, like SeedInstancesForTest.
+func (m *SandboxManager) SeedSessionsForTest(instances map[string]*Instance) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.instances = instances
+}
+
 // SeedLiveInstancesForTest seeds instances like SeedInstancesForTest and also
 // registers them as live sessions, so lookups that read the session map (for
 // example ListInstances) find them too.
