@@ -13,9 +13,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	"github.com/spf13/cobra"
@@ -27,13 +27,14 @@ type releaseFixture struct {
 	asset       []byte
 	sums        string
 	contentSize int64
+	stream      bool
 }
 
 func TestUpdateReplacesExecutableAndCleansTemporaryFiles(t *testing.T) {
 	original := []byte("original binary\n")
 	path := prepareExecutable(t, original)
 	server := newReleaseServer(t, validFixture(t, testTargetVersion))
-	setCommandDependencies(t, path, server.URL)
+	_ = setCommandDependencies(t, path, server.URL)
 
 	stdout, stderr, err := execute(t, "--version", testTargetVersion)
 	if err != nil {
@@ -55,6 +56,154 @@ func TestUpdateReplacesExecutableAndCleansTemporaryFiles(t *testing.T) {
 	if len(matches) != 0 {
 		t.Fatalf("temporary files remain: %v", matches)
 	}
+}
+
+func TestDownloadArchiveRejectsStreamBeyondCapWithoutContentLength(t *testing.T) {
+	originalCap := maxCompressedSize
+	originalTempDir := downloadTempDir
+	maxCompressedSize = 32
+	downloadTempDir = t.TempDir()
+	t.Cleanup(func() {
+		maxCompressedSize = originalCap
+		downloadTempDir = originalTempDir
+	})
+	server := newReleaseServer(t, releaseFixture{asset: bytes.Repeat([]byte("x"), int(maxCompressedSize+1)), stream: true})
+
+	archive, _, err := downloadArchive(context.Background(), server.URL+"/"+assetName())
+	if archive != nil {
+		_ = archive.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "exceeds 200 MiB") {
+		t.Fatalf("downloadArchive() error = %v", err)
+	}
+	assertDirectoryHasNoUpdateFiles(t, downloadTempDir)
+}
+
+func TestDecompressCandidateEnforcesExpandedSizeCap(t *testing.T) {
+	originalCap := maxBinarySize
+	originalTempDir := downloadTempDir
+	maxBinarySize = 8
+	downloadTempDir = t.TempDir()
+	t.Cleanup(func() {
+		maxBinarySize = originalCap
+		downloadTempDir = originalTempDir
+	})
+	server := newReleaseServer(t, validFixture(t, testTargetVersion))
+	archive, _, err := downloadArchive(context.Background(), server.URL+"/"+assetName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveName := archive.Name()
+	defer func() {
+		_ = archive.Close()
+		_ = os.Remove(archiveName)
+	}()
+	installDir := t.TempDir()
+
+	candidate, err := decompressCandidate(archive, installDir)
+	if candidate != "" {
+		defer os.Remove(candidate)
+	}
+	if err == nil || !strings.Contains(err.Error(), "exceeds 1 GiB") {
+		t.Fatalf("decompressCandidate() error = %v", err)
+	}
+	assertDirectoryHasNoUpdateFiles(t, installDir)
+}
+
+func TestDecompressCandidateUsesHashedOpenArchive(t *testing.T) {
+	originalTempDir := downloadTempDir
+	downloadTempDir = t.TempDir()
+	t.Cleanup(func() { downloadTempDir = originalTempDir })
+	server := newReleaseServer(t, validFixture(t, testTargetVersion))
+	archive, _, err := downloadArchive(context.Background(), server.URL+"/"+assetName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveName := archive.Name()
+	defer func() {
+		_ = archive.Close()
+		_ = os.Remove(archiveName)
+	}()
+	if err := os.Remove(archiveName); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archiveName, []byte("replacement path contents"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installDir := t.TempDir()
+
+	candidate, err := decompressCandidate(archive, installDir)
+	if err != nil {
+		t.Fatalf("decompressCandidate() failed after path replacement: %v", err)
+	}
+	defer os.Remove(candidate)
+	if got := string(readFile(t, candidate)); !strings.Contains(got, testTargetVersion) {
+		t.Fatalf("candidate = %q", got)
+	}
+}
+
+func TestReleaseDownloadsRejectNonHTTPSRedirects(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://127.0.0.1:1/SHA256SUMS.txt")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer server.Close()
+
+	_, err := downloadExpectedHash(context.Background(), server.URL, assetName())
+	if err == nil || !strings.Contains(err.Error(), "non-https") {
+		t.Fatalf("downloadExpectedHash() error = %v", err)
+	}
+}
+
+func TestUpdateCancellationCleansTemporaryFiles(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch filepath.Base(r.URL.Path) {
+		case "SHA256SUMS.txt":
+			fmt.Fprintf(w, "%s  *%s\n", strings.Repeat("0", 64), assetName())
+		case assetName():
+			_, _ = io.WriteString(w, "partial archive")
+			w.(http.Flusher).Flush()
+			close(started)
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	path := prepareExecutable(t, []byte("original\n"))
+	downloadDir := setCommandDependencies(t, path, server.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-started
+		deadline := time.NewTimer(time.Second)
+		ticker := time.NewTicker(time.Millisecond)
+		defer deadline.Stop()
+		defer ticker.Stop()
+		for {
+			select {
+			case <-deadline.C:
+				cancel()
+				return
+			case <-ticker.C:
+				matches, _ := filepath.Glob(filepath.Join(downloadDir, ".evs-update-*"))
+				if len(matches) > 0 {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	_, _, err := executeContext(t, ctx, "--version", testTargetVersion)
+	if err == nil || !strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("cancelled update error = %v", err)
+	}
+	if got := readFile(t, path); string(got) != "original\n" {
+		t.Fatalf("executable changed after cancellation: %q", got)
+	}
+	assertNoUpdateTemporaryFiles(t, path, downloadDir)
 }
 
 func TestUpdateFailuresLeaveExecutableUntouched(t *testing.T) {
@@ -102,7 +251,7 @@ func TestUpdateFailuresLeaveExecutableUntouched(t *testing.T) {
 			original := []byte("original binary\n")
 			path := prepareExecutable(t, original)
 			server := newReleaseServer(t, tt.fixture)
-			setCommandDependencies(t, path, server.URL)
+			downloadDir := setCommandDependencies(t, path, server.URL)
 
 			_, _, err := execute(t, "--version", testTargetVersion)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -111,6 +260,7 @@ func TestUpdateFailuresLeaveExecutableUntouched(t *testing.T) {
 			if got := readFile(t, path); !bytes.Equal(got, original) {
 				t.Fatalf("original changed after failure: %q", got)
 			}
+			assertNoUpdateTemporaryFiles(t, path, downloadDir)
 		})
 	}
 }
@@ -128,7 +278,7 @@ func TestUpdateRejectsUnwritableDirectoryWithInstallerHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	setCommandDependencies(t, path, "http://example.invalid")
+	downloadDir := setCommandDependencies(t, path, "http://example.invalid")
 
 	_, _, err := execute(t, "--version", testTargetVersion)
 	if err == nil {
@@ -141,6 +291,7 @@ func TestUpdateRejectsUnwritableDirectoryWithInstallerHint(t *testing.T) {
 	if strings.Contains(strings.ToLower(err.Error()), "sudo") {
 		t.Fatalf("error suggests forbidden privilege escalation: %q", err)
 	}
+	assertNoUpdateTemporaryFiles(t, path, downloadDir)
 }
 
 func TestUpdatePreflightRefusals(t *testing.T) {
@@ -185,7 +336,7 @@ func TestUpdatePreflightRefusals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := prepareExecutable(t, []byte("original\n"))
-			setCommandDependencies(t, path, "http://example.invalid")
+			downloadDir := setCommandDependencies(t, path, "http://example.invalid")
 			if tt.prepare != nil {
 				tt.prepare(t, path)
 			}
@@ -193,13 +344,14 @@ func TestUpdatePreflightRefusals(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want substring %q", err, tt.want)
 			}
+			assertNoUpdateTemporaryFiles(t, path, downloadDir)
 		})
 	}
 }
 
 func TestUpdateReportsUpToDate(t *testing.T) {
 	path := prepareExecutable(t, []byte("original\n"))
-	setCommandDependencies(t, path, "http://example.invalid")
+	_ = setCommandDependencies(t, path, "http://example.invalid")
 
 	stdout, _, err := execute(t, "--version", "v0.1.45")
 	if err != nil {
@@ -212,7 +364,7 @@ func TestUpdateReportsUpToDate(t *testing.T) {
 
 func TestUpdateReportsUpToDateAsJSON(t *testing.T) {
 	path := prepareExecutable(t, []byte("original\n"))
-	setCommandDependencies(t, path, "http://example.invalid")
+	_ = setCommandDependencies(t, path, "http://example.invalid")
 
 	stdout, stderr, err := execute(t, "--version", "v0.1.45", "-o", "json")
 	if err != nil {
@@ -234,7 +386,7 @@ func TestUpdateReportsUpToDateAsJSON(t *testing.T) {
 func TestUpdateRequiresConfirmationForExplicitDowngrade(t *testing.T) {
 	path := prepareExecutable(t, []byte("original\n"))
 	server := newReleaseServer(t, validFixture(t, "v0.1.44"))
-	setCommandDependencies(t, path, server.URL)
+	downloadDir := setCommandDependencies(t, path, server.URL)
 
 	_, _, err := execute(t, "--version", "v0.1.44")
 	if err == nil || !strings.Contains(err.Error(), "--yes") {
@@ -243,6 +395,7 @@ func TestUpdateRequiresConfirmationForExplicitDowngrade(t *testing.T) {
 	if got := readFile(t, path); string(got) != "original\n" {
 		t.Fatalf("executable changed without confirmation: %q", got)
 	}
+	assertNoUpdateTemporaryFiles(t, path, downloadDir)
 
 	stdout, _, err := execute(t, "--yes", "--version", "v0.1.44")
 	if err != nil {
@@ -256,7 +409,7 @@ func TestUpdateRequiresConfirmationForExplicitDowngrade(t *testing.T) {
 func TestUpdateUsesLatestVersionWithoutVersionFlag(t *testing.T) {
 	path := prepareExecutable(t, []byte("original\n"))
 	server := newReleaseServer(t, validFixture(t, testTargetVersion))
-	setCommandDependencies(t, path, server.URL)
+	_ = setCommandDependencies(t, path, server.URL)
 	latestVersion = func(context.Context) (string, error) { return testTargetVersion, nil }
 
 	stdout, _, err := execute(t)
@@ -270,7 +423,7 @@ func TestUpdateUsesLatestVersionWithoutVersionFlag(t *testing.T) {
 
 func TestUpdateNeverDowngradesToOlderLatestVersion(t *testing.T) {
 	path := prepareExecutable(t, []byte("original\n"))
-	setCommandDependencies(t, path, "http://example.invalid")
+	_ = setCommandDependencies(t, path, "http://example.invalid")
 	latestVersion = func(context.Context) (string, error) { return "v0.1.44", nil }
 
 	stdout, _, err := execute(t)
@@ -287,7 +440,7 @@ func TestUpdateNeverDowngradesToOlderLatestVersion(t *testing.T) {
 
 func TestUpdateCheckJSON(t *testing.T) {
 	path := prepareExecutable(t, []byte("original\n"))
-	setCommandDependencies(t, path, "http://example.invalid")
+	_ = setCommandDependencies(t, path, "http://example.invalid")
 
 	stdout, stderr, err := execute(t, "--check", "--version", testTargetVersion, "-o", "json")
 	if err != nil {
@@ -326,9 +479,15 @@ func TestMinimumSafeVersionMatchesInstaller(t *testing.T) {
 
 func execute(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
+	return executeContext(t, context.Background(), args...)
+}
+
+func executeContext(t *testing.T, ctx context.Context, args ...string) (string, string, error) {
+	t.Helper()
 	root := &cobra.Command{Use: "evs"}
 	cmdutil.AddGlobalFlags(root)
 	root.AddCommand(New())
+	root.SetContext(ctx)
 	var stdout, stderr strings.Builder
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
@@ -346,7 +505,7 @@ func prepareExecutable(t *testing.T, contents []byte) string {
 	return path
 }
 
-func setCommandDependencies(t *testing.T, path, baseURL string) {
+func setCommandDependencies(t *testing.T, path, baseURL string) string {
 	t.Helper()
 	previousEdition := editionCurrent
 	previousExecutable := executable
@@ -357,6 +516,8 @@ func setCommandDependencies(t *testing.T, path, baseURL string) {
 	previousGOOS := runtimeGOOS
 	previousGOARCH := runtimeGOARCH
 	previousBaseURL := releaseDownloadBaseURL
+	previousDownloadTempDir := downloadTempDir
+	temporaryDownloadDir := t.TempDir()
 	editionCurrent = func() string { return "ce" }
 	executable = func() (string, error) { return path, nil }
 	evalSymlinks = func(value string) (string, error) { return value, nil }
@@ -366,6 +527,7 @@ func setCommandDependencies(t *testing.T, path, baseURL string) {
 	runtimeGOOS = "darwin"
 	runtimeGOARCH = "arm64"
 	releaseDownloadBaseURL = baseURL
+	downloadTempDir = temporaryDownloadDir
 	t.Cleanup(func() {
 		editionCurrent = previousEdition
 		executable = previousExecutable
@@ -376,7 +538,9 @@ func setCommandDependencies(t *testing.T, path, baseURL string) {
 		runtimeGOOS = previousGOOS
 		runtimeGOARCH = previousGOARCH
 		releaseDownloadBaseURL = previousBaseURL
+		downloadTempDir = previousDownloadTempDir
 	})
+	return temporaryDownloadDir
 }
 
 func validFixture(t *testing.T, printedVersion string) releaseFixture {
@@ -407,6 +571,9 @@ func newReleaseServer(t *testing.T, fixture releaseFixture) *httptest.Server {
 			if fixture.contentSize > 0 {
 				w.Header().Set("Content-Length", fmt.Sprint(fixture.contentSize))
 			}
+			if fixture.stream {
+				w.(http.Flusher).Flush()
+			}
 			_, _ = w.Write(fixture.asset)
 		default:
 			http.NotFound(w, r)
@@ -429,8 +596,19 @@ func readFile(t *testing.T, path string) []byte {
 	return data
 }
 
-func TestFixtureRunsOnSupportedTestHost(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skip("shell fixture requires a Unix host")
+func assertNoUpdateTemporaryFiles(t *testing.T, installPath, downloadDir string) {
+	t.Helper()
+	assertDirectoryHasNoUpdateFiles(t, filepath.Dir(installPath))
+	assertDirectoryHasNoUpdateFiles(t, downloadDir)
+}
+
+func assertDirectoryHasNoUpdateFiles(t *testing.T, dir string) {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(dir, ".evs-update-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 0 {
+		t.Fatalf("temporary files remain in %s: %v", dir, matches)
 	}
 }

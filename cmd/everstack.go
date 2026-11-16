@@ -62,11 +62,12 @@ var (
 		file, ok := writer.(*os.File)
 		return ok && term.IsTerminal(int(file.Fd()))
 	}
-	updateEdition        = edition.Current
-	updateReleaseVersion = build.ReleaseVersion
-	updateExecutable     = os.Executable
-	updateEvalSymlinks   = filepath.EvalSymlinks
-	startUpdateCheck     = updatecheck.Start
+	updateEdition          = edition.Current
+	updateReleaseVersion   = build.ReleaseVersion
+	updateExecutable       = os.Executable
+	updateEvalSymlinks     = filepath.EvalSymlinks
+	startUpdateCheck       = updatecheck.Start
+	shouldStartUpdateCheck = shouldCheckForUpdates
 
 	//go:embed config/gateway/defaults/server.yaml
 	serverDefaults []byte
@@ -125,7 +126,7 @@ Get started:
 			cmd.SetErr(io.Discard)
 			return
 		}
-		if shouldCheckForUpdates(cmd) {
+		if shouldStartUpdateCheck(cmd) {
 			releaseVersion, _ := updateReleaseVersion()
 			automaticUpdateCheck = startUpdateCheck(releaseVersion)
 		}
@@ -225,6 +226,8 @@ Get started:
 }
 
 var updateCheckSkippedCommands = map[string]struct{}{
+	"__complete":                        {},
+	"__completeNoDesc":                  {},
 	"completion":                        {},
 	"help":                              {},
 	"version":                           {},
@@ -242,7 +245,7 @@ func shouldCheckForUpdates(command *cobra.Command) bool {
 	if command == nil || command.Root() == nil {
 		return false
 	}
-	for ancestor := command.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
+	for ancestor := command; ancestor != nil; ancestor = ancestor.Parent() {
 		if ancestor.Hidden {
 			return false
 		}

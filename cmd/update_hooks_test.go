@@ -164,6 +164,7 @@ func TestCompletionNeverStartsUpdateCheck(t *testing.T) {
 	defer restore()
 	seedUpdateCache(t, "v9.9.9")
 	starts := 0
+	shouldStartUpdateCheck = func(*cobra.Command) bool { return true }
 	startUpdateCheck = func(string) *updatecheck.Check {
 		starts++
 		return nil
@@ -191,6 +192,7 @@ func setUpdateHookDependencies(t *testing.T, terminal bool) func() {
 	previousEdition := updateEdition
 	previousReleaseVersion := updateReleaseVersion
 	previousStartUpdateCheck := startUpdateCheck
+	previousShouldStartUpdateCheck := shouldStartUpdateCheck
 	previousExecutable := updateExecutable
 	previousEvalSymlinks := updateEvalSymlinks
 	previousNoUpdateCheck := noUpdateCheck
@@ -203,6 +205,7 @@ func setUpdateHookDependencies(t *testing.T, terminal bool) func() {
 	updateEdition = func() string { return "ce" }
 	updateReleaseVersion = func() (string, bool) { return "v0.1.45", true }
 	startUpdateCheck = updatecheck.Start
+	shouldStartUpdateCheck = shouldCheckForUpdates
 	updateExecutable = func() (string, error) { return filepath.Join(home, "bin", "evs"), nil }
 	updateEvalSymlinks = func(path string) (string, error) { return path, nil }
 	if err := os.MkdirAll(filepath.Join(home, "bin"), 0o755); err != nil {
@@ -214,6 +217,7 @@ func setUpdateHookDependencies(t *testing.T, terminal bool) func() {
 		updateEdition = previousEdition
 		updateReleaseVersion = previousReleaseVersion
 		startUpdateCheck = previousStartUpdateCheck
+		shouldStartUpdateCheck = previousShouldStartUpdateCheck
 		updateExecutable = previousExecutable
 		updateEvalSymlinks = previousEvalSymlinks
 		noUpdateCheck = previousNoUpdateCheck

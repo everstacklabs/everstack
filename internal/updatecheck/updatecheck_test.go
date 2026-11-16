@@ -267,7 +267,25 @@ func TestReadCacheRequiresSmallRegularFile(t *testing.T) {
 	})
 
 	t.Run("oversized", func(t *testing.T) {
-		if err := os.WriteFile(file, bytes.Repeat([]byte("x"), cacheFileLimit+1), 0o644); err != nil {
+		data := fmt.Sprintf(`{"lastChecked":%q,"latestTag":"v9.9.9","padding":%q}`,
+			time.Now().Format(time.RFC3339Nano), bytes.Repeat([]byte("x"), cacheFileLimit))
+		if err := os.WriteFile(file, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := readCache(); got != (cacheFile{}) {
+			t.Fatalf("readCache() = %#v", got)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("symlink", func(t *testing.T) {
+		target := filepath.Join(dir, "regular-cache.json")
+		if err := os.WriteFile(target, []byte(fmt.Sprintf(`{"lastChecked":%q,"latestTag":"v9.9.9"}`, time.Now().Format(time.RFC3339Nano))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, file); err != nil {
 			t.Fatal(err)
 		}
 		if got := readCache(); got != (cacheFile{}) {
