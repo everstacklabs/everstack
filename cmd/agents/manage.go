@@ -68,6 +68,13 @@ func newAgentSleepCmd(options *connectionOptions) *cobra.Command {
 			if err != nil {
 				return cmdutil.MapError(err)
 			}
+			if !resp.Msg.GetSuccess() {
+				message := strings.TrimSpace(resp.Msg.GetMessage())
+				if message == "" {
+					message = "request was not successful"
+				}
+				return fmt.Errorf("sleep agent %s: %s", agent.GetName(), message)
+			}
 			view := agentLifecycleActionView{ID: agent.GetId(), Name: agent.GetName(), Lifecycle: "sleeping", Sleeping: resp.Msg.GetSuccess(), Message: resp.Msg.GetMessage()}
 			return printAgentLifecycleAction(cmd, view)
 		},

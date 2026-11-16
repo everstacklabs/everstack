@@ -25,6 +25,8 @@ type lifecycleCommandsHandler struct {
 	steerRequest  *agentsv1.SteerSessionRequest
 	sleepRequest  *agentsv1.SleepAgentRequest
 	wakeRequest   *agentsv1.WakeAgentRequest
+	rejectSteer   bool
+	failSleep     bool
 }
 
 func (h *lifecycleCommandsHandler) ListAgents(_ context.Context, _ *connect.Request[agentsv1.ListAgentsRequest]) (*connect.Response[agentsv1.ListAgentsResponse], error) {
@@ -65,11 +67,17 @@ func (h *lifecycleCommandsHandler) UpdateDeployment(_ context.Context, req *conn
 
 func (h *lifecycleCommandsHandler) SteerSession(_ context.Context, req *connect.Request[agentsv1.SteerSessionRequest]) (*connect.Response[agentsv1.SteerSessionResponse], error) {
 	h.steerRequest = req.Msg
+	if h.rejectSteer {
+		return connect.NewResponse(&agentsv1.SteerSessionResponse{Accepted: false, Message: "session queue is full"}), nil
+	}
 	return connect.NewResponse(&agentsv1.SteerSessionResponse{Accepted: true, Message: "steer message accepted"}), nil
 }
 
 func (h *lifecycleCommandsHandler) SleepAgent(_ context.Context, req *connect.Request[agentsv1.SleepAgentRequest]) (*connect.Response[agentsv1.SleepAgentResponse], error) {
 	h.sleepRequest = req.Msg
+	if h.failSleep {
+		return connect.NewResponse(&agentsv1.SleepAgentResponse{Success: false, Message: "agent stayed awake"}), nil
+	}
 	return connect.NewResponse(&agentsv1.SleepAgentResponse{Success: true, Message: "agent is sleeping"}), nil
 }
 
@@ -213,6 +221,15 @@ func TestSessionSteerRequestAndOutput(t *testing.T) {
 	}
 }
 
+func TestSessionSteerReturnsErrorWhenRejected(t *testing.T) {
+	handler := &lifecycleCommandsHandler{rejectSteer: true}
+	root, _ := newLifecycleCommandsTestCommand(t, handler)
+	root.SetArgs([]string{"agents", "sessions", "steer", "session-1", "focus"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "session queue is full") {
+		t.Fatalf("Execute() error = %v", err)
+	}
+}
+
 func TestAgentSleepResolvesNameAndPrintsOutput(t *testing.T) {
 	for _, outputFormat := range []string{"table", "json"} {
 		t.Run(outputFormat, func(t *testing.T) {
@@ -238,6 +255,15 @@ func TestAgentSleepResolvesNameAndPrintsOutput(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAgentSleepReturnsErrorWhenNotSuccessful(t *testing.T) {
+	handler := &lifecycleCommandsHandler{failSleep: true}
+	root, _ := newLifecycleCommandsTestCommand(t, handler)
+	root.SetArgs([]string{"agents", "sleep", "support-agent"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "agent stayed awake") {
+		t.Fatalf("Execute() error = %v", err)
 	}
 }
 

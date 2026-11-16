@@ -2,6 +2,7 @@ package agents
 
 import (
 	"fmt"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
@@ -42,6 +43,13 @@ func newSessionSteerCmd(options *connectionOptions) *cobra.Command {
 			}))
 			if err != nil {
 				return cmdutil.MapError(err)
+			}
+			if !resp.Msg.GetAccepted() {
+				message := strings.TrimSpace(resp.Msg.GetMessage())
+				if message == "" {
+					message = "request was not accepted"
+				}
+				return fmt.Errorf("steer session %s: %s", args[0], message)
 			}
 			result := struct {
 				SessionID string `json:"session_id" yaml:"session_id"`
