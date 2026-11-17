@@ -66,6 +66,24 @@ func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID s
 	return s.verifySSHSignature(r, sandboxID, tenantID)
 }
 
+func (s *Server) prepareShellLookup(r *http.Request) (string, bool, error) {
+	if contextkeys.HasVerifiedTenantPrincipal(r.Context()) {
+		tenantID, err := s.resolveTenantID(r.Context(), "")
+		if err == nil && tenantID != "" {
+			return tenantID, true, nil
+		}
+	}
+	q := r.URL.Query()
+	if q.Get("ts") != "" && q.Get("sig") != "" && q.Get("fp") != "" {
+		return "", false, nil
+	}
+	return "", false, fmt.Errorf("authentication required")
+}
+
+func writeShellAuthenticationRequired(w http.ResponseWriter) {
+	writeJSONError(w, http.StatusUnauthorized, "authentication required")
+}
+
 // verifySSHSignature validates the SSH key signature sent as query parameters.
 //
 // Expected query params:
