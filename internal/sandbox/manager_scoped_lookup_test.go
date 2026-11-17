@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -217,6 +219,37 @@ func TestLookupInstanceByNameFromDBInScopeRequiresRunningSandbox(t *testing.T) {
 	}
 	if inst.ID != "sbx-running" {
 		t.Fatalf("sandbox = %q, want sbx-running", inst.ID)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGetBySandboxNameInScopeRequiresRunningSandbox(t *testing.T) {
+	m := &SandboxManager{}
+	m.SeedInstancesForTest(map[string]*Instance{
+		"sbx-stopped": {
+			ID:     "sbx-stopped",
+			Name:   "shared",
+			Status: StatusStopped,
+			Config: InstanceConfig{TenantID: "tenant-a"},
+		},
+	})
+	if inst, ok := m.GetBySandboxNameInScope("shared", TenantInstanceScope{TenantID: "tenant-a"}); ok || inst != nil {
+		t.Fatalf("stopped sandbox matched name pass: %+v", inst)
+	}
+}
+
+func TestLookupInstanceByIDOrShortCodeFromDBInScopeUsesTenantPredicate(t *testing.T) {
+	m, mock, closeDB := newScopedLookupDB(t)
+	defer closeDB()
+	mock.ExpectQuery(query).
+		WithArgs("shared", "tenant-a").
+		WillReturnError(sql.ErrNoRows)
+
+	_, err := m.LookupInstanceByIDOrShortCodeFromDBInScope(context.Background(), "shared", TenantInstanceScope{TenantID: "tenant-a"})
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("error = %v, want sql.ErrNoRows", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

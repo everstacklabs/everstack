@@ -11,7 +11,56 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"google.golang.org/protobuf/types/known/structpb"
 )
+
+func agentConfigWithSandboxName(t *testing.T, name string) *structpb.Struct {
+	t.Helper()
+	config, err := structpb.NewStruct(map[string]interface{}{
+		"sandbox": map[string]interface{}{"name": name},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return config
+}
+
+func TestCreateAgentRejectsReservedSandboxName(t *testing.T) {
+	for _, name := range []string{"sbx_other-tenant", "WKS_agent"} {
+		t.Run(name, func(t *testing.T) {
+			commands := &recordingCommandBus{}
+			_, err := (&Server{}).CreateAgent(agentMutationContext(ownerTenant, commands), connect.NewRequest(&agentspb.CreateAgentRequest{
+				Name:   "agent",
+				Model:  "test-model",
+				Config: agentConfigWithSandboxName(t, name),
+			}))
+			if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), sandbox.ErrReservedSandboxName.Error()) {
+				t.Fatalf("CreateAgent error = %v, want reserved-name InvalidArgument", err)
+			}
+			if commands.dispatched != 0 {
+				t.Fatalf("commands dispatched = %d", commands.dispatched)
+			}
+		})
+	}
+}
+
+func TestUpdateAgentRejectsReservedSandboxName(t *testing.T) {
+	for _, name := range []string{"sbx_other-tenant", "WKS_agent"} {
+		t.Run(name, func(t *testing.T) {
+			commands := &recordingCommandBus{}
+			_, err := (&Server{}).UpdateAgent(agentMutationContext(ownerTenant, commands), connect.NewRequest(&agentspb.UpdateAgentRequest{
+				Id:     "agent-1",
+				Config: agentConfigWithSandboxName(t, name),
+			}))
+			if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), sandbox.ErrReservedSandboxName.Error()) {
+				t.Fatalf("UpdateAgent error = %v, want reserved-name InvalidArgument", err)
+			}
+			if commands.dispatched != 0 {
+				t.Fatalf("commands dispatched = %d", commands.dispatched)
+			}
+		})
+	}
+}
 
 func TestCreateSandboxNameRule(t *testing.T) {
 	s := &Server{sandboxMgr: &sandbox.SandboxManager{}}

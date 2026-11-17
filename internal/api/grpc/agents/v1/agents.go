@@ -430,7 +430,11 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if req.Msg.GetConfig() != nil {
 		config = req.Msg.GetConfig().AsMap()
 	}
-	if _, err := sandbox.ParseSandboxConfig(config); err != nil {
+	sandboxConfig, err := sandbox.ParseSandboxConfig(config)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if err := sandbox.ValidateSandboxName(sandboxConfig.Name); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
@@ -898,7 +902,11 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		if err := agentrt.ValidateHITLConfig(cmd.Config); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
-		if _, err := sandbox.ParseSandboxConfig(cmd.Config); err != nil {
+		sandboxConfig, err := sandbox.ParseSandboxConfig(cmd.Config)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		if err := sandbox.ValidateSandboxName(sandboxConfig.Name); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 	}
