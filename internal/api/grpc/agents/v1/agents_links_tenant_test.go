@@ -318,6 +318,21 @@ func TestCreateLinksRejectUnknownTargetTypes(t *testing.T) {
 	}
 }
 
+func TestCreateTrooperLinkAllowsHumanTarget(t *testing.T) {
+	commands := &recordingCommandBus{}
+	_, err := (&Server{}).CreateTrooperLink(linkSweepContext(&linkSweepQueryBus{}, commands), connect.NewRequest(&agentspb.CreateTrooperLinkRequest{
+		SourceTrooperId: "trooper-1",
+		TargetType:      "human",
+		TargetId:        "user-1",
+	}))
+	if err != nil {
+		t.Fatalf("CreateTrooperLink: %v", err)
+	}
+	if commands.dispatched != 1 {
+		t.Fatalf("dispatches = %d", commands.dispatched)
+	}
+}
+
 func TestRequireOwnedChannelConfigQueriesTheTenantScope(t *testing.T) {
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
