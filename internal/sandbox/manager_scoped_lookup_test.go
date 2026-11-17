@@ -188,6 +188,41 @@ func TestLookupInstanceByIDFromDBScopedOrdersIdentifierMatches(t *testing.T) {
 	}
 }
 
+func TestLookupInstanceByNameFromDBInScopeRequiresRunningSandbox(t *testing.T) {
+	m, mock, closeDB := newScopedLookupDB(t)
+	defer closeDB()
+	mock.ExpectQuery(query).
+		WithArgs("shared", "tenant-a").
+		WillReturnRows(sqlmock.NewRows(scopedLookupColumns()).AddRow(
+			"sbx-running",
+			"tenant-a",
+			"container-a",
+			"docker",
+			"running",
+			LifecycleRunning,
+			time.Now(),
+			nil,
+			nil,
+			"shared",
+			nil,
+			false,
+			[]byte(`{"tenant_id":"tenant-a","image":"alpine"}`),
+			"alpine",
+			"code-a",
+			nil,
+		))
+	inst, err := m.LookupInstanceByNameFromDBInScope(context.Background(), "shared", TenantInstanceScope{TenantID: "tenant-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.ID != "sbx-running" {
+		t.Fatalf("sandbox = %q, want sbx-running", inst.ID)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPGLookupInstanceByIDFromDBScopedOrdersIdentifierMatches(t *testing.T) {
 	db := pgscratch.New(t, "sandbox_lookup_order")
 	pgscratch.MustExec(t, db, workspacePGDDL)
@@ -209,6 +244,8 @@ func TestPGLookupInstanceByIDFromDBScopedOrdersIdentifierMatches(t *testing.T) {
 	insert("sbx-name-short", "shorty", "", LifecycleRunning, nil, created.Add(time.Hour))
 	insert("sbx-name-a", "name-only", "", LifecycleRunning, nil, created)
 	insert("sbx-name-z", "name-only", "", LifecycleRunning, nil, created)
+	insert("sbx-running-name", "running-name", "", LifecycleRunning, nil, created)
+	insert("sbx-stopped-name", "running-name", "", LifecycleStopped, nil, created.Add(time.Hour))
 
 	m := &SandboxManager{db: db}
 	for _, test := range []struct {
@@ -226,6 +263,13 @@ func TestPGLookupInstanceByIDFromDBScopedOrdersIdentifierMatches(t *testing.T) {
 		if inst.ID != test.wantID {
 			t.Fatalf("lookup %q = %q, want %q", test.identifier, inst.ID, test.wantID)
 		}
+	}
+	inst, err := m.LookupInstanceByNameFromDBInScope(context.Background(), "running-name", TenantInstanceScope{TenantID: "tenant-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.ID != "sbx-running-name" {
+		t.Fatalf("running name lookup = %q, want sbx-running-name", inst.ID)
 	}
 }
 
