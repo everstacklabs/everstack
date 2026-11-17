@@ -191,8 +191,8 @@ type Server struct {
 	// gateway has restarted since the tenant's servers were last registered.
 	mcpHydrator McpRegistryHydrator
 
-	// Once a lookup observes zero or multiple organizations, the fallback
-	// remains disabled. Positive single-tenant results are cached briefly.
+	// Multiple organizations disable the fallback. Positive single-tenant
+	// results are cached briefly, while an empty database remains retryable.
 	singleTenantFallbackDisabled atomic.Bool
 	singleTenantFallbackCached   atomic.Pointer[singleTenantFallbackResult]
 }
