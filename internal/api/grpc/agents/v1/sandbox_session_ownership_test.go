@@ -5,7 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	"connectrpc.com/connect"
+
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
 // A caller may choose the session id when creating a sandbox. Until
@@ -34,5 +37,35 @@ func TestSessionIDAvailableToTenant(t *testing.T) {
 	// The message must not say whose it is or that it exists elsewhere.
 	if got := errSessionIDUnavailable.Error(); got != "session_id is not available" {
 		t.Fatalf("unexpected message %q", got)
+	}
+}
+
+func TestCreateSandboxRejectsAnotherTenantsSessionID(t *testing.T) {
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
+		"shared": {ID: "sbx-b", Config: sandbox.InstanceConfig{TenantID: "tenant-b", SessionID: "shared"}},
+	})
+	s := &Server{sandboxMgr: mgr}
+	_, err := s.CreateSandbox(verifiedTenantCtx("tenant-a"), connect.NewRequest(&agentspb.CreateSandboxRequest{
+		SessionId: "shared",
+		Image:     "alpine",
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument || err.Error() != "invalid_argument: session_id is not available" {
+		t.Fatalf("CreateSandbox error = %v", err)
+	}
+}
+
+func TestRecreateSandboxRejectsAnotherTenantsSessionID(t *testing.T) {
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
+		"shared": {ID: "sbx-b", Config: sandbox.InstanceConfig{TenantID: "tenant-b", SessionID: "shared"}},
+	})
+	s := &Server{sandboxMgr: mgr}
+	_, err := s.RecreateSandbox(verifiedTenantCtx("tenant-a"), connect.NewRequest(&agentspb.RecreateSandboxRequest{
+		SandboxId: "sbx-a",
+		SessionId: "shared",
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument || err.Error() != "invalid_argument: session_id is not available" {
+		t.Fatalf("RecreateSandbox error = %v", err)
 	}
 }

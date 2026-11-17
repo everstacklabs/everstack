@@ -500,7 +500,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	s.injectPortExposureDomain(&cfg)
 
 	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
-		writeJSONError(w, http.StatusConflict, err.Error())
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	createCtx := context.WithoutCancel(r.Context())
@@ -635,7 +635,7 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	// Use a detached context so container creation completes even if the
 	// HTTP client disconnects (e.g. browser navigates away).
 	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
-		writeJSONError(w, http.StatusConflict, err.Error())
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	createCtx := context.WithoutCancel(r.Context())
@@ -763,7 +763,7 @@ func (s *Server) handleRecreateSandboxConnect(w http.ResponseWriter, r *http.Req
 	}
 
 	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
-		writeJSONError(w, http.StatusConflict, err.Error())
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	recreateCtx := context.WithoutCancel(r.Context())
