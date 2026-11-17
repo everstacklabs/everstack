@@ -524,7 +524,7 @@ func (s *CLIServer) StopSandbox(ctx context.Context, req *connect.Request[clipb.
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
 	if inst.Config.TenantID != akCtx.OrgID {
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("sandbox does not belong to your organization"))
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
 
 	if err := s.sandboxMgr.StopSandbox(ctx, req.Msg.SandboxId); err != nil {
