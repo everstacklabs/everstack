@@ -1014,6 +1014,48 @@ func (m *SandboxManager) GetBySandboxIDOrNameInScope(idOrName string, scope Tena
 	return m.GetBySandboxIDOrNameScoped(idOrName, scope.SandboxTenantID())
 }
 
+// GetBySandboxIDOrShortCodeInScope resolves only globally unique sandbox
+// identifiers inside the supplied tenant scope. It never falls back to a
+// display name.
+func (m *SandboxManager) GetBySandboxIDOrShortCodeInScope(identifier string, scope TenantInstanceScope) (*Instance, bool) {
+	owner := scope.SandboxTenantID()
+	if owner == "" {
+		return nil, false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if inst, ok := m.instancesBySandbox[identifier]; ok && inst.Config.TenantID == owner {
+		return inst, true
+	}
+	for _, inst := range m.instancesBySandbox {
+		if inst != nil && inst.Config.TenantID == owner && inst.ShortCode == identifier {
+			return inst, true
+		}
+	}
+	return nil, false
+}
+
+// GetBySandboxNameInScope resolves a running sandbox by display name inside
+// the supplied tenant scope. Identifier-shaped values receive no special
+// treatment here.
+func (m *SandboxManager) GetBySandboxNameInScope(name string, scope TenantInstanceScope) (*Instance, bool) {
+	owner := scope.SandboxTenantID()
+	if owner == "" {
+		return nil, false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, inst := range m.instancesBySandbox {
+		if inst == nil || inst.Config.TenantID != owner || inst.Name != name {
+			continue
+		}
+		if inst.LifecycleState == "" || inst.LifecycleState == LifecycleRunning {
+			return inst, true
+		}
+	}
+	return nil, false
+}
+
 // findInstanceBySandboxID returns the instance for a sandbox ID (unlocked, for internal use).
 func (m *SandboxManager) findInstanceBySandboxID(sandboxID string) *Instance {
 	m.mu.RLock()

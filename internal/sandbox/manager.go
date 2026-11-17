@@ -3883,31 +3883,60 @@ func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, san
 	if m.db == nil {
 		return nil, fmt.Errorf("database not available")
 	}
-	var row struct {
-		ID             string         `db:"id"`
-		InstanceID     sql.NullString `db:"instance_id"`
-		ContainerID    sql.NullString `db:"container_id"`
-		Backend        string         `db:"backend"`
-		Status         string         `db:"status"`
-		LifecycleState sql.NullString `db:"lifecycle_state"`
-		CreatedAt      time.Time      `db:"created_at"`
-		BillingStarted sql.NullTime   `db:"billing_started_at"`
-		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
-		Name           string         `db:"name"`
-		AgentID        sql.NullString `db:"agent_id"`
-		Persistent     sql.NullBool   `db:"persistent"`
-		Config         []byte         `db:"config"`
-		Image          string         `db:"image"`
-		ShortCode      sql.NullString `db:"short_code"`
-		AgentTarget    sql.NullString `db:"agent_target"`
-	}
-	var err error
 	if tenantID != "" {
-		err = m.db.GetContext(ctx, &row, qScoped, sandboxID, tenantID)
-	} else {
-		err = m.db.GetContext(ctx, &row, q, sandboxID)
+		return m.lookupSandboxInstanceRow(ctx, qScoped, sandboxID, tenantID)
 	}
-	if err != nil {
+	return m.lookupSandboxInstanceRow(ctx, q, sandboxID)
+}
+
+// LookupInstanceByIDOrShortCodeFromDBInScope resolves only an exact sandbox
+// id or short code inside the supplied tenant scope.
+func (m *SandboxManager) LookupInstanceByIDOrShortCodeFromDBInScope(ctx context.Context, identifier string, scope TenantInstanceScope) (*Instance, error) {
+	owner := scope.SandboxTenantID()
+	if owner == "" {
+		return nil, fmt.Errorf("sandbox lookup requires tenant or instance scope")
+	}
+	if m.db == nil {
+		return nil, fmt.Errorf("database not available")
+	}
+	return m.lookupSandboxInstanceRow(ctx, q, identifier, owner)
+}
+
+// LookupInstanceByNameFromDBInScope resolves a running sandbox by exact
+// display name inside the supplied tenant scope.
+func (m *SandboxManager) LookupInstanceByNameFromDBInScope(ctx context.Context, name string, scope TenantInstanceScope) (*Instance, error) {
+	owner := scope.SandboxTenantID()
+	if owner == "" {
+		return nil, fmt.Errorf("sandbox lookup requires tenant or instance scope")
+	}
+	if m.db == nil {
+		return nil, fmt.Errorf("database not available")
+	}
+	return m.lookupSandboxInstanceRow(ctx, q, name, owner)
+}
+
+type sandboxInstanceLookupRow struct {
+	ID             string         `db:"id"`
+	InstanceID     sql.NullString `db:"instance_id"`
+	ContainerID    sql.NullString `db:"container_id"`
+	Backend        string         `db:"backend"`
+	Status         string         `db:"status"`
+	LifecycleState sql.NullString `db:"lifecycle_state"`
+	CreatedAt      time.Time      `db:"created_at"`
+	BillingStarted sql.NullTime   `db:"billing_started_at"`
+	BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+	Name           string         `db:"name"`
+	AgentID        sql.NullString `db:"agent_id"`
+	Persistent     sql.NullBool   `db:"persistent"`
+	Config         []byte         `db:"config"`
+	Image          string         `db:"image"`
+	ShortCode      sql.NullString `db:"short_code"`
+	AgentTarget    sql.NullString `db:"agent_target"`
+}
+
+func (m *SandboxManager) lookupSandboxInstanceRow(ctx context.Context, query string, args ...interface{}) (*Instance, error) {
+	var row sandboxInstanceLookupRow
+	if err := m.db.GetContext(ctx, &row, query, args...); err != nil {
 		return nil, fmt.Errorf("sandbox lookup failed: %w", err)
 	}
 	var cfg InstanceConfig

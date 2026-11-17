@@ -490,6 +490,67 @@ func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) 
 		return nil, fmt.Errorf("auth failed")
 	}
 
+	// Sandbox ids and short codes are globally unique. Resolve them across
+	// every tenant candidate before considering display names, so key-row
+	// creation order cannot change the destination.
+	for i := range keys {
+		sshKey := &keys[i]
+		scope := sshKeyScope(sshKey)
+		inst, ok := p.lookupSandboxByIDOrShortCodeInScope(ctx, idOrName, scope)
+		if !ok || inst == nil {
+			continue
+		}
+		return p.authorizePublicKeySandbox(ctx, idOrName, sshKey, scope, inst)
+	}
+
+	// Display names are tenant-local. They are safe only when exactly one
+	// candidate tenant has a running sandbox with that name.
+	nameMatches := make([]publicKeySandboxMatch, 0, 1)
+	seenTenants := make(map[string]struct{}, len(keys))
+	for i := range keys {
+		sshKey := &keys[i]
+		if _, seen := seenTenants[sshKey.TenantID]; seen {
+			continue
+		}
+		seenTenants[sshKey.TenantID] = struct{}{}
+		scope := sshKeyScope(sshKey)
+		inst, ok := p.lookupSandboxByNameInScope(ctx, idOrName, scope)
+		if !ok || !isSandboxRunningForSSH(inst) {
+			continue
+		}
+		nameMatches = append(nameMatches, publicKeySandboxMatch{key: sshKey, scope: scope, instance: inst})
+	}
+	if len(nameMatches) > 1 {
+		logger.WithFields("user", idOrName, "candidate_count", len(nameMatches)).Warn("ssh auth: sandbox name is ambiguous; connect with the sandbox id or short code")
+		return nil, fmt.Errorf("auth failed: sandbox name is ambiguous; connect with the sandbox id or short code")
+	}
+	if len(nameMatches) == 1 {
+		match := nameMatches[0]
+		return p.authorizePublicKeySandbox(ctx, idOrName, match.key, match.scope, match.instance)
+	}
+
+	if pausedErr := p.pausedKeyCandidate(ctx, idOrName, keys); pausedErr != nil {
+		return nil, pausedErr
+	}
+	logger.WithFields("user", idOrName, "fingerprint", fingerprint).Warn("ssh auth: no scoped sandbox access matched")
+	return nil, fmt.Errorf("auth failed")
+}
+
+type publicKeySandboxMatch struct {
+	key      *UserSSHKey
+	scope    sandbox.TenantInstanceScope
+	instance *sandbox.Instance
+}
+
+func sshKeyScope(key *UserSSHKey) sandbox.TenantInstanceScope {
+	return sandbox.TenantInstanceScope{
+		OrganizationID: key.TenantID,
+		TenantID:       key.TenantID,
+		InstanceID:     key.TenantID,
+	}
+}
+
+func (p *Proxy) pausedKeyCandidate(ctx context.Context, idOrName string, keys []UserSSHKey) error {
 	var pausedErr error
 	for i := range keys {
 		sshKey := &keys[i]
@@ -502,74 +563,77 @@ func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) 
 				"reason", "instance_paused",
 			).Info("ssh audit: key auth denied; instance is paused")
 			pausedErr = errInstancePaused
-			continue
 		}
-		scope := sandbox.TenantInstanceScope{
-			OrganizationID: sshKey.TenantID,
-			TenantID:       sshKey.TenantID,
-			InstanceID:     sshKey.TenantID,
-		}
-		inst, ok := p.lookupSandboxByIdentifierInScope(ctx, idOrName, scope)
-		if !ok || inst == nil {
-			continue
-		}
-		if !isSandboxRunningForSSH(inst) {
-			logger.WithFields("user", idOrName, "sandbox_id", inst.ID, "status", inst.Status, "lifecycle", inst.LifecycleState).Warn("ssh auth: sandbox not running")
-			continue
-		}
+	}
+	return pausedErr
+}
 
-		sandboxID := inst.ID
-		tenantID := inst.Config.TenantID
-		if tenantID == "" {
-			tenantID = scope.SandboxTenantID()
-		}
-		if paused, ok := p.pausedTenant(ctx, tenantID); ok {
-			p.logSSHAudit("ssh_key_auth_denied",
-				"user", idOrName,
-				"sandbox_id", sandboxID,
-				"tenant_id", paused,
-				"ssh_user_id", sshKey.UserID,
-				"reason", "instance_paused",
-			).Info("ssh audit: key auth denied; instance is paused")
-			pausedErr = errInstancePaused
-			continue
-		}
+func (p *Proxy) authorizePublicKeySandbox(
+	ctx context.Context,
+	idOrName string,
+	sshKey *UserSSHKey,
+	scope sandbox.TenantInstanceScope,
+	inst *sandbox.Instance,
+) (*ssh.Permissions, error) {
+	if paused, ok := p.pausedTenant(ctx, sshKey.TenantID); ok {
+		p.logSSHAudit("ssh_key_auth_denied",
+			"user", idOrName,
+			"tenant_id", paused,
+			"ssh_user_id", sshKey.UserID,
+			"key_id", sshKey.ID,
+			"reason", "instance_paused",
+		).Info("ssh audit: key auth denied; instance is paused")
+		return nil, errInstancePaused
+	}
+	if !isSandboxRunningForSSH(inst) {
+		logger.WithFields("user", idOrName, "sandbox_id", inst.ID, "status", inst.Status, "lifecycle", inst.LifecycleState).Warn("ssh auth: sandbox not running")
+		return nil, fmt.Errorf("auth failed")
+	}
 
-		hasAccess, accessErr := p.config.KeyStore.CheckAccess(ctx, sandboxID, sshKey.UserID, tenantID)
-		if accessErr != nil || !hasAccess {
-			p.logSSHAudit("ssh_key_auth_denied",
-				"user", idOrName,
-				"sandbox_id", sandboxID,
-				"tenant_id", tenantID,
-				"ssh_user_id", sshKey.UserID,
-				"has_access", hasAccess,
-			).Warn("ssh audit: key auth denied")
-			continue
-		}
+	sandboxID := inst.ID
+	tenantID := inst.Config.TenantID
+	if tenantID == "" {
+		tenantID = scope.SandboxTenantID()
+	}
+	if paused, ok := p.pausedTenant(ctx, tenantID); ok {
+		p.logSSHAudit("ssh_key_auth_denied",
+			"user", idOrName,
+			"sandbox_id", sandboxID,
+			"tenant_id", paused,
+			"ssh_user_id", sshKey.UserID,
+			"reason", "instance_paused",
+		).Info("ssh audit: key auth denied; instance is paused")
+		return nil, errInstancePaused
+	}
 
-		go p.config.KeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
-		p.logSSHAudit("ssh_key_auth_succeeded",
+	hasAccess, accessErr := p.config.KeyStore.CheckAccess(ctx, sandboxID, sshKey.UserID, tenantID)
+	if accessErr != nil || !hasAccess {
+		p.logSSHAudit("ssh_key_auth_denied",
 			"user", idOrName,
 			"sandbox_id", sandboxID,
 			"tenant_id", tenantID,
 			"ssh_user_id", sshKey.UserID,
-			"key_id", sshKey.ID,
-		).Info("ssh audit: key auth succeeded")
-
-		return &ssh.Permissions{
-			Extensions: map[string]string{
-				"user_id":    sshKey.UserID,
-				"tenant_id":  tenantID,
-				"sandbox_id": sandboxID,
-			},
-		}, nil
+			"has_access", hasAccess,
+		).Warn("ssh audit: key auth denied")
+		return nil, fmt.Errorf("auth failed")
 	}
 
-	if pausedErr != nil {
-		return nil, pausedErr
-	}
-	logger.WithFields("user", idOrName, "fingerprint", fingerprint).Warn("ssh auth: no scoped sandbox access matched")
-	return nil, fmt.Errorf("auth failed")
+	go p.config.KeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
+	p.logSSHAudit("ssh_key_auth_succeeded",
+		"user", idOrName,
+		"sandbox_id", sandboxID,
+		"tenant_id", tenantID,
+		"ssh_user_id", sshKey.UserID,
+		"key_id", sshKey.ID,
+	).Info("ssh audit: key auth succeeded")
+
+	return &ssh.Permissions{
+		Extensions: map[string]string{
+			"user_id":    sshKey.UserID,
+			"tenant_id":  tenantID,
+			"sandbox_id": sandboxID,
+		},
+	}, nil
 }
 
 func (p *Proxy) keyboardInteractiveCallback(connMeta ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
@@ -727,6 +791,36 @@ func (p *Proxy) lookupSandboxByIdentifierInScope(ctx context.Context, idOrName s
 		return inst, true
 	}
 	dbInst, dbErr := p.config.SandboxManager.LookupInstanceByIDFromDBInScope(ctx, idOrName, scope)
+	if dbErr != nil || dbInst == nil {
+		return nil, false
+	}
+	return dbInst, true
+}
+
+func (p *Proxy) lookupSandboxByIDOrShortCodeInScope(ctx context.Context, identifier string, scope sandbox.TenantInstanceScope) (*sandbox.Instance, bool) {
+	if p.config.SandboxManager == nil || !scope.HasSandboxTenant() {
+		return nil, false
+	}
+	inst, ok := p.config.SandboxManager.GetBySandboxIDOrShortCodeInScope(identifier, scope)
+	if ok && inst != nil {
+		return inst, true
+	}
+	dbInst, dbErr := p.config.SandboxManager.LookupInstanceByIDOrShortCodeFromDBInScope(ctx, identifier, scope)
+	if dbErr != nil || dbInst == nil {
+		return nil, false
+	}
+	return dbInst, true
+}
+
+func (p *Proxy) lookupSandboxByNameInScope(ctx context.Context, name string, scope sandbox.TenantInstanceScope) (*sandbox.Instance, bool) {
+	if p.config.SandboxManager == nil || !scope.HasSandboxTenant() {
+		return nil, false
+	}
+	inst, ok := p.config.SandboxManager.GetBySandboxNameInScope(name, scope)
+	if ok && inst != nil {
+		return inst, true
+	}
+	dbInst, dbErr := p.config.SandboxManager.LookupInstanceByNameFromDBInScope(ctx, name, scope)
 	if dbErr != nil || dbInst == nil {
 		return nil, false
 	}
