@@ -1,8 +1,11 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"testing"
+
+	"golang.org/x/sync/semaphore"
 )
 
 func TestValidateSandboxNameRule(t *testing.T) {
@@ -48,5 +51,19 @@ func TestAgentConfigKeepsOrdinarySandboxName(t *testing.T) {
 	cfg := DropReservedAgentSandboxName(SandboxConfig{Name: "notebook"}, "agent-1")
 	if cfg.Name != "notebook" {
 		t.Fatalf("provisioning name = %q, want notebook", cfg.Name)
+	}
+}
+
+func TestGetOrCreateRejectsReservedSandboxName(t *testing.T) {
+	m := &SandboxManager{
+		backend:            &agentNameCaptureBackend{},
+		instances:          map[string]*Instance{},
+		instancesBySandbox: map[string]*Instance{},
+		createSem:          semaphore.NewWeighted(1),
+		registry:           NewLocalRegistry(),
+	}
+	_, err := m.GetOrCreate(context.Background(), "session-1", "tenant-a", SandboxConfig{Name: "sbx_reserved", Image: DefaultDevImage})
+	if !errors.Is(err, ErrReservedSandboxName) {
+		t.Fatalf("error = %v, want ErrReservedSandboxName", err)
 	}
 }

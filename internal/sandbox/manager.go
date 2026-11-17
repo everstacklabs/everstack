@@ -4937,6 +4937,11 @@ func (m *SandboxManager) DB() *sqlx.DB {
 	return m.db
 }
 
+// SetDBForTest attaches a database without running startup restoration.
+func (m *SandboxManager) SetDBForTest(db *sqlx.DB) {
+	m.db = db
+}
+
 // SetMaxPortsPerSandbox sets the maximum number of exposed ports per sandbox.
 func (m *SandboxManager) SetMaxPortsPerSandbox(max int) {
 	m.maxPortsPerSandbox = max

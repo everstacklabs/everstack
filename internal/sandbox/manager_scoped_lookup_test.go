@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -184,6 +185,47 @@ func TestLookupInstanceByIDFromDBScopedOrdersIdentifierMatches(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPGLookupInstanceByIDFromDBScopedOrdersIdentifierMatches(t *testing.T) {
+	db := pgscratch.New(t, "sandbox_lookup_order")
+	pgscratch.MustExec(t, db, workspacePGDDL)
+	created := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	insert := func(id, name, shortCode, lifecycle string, destroyedAt interface{}, createdAt time.Time) {
+		t.Helper()
+		if _, err := db.Exec(`
+			INSERT INTO sandbox_instances
+				(id, session_id, tenant_id, backend, image, status, config, created_at, destroyed_at, name, lifecycle_state, short_code)
+			VALUES ($1, $1, 'tenant-a', 'docker', 'alpine', 'running', $2, $3, $4, $5, $6, NULLIF($7, ''))`,
+			id, []byte(`{"tenant_id":"tenant-a","image":"alpine"}`), createdAt, destroyedAt, name, lifecycle, shortCode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("shared", "other", "", LifecycleTerminated, created, created.Add(-time.Hour))
+	insert("sbx-short-shared", "other", "shared", LifecycleRunning, nil, created.Add(time.Hour))
+	insert("sbx-name-shared", "shared", "", LifecycleRunning, nil, created.Add(2*time.Hour))
+	insert("sbx-short", "other", "shorty", LifecycleRunning, nil, created)
+	insert("sbx-name-short", "shorty", "", LifecycleRunning, nil, created.Add(time.Hour))
+	insert("sbx-name-a", "name-only", "", LifecycleRunning, nil, created)
+	insert("sbx-name-z", "name-only", "", LifecycleRunning, nil, created)
+
+	m := &SandboxManager{db: db}
+	for _, test := range []struct {
+		identifier string
+		wantID     string
+	}{
+		{identifier: "shared", wantID: "shared"},
+		{identifier: "shorty", wantID: "sbx-short"},
+		{identifier: "name-only", wantID: "sbx-name-z"},
+	} {
+		inst, err := m.LookupInstanceByIDFromDBScoped(context.Background(), test.identifier, "tenant-a")
+		if err != nil {
+			t.Fatalf("lookup %q: %v", test.identifier, err)
+		}
+		if inst.ID != test.wantID {
+			t.Fatalf("lookup %q = %q, want %q", test.identifier, inst.ID, test.wantID)
+		}
 	}
 }
 
