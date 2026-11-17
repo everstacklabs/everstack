@@ -659,8 +659,9 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if _, err := s.waitForCreatedAgent(ctx, sys, cmd.ID, tenantID); err != nil {
 		logger.WithFields("agent_id", cmd.ID, "error", err.Error()).Warn("agent not readable yet after create")
 	}
-	slot.Confirm(ctx)
-	persistentSlot.Confirm(ctx)
+	confirmCtx := context.WithoutCancel(ctx)
+	slot.Confirm(confirmCtx)
+	persistentSlot.Confirm(confirmCtx)
 
 	return connect.NewResponse(&agentspb.CreateAgentResponse{
 		Agent: &agentspb.AgentDefinition{
