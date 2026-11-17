@@ -106,6 +106,10 @@ func TestSingleTenantFallbackIsDisabledOnManagedGateway(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = rawDB.Close() })
 	s := &Server{db: sqlx.NewDb(rawDB, "sqlmock")}
+	s.singleTenantFallbackCached.Store(&singleTenantFallbackResult{
+		tenantID:  ownerTenant,
+		expiresAt: time.Now().Add(time.Minute),
+	})
 	if tenantID, ok := s.singleTenantFallback(context.Background()); ok || tenantID != "" {
 		t.Fatalf("managed fallback = %q, %v", tenantID, ok)
 	}

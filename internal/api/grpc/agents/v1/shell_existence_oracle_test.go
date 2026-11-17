@@ -11,6 +11,16 @@ import (
 )
 
 func TestShellFamilyAuthenticatesBeforeResourceLookup(t *testing.T) {
+	t.Run("authentication precedes sandbox availability", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/sandbox/sbx-a/shell", nil)
+		req = mux.SetURLVars(req, map[string]string{"sandbox_id": "sbx-a"})
+		rec := httptest.NewRecorder()
+		(&Server{}).HandleSandboxShellByIDOrName(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, body %q", rec.Code, rec.Body.String())
+		}
+	})
+
 	mgr := &sandbox.SandboxManager{}
 	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{
 		"sbx-a": {
