@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
 var ErrReservedSandboxName = errors.New("sandbox name must not start with a sandbox identifier prefix")
@@ -421,9 +423,6 @@ func ParseSandboxConfig(config map[string]interface{}) (SandboxConfig, error) {
 		cfg.IdleRetentionSeconds = int(idleRetention)
 	}
 	if name, ok := sandboxMap["name"].(string); ok {
-		if err := ValidateSandboxName(name); err != nil {
-			return cfg, err
-		}
 		cfg.Name = name
 	}
 	// WorkDir resolution order, highest precedence first:
@@ -458,6 +457,19 @@ func ParseSandboxConfig(config map[string]interface{}) (SandboxConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+// DropReservedAgentSandboxName keeps stored agent configurations runnable
+// while preserving reserved identifier prefixes for system-generated ids.
+// An empty name selects the normal generated agent sandbox name.
+func DropReservedAgentSandboxName(config SandboxConfig, agentID string) SandboxConfig {
+	if !errors.Is(ValidateSandboxName(config.Name), ErrReservedSandboxName) {
+		return config
+	}
+	logger.WithFields("agent_id", agentID, "sandbox_name", config.Name).
+		Warn("sandbox: reserved agent sandbox name ignored; generated name will be used")
+	config.Name = ""
+	return config
 }
 
 // GlobalSandboxConfig is set at gateway startup level.

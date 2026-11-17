@@ -933,6 +933,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		}
 	}
 
+	config = DropReservedAgentSandboxName(config, agentID)
 	// Clamp config to trooper tier limits, then to global+tenant caps.
 	config = m.ClampToTrooperLimits(config, tenantID)
 	config = m.clampToGlobalLimitsForTenant(config, tenantID)
