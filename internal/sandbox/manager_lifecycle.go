@@ -1049,7 +1049,7 @@ func (m *SandboxManager) GetBySandboxNameInScope(name string, scope TenantInstan
 		if inst == nil || inst.Config.TenantID != owner || inst.Name != name {
 			continue
 		}
-		if inst.LifecycleState == "" || inst.LifecycleState == LifecycleRunning {
+		if inst.LifecycleState == LifecycleRunning || (inst.LifecycleState == "" && inst.Status == StatusRunning) {
 			return inst, true
 		}
 	}

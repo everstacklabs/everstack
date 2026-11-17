@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -30,10 +31,11 @@ type ProxyConfig struct {
 
 // Proxy is a Go SSH server that routes connections to sandbox shells.
 type Proxy struct {
-	config   ProxyConfig
-	listener net.Listener
-	done     chan struct{}
-	cancel   context.CancelFunc
+	config        ProxyConfig
+	sandboxLookup sandboxLookupResolver
+	listener      net.Listener
+	done          chan struct{}
+	cancel        context.CancelFunc
 
 	// Per-IP rate limiters
 	rateMu     sync.Mutex
@@ -53,6 +55,15 @@ type Proxy struct {
 	// tenantActiveFn reports whether a tenant's instance may run compute.
 	// Nil treats every tenant as active.
 	tenantActiveFn atomic.Pointer[func(ctx context.Context, tenantID string) bool]
+}
+
+type sandboxLookupResolver interface {
+	GetBySandboxIDOrNameInScope(string, sandbox.TenantInstanceScope) (*sandbox.Instance, bool)
+	LookupInstanceByIDFromDBInScope(context.Context, string, sandbox.TenantInstanceScope) (*sandbox.Instance, error)
+	GetBySandboxIDOrShortCodeInScope(string, sandbox.TenantInstanceScope) (*sandbox.Instance, bool)
+	LookupInstanceByIDOrShortCodeFromDBInScope(context.Context, string, sandbox.TenantInstanceScope) (*sandbox.Instance, error)
+	GetBySandboxNameInScope(string, sandbox.TenantInstanceScope) (*sandbox.Instance, bool)
+	LookupInstanceByNameFromDBInScope(context.Context, string, sandbox.TenantInstanceScope) (*sandbox.Instance, error)
 }
 
 // errInstancePaused is returned from the auth callbacks when the sandbox's
@@ -148,13 +159,17 @@ func NewProxy(config ProxyConfig) *Proxy {
 		config.ConnRatePerIP = 10
 	}
 
-	return &Proxy{
+	p := &Proxy{
 		config:        config,
 		done:          make(chan struct{}),
 		rateLimits:    make(map[string]*rateLimitEntry),
 		sessionCounts: make(map[string]int),
 		bans:          make(map[string]*banEntry),
 	}
+	if config.SandboxManager != nil {
+		p.sandboxLookup = config.SandboxManager
+	}
+	return p
 }
 
 // isBanned returns true if `ip` is currently in the banned window.
@@ -496,8 +511,12 @@ func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) 
 	for i := range keys {
 		sshKey := &keys[i]
 		scope := sshKeyScope(sshKey)
-		inst, ok := p.lookupSandboxByIDOrShortCodeInScope(ctx, idOrName, scope)
-		if !ok || inst == nil {
+		inst, lookupErr := p.lookupSandboxByIDOrShortCodeInScope(ctx, idOrName, scope)
+		if lookupErr != nil {
+			logger.WithFields("user", idOrName, "tenant_id", sshKey.TenantID, "error", lookupErr.Error()).Warn("ssh auth: sandbox identifier lookup failed")
+			return nil, fmt.Errorf("auth failed")
+		}
+		if inst == nil {
 			continue
 		}
 		return p.authorizePublicKeySandbox(ctx, idOrName, sshKey, scope, inst)
@@ -514,8 +533,12 @@ func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) 
 		}
 		seenTenants[sshKey.TenantID] = struct{}{}
 		scope := sshKeyScope(sshKey)
-		inst, ok := p.lookupSandboxByNameInScope(ctx, idOrName, scope)
-		if !ok || !isSandboxRunningForSSH(inst) {
+		inst, lookupErr := p.lookupSandboxByNameInScope(ctx, idOrName, scope)
+		if lookupErr != nil {
+			logger.WithFields("user", idOrName, "tenant_id", sshKey.TenantID, "error", lookupErr.Error()).Warn("ssh auth: sandbox name lookup failed")
+			return nil, fmt.Errorf("auth failed")
+		}
+		if !isSandboxRunningForSSH(inst) {
 			continue
 		}
 		nameMatches = append(nameMatches, publicKeySandboxMatch{key: sshKey, scope: scope, instance: inst})
@@ -702,8 +725,8 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 		return nil, errInstancePaused
 	}
 
-	inst, ok := p.lookupSandboxByIdentifierInScope(ctx, token.SandboxID, scope.TenantInstance())
-	if !ok {
+	inst, lookupErr := p.lookupSandboxByIdentifierInScope(ctx, token.SandboxID, scope.TenantInstance())
+	if lookupErr != nil || inst == nil {
 		p.logSSHAudit("ssh_token_auth_failed",
 			"sandbox_id", token.SandboxID,
 			"token_id", token.ID,
@@ -713,8 +736,8 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 		return nil, fmt.Errorf("auth failed")
 	}
 	if idOrName != "" {
-		requested, requestedOK := p.lookupSandboxByIdentifierInScope(ctx, idOrName, scope.TenantInstance())
-		if !requestedOK || requested == nil || requested.ID != token.SandboxID {
+		requested, requestedErr := p.lookupSandboxByIdentifierInScope(ctx, idOrName, scope.TenantInstance())
+		if requestedErr != nil || requested == nil || requested.ID != token.SandboxID {
 			p.logSSHAudit("ssh_token_auth_failed",
 				"user", idOrName,
 				"sandbox_id", token.SandboxID,
@@ -782,49 +805,67 @@ func isSandboxRunningForSSH(inst *sandbox.Instance) bool {
 	return inst.Status == sandbox.StatusRunning
 }
 
-func (p *Proxy) lookupSandboxByIdentifierInScope(ctx context.Context, idOrName string, scope sandbox.TenantInstanceScope) (*sandbox.Instance, bool) {
-	if p.config.SandboxManager == nil || !scope.HasSandboxTenant() {
-		return nil, false
+func (p *Proxy) lookupSandboxByIdentifierInScope(ctx context.Context, idOrName string, scope sandbox.TenantInstanceScope) (*sandbox.Instance, error) {
+	if p.sandboxLookup == nil {
+		return nil, nil
 	}
-	inst, ok := p.config.SandboxManager.GetBySandboxIDOrNameInScope(idOrName, scope)
+	if !scope.HasSandboxTenant() {
+		return nil, fmt.Errorf("sandbox lookup is unavailable")
+	}
+	inst, ok := p.sandboxLookup.GetBySandboxIDOrNameInScope(idOrName, scope)
 	if ok && inst != nil {
-		return inst, true
+		return inst, nil
 	}
-	dbInst, dbErr := p.config.SandboxManager.LookupInstanceByIDFromDBInScope(ctx, idOrName, scope)
-	if dbErr != nil || dbInst == nil {
-		return nil, false
+	dbInst, dbErr := p.sandboxLookup.LookupInstanceByIDFromDBInScope(ctx, idOrName, scope)
+	if dbErr != nil {
+		if errors.Is(dbErr, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, dbErr
 	}
-	return dbInst, true
+	return dbInst, nil
 }
 
-func (p *Proxy) lookupSandboxByIDOrShortCodeInScope(ctx context.Context, identifier string, scope sandbox.TenantInstanceScope) (*sandbox.Instance, bool) {
-	if p.config.SandboxManager == nil || !scope.HasSandboxTenant() {
-		return nil, false
+func (p *Proxy) lookupSandboxByIDOrShortCodeInScope(ctx context.Context, identifier string, scope sandbox.TenantInstanceScope) (*sandbox.Instance, error) {
+	if p.sandboxLookup == nil {
+		return nil, nil
 	}
-	inst, ok := p.config.SandboxManager.GetBySandboxIDOrShortCodeInScope(identifier, scope)
+	if !scope.HasSandboxTenant() {
+		return nil, fmt.Errorf("sandbox lookup is unavailable")
+	}
+	inst, ok := p.sandboxLookup.GetBySandboxIDOrShortCodeInScope(identifier, scope)
 	if ok && inst != nil {
-		return inst, true
+		return inst, nil
 	}
-	dbInst, dbErr := p.config.SandboxManager.LookupInstanceByIDOrShortCodeFromDBInScope(ctx, identifier, scope)
-	if dbErr != nil || dbInst == nil {
-		return nil, false
+	dbInst, dbErr := p.sandboxLookup.LookupInstanceByIDOrShortCodeFromDBInScope(ctx, identifier, scope)
+	if dbErr != nil {
+		if errors.Is(dbErr, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, dbErr
 	}
-	return dbInst, true
+	return dbInst, nil
 }
 
-func (p *Proxy) lookupSandboxByNameInScope(ctx context.Context, name string, scope sandbox.TenantInstanceScope) (*sandbox.Instance, bool) {
-	if p.config.SandboxManager == nil || !scope.HasSandboxTenant() {
-		return nil, false
+func (p *Proxy) lookupSandboxByNameInScope(ctx context.Context, name string, scope sandbox.TenantInstanceScope) (*sandbox.Instance, error) {
+	if p.sandboxLookup == nil {
+		return nil, nil
 	}
-	inst, ok := p.config.SandboxManager.GetBySandboxNameInScope(name, scope)
+	if !scope.HasSandboxTenant() {
+		return nil, fmt.Errorf("sandbox lookup is unavailable")
+	}
+	inst, ok := p.sandboxLookup.GetBySandboxNameInScope(name, scope)
 	if ok && inst != nil {
-		return inst, true
+		return inst, nil
 	}
-	dbInst, dbErr := p.config.SandboxManager.LookupInstanceByNameFromDBInScope(ctx, name, scope)
-	if dbErr != nil || dbInst == nil {
-		return nil, false
+	dbInst, dbErr := p.sandboxLookup.LookupInstanceByNameFromDBInScope(ctx, name, scope)
+	if dbErr != nil {
+		if errors.Is(dbErr, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, dbErr
 	}
-	return dbInst, true
+	return dbInst, nil
 }
 
 func (p *Proxy) logSSHAudit(event string, fields ...interface{}) *logger.Entry {
