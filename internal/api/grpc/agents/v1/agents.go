@@ -4769,7 +4769,7 @@ func sandboxStatusFromString(s string) agentspb.SandboxStatus {
 }
 
 func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[agentspb.GetSandboxInstanceRequest]) (*connect.Response[agentspb.GetSandboxInstanceResponse], error) {
-	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, req.Msg.GetTenantId())
 	if err != nil {
 		return nil, err
 	}
@@ -4779,13 +4779,11 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 
 	id := req.Msg.GetSandboxId()
 
-	// Live in-memory cache first.
-	for _, inst := range s.sandboxMgr.ListInstances() {
-		if inst.ID == id {
-			return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
-				Instance: sandboxInstanceToProto(inst),
-			}), nil
-		}
+	// Live in-memory cache first, constrained to the authenticated scope.
+	if inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(id, scope); ok {
+		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
+			Instance: sandboxInstanceToProto(inst),
+		}), nil
 	}
 
 	// Cache miss → DB fallback. Without this every existing sandbox
@@ -4794,7 +4792,7 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 	// short_code.
 	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDB(dbCtx, id); dbErr == nil && dbInst != nil {
+	if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, id, scope); dbErr == nil && dbInst != nil {
 		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
 			Instance: sandboxInstanceToProto(dbInst),
 		}), nil

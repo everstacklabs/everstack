@@ -98,6 +98,23 @@ func TestRESTWrapperUsesCanonicalOwnedSandboxID(t *testing.T) {
 	}
 }
 
+func TestGetSandboxInstanceResolvesOnlyInsideCallerScope(t *testing.T) {
+	s := &Server{sandboxMgr: collisionTestManager()}
+
+	resp, err := s.GetSandboxInstance(contextkeys.WithTenantID(context.Background(), "tenant-a"), connect.NewRequest(&agentspb.GetSandboxInstanceRequest{SandboxId: "sbx-b"}))
+	if err != nil {
+		t.Fatalf("GetSandboxInstance by colliding name: %v", err)
+	}
+	if got := resp.Msg.GetInstance().GetId(); got != "sbx-a" {
+		t.Fatalf("resolved sandbox = %q, want sbx-a", got)
+	}
+
+	_, err = s.GetSandboxInstance(contextkeys.WithTenantID(context.Background(), "tenant-a"), connect.NewRequest(&agentspb.GetSandboxInstanceRequest{SandboxId: "victim"}))
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("foreign sandbox error = %v, want NotFound", err)
+	}
+}
+
 // TestSandboxOwnershipInterceptor exercises the ConnectRPC ownership
 // interceptor: in enforce mode a caller cannot reach another tenant's sandbox
 // (by id or colliding name) and 404s; the owner passes; in audit mode a
