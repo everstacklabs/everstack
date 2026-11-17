@@ -349,7 +349,10 @@ func (s *Server) buildChannelSessionLoop(
 
 	// Spawn + sandbox config
 	spawnConfig := agenttools.PlanSpawnConfig(ctx, agenttools.ParseSpawnConfig(agentConfig))
-	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
+	sandboxConfig, err := sandbox.ParseSandboxConfig(agentConfig)
+	if err != nil {
+		return nil, err
+	}
 	executionMode, persistenceMode, templateConfigured := classifySessionModes(agentConfig, sandboxConfig)
 	loopInput.ExecutionMode = executionMode
 	loopInput.PersistenceMode = persistenceMode

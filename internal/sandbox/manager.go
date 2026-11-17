@@ -1494,6 +1494,9 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if err := ValidateUserSandboxIdentity(sessionID, config.Name); err != nil {
 		return nil, err
 	}
+	if err := ValidateSandboxName(config.Name); err != nil {
+		return nil, err
+	}
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}

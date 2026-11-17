@@ -2636,9 +2636,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		//   - rawTenantVerified: verified principal, for tenant-wide routes
 		//     whose handler scopes by the caller's tenant itself.
 		//   - bare http.HandlerFunc: only for handlers that authenticate inside
-		//     (shell and browser stream accept an SSH signature; the instance
-		//     verbs, fs and process handlers call ownedSandboxHTTP and act on the
-		//     instance it returns).
+		//     (shell and browser stream accept an SSH signature or verified
+		//     principal and scope the sandbox before use).
 		// rawRouteAuthWiringTest keeps this list honest.
 		rawAuthDB := cookieSessionAuthDB
 		if rawAuthDB == nil {

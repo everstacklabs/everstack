@@ -430,6 +430,9 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if req.Msg.GetConfig() != nil {
 		config = req.Msg.GetConfig().AsMap()
 	}
+	if _, err := sandbox.ParseSandboxConfig(config); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	mode := protoAgentModeToString(req.Msg.GetMode())
 	if mode == "" {
@@ -656,8 +659,9 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if _, err := s.waitForCreatedAgent(ctx, sys, cmd.ID, tenantID); err != nil {
 		logger.WithFields("agent_id", cmd.ID, "error", err.Error()).Warn("agent not readable yet after create")
 	}
-	slot.Confirm(ctx)
-	persistentSlot.Confirm(ctx)
+	confirmCtx := context.WithoutCancel(ctx)
+	slot.Confirm(confirmCtx)
+	persistentSlot.Confirm(confirmCtx)
 
 	return connect.NewResponse(&agentspb.CreateAgentResponse{
 		Agent: &agentspb.AgentDefinition{
@@ -892,6 +896,9 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		cmd.Config = req.Msg.GetConfig().AsMap()
 		// Validate HITL config if present
 		if err := agentrt.ValidateHITLConfig(cmd.Config); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		if _, err := sandbox.ParseSandboxConfig(cmd.Config); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 	}
@@ -2538,7 +2545,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	// Parse spawn config and sandbox config, wire tool interceptor if any synthetic tools are enabled
 	spawnConfig := agenttools.PlanSpawnConfig(ctx, agenttools.ParseSpawnConfig(agentConfig))
-	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
+	sandboxConfig, err := sandbox.ParseSandboxConfig(agentConfig)
+	if err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	forkConfig := agentrt.ParseForkConfig(agentConfig)
 	monitorConfig := agentrt.ParseMonitorConfig(agentConfig)
 	digestConfig := agentrt.ParseDigestConfig(agentConfig)

@@ -154,6 +154,39 @@ func TestLookupInstanceByIDFromDBInScope_EmptyScopeFailsClosed(t *testing.T) {
 	}
 }
 
+func TestLookupInstanceByIDFromDBScopedOrdersIdentifierMatches(t *testing.T) {
+	m, mock, closeDB := newScopedLookupDB(t)
+	defer closeDB()
+
+	mock.ExpectQuery(scopedLookupQueryPattern()).
+		WithArgs("shared", "tenant-a").
+		WillReturnRows(sqlmock.NewRows(scopedLookupColumns()).AddRow(
+			"sbx-exact",
+			"tenant-a",
+			"container-a",
+			"docker",
+			"running",
+			LifecycleRunning,
+			time.Now(),
+			nil,
+			nil,
+			"shared",
+			nil,
+			false,
+			[]byte(`{"tenant_id":"tenant-a","session_id":"sess-a","image":"alpine"}`),
+			"alpine",
+			"shared",
+			nil,
+		))
+
+	if _, err := m.LookupInstanceByIDFromDBScoped(context.Background(), "shared", "tenant-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newScopedLookupDB(t *testing.T) (*SandboxManager, sqlmock.Sqlmock, func()) {
 	t.Helper()
 	db, mock, err := sqlmock.New()

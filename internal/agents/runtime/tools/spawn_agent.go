@@ -353,7 +353,10 @@ func selectedChildSandboxPolicy(
 	persistent bool,
 	hasProjectFunctions bool,
 ) (sandbox.SandboxConfig, sandbox.BrowserConfig, bool, error) {
-	sandboxConfig := sandbox.ParseSandboxConfig(config)
+	sandboxConfig, err := sandbox.ParseSandboxConfig(config)
+	if err != nil {
+		return sandboxConfig, sandbox.BrowserConfig{}, false, err
+	}
 	browserConfig := sandbox.ParseBrowserConfig(config)
 	if persistent {
 		sandboxConfig.Enabled = true
