@@ -5,9 +5,11 @@ import (
 	"errors"
 	"regexp"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
 )
@@ -57,6 +59,7 @@ func TestResolveTenantID_PrefersContextTenant(t *testing.T) {
 }
 
 func TestSingleTenantFallbackRechecksAFormerlySingleTenantDatabase(t *testing.T) {
+	withUnmanagedGateway(t)
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +72,14 @@ func TestSingleTenantFallbackRechecksAFormerlySingleTenantDatabase(t *testing.T)
 	if tenantID, ok := s.singleTenantFallback(context.Background()); !ok || tenantID != ownerTenant {
 		t.Fatalf("first fallback = %q, %v", tenantID, ok)
 	}
+	if tenantID, ok := s.singleTenantFallback(context.Background()); !ok || tenantID != ownerTenant {
+		t.Fatalf("cached fallback = %q, %v", tenantID, ok)
+	}
+
+	s.singleTenantFallbackCached.Store(&singleTenantFallbackResult{
+		tenantID:  ownerTenant,
+		expiresAt: time.Now().Add(-time.Second),
+	})
 
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT id::text FROM organizations LIMIT 2")).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(ownerTenant).AddRow(otherTenant))
@@ -84,7 +95,27 @@ func TestSingleTenantFallbackRechecksAFormerlySingleTenantDatabase(t *testing.T)
 	}
 }
 
+func TestSingleTenantFallbackIsDisabledOnManagedGateway(t *testing.T) {
+	previous := enterprise.ManagedGateway()
+	enterprise.SetManagedGateway(true)
+	t.Cleanup(func() { enterprise.SetManagedGateway(previous) })
+
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+	s := &Server{db: sqlx.NewDb(rawDB, "sqlmock")}
+	if tenantID, ok := s.singleTenantFallback(context.Background()); ok || tenantID != "" {
+		t.Fatalf("managed fallback = %q, %v", tenantID, ok)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSingleTenantFallbackRetriesAfterAnEmptyDatabase(t *testing.T) {
+	withUnmanagedGateway(t)
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
@@ -106,4 +137,11 @@ func TestSingleTenantFallbackRetriesAfterAnEmptyDatabase(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func withUnmanagedGateway(t *testing.T) {
+	t.Helper()
+	previous := enterprise.ManagedGateway()
+	enterprise.SetManagedGateway(false)
+	t.Cleanup(func() { enterprise.SetManagedGateway(previous) })
 }

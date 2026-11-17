@@ -138,12 +138,15 @@ func (s *Server) resolveTenantID(ctx context.Context, _ string) (string, error) 
 }
 
 // singleTenantFallback returns the only organization id in the database
-// when there is exactly one. Positive results are rechecked so a later
-// organization disables the fallback. An empty database remains eligible
-// for a later retry while more than one organization disables the fallback.
+// when there is exactly one. Positive results are cached for a short period.
+// An empty database remains eligible for a later retry while more than one
+// organization disables the fallback.
 func (s *Server) singleTenantFallback(ctx context.Context) (string, bool) {
-	if s.singleTenantFallbackDisabled.Load() {
+	if enterprise.ManagedGateway() || s.singleTenantFallbackDisabled.Load() {
 		return "", false
+	}
+	if cached := s.singleTenantFallbackCached.Load(); cached != nil && time.Now().Before(cached.expiresAt) {
+		return cached.tenantID, true
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
@@ -154,11 +157,16 @@ func (s *Server) singleTenantFallback(ctx context.Context) (string, bool) {
 	}
 	if len(orgIDs) > 1 {
 		s.singleTenantFallbackDisabled.Store(true)
+		s.singleTenantFallbackCached.Store(nil)
 		return "", false
 	}
 	if len(orgIDs) != 1 {
 		return "", false
 	}
+	s.singleTenantFallbackCached.Store(&singleTenantFallbackResult{
+		tenantID:  orgIDs[0],
+		expiresAt: time.Now().Add(30 * time.Second),
+	})
 	return orgIDs[0], true
 }
 

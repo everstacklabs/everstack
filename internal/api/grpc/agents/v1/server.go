@@ -192,8 +192,14 @@ type Server struct {
 	mcpHydrator McpRegistryHydrator
 
 	// Once a lookup observes zero or multiple organizations, the fallback
-	// remains disabled. Positive single-tenant results are rechecked.
+	// remains disabled. Positive single-tenant results are cached briefly.
 	singleTenantFallbackDisabled atomic.Bool
+	singleTenantFallbackCached   atomic.Pointer[singleTenantFallbackResult]
+}
+
+type singleTenantFallbackResult struct {
+	tenantID  string
+	expiresAt time.Time
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.
