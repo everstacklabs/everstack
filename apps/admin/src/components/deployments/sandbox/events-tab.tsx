@@ -202,7 +202,10 @@ function useSandboxEventsStream(sandboxId: string | undefined) {
 
         ;(async () => {
             try {
-                const response = await fetch(url, { signal: controller.signal })
+                const response = await fetch(url, {
+                    signal: controller.signal,
+                    credentials: 'include',
+                })
                 if (!response.ok || !response.body) {
                     streamingRef.current = false
                     setIsStreaming(false)
