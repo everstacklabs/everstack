@@ -33,26 +33,6 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 		"sandboxKillShellSessionHandler": "authenticateShellRequest",
 		"browserStreamHandler":           "authenticateShellRequest",
 		"browserStreamByIDHandler":       "authenticateShellRequest",
-		// ownedSandboxHTTP / fsRequestContext inside the handler: verified
-		// principal, tenant-scoped lookup, and the handler uses the returned id.
-		"sandboxRestoreHandler":         "ownedSandboxHTTP",
-		"sandboxRecoverHandler":         "ownedSandboxHTTP",
-		"sandboxStartVerbHandler":       "ownedSandboxHTTP",
-		"sandboxStopVerbHandler":        "ownedSandboxHTTP",
-		"sandboxArchiveVerbHandler":     "ownedSandboxHTTP",
-		"sandboxDeleteVerbHandler":      "ownedSandboxHTTP",
-		"sandboxFSListHandler":          "fsRequestContext",
-		"sandboxFSUploadHandler":        "fsRequestContext",
-		"sandboxFSDownloadHandler":      "fsRequestContext",
-		"sandboxFSMkdirHandler":         "fsRequestContext",
-		"sandboxFSDeleteHandler":        "fsRequestContext",
-		"sandboxFSMoveHandler":          "fsRequestContext",
-		"sandboxFSPermissionsHandler":   "fsRequestContext",
-		"sandboxProcessSessionsHandler": "ownedSandboxHTTP",
-		"sandboxProcessSessionHandler":  "ownedSandboxHTTP",
-		"sandboxProcessExecHandler":     "ownedSandboxHTTP",
-		"sandboxProcessCommandHandler":  "ownedSandboxHTTP",
-		"sandboxProcessLogsHandler":     "ownedSandboxHTTP",
 		// Static output, no tenant data.
 		"mcpConfigHandler":         "static",
 		"agentCapabilitiesHandler": "static",
@@ -74,6 +54,12 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 		"sandboxCommandHandler", "sandboxExecuteCodeHandler", "sandboxUploadFileHandler",
 		"sandboxDownloadFileHandler", "sandboxLogsHandler", "sandboxStatsHandler",
 		"sandboxEventsHandler", "sandboxFilesHandler", "sandboxFileSearchHandler", "sandboxSSHInfoHandler",
+		"sandboxRestoreHandler", "sandboxRecoverHandler", "sandboxStartVerbHandler",
+		"sandboxStopVerbHandler", "sandboxArchiveVerbHandler", "sandboxDeleteVerbHandler",
+		"sandboxFSListHandler", "sandboxFSUploadHandler", "sandboxFSDownloadHandler",
+		"sandboxFSMkdirHandler", "sandboxFSDeleteHandler", "sandboxFSMoveHandler",
+		"sandboxFSPermissionsHandler", "sandboxProcessSessionsHandler", "sandboxProcessSessionHandler",
+		"sandboxProcessExecHandler", "sandboxProcessCommandHandler", "sandboxProcessLogsHandler",
 	} {
 		if !regexp.MustCompile(`(?m)^\s*` + name + ` = rawSandboxOwned\(`).Match(src) {
 			t.Errorf("%s must be wired through rawSandboxOwned", name)
