@@ -1485,6 +1485,9 @@ func (m *SandboxManager) GetOrCreateAsync(ctx context.Context, sessionID, tenant
 }
 
 func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantID, instanceID string, config SandboxConfig, async bool) (*Instance, error) {
+	if err := ValidateSandboxName(config.Name); err != nil {
+		return nil, err
+	}
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}

@@ -35,8 +35,7 @@ func GenerateShortCode() (string, error) {
 }
 
 // IsShortCode reports whether value has the exact public sandbox short-code
-// format. Sandbox names must not use this format because public lookups accept
-// both names and short codes.
+// format.
 func IsShortCode(value string) bool {
 	value = strings.TrimSpace(value)
 	if len(value) != shortCodeLength {
