@@ -86,18 +86,19 @@ func (r *Repository) Create(ctx context.Context, p CreateParams) (*Snapshot, err
 	var fromSandboxID *string
 	if p.FromSandboxID != "" {
 		fromSandboxID = &p.FromSandboxID
-		if baseImage == "" {
-			// Pull image from the sandbox row.
-			var img string
-			err := r.db.GetContext(ctx, &img,
-				`SELECT COALESCE(image, '') FROM sandbox_instances WHERE id = $1 AND tenant_id = $2`,
-				p.FromSandboxID, p.TenantID)
-			if err != nil {
-				if isNotFound(err) {
-					return nil, ErrSourceSandboxNotFound
-				}
-				return nil, fmt.Errorf("from_sandbox_id %q: %w", p.FromSandboxID, err)
+		// Validate the source in the caller's tenant even when an explicit
+		// image is also supplied.
+		var img string
+		err := r.db.GetContext(ctx, &img,
+			`SELECT COALESCE(image, '') FROM sandbox_instances WHERE id = $1 AND tenant_id = $2`,
+			p.FromSandboxID, p.TenantID)
+		if err != nil {
+			if isNotFound(err) {
+				return nil, ErrSourceSandboxNotFound
 			}
+			return nil, fmt.Errorf("from_sandbox_id %q: %w", p.FromSandboxID, err)
+		}
+		if baseImage == "" {
 			baseImage = img
 		}
 	}
