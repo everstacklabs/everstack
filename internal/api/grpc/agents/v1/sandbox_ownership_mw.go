@@ -124,18 +124,13 @@ func (s *Server) sandboxSessionMatchesTenant(inst *sandbox.Instance) bool {
 }
 
 // errSessionIDUnavailable is returned when a caller asks to create a sandbox
-// under a session id that already belongs to another tenant's sandbox.
+// under a session id that is already assigned.
 var errSessionIDUnavailable = errors.New("session_id is not available")
 
-// sessionIDAvailableToTenant refuses a sandbox create whose session id
-// already maps to a sandbox owned by a different tenant.
-//
-// A caller may choose the session id, and SandboxManager.GetOrCreate returns
-// the existing sandbox for a session id it already knows without comparing
-// the tenant when no instance id is passed. Without this check a caller who
-// supplied another tenant's session id got that tenant's sandbox back. The
-// check lives at the API boundary because GetOrCreate is also the agent
-// runtime's path on every turn.
+// sessionIDAvailableToTenant refuses a sandbox create whose session id is
+// already assigned. The response is identical regardless of its owner. This
+// API boundary check keeps session identity ownership separate from runtime
+// sandbox reuse.
 //
 // Both the in-memory map and the database are consulted. A failed lookup
 // refuses the create.
@@ -147,12 +142,7 @@ func (s *Server) sessionIDAvailableToTenant(ctx context.Context, sessionID, tena
 		return errSessionIDUnavailable
 	}
 	if inst, ok := s.sandboxMgr.GetInstance(sessionID); ok && inst != nil {
-		// An instance rehydrated after a restart may not have its tenant
-		// backfilled yet; an empty tenant is no evidence of another owner.
-		if inst.Config.TenantID != "" && inst.Config.TenantID != tenantID {
-			return errSessionIDUnavailable
-		}
-		return nil
+		return errSessionIDUnavailable
 	}
 	if s.sandboxMgr.DB() == nil {
 		return nil
@@ -165,8 +155,8 @@ func (s *Server) sessionIDAvailableToTenant(ctx context.Context, sessionID, tena
 	err := s.sandboxMgr.DB().GetContext(dbCtx, &taken,
 		`SELECT EXISTS (
 			SELECT 1 FROM sandbox_instances
-			WHERE session_id = $1 AND tenant_id <> $2 AND tenant_id <> ''
-		)`, sessionID, tenantID)
+			WHERE session_id = $1 AND tenant_id <> ''
+		)`, sessionID)
 	if err != nil {
 		logger.WithFields("tenant_id", tenantID, "error", err.Error()).
 			Warn("sandbox create: session ownership lookup failed; refusing")

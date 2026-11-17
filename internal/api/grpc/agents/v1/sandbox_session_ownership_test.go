@@ -3,6 +3,8 @@ package v1
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -25,8 +27,8 @@ func TestSessionIDAvailableToTenant(t *testing.T) {
 	if err := s.sessionIDAvailableToTenant(ctx, "sess-a", "tenant-b"); !errors.Is(err, errSessionIDUnavailable) {
 		t.Fatalf("tenant-b must not create under tenant-a's session id, got %v", err)
 	}
-	if err := s.sessionIDAvailableToTenant(ctx, "sess-a", "tenant-a"); err != nil {
-		t.Fatalf("the owner may reuse its own session id, got %v", err)
+	if err := s.sessionIDAvailableToTenant(ctx, "sess-a", "tenant-a"); !errors.Is(err, errSessionIDUnavailable) {
+		t.Fatalf("an assigned session id must be refused identically for its owner, got %v", err)
 	}
 	if err := s.sessionIDAvailableToTenant(ctx, "sess-new", "tenant-b"); err != nil {
 		t.Fatalf("an unused session id is available, got %v", err)
@@ -38,6 +40,54 @@ func TestSessionIDAvailableToTenant(t *testing.T) {
 	if got := errSessionIDUnavailable.Error(); got != "session_id is not available" {
 		t.Fatalf("unexpected message %q", got)
 	}
+}
+
+func TestCreateSandboxChecksLimitBeforeSessionAvailability(t *testing.T) {
+	mgr := sandboxManagerAtLimit("tenant-a")
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
+		"shared": {ID: "sbx-b", Config: sandbox.InstanceConfig{TenantID: "tenant-b", SessionID: "shared"}},
+	})
+	s := &Server{sandboxMgr: mgr}
+	_, err := s.CreateSandbox(verifiedTenantCtx("tenant-a"), connect.NewRequest(&agentspb.CreateSandboxRequest{
+		SessionId: "shared",
+		Image:     "alpine",
+	}))
+	if connect.CodeOf(err) != connect.CodeResourceExhausted || !strings.Contains(err.Error(), sandbox.ErrConcurrentSandboxLimit.Error()) {
+		t.Fatalf("CreateSandbox error = %v, want sandbox limit", err)
+	}
+}
+
+func TestRecreateSandboxChecksLimitBeforeSessionAvailability(t *testing.T) {
+	mgr := sandboxManagerAtLimit("tenant-a")
+	instances := make(map[string]*sandbox.Instance, sandbox.FreeConcurrentSandboxLimit+1)
+	for i := 0; i < sandbox.FreeConcurrentSandboxLimit; i++ {
+		id := fmt.Sprintf("sbx-running-%d", i)
+		instances[id] = &sandbox.Instance{ID: id, LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant-a", SessionID: "session-" + id}}
+	}
+	instances["sbx-source"] = &sandbox.Instance{ID: "sbx-source", Name: "notebook", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant-a", SessionID: "source"}}
+	mgr.SeedLiveInstancesForTest(instances)
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
+		"shared": {ID: "sbx-b", Config: sandbox.InstanceConfig{TenantID: "tenant-b", SessionID: "shared"}},
+	})
+	s := &Server{sandboxMgr: mgr}
+	_, err := s.RecreateSandbox(verifiedTenantCtx("tenant-a"), connect.NewRequest(&agentspb.RecreateSandboxRequest{
+		SandboxId: "sbx-source",
+		SessionId: "shared",
+	}))
+	if connect.CodeOf(err) != connect.CodeResourceExhausted || !strings.Contains(err.Error(), sandbox.ErrConcurrentSandboxLimit.Error()) {
+		t.Fatalf("RecreateSandbox error = %v, want sandbox limit", err)
+	}
+}
+
+func sandboxManagerAtLimit(tenantID string) *sandbox.SandboxManager {
+	mgr := &sandbox.SandboxManager{}
+	instances := make(map[string]*sandbox.Instance, sandbox.FreeConcurrentSandboxLimit)
+	for i := 0; i < sandbox.FreeConcurrentSandboxLimit; i++ {
+		id := fmt.Sprintf("sbx-running-%d", i)
+		instances[id] = &sandbox.Instance{ID: id, LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: tenantID, SessionID: "session-" + id}}
+	}
+	mgr.SeedLiveInstancesForTest(instances)
+	return mgr
 }
 
 func TestCreateSandboxRejectsAnotherTenantsSessionID(t *testing.T) {
@@ -55,8 +105,30 @@ func TestCreateSandboxRejectsAnotherTenantsSessionID(t *testing.T) {
 	}
 }
 
+func TestCreateSandboxUsesSameRefusalForAssignedSessions(t *testing.T) {
+	call := func(owner string) error {
+		mgr := &sandbox.SandboxManager{}
+		mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
+			"shared": {ID: "sbx-shared", Config: sandbox.InstanceConfig{TenantID: owner, SessionID: "shared"}},
+		})
+		_, err := (&Server{sandboxMgr: mgr}).CreateSandbox(verifiedTenantCtx("tenant-a"), connect.NewRequest(&agentspb.CreateSandboxRequest{
+			SessionId: "shared",
+			Image:     "alpine",
+		}))
+		return err
+	}
+	own := call("tenant-a")
+	foreign := call("tenant-b")
+	if connect.CodeOf(own) != connect.CodeInvalidArgument || connect.CodeOf(foreign) != connect.CodeInvalidArgument || own.Error() != foreign.Error() {
+		t.Fatalf("own = %v, foreign = %v", own, foreign)
+	}
+}
+
 func TestRecreateSandboxRejectsAnotherTenantsSessionID(t *testing.T) {
 	mgr := &sandbox.SandboxManager{}
+	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{
+		"sbx-a": {ID: "sbx-a", Name: "notebook", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant-a", SessionID: "old"}},
+	})
 	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
 		"shared": {ID: "sbx-b", Config: sandbox.InstanceConfig{TenantID: "tenant-b", SessionID: "shared"}},
 	})
