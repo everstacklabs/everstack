@@ -134,6 +134,22 @@ func TestRequireSandboxOwnershipScopesToCallerTenant(t *testing.T) {
 	})
 }
 
+func TestRequireSandboxOwnershipRejectsCrossTenantSessionMapping(t *testing.T) {
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedInstancesForTest(map[string]*sandbox.Instance{
+		"sbx-a": {ID: "sbx-a", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant-a", SessionID: "shared"}},
+	})
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
+		"shared": {ID: "sbx-b", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant-b", SessionID: "shared"}},
+	})
+	s := &Server{sandboxMgr: mgr}
+	reached := false
+	rec := serveRaw(t, "/v1/sandbox/{sandbox_id}/command", s.RequireSandboxOwnership(markerHandler(&reached)), "POST", "/v1/sandbox/sbx-a/command", verifiedTenantCtx("tenant-a"))
+	if reached || rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != `{"error":"sandbox not found"}` {
+		t.Fatalf("response = %d %q, reached=%v", rec.Code, rec.Body.String(), reached)
+	}
+}
+
 func TestRequireVerifiedTenant(t *testing.T) {
 	s := &Server{}
 	for name, ctx := range unverifiedContexts() {

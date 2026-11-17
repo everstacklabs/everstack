@@ -295,7 +295,7 @@ function useSandboxEvents(sandboxId: string | undefined) {
 
         setIsLoading(true)
         const baseUrl = getApiBaseUrl()
-        fetch(`${baseUrl}/v1/sandbox/${sandboxId}/events`)
+        fetch(`${baseUrl}/v1/sandbox/${sandboxId}/events`, { credentials: 'include' })
             .then((res) => {
                 if (!res.ok) throw new Error(`${res.status}`)
                 return res.json()

@@ -263,9 +263,11 @@ func (s *Server) resolveOwnedSandbox(ctx context.Context, vars map[string]string
 			if inst.Config.TenantID == tenantID {
 				return inst, true
 			}
-			logger.WithFields("session_id", sid, "caller_tenant", tenantID, "sandbox_tenant", inst.Config.TenantID).
-				Warn("RequireSandboxOwnership: session tenant mismatch; refusing")
-			return nil, false
+			if inst.Config.TenantID != "" {
+				logger.WithFields("session_id", sid, "caller_tenant", tenantID, "sandbox_tenant", inst.Config.TenantID).
+					Warn("RequireSandboxOwnership: session tenant mismatch; refusing")
+				return nil, false
+			}
 		}
 		if inst, err := s.sandboxMgr.LookupInstanceBySession(dbCtx, sid); err == nil && inst != nil && inst.Config.TenantID == tenantID {
 			return inst, true

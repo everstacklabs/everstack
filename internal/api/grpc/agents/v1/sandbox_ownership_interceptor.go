@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -70,7 +72,10 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 		return nil
 	}
 
-	if s.sandboxOwnedByScope(ctx, sandboxID, scope) {
+	if inst := s.resolveSandboxByScope(ctx, sandboxID, scope); inst != nil {
+		if err := rewriteSandboxID(msg, inst.ID); err != nil {
+			return connect.NewError(connect.CodeInternal, err)
+		}
 		return nil
 	}
 	if s.sandboxOwnershipEnforce {
@@ -134,18 +139,36 @@ func (s *Server) sandboxOwnedByTenant(ctx context.Context, sandboxID, tenantID s
 	return s.sandboxOwnedByScope(ctx, sandboxID, sandbox.TenantInstanceScope{TenantID: tenantID})
 }
 
+func rewriteSandboxID(msg any, sandboxID string) error {
+	message, ok := msg.(proto.Message)
+	if !ok {
+		return fmt.Errorf("sandbox request is not a protobuf message")
+	}
+	reflected := message.ProtoReflect()
+	field := reflected.Descriptor().Fields().ByName(protoreflect.Name("sandbox_id"))
+	if field == nil || field.Kind() != protoreflect.StringKind {
+		return fmt.Errorf("sandbox request has no writable sandbox_id field")
+	}
+	reflected.Set(field, protoreflect.ValueOfString(sandboxID))
+	return nil
+}
+
 // sandboxOwnedByScope reports whether a sandbox addressed by id/name/short_code
 // is owned by the canonical caller scope, checking the in-memory map first then
 // the DB. Both lookups are scoped and fail closed when scope is incomplete.
 func (s *Server) sandboxOwnedByScope(ctx context.Context, sandboxID string, scope sandbox.TenantInstanceScope) bool {
+	return s.resolveSandboxByScope(ctx, sandboxID, scope) != nil
+}
+
+func (s *Server) resolveSandboxByScope(ctx context.Context, sandboxID string, scope sandbox.TenantInstanceScope) *sandbox.Instance {
 	if !scope.HasSandboxTenant() {
-		return false
+		return nil
 	}
-	if _, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(sandboxID, scope); ok {
-		return true
+	if inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(sandboxID, scope); ok {
+		return inst
 	}
 	if inst, err := s.sandboxMgr.LookupInstanceByIDFromDBInScope(ctx, sandboxID, scope); err == nil && inst != nil {
-		return true
+		return inst
 	}
-	return false
+	return nil
 }

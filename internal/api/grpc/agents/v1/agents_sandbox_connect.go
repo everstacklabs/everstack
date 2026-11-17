@@ -59,6 +59,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	if err := validateSandboxName(msg.GetName()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := s.sandboxMgr.RequireSandboxBilling(tenantID); err != nil {
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
@@ -360,6 +363,17 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		ExpiresAt:   inst.ExpiresAt.Format(time.RFC3339),
 		Name:        inst.Name,
 	}), nil
+}
+
+func validateSandboxName(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	if strings.HasPrefix(strings.ToLower(name), "sbx_") || sandboxlc.IsShortCode(name) {
+		return errors.New("sandbox name must not use a sandbox identifier format")
+	}
+	return nil
 }
 
 // createSandboxAsync writes a pending sandbox_instances row and returns

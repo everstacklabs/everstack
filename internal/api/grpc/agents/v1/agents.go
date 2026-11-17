@@ -138,12 +138,15 @@ func (s *Server) resolveTenantID(ctx context.Context, _ string) (string, error) 
 }
 
 // singleTenantFallback returns the only organization id in the database
-// when there is exactly one. Positive results are rechecked so a later
-// organization disables the fallback. An empty database remains eligible
-// for a later retry while more than one organization disables the fallback.
+// when there is exactly one. Positive results are cached for a short period.
+// An empty database remains eligible for a later retry while more than one
+// organization disables the fallback.
 func (s *Server) singleTenantFallback(ctx context.Context) (string, bool) {
-	if s.singleTenantFallbackDisabled.Load() {
+	if enterprise.ManagedGateway() || s.singleTenantFallbackDisabled.Load() {
 		return "", false
+	}
+	if cached := s.singleTenantFallbackCached.Load(); cached != nil && time.Now().Before(cached.expiresAt) {
+		return cached.tenantID, true
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
@@ -154,11 +157,16 @@ func (s *Server) singleTenantFallback(ctx context.Context) (string, bool) {
 	}
 	if len(orgIDs) > 1 {
 		s.singleTenantFallbackDisabled.Store(true)
+		s.singleTenantFallbackCached.Store(nil)
 		return "", false
 	}
 	if len(orgIDs) != 1 {
 		return "", false
 	}
+	s.singleTenantFallbackCached.Store(&singleTenantFallbackResult{
+		tenantID:  orgIDs[0],
+		expiresAt: time.Now().Add(30 * time.Second),
+	})
 	return orgIDs[0], true
 }
 
@@ -645,7 +653,7 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	// Return only once the agent can be read back, so a caller that attaches
 	// a trigger, revision, memory or link right away finds it. Plans without
 	// an agent cap get a no-op slot, whose Confirm does not wait for this.
-	if _, err := s.loadAgentWithRetry(ctx, sys, cmd.ID, tenantID); err != nil {
+	if _, err := s.waitForCreatedAgent(ctx, sys, cmd.ID, tenantID); err != nil {
 		logger.WithFields("agent_id", cmd.ID, "error", err.Error()).Warn("agent not readable yet after create")
 	}
 	slot.Confirm(ctx)
@@ -672,6 +680,33 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 			},
 		},
 	}), nil
+}
+
+func (s *Server) waitForCreatedAgent(ctx context.Context, sys *cqrs.System, agentID, tenantID string) (*agentsquery.AgentDefinitionReadModel, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	queryDef := agentsquery.NewGetAgentByIDQuery(agentID, tenantID)
+	for {
+		queryCtx, queryCancel := context.WithTimeout(waitCtx, time.Second)
+		result, err := sys.QueryBus.Execute(queryCtx, queryDef)
+		queryCancel()
+		if err == nil {
+			if response, ok := result.(*query.Response); ok {
+				if agent, ok := response.Data.(*agentsquery.AgentDefinitionReadModel); ok {
+					return agent, nil
+				}
+			}
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-waitCtx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return nil, waitCtx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 func (s *Server) GetAgent(ctx context.Context, req *connect.Request[agentspb.GetAgentRequest]) (*connect.Response[agentspb.GetAgentResponse], error) {
@@ -4769,7 +4804,7 @@ func sandboxStatusFromString(s string) agentspb.SandboxStatus {
 }
 
 func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[agentspb.GetSandboxInstanceRequest]) (*connect.Response[agentspb.GetSandboxInstanceResponse], error) {
-	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, req.Msg.GetTenantId())
 	if err != nil {
 		return nil, err
 	}
@@ -4779,13 +4814,11 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 
 	id := req.Msg.GetSandboxId()
 
-	// Live in-memory cache first.
-	for _, inst := range s.sandboxMgr.ListInstances() {
-		if inst.ID == id {
-			return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
-				Instance: sandboxInstanceToProto(inst),
-			}), nil
-		}
+	// Live in-memory cache first, constrained to the authenticated scope.
+	if inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(id, scope); ok {
+		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
+			Instance: sandboxInstanceToProto(inst),
+		}), nil
 	}
 
 	// Cache miss → DB fallback. Without this every existing sandbox
@@ -4794,7 +4827,7 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 	// short_code.
 	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDB(dbCtx, id); dbErr == nil && dbInst != nil {
+	if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, id, scope); dbErr == nil && dbInst != nil {
 		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
 			Instance: sandboxInstanceToProto(dbInst),
 		}), nil

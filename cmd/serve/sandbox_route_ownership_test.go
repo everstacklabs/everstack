@@ -41,6 +41,24 @@ func TestDirectSandboxHandlersRequireOwnership(t *testing.T) {
 		"sandboxDeleteDirsHandler":          false,
 		"sandboxMetricsHandler":             false,
 		"sandboxRenewExpirationHandler":     false,
+		"sandboxRestoreHandler":             false,
+		"sandboxRecoverHandler":             false,
+		"sandboxStartVerbHandler":           false,
+		"sandboxStopVerbHandler":            false,
+		"sandboxArchiveVerbHandler":         false,
+		"sandboxDeleteVerbHandler":          false,
+		"sandboxFSListHandler":              false,
+		"sandboxFSUploadHandler":            false,
+		"sandboxFSDownloadHandler":          false,
+		"sandboxFSMkdirHandler":             false,
+		"sandboxFSDeleteHandler":            false,
+		"sandboxFSMoveHandler":              false,
+		"sandboxFSPermissionsHandler":       false,
+		"sandboxProcessSessionsHandler":     false,
+		"sandboxProcessSessionHandler":      false,
+		"sandboxProcessExecHandler":         false,
+		"sandboxProcessCommandHandler":      false,
+		"sandboxProcessLogsHandler":         false,
 	}
 
 	fset := token.NewFileSet()
@@ -53,6 +71,8 @@ func TestDirectSandboxHandlersRequireOwnership(t *testing.T) {
 	// authentication around RequireSandboxOwnership. It only counts as an
 	// ownership wrapper if its own body calls RequireSandboxOwnership.
 	ownershipWrappers := map[string]bool{}
+	deviceAuthWrappers := map[string]bool{}
+	tenantWrappers := map[string]bool{}
 	ast.Inspect(file, func(node ast.Node) bool {
 		assign, ok := node.(*ast.AssignStmt)
 		if !ok {
@@ -63,14 +83,25 @@ func TestDirectSandboxHandlersRequireOwnership(t *testing.T) {
 			if !ok || i >= len(assign.Rhs) {
 				continue
 			}
-			if fn, ok := assign.Rhs[i].(*ast.FuncLit); ok && bodyCallsRequireSandboxOwnership(fn.Body) {
-				ownershipWrappers[identifier.Name] = true
+			if fn, ok := assign.Rhs[i].(*ast.FuncLit); ok {
+				ownershipWrappers[identifier.Name] = bodyCallsNamed(fn.Body, "RequireSandboxOwnership")
+				deviceAuthWrappers[identifier.Name] = bodyCallsNamed(fn.Body, "withRawDeviceTokenAuth")
+				tenantWrappers[identifier.Name] = bodyCallsNamed(fn.Body, "RequireVerifiedTenant")
 			}
 		}
 		return true
 	})
 	if !ownershipWrappers["rawSandboxOwned"] {
 		t.Fatal("rawSandboxOwned no longer wraps RequireSandboxOwnership")
+	}
+	if !deviceAuthWrappers["rawSandboxOwned"] {
+		t.Fatal("rawSandboxOwned no longer wraps withRawDeviceTokenAuth")
+	}
+	if !tenantWrappers["rawTenantVerified"] {
+		t.Fatal("rawTenantVerified no longer wraps RequireVerifiedTenant")
+	}
+	if !deviceAuthWrappers["rawTenantVerified"] {
+		t.Fatal("rawTenantVerified no longer wraps withRawDeviceTokenAuth")
 	}
 
 	ast.Inspect(file, func(node ast.Node) bool {
@@ -120,11 +151,14 @@ func callsWrapper(expr ast.Expr, wrappers map[string]bool) bool {
 	return ok && wrappers[ident.Name]
 }
 
-func bodyCallsRequireSandboxOwnership(body *ast.BlockStmt) bool {
+func bodyCallsNamed(body *ast.BlockStmt, name string) bool {
 	found := false
 	ast.Inspect(body, func(node ast.Node) bool {
 		if call, ok := node.(*ast.CallExpr); ok {
-			if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "RequireSandboxOwnership" {
+			if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == name {
+				found = true
+			}
+			if identifier, ok := call.Fun.(*ast.Ident); ok && identifier.Name == name {
 				found = true
 			}
 		}

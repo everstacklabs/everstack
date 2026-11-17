@@ -446,6 +446,10 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 		http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
 		return
 	}
+	if err := validateSandboxName(body.Name); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// Start from template config if provided, otherwise use defaults
 	var cfg sandbox.SandboxConfig
@@ -496,7 +500,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	s.injectPortExposureDomain(&cfg)
 
 	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
-		writeJSONError(w, http.StatusConflict, err.Error())
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	createCtx := context.WithoutCancel(r.Context())
@@ -577,6 +581,10 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 		json.NewEncoder(w).Encode(map[string]string{"code": "unauthenticated", "message": "authentication required"})
 		return
 	}
+	if err := validateSandboxName(body.Name); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// Start from template config if provided, otherwise use defaults
 	var cfg sandbox.SandboxConfig
@@ -629,7 +637,7 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	// Use a detached context so container creation completes even if the
 	// HTTP client disconnects (e.g. browser navigates away).
 	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
-		writeJSONError(w, http.StatusConflict, err.Error())
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	createCtx := context.WithoutCancel(r.Context())
@@ -759,7 +767,7 @@ func (s *Server) handleRecreateSandboxConnect(w http.ResponseWriter, r *http.Req
 	}
 
 	if err := s.sessionIDAvailableToTenant(r.Context(), sessionID, tenantID); err != nil {
-		writeJSONError(w, http.StatusConflict, err.Error())
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	recreateCtx := context.WithoutCancel(r.Context())
@@ -1619,11 +1627,13 @@ func (s *Server) handleGetEgressPolicy(w http.ResponseWriter, r *http.Request, _
 	mode := "allow"
 	var allowedHosts []string
 
-	if s.sandboxMgr != nil && sandboxID != "" {
-		if inst, ok := s.sandboxMgr.GetInstance(sandboxID); ok && inst != nil {
-			mode = string(inst.Config.NetworkMode)
-			allowedHosts = inst.Config.AllowedHosts
+	if sandboxID != "" {
+		inst, ok := s.ownedSandboxHTTP(w, r, sandboxID)
+		if !ok {
+			return
 		}
+		mode = string(inst.Config.NetworkMode)
+		allowedHosts = inst.Config.AllowedHosts
 	}
 
 	if allowedHosts == nil {
