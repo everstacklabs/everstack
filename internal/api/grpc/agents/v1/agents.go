@@ -653,7 +653,7 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	// Return only once the agent can be read back, so a caller that attaches
 	// a trigger, revision, memory or link right away finds it. Plans without
 	// an agent cap get a no-op slot, whose Confirm does not wait for this.
-	if _, err := s.loadAgentWithRetry(ctx, sys, cmd.ID, tenantID); err != nil {
+	if _, err := s.waitForCreatedAgent(ctx, sys, cmd.ID, tenantID); err != nil {
 		logger.WithFields("agent_id", cmd.ID, "error", err.Error()).Warn("agent not readable yet after create")
 	}
 	slot.Confirm(ctx)
@@ -680,6 +680,33 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 			},
 		},
 	}), nil
+}
+
+func (s *Server) waitForCreatedAgent(ctx context.Context, sys *cqrs.System, agentID, tenantID string) (*agentsquery.AgentDefinitionReadModel, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	queryDef := agentsquery.NewGetAgentByIDQuery(agentID, tenantID)
+	for {
+		queryCtx, queryCancel := context.WithTimeout(waitCtx, time.Second)
+		result, err := sys.QueryBus.Execute(queryCtx, queryDef)
+		queryCancel()
+		if err == nil {
+			if response, ok := result.(*query.Response); ok {
+				if agent, ok := response.Data.(*agentsquery.AgentDefinitionReadModel); ok {
+					return agent, nil
+				}
+			}
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-waitCtx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return nil, waitCtx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 func (s *Server) GetAgent(ctx context.Context, req *connect.Request[agentspb.GetAgentRequest]) (*connect.Response[agentspb.GetAgentResponse], error) {
