@@ -1623,11 +1623,13 @@ func (s *Server) handleGetEgressPolicy(w http.ResponseWriter, r *http.Request, _
 	mode := "allow"
 	var allowedHosts []string
 
-	if s.sandboxMgr != nil && sandboxID != "" {
-		if inst, ok := s.sandboxMgr.GetInstance(sandboxID); ok && inst != nil {
-			mode = string(inst.Config.NetworkMode)
-			allowedHosts = inst.Config.AllowedHosts
+	if sandboxID != "" {
+		inst, ok := s.ownedSandboxHTTP(w, r, sandboxID)
+		if !ok {
+			return
 		}
+		mode = string(inst.Config.NetworkMode)
+		allowedHosts = inst.Config.AllowedHosts
 	}
 
 	if allowedHosts == nil {
