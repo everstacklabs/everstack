@@ -6,15 +6,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/jmoiron/sqlx"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
@@ -27,6 +31,71 @@ func ownershipTestManager() *sandbox.SandboxManager {
 		"sbx-b": {ID: "sbx-b", Name: "web", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant-b"}},
 	})
 	return m
+}
+
+func collisionLifecycleTestServer(t *testing.T) (*Server, sqlmock.Sqlmock) {
+	t.Helper()
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	return &Server{
+		sandboxMgr:              collisionTestManager(),
+		sandboxOwnershipEnforce: true,
+		lifecycleRepo:           sandboxlc.NewRepository(db),
+	}, mock
+}
+
+func expectCollisionStopTargetsOwner(mock sqlmock.Sqlmock) {
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE sandbox_instances")).
+		WithArgs("sbx-a", sandboxlc.DesireSleeping).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+}
+
+func TestConnectHandlerUsesCanonicalOwnedSandboxID(t *testing.T) {
+	s, mock := collisionLifecycleTestServer(t)
+	expectCollisionStopTargetsOwner(mock)
+	auth := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			return next(contextkeys.WithTenantID(ctx, "tenant-a"), req)
+		}
+	})
+	path, handler := s.RegisterConnectServer(connect.WithInterceptors(auth))
+	mux := http.NewServeMux()
+	mux.Handle(path, handler)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	client := agentsconnect.NewAgentsServiceClient(server.Client(), server.URL)
+	if _, err := client.StopSandbox(context.Background(), connect.NewRequest(&agentspb.StopSandboxRequest{SandboxId: "sbx-b"})); err != nil {
+		t.Fatalf("StopSandbox through Connect: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRESTWrapperUsesCanonicalOwnedSandboxID(t *testing.T) {
+	s, mock := collisionLifecycleTestServer(t)
+	expectCollisionStopTargetsOwner(mock)
+	gatewayMux := runtime.NewServeMux()
+	if err := s.RegisterGateway(context.Background(), gatewayMux, "", nil); err != nil {
+		t.Fatalf("register gateway: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/sandbox/sbx-b/stop", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(contextkeys.WithTenantID(req.Context(), "tenant-a"))
+	rec := httptest.NewRecorder()
+	gatewayMux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("StopSandbox through REST = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestSandboxOwnershipInterceptor exercises the ConnectRPC ownership

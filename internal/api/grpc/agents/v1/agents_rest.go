@@ -421,6 +421,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	var body struct {
 		TenantID             string   `json:"tenant_id"`
 		SessionID            string   `json:"session_id"`
+		Name                 string   `json:"name"`
 		Image                string   `json:"image"`
 		CPULimit             float64  `json:"cpu_limit"`
 		MemoryMB             float64  `json:"memory_mb"`
@@ -443,6 +444,10 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	tenantID, err := s.resolveTenantID(r.Context(), body.TenantID)
 	if err != nil || tenantID == "" {
 		http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
+		return
+	}
+	if err := validateSandboxName(body.Name); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -485,6 +490,9 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	}
 	if body.IdleRetentionSeconds != 0 {
 		cfg.IdleRetentionSeconds = body.IdleRetentionSeconds
+	}
+	if body.Name != "" {
+		cfg.Name = body.Name
 	}
 
 	// Auto-include the port-exposure base domain so sandbox-hosted apps
@@ -542,6 +550,7 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	var body struct {
 		TenantID             string   `json:"tenantId"`
 		SessionID            string   `json:"sessionId"`
+		Name                 string   `json:"name"`
 		Image                string   `json:"image"`
 		CpuLimit             float64  `json:"cpuLimit"`
 		MemoryMb             float64  `json:"memoryMb"`
@@ -568,6 +577,10 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		json.NewEncoder(w).Encode(map[string]string{"code": "unauthenticated", "message": "authentication required"})
+		return
+	}
+	if err := validateSandboxName(body.Name); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -612,6 +625,9 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	}
 	if body.IdleRetentionSeconds != 0 {
 		cfg.IdleRetentionSeconds = body.IdleRetentionSeconds
+	}
+	if body.Name != "" {
+		cfg.Name = body.Name
 	}
 
 	s.injectPortExposureDomain(&cfg)
