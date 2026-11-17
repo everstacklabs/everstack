@@ -10,10 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 
+	agentsv1 "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
 // Handlers registered directly on the router sit outside the /v1 auth chain,
@@ -129,4 +133,59 @@ func TestWithRawDeviceTokenAuth(t *testing.T) {
 			t.Fatal("next must run so it can refuse the request itself")
 		}
 	})
+}
+
+func TestRawSandboxOwnedAcceptsDeviceTokenForOwner(t *testing.T) {
+	const (
+		orgID      = "11111111-1111-1111-1111-111111111111"
+		instanceID = "tenant-a"
+	)
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sqlx.NewDb(raw, "sqlmock")
+	t.Cleanup(func() { _ = db.Close() })
+	mock.ExpectQuery("SELECT COALESCE\\(role,''\\) AS role, user_id::text AS user_id").
+		WithArgs("user-a", orgID).
+		WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("admin", "user-a"))
+	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
+		WithArgs("user-a").
+		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM everstack.tenant_config").
+		WithArgs(instanceID, orgID).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+	tokens, err := deviceauth.NewTokenManager([]byte("01234567890123456789012345678901"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := tokens.Issue(deviceauth.Identity{UserID: "user-a", OrganizationID: orgID, InstanceID: instanceID, ClientID: "evs-cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{
+		"sbx-a": {ID: "sbx-a", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: instanceID, SessionID: "sess-a"}},
+	})
+	agents := agentsv1.CreateServer()
+	agents.SetSandboxManager(mgr)
+	reached := false
+	owned := withRawDeviceTokenAuth(agents.RequireSandboxOwnership(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = contextkeys.HasVerifiedTenantPrincipal(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})), tokens, db)
+	router := mux.NewRouter()
+	router.Handle("/v1/sandbox/{sandbox_id}/command", owned).Methods(http.MethodPost)
+	req := httptest.NewRequest(http.MethodPost, "/v1/sandbox/sbx-a/command", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent || !reached {
+		t.Fatalf("status = %d, reached = %v, body = %q", rec.Code, reached, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
 }

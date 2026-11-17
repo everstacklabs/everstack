@@ -67,3 +67,47 @@ func TestShellFamilyAuthenticatesBeforeResourceLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestLookupShellInstanceByIDOrNameScopesAuthenticatedRequest(t *testing.T) {
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{
+		"sbx-b": {
+			ID:             "sbx-b",
+			Name:           "database",
+			LifecycleState: sandbox.LifecycleRunning,
+			Config:         sandbox.InstanceConfig{TenantID: "tenant-b", SessionID: "sess-b"},
+		},
+	})
+	s := &Server{sandboxMgr: mgr}
+	req := httptest.NewRequest(http.MethodGet, "/v1/sandbox/sbx-b/shell", nil).WithContext(verifiedTenantCtx("tenant-a"))
+	tenantID, scoped, err := s.prepareShellLookup(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.lookupShellInstanceByIDOrName(req.Context(), "sbx-b", tenantID, scoped); ok {
+		t.Fatal("authenticated tenant-a request resolved tenant-b sandbox by id")
+	}
+	if _, ok := s.lookupShellInstanceByIDOrName(req.Context(), "database", tenantID, scoped); ok {
+		t.Fatal("authenticated tenant-a request resolved tenant-b sandbox by name")
+	}
+}
+
+func TestLookupShellInstanceBySessionScopesAuthenticatedRequest(t *testing.T) {
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
+		"sess-b": {
+			ID:             "sbx-b",
+			LifecycleState: sandbox.LifecycleRunning,
+			Config:         sandbox.InstanceConfig{TenantID: "tenant-b", SessionID: "sess-b"},
+		},
+	})
+	s := &Server{sandboxMgr: mgr}
+	req := httptest.NewRequest(http.MethodGet, "/v1/sandbox/sess-b/shell", nil).WithContext(verifiedTenantCtx("tenant-a"))
+	tenantID, scoped, err := s.prepareShellLookup(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.lookupShellInstanceBySession(req.Context(), "sess-b", tenantID, scoped); ok {
+		t.Fatal("authenticated tenant-a request resolved tenant-b sandbox by session")
+	}
+}
