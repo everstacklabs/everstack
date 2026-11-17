@@ -664,7 +664,7 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		telemetry.RecordError(span, connErr)
 		return nil, connErr
 	}
-	if err := s.sandboxMgr.RequireConcurrentSandboxSlot(ctx, tenantID, source.ID); err != nil {
+	if err := s.sandboxMgr.RequireConcurrentSandboxSlot(ctx, tenantID, ""); err != nil {
 		connErr := mapLifecycleError(err)
 		telemetry.RecordError(span, connErr)
 		return nil, connErr

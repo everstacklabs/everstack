@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/DATA-DOG/go-sqlmock"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/jmoiron/sqlx"
 )
 
 // A caller may choose the session id when creating a sandbox. Until
@@ -58,9 +60,9 @@ func TestCreateSandboxChecksLimitBeforeSessionAvailability(t *testing.T) {
 }
 
 func TestRecreateSandboxChecksLimitBeforeSessionAvailability(t *testing.T) {
-	mgr := sandboxManagerAtLimit("tenant-a")
-	instances := make(map[string]*sandbox.Instance, sandbox.FreeConcurrentSandboxLimit+1)
-	for i := 0; i < sandbox.FreeConcurrentSandboxLimit; i++ {
+	mgr := &sandbox.SandboxManager{}
+	instances := make(map[string]*sandbox.Instance, sandbox.FreeConcurrentSandboxLimit)
+	for i := 0; i < sandbox.FreeConcurrentSandboxLimit-1; i++ {
 		id := fmt.Sprintf("sbx-running-%d", i)
 		instances[id] = &sandbox.Instance{ID: id, LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant-a", SessionID: "session-" + id}}
 	}
@@ -76,6 +78,31 @@ func TestRecreateSandboxChecksLimitBeforeSessionAvailability(t *testing.T) {
 	}))
 	if connect.CodeOf(err) != connect.CodeResourceExhausted || !strings.Contains(err.Error(), sandbox.ErrConcurrentSandboxLimit.Error()) {
 		t.Fatalf("RecreateSandbox error = %v, want sandbox limit", err)
+	}
+}
+
+func TestSessionIDAvailableToTenantUsesUniformDatabaseRefusal(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+	mgr := &sandbox.SandboxManager{}
+	mgr.SetDBForTest(sqlx.NewDb(rawDB, "sqlmock"))
+	query := `SELECT EXISTS\s*\(\s*SELECT 1 FROM sandbox_instances\s*WHERE session_id = \$1 AND tenant_id <> ''\s*\)`
+	for range 2 {
+		mock.ExpectQuery(query).
+			WithArgs("assigned-session").
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	}
+	s := &Server{sandboxMgr: mgr}
+	ownerErr := s.sessionIDAvailableToTenant(context.Background(), "assigned-session", "tenant-owner")
+	foreignErr := s.sessionIDAvailableToTenant(context.Background(), "assigned-session", "tenant-other")
+	if !errors.Is(ownerErr, errSessionIDUnavailable) || !errors.Is(foreignErr, errSessionIDUnavailable) || ownerErr.Error() != foreignErr.Error() {
+		t.Fatalf("owner = %v, foreign = %v", ownerErr, foreignErr)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 
