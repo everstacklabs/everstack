@@ -125,6 +125,7 @@ func TestPublicKeyAuthExactIDWinsOverAnotherTenantName(t *testing.T) {
 		"sbx-attacker": runningSSHInstance("sbx-attacker", "tenant-attacker", "sbx-victim", "attacker1"),
 		"sbx-victim":   runningSSHInstance("sbx-victim", "tenant-victim", "victim", "victim1"),
 	})
+	mock.MatchExpectationsInOrder(false)
 	expectIdentifierMiss(mock, "sbx-victim", "tenant-attacker")
 	// Both candidate tenants have a valid grant. Identifier ordering alone
 	// must select the requested sandbox.
@@ -214,6 +215,7 @@ func TestPublicKeyAuthRefusesIdentifierLookupDatabaseErrorBeforeNamePass(t *test
 
 func TestPublicKeyAuthRefusesNameLookupDatabaseError(t *testing.T) {
 	p, mock := newResolutionProxy(t, []resolutionKey{{1, "user-a", "tenant-a"}}, nil)
+	p.SetTenantActiveFn(func(context.Context, string) bool { return false })
 	expectIdentifierMiss(mock, "shared", "tenant-a")
 	mock.ExpectQuery(`FROM sandbox_instances\s+WHERE name = \$1 AND tenant_id = \$2`).
 		WithArgs("shared", "tenant-a").
@@ -222,6 +224,9 @@ func TestPublicKeyAuthRefusesNameLookupDatabaseError(t *testing.T) {
 	_, err := p.publicKeyCallback(fakeConnMeta{user: "shared"}, testPublicKey(t))
 	if err == nil || err.Error() != "auth failed" {
 		t.Fatalf("error = %v, want fail-closed authentication error", err)
+	}
+	if errors.Is(err, errInstancePaused) {
+		t.Fatalf("error = %v, paused fallback ran after name lookup failure", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
