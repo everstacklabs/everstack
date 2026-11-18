@@ -202,7 +202,10 @@ function useSandboxEventsStream(sandboxId: string | undefined) {
 
         ;(async () => {
             try {
-                const response = await fetch(url, { signal: controller.signal })
+                const response = await fetch(url, {
+                    signal: controller.signal,
+                    credentials: 'include',
+                })
                 if (!response.ok || !response.body) {
                     streamingRef.current = false
                     setIsStreaming(false)
@@ -295,7 +298,7 @@ function useSandboxEvents(sandboxId: string | undefined) {
 
         setIsLoading(true)
         const baseUrl = getApiBaseUrl()
-        fetch(`${baseUrl}/v1/sandbox/${sandboxId}/events`)
+        fetch(`${baseUrl}/v1/sandbox/${sandboxId}/events`, { credentials: 'include' })
             .then((res) => {
                 if (!res.ok) throw new Error(`${res.status}`)
                 return res.json()
