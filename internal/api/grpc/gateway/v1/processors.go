@@ -443,7 +443,12 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// Capture usage from the final streaming chunk for metrics recording
 		var streamUsage *gw.Usage
 		var streamModel string
-		captureSend := func(c gw.ChatResponseChunk) error {
+		// Every chunk reaches the client through gate, which records
+		// whether this request has put content on the wire. Once it has, no
+		// retry, key rotation or fallback may start: the client would get
+		// one model's partial answer followed by another's complete answer
+		// in a single response.
+		gate := &streamDelivery{sink: func(c gw.ChatResponseChunk, _ bool) error {
 			if c.Usage != nil {
 				streamUsage = c.Usage
 			}
@@ -451,6 +456,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				streamModel = c.Model
 			}
 			return send(toProtoResponseFromChunk(c))
+		}}
+		attemptStream := func(tx context.Context, r gw.ChatCompletionRequest) error {
+			err := gw.StreamToolAttempt(func(on func(gw.ChatResponseChunk) error) error {
+				return gw.HandleChatStream(tx, base.routerFor(ctx), r, on)
+			}, gate.push)
+			if err == nil {
+				return gate.flush()
+			}
+			gate.discard()
+			return err
 		}
 		recordStreamUsage := func() {
 			if streamUsage != nil {
@@ -515,10 +530,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					if step.TimeoutMs > 0 {
 						tx, cancel = context.WithTimeout(tx, time.Duration(step.TimeoutMs)*time.Millisecond)
 					}
-					r := requestForModel(alias)
-					err := gw.StreamToolAttempt(func(on func(gw.ChatResponseChunk) error) error {
-						return gw.HandleChatStream(tx, base.routerFor(ctx), r, on)
-					}, captureSend)
+					err := attemptStream(tx, requestForModel(alias))
 					elapsed := time.Since(start)
 					if cancel != nil {
 						cancel()
@@ -552,7 +564,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						"attempt", a,
 						"elapsed_ms", elapsed.Milliseconds(),
 						"retryable", retrypolicy.IsRetryable(err),
+						"content_delivered", gate.delivered,
 					).Warn("stream attempt failed")
+					// Content already reached the client: the stream ends
+					// here with the error (the mid-stream error path emits
+					// an OpenAI error event). No retry, rotation or
+					// fallback may append another answer to it.
+					if gate.delivered {
+						perfTracker.EndStage(fpmetrics.StageProvider)
+						return err
+					}
 					// If auth error on first attempt, try key rotation before giving up on this alias
 					if a == 1 && retrypolicy.IsAuthenticationError(err) {
 						logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "error", err.Error()).Info("gateway: stream auth error, attempting key rotation")
@@ -576,12 +597,13 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							if step.TimeoutMs > 0 {
 								tx2, cancel2 = context.WithTimeout(tx2, time.Duration(step.TimeoutMs)*time.Millisecond)
 							}
-							r2 := requestForModel(alias)
-							err = gw.StreamToolAttempt(func(on func(gw.ChatResponseChunk) error) error {
-								return gw.HandleChatStream(tx2, base.routerFor(ctx), r2, on)
-							}, captureSend)
+							err = attemptStream(tx2, requestForModel(alias))
 							if cancel2 != nil {
 								cancel2()
+							}
+							if err != nil && gate.delivered {
+								perfTracker.EndStage(fpmetrics.StageProvider)
+								return keyRotationError(authErr, err)
 							}
 
 							if err == nil {

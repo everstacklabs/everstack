@@ -5,6 +5,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -224,5 +225,67 @@ func TestStreamServesRequestedModelFirst(t *testing.T) {
 	}
 	if got.String() != "from m-primary" || other.callCount() != 0 || primary.callCount() != 1 {
 		t.Fatalf("served %q; primary calls %d, default fallback calls %d", got.String(), primary.callCount(), other.callCount())
+	}
+}
+
+// Once text has reached the client, a failing stream ends with its error:
+// no fallback may append a second model's answer to the partial one.
+func TestStreamNoFallbackAfterContentDelivered(t *testing.T) {
+	primary := &routeModel{name: "pp", model: "m-primary",
+		chunks: textChunks("m-primary", "partial "), streamErr: errors.New("upstream 503: connection reset mid-stream")}
+	fallback := &routeModel{name: "pa", model: "m-a"}
+	s := routeServer(t, validator.FallbackConfig{
+		Factors: []validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", Models: models("m-a")}},
+	}, primary, fallback)
+	var got collected
+	err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", true), got.send)
+	if err == nil {
+		t.Fatal("a stream broken after content must surface its error")
+	}
+	if got.String() != "partial " || fallback.callCount() != 0 {
+		t.Fatalf("client received %q; fallback calls %d (want only the partial answer, no fallback)", got.String(), fallback.callCount())
+	}
+}
+
+// A role-only opening chunk is not content: a stream that fails after it
+// still falls back, and the client never sees the failed attempt's chunk.
+func TestStreamFallsBackWhenOnlyEmptyChunksWereHeld(t *testing.T) {
+	primary := &routeModel{name: "pp", model: "m-primary",
+		chunks: textChunks("m-primary"), streamErr: errors.New("upstream 503: connection reset")}
+	fallback := &routeModel{name: "pa", model: "m-a"}
+	s := routeServer(t, validator.FallbackConfig{
+		Factors: []validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", Models: models("m-a")}},
+	}, primary, fallback)
+	var got collected
+	if err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", true), got.send); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "from m-a" || fallback.callCount() != 1 {
+		t.Fatalf("client received %q; fallback calls %d", got.String(), fallback.callCount())
+	}
+	if m := got.first.GetModel(); m != "m-a" {
+		t.Fatalf("first message to the client came from %q, want m-a (the failed attempt's held chunk leaked)", m)
+	}
+}
+
+// Tool calls are held until the attempt succeeds, so a stream that fails
+// after sending only a tool-call fragment has delivered nothing and may
+// still fall back.
+func TestStreamFallsBackAfterHeldToolCallFragment(t *testing.T) {
+	idx := 0
+	toolChunk := gw.ChatResponseChunk{ID: "c", Model: "m-primary", Choices: []gw.ChoiceDelta{{Delta: gw.Message{Role: gw.RoleAssistant,
+		ToolCalls: []gw.ToolCall{{Index: &idx, ID: "call_1", Function: gw.ToolCallFunction{Name: "lookup", Arguments: `{"q":`}}}}}}}
+	primary := &routeModel{name: "pp", model: "m-primary",
+		chunks: []gw.ChatResponseChunk{toolChunk}, streamErr: errors.New("upstream 503: connection reset")}
+	fallback := &routeModel{name: "pa", model: "m-a"}
+	s := routeServer(t, validator.FallbackConfig{
+		Factors: []validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", Models: models("m-a")}},
+	}, primary, fallback)
+	var got collected
+	if err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", true), got.send); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "from m-a" || got.first.GetModel() != "m-a" {
+		t.Fatalf("client received %q first from %q", got.String(), got.first.GetModel())
 	}
 }
