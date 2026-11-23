@@ -466,6 +466,8 @@ func pickActiveOrg(memberships []string, headerOrg string) (string, bool) {
 // falls back to org-membership resolution for self-hosted compatibility.
 func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (contextkeys.RequestInstanceScope, error) {
 	host = normalizeRequestHost(host)
+	// Extract the first DNS label (e.g. "stage-d4e5f6" from
+	// "stage-d4e5f6.dev.eu-gra-1.everstack.ai").
 	label := host
 	if idx := strings.IndexByte(host, '.'); idx >= 0 {
 		label = host[:idx]

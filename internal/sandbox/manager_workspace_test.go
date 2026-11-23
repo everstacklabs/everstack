@@ -649,6 +649,11 @@ func TestExecuteTerminateDeletesStoredWorkspace(t *testing.T) {
 // code as the reconciler; keep them in lockstep.
 func TestLostWorkspaceScriptMatchesRestoreFailedOutcome(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "db", "sandbox-mark-lost-workspaces.sql"))
+	if errors.Is(err, os.ErrNotExist) {
+		// scripts/db holds operations scripts that are not part of the
+		// published tree.
+		t.Skip("operations script not present in this tree")
+	}
 	if err != nil {
 		t.Fatalf("read script: %v", err)
 	}

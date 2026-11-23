@@ -55,6 +55,7 @@ func TestRawDashboardCookieSessionsStandaloneAndShared(t *testing.T) {
 				tenant := "tenant-raw"
 				if shared {
 					tenant = "instance-raw"
+					mock.ExpectQuery(`SELECT[\s\S]*tc\.instance_id::text[\s\S]*FROM everstack\.tenant_config AS tc`).WithArgs("prod-a1b2c3").WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).AddRow(tenant, "org-raw", "org"))
 					mock.ExpectQuery(`SELECT COALESCE\(role, ''\) FROM everstack\.organization_members`).WithArgs("user-raw", "org-raw").WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("admin"))
 				} else {
 					mock.ExpectQuery(`SELECT organization_id::text AS organization_id, COALESCE\(role, ''\) AS role[\s\S]*FROM everstack\.organization_members`).WithArgs("user-raw").WillReturnRows(sqlmock.NewRows([]string{"organization_id", "role"}).AddRow(tenant, "admin"))
@@ -69,7 +70,7 @@ func TestRawDashboardCookieSessionsStandaloneAndShared(t *testing.T) {
 					}
 					router.ServeHTTP(w, r)
 				}))
-				request := httptest.NewRequest("GET", "https://prod-3fa6c9.example.com"+path, nil)
+				request := httptest.NewRequest("GET", "https://prod-a1b2c3.example.com"+path, nil)
 				if !shared {
 					request.Host = ""
 				}

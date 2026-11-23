@@ -25,11 +25,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 )
 
-// Default thresholds chosen so we trip well before the host actually
-// breaks — the cost of false-positive "skip this node" is one extra
-// retry on a peer node; the cost of false-negative "schedule on a
-// node that's about to wedge" is the cascading outage we lived
-// through on 2026-05-20.
+// Default thresholds reject new placement before resource pressure prevents
+// the host from serving existing workloads. A conservative rejection can
+// retry on a peer node; accepting placement on a saturated node can affect
+// every workload on that node.
 //
 // Overridable via env so a small-disk dev node can tighten the
 // disk threshold without a rebuild.

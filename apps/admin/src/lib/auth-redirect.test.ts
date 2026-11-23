@@ -37,6 +37,7 @@ describe('isAuthError', () => {
 })
 
 const cloud = 'https://app.everstack.ai'
+const instanceOrigin = 'https://xdxd-abcdef.eu-gra-1.everstack.ai'
 const instancePage = `${instanceOrigin}/deployments/agents`
 const withReturn = `${cloud}/login?returnUrl=${encodeURIComponent(instancePage)}`
 const bare = `${cloud}/login`

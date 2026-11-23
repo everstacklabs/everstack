@@ -8,12 +8,9 @@ package main
 // inside the fcagent pod's cgroup, so pod replacement, container
 // restart, OOM, and helm rollouts no longer destroy them.
 //
-// Why this is a separate binary (and not a goroutine inside fcagent):
-// #242 tried that and wedged. fcagent is in a container; talking to
-// the host's systemd requires nsenter + privilege gymnastics that
-// can hang and hold mutexes. Splitting the responsibility means the
-// "thing that can wedge on systemd" is independent of the "thing
-// serving gRPC".
+// This is a separate binary because host systemd interaction requires
+// privileged namespace access and can block while holding locks. Keeping that
+// work outside fcagent isolates it from the process serving gRPC.
 
 import (
 	"context"
