@@ -15,6 +15,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/providers/google/geminiusage"
+	"github.com/everstacklabs/everstack/internal/providers/google/geminiwire"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -32,6 +33,8 @@ type Provider struct {
 
 type vertexPart struct {
 	Text         string                  `json:"text,omitempty"`
+	InlineData   *geminiwire.Blob        `json:"inlineData,omitempty"`
+	FileData     *geminiwire.FileData    `json:"fileData,omitempty"`
 	FunctionCall *vertexFunctionCall     `json:"functionCall,omitempty"`
 	FunctionResp *vertexFunctionResponse `json:"functionResponse,omitempty"`
 }
@@ -47,7 +50,7 @@ type vertexFunctionResponse struct {
 }
 
 type vertexContent struct {
-	Role  string       `json:"role"`
+	Role  string       `json:"role,omitempty"`
 	Parts []vertexPart `json:"parts"`
 }
 
@@ -62,21 +65,37 @@ type vertexFuncDecl struct {
 }
 
 type vertexRequest struct {
-	Contents         []vertexContent        `json:"contents"`
-	Tools            []vertexToolDecl       `json:"tools,omitempty"`
-	GenerationConfig map[string]interface{} `json:"generationConfig,omitempty"`
+	SystemInstruction *vertexContent         `json:"systemInstruction,omitempty"`
+	Contents          []vertexContent        `json:"contents"`
+	Tools             []vertexToolDecl       `json:"tools,omitempty"`
+	ToolConfig        map[string]interface{} `json:"toolConfig,omitempty"`
+	GenerationConfig  map[string]interface{} `json:"generationConfig,omitempty"`
 }
 
 type vertexResponse struct {
 	Candidates []struct {
-		Content struct {
+		FinishReason string `json:"finishReason"`
+		Content      struct {
 			Parts []struct {
 				Text         string              `json:"text,omitempty"`
 				FunctionCall *vertexFunctionCall `json:"functionCall,omitempty"`
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
-	UsageMetadata geminiusage.Metadata `json:"usageMetadata"`
+	PromptFeedback geminiwire.PromptFeedback `json:"promptFeedback"`
+	UsageMetadata  geminiusage.Metadata      `json:"usageMetadata"`
+}
+
+// finishReason is the gateway finish reason the response carries, or "".
+// A blocked prompt has no candidates and a promptFeedback.blockReason.
+func (r vertexResponse) finishReason() string {
+	if len(r.Candidates) > 0 {
+		return geminiwire.FinishReason(r.Candidates[0].FinishReason)
+	}
+	if r.PromptFeedback.BlockReason != "" {
+		return "content_filter"
+	}
+	return ""
 }
 
 func NewProvider(cfg Config) (*Provider, error) {
@@ -140,7 +159,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	ratelimit.GlobalMonitor.Update(ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model))
 	if resp.StatusCode >= 400 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, fmt.Errorf("vertex-ai error: %s", string(bodyBytes))
+		return gw.ChatCompletionResponse{}, geminiwire.UpstreamError(p.Name(), resp.StatusCode, bodyBytes)
 	}
 	var vr vertexResponse
 	if err := json.NewDecoder(resp.Body).Decode(&vr); err != nil {
@@ -173,10 +192,11 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	ratelimit.GlobalMonitor.Update(ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model))
 	if resp.StatusCode >= 400 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("vertex-ai stream error: %s", string(bodyBytes))
+		return geminiwire.UpstreamError(p.Name(), resp.StatusCode, bodyBytes)
 	}
 
 	reader := bufio.NewReader(resp.Body)
+	sawFinish := false
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -196,6 +216,13 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				continue
 			}
 			chunk := chunkFromVertex(partial, req.Model)
+			if finish := partial.finishReason(); finish != "" {
+				sawFinish = true
+				if len(chunk.Choices) == 0 {
+					chunk.Choices = []gw.ChoiceDelta{{Index: 0, Delta: gw.Message{Role: gw.RoleAssistant}}}
+				}
+				chunk.Choices[0].FinishReason = finish
+			}
 			if len(chunk.Choices) == 0 && chunk.Usage == nil {
 				continue
 			}
@@ -205,10 +232,15 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		}
 		if err != nil {
 			if err == io.EOF {
-				return nil
+				break
 			}
 			return err
 		}
+	}
+	if !sawFinish {
+		// Cut off before a finish reason: an aborted stream, not a
+		// completed one.
+		return geminiwire.ErrStreamTruncated(p.Name())
 	}
 	return nil
 }
@@ -276,7 +308,7 @@ func (p *Provider) setHeaders(ctx context.Context, h http.Header) error {
 
 func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]byte, string, error) {
 	genConfig := make(map[string]interface{})
-	if req.Sampling.Temperature > 0 {
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		genConfig["temperature"] = req.Sampling.Temperature
 	}
 	if req.Sampling.MaxCompletionTokens > 0 {
@@ -284,32 +316,60 @@ func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]by
 	} else if req.Sampling.MaxTokens > 0 {
 		genConfig["maxOutputTokens"] = req.Sampling.MaxTokens
 	}
-	if req.Sampling.TopP > 0 {
+	if req.Sampling.TopP > 0 || req.Sampling.TopPConfigured {
 		genConfig["topP"] = req.Sampling.TopP
 	}
 	if req.Sampling.TopK != nil {
 		genConfig["topK"] = *req.Sampling.TopK
 	}
-	vr := vertexRequest{Contents: convertMessages(req.Messages), Tools: convertTools(req.Tools), GenerationConfig: genConfig}
+	if len(req.Sampling.Stop) > 0 {
+		genConfig["stopSequences"] = req.Sampling.Stop
+	}
+	contents, system, err := convertMessages(req.Messages)
+	if err != nil {
+		return nil, "", err
+	}
+	vr := vertexRequest{
+		SystemInstruction: system,
+		Contents:          contents,
+		Tools:             convertTools(req.Tools),
+		ToolConfig:        geminiwire.ToolConfig(req.ToolChoice),
+		GenerationConfig:  genConfig,
+	}
 	body, _ := json.Marshal(vr)
 	endpoint, err := buildEndpoint(p.cfg.BaseURL, req.Model, stream)
 	return body, endpoint, err
 }
 
-func convertMessages(msgs []gw.Message) []vertexContent {
+// convertMessages builds contents and systemInstruction. Every system
+// message, wherever it appears, goes to systemInstruction in order (they
+// were dropped before).
+func convertMessages(msgs []gw.Message) ([]vertexContent, *vertexContent, error) {
 	out := make([]vertexContent, 0, len(msgs))
-	for _, m := range msgs {
+	var system *vertexContent
+	for i, m := range msgs {
 		if m.Role == gw.RoleSystem {
+			texts, err := geminiwire.SystemText(m)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, t := range texts {
+				if system == nil {
+					system = &vertexContent{}
+				}
+				system.Parts = append(system.Parts, vertexPart{Text: t})
+			}
 			continue
 		}
 		role := convertRole(string(m.Role))
 		if m.ToolCallID != "" {
-			textContent := textFromParts(m.Content)
-			var respData map[string]interface{}
-			if err := json.Unmarshal([]byte(textContent), &respData); err != nil {
-				respData = map[string]interface{}{"result": textContent}
+			// functionResponse.name must match FunctionCall.name.
+			name, err := geminiwire.ToolResultName(msgs, i)
+			if err != nil {
+				return nil, nil, err
 			}
-			out = append(out, vertexContent{Role: "function", Parts: []vertexPart{{FunctionResp: &vertexFunctionResponse{Name: m.ToolCallID, Response: respData}}}})
+			respData := geminiwire.ToolResultResponse(textFromParts(m.Content))
+			out = append(out, vertexContent{Role: "function", Parts: []vertexPart{{FunctionResp: &vertexFunctionResponse{Name: name, Response: respData}}}})
 			continue
 		}
 		if len(m.ToolCalls) > 0 {
@@ -325,9 +385,25 @@ func convertMessages(msgs []gw.Message) []vertexContent {
 			out = append(out, vertexContent{Role: role, Parts: parts})
 			continue
 		}
-		out = append(out, vertexContent{Role: role, Parts: []vertexPart{{Text: textFromParts(m.Content)}}})
+		var parts []vertexPart
+		for _, c := range m.Content {
+			switch {
+			case c.Type == "image_url" && c.ImageURL != nil:
+				blob, file, err := geminiwire.Image(*c.ImageURL, geminiwire.Vertex)
+				if err != nil {
+					return nil, nil, err
+				}
+				parts = append(parts, vertexPart{InlineData: blob, FileData: file})
+			case c.Text != nil:
+				parts = append(parts, vertexPart{Text: *c.Text})
+			}
+		}
+		if len(parts) == 0 {
+			parts = []vertexPart{{Text: ""}}
+		}
+		out = append(out, vertexContent{Role: role, Parts: parts})
 	}
-	return out
+	return out, system, nil
 }
 
 func convertTools(tools []gw.ToolDefinition) []vertexToolDecl {
@@ -377,12 +453,15 @@ func resolveModelPath(model string) string {
 func toGatewayResponse(resp vertexResponse, model string) gw.ChatCompletionResponse {
 	chunk := chunkFromVertex(resp, model)
 	message := gw.Message{Role: gw.RoleAssistant}
-	finishReason := "stop"
+	finishReason := resp.finishReason()
 	if len(chunk.Choices) > 0 {
 		message = chunk.Choices[0].Delta
-		if len(message.ToolCalls) > 0 {
+		if len(message.ToolCalls) > 0 && (finishReason == "" || finishReason == "stop") {
 			finishReason = "tool_calls"
 		}
+	}
+	if finishReason == "" {
+		finishReason = "stop"
 	}
 	usage := gw.Usage{}
 	if chunk.Usage != nil {
