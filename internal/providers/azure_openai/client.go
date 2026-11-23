@@ -478,8 +478,7 @@ func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 
 	maxTokens := req.Sampling.MaxTokens
 	maxCompletionTokens := req.Sampling.MaxCompletionTokens
-	requiresMaxCompletionTokens := strings.HasPrefix(req.Model, "o1") || strings.HasPrefix(req.Model, "o3-mini") || strings.HasPrefix(req.Model, "gpt-5")
-	if requiresMaxCompletionTokens {
+	if requiresMaxCompletionTokens(req.Model) {
 		if maxCompletionTokens == 0 && maxTokens > 0 {
 			maxCompletionTokens = maxTokens
 		}
@@ -514,6 +513,16 @@ func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 		azureReq.ToolChoice = req.ToolChoice
 	}
 	return azureReq
+}
+
+// requiresMaxCompletionTokens reports whether a model rejects max_tokens and
+// takes max_completion_tokens instead: o1, o3-mini, and the GPT-5 and GPT-6
+// families.
+func requiresMaxCompletionTokens(model string) bool {
+	return strings.HasPrefix(model, "o1") ||
+		strings.HasPrefix(model, "o3-mini") ||
+		strings.HasPrefix(model, "gpt-5") ||
+		strings.HasPrefix(model, "gpt-6")
 }
 
 func optionalTemperature(sampling gw.SamplingParams) *float64 {

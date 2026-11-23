@@ -1,6 +1,9 @@
 package catalog
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // ModelDefinition represents a model in the catalog
 type ModelDefinition struct {
@@ -31,6 +34,35 @@ type ModelDefinition struct {
 	// uses them to decide whether a provider-wide default may be applied to
 	// this model, so a control the model rejects is never sent to it.
 	Parameters []ModelParameterDefinition `yaml:"parameters,omitempty"`
+	// UnsupportedParameters names request controls the upstream rejects for
+	// this model. The gateway drops them before dispatch so a caller's value
+	// (or a configured default) does not turn into an upstream 400. Unknown
+	// keys are ignored.
+	UnsupportedParameters []string `yaml:"unsupported_parameters,omitempty"`
+}
+
+// Keys recognised in ModelDefinition.UnsupportedParameters.
+const (
+	UnsupportedTemperature    = "temperature"
+	UnsupportedTopP           = "top_p"
+	UnsupportedTopK           = "top_k"
+	UnsupportedThinkingToggle = "thinking_toggle" // explicit thinking enabled/disabled switch
+	UnsupportedThinkingBudget = "thinking_budget" // manual reasoning token budget
+)
+
+// RejectsParameter reports whether the catalog marks the named request
+// control as unsupported for this model. Matching ignores case and
+// surrounding whitespace.
+func (m *ModelDefinition) RejectsParameter(key string) bool {
+	if m == nil {
+		return false
+	}
+	for _, unsupported := range m.UnsupportedParameters {
+		if strings.EqualFold(strings.TrimSpace(unsupported), key) {
+			return true
+		}
+	}
+	return false
 }
 
 // ModelParameterDefinition names one request control a model accepts. Only the
