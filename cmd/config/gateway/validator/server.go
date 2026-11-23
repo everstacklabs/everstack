@@ -34,13 +34,13 @@ type ServerConfigConfig struct {
 	PublicHostHeaders     []string `mapstructure:"public_host_headers"`
 	InstanceHostHeaders   []string `mapstructure:"instance_host_headers"`
 	// ShutdownDrainTimeout is how long in-flight HTTP requests get to finish
-	// after SIGTERM (a Go duration, default 30s). Other shutdown stages have
+	// after SIGTERM (a Go duration, default 10s). Other shutdown stages have
 	// their own budgets. terminationGracePeriodSeconds must cover the sum.
 	ShutdownDrainTimeout string `mapstructure:"shutdown_drain_timeout"`
 }
 
 const (
-	defaultShutdownDrainTimeout = 30 * time.Second
+	defaultShutdownDrainTimeout = 10 * time.Second
 	maxShutdownDrainTimeout     = 10 * time.Minute
 )
 

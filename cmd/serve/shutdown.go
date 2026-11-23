@@ -12,6 +12,18 @@ import (
 )
 
 const (
+	// defaultShutdownDrainTimeout bounds how long in-flight HTTP requests
+	// (LLM streams, agent turns) get to finish after SIGTERM. It is the default
+	// for server.config.shutdown_drain_timeout / EVS_SERVER_SHUTDOWN_DRAIN_TIMEOUT.
+	//
+	// A long stream never finishes on its own, so every deploy with one in
+	// flight spends this whole budget. The gateway chart gives the process
+	// terminationGracePeriodSeconds (45) minus preStopSleepSeconds (15) = 30s
+	// before SIGKILL, and the wallet settlement and writer flushes that follow
+	// the drain must still fit inside it: a drain that used all 30s would get
+	// the settlement killed. Raise this only together with the chart's grace
+	// period.
+	defaultShutdownDrainTimeout = 10 * time.Second
 
 	// Budgets for the stages that run after the HTTP drain. Each stage gets its
 	// own fresh deadline so a slow stage never starves the next one.
@@ -105,6 +117,12 @@ func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]
 		drainTimeout = defaultShutdownDrainTimeout
 	}
 	var phases [][]shutdownStep
+	if globalSandboxProxyShutdown != nil {
+		phases = append(phases, []shutdownStep{{name: "sandbox proxy", budget: componentShutdownTimeout, run: globalSandboxProxyShutdown}})
+	}
+	if globalAgentsShutdown != nil {
+		phases = append(phases, []shutdownStep{{name: "agent sessions", budget: componentShutdownTimeout, run: globalAgentsShutdown}})
+	}
 	phases = append(phases, []shutdownStep{{
 		name: "http drain", budget: drainTimeout, report: true,
 		run: func(ctx context.Context) error {
@@ -117,12 +135,6 @@ func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]
 			return err
 		},
 	}})
-	if globalSandboxProxyShutdown != nil {
-		phases = append(phases, []shutdownStep{{name: "sandbox proxy", budget: componentShutdownTimeout, run: globalSandboxProxyShutdown}})
-	}
-	if globalAgentsShutdown != nil {
-		phases = append(phases, []shutdownStep{{name: "agent sessions", budget: componentShutdownTimeout, run: globalAgentsShutdown}})
-	}
 	var flushes []shutdownStep
 	if globalActivityRecorder != nil {
 		flushes = append(flushes, shutdownStep{name: "bot activity", budget: activityFlushTimeout, run: globalActivityRecorder.Stop})

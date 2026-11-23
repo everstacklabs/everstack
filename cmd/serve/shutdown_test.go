@@ -87,12 +87,24 @@ func TestGatewayShutdownDrainsHTTPBeforeTelemetry(t *testing.T) {
 	_ = srv // handler wiring is exercised through the phase list below
 
 	phases := gatewayShutdownPhases(srv, 2*time.Second)
-	// Replace only the first (HTTP) step's work with an in-flight request that
-	// finishes mid-drain, keeping the real ordering of every later phase.
-	phases[0][0].run = func(ctx context.Context) error {
-		go func() { time.Sleep(50 * time.Millisecond); rec("handler-end"); close(release) }()
-		<-release
-		return ctx.Err()
+	// Replace only the HTTP drain step's work with an in-flight request that
+	// finishes mid-drain, keeping the real ordering of every other phase.
+	replaced := false
+	for pi := range phases {
+		for si := range phases[pi] {
+			if phases[pi][si].name != "http drain" {
+				continue
+			}
+			replaced = true
+			phases[pi][si].run = func(ctx context.Context) error {
+				go func() { time.Sleep(50 * time.Millisecond); rec("handler-end"); close(release) }()
+				<-release
+				return ctx.Err()
+			}
+		}
+	}
+	if !replaced {
+		t.Fatal("no http drain step in the shutdown phases")
 	}
 	if err := runShutdownPhases(context.Background(), phases); err != nil {
 		t.Fatal(err)
@@ -101,7 +113,14 @@ func TestGatewayShutdownDrainsHTTPBeforeTelemetry(t *testing.T) {
 	for i, n := range order {
 		pos[n] = i
 	}
-	for _, later := range []string{"proxy", "agents", "events", "otel", "collector"} {
+	// Agent sessions and the sandbox proxy are told to stop while their
+	// connections are still open, so they come before the drain.
+	for _, earlier := range []string{"proxy", "agents"} {
+		if _, ok := pos[earlier]; !ok || pos[earlier] >= pos["handler-end"] {
+			t.Fatalf("%s did not run before the HTTP drain finished: %v", earlier, order)
+		}
+	}
+	for _, later := range []string{"events", "otel", "collector"} {
 		if pos[later] <= pos["handler-end"] {
 			t.Fatalf("%s ran before the in-flight request finished: %v", later, order)
 		}
@@ -112,7 +131,7 @@ func TestGatewayShutdownDrainsHTTPBeforeTelemetry(t *testing.T) {
 }
 
 func TestShutdownDrainTimeoutFromConfig(t *testing.T) {
-	cases := map[string]time.Duration{"": 30 * time.Second, "45s": 45 * time.Second, "bogus": 30 * time.Second, "-1s": 30 * time.Second}
+	cases := map[string]time.Duration{"": 10 * time.Second, "45s": 45 * time.Second, "bogus": 10 * time.Second, "-1s": 10 * time.Second}
 	for raw, want := range cases {
 		cfg := &validator.Config{Server: &validator.ServerConfig{Config: validator.ServerConfigConfig{ShutdownDrainTimeout: raw}}}
 		if got := shutdownDrainTimeoutFromConfig(cfg); got != want {
