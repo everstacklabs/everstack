@@ -3,6 +3,7 @@ package retrypolicy
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 
 	mf "github.com/everstacklabs/everstack/internal/lib/mferrors"
@@ -128,13 +129,22 @@ func IsAuthenticationError(err error) bool {
 		return false
 	}
 
+	// No provider-prefix match ("cohere error" used to be here: it made
+	// every Cohere 400 and 429 an auth failure, which sent it through up to
+	// 10 key rotations and marked good keys failed) and no bare "401"/"403"
+	// substring (a token count of 14013 matched). A typed upstream status is
+	// handled above; untyped text needs an explicit marker.
 	return strings.Contains(msg, "invalid api token") ||
 		strings.Contains(msg, "invalid api key") ||
 		strings.Contains(msg, "authentication failed") ||
 		strings.Contains(msg, "unauthorized") ||
 		strings.Contains(msg, "unauthenticated") ||
 		strings.Contains(msg, "invalid_api_key") ||
-		strings.Contains(msg, "401") ||
-		strings.Contains(msg, "403") ||
-		strings.Contains(msg, "cohere error") // Catch Cohere API errors
+		explicitAuthStatus.MatchString(msg)
 }
+
+// explicitAuthStatus matches a 401/403 written as an HTTP status: "status
+// 401", "status code: 403", "http 401", "returned 401", "error 403",
+// "(401)", or "401 unauthorized" / "403 forbidden". Applied to lower-cased
+// text.
+var explicitAuthStatus = regexp.MustCompile(`(?:\b(?:status(?:\s*code)?|http(?:/\d(?:\.\d)?)?|returned|error|code)[\s:=]*\(?|\()40[13]\b|\b401\s+unauthorized\b|\b403\s+forbidden\b`)
