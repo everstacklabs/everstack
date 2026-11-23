@@ -88,8 +88,8 @@ func (p *Provider) SupportsModel(model string) bool {
 // Anthropic allows up to 4 cache breakpoints per request. We use three
 // in toClaude when the caller signals via req.Metadata["cache_control"]:
 //   - Last tool definition (caches all tool defs)
-//   - First user message's trailing content (caches system prompt that's
-//     merged-as-user in this client today)
+//   - Last system block (caches tools + system prompt); without a system
+//     prompt, the first user message's trailing content instead
 //   - Last assistant message's trailing content (caches conversation
 //     prefix up to the latest user turn)
 type cacheControl struct {
@@ -132,6 +132,7 @@ type claudeTool struct {
 type messagesReq struct {
 	StopSequences []string              `json:"stop_sequences,omitempty"`
 	Model         string                `json:"model"`
+	System        []claudeContent       `json:"system,omitempty"`
 	Messages      []msg                 `json:"messages"`
 	Tools         []claudeTool          `json:"tools,omitempty"`
 	ToolChoice    interface{}           `json:"tool_choice,omitempty"`
@@ -208,7 +209,13 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 	case req.Sampling.MaxCompletionTokens > 0:
 		out.MaxTokens = req.Sampling.MaxCompletionTokens
 	default:
-		out.MaxTokens = 8192 // Anthropic API requires max_tokens
+		out.MaxTokens = defaultMaxTokens // Anthropic API requires max_tokens
+		// budget_tokens must be below max_tokens, so a defaulted
+		// max_tokens leaves room for the answer on top of the thinking
+		// budget. A caller-set max_tokens is sent as given.
+		if b := req.Sampling.ReasoningBudget; b != nil && *b >= out.MaxTokens {
+			out.MaxTokens = *b + defaultMaxTokens
+		}
 	}
 	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		temperature := req.Sampling.Temperature
@@ -288,6 +295,23 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 	for _, m := range req.Messages {
 		role := string(m.Role)
 
+		// The Messages API takes the system prompt in the top-level system
+		// parameter, not as a turn. Every system message is hoisted there
+		// in order, including one that appears mid-conversation: leaving
+		// it in place as a user turn could separate a tool_use turn from
+		// its tool_result, which the API rejects.
+		if m.Role == gw.RoleSystem {
+			for _, c := range m.Content {
+				if c.Type != "text" {
+					return messagesReq{}, fmt.Errorf("anthropic system messages accept text only, got %q content", c.Type)
+				}
+				if c.Text != nil && *c.Text != "" {
+					out.System = append(out.System, claudeContent{Type: "text", Text: *c.Text})
+				}
+			}
+			continue
+		}
+
 		// Handle tool result messages: Anthropic expects these as user messages
 		// with tool_result content blocks
 		if role == "tool" {
@@ -353,7 +377,7 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 				out.Messages = append(out.Messages, msg{Role: "assistant", Content: parts})
 			}
 		} else {
-			// user or system → user
+			// user (and any other non-assistant role) → user
 			var parts []interface{}
 			for _, c := range m.Content {
 				if c.Type == "image_url" && c.ImageURL != nil {
@@ -378,8 +402,8 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 	// to 4 breakpoints; we stamp three places where stable prefixes
 	// commonly live:
 	//   1. Last tool definition (caches every tool def as a prefix block).
-	//   2. First user message's trailing content (in this client, the
-	//      system prompt is merged into the first user message).
+	//   2. Last system block (caches tools + system prompt), or the first
+	//      user message's trailing content when there is no system prompt.
 	//   3. Last assistant message's trailing content (caches the
 	//      conversation history up through the most recent assistant turn).
 	// Each subsequent request with the same prefix gets the cached
@@ -394,9 +418,10 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 }
 
 // applyCacheBreakpoints stamps cache_control: ephemeral on the last
-// tool definition, the trailing block of the first user message, and
-// the trailing block of the last assistant message. Safe to call on
-// any messagesReq — no-ops if a section is empty.
+// tool definition, the last system block (or, without a system prompt,
+// the trailing block of the first user message), and the trailing block
+// of the last assistant message. Safe to call on any messagesReq; no-ops
+// if a section is empty.
 func applyCacheBreakpoints(out *messagesReq) {
 	mark := &cacheControl{Type: "ephemeral"}
 
@@ -405,16 +430,13 @@ func applyCacheBreakpoints(out *messagesReq) {
 		out.Tools[n-1].CacheControl = mark
 	}
 
-	// 2. First user message's trailing content block. The system
-	// prompt is merged into the first user message in this client, so
-	// caching the trailing block of that message captures system +
-	// initial user setup as a single cache prefix.
-	for i := range out.Messages {
-		if out.Messages[i].Role != "user" {
-			continue
-		}
-		stampLastBlock(out.Messages[i].Content, mark)
-		break
+	// 2. The system prompt is part of the prefix after tools, so its
+	// last block caches tools + system. Without one, the first user
+	// message's trailing block caches the initial setup instead.
+	if n := len(out.System); n > 0 {
+		out.System[n-1].CacheControl = mark
+	} else {
+		stampFirstUserMessage(out.Messages, mark)
 	}
 
 	// 3. Last assistant message's trailing content block. Caches the
@@ -425,6 +447,16 @@ func applyCacheBreakpoints(out *messagesReq) {
 			continue
 		}
 		stampLastBlock(out.Messages[i].Content, mark)
+		break
+	}
+}
+
+func stampFirstUserMessage(messages []msg, mark *cacheControl) {
+	for i := range messages {
+		if messages[i].Role != "user" {
+			continue
+		}
+		stampLastBlock(messages[i].Content, mark)
 		break
 	}
 }
@@ -510,7 +542,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, fmt.Errorf("anthropic chat error: %s", string(body))
+		return gw.ChatCompletionResponse{}, gw.NewUpstreamError(p.Name(), resp.StatusCode, body)
 	}
 	var out messagesResp
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
@@ -543,12 +575,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		}
 	}
 
-	finishReason := "stop"
-	if out.StopReason == "tool_use" {
-		finishReason = "tool_calls"
-	} else if out.StopReason == "max_tokens" {
-		finishReason = "length"
-	}
+	finishReason := claudeFinishReason(out.StopReason)
 
 	choice := gw.Choice{
 		Index:        0,
@@ -610,7 +637,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("anthropic chat error: %s", string(body))
+		return gw.NewUpstreamError(p.Name(), resp.StatusCode, body)
 	}
 
 	reader := bufio.NewReader(resp.Body)
@@ -851,13 +878,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					}
 				}
 
-				// Determine finish reason
-				finishReason := "stop"
-				if stopReason == "tool_use" {
-					finishReason = "tool_calls"
-				} else if stopReason == "max_tokens" {
-					finishReason = "length"
-				}
+				finishReason := claudeFinishReason(stopReason)
 
 				// Send finish reason chunk
 				finishDelta := gw.ChoiceDelta{
@@ -928,6 +949,32 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
 	return gw.EmbeddingsResponse{Embedding: nil}, gw.ErrNotImplemented("embeddings")
+}
+
+// defaultMaxTokens is sent when the caller sets no output limit: the
+// Messages API requires max_tokens.
+const defaultMaxTokens = 8192
+
+// claudeFinishReason maps a Messages API stop_reason to a gateway finish
+// reason (https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
+//   - refusal: the model declined; content_filter is the OpenAI-shaped
+//     reason other adapters use for a refused answer.
+//   - model_context_window_exceeded: the answer is truncated, like
+//     max_tokens.
+//   - pause_turn: a server-tool loop paused and the turn must be resent to
+//     continue. There is no gateway reason for that; length is the closest
+//     (the answer is incomplete and needs a continuation).
+func claudeFinishReason(stopReason string) string {
+	switch stopReason {
+	case "tool_use":
+		return "tool_calls"
+	case "max_tokens", "model_context_window_exceeded", "pause_turn":
+		return "length"
+	case "refusal":
+		return "content_filter"
+	default:
+		return "stop"
+	}
 }
 
 // helper
