@@ -94,6 +94,9 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 	var apiKey string
 	inputKey := strings.TrimSpace(cmd.APIKey)
 	freshKey := inputKey != "" && !isMaskedKeyPlaceholder(inputKey)
+	// named decides both the base URL check and which key row the write
+	// below touches, so the two can never disagree (e.g. on a blank name).
+	named := strings.TrimSpace(cmd.APIKeyName) != ""
 	if freshKey {
 		apiKey = inputKey
 	} else if existingConfig != nil {
@@ -103,7 +106,7 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 	}
 
 	if existingConfig != nil && provider_config.BaseURLChanged(existingConfig.CustomBaseURL, cmd.CustomBaseURL, cmd.DefaultBaseURL) {
-		if err := h.checkBaseURLChange(ctx, cmd.TenantID, existingConfig.ID, freshKey, strings.TrimSpace(cmd.APIKeyName) != ""); err != nil {
+		if err := h.checkBaseURLChange(ctx, cmd.TenantID, existingConfig.ID, freshKey, named); err != nil {
 			return nil, err
 		}
 	}
@@ -159,7 +162,7 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 		return nil, fmt.Errorf("failed to save configuration: %w", err)
 	}
 
-	if inputKey != "" && cmd.APIKeyName != "" {
+	if inputKey != "" && named {
 		weight := cmd.APIKeyWeight
 		if weight <= 0 {
 			weight = 1

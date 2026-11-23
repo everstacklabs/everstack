@@ -437,7 +437,7 @@ type storedKeyRow struct {
 // newConfigureFixture seeds tenant A's openai configuration with the given
 // base URL and key rows. storedURL nil means the column is NULL (the
 // gateway then calls the catalog URL).
-func newConfigureFixture(storedURL *string, rows []storedKeyRow) (*Handler, *fakeConfigs) {
+func newConfigureFixture(storedURL *string, rows []storedKeyRow) (*Handler, *fakeConfigs, *fakeKeys) {
 	configs := &fakeConfigs{rows: map[string]*provider_config.Configuration{
 		cfgA: {ID: cfgA, OrganizationID: strPtr(orgA), ProviderName: "openai", APIKeyEncrypted: storedKey, APIKeySource: "ui",
 			EnabledModels: []string{"gpt-4o"}, CustomBaseURL: storedURL, IsActive: true},
@@ -447,7 +447,7 @@ func newConfigureFixture(storedURL *string, rows []storedKeyRow) (*Handler, *fak
 		id := uuid.NewString()
 		keys.rows[id] = &provider_api_keys.ProviderAPIKey{ID: id, ProviderConfigID: cfgA, KeyName: r.name, KeyEncrypted: storedKey, Weight: 1, IsActive: true, Source: r.source}
 	}
-	return NewHandler(configs, keys, nil), configs
+	return NewHandler(configs, keys, nil), configs, keys
 }
 
 // A request that keeps the stored key must not move it to another host.
@@ -478,11 +478,12 @@ func TestConfigureProviderBaseURLChangeNeedsAFreshKey(t *testing.T) {
 		{name: "fresh named key, no stored key rows", storedURL: strPtr(customURL), rows: nil, reqURL: strPtr(attackerURL), apiKey: "sk-new-key-0123456789", keyName: "new"},
 		{name: "fresh unnamed key, a manual key would follow", storedURL: strPtr(customURL), rows: []storedKeyRow{{"Config API Key", "config"}, {"backup", "manual"}}, reqURL: strPtr(attackerURL), apiKey: "sk-new-key-0123456789", wantErr: ErrBaseURLChangeWithStoredKeys},
 		{name: "fresh named key, the config key would follow", storedURL: strPtr(customURL), rows: configRow, reqURL: strPtr(attackerURL), apiKey: "sk-new-key-0123456789", keyName: "new", wantErr: ErrBaseURLChangeWithStoredKeys},
+		{name: "fresh key, blank name replaces the config key in place", storedURL: strPtr(customURL), rows: configRow, reqURL: strPtr(attackerURL), apiKey: "sk-new-key-0123456789", keyName: "   "},
 		{name: "fresh unnamed key, a manual key, URL unchanged", storedURL: strPtr(customURL), rows: []storedKeyRow{{"backup", "manual"}}, reqURL: strPtr(customURL), apiKey: "sk-new-key-0123456789"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, configs := newConfigureFixture(tc.storedURL, tc.rows)
+			h, configs, keys := newConfigureFixture(tc.storedURL, tc.rows)
 			before := cloneConfig(configs.rows[cfgA])
 			_, err := h.HandleConfigureProvider(context.Background(), provider.ConfigureProviderCommand{
 				TenantID:       orgA,
@@ -496,6 +497,19 @@ func TestConfigureProviderBaseURLChangeNeedsAFreshKey(t *testing.T) {
 			if tc.wantErr == nil {
 				if err != nil {
 					t.Fatalf("err = %v, want success", err)
+				}
+				// Whenever the host moved, no stored secret may be served
+				// against it: every key the configuration now carries must
+				// be the one this request supplied.
+				if provider_config.BaseURLChanged(tc.storedURL, tc.reqURL, catalogURL) {
+					if got := configs.rows[cfgA].APIKeyEncrypted; got == storedKey {
+						t.Fatal("legacy api_key_encrypted still holds the stored secret after a base URL change")
+					}
+					for _, k := range keys.rows {
+						if k.ProviderConfigID == cfgA && k.KeyEncrypted == storedKey {
+							t.Fatalf("key row %q still holds the stored secret after a base URL change", k.KeyName)
+						}
+					}
 				}
 				return
 			}

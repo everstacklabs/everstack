@@ -17,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	providerEvents "github.com/everstacklabs/everstack/internal/events/provider"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	providerspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
@@ -158,31 +159,86 @@ func expectForeignKeyLookup(mock sqlmock.Sqlmock) {
 var keyColumns = []string{"id", "provider_config_id", "key_name", "key_encrypted", "weight", "is_active", "source", "rate_limit_tracking", "created_at", "updated_at"}
 
 // Key events carry the acting user from context, not "".
-func TestToggleAPIKeyRecordsTheCallingUser(t *testing.T) {
-	s, mock, bus := newKeyTestServer(t)
-	now := time.Now()
-	mock.ExpectQuery(`FROM provider_api_keys k\s+JOIN provider_configurations c`).
-		WithArgs(testKeyID, testOrg).
-		WillReturnRows(sqlmock.NewRows(keyColumns).AddRow(testKeyID, testCfgID, "primary", "sk-own-0123456789", 1, true, "manual", []byte("{}"), now, now))
-	mock.ExpectExec(`UPDATE provider_api_keys AS k[\s\S]+FROM provider_configurations AS c\s+WHERE k\.id = \$1 AND c\.id = k\.provider_config_id AND c\.organization_id = \$8`).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-
-	resp, err := s.ToggleAPIKey(tenantCtx(), connect.NewRequest(&providerspb.ToggleAPIKeyRequest{KeyId: testKeyID, IsActive: false}))
-	if err != nil {
-		t.Fatalf("ToggleAPIKey: %v", err)
+func TestKeyRPCsRecordTheCallingUser(t *testing.T) {
+	ownKeyRow := func(mock sqlmock.Sqlmock) {
+		now := time.Now()
+		mock.ExpectQuery(`FROM provider_api_keys k\s+JOIN provider_configurations c`).
+			WithArgs(testKeyID, testOrg).
+			WillReturnRows(sqlmock.NewRows(keyColumns).AddRow(testKeyID, testCfgID, "primary", "sk-own-0123456789", 1, true, "manual", []byte("{}"), now, now))
 	}
-	if resp.Msg.Key.IsActive {
-		t.Fatal("key still active")
+	scopedUpdate := func(mock sqlmock.Sqlmock) {
+		mock.ExpectExec(`UPDATE provider_api_keys AS k[\s\S]+FROM provider_configurations AS c\s+WHERE k\.id = \$1 AND c\.id = k\.provider_config_id AND c\.organization_id = \$8`).
+			WillReturnResult(sqlmock.NewResult(0, 1))
 	}
-	if len(bus.events) != 1 {
-		t.Fatalf("published %d events, want 1", len(bus.events))
+	cases := map[string]struct {
+		expect func(mock sqlmock.Sqlmock)
+		call   func(s *Server) error
+	}{
+		"AddProviderAPIKey": {
+			expect: func(mock sqlmock.Sqlmock) {
+				mock.ExpectExec(`INSERT INTO provider_api_keys`).WillReturnResult(sqlmock.NewResult(0, 1))
+			},
+			call: func(s *Server) error {
+				_, err := s.AddProviderAPIKey(tenantCtx(), connect.NewRequest(&providerspb.AddProviderAPIKeyRequest{
+					ProviderConfigId: testCfgID, KeyName: "second", ApiKey: "sk-own-second-0123456789", Weight: 1,
+				}))
+				return err
+			},
+		},
+		"UpdateAPIKeyWeight": {
+			expect: func(mock sqlmock.Sqlmock) { ownKeyRow(mock); scopedUpdate(mock) },
+			call: func(s *Server) error {
+				_, err := s.UpdateAPIKeyWeight(tenantCtx(), connect.NewRequest(&providerspb.UpdateAPIKeyWeightRequest{KeyId: testKeyID, Weight: 4}))
+				return err
+			},
+		},
+		"ToggleAPIKey": {
+			expect: func(mock sqlmock.Sqlmock) { ownKeyRow(mock); scopedUpdate(mock) },
+			call: func(s *Server) error {
+				_, err := s.ToggleAPIKey(tenantCtx(), connect.NewRequest(&providerspb.ToggleAPIKeyRequest{KeyId: testKeyID, IsActive: false}))
+				return err
+			},
+		},
+		"DeleteProviderAPIKey": {
+			expect: func(mock sqlmock.Sqlmock) {
+				ownKeyRow(mock)
+				mock.ExpectExec(`DELETE FROM provider_api_keys AS k\s+USING provider_configurations AS c`).
+					WithArgs(testKeyID, testOrg).
+					WillReturnResult(sqlmock.NewResult(0, 1))
+			},
+			call: func(s *Server) error {
+				_, err := s.DeleteProviderAPIKey(tenantCtx(), connect.NewRequest(&providerspb.DeleteProviderAPIKeyRequest{KeyId: testKeyID}))
+				return err
+			},
+		},
 	}
-	ev, ok := bus.events[0].(providerEvents.ProviderAPIKeyToggledEvent)
-	if !ok {
-		t.Fatalf("event = %T", bus.events[0])
-	}
-	if ev.UserID != testUser {
-		t.Fatalf("event UserID = %q, want %q", ev.UserID, testUser)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, mock, bus := newKeyTestServer(t)
+			tc.expect(mock)
+			if err := tc.call(s); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if len(bus.events) != 1 {
+				t.Fatalf("published %d events, want 1", len(bus.events))
+			}
+			var userID string
+			switch ev := bus.events[0].(type) {
+			case providerEvents.ProviderAPIKeyAddedEvent:
+				userID = ev.UserID
+			case providerEvents.ProviderAPIKeyWeightUpdatedEvent:
+				userID = ev.UserID
+			case providerEvents.ProviderAPIKeyToggledEvent:
+				userID = ev.UserID
+			case providerEvents.ProviderAPIKeyDeletedEvent:
+				userID = ev.UserID
+			default:
+				t.Fatalf("event = %T", ev)
+			}
+			if userID != testUser {
+				t.Fatalf("event UserID = %q, want %q", userID, testUser)
+			}
+		})
 	}
 }
 
@@ -234,6 +290,55 @@ func TestReloadConfigDeniedOnManagedGateway(t *testing.T) {
 			_, err := s.ReloadConfig(tc.ctx, connect.NewRequest(&providerspb.ReloadConfigRequest{}))
 			if connect.CodeOf(err) != connect.CodePermissionDenied {
 				t.Fatalf("err = %v, want PermissionDenied", err)
+			}
+		})
+	}
+}
+
+// The admin edit sheet resubmits the catalog base URL when the stored one is
+// unset. That is the same upstream host, so a models-only edit (no key) must
+// pass the base URL check; any other URL must not.
+func TestConfigureProviderComparesAgainstTheCatalogDefault(t *testing.T) {
+	// Development catalog loading reads model-catalog/ from the working
+	// directory, so load it from the repository root.
+	t.Chdir(filepath.Join("..", "..", "..", "..", ".."))
+	catalog, err := provider_catalog.New()
+	if err != nil {
+		t.Fatalf("provider_catalog.New: %v", err)
+	}
+	entry, ok := catalog.GetProvider("openai")
+	if !ok || entry.BaseURL == "" {
+		t.Fatalf("catalog has no openai base URL: %+v", entry)
+	}
+
+	cases := []struct {
+		name    string
+		reqURL  string
+		wantArg bool
+	}{
+		{name: "catalog URL resubmitted", reqURL: entry.BaseURL, wantArg: false},
+		{name: "other URL", reqURL: "https://attacker.example.net/v1", wantArg: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, mock, _ := newKeyTestServer(t)
+			s.catalog = catalog
+			now := time.Now()
+			mock.ExpectQuery(`FROM provider_configurations\s+WHERE organization_id = \$1 AND provider_name = \$2`).
+				WithArgs(testOrg, "openai").
+				WillReturnRows(sqlmock.NewRows(configColumns).AddRow(testCfgID, testOrg, "openai", "sk-stored-secret-0123456789", "ui",
+					[]byte(`["gpt-4o"]`), nil, []byte(`{}`), true, now, now, nil, "", false, nil, nil, "static", false, nil, nil))
+			// The accepted request goes on to list the tenant's providers;
+			// that query is left unmocked, so it ends in an internal error
+			// after the base URL check has passed.
+			_, err := s.ConfigureProvider(tenantCtx(), connect.NewRequest(&providerspb.ConfigureProviderRequest{
+				ProviderName:  "openai",
+				EnabledModels: []string{"gpt-4o"},
+				CustomBaseUrl: tc.reqURL,
+			}))
+			gotArg := connect.CodeOf(err) == connect.CodeInvalidArgument
+			if gotArg != tc.wantArg {
+				t.Fatalf("err = %v, want InvalidArgument = %v", err, tc.wantArg)
 			}
 		})
 	}
