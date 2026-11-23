@@ -192,38 +192,39 @@ var (
 // primary if unset (CE single-binary mode where both DBs collapse).
 var cookieSessionAuthDB *sqlx.DB
 
-func databaseDependencyChecks(config *validator.Config) []api.DependencyCheck {
+// dependencyPools are the gateway's already-open database pools. Readiness
+// pings these instead of dialling a fresh connection on every probe, which
+// cost a TCP+auth handshake per check and could exhaust server connection
+// slots under frequent probes.
+type dependencyPools struct {
+	Primary   *sqlx.DB // postgres (or single-mode clickhouse)
+	Analytics *sqlx.DB // clickhouse in hybrid mode
+}
+
+func databaseDependencyChecks(config *validator.Config, pools dependencyPools) []api.DependencyCheck {
 	if config == nil || config.Database == nil {
 		return nil
 	}
 
-	newCheck := func(name string, dbType database.Type, dsn string, required bool) api.DependencyCheck {
+	newCheck := func(name string, pool *sqlx.DB, required bool) api.DependencyCheck {
 		return api.DependencyCheck{
 			Name:     name,
 			Required: required,
 			Check: func(ctx context.Context) error {
-				if strings.TrimSpace(dsn) == "" {
-					return fmt.Errorf("%s DSN is not configured", name)
+				if pool == nil {
+					return fmt.Errorf("%s connection pool not initialized", name)
 				}
 				pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 				defer cancel()
-				conn, err := database.Open(pingCtx, database.Config{Type: dbType, DSN: dsn})
-				if err != nil {
-					return err
-				}
-				defer conn.Close(pingCtx)
-				if conn.RW == nil {
-					return fmt.Errorf("%s connection not initialized", name)
-				}
-				return conn.RW.PingContext(pingCtx)
+				return pool.PingContext(pingCtx)
 			},
 		}
 	}
 
 	if strings.EqualFold(config.Database.Mode, "hybrid") {
 		return []api.DependencyCheck{
-			newCheck("postgres", database.TypePostgres, database.PostgresDSN(config), true),
-			newCheck("clickhouse", database.TypeClickHouse, database.ClickHouseDSN(config), !config.Database.ClickHouse.Optional),
+			newCheck("postgres", pools.Primary, true),
+			newCheck("clickhouse", pools.Analytics, !config.Database.ClickHouse.Optional),
 		}
 	}
 
@@ -231,14 +232,14 @@ func databaseDependencyChecks(config *validator.Config) []api.DependencyCheck {
 	case "memory":
 		return nil
 	case "clickhouse":
-		return []api.DependencyCheck{newCheck("clickhouse", database.TypeClickHouse, database.ClickHouseDSN(config), true)}
+		return []api.DependencyCheck{newCheck("clickhouse", pools.Primary, true)}
 	default:
-		return []api.DependencyCheck{newCheck("postgres", database.TypePostgres, database.PostgresDSN(config), true)}
+		return []api.DependencyCheck{newCheck("postgres", pools.Primary, true)}
 	}
 }
 
-func gatewayDependencyChecks(config *validator.Config, redisClient *cache.RedisClient) []api.DependencyCheck {
-	checks := databaseDependencyChecks(config)
+func gatewayDependencyChecks(config *validator.Config, pools dependencyPools, redisClient *cache.RedisClient) []api.DependencyCheck {
+	checks := databaseDependencyChecks(config, pools)
 	if config == nil || config.Cache == nil || !config.Cache.Redis.Required {
 		return checks
 	}
@@ -1657,7 +1658,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Transactional dependencies participate in readiness. Optional analytics
 	// dependencies remain visible at /debug/health/dependencies but do not take
 	// customer APIs out of service.
-	apis.SetDependencies(gatewayDependencyChecks(config, redisClient))
+	var readinessPools dependencyPools
+	if initRes != nil {
+		if initRes.Primary != nil {
+			readinessPools.Primary = initRes.Primary.RW
+		}
+		readinessPools.Analytics = initRes.Analytics
+	}
+	apis.SetDependencies(gatewayDependencyChecks(config, readinessPools, redisClient))
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
 	serviceRegistry := registry.New()
