@@ -144,6 +144,11 @@ var EnvVarRegistry = []EnvVar{
 		},
 	},
 	{
+		ConfigKey:   "server.config.shutdown_drain_timeout",
+		EnvName:     "EVS_SERVER_SHUTDOWN_DRAIN_TIMEOUT",
+		Description: "How long in-flight HTTP requests may finish after SIGTERM (Go duration, > 0, max 10m)",
+	},
+	{
 		ConfigKey:    "server.config.external_domain",
 		EnvName:      "EVS_SERVER_EXTERNAL_DOMAIN",
 		Description:  "External domain for the server (e.g., api.example.com)",

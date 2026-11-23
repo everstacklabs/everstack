@@ -21,7 +21,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -1666,6 +1665,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		readinessPools.Analytics = initRes.Analytics
 	}
 	apis.SetDependencies(gatewayDependencyChecks(config, readinessPools, redisClient))
+	globalShutdownDrainTimeout = shutdownDrainTimeoutFromConfig(config)
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
 	serviceRegistry := registry.New()
@@ -4105,64 +4105,8 @@ func shouldStartSelfHostedCloudLicensing(managedGateway bool) bool {
 const eventsDrainTimeout = 5 * time.Second
 
 func shutdownServer(ctx context.Context, server *http.Server) error {
-	// Shut down sandbox proxy first (before agents, so in-flight proxy requests drain)
-	if globalSandboxProxyShutdown != nil {
-		fmt.Printf("[Shutdown] Shutting down sandbox proxy...\n")
-		if err := globalSandboxProxyShutdown(ctx); err != nil {
-			logger.WithFields("error", err.Error()).Warn("Error shutting down sandbox proxy")
-		}
-	}
-
-	// Gracefully shut down agent sessions (checkpoint in-flight turns)
-	if globalAgentsShutdown != nil {
-		fmt.Printf("[Shutdown] Shutting down agent sessions...\n")
-		if err := globalAgentsShutdown(ctx); err != nil {
-			logger.WithFields("error", err.Error()).Warn("Error shutting down agent sessions")
-		}
-	}
-
-	// Shutdown OTEL and collector
-	if globalOTELShutdown != nil {
-		fmt.Printf("[Shutdown] Shutting down OpenTelemetry...\n")
-		globalOTELShutdown()
-	}
-	if globalCollectorShutdown != nil {
-		fmt.Printf("[Shutdown] Shutting down embedded collector...\n")
-		if err := globalCollectorShutdown(); err != nil {
-			logger.WithFields("error", err.Error()).Warn("Error shutting down collector")
-		}
-	}
-
-	err := server.Shutdown(ctx)
-	// The bot-activity flush and the event-writer drain are independent, so
-	// they run together: one after the other, their worst cases (15 s and
-	// eventsDrainTimeout) on top of the drains above overran the pod's
-	// termination grace period, and the last one was cut off by SIGKILL.
-	var flushes sync.WaitGroup
-	if globalActivityRecorder != nil {
-		flushes.Add(1)
-		go func() {
-			defer flushes.Done()
-			flushCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			if flushErr := globalActivityRecorder.Stop(flushCtx); flushErr != nil {
-				logger.WithError(flushErr).Warn("bot activity shutdown flush did not finish")
-			}
-		}()
-	}
-	if globalEventsShutdown != nil {
-		flushes.Add(1)
-		go func() {
-			defer flushes.Done()
-			drainCtx, cancel := context.WithTimeout(context.Background(), eventsDrainTimeout)
-			defer cancel()
-			if drainErr := globalEventsShutdown(drainCtx); drainErr != nil {
-				logger.WithFields("error", drainErr.Error()).Error("event writer drain failed; buffered events lost")
-			}
-		}()
-	}
-	flushes.Wait()
-	if err != nil {
+	// Order and budgets live in shutdown.go: HTTP drain first, telemetry last.
+	if err := runShutdownPhases(ctx, gatewayShutdownPhases(server, globalShutdownDrainTimeout)); err != nil {
 		return fmt.Errorf("could not shutdown gracefully: %w", err)
 	}
 	logger.New().Info("server shutdown gracefully")
