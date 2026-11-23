@@ -436,24 +436,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if norm.Stream {
 		// Streaming: mid-stream fallback with per-step timeout/backoff/attempts
 		perfTracker.StartStage(fpmetrics.StageProvider)
-		steps := base.fallbackPlan(ctx)
-		if len(steps) == 0 {
-			steps = []FallbackStep{{Aliases: []string{model}, Strategy: "priority"}}
-		} else {
-			// Ensure primary alias is first in plan if absent
-			hasPrimary := false
-			for _, st := range steps {
-				for _, al := range st.Aliases {
-					if al == model {
-						hasPrimary = true
-						break
-					}
-				}
-			}
-			if !hasPrimary {
-				steps = append([]FallbackStep{{Aliases: []string{model}, Strategy: "priority"}}, steps...)
-			}
-		}
+		// The requested model first, then the fallback plan, each alias at
+		// most once (see streamAttemptPlan).
+		steps := streamAttemptPlan(model, base.fallbackPlan(ctx))
 
 		// Capture usage from the final streaming chunk for metrics recording
 		var streamUsage *gw.Usage
@@ -1456,7 +1441,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 		// priority / round_robin already expanded into single-alias steps
 		for ai, alias := range step.Aliases {
-			if alias == "" || alias == model {
+			if alias == "" || strings.EqualFold(alias, model) {
 				continue
 			}
 			attempts := step.MaxAttempts
@@ -2288,7 +2273,8 @@ func rtconfigFromCtx(ctx context.Context, base *Server) *rtconfig.Service {
 func hasFallbackTarget(plan []FallbackStep, model string) bool {
 	for _, step := range plan {
 		for _, alias := range step.Aliases {
-			if alias != "" && alias != model {
+			// Plan aliases are lower-cased; the requested model is not.
+			if alias != "" && !strings.EqualFold(alias, model) {
 				return true
 			}
 		}

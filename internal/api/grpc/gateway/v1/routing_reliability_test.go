@@ -1,0 +1,228 @@
+package v1
+
+// Streaming and unary routing reliability: plan order, what counts as
+// delivered, step timeouts, fallback gating and observability.
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+)
+
+// routeModel serves one model with a scripted stream: wait firstDelay, send
+// chunks (each after chunkDelay), then return streamErr. fail, when set,
+// fails Chat and ChatStream before anything is sent.
+type routeModel struct {
+	name, model string
+	fail        error
+	chunks      []gw.ChatResponseChunk
+	firstDelay  time.Duration
+	chunkDelay  time.Duration
+	streamErr   error
+
+	mu    sync.Mutex
+	calls int
+}
+
+func (p *routeModel) Name() string                { return p.name }
+func (p *routeModel) SupportsModel(m string) bool { return strings.EqualFold(m, p.model) }
+func (p *routeModel) callCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
+}
+func (p *routeModel) Chat(ctx context.Context, r gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	if p.fail != nil {
+		return gw.ChatCompletionResponse{}, p.fail
+	}
+	return gw.ChatCompletionResponse{ID: "x", Model: p.model, Choices: []gw.Choice{{Message: gw.NewMessage(gw.RoleAssistant, gw.Text("from "+p.model))}}}, nil
+}
+func (p *routeModel) ChatStream(ctx context.Context, r gw.ChatCompletionRequest, on func(gw.ChatResponseChunk) error) error {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	if p.fail != nil {
+		return p.fail
+	}
+	wait := func(d time.Duration) error {
+		if d <= 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(d):
+			return nil
+		}
+	}
+	if err := wait(p.firstDelay); err != nil {
+		return err
+	}
+	chunks := p.chunks
+	if chunks == nil {
+		chunks = textChunks(p.model, "from "+p.model)
+	}
+	for i, c := range chunks {
+		if i > 0 {
+			if err := wait(p.chunkDelay); err != nil {
+				return err
+			}
+		}
+		if err := on(c); err != nil {
+			return err
+		}
+	}
+	return p.streamErr
+}
+func (p *routeModel) Embed(context.Context, gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
+	if p.fail != nil {
+		return gw.EmbeddingsResponse{}, p.fail
+	}
+	return gw.EmbeddingsResponse{Embedding: []float64{1}, Model: p.model}, nil
+}
+
+// textChunks is a role-only opening chunk followed by one text chunk per
+// part, the shape OpenAI-compatible upstreams stream.
+func textChunks(model string, parts ...string) []gw.ChatResponseChunk {
+	out := []gw.ChatResponseChunk{{ID: "c", Model: model, Choices: []gw.ChoiceDelta{{Delta: gw.Message{Role: gw.RoleAssistant}}}}}
+	for _, p := range parts {
+		out = append(out, gw.ChatResponseChunk{ID: "c", Model: model, Choices: []gw.ChoiceDelta{{Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(p))}}})
+	}
+	return out
+}
+
+func routeServer(t *testing.T, fb validator.FallbackConfig, providers ...*routeModel) *Server {
+	t.Helper()
+	fb.Enabled = true
+	cfg := &validator.GatewayConfig{LoadBalancer: validator.LoadBalancerConfig{Fallback: fb}}
+	s := CreateServerWithContext(context.Background(), cfg, &validator.FeaturesConfig{})
+	s.feat.Gateway.EnableStreaming = true
+	for _, p := range providers {
+		s.defaultBundle.Load().reg.Register(p)
+	}
+	return s
+}
+
+// collected is what a client received: the text of every message, and the
+// fallback info of the first one.
+type collected struct {
+	mu       sync.Mutex
+	text     strings.Builder
+	messages int
+	first    *pb.ChatCompletionResponse
+}
+
+func (c *collected) send(r *pb.ChatCompletionResponse) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.first == nil {
+		c.first = r
+	}
+	c.messages++
+	for _, ch := range r.GetChoices() {
+		for _, part := range ch.GetMessage().GetContent() {
+			c.text.WriteString(part.GetText())
+		}
+	}
+	return nil
+}
+
+func (c *collected) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.text.String()
+}
+
+func tenantCtx() context.Context {
+	return contextkeys.WithTenantID(context.Background(), "tenant-1")
+}
+
+func TestStreamAttemptPlanOrder(t *testing.T) {
+	step := func(name string, aliases ...string) FallbackStep {
+		return FallbackStep{Aliases: aliases, Strategy: "priority", Name: name}
+	}
+	cases := []struct {
+		name  string
+		model string
+		plan  []FallbackStep
+		want  [][]string
+	}{
+		{"no plan", "m-primary", nil, [][]string{{"m-primary"}}},
+		{"primary absent", "m-primary", []FallbackStep{step("default_fallback", "m-a"), step("f", "m-b")},
+			[][]string{{"m-primary"}, {"m-a"}, {"m-b"}}},
+		// The bug: the requested model listed in the plan started the
+		// stream at steps[0], the default fallback.
+		{"primary listed later", "m-primary", []FallbackStep{step("default_fallback", "m-a"), step("f", "m-primary"), step("g", "m-b")},
+			[][]string{{"m-primary"}, {"m-a"}, {"m-b"}}},
+		{"primary listed first", "m-primary", []FallbackStep{step("default_fallback", "m-primary"), step("f", "m-a")},
+			[][]string{{"m-primary"}, {"m-a"}}},
+		// Plan aliases are lower-cased; the requested model is not.
+		{"case-insensitive", "GPT-X", []FallbackStep{step("f", "gpt-x"), step("g", "m-a")},
+			[][]string{{"GPT-X"}, {"m-a"}}},
+		{"repeated alias", "m-primary", []FallbackStep{step("f", "m-a"), step("g", "m-a"), step("h", "m-b")},
+			[][]string{{"m-primary"}, {"m-a"}, {"m-b"}}},
+		{"parallel step keeps its other legs", "m-primary", []FallbackStep{{Aliases: []string{"m-primary", "m-a", "m-b"}, Strategy: "parallel"}},
+			[][]string{{"m-primary"}, {"m-a", "m-b"}}},
+	}
+	for _, tc := range cases {
+		got := streamAttemptPlan(tc.model, tc.plan)
+		var aliases [][]string
+		for _, st := range got {
+			aliases = append(aliases, st.Aliases)
+		}
+		if !reflect.DeepEqual(aliases, tc.want) {
+			t.Errorf("%s: plan = %v, want %v", tc.name, aliases, tc.want)
+		}
+	}
+}
+
+func TestFallbackPlanOrdersDefaultThenFactorsByPriority(t *testing.T) {
+	s := routeServer(t, validator.FallbackConfig{
+		Default: validator.FallbackModelConfig{Enabled: true, Model: "M-Default"},
+		Factors: []validator.FallbackFactorConfig{
+			{Name: "second", Priority: 2, Strategy: "priority", Models: models("m-c")},
+			{Name: "first", Priority: 1, Strategy: "priority", TimeoutMs: 7, Models: models("m-a", "m-b")},
+			{Name: "race", Priority: 3, Strategy: "parallel", Models: models("m-d", "m-e")},
+		},
+	})
+	var got []string
+	for _, st := range s.fallbackPlan(tenantCtx()) {
+		got = append(got, st.Name+":"+strings.Join(st.Aliases, ","))
+	}
+	want := []string{"default_fallback:m-default", "first:m-a", "first:m-b", "second:m-c", "race:m-d,m-e"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("fallbackPlan = %v, want %v", got, want)
+	}
+	if !hasFallbackTarget(s.fallbackPlan(tenantCtx()), "m-a") || hasFallbackTarget([]FallbackStep{{Aliases: []string{"gpt-x"}}}, "GPT-X") {
+		t.Fatal("hasFallbackTarget must ignore the requested model, case-insensitively")
+	}
+}
+
+// A streaming request for a model the plan also lists is served by that
+// model, not by the plan's first step.
+func TestStreamServesRequestedModelFirst(t *testing.T) {
+	primary := &routeModel{name: "pp", model: "m-primary"}
+	other := &routeModel{name: "pa", model: "m-a"}
+	s := routeServer(t, validator.FallbackConfig{
+		Default: validator.FallbackModelConfig{Enabled: true, Model: "m-a"},
+		Factors: []validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", Models: models("m-primary")}},
+	}, primary, other)
+	var got collected
+	if err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", true), got.send); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "from m-primary" || other.callCount() != 0 || primary.callCount() != 1 {
+		t.Fatalf("served %q; primary calls %d, default fallback calls %d", got.String(), primary.callCount(), other.callCount())
+	}
+}
