@@ -21,26 +21,43 @@ For a catalog-wide refresh from the same models.dev source used by the current
 catalog, review the allowlist and run:
 
 ```bash
-# Dry run
+# Dry run: prints the path of every file it would add
 node model-catalog/scripts/sync-models-dev.mjs --source /path/to/api.json
 
-# Apply reviewed additions and release-date backfills
+# Add the reviewed new models
 node model-catalog/scripts/sync-models-dev.mjs \
   --source /path/to/api.json \
   --write
 ```
 
+By default the script only adds models the catalog does not have. Existing
+model files are never rewritten, so hand-verified prices, statuses and
+descriptors are safe. Every check that can fail runs before the first file is
+written, so an error leaves the catalog untouched.
+
 The script also accepts:
 
-- `--only <provider[,provider...]>` restricts the run (reconcile, additions
+- `--only <provider[,provider...]>` restricts the run (additions, reconcile
   and deprecation) to the listed catalog provider slugs, for example
   `--only aws-bedrock,vertex-ai`. Unknown slugs are an error.
-- `--additions-only` skips the reconcile pass, so only new allowlisted models
-  are written and existing files are left untouched.
 - `--added-in-version x.y.z` stamps `added_in_version: "x.y.z"` on newly
   written files. Existing files are never stamped.
+- `--reconcile` opts in to updating existing files from models.dev (status,
+  release date, cost, limits, capabilities, modalities). The dry run lists
+  each changed file with its changed top-level keys. Even then:
+  - files whose header has a line starting `# Verified` are skipped unless
+    `--include-verified` is also passed;
+  - `status: "deprecated"` is never changed back;
+  - `cost.long_context`, `cost.cache_write_1h_per_1k` (and any other cost
+    entry models.dev does not carry) and `unsupported_parameters` are kept
+    verbatim; the run aborts rather than drop them.
+- `--deprecate-missing` (requires `--reconcile`) marks full-inventory models
+  models.dev no longer lists as deprecated.
+- `--additions-only` is still accepted; it is now the default behaviour.
 
-Run with `--write` only after reviewing the dry-run output.
+Run with `--write` only after reviewing the dry-run output. When you verify a
+model file against the provider's own documentation, start its header with
+`# Verified <date>.` so a later reconcile leaves it alone.
 
 ## Request controls a model rejects
 

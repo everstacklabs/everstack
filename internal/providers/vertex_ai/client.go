@@ -292,8 +292,9 @@ func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]by
 		genConfig["topK"] = *req.Sampling.TopK
 	}
 	// Gemini on Vertex takes the same thinkingConfig as the Gemini API. Other
-	// publishers (Claude, Llama, Mistral) are left exactly as they were.
-	if isGooglePublisher(req.Model) {
+	// publishers (Claude, Llama, Mistral) and Gemini generations without
+	// thinking are left exactly as they were.
+	if supportsGeminiThinking(req.Model) {
 		google.ApplyThinkingConfig(genConfig, req.Sampling)
 	}
 	vr := vertexRequest{Contents: convertMessages(req.Messages), Tools: convertTools(req.Tools), GenerationConfig: genConfig}
@@ -363,6 +364,21 @@ func buildEndpoint(baseURL string, model string, stream bool) (string, error) {
 // (Gemini) model on Vertex.
 func isGooglePublisher(model string) bool {
 	return strings.HasPrefix(resolveModelPath(model), "publishers/google/")
+}
+
+// supportsGeminiThinking reports whether a model id is a Google model that
+// accepts thinkingConfig. Gemini 1.x and 2.0 predate thinking: they used to
+// ignore reasoning fields silently, and sending thinkingConfig to them would
+// turn a working call into an upstream 400, so they keep getting none.
+func supportsGeminiThinking(model string) bool {
+	if !isGooglePublisher(model) {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(model))
+	if i := strings.LastIndexByte(name, '/'); i >= 0 {
+		name = name[i+1:]
+	}
+	return !strings.HasPrefix(name, "gemini-1.") && !strings.HasPrefix(name, "gemini-2.0")
 }
 
 func resolveModelPath(model string) string {

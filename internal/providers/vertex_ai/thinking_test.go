@@ -73,3 +73,24 @@ func TestBuildRequestLeavesNonGeminiPublishersUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildRequestSkipsThinkingConfigForPreThinkingGemini(t *testing.T) {
+	budget := 2048
+	sampling := gw.SamplingParams{ReasoningEffort: "high", ReasoningBudget: &budget}
+	for _, model := range []string{
+		"gemini-1.5-pro",
+		"gemini-1.0-pro",
+		"gemini-2.0-flash",
+		"gemini-2.0-flash-lite-001",
+		"publishers/google/models/gemini-1.5-pro",
+	} {
+		if config := generationConfigFor(t, model, sampling); config["thinkingConfig"] != nil {
+			t.Fatalf("%s: thinkingConfig = %v, want none for a model without thinking", model, config["thinkingConfig"])
+		}
+	}
+	for _, model := range []string{"gemini-4-argon", "gemini-2.5-pro", "publishers/google/models/gemini-4-argon"} {
+		if _, ok := generationConfigFor(t, model, sampling)["thinkingConfig"].(map[string]interface{}); !ok {
+			t.Fatalf("%s: want thinkingConfig for a thinking-capable Gemini model", model)
+		}
+	}
+}

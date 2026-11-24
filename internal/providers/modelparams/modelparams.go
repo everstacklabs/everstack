@@ -35,7 +35,7 @@ func DropUnsupported(cache *catalog.Cache, provider string, req *gw.ChatCompleti
 	if cache == nil || req == nil {
 		return nil
 	}
-	definition, ok := cache.ResolveModel(provider, req.Model)
+	definition, ok := resolveModel(cache, provider, req.Model)
 	if !ok || definition == nil || len(definition.UnsupportedParameters) == 0 {
 		return nil
 	}
@@ -76,4 +76,83 @@ func DropUnsupported(cache *catalog.Cache, provider string, req *gw.ChatCompleti
 		).Debug("gateway: dropped request parameters the model does not support")
 	}
 	return dropped
+}
+
+// providerKeyAliases maps an adapter's Name(), which telemetry depends on and
+// must not change, to its catalog provider key where the two differ. The
+// Gemini API adapter reports "gemini" but its catalog directory is "google".
+var providerKeyAliases = map[string]string{
+	"gemini": "google",
+}
+
+// CatalogProviderKey returns the catalog provider key for an adapter name.
+func CatalogProviderKey(provider string) string {
+	key := strings.ToLower(strings.TrimSpace(provider))
+	if alias, ok := providerKeyAliases[key]; ok {
+		return alias
+	}
+	return key
+}
+
+// bedrockRegionPrefixes are the geography segments AWS Bedrock puts in front
+// of a model id to form a cross-region inference profile id
+// ("us.anthropic.claude-fable-5-2" -> "anthropic.claude-fable-5-2").
+var bedrockRegionPrefixes = []string{"us", "us-gov", "eu", "apac", "jp", "au", "ca", "global"}
+
+// resolveModel finds the catalog entry whose unsupported_parameters apply to
+// a request. It first runs the catalog's own ResolveModel (exact id, variant
+// marker, dated snapshot) and only when that finds nothing tries the forms a
+// hosting provider puts on the same model:
+//
+//   - aws-bedrock: a cross-region inference profile id, with one leading
+//     region segment removed;
+//   - vertex-ai: a bare or pinned Claude id, with any "@version" replaced by
+//     "@default" (or "@default" appended when there is no "@").
+//
+// These rules live here rather than in catalog.ResolveModel on purpose: a
+// regional Bedrock profile is priced differently from the base model, so
+// cost calculation must not inherit this mapping. Dropping a parameter the
+// model rejects is correct whatever the region, so the filter can.
+func resolveModel(cache *catalog.Cache, provider, model string) (*catalog.ModelDefinition, bool) {
+	provider = CatalogProviderKey(provider)
+	if definition, ok := cache.ResolveModel(provider, model); ok {
+		return definition, true
+	}
+	candidate, ok := hostedModelCandidate(provider, model)
+	if !ok {
+		return nil, false
+	}
+	return cache.ResolveModel(provider, candidate)
+}
+
+// hostedModelCandidate rewrites a hosted model id into the catalog's form for
+// the providers that need it, reporting false when no rewrite applies.
+func hostedModelCandidate(provider, model string) (string, bool) {
+	model = strings.TrimSpace(model)
+	switch provider {
+	case "aws-bedrock":
+		region, rest, found := strings.Cut(model, ".")
+		if !found || rest == "" {
+			return "", false
+		}
+		for _, prefix := range bedrockRegionPrefixes {
+			if strings.EqualFold(region, prefix) {
+				return rest, true
+			}
+		}
+		return "", false
+	case "vertex-ai":
+		base := catalog.StripModelVariant(model)
+		if base == "" {
+			return "", false
+		}
+		if i := strings.IndexByte(base, '@'); i >= 0 {
+			if i == 0 || strings.EqualFold(base[i:], "@default") {
+				return "", false
+			}
+			base = base[:i]
+		}
+		return base + "@default", true
+	}
+	return "", false
 }

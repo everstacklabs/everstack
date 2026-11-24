@@ -1,20 +1,36 @@
 #!/usr/bin/env node
 
 // Usage: node sync-models-dev.mjs --source <api.json> [--write]
-//          [--only <provider[,provider...]>] [--additions-only]
-//          [--added-in-version <x.y.z>] [--deprecate-missing]
+//          [--only <provider[,provider...]>] [--added-in-version <x.y.z>]
+//          [--reconcile [--include-verified] [--deprecate-missing]]
 //
-// --only restricts the run (reconcile, additions and deprecation) to the
+// By default the script only ADDS models the catalog does not have yet:
+// existing model files are never read for rewriting, so curated prices,
+// statuses and descriptors stay exactly as they are. Without --write it is a
+// dry run that prints the path of every file it would add or change.
+//
+// --only restricts the run (additions, reconcile and deprecation) to the
 // listed catalog provider slugs, e.g. --only aws-bedrock,vertex-ai. Unknown
 // slugs are an error. Without it every provider is processed.
-// --additions-only skips the reconcile pass over existing model files, so only
-// new allowlisted models are written and curated prices, statuses and
-// descriptors on existing files are left untouched.
 // --added-in-version stamps `added_in_version: "<x.y.z>"` on newly written
 // files (the field is not touched on existing files).
+// --additions-only is accepted for compatibility; it is now the default.
 //
-// Reconcile preserves a hand-written `unsupported_parameters` block exactly
-// (models.dev has no equivalent) and aborts rather than alter it.
+// --reconcile opts in to rewriting EXISTING files from models.dev (status,
+// release date, cost, limits, capabilities, modalities). The dry run then
+// lists the changed top-level keys per file. Even with --reconcile:
+//   - a file whose header has a line starting `# Verified` is skipped unless
+//     --include-verified is also passed (hand-verified data wins);
+//   - `status: "deprecated"` is never changed back;
+//   - cost keys models.dev does not carry (`long_context`,
+//     `cache_write_1h_per_1k`, ...) are kept, and a hand-written
+//     `unsupported_parameters` block is kept verbatim; the run aborts rather
+//     than drop any of them.
+// --deprecate-missing (requires --reconcile) marks full-inventory models that
+// models.dev no longer lists as deprecated; review the dry run first.
+//
+// Every check that can fail runs before the first file is written, so an
+// error leaves the catalog untouched.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -322,7 +338,17 @@ const shouldWrite = args.includes("--write");
 // embeddings, moderation) that the upstream text-generation feed never
 // contains. Opt in deliberately after reviewing the printed list.
 const shouldDeprecateMissing = args.includes("--deprecate-missing");
-const additionsOnly = args.includes("--additions-only");
+const shouldReconcile = args.includes("--reconcile");
+const includeVerified = args.includes("--include-verified");
+if (args.includes("--additions-only") && shouldReconcile) {
+  throw new Error("--additions-only and --reconcile are mutually exclusive");
+}
+if (includeVerified && !shouldReconcile) {
+  throw new Error("--include-verified requires --reconcile");
+}
+if (shouldDeprecateMissing && !shouldReconcile) {
+  throw new Error("--deprecate-missing requires --reconcile");
+}
 const addedInVersionIndex = args.indexOf("--added-in-version");
 const addedInVersion =
   addedInVersionIndex >= 0 ? args[addedInVersionIndex + 1] : undefined;
@@ -359,9 +385,13 @@ const source = sourcePath
       return response.json();
     });
 
+// Plan every write first. Anything that throws does so here, before the
+// catalog is touched; the write phase below only writes planned contents.
 const added = [];
 const updated = [];
 const deprecated = [];
+const skippedVerified = [];
+const writes = new Map();
 
 for (const [provider, sourceProvider] of Object.entries(sourceProviders)) {
   if (onlyProviders && !onlyProviders.has(provider)) continue;
@@ -371,37 +401,45 @@ for (const [provider, sourceProvider] of Object.entries(sourceProviders)) {
   }
 
   const modelsDir = path.join(providersDir, provider, "models");
-  fs.mkdirSync(modelsDir, { recursive: true });
-
   const existing = new Map();
-  for (const filename of fs
-    .readdirSync(modelsDir)
-    .filter((name) => name.endsWith(".yaml"))) {
-    const filePath = path.join(modelsDir, filename);
-    const contents = fs.readFileSync(filePath, "utf8");
-    const modelName = readModelName(contents);
-    if (modelName) existing.set(modelName, { filePath, contents });
+  if (fs.existsSync(modelsDir)) {
+    for (const filename of fs
+      .readdirSync(modelsDir)
+      .filter((name) => name.endsWith(".yaml"))) {
+      const filePath = path.join(modelsDir, filename);
+      const contents = fs.readFileSync(filePath, "utf8");
+      const modelName = readModelName(contents);
+      if (modelName) existing.set(modelName, { filePath, contents });
+    }
   }
 
-  // Reconcile every exact upstream match, including prices, limits,
+  // Reconcile (opt-in) every exact upstream match, including prices, limits,
   // capabilities, modalities, and model-scoped parameter metadata.
-  for (const [modelName, file] of additionsOnly ? [] : existing) {
+  for (const [modelName, file] of shouldReconcile ? existing : []) {
+    if (!includeVerified && hasVerifiedHeader(file.contents)) {
+      skippedVerified.push(file.filePath);
+      continue;
+    }
     const model = getSourceModel(provider, modelName, sourceModels);
     if (!model) {
       if (shouldDeprecateMissing && fullInventoryProviders.has(provider)) {
         const next = setTopLevelScalar(file.contents, "status", "deprecated");
         if (next !== file.contents) {
-          deprecated.push(`${provider}/${modelName}`);
-          if (shouldWrite) fs.writeFileSync(file.filePath, next);
+          deprecated.push({ filePath: file.filePath, keys: ["status"] });
+          planWrite(file.filePath, next);
         }
       }
       continue;
     }
 
     const next = reconcileModel(provider, modelName, file.contents, model);
-    if (next === file.contents) continue;
-    updated.push(`${provider}/${modelName}`);
-    if (shouldWrite) fs.writeFileSync(file.filePath, next);
+    // A rewrite that only moves blank lines is churn, not a change.
+    if (withoutBlankLines(next) === withoutBlankLines(file.contents)) continue;
+    updated.push({
+      filePath: file.filePath,
+      keys: changedTopLevelKeys(file.contents, next),
+    });
+    planWrite(file.filePath, next);
   }
 
   const candidateModels = fullInventoryProviders.has(provider)
@@ -439,21 +477,86 @@ for (const [provider, sourceProvider] of Object.entries(sourceProviders)) {
     if (fs.existsSync(filePath)) {
       throw new Error(`catalog path collision at ${filePath}`);
     }
-    added.push(`${provider}/${modelName}`);
-    if (shouldWrite)
-      fs.writeFileSync(filePath, renderModel(provider, modelName, model));
+    added.push({ filePath, keys: [] });
+    planWrite(filePath, renderModel(provider, modelName, model));
   }
 }
 
-console.log(
-  `${shouldWrite ? "Updated" : "Would update"} ${updated.length} existing models`,
-);
-console.log(
-  `${shouldWrite ? "Marked" : "Would mark"} ${deprecated.length} models deprecated`,
-);
-for (const model of deprecated) console.log(`  deprecate ${model}`);
-console.log(`${shouldWrite ? "Added" : "Would add"} ${added.length} models`);
-for (const model of added) console.log(`  ${model}`);
+if (shouldWrite) {
+  for (const [filePath, contents] of writes) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, contents);
+  }
+}
+
+const verb = (dry, done) => (shouldWrite ? done : dry);
+console.log(`${verb("Would add", "Added")} ${added.length} models`);
+for (const entry of added) console.log(`  add ${displayPath(entry.filePath)}`);
+if (shouldReconcile) {
+  console.log(
+    `${verb("Would update", "Updated")} ${updated.length} existing models`,
+  );
+  for (const entry of updated) {
+    console.log(
+      `  update ${displayPath(entry.filePath)}: ${entry.keys.join(", ")}`,
+    );
+  }
+  console.log(
+    `${verb("Would mark", "Marked")} ${deprecated.length} models deprecated`,
+  );
+  for (const entry of deprecated) {
+    console.log(`  deprecate ${displayPath(entry.filePath)}`);
+  }
+  console.log(
+    `Skipped ${skippedVerified.length} verified files` +
+      (skippedVerified.length > 0 ? " (pass --include-verified to reconcile them)" : ""),
+  );
+} else {
+  console.log("Existing models left untouched (pass --reconcile to update them)");
+}
+
+function planWrite(filePath, contents) {
+  if (writes.has(filePath)) {
+    throw new Error(`two planned writes target ${filePath}`);
+  }
+  writes.set(filePath, contents);
+}
+
+function withoutBlankLines(contents) {
+  return contents
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .join("\n");
+}
+
+function displayPath(filePath) {
+  return path.relative(catalogDir, filePath);
+}
+
+// The header is the run of comment lines at the top of a model file.
+function hasVerifiedHeader(contents) {
+  for (const line of contents.split("\n")) {
+    if (!line.startsWith("#")) return false;
+    if (line.startsWith("# Verified")) return true;
+  }
+  return false;
+}
+
+function topLevelKeys(contents) {
+  const keys = [];
+  for (const line of contents.split("\n")) {
+    const match = line.match(/^([A-Za-z_][\w-]*):/);
+    if (match) keys.push(match[1]);
+  }
+  return keys;
+}
+
+function changedTopLevelKeys(before, after) {
+  const keys = new Set([...topLevelKeys(before), ...topLevelKeys(after)]);
+  return [...keys].filter(
+    (key) => topLevelBlock(before, key) !== topLevelBlock(after, key),
+  );
+}
 
 function getSourceModel(provider, modelName, sourceModels) {
   const override = sourceModelOverrides[`${provider}/${modelName}`];
@@ -571,7 +674,11 @@ function renderModel(provider, modelName, model) {
 
 function reconcileModel(provider, modelName, contents, model) {
   let next = contents;
-  next = setTopLevelScalar(next, "status", modelStatus(modelName, model));
+  // A deprecation is a deliberate catalog decision; models.dev reporting the
+  // model as live again never reverses it.
+  if (readTopLevelScalar(contents, "status") !== "deprecated") {
+    next = setTopLevelScalar(next, "status", modelStatus(modelName, model));
+  }
   if (model.release_date) {
     next = setTopLevelScalar(
       next,
@@ -580,7 +687,11 @@ function reconcileModel(provider, modelName, contents, model) {
       "status",
     );
   }
-  next = replaceTopLevelBlock(next, "cost", renderCost(model));
+  next = replaceTopLevelBlock(
+    next,
+    "cost",
+    renderCost(model).concat(curatedCostLines(contents)),
+  );
   next = replaceTopLevelBlock(next, "limits", renderLimits(model));
   next = replaceTopLevelBlock(next, "capabilities", [
     "capabilities:",
@@ -616,7 +727,60 @@ function reconcileModel(provider, modelName, contents, model) {
       `${provider}/${modelName}: reconcile would change unsupported_parameters`,
     );
   }
+  // Hand-verified cost detail models.dev does not carry must survive.
+  for (const key of ["long_context", "cache_write_1h_per_1k"]) {
+    const was = costSubBlock(contents, key);
+    if (was !== undefined && was !== costSubBlock(next, key)) {
+      throw new Error(`${provider}/${modelName}: reconcile would change cost.${key}`);
+    }
+  }
   return next;
+}
+
+// curatedCostLines returns the lines of every cost entry renderCost does not
+// produce (long_context, cache_write_1h_per_1k, ...), nested lines included,
+// so reconcile can carry them over verbatim.
+function curatedCostLines(contents) {
+  // Cost keys renderCost emits; every other cost entry is curated by hand.
+  const generatedCostKeys = new Set([
+    "input_per_1k",
+    "output_per_1k",
+    "cache_read_per_1k",
+    "cache_write_per_1k",
+  ]);
+  const block = topLevelBlock(contents, "cost");
+  if (!block) return [];
+  const kept = [];
+  let keeping = false;
+  for (const line of block.split("\n").slice(1)) {
+    const entry = line.match(/^ {2}([A-Za-z_][\w-]*):/);
+    if (entry) keeping = !generatedCostKeys.has(entry[1]);
+    else if (!/^ {3,}/.test(line)) keeping = false;
+    if (keeping && line.trim() !== "") kept.push(line);
+  }
+  return kept;
+}
+
+function costSubBlock(contents, key) {
+  const block = topLevelBlock(contents, "cost");
+  if (!block) return undefined;
+  const lines = block.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`  ${key}:`));
+  if (start < 0) return undefined;
+  let end = start + 1;
+  while (end < lines.length && /^ {3,}/.test(lines[end])) end++;
+  return lines.slice(start, end).join("\n");
+}
+
+function readTopLevelScalar(contents, key) {
+  const match = contents.match(
+    new RegExp(`^${escapeRegExp(key)}:\\s*(.+?)\\s*$`, "m"),
+  );
+  if (!match) return undefined;
+  const value = match[1];
+  if (value.startsWith('"')) return JSON.parse(value);
+  if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1);
+  return value;
 }
 
 function topLevelBlock(contents, key) {
