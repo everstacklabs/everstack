@@ -1,7 +1,7 @@
 name: gpt-4.1-mini-2025-04-14
 display_name: GPT 4.1 Mini 2025 04 14
 family: gpt-4
-status: stable
+status: deprecated
 limits:
     max_tokens: 128000
     max_completion_tokens: 16384
@@ -37,3 +37,4 @@ parameters:
   - key: "seed"
     display_name: "Seed"
     type: "integer"
+notes: "Deprecated by OpenAI on 2026-10-14; shuts down 2027-01-14. Migrate to gpt-6-luna."

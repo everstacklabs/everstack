@@ -1,7 +1,7 @@
 name: "claude-opus-4-5-20251101"
 display_name: "Claude Opus 4.5"
 family: "claude-4"
-status: "stable"
+status: "deprecated"
 release_date: "2025-11-24"
 
 cost:
@@ -72,3 +72,4 @@ variants:
     description: "Deeper reasoning for complex analysis and coding."
     parameters:
       reasoning_effort: "high"
+notes: "Deprecated by Anthropic on 2026-11-23; retires 2027-01-22. Migrate to claude-opus-5-5."

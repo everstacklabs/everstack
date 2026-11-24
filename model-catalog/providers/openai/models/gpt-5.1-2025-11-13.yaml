@@ -1,7 +1,7 @@
 name: gpt-5.1-2025-11-13
 display_name: GPT 5.1 2025 11 13
 family: gpt-5
-status: stable
+status: deprecated
 limits:
     max_tokens: 128000
     max_completion_tokens: 16384
@@ -28,3 +28,4 @@ parameters:
     display_name: "Verbosity"
     type: "enum"
     options: ["low","medium","high"]
+notes: "Deprecated by OpenAI on 2026-10-01; shuts down 2027-04-01. Migrate to gpt-6-sol."

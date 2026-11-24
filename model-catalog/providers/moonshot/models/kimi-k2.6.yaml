@@ -1,7 +1,7 @@
 name: "kimi-k2.6"
 display_name: "Kimi K2.6"
 family: "kimi-k2.6"
-status: "stable"
+status: "deprecated"
 release_date: "2026-04-21"
 
 cost:
@@ -62,3 +62,4 @@ parameters:
   - key: "seed"
     display_name: "Seed"
     type: "integer"
+notes: "Moonshot closed the K2 series to newly registered users on 2026-10-31 and plans to retire all K2 models by the end of December 2026. Migrate to kimi-k3.1-pro."

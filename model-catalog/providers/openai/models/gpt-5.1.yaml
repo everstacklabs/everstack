@@ -1,7 +1,7 @@
 name: "gpt-5.1"
 display_name: "GPT-5.1"
 family: "gpt-5"
-status: "stable"
+status: "deprecated"
 release_date: "2025-11-13"
 
 cost:
@@ -59,3 +59,4 @@ variants:
     description: "Deeper reasoning for complex analysis and coding."
     parameters:
       reasoning_effort: "high"
+notes: "Deprecated by OpenAI on 2026-10-01; shuts down 2027-04-01. Migrate to gpt-6-sol."

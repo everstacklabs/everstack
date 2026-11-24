@@ -1,5 +1,18 @@
 #!/usr/bin/env node
 
+// Usage: node sync-models-dev.mjs --source <api.json> [--write]
+//          [--only <provider[,provider...]>] [--additions-only]
+//          [--added-in-version <x.y.z>] [--deprecate-missing]
+//
+// --only restricts the run (reconcile, additions and deprecation) to the
+// listed catalog provider slugs, e.g. --only aws-bedrock,vertex-ai. Unknown
+// slugs are an error. Without it every provider is processed.
+// --additions-only skips the reconcile pass over existing model files, so only
+// new allowlisted models are written and curated prices, statuses and
+// descriptors on existing files are left untouched.
+// --added-in-version stamps `added_in_version: "<x.y.z>"` on newly written
+// files (the field is not touched on existing files).
+
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +65,56 @@ const fullInventoryProviders = new Set([
   "zai",
 ]);
 
+// Providers whose adapters translate the normalized reasoning_effort setting
+// into their native request format. Restored verbatim from d21619be1/172200fd8:
+// these match the providers whose existing model files carry effort `variants:`
+// blocks (anthropic, azure-openai, cerebras, ... xai). aws-bedrock, vertex-ai,
+// qwen and zai have none, so they are deliberately absent.
+const effortVariantProviders = new Set([
+  "anthropic",
+  "azure-openai",
+  "cerebras",
+  "cohere",
+  "deepseek",
+  "fireworks",
+  "google",
+  "groq",
+  "huggingface",
+  "minimax",
+  "mistral",
+  "moonshot",
+  "nvidia-nim",
+  "openai",
+  "openrouter",
+  "perplexity",
+  "together",
+  "xai",
+]);
+
+// Budget and toggle controls are only published when the provider adapter
+// translates them to its native API. This avoids rendering settings that are
+// accepted by the UI but silently discarded at runtime.
+const reasoningBudgetProviders = new Set([
+  "anthropic",
+  "cohere",
+  "google",
+  "qwen",
+]);
+const reasoningToggleProviders = new Set([
+  "anthropic",
+  "cohere",
+  "google",
+  "qwen",
+]);
+
+// Alibaba documents these open Qwen models as supporting thinking only on
+// streaming requests. Keep the constraint in catalog metadata so the UI can
+// explain it and the runtime can reject an incompatible synchronous request.
+const qwenStreamingOnlyReasoningModels = new Set([
+  "qwen3-235b-a22b",
+  "qwen3-32b",
+]);
+
 // Provider-compatible additions for deployment-scoped and meta providers.
 const additions = {
   anthropic: [
@@ -66,6 +129,8 @@ const additions = {
     "anthropic.claude-sonnet-5",
     "anthropic.claude-opus-5",
     "xai.grok-4.6",
+    "anthropic.claude-haiku-5-5",
+    "anthropic.claude-fable-5-2",
   ],
   "azure-openai": ["gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra"],
   cohere: ["command-a-plus-05-2026", "north-mini-code-1-0"],
@@ -84,6 +149,13 @@ const additions = {
     "accounts/fireworks/models/qwen3p8-max",
     "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
     "accounts/fireworks/models/muse-glimmer-30b",
+    "accounts/fireworks/models/muse-spark-open",
+    "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast",
+    "accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot",
+    "accounts/fireworks/routers/deepseek-flash-latest",
+    "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+    "accounts/fireworks/models/minimax-m3p1-flash",
+    "accounts/fireworks/models/kimi-k3p1-pro",
   ],
   google: [
     "gemini-3.5-flash",
@@ -102,6 +174,12 @@ const additions = {
     "deepseek-ai/DeepSeek-V4-Flash-0731",
     "deepseek-ai/DeepSeek-V4-Pro-0813",
     "Qwen/Qwen3.8-2.4T-A95B",
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "MiniMaxAI/MiniMax-M3.1-Flash",
+    "moonshotai/Kimi-K3.1-Pro",
+    "tencent/Hy4",
+    "thinkingmachines/Inkling-2-Small",
+    "tencent/Hy4-flash",
   ],
   minimax: ["MiniMax-M3"],
   moonshot: ["kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k3"],
@@ -115,6 +193,8 @@ const additions = {
     "deepseek-ai/deepseek-v4-flash-0731",
     "meta/muse-glimmer-30b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "minimaxai/minimax-m3.1-flash",
   ],
   openai: [
     "gpt-realtime-2.1",
@@ -177,6 +257,15 @@ const additions = {
     "Qwen/Qwen3.7-Max",
     "deepseek-ai/DeepSeek-V4-Flash-0731",
     "deepseek-ai/DeepSeek-V4-Pro-0813",
+    "reflection/Beam-1.0-501B-A23B",
+    "nvidia/NVIDIA-Nemotron-3.5-Super-VL",
+    "meta-models/Muse-Spark-Open-816B-A42B",
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "MiniMaxAI/MiniMax-M3.1-Flash",
+    "moonshotai/Kimi-K3.1-Pro",
+    "tencent/Hy4",
+    "thinkingmachines/Inkling-2-Small",
+    "Qwen/Qwen4-Max",
   ],
   "vertex-ai": [
     "claude-fable-5@default",
@@ -188,6 +277,12 @@ const additions = {
     "gemini-3.5-flash-lite",
     "gemini-3.6-flash",
     "gemini-3.7-flash",
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "claude-haiku-5-5@default",
+    "claude-fable-5-2@default",
   ],
   xai: ["grok-4.5"],
 };
@@ -213,8 +308,29 @@ const shouldWrite = args.includes("--write");
 // embeddings, moderation) that the upstream text-generation feed never
 // contains. Opt in deliberately after reviewing the printed list.
 const shouldDeprecateMissing = args.includes("--deprecate-missing");
+const additionsOnly = args.includes("--additions-only");
+const addedInVersionIndex = args.indexOf("--added-in-version");
+const addedInVersion =
+  addedInVersionIndex >= 0 ? args[addedInVersionIndex + 1] : undefined;
+if (addedInVersionIndex >= 0 && !/^\d+\.\d+\.\d+$/.test(addedInVersion ?? "")) {
+  throw new Error("--added-in-version requires a x.y.z version");
+}
 const sourceIndex = args.indexOf("--source");
 const sourcePath = sourceIndex >= 0 ? args[sourceIndex + 1] : undefined;
+
+const onlyIndex = args.indexOf("--only");
+const onlyValue = onlyIndex >= 0 ? args[onlyIndex + 1] : undefined;
+if (onlyIndex >= 0 && (!onlyValue || onlyValue.startsWith("--"))) {
+  throw new Error("--only requires a comma-separated provider list");
+}
+const onlyProviders = onlyValue
+  ? new Set(onlyValue.split(",").map((name) => name.trim()).filter(Boolean))
+  : undefined;
+for (const name of onlyProviders ?? []) {
+  if (!(name in sourceProviders)) {
+    throw new Error(`--only: unknown provider ${name}`);
+  }
+}
 
 if (sourceIndex >= 0 && !sourcePath) {
   throw new Error("--source requires a JSON file path");
@@ -234,6 +350,7 @@ const updated = [];
 const deprecated = [];
 
 for (const [provider, sourceProvider] of Object.entries(sourceProviders)) {
+  if (onlyProviders && !onlyProviders.has(provider)) continue;
   const sourceModels = source[sourceProvider]?.models;
   if (!sourceModels) {
     throw new Error(`models.dev provider ${sourceProvider} is missing`);
@@ -254,7 +371,7 @@ for (const [provider, sourceProvider] of Object.entries(sourceProviders)) {
 
   // Reconcile every exact upstream match, including prices, limits,
   // capabilities, modalities, and model-scoped parameter metadata.
-  for (const [modelName, file] of existing) {
+  for (const [modelName, file] of additionsOnly ? [] : existing) {
     const model = getSourceModel(provider, modelName, sourceModels);
     if (!model) {
       if (shouldDeprecateMissing && fullInventoryProviders.has(provider)) {
@@ -414,6 +531,12 @@ function renderModel(provider, modelName, model) {
     lines.push(`notes: ${quote(model.description)}`);
   }
 
+  // New models get generated parameter descriptors so the Parameters tab is
+  // not empty; reconcile never regenerates them afterwards.
+  const metadata = renderParameterMetadata(provider, model);
+  if (metadata.length > 0) lines.push(...metadata);
+  if (addedInVersion) lines.push(`added_in_version: ${quote(addedInVersion)}`);
+
   return `${lines.join("\n")}\n`;
 }
 
@@ -442,14 +565,17 @@ function reconcileModel(provider, modelName, contents, model) {
     `  output: ${JSON.stringify(model.modalities?.output ?? ["text"])}`,
   ]);
 
-  for (const key of ["structured_output", "parameters", "variants"]) {
-    next = removeTopLevelBlock(next, key);
-  }
-  // Regenerate rather than only strip: the Parameters tab is driven by these
-  // descriptors, so a sync that dropped them would empty it for every model.
-  const metadata = renderParameterMetadata(provider, model);
-  if (metadata.length > 0) {
-    next = `${next.trimEnd()}\n\n${metadata.join("\n")}\n`;
+  // Parameter metadata is generate-once, preserve-thereafter (see d21619be1):
+  // curated descriptors carry a per-provider capability matrix this emitter
+  // does not encode, so a model that already has them keeps them verbatim.
+  const hasCuratedMetadata = ["structured_output", "parameters", "variants"].some(
+    (key) => topLevelBlockPresent(next, key),
+  );
+  if (!hasCuratedMetadata) {
+    const metadata = renderParameterMetadata(provider, model);
+    if (metadata.length > 0) {
+      next = `${next.trimEnd()}\n\n${metadata.join("\n")}\n`;
+    }
   }
   return next;
 }
@@ -522,6 +648,14 @@ function replaceTopLevelBlock(contents, key, lines) {
     return next.replace(metadataAnchor, `${block}\n\n$&`);
   }
   return `${next.trimEnd()}\n\n${block}\n`;
+}
+
+function topLevelBlockPresent(contents, key) {
+  return new RegExp(`^${escapeRegExp(key)}:`, "m").test(contents);
+}
+
+function titleCase(value) {
+  return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 function removeTopLevelBlock(contents, key) {
