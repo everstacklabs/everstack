@@ -6,6 +6,7 @@ package v1
 import (
 	"context"
 	"errors"
+	"net"
 	"reflect"
 	"strings"
 	"sync"
@@ -386,6 +387,49 @@ func TestBackoffAbandonedWhenClientCancels(t *testing.T) {
 		}
 		if flaky.callCount() != 1 || later.callCount() != 0 {
 			t.Fatalf("stream=%v: attempts after cancel: retried %d, next target %d", stream, flaky.callCount(), later.callCount())
+		}
+	}
+}
+
+// Fallback answers upstream trouble (429, 5xx, timeouts, connection
+// failures, a rejected key after rotation), never a request error: the next
+// model gets the same request, fails the same way, and every attempt is
+// charged.
+func TestFallbackGatedOnErrorClass(t *testing.T) {
+	_, dialErr := net.Dial("tcp", "127.0.0.1:1")
+	if dialErr == nil {
+		t.Skip("port 1 accepted a connection")
+	}
+	cases := []struct {
+		name     string
+		err      error
+		fallback bool
+	}{
+		{"400 invalid request", gw.NewUpstreamError("pp", 400, []byte(`{"error":{"message":"bad field","type":"invalid_request_error"}}`)), false},
+		{"400 context length", gw.NewUpstreamError("pp", 400, []byte(`{"error":{"message":"maximum context length is 8192 tokens","code":"context_length_exceeded"}}`)), false},
+		{"404", gw.NewUpstreamError("pp", 404, []byte(`{"error":{"message":"no such model"}}`)), false},
+		{"422", gw.NewUpstreamError("pp", 422, []byte(`{"error":{"message":"unprocessable"}}`)), false},
+		{"429", gw.NewUpstreamError("pp", 429, []byte(`{"error":{"message":"slow down"}}`)), true},
+		{"503", gw.NewUpstreamError("pp", 503, []byte(`{"error":{"message":"overloaded"}}`)), true},
+		{"401 with no key to rotate to", gw.NewUpstreamError("pp", 401, []byte(`{"error":{"message":"invalid api key"}}`)), true},
+		{"connection refused", dialErr, true},
+		{"untyped upstream error", errors.New("upstream 503"), true},
+	}
+	for _, tc := range cases {
+		for _, stream := range []bool{false, true} {
+			primary := &routeModel{name: "pp", model: "m-primary", fail: tc.err}
+			fb := &routeModel{name: "pa", model: "m-a"}
+			s := routeServer(t, validator.FallbackConfig{
+				Factors: []validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", Models: models("m-a")}},
+			}, primary, fb)
+			var got collected
+			err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", stream), got.send)
+			if tc.fallback && (err != nil || fb.callCount() != 1) {
+				t.Errorf("%s stream=%v: want fallback served, got err=%v fallback calls=%d", tc.name, stream, err, fb.callCount())
+			}
+			if !tc.fallback && (err == nil || fb.callCount() != 0) {
+				t.Errorf("%s stream=%v: want the error with no fallback, got err=%v fallback calls=%d", tc.name, stream, err, fb.callCount())
+			}
 		}
 	}
 }

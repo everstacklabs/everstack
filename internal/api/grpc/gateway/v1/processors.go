@@ -628,6 +628,13 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						return berr
 					}
 				}
+				// Only upstream trouble falls back: a request error from
+				// the requested model would fail the same way on every
+				// target, and each of those attempts is charged.
+				if si == 0 && lastErr != nil && !retrypolicy.ShouldFallback(lastErr) {
+					perfTracker.EndStage(fpmetrics.StageProvider)
+					return lastErr
+				}
 			}
 		}
 		if lastErr != nil {
@@ -1354,6 +1361,17 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				attribute.Bool("success", false),
 				attribute.Int("keys_tried", keysTried))
 		}
+	}
+
+	// Only upstream trouble falls back (429, 5xx, timeouts, connection
+	// failures, and a rejected key once rotation is exhausted). A request
+	// error (400, 404, 422, context length exceeded) would fail the same way
+	// on every fallback target, and each of those attempts is charged. See
+	// retrypolicy.ShouldFallback for why context-length errors stay here.
+	if !retrypolicy.ShouldFallback(err) {
+		telemetry.RecordError(span, err)
+		span.SetStatus(codes.Error, "request error: no fallback")
+		return err
 	}
 
 	// Build fallback plan (supports priority, round_robin, parallel)
