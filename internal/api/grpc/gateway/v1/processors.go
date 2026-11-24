@@ -501,8 +501,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 		// firstByte bounds the wait for the upstream's first chunk (the
 		// step's timeout_ms), not the stream's total duration.
-		attemptStream := func(tx context.Context, firstByte time.Duration, r gw.ChatCompletionRequest) error {
-			err := runStreamAttempt(tx, firstByte, base.routerFor(ctx), r, gate)
+		// router is captured by the caller before dispatch, so an auth
+		// failure can be traced to the key the attempt actually used.
+		attemptStream := func(tx context.Context, router *gw.Router, firstByte time.Duration, r gw.ChatCompletionRequest) error {
+			err := runStreamAttempt(tx, firstByte, router, r, gate)
 			if err == nil {
 				return gate.flush()
 			}
@@ -576,7 +578,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					if si > 0 {
 						noteStreamFallback(step.Name)
 					}
-					err := attemptStream(tx, time.Duration(step.TimeoutMs)*time.Millisecond, requestForModel(alias))
+					attemptRouter := base.routerFor(ctx)
+					err := attemptStream(tx, attemptRouter, time.Duration(step.TimeoutMs)*time.Millisecond, requestForModel(alias))
 					elapsed := time.Since(start)
 					if err == nil {
 						logger.WithFields(
@@ -631,30 +634,26 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					if a == 1 && retrypolicy.IsAuthenticationError(err) {
 						logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "error", err.Error()).Info("gateway: stream auth error, attempting key rotation")
 						authErr := err
+						// The key the failing attempt's provider was built on.
+						failedKeyID := servedKeyID(ctx, attemptRouter, alias)
 						maxKeyRotations := 10
 						for keyRotation := 0; keyRotation < maxKeyRotations; keyRotation++ {
-							rotated, currentKeyID := base.attemptKeyRotation(ctx, alias)
-							if !rotated {
+							if _, rotated := base.attemptKeyRotation(ctx, alias, failedKeyID); !rotated {
 								break
 							}
-							if currentKeyID != "" {
-								base.markFailedKey(currentKeyID)
-							}
+							rotatedRouter := base.routerFor(ctx)
 
 							// Retry with rotated key
 							logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream retrying with rotated key")
 							// A retry the platform makes for its own reasons:
 							// if it fails it is recorded and never charged.
 							tx2 := billingmeter.WithAttemptKind(ctx, billingmeter.KindPlatformRetry)
-							err = attemptStream(tx2, time.Duration(step.TimeoutMs)*time.Millisecond, requestForModel(alias))
+							err = attemptStream(tx2, rotatedRouter, time.Duration(step.TimeoutMs)*time.Millisecond, requestForModel(alias))
 							if err != nil && gate.delivered {
 								return finishStream(keyRotationError(authErr, err))
 							}
 
 							if err == nil {
-								if currentKeyID != "" {
-									base.clearFailedKey(currentKeyID)
-								}
 								logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream success after key rotation")
 								recordStreamUsage()
 								perfTracker.EndStage(fpmetrics.StageProvider)
@@ -664,6 +663,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							if !retrypolicy.IsAuthenticationError(err) {
 								break // Different error, stop rotating
 							}
+							failedKeyID = servedKeyID(ctx, rotatedRouter, alias)
 							logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream key rotation failed")
 						}
 						// After all rotations, update lastErr and break to next alias.
@@ -1026,7 +1026,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	primaryCtx := billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, billingmeter.KindPrimary),
 		!hasFallbackTarget(base.fallbackPlan(ctx), model))
 	perfTracker.StartStage(fpmetrics.StageProvider)
-	resp, err := gw.HandleChat(primaryCtx, base.routerFor(ctx), norm)
+	// The router each primary dispatch used, so an auth failure can be
+	// traced to the key that actually produced it.
+	primaryRouter := base.routerFor(ctx)
+	resp, err := gw.HandleChat(primaryCtx, primaryRouter, norm)
 	perfTracker.EndStage(fpmetrics.StageProvider)
 
 	// Tool Loop: Execute serverless functions if response contains tool calls
@@ -1074,7 +1077,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		norm.ToolChoice = nil
 
 		// Re-invoke the LLM with the updated conversation
-		resp, err = gw.HandleChat(primaryCtx, base.routerFor(ctx), norm)
+		primaryRouter = base.routerFor(ctx)
+		resp, err = gw.HandleChat(primaryCtx, primaryRouter, norm)
 
 		// Add telemetry for tool loop iteration
 		span.AddEvent("tool_loop_iteration", trace.WithAttributes(
@@ -1361,26 +1365,20 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		rotationSuccess := false
 		keyRotationStart := time.Now()
 
+		// The key the failing attempt's provider was built on; rotation
+		// marks it failed and rebuilds the bundle without it.
+		failedKeyID := servedKeyID(ctx, primaryRouter, model)
 		for keyRotation := 0; keyRotation < maxKeyRotations; keyRotation++ {
-			rotated, currentKeyID := base.attemptKeyRotation(ctx, model)
-			if !rotated {
+			if _, rotated := base.attemptKeyRotation(ctx, model, failedKeyID); !rotated {
 				logger.WithCategory(logger.CategoryOperational).Info("gateway: no more keys available for rotation, proceeding to provider fallback")
 				break
 			}
 			keysTried++
-
-			// Mark the current key as failed
-			if currentKeyID != "" {
-				base.markFailedKey(currentKeyID)
-			}
+			rotatedRouter := base.routerFor(ctx)
 
 			// Retry with rotated provider
 			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1).Info("gateway: retrying with rotated key")
 			if err == nil {
-				// Success! Clear the failed key marker for next request
-				if currentKeyID != "" {
-					base.clearFailedKey(currentKeyID)
-				}
 				rotationSuccess = true
 
 				// Record key rotation metrics
@@ -1397,6 +1395,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "error", err.Error()).Info("gateway: non-auth error after key rotation")
 				break // Different error type, proceed to fallback
 			}
+			failedKeyID = servedKeyID(ctx, rotatedRouter, model)
 
 			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1, "error", err.Error()).Info("gateway: key rotation attempt failed")
 		}

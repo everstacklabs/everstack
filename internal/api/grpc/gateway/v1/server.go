@@ -90,9 +90,9 @@ type Server struct {
 	// the Server and the LLM-key cross-tenant leak rode that race.
 	tenantBundles  tenantBundleCache
 	defaultBundle  atomic.Pointer[tenantBundle]
-	ctx            context.Context // Context containing CQRS system
-	failedKeys     map[string]bool // Track temporarily failed API keys (keyID -> failed)
-	failedKeyMutex sync.RWMutex    // Mutex for failedKeys map
+	ctx            context.Context      // Context containing CQRS system
+	failedKeys     map[string]time.Time // Temporarily failed API keys (keyID -> mark expiry)
+	failedKeyMutex sync.RWMutex         // Mutex for failedKeys map
 
 	// Cache for default model to avoid DB queries on every request
 	defaultModelCache      string
@@ -130,7 +130,7 @@ func CreateServer(cfg *validator.GatewayConfig, features *validator.FeaturesConf
 	s := &Server{
 		cfg:        cfg,
 		feat:       features,
-		failedKeys: make(map[string]bool),
+		failedKeys: make(map[string]time.Time),
 	}
 	s.bootstrapFromConfig()
 	return s
@@ -384,7 +384,7 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 		cfg:          cfg,
 		feat:         features,
 		ctx:          ctx,
-		failedKeys:   make(map[string]bool),
+		failedKeys:   make(map[string]time.Time),
 		otelProvider: otelProvider,
 		otelLogger:   otelLogger,
 		toolLoop:     toolLoopMgr,

@@ -81,6 +81,15 @@ func (m *TracingMiddleware) Unwrap() gw.Provider {
 	return m.provider
 }
 
+// ServedKeyID is the id of the upstream provider API key this provider
+// instance was built on ("" on the legacy single-key path). A provider's key
+// is chosen once, at construction, so this is the key every call through
+// this instance uses; key rotation reads it to mark the key that actually
+// produced an authentication error.
+func (m *TracingMiddleware) ServedKeyID() string {
+	return m.selectedKeyID
+}
+
 // SupportsModel delegates to the wrapped provider
 func (m *TracingMiddleware) SupportsModel(model string) bool {
 	return m.provider.SupportsModel(model)
