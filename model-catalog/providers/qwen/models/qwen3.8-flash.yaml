@@ -1,10 +1,12 @@
 # Verified 2026-11-24.
 # Source: https://www.alibabacloud.com/help/en/model-studio/qwen3-8-flash
 # Source: https://www.alibabacloud.com/help/en/model-studio/model-pricing
+# Release date from models.dev (alibaba entry); the provider's pages do not state one.
 name: "qwen3.8-flash"
 display_name: "Qwen3.8 Flash"
 family: "qwen"
 status: "stable"
+release_date: "2026-08-26"
 
 cost:
   input_per_1k: 0.00015

@@ -26,6 +26,12 @@ modalities:
 
 knowledge_cutoff: "2026-06"
 notes: "Claude model for demanding reasoning and long-horizon agentic work"
+unsupported_parameters:
+  - "temperature"
+  - "top_p"
+  - "top_k"
+  - "thinking_toggle"
+  - "thinking_budget"
 structured_output: true
 parameters:
   - key: "max_output_tokens"

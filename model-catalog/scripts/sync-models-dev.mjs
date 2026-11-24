@@ -12,6 +12,9 @@
 // descriptors on existing files are left untouched.
 // --added-in-version stamps `added_in_version: "<x.y.z>"` on newly written
 // files (the field is not touched on existing files).
+//
+// Reconcile preserves a hand-written `unsupported_parameters` block exactly
+// (models.dev has no equivalent) and aborts rather than alter it.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -43,6 +46,17 @@ const sourceProviders = {
   "vertex-ai": "google-vertex",
   xai: "xai",
   zai: "zai",
+  // Curated OpenAI-compatible hosts added in 2.11.0. None is in
+  // fullInventoryProviders: their catalogs hold a reviewed subset of each
+  // host's inventory, so only reconcile (or explicit additions) touches them.
+  baseten: "baseten",
+  chutes: "chutes",
+  deepinfra: "deepinfra",
+  meta: "meta",
+  nebius: "nebius",
+  novita: "novita-ai",
+  sambanova: "sambanova",
+  tencent: "tencent-tokenhub",
 };
 
 // Direct providers can be reconciled against the complete current
@@ -465,9 +479,18 @@ function readModelName(contents) {
 function modelFilename(provider, modelName) {
   let filename = modelName;
   if (
-    ["fireworks", "groq", "huggingface", "nvidia-nim", "together"].includes(
-      provider,
-    )
+    [
+      "baseten",
+      "chutes",
+      "deepinfra",
+      "fireworks",
+      "groq",
+      "huggingface",
+      "nebius",
+      "novita",
+      "nvidia-nim",
+      "together",
+    ].includes(provider)
   ) {
     filename = filename.replaceAll("/", "__");
   } else if (provider === "openrouter") {
@@ -482,10 +505,16 @@ function renderModel(provider, modelName, model) {
   const suffix = {
     "aws-bedrock": "Bedrock",
     "azure-openai": "Azure",
+    baseten: "Baseten",
+    chutes: "Chutes",
+    deepinfra: "DeepInfra",
     fireworks: "Fireworks",
     huggingface: "Hugging Face",
+    nebius: "Nebius",
+    novita: "Novita",
     "nvidia-nim": "NVIDIA NIM",
     openrouter: "OpenRouter",
+    sambanova: "SambaNova",
     together: "Together",
     "vertex-ai": "Vertex",
   }[provider];
@@ -577,7 +606,26 @@ function reconcileModel(provider, modelName, contents, model) {
       next = `${next.trimEnd()}\n\n${metadata.join("\n")}\n`;
     }
   }
+
+  // unsupported_parameters is hand-written from provider documentation
+  // (models.dev does not carry it). Reconcile never rewrites it; fail loudly
+  // if a block edit above ever drops or alters it.
+  const before = topLevelBlock(contents, "unsupported_parameters");
+  if (before !== topLevelBlock(next, "unsupported_parameters")) {
+    throw new Error(
+      `${provider}/${modelName}: reconcile would change unsupported_parameters`,
+    );
+  }
   return next;
+}
+
+function topLevelBlock(contents, key) {
+  const lines = contents.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`${key}:`));
+  if (start < 0) return undefined;
+  let end = start + 1;
+  while (end < lines.length && /^[ \t]/.test(lines[end])) end++;
+  return lines.slice(start, end).join("\n");
 }
 
 function renderCost(model) {
@@ -643,7 +691,7 @@ function replaceTopLevelBlock(contents, key, lines) {
   const next = removeTopLevelBlock(contents, key);
   const block = lines.join("\n");
   const metadataAnchor =
-    /^(knowledge_cutoff|notes|structured_output|parameters|variants):/m;
+    /^(knowledge_cutoff|notes|unsupported_parameters|structured_output|parameters|variants):/m;
   if (metadataAnchor.test(next)) {
     return next.replace(metadataAnchor, `${block}\n\n$&`);
   }

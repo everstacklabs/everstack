@@ -30,6 +30,53 @@ node model-catalog/scripts/sync-models-dev.mjs \
   --write
 ```
 
+The script also accepts:
+
+- `--only <provider[,provider...]>` restricts the run (reconcile, additions
+  and deprecation) to the listed catalog provider slugs, for example
+  `--only aws-bedrock,vertex-ai`. Unknown slugs are an error.
+- `--additions-only` skips the reconcile pass, so only new allowlisted models
+  are written and existing files are left untouched.
+- `--added-in-version x.y.z` stamps `added_in_version: "x.y.z"` on newly
+  written files. Existing files are never stamped.
+
+Run with `--write` only after reviewing the dry-run output.
+
+## Request controls a model rejects
+
+Some models return an error for request controls the gateway otherwise
+forwards. List them on the model file, only when the provider documents the
+rejection:
+
+```yaml
+unsupported_parameters:
+  - "temperature"
+  - "top_p"
+```
+
+Recognised keys (defined in `internal/services/catalog/types.go`, applied by
+`internal/providers/modelparams`):
+
+| Key | Request field it clears |
+| --- | --- |
+| `temperature` | `temperature` |
+| `top_p` | `top_p` |
+| `top_k` | `top_k` |
+| `thinking_toggle` | an explicit thinking enabled or disabled switch |
+| `thinking_budget` | a manual reasoning token budget |
+
+Before a chat request (unary or streaming) reaches the provider adapter, the
+gateway removes any listed control the caller or a configured default set, and
+logs the names it removed at debug level. Unknown keys are ignored. Reasoning
+effort and forced tool choice are never removed, because dropping them would
+change what the request means. Key matching is case-insensitive. The request's
+model is resolved to a catalog entry by exact ID, then without a `[1m]`-style
+suffix, then by the longest catalog ID it extends with a `-` (dated
+snapshots), so a snapshot ID inherits its base model's list. Set the field on
+each provider's copy of a model separately; it is not inherited across
+providers. `sync-models-dev.mjs` never writes or changes this field, and its
+reconcile pass stops with an error rather than alter it.
+
 ## Regenerate artifacts
 
 Run both generators from the repository root:

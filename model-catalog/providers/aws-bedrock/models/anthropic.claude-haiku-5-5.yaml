@@ -26,6 +26,11 @@ modalities:
 
 knowledge_cutoff: "2026-06"
 notes: "Fast Claude model for responsive assistance, classification, and lightweight agents"
+unsupported_parameters:
+  - "temperature"
+  - "top_p"
+  - "top_k"
+  - "thinking_budget"
 structured_output: true
 parameters:
   - key: "max_output_tokens"

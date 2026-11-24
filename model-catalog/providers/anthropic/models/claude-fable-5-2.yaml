@@ -30,6 +30,12 @@ modalities:
     - "text"
 knowledge_cutoff: "2026-06"
 notes: "Adaptive thinking always on and cannot be disabled; default effort high. Forced tool use (tool_choice any or tool) returns 400; omit temperature, top_p and top_k. Requires 30-day data retention (no zero data retention). Standard synchronous output limit; batch beta limits are separate."
+unsupported_parameters:
+  - "temperature"
+  - "top_p"
+  - "top_k"
+  - "thinking_toggle"
+  - "thinking_budget"
 parameters:
   -
     key: "max_output_tokens"

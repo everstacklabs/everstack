@@ -28,6 +28,8 @@ modalities:
   output: ["text"]
 
 notes: "Open-weight multimodal coding model with 1M context. Thinking is always on: effort (reasoning_effort on the OpenAI-compatible API) accepts low, medium, high, xhigh or max, default max; disabled thinking or effort none returns HTTP 400. MiniMax does not publish a maximum output length or a cache write price."
+unsupported_parameters:
+  - "thinking_toggle"
 parameters:
   - key: "max_output_tokens"
     display_name: "Max output tokens"

@@ -1,9 +1,11 @@
 # Verified 2026-11-24.
 # Source: https://console.groq.com/docs/model/qwen/qwen3.8-27b
+# Release date from models.dev (groq entry); the provider's pages do not state one.
 name: "qwen/qwen3.8-27b"
 display_name: "Qwen3.8 27B"
 family: "qwen"
 status: "preview"
+release_date: "2026-08-14"
 
 cost:
   input_per_1k: 0.0008

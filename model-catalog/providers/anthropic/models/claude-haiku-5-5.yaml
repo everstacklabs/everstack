@@ -35,6 +35,11 @@ modalities:
     - "text"
 knowledge_cutoff: "2026-06"
 notes: "Prompts over 100,000 tokens (counting cache reads and writes) bill the whole request at 5x every rate. Adaptive thinking on by default; default effort medium; thinking can be disabled only at high effort or below. Manual budget_tokens thinking, assistant prefill and temperature, top_p or top_k return errors. Standard synchronous output limit; batch beta limits are separate."
+unsupported_parameters:
+  - "temperature"
+  - "top_p"
+  - "top_k"
+  - "thinking_budget"
 parameters:
   -
     key: "max_output_tokens"
