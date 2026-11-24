@@ -13,12 +13,17 @@ import (
 	"testing"
 	"time"
 
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/billingmeter"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/providers/billing"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 )
 
@@ -431,5 +436,110 @@ func TestFallbackGatedOnErrorClass(t *testing.T) {
 				t.Errorf("%s stream=%v: want the error with no fallback, got err=%v fallback calls=%d", tc.name, stream, err, fb.callCount())
 			}
 		}
+	}
+}
+
+// captureSpans routes the gateway's spans to an in-memory exporter for the
+// rest of the test.
+func captureSpans(t *testing.T) *tracetest.InMemoryExporter {
+	t.Helper()
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	telemetry.SetGlobalTracerProvider(tp)
+	t.Cleanup(func() { telemetry.SetGlobalTracerProvider(nil) })
+	return exporter
+}
+
+// rootFallback is what the root span says about fallback: its event names
+// and its fallback.attempts attribute (-1 when absent).
+func rootFallback(t *testing.T, exp *tracetest.InMemoryExporter) (events map[string]bool, attempts int64) {
+	t.Helper()
+	events = map[string]bool{}
+	attempts = -1
+	for _, sp := range exp.GetSpans() {
+		if sp.Name != "gateway.chat.completion" {
+			continue
+		}
+		for _, ev := range sp.Events {
+			events[ev.Name] = true
+		}
+		for _, kv := range sp.Attributes {
+			if string(kv.Key) == "fallback.attempts" {
+				attempts = kv.Value.AsInt64()
+			}
+		}
+	}
+	return events, attempts
+}
+
+func TestUnaryFallbackCountsEveryAttempt(t *testing.T) {
+	exp := captureSpans(t)
+	s := routeServer(t, validator.FallbackConfig{
+		Factors: []validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", Models: models("m-a", "m-b")}},
+	},
+		&routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")},
+		&routeModel{name: "pa", model: "m-a", fail: errors.New("upstream 503")},
+		&routeModel{name: "pb", model: "m-b"},
+	)
+	var got collected
+	if err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", false), got.send); err != nil {
+		t.Fatal(err)
+	}
+	if n := got.first.GetFallbackInfo().GetFallbackAttempts(); n != 2 {
+		t.Fatalf("fallback attempts reported = %d, want 2 (one failed, one served)", n)
+	}
+	events, attempts := rootFallback(t, exp)
+	if !events[attrs.EventFallbackStarted] || !events[attrs.EventFallbackSuccess] || attempts != 2 {
+		t.Fatalf("root span events %v, fallback.attempts %d", events, attempts)
+	}
+}
+
+func TestUnaryFallbackExhaustedIsRecorded(t *testing.T) {
+	exp := captureSpans(t)
+	s := routeServer(t, validator.FallbackConfig{
+		Factors: []validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", Models: models("m-a")}},
+	},
+		&routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")},
+		&routeModel{name: "pa", model: "m-a", fail: errors.New("upstream 503")},
+	)
+	var got collected
+	if err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", false), got.send); err == nil {
+		t.Fatal("want the failure")
+	}
+	events, attempts := rootFallback(t, exp)
+	if !events[attrs.EventFallbackExhausted] || attempts != 1 {
+		t.Fatalf("root span events %v, fallback.attempts %d; want exhausted with 1 attempt", events, attempts)
+	}
+}
+
+func TestNoFallbackStartedWithoutATarget(t *testing.T) {
+	exp := captureSpans(t)
+	s := routeServer(t, validator.FallbackConfig{}, &routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")})
+	var got collected
+	_ = processChatCompletion(tenantCtx(), s, chatReq("m-primary", false), got.send)
+	if events, _ := rootFallback(t, exp); events[attrs.EventFallbackStarted] {
+		t.Fatalf("fallback.started recorded with no fallback target: %v", events)
+	}
+}
+
+func TestStreamFallbackIsReported(t *testing.T) {
+	exp := captureSpans(t)
+	s := routeServer(t, validator.FallbackConfig{
+		Factors: []validator.FallbackFactorConfig{{Name: "rate_limit", Priority: 1, Strategy: "priority", Models: models("m-a")}},
+	},
+		&routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")},
+		&routeModel{name: "pa", model: "m-a"},
+	)
+	var got collected
+	if err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", true), got.send); err != nil {
+		t.Fatal(err)
+	}
+	fi := got.first.GetFallbackInfo()
+	if !fi.GetFallbackUsed() || fi.GetRequestedModel() != "m-primary" || fi.GetActualModel() != "m-a" || fi.GetFallbackReason() != "rate_limit" || fi.GetFallbackAttempts() != 1 {
+		t.Fatalf("first streamed message fallback info = %+v", fi)
+	}
+	events, attempts := rootFallback(t, exp)
+	if !events[attrs.EventFallbackStarted] || !events[attrs.EventFallbackSuccess] || attempts != 1 {
+		t.Fatalf("root span events %v, fallback.attempts %d", events, attempts)
 	}
 }

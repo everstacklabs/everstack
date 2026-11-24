@@ -448,15 +448,57 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// retry, key rotation or fallback may start: the client would get
 		// one model's partial answer followed by another's complete answer
 		// in a single response.
-		gate := &streamDelivery{sink: func(c gw.ChatResponseChunk, _ bool) error {
+		//
+		// Fallback reporting matches unary: every fallback attempt is
+		// counted as it is dispatched, and when a fallback target serves,
+		// its first message carries the fallback info, so the
+		// x-evs-fallback-* headers are set before the first byte.
+		streamFallbackAttempts := int32(0)
+		streamFallbackStarted := false
+		streamFallbackStart := time.Now()
+		servingAlias, servingReason := model, ""
+		noteStreamFallback := func(reason string) {
+			if !streamFallbackStarted {
+				streamFallbackStarted = true
+				streamFallbackStart = time.Now()
+				span.SetAttributes(attribute.Bool("fallback.triggered", true))
+				telemetry.AddSpanEvent(span, attrs.EventFallbackStarted,
+					attribute.String("reason", "primary model failed"),
+					attribute.String("primary_model", model),
+					attribute.Int("fallback_options", len(steps)-1))
+				base.emitFallbackTriggeredEvent(ctx, model, reason, userID, apiKeyHash, correlationID)
+			}
+			streamFallbackAttempts++
+		}
+		gate := &streamDelivery{sink: func(c gw.ChatResponseChunk, first bool) error {
 			if c.Usage != nil {
 				streamUsage = c.Usage
 			}
 			if c.Model != "" {
 				streamModel = c.Model
 			}
-			return send(toProtoResponseFromChunk(c))
+			resp := toProtoResponseFromChunk(c)
+			if first && streamFallbackAttempts > 0 && !strings.EqualFold(servingAlias, model) {
+				served := c.Model
+				if served == "" {
+					served = servingAlias
+				}
+				resp = attachFallbackInfo(resp, model, served, servingReason, streamFallbackAttempts)
+			}
+			return send(resp)
 		}}
+		// finishStream ends the provider stage and, when the request fell
+		// back and still failed, records that.
+		finishStream := func(err error) error {
+			perfTracker.EndStage(fpmetrics.StageProvider)
+			if err != nil && streamFallbackAttempts > 0 {
+				base.emitFallbackFailedEvent(ctx, model, "fallback_exhausted", streamFallbackAttempts, userID, apiKeyHash, correlationID, err.Error())
+				span.SetAttributes(attribute.Int("fallback.attempts", int(streamFallbackAttempts)))
+				telemetry.AddSpanEvent(span, attrs.EventFallbackExhausted,
+					attribute.Int("attempts", int(streamFallbackAttempts)))
+			}
+			return err
+		}
 		// firstByte bounds the wait for the upstream's first chunk (the
 		// step's timeout_ms), not the stream's total duration.
 		attemptStream := func(tx context.Context, firstByte time.Duration, r gw.ChatCompletionRequest) error {
@@ -512,8 +554,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				for a := 1; a <= attempts; a++ {
 					// The client is gone: start nothing more.
 					if cerr := ctx.Err(); cerr != nil {
-						perfTracker.EndStage(fpmetrics.StageProvider)
-						return cerr
+						return finishStream(cerr)
 					}
 					start := time.Now()
 					// The request's first try, a fallback target's first
@@ -531,6 +572,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					// target: a failure there is interrupted, not a fallback.
 					last := si == len(steps)-1 && ai == len(step.Aliases)-1 && a == attempts
 					tx := billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, kind), last)
+					servingAlias, servingReason = alias, step.Name
+					if si > 0 {
+						noteStreamFallback(step.Name)
+					}
 					err := attemptStream(tx, time.Duration(step.TimeoutMs)*time.Millisecond, requestForModel(alias))
 					elapsed := time.Since(start)
 					if err == nil {
@@ -547,6 +592,17 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						).Info("chat completion succeeded")
 
 						recordStreamUsage()
+						if streamFallbackAttempts > 0 {
+							served := streamModel
+							if served == "" {
+								served = alias
+							}
+							base.emitFallbackSucceededEvent(ctx, model, served, step.Name, streamFallbackAttempts, userID, apiKeyHash, correlationID, time.Since(streamFallbackStart).Milliseconds())
+							span.SetAttributes(attribute.Int("fallback.attempts", int(streamFallbackAttempts)))
+							telemetry.AddSpanEvent(span, attrs.EventFallbackSuccess,
+								attribute.String("served_model", served),
+								attribute.Int("attempts", int(streamFallbackAttempts)))
+						}
 						perfTracker.EndStage(fpmetrics.StageProvider)
 						return nil
 					}
@@ -569,8 +625,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					// an OpenAI error event). No retry, rotation or
 					// fallback may append another answer to it.
 					if gate.delivered {
-						perfTracker.EndStage(fpmetrics.StageProvider)
-						return err
+						return finishStream(err)
 					}
 					// If auth error on first attempt, try key rotation before giving up on this alias
 					if a == 1 && retrypolicy.IsAuthenticationError(err) {
@@ -593,8 +648,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							tx2 := billingmeter.WithAttemptKind(ctx, billingmeter.KindPlatformRetry)
 							err = attemptStream(tx2, time.Duration(step.TimeoutMs)*time.Millisecond, requestForModel(alias))
 							if err != nil && gate.delivered {
-								perfTracker.EndStage(fpmetrics.StageProvider)
-								return keyRotationError(authErr, err)
+								return finishStream(keyRotationError(authErr, err))
 							}
 
 							if err == nil {
@@ -624,22 +678,19 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					}
 					// Jittered, and abandoned the moment the client goes.
 					if berr := retrypolicy.Backoff(ctx, time.Duration(step.BackoffMs)*time.Millisecond); berr != nil {
-						perfTracker.EndStage(fpmetrics.StageProvider)
-						return berr
+						return finishStream(berr)
 					}
 				}
 				// Only upstream trouble falls back: a request error from
 				// the requested model would fail the same way on every
 				// target, and each of those attempts is charged.
 				if si == 0 && lastErr != nil && !retrypolicy.ShouldFallback(lastErr) {
-					perfTracker.EndStage(fpmetrics.StageProvider)
-					return lastErr
+					return finishStream(lastErr)
 				}
 			}
 		}
 		if lastErr != nil {
-			perfTracker.EndStage(fpmetrics.StageProvider)
-			return lastErr
+			return finishStream(lastErr)
 		}
 		perfTracker.EndStage(fpmetrics.StageProvider)
 		return nil
@@ -1376,15 +1427,26 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	// Build fallback plan (supports priority, round_robin, parallel)
 	plan := base.fallbackPlan(ctx)
-	fallbackAttempts := int32(0)
 	fallbackStartTime := time.Now()
-
-	// Mark that fallback was triggered using proper event
-	span.SetAttributes(attribute.Bool("fallback.triggered", true))
-	telemetry.AddSpanEvent(span, attrs.EventFallbackStarted,
-		attribute.String("reason", "primary model failed"),
-		attribute.String("primary_model", requestedModel),
-		attribute.Int("fallback_options", len(plan)))
+	// fallbackAttempts counts every fallback attempt as it is dispatched
+	// (failed ones included), so the x-evs-fallback-attempts header and the
+	// fallback.failed event report what was tried. It used to be
+	// incremented only on success, so the header always read 1 and the
+	// failure event never fired.
+	fallbackAttempts := int32(0)
+	fallbackStarted := false
+	noteFallbackDispatch := func(n int, reason string) {
+		if !fallbackStarted {
+			fallbackStarted = true
+			span.SetAttributes(attribute.Bool("fallback.triggered", true))
+			telemetry.AddSpanEvent(span, attrs.EventFallbackStarted,
+				attribute.String("reason", "primary model failed"),
+				attribute.String("primary_model", requestedModel),
+				attribute.Int("fallback_options", len(plan)))
+			base.emitFallbackTriggeredEvent(ctx, requestedModel, reason, userID, apiKeyHash, correlationID)
+		}
+		fallbackAttempts += int32(n)
+	}
 
 	// User info already extracted earlier for OTEL logging
 
@@ -1411,6 +1473,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			race := billingmeter.NewRace()
 			defer race.Close()
 			legBase := int(fallbackAttempts)
+			noteFallbackDispatch(len(step.Aliases), step.Name)
 			rr, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (gw.ChatCompletionResponse, error) {
 				al := step.Aliases[leg]
 				r := requestForModel(al)
@@ -1440,7 +1503,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			won := raceErr == nil
 			cancel()
 			if won {
-				fallbackAttempts++
 				durationMs := time.Since(fallbackStartTime).Milliseconds()
 				logger.WithFields(
 					"requested_model", requestedModel,
@@ -1459,6 +1521,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					attribute.String("provider", base.getProviderForModel(ctx, rr.Model)),
 					attribute.Int("fallback.attempts", int(fallbackAttempts)),
 				)
+				telemetry.AddSpanEvent(span, attrs.EventFallbackSuccess,
+					attribute.String("served_model", rr.Model),
+					attribute.Int("attempts", int(fallbackAttempts)))
 				span.SetStatus(codes.Ok, "fallback succeeded")
 
 				return send(attachFallbackInfo(toProtoResponse(rr), requestedModel, rr.Model, step.Name, fallbackAttempts))
@@ -1504,12 +1569,13 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				}
 				start := time.Now()
 				r := requestForModel(alias)
+				noteFallbackDispatch(1, step.Name)
 
 				// Create fallback span if tracing is enabled
 				cfg := telemetry.GetGlobalTracingConfig()
 				var fallbackSpan trace.Span
 				if cfg != nil && cfg.TraceFallbacks {
-					tx, fallbackSpan = telemetry.StartFallbackSpan(tx, int(fallbackAttempts)+1, step.Name,
+					tx, fallbackSpan = telemetry.StartFallbackSpan(tx, int(fallbackAttempts), step.Name,
 						telemetry.WithRequestID(correlationID),
 						telemetry.WithModel(alias))
 					defer fallbackSpan.End()
@@ -1520,7 +1586,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						cancel()
 					}
 					elapsed := time.Since(start)
-					fallbackAttempts++
 					durationMs := time.Since(fallbackStartTime).Milliseconds()
 					logger.WithFields(
 						"metric", "gateway_unary_success_latency_ms",
@@ -1548,6 +1613,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						attribute.Int("fallback.attempts", int(fallbackAttempts)),
 						attribute.Int64("latency_ms", elapsed.Milliseconds()),
 					)
+					telemetry.AddSpanEvent(span, attrs.EventFallbackSuccess,
+						attribute.String("served_model", rr.Model),
+						attribute.Int("attempts", int(fallbackAttempts)))
 					span.SetStatus(codes.Ok, "fallback succeeded")
 
 					return send(attachFallbackInfo(toProtoResponse(rr), requestedModel, rr.Model, step.Name, fallbackAttempts))
@@ -1600,6 +1668,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		span.SetAttributes(
 			attribute.Int("fallback.attempts", int(fallbackAttempts)),
 		)
+		telemetry.AddSpanEvent(span, attrs.EventFallbackExhausted,
+			attribute.Int("attempts", int(fallbackAttempts)))
 	}
 
 	// Record final error on span
