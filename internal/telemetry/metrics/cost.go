@@ -118,11 +118,7 @@ func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, i
 	}
 	cachedTokens := cacheReadTokens + cacheWriteTokens
 
-	// Get model from catalog. Try the exact id, then a prefix match for
-	// date-versioned models ("gpt-4o-2024-08-06" → "gpt-4o"), then both again
-	// against a variant-normalized id so context-window markers like
-	// "claude-opus-4-8[1m]" resolve to their base model instead of costing zero
-	// (GetModelByPrefix only matches on a "-" boundary, so "[1m]" never matched).
+	// Get model from catalog (see resolveCatalogModel for the lookup order).
 	models := cc.models()
 	if models == nil {
 		return CostDetails{
@@ -237,19 +233,12 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 		}
 	}
 
+	// Exact id, then the id without a "[1m]"-style variant marker, then the
+	// longest catalog id it extends with "-" (dated snapshots). The marker is
+	// stripped before any prefix match: "claude-fable-5-2[1m]" would otherwise
+	// prefix-match the shorter, differently priced "claude-fable-5".
 	lookup := func(providerName string) (*catalog.ModelDefinition, bool) {
-		definition, found := models.GetModel(providerName, model)
-		if !found {
-			definition, found = models.GetModelByPrefix(providerName, model)
-		}
-		if !found {
-			if normalized := normalizeModelID(model); normalized != model {
-				if definition, found = models.GetModel(providerName, normalized); !found {
-					definition, found = models.GetModelByPrefix(providerName, normalized)
-				}
-			}
-		}
-		return definition, found
+		return models.ResolveModel(providerName, model)
 	}
 
 	if provider != "" {
@@ -274,16 +263,6 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 		matchedProvider = providerName
 	}
 	return matchedDefinition, matchedProvider, matchedDefinition != nil
-}
-
-// normalizeModelID strips a trailing context-window / variant marker such as
-// the "[1m]" in "claude-opus-4-8[1m]" so the base model resolves in the
-// catalog. Returns the input unchanged when there is no bracket suffix.
-func normalizeModelID(model string) string {
-	if i := strings.IndexByte(model, '['); i > 0 {
-		return strings.TrimRight(model[:i], "-")
-	}
-	return model
 }
 
 // usesAnthropicCachePricing selects the historical 0.1x cache-read fallback

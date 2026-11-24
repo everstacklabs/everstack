@@ -415,6 +415,16 @@ func (p *Provider) isResponsesModel(model string) bool {
 	return false
 }
 
+// requiresMaxCompletionTokens reports whether a model rejects max_tokens and
+// takes max_completion_tokens instead: o1, o3-mini, and the GPT-5 and GPT-6
+// families.
+func requiresMaxCompletionTokens(model string) bool {
+	return strings.HasPrefix(model, "o1") ||
+		strings.HasPrefix(model, "o3-mini") ||
+		strings.HasPrefix(model, "gpt-5") ||
+		strings.HasPrefix(model, "gpt-6")
+}
+
 func optionalTemperature(sampling gw.SamplingParams) *float64 {
 	if !sampling.TemperatureConfigured && sampling.Temperature == 0 {
 		return nil
@@ -637,13 +647,7 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 	maxTokens := req.Sampling.MaxTokens
 	maxCompletionTokens := req.Sampling.MaxCompletionTokens
 
-	// Models that require max_completion_tokens instead of max_tokens
-	// o1 models, o3-mini models, and gpt-5 models
-	requiresMaxCompletionTokens := strings.HasPrefix(req.Model, "o1") ||
-		strings.HasPrefix(req.Model, "o3-mini") ||
-		strings.HasPrefix(req.Model, "gpt-5")
-
-	if requiresMaxCompletionTokens {
+	if requiresMaxCompletionTokens(req.Model) {
 		// If max_completion_tokens is not set but max_tokens is, use max_tokens as max_completion_tokens
 		if maxCompletionTokens == 0 && maxTokens > 0 {
 			maxCompletionTokens = maxTokens

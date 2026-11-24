@@ -1,4 +1,4 @@
-# Verified 2026-09-29.
+# Verified 2026-11-24.
 # Source: https://api-docs.deepseek.com/updates/
 # Source: https://api-docs.deepseek.com/quick_start/pricing
 name: "deepseek-flash"
@@ -24,7 +24,7 @@ modalities:
     - "image"
   output:
     - "text"
-notes: "Peak rates. Off-peak rates are 50% lower. Peak UTC hours: 01:00-04:00 and 06:00-10:00 on weekdays excluding Chinese public holidays. Native multimodal V4.1 Flash; use deepseek-flash as the API ID."
+notes: "Peak rates. Off-peak rates are 50% lower. Peak UTC hours: 01:00-04:00 and 06:00-10:00 on weekdays excluding Chinese public holidays. Serves DeepSeek-V4.1-Flash-1017 since 2026-10-17 (same ID and pricing). Native multimodal V4.1 Flash; use deepseek-flash as the API ID."
 parameters:
   -
     key: "max_output_tokens"

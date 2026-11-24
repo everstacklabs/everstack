@@ -423,6 +423,14 @@ export function getProviderAbbrev(provider: string | null | undefined): string {
     perplexity: 'PPX',
     cerebras: 'CRB',
     'nvidia-nim': 'NIM',
+    deepinfra: 'DPI',
+    novita: 'NOV',
+    nebius: 'NEB',
+    baseten: 'BST',
+    sambanova: 'SBN',
+    chutes: 'CHT',
+    meta: 'MTA',
+    tencent: 'TCT',
   }
 
   return (
