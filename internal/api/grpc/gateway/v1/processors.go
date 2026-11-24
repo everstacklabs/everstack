@@ -457,10 +457,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			}
 			return send(toProtoResponseFromChunk(c))
 		}}
-		attemptStream := func(tx context.Context, r gw.ChatCompletionRequest) error {
-			err := gw.StreamToolAttempt(func(on func(gw.ChatResponseChunk) error) error {
-				return gw.HandleChatStream(tx, base.routerFor(ctx), r, on)
-			}, gate.push)
+		// firstByte bounds the wait for the upstream's first chunk (the
+		// step's timeout_ms), not the stream's total duration.
+		attemptStream := func(tx context.Context, firstByte time.Duration, r gw.ChatCompletionRequest) error {
+			err := runStreamAttempt(tx, firstByte, base.routerFor(ctx), r, gate)
 			if err == nil {
 				return gate.flush()
 			}
@@ -526,15 +526,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					// target: a failure there is interrupted, not a fallback.
 					last := si == len(steps)-1 && ai == len(step.Aliases)-1 && a == attempts
 					tx := billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, kind), last)
-					var cancel context.CancelFunc = func() {}
-					if step.TimeoutMs > 0 {
-						tx, cancel = context.WithTimeout(tx, time.Duration(step.TimeoutMs)*time.Millisecond)
-					}
-					err := attemptStream(tx, requestForModel(alias))
+					err := attemptStream(tx, time.Duration(step.TimeoutMs)*time.Millisecond, requestForModel(alias))
 					elapsed := time.Since(start)
-					if cancel != nil {
-						cancel()
-					}
 					if err == nil {
 						logger.WithFields(
 							"metric", "gateway_stream_success_latency_ms",
@@ -593,14 +586,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							// A retry the platform makes for its own reasons:
 							// if it fails it is recorded and never charged.
 							tx2 := billingmeter.WithAttemptKind(ctx, billingmeter.KindPlatformRetry)
-							var cancel2 context.CancelFunc = func() {}
-							if step.TimeoutMs > 0 {
-								tx2, cancel2 = context.WithTimeout(tx2, time.Duration(step.TimeoutMs)*time.Millisecond)
-							}
-							err = attemptStream(tx2, requestForModel(alias))
-							if cancel2 != nil {
-								cancel2()
-							}
+							err = attemptStream(tx2, time.Duration(step.TimeoutMs)*time.Millisecond, requestForModel(alias))
 							if err != nil && gate.delivered {
 								perfTracker.EndStage(fpmetrics.StageProvider)
 								return keyRotationError(authErr, err)

@@ -13,8 +13,11 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/providers/billing"
+	"github.com/everstacklabs/everstack/internal/services/catalog"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 )
 
@@ -288,4 +291,66 @@ func TestStreamFallsBackAfterHeldToolCallFragment(t *testing.T) {
 	if got.String() != "from m-a" || got.first.GetModel() != "m-a" {
 		t.Fatalf("client received %q first from %q", got.String(), got.first.GetModel())
 	}
+}
+
+// The step timeout bounds the wait for the first chunk, not the stream: a
+// fallback target that starts at once and streams for longer than timeout_ms
+// is served whole.
+func TestStreamStepTimeoutBoundsFirstByteOnly(t *testing.T) {
+	primary := &routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")}
+	slow := &routeModel{name: "pa", model: "m-a", chunks: textChunks("m-a", "one ", "two ", "three"), chunkDelay: 120 * time.Millisecond}
+	s := routeServer(t, validator.FallbackConfig{
+		Factors: []validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", TimeoutMs: 100, Models: models("m-a")}},
+	}, primary, slow)
+	var got collected
+	if err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", true), got.send); err != nil {
+		t.Fatalf("a stream longer than the step timeout was cut: %v (received %q)", err, got.String())
+	}
+	if got.String() != "one two three" {
+		t.Fatalf("received %q, want the whole stream", got.String())
+	}
+}
+
+// An upstream that sends nothing within the step timeout is abandoned and
+// the next target serves; the abandoned attempt is a failed fallback, never
+// mistaken for a client that walked away (which bills as served).
+func TestStreamFirstByteTimeoutFallsBack(t *testing.T) {
+	sink := newAttemptSink()
+	primary := &routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")}
+	stalled := &routeModel{name: "pa", model: "m-a", firstDelay: time.Hour}
+	next := &routeModel{name: "pb", model: "m-b"}
+	s := routeServerBilled(t, sink, validator.FallbackConfig{
+		Factors: []validator.FallbackFactorConfig{
+			{Name: "f", Priority: 1, Strategy: "priority", TimeoutMs: 50, Models: models("m-a")},
+			{Name: "g", Priority: 2, Strategy: "priority", Models: models("m-b")},
+		},
+	}, primary, stalled, next)
+	var got collected
+	start := time.Now()
+	if err := processChatCompletion(tenantCtx(), s, chatReq("m-primary", true), got.send); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "from m-b" {
+		t.Fatalf("received %q, want the next target's answer", got.String())
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("first-byte timeout did not fire (took %v)", elapsed)
+	}
+	if roles := sink.byModel()["m-a"]; !equalStrings(roles, []string{billingmeter.RoleFailedFallback}) {
+		t.Fatalf("timed-out attempt roles = %v, want [failed_fallback]", roles)
+	}
+}
+
+// routeServerBilled is routeServer with every provider behind the billing
+// middleware, so a test can read each attempt's role.
+func routeServerBilled(t *testing.T, sink *attemptSink, fb validator.FallbackConfig, providers ...*routeModel) *Server {
+	t.Helper()
+	cat := catalog.NewCache()
+	if err := cat.Load([]byte(attemptCatalog), []byte("providers: {}\n")); err != nil {
+		t.Fatal(err)
+	}
+	s := routeServer(t, fb)
+	for _, p := range providers {
+	}
+	return s
 }

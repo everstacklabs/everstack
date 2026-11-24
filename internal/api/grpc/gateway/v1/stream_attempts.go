@@ -1,7 +1,12 @@
 package v1
 
 import (
+	"context"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
@@ -110,4 +115,107 @@ func (g *streamDelivery) emit(c gw.ChatResponseChunk) error {
 	// Set before sending: a send that fails may still have written bytes.
 	g.delivered = true
 	return g.sink(c, first)
+}
+
+// errFirstByteTimeout is a stream attempt whose upstream sent nothing within
+// the step's timeout. It wraps context.DeadlineExceeded so retry and fallback
+// classification treat it as a timeout.
+var errFirstByteTimeout = fmt.Errorf("upstream sent no response within the step timeout: %w", context.DeadlineExceeded)
+
+// runStreamAttempt dispatches one streaming attempt on router and forwards its
+// chunks through gate. A positive firstByte bounds the time until the
+// upstream's first chunk, not the stream's total duration: the step timeout
+// used to wrap the whole stream, so with timeout_ms: 5000 every stream longer
+// than five seconds was cut.
+func runStreamAttempt(ctx context.Context, firstByte time.Duration, router *gw.Router, req gw.ChatCompletionRequest, gate *streamDelivery) error {
+	attemptCtx := ctx
+	var fb *firstByteCtx
+	if firstByte > 0 {
+		fb = newFirstByteCtx(ctx, firstByte)
+		defer fb.release()
+		attemptCtx = fb
+	}
+	err := gw.StreamToolAttempt(func(on func(gw.ChatResponseChunk) error) error {
+		return gw.HandleChatStream(attemptCtx, router, req, func(c gw.ChatResponseChunk) error {
+			if fb != nil && !fb.arrived() {
+				return errFirstByteTimeout
+			}
+			return on(c)
+		})
+	}, gate.push)
+	if err != nil && fb != nil && fb.timedOut() && ctx.Err() == nil {
+		return fmt.Errorf("%w: %w", errFirstByteTimeout, err)
+	}
+	return err
+}
+
+// firstByteCtx is an attempt context that ends with errFirstByteTimeout when
+// the upstream has sent nothing within the timeout, and otherwise lives as
+// long as its parent.
+//
+// It is a custom context rather than context.WithCancelCause because the
+// billing middleware reads errors.Is(ctx.Err(), context.Canceled) as "the
+// client walked away", which settles a failed attempt as served (charged).
+// A timed-out attempt must read as a deadline, the way context.WithTimeout
+// reported it before. Value and Deadline come from the parent; Done is its
+// own channel, closed on timeout, on parent cancellation (context.AfterFunc,
+// no goroutine) or on release.
+type firstByteCtx struct {
+	context.Context
+	done      chan struct{}
+	mu        sync.Mutex
+	err       error
+	state     atomic.Int32 // 0 waiting, 1 first chunk arrived, 2 timed out
+	timer     *time.Timer
+	stopAfter func() bool
+}
+
+func newFirstByteCtx(parent context.Context, timeout time.Duration) *firstByteCtx {
+	c := &firstByteCtx{Context: parent, done: make(chan struct{})}
+	c.stopAfter = context.AfterFunc(parent, func() { c.finish(parent.Err()) })
+	c.timer = time.AfterFunc(timeout, func() {
+		if c.state.CompareAndSwap(0, 2) {
+			c.finish(errFirstByteTimeout)
+		}
+	})
+	return c
+}
+
+func (c *firstByteCtx) Done() <-chan struct{} { return c.done }
+
+func (c *firstByteCtx) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *firstByteCtx) finish(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return
+	}
+	c.err = err
+	close(c.done)
+}
+
+// arrived records the first upstream chunk and stops the timer. It reports
+// false when the timeout already fired, in which case the chunk must not be
+// forwarded.
+func (c *firstByteCtx) arrived() bool {
+	if c.state.CompareAndSwap(0, 1) {
+		c.timer.Stop()
+		return true
+	}
+	return c.state.Load() == 1
+}
+
+func (c *firstByteCtx) timedOut() bool { return c.state.Load() == 2 }
+
+// release frees the timer and the parent registration once the attempt has
+// returned, and ends the context so anything derived from it exits.
+func (c *firstByteCtx) release() {
+	c.timer.Stop()
+	c.stopAfter()
+	c.finish(context.Canceled)
 }
