@@ -1835,39 +1835,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	// Warm the fast-path router cache after gateway server is initialized
+	// The fast-path router cache is not warmed with provider instances: the
+	// router resolves from its own bundle's registry only (see
+	// gw.Router.ResolveWithContext), so a process-wide cache of instances
+	// would serve one bundle's credentials to every router.
 	if config.Features.FastPath.Enabled {
 		if engine := fastpath.GetGlobalEngine(); engine != nil {
-			router := gwServer.GetRouter(ctx)
 			registry := gwServer.GetRegistry(ctx)
-
-			if router != nil && registry != nil {
-				// Create warming function that extracts routes from the gateway
-				warmFn := func() map[string]fastpath.RouteInfo {
-					routes := make(map[string]fastpath.RouteInfo)
-
-					// Get all providers from registry
-					for providerName, provider := range registry.All() {
-						// For each provider, we need to discover which models it supports
-						// This is done by checking the provider's catalog or configuration
-
-						// Add provider info
-						routes[providerName] = fastpath.RouteInfo{
-							ProviderName: providerName,
-							ModelName:    providerName, // Use provider name as fallback
-							IsCustom:     false,
-							Provider:     provider,
-						}
-					}
-
-					return routes
-				}
-
-				engine.WarmRouterCache(warmFn)
-				logger.WithFields(
-					"models_cached", engine.RouterCache().Size(),
-				).Info("Router cache warmed successfully")
-			}
 
 			// Pre-warm HTTP connections to providers if enabled
 			if config.Features.FastPath.ConnectionPool.PrewarmOnStartup && registry != nil {
