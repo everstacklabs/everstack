@@ -64,6 +64,7 @@ func TestCapabilityLookupsSeeThroughMiddleware(t *testing.T) {
 		{"self-hosted (tracing over base)", tracing.NewMiddleware(billing.Wrap(capableProvider{}, billing.Config{})), true},
 		{"byok (tracing over counted billing)", tracing.NewMiddleware(billing.Wrap(capableProvider{}, billing.Config{Meter: activeSink{}, Provenance: billingmeter.ProvenanceBYOK})), true},
 		{"platform (tracing over metered billing)", tracing.NewMiddleware(billing.Wrap(capableProvider{}, billing.Config{Meter: activeSink{}, Provenance: billingmeter.ProvenancePlatform})), false},
+		{"trial (tracing over trial gate)", tracing.NewMiddleware(billing.Wrap(capableProvider{}, billing.Config{Meter: activeSink{}, Provenance: billingmeter.ProvenanceTrial})), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

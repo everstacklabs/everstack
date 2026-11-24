@@ -57,3 +57,13 @@ func TestChatSendsOpenAIRequestFieldsUpstream(t *testing.T) {
 		t.Fatalf("upstream body mismatch\n got: %s\nwant: %s", got, exp)
 	}
 }
+
+func TestToAzureChatRequestOmitsNameOnToolMessages(t *testing.T) {
+	req := toAzureChatRequest(gw.ChatCompletionRequest{Messages: []gw.Message{
+		{Role: gw.RoleUser, Name: "alice"},
+		{Role: gw.RoleTool, Name: "f", ToolCallID: "a"},
+	}})
+	if req.Messages[0].Name != "alice" || req.Messages[1].Name != "" {
+		t.Fatalf("names = %q, %q; want alice and none", req.Messages[0].Name, req.Messages[1].Name)
+	}
+}

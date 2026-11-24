@@ -652,7 +652,12 @@ func messageTextForResponses(parts []gw.ContentPart) string {
 func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 	msgs := make([]oaChatMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
-		msg := oaChatMessage{Role: string(m.Role), Name: m.Name}
+		msg := oaChatMessage{Role: string(m.Role)}
+		// name is documented on system, user and assistant messages (and
+		// required on the legacy function role), not on tool messages.
+		if m.Role != gw.RoleTool {
+			msg.Name = m.Name
+		}
 
 		// Convert content parts
 		if len(m.Content) > 0 {

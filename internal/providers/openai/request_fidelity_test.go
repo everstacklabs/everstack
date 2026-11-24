@@ -109,3 +109,67 @@ func TestMaxTokensBecomesMaxCompletionTokensForOSeries(t *testing.T) {
 		}
 	}
 }
+
+// OpenAI documents name on system, user and assistant messages, not on tool
+// messages, so a tool message's name is not sent.
+func TestChatOmitsNameOnToolMessages(t *testing.T) {
+	var req gw.ChatCompletionRequest
+	if err := json.Unmarshal([]byte(`{"model":"gpt-4o","messages":[
+		{"role":"assistant","name":"bot","tool_calls":[{"id":"a","type":"function","function":{"name":"f","arguments":"{}"}}]},
+		{"role":"tool","name":"f","tool_call_id":"a","content":[{"type":"text","text":"ok"}]}
+	]}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	messages := captureChatBody(t, req)["messages"].([]interface{})
+	if name := messages[0].(map[string]interface{})["name"]; name != "bot" {
+		t.Errorf("assistant name = %v, want bot", name)
+	}
+	if name, ok := messages[1].(map[string]interface{})["name"]; ok {
+		t.Errorf("tool message carries name %v", name)
+	}
+}
+
+// Models served through /v1/responses get the same structured output,
+// service tier and strict tools, in the Responses API's shapes.
+func TestChatViaResponsesSendsStructuredOutput(t *testing.T) {
+	var req gw.ChatCompletionRequest
+	if err := json.Unmarshal([]byte(`{
+		"model": "gpt-5-codex",
+		"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+		"tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}, "strict": true}}],
+		"sampling": {"verbosity": "low"},
+		"response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": {"type": "object"}, "strict": true}},
+		"service_tier": "flex"
+	}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]interface{}
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"r","created_at":1,"model":"gpt-5-codex","status":"completed","output":[]}`))
+	}))
+	defer srv.Close()
+	p := NewProvider(Config{BaseURL: srv.URL, APIKey: "sk-test"})
+	_, _ = p.Chat(context.Background(), req)
+	if path != "/responses" {
+		t.Fatalf("upstream path = %q, want /responses", path)
+	}
+	wantText := map[string]interface{}{
+		"verbosity": "low",
+		"format":    map[string]interface{}{"type": "json_schema", "name": "answer", "schema": map[string]interface{}{"type": "object"}, "strict": true},
+	}
+	if !reflect.DeepEqual(body["text"], wantText) {
+		t.Errorf("text = %#v, want %#v", body["text"], wantText)
+	}
+	if body["service_tier"] != "flex" {
+		t.Errorf("service_tier = %v", body["service_tier"])
+	}
+	tool := body["tools"].([]interface{})[0].(map[string]interface{})
+	if tool["strict"] != true {
+		t.Errorf("tool = %v, want strict", tool)
+	}
+}

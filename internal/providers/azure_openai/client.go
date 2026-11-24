@@ -452,7 +452,12 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 	msgs := make([]azureChatMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
-		msg := azureChatMessage{Role: string(m.Role), Name: m.Name}
+		msg := azureChatMessage{Role: string(m.Role)}
+		// name is documented on system, user and assistant messages (and
+		// required on the legacy function role), not on tool messages.
+		if m.Role != gw.RoleTool {
+			msg.Name = m.Name
+		}
 		if len(m.Content) > 0 {
 			parts := make([]azureContentPart, 0, len(m.Content))
 			for _, c := range m.Content {
