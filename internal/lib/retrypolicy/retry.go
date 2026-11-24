@@ -140,11 +140,21 @@ func IsAuthenticationError(err error) bool {
 		strings.Contains(msg, "unauthorized") ||
 		strings.Contains(msg, "unauthenticated") ||
 		strings.Contains(msg, "invalid_api_key") ||
+		// Provider error bodies the untyped adapters pass through:
+		// Anthropic and DeepSeek error types, Gemini's invalid-key reason
+		// (sent as HTTP 400), Anthropic's header name, Qwen's code.
+		strings.Contains(msg, "authentication_error") ||
+		strings.Contains(msg, "permission_error") ||
+		strings.Contains(msg, "api_key_invalid") ||
+		strings.Contains(msg, "api key not valid") ||
+		strings.Contains(msg, "invalid x-api-key") ||
+		strings.Contains(msg, "invalid api-key") ||
+		strings.Contains(msg, "invalidapikey") ||
 		explicitAuthStatus.MatchString(msg)
 }
 
 // explicitAuthStatus matches a 401/403 written as an HTTP status: "status
 // 401", "status code: 403", "http 401", "returned 401", "error 403",
-// "(401)", or "401 unauthorized" / "403 forbidden". Applied to lower-cased
-// text.
-var explicitAuthStatus = regexp.MustCompile(`(?:\b(?:status(?:\s*code)?|http(?:/\d(?:\.\d)?)?|returned|error|code)[\s:=]*\(?|\()40[13]\b|\b401\s+unauthorized\b|\b403\s+forbidden\b`)
+// "(401)", a JSON code field ("code":401 or "code":"401", Azure's body),
+// or "401 unauthorized" / "403 forbidden". Applied to lower-cased text.
+var explicitAuthStatus = regexp.MustCompile(`(?:\b(?:status(?:\s*code)?|http(?:/\d(?:\.\d)?)?|returned|error|code)["'\s:=]*\(?|\()40[13]\b|\b401\s+unauthorized\b|\b403\s+forbidden\b`)
