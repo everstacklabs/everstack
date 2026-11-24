@@ -1,7 +1,7 @@
 name: "kimi-k2.7-code"
 display_name: "Kimi K2.7 Code"
 family: "kimi-k2"
-status: "deprecated"
+status: "stable"
 release_date: "2026-06-12"
 
 cost:

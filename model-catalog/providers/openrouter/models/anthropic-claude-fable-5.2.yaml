@@ -27,7 +27,7 @@ modalities:
     - "pdf"
   output:
     - "text"
-structured_output: true
+structured_output: false
 notes: "OpenRouter listing date, not necessarily the original model launch. Provider-route pricing and limits verified 2026-11-24; endpoint selection can change rates. Tool, audio, and other non-text charges are not represented by these text token rates."
 parameters:
   -

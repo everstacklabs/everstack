@@ -25,7 +25,7 @@ capabilities:
   completions: false
   embeddings: false
   function_calling: true
-  vision: true
+  vision: false
   streaming: true
   fine_tuning: false
   assistants: false
@@ -33,4 +33,4 @@ capabilities:
 model_families:
   hy:
     description: "Tencent Hy (Hunyuan) reasoning models"
-    capabilities: ["chat", "function_calling", "vision", "reasoning"]
+    capabilities: ["chat", "function_calling", "reasoning"]

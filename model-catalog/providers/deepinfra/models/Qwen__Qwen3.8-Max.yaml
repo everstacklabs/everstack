@@ -18,10 +18,9 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
 
 modalities:
-  input: ["text","image","video","pdf"]
+  input: ["text"]
   output: ["text"]
 notes: "2.4-trillion-parameter MoE flagship for coding, professional work, multimodal understanding, and long-horizon agentic workflows"
 

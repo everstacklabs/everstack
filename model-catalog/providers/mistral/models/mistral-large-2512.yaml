@@ -1,7 +1,7 @@
 name: "mistral-large-2512"
 display_name: "Mistral Large 3"
 family: "mistral-large"
-status: "deprecated"
+status: "stable"
 release_date: "2024-11-01"
 
 cost:

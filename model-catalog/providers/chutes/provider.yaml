@@ -22,7 +22,7 @@ capabilities:
   completions: false
   embeddings: false
   function_calling: true
-  vision: true
+  vision: false
   streaming: true
   fine_tuning: false
   assistants: false
@@ -30,7 +30,7 @@ capabilities:
 model_families:
   qwen:
     description: "Qwen family on Chutes, including TEE variants"
-    capabilities: ["chat", "function_calling", "vision", "reasoning"]
+    capabilities: ["chat", "function_calling", "reasoning"]
   deepseek:
     description: "DeepSeek family on Chutes"
     capabilities: ["chat", "function_calling", "reasoning"]
@@ -39,4 +39,4 @@ model_families:
     capabilities: ["chat", "function_calling", "reasoning"]
   kimi:
     description: "Kimi family on Chutes"
-    capabilities: ["chat", "function_calling", "vision", "reasoning"]
+    capabilities: ["chat", "function_calling", "reasoning"]

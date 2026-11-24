@@ -1,7 +1,7 @@
 name: "kimi-k2-thinking"
 display_name: "Kimi K2 Thinking"
 family: "kimi-k2"
-status: "deprecated"
+status: "stable"
 release_date: "2025-11-06"
 
 cost:

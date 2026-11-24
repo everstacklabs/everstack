@@ -3,7 +3,7 @@
 # Run: ./scripts/generate-manifest.sh to regenerate
 
 version: "2.11.0"
-generated_at: "2026-11-24T04:46:36Z"
+generated_at: "2026-11-24T05:55:01Z"
 schema_version: "1.0"
 
 providers:

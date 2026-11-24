@@ -31,7 +31,7 @@ unsupported_parameters:
   - "top_p"
   - "top_k"
   - "thinking_budget"
-structured_output: true
+structured_output: false
 parameters:
   - key: "max_output_tokens"
     display_name: "Max output tokens"

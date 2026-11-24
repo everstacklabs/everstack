@@ -632,10 +632,7 @@ func (m *TracingMiddleware) setModelMetricsIdentity(span trace.Span, ctx context
 
 	var publisher, canonicalModelID string
 	if m.catalogCache != nil {
-		if definition, ok := m.catalogCache.GetModel(m.provider.Name(), model); ok {
-			publisher = definition.Publisher
-			canonicalModelID = definition.CanonicalModelID
-		} else if definition, ok := m.catalogCache.GetModelByPrefix(m.provider.Name(), model); ok {
+		if definition, ok := m.catalogCache.ResolveModel(m.provider.Name(), model); ok {
 			publisher = definition.Publisher
 			canonicalModelID = definition.CanonicalModelID
 		}

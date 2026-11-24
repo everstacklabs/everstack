@@ -18,10 +18,9 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
 
 modalities:
-  input: ["text","image"]
+  input: ["text"]
   output: ["text"]
 
 knowledge_cutoff: "2024-08"

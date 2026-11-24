@@ -22,7 +22,7 @@ capabilities:
   completions: false
   embeddings: false
   function_calling: true
-  vision: true
+  vision: false
   streaming: true
   fine_tuning: false
   assistants: false
@@ -33,7 +33,7 @@ model_families:
     capabilities: ["chat", "function_calling", "reasoning"]
   minimax:
     description: "MiniMax M3.1 Flash on SambaNova Cloud"
-    capabilities: ["chat", "function_calling", "vision", "reasoning"]
+    capabilities: ["chat", "function_calling", "reasoning"]
   open-weight:
     description: "Gemma 4 and gpt-oss on SambaNova Cloud"
     capabilities: ["chat", "function_calling", "reasoning"]

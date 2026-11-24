@@ -18,11 +18,10 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
   - reasoning
 
 modalities:
-  input: ["text","image","video","pdf","audio"]
+  input: ["text"]
   output: ["text"]
 notes: "Requests over 200K input tokens are billed at 0.30/1.50 per 1M input/output (cached 0.012) for all of their tokens; the listed price is the up-to-200K tier."
 

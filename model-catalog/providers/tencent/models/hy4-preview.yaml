@@ -3,7 +3,7 @@
 name: "hy4-preview"
 display_name: "Hy4 preview"
 family: "hy"
-status: "deprecated"
+status: "preview"
 release_date: "2026-08-28"
 
 cost:

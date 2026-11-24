@@ -1,7 +1,7 @@
 name: "kimi-k2-0905-preview"
 display_name: "Kimi K2 0905"
 family: "kimi-k2"
-status: "deprecated"
+status: "preview"
 release_date: "2025-09-05"
 
 cost:

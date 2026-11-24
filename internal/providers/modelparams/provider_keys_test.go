@@ -74,3 +74,34 @@ func TestEveryRegisteredProviderNameMapsToItsCatalogKey(t *testing.T) {
 		})
 	}
 }
+
+// TestEveryCatalogProviderHasARegisteredFactory is the reverse check: a
+// catalog provider directory with no registered factory is listed in the
+// admin "add provider" flow and can be configured, but every request to its
+// models fails with "no provider found for model". The catalog ships to
+// gateways independently of the binary, so it must never name a provider the
+// binary built from the same commit cannot construct.
+func TestEveryCatalogProviderHasARegisteredFactory(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "model-catalog", "providers")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatalf("read catalog providers: %v", err)
+	}
+	registered := make(map[string]bool)
+	for _, name := range factory.Default.Names() {
+		registered[name] = true
+	}
+	checked := 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		checked++
+		if !registered[entry.Name()] {
+			t.Errorf("catalog provider %q has no registered factory", entry.Name())
+		}
+	}
+	if checked < 30 {
+		t.Fatalf("checked %d catalog providers, want the full set", checked)
+	}
+}

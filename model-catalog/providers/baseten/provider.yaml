@@ -22,7 +22,7 @@ capabilities:
   completions: false
   embeddings: false
   function_calling: true
-  vision: true
+  vision: false
   streaming: true
   fine_tuning: false
   assistants: false
@@ -33,7 +33,7 @@ model_families:
     capabilities: ["chat", "function_calling", "reasoning"]
   glm:
     description: "GLM family on Baseten Model APIs, including Fast variants"
-    capabilities: ["chat", "function_calling", "vision", "reasoning"]
+    capabilities: ["chat", "function_calling", "reasoning"]
   kimi:
     description: "Kimi family on Baseten Model APIs"
-    capabilities: ["chat", "function_calling", "vision", "reasoning"]
+    capabilities: ["chat", "function_calling", "reasoning"]

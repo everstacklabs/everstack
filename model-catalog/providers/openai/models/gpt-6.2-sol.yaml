@@ -38,7 +38,7 @@ notes: "Everyday coding and agent workflows. Tool calling requires the Responses
 unsupported_parameters:
   - "temperature"
   - "top_p"
-structured_output: true
+structured_output: false
 parameters:
   -
     key: "max_output_tokens"

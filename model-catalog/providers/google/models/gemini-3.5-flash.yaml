@@ -1,7 +1,7 @@
 name: "gemini-3.5-flash"
 display_name: "Gemini 3.5 Flash"
 family: "gemini-flash"
-status: "deprecated"
+status: "stable"
 release_date: "2026-05-19"
 
 cost:

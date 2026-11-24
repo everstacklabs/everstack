@@ -18,11 +18,10 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
   - reasoning
 
 modalities:
-  input: ["text","image","video","pdf","audio"]
+  input: ["text"]
   output: ["text"]
 notes: "Muse Spark 1.2 is a coding-focused update to Muse Spark 1.1 with improvements in code generation, complex debugging, codebase understanding, and end-to-end developer workflows."
 

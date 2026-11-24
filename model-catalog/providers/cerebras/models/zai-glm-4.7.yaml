@@ -69,4 +69,4 @@ variants:
     description: "Fastest response with reasoning disabled when the model permits it."
     parameters:
       reasoning_effort: "none"
-notes: "Deprecated by Cerebras on 2026-08-17; no replacement listed."
+notes: "Deprecated by Cerebras on 2026-08-17; no replacement listed. No longer listed on the Cerebras models page as of 2026-11-24 (Shared Inference serves gpt-oss-120b and qwen-3.8-27b only)."

@@ -18,11 +18,10 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
   - reasoning
 
 modalities:
-  input: ["text","image"]
+  input: ["text"]
   output: ["text"]
 notes: "Multimodal Kimi model with 1M context and toggleable max-effort thinking for long-horizon agent work"
 

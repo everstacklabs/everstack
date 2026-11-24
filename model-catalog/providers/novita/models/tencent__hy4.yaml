@@ -18,11 +18,10 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
   - reasoning
 
 modalities:
-  input: ["text","image"]
+  input: ["text"]
   output: ["text"]
 notes: "A next-generation multimodal productivity model with significantly enhanced Agent and complex task execution capabilities."
 

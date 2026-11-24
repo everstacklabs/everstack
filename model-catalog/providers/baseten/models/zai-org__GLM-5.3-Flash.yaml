@@ -18,11 +18,10 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
   - reasoning
 
 modalities:
-  input: ["text","image"]
+  input: ["text"]
   output: ["text"]
 notes: "GLM vision model for visual reasoning, documents, and multimodal agents"
 

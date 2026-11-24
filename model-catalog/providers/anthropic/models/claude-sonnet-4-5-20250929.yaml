@@ -1,7 +1,7 @@
 name: "claude-sonnet-4-5-20250929"
 display_name: "Claude Sonnet 4.5"
 family: "claude-4"
-status: "deprecated"
+status: "stable"
 release_date: "2025-09-29"
 
 cost:

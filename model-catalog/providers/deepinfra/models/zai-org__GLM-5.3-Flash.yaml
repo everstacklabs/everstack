@@ -18,11 +18,10 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
   - reasoning
 
 modalities:
-  input: ["text","image","video","pdf"]
+  input: ["text"]
   output: ["text"]
 notes: "Native multimodal GLM model for efficient coding and long-horizon agent tasks"
 

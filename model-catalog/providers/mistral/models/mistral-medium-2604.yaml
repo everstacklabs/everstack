@@ -1,7 +1,7 @@
 name: "mistral-medium-2604"
 display_name: "Mistral Medium 3.5"
 family: "mistral-medium"
-status: "deprecated"
+status: "stable"
 release_date: "2026-04-29"
 
 cost:

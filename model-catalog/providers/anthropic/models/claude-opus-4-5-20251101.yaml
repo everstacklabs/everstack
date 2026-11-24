@@ -1,7 +1,7 @@
 name: "claude-opus-4-5-20251101"
 display_name: "Claude Opus 4.5"
 family: "claude-4"
-status: "deprecated"
+status: "stable"
 release_date: "2025-11-24"
 
 cost:

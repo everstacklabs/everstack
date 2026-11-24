@@ -198,7 +198,7 @@ providers:
             fine_tuning: false
             function_calling: true
             streaming: true
-            vision: true
+            vision: false
         display_name: Baseten
         model_families:
             deepseek:
@@ -211,14 +211,12 @@ providers:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: GLM family on Baseten Model APIs, including Fast variants
             kimi:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Kimi family on Baseten Model APIs
         name: baseten
@@ -283,7 +281,7 @@ providers:
             fine_tuning: false
             function_calling: true
             streaming: true
-            vision: true
+            vision: false
         display_name: Chutes
         model_families:
             deepseek:
@@ -302,14 +300,12 @@ providers:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Kimi family on Chutes
             qwen:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Qwen family on Chutes, including TEE variants
         name: chutes
@@ -383,7 +379,7 @@ providers:
             fine_tuning: false
             function_calling: true
             streaming: true
-            vision: true
+            vision: false
         display_name: DeepInfra
         model_families:
             deepseek:
@@ -402,14 +398,12 @@ providers:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Kimi family via DeepInfra
             qwen:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Qwen family via DeepInfra
         name: deepinfra
@@ -694,28 +688,25 @@ providers:
             fine_tuning: false
             function_calling: true
             streaming: true
-            vision: true
+            vision: false
         display_name: Meta
         model_families:
             muse-ember:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Muse Ember, the low-cost Muse model
             muse-spark:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Muse Spark multimodal reasoning models, Standard and Contributor modes
             muse-wonder:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Muse Wonder, in preview on the Model API
         name: meta
@@ -910,7 +901,7 @@ providers:
             fine_tuning: false
             function_calling: true
             streaming: true
-            vision: true
+            vision: false
         display_name: Nebius Token Factory
         model_families:
             glm:
@@ -923,7 +914,6 @@ providers:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Kimi family via Nebius Token Factory
             nemotron:
@@ -959,7 +949,7 @@ providers:
             fine_tuning: false
             function_calling: true
             streaming: true
-            vision: true
+            vision: false
         display_name: Novita AI
         model_families:
             deepseek:
@@ -978,14 +968,12 @@ providers:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Kimi family via Novita AI
             qwen:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Qwen family via Novita AI
         name: novita
@@ -1330,7 +1318,7 @@ providers:
             fine_tuning: false
             function_calling: true
             streaming: true
-            vision: true
+            vision: false
         display_name: SambaNova
         model_families:
             glm:
@@ -1343,7 +1331,6 @@ providers:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: MiniMax M3.1 Flash on SambaNova Cloud
             open-weight:
@@ -1374,14 +1361,13 @@ providers:
             fine_tuning: false
             function_calling: true
             streaming: true
-            vision: true
+            vision: false
         display_name: Tencent TokenHub
         model_families:
             hy:
                 capabilities:
                     - chat
                     - function_calling
-                    - vision
                     - reasoning
                 description: Tencent Hy (Hunyuan) reasoning models
         name: tencent

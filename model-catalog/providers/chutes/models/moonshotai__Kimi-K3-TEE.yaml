@@ -18,11 +18,10 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
   - reasoning
 
 modalities:
-  input: ["text","image","video"]
+  input: ["text"]
   output: ["text"]
 notes: "Kimi multimodal agent model for visual understanding, coding, and planning"
 

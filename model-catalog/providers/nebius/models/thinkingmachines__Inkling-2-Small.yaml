@@ -18,11 +18,10 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - vision
   - reasoning
 
 modalities:
-  input: ["text","image"]
+  input: ["text"]
   output: ["text"]
 notes: "Multimodal MoE reasoning model (594B total, 17B active) for agentic coding, vision, and knowledge work"
 

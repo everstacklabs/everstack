@@ -24,7 +24,7 @@ capabilities:
   completions: false
   embeddings: false
   function_calling: true
-  vision: true
+  vision: false
   streaming: true
   fine_tuning: false
   assistants: false
@@ -32,7 +32,7 @@ capabilities:
 model_families:
   kimi:
     description: "Kimi family via Nebius Token Factory"
-    capabilities: ["chat", "function_calling", "vision", "reasoning"]
+    capabilities: ["chat", "function_calling", "reasoning"]
   glm:
     description: "GLM family via Nebius Token Factory"
     capabilities: ["chat", "function_calling", "reasoning"]
