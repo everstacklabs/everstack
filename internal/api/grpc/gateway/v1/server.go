@@ -1371,6 +1371,12 @@ func (s *Server) EnsureProvidersForRequest(ctx context.Context) error {
 
 	bundle, err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
 	if err != nil {
+		// Serve this tenant's own last bundle while the reload fails
+		// (see providersFor); the next request tries the reload again.
+		if s.tenantBundles.getStale(key, providerStaleServeMax) != nil {
+			logger.WithFields("tenant_key", key, "error", err.Error()).Warn("gateway: provider reload failed, serving the tenant's last loaded providers")
+			return nil
+		}
 		return err
 	}
 	s.tenantBundles.store(key, bundle)

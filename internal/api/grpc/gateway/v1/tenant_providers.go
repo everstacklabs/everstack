@@ -73,6 +73,33 @@ func (c *tenantBundleCache) get(key string, ttl time.Duration) *tenantBundle {
 	return b
 }
 
+// providerStaleServeMax bounds how long a tenant's last loaded bundle may
+// still serve that tenant after its reload started failing (a provider
+// database outage longer than the providerRefreshStaleness TTL). Past it
+// the tenant's requests answer Unavailable rather than run on configuration
+// that may have been changed or revoked since.
+const providerStaleServeMax = 10 * time.Minute
+
+// getStale returns the cached bundle for a tenant key while it is younger
+// than maxAge, ignoring the refresh TTL. It reads only that key's own
+// entry: there is no fallback to another key or to the default bundle. An
+// invalidated bundle (invalidateBundle) is deleted, so it never comes back
+// here.
+func (c *tenantBundleCache) getStale(key string, maxAge time.Duration) *tenantBundle {
+	if key == "" {
+		return nil
+	}
+	v, ok := c.bundles.Load(key)
+	if !ok {
+		return nil
+	}
+	b := v.(*tenantBundle)
+	if b.loadedAt.IsZero() || time.Since(b.loadedAt) > maxAge {
+		return nil
+	}
+	return b
+}
+
 func (c *tenantBundleCache) store(key string, b *tenantBundle) {
 	b.loadedAt = time.Now()
 	c.bundles.Store(key, b)
@@ -115,7 +142,14 @@ func (s *Server) providersFor(ctx context.Context) *tenantBundle {
 		// fail-closed posture the auth layer adopted on 2026-05-06.
 		return nil
 	}
-	return s.tenantBundles.get(key, providerRefreshStaleness)
+	if b := s.tenantBundles.get(key, providerRefreshStaleness); b != nil {
+		return b
+	}
+	// Stale-while-revalidate: EnsureProvidersForRequest reloads an expired
+	// bundle on every request; while that reload fails (and only for a
+	// bounded time) the same tenant's last bundle keeps serving it, keyed
+	// by the same tenant key and never another tenant's or the default.
+	return s.tenantBundles.getStale(key, providerStaleServeMax)
 }
 
 // ProviderBundleForRequest atomically returns the registry and router for one

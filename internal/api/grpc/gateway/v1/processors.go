@@ -75,8 +75,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if err := base.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to refresh tenant providers for chat request")
 	}
-	if base.routerFor(ctx) == nil {
+	// In shared mode a tenant's bundle comes only from its own rows (or its
+	// own last loaded bundle while a reload fails); the config bootstrap
+	// installs the process default, which shared mode never serves.
+	if base.routerFor(ctx) == nil && !base.isSharedMode() {
 		base.bootstrapFromConfig()
+	}
+	if base.routerFor(ctx) == nil {
+		return errProvidersUnavailable
 	}
 	// Inject repository from server context into request context
 	if base.ctx != nil {
@@ -1029,7 +1035,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	// The router each primary dispatch used, so an auth failure can be
 	// traced to the key that actually produced it.
 	primaryRouter := base.routerFor(ctx)
-	resp, err := gw.HandleChat(primaryCtx, primaryRouter, norm)
+	resp, err := handleChatOn(primaryCtx, primaryRouter, norm)
 	perfTracker.EndStage(fpmetrics.StageProvider)
 
 	// Tool Loop: Execute serverless functions if response contains tool calls
@@ -1078,7 +1084,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 		// Re-invoke the LLM with the updated conversation
 		primaryRouter = base.routerFor(ctx)
-		resp, err = gw.HandleChat(primaryCtx, primaryRouter, norm)
+		resp, err = handleChatOn(primaryCtx, primaryRouter, norm)
 
 		// Add telemetry for tool loop iteration
 		span.AddEvent("tool_loop_iteration", trace.WithAttributes(
@@ -1487,7 +1493,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					defer fallbackSpan.End()
 				}
 
-				rr, e := gw.HandleChat(fallbackCtx, base.routerFor(ctx), r)
+				rr, e := handleChatOn(fallbackCtx, base.routerFor(ctx), r)
 				if e != nil {
 					if fallbackSpan != nil {
 						telemetry.RecordError(fallbackSpan, e)
@@ -1580,7 +1586,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					defer fallbackSpan.End()
 				}
 
-				if rr, e := gw.HandleChat(tx, base.routerFor(ctx), r); e == nil {
+				if rr, e := handleChatOn(tx, base.routerFor(ctx), r); e == nil {
 					if cancel != nil {
 						cancel()
 					}
@@ -1709,8 +1715,14 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	if err := base.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to refresh tenant providers for embeddings request")
 	}
-	if base.routerFor(ctx) == nil {
+	// In shared mode a tenant's bundle comes only from its own rows (or its
+	// own last loaded bundle while a reload fails); the config bootstrap
+	// installs the process default, which shared mode never serves.
+	if base.routerFor(ctx) == nil && !base.isSharedMode() {
 		base.bootstrapFromConfig()
+	}
+	if base.routerFor(ctx) == nil {
+		return errProvidersUnavailable
 	}
 	// Ensure a server-side correlation ID exists for this request (with emb_ prefix)
 	ctx, _ = correlation.EnsureEndpointCorrelationID(ctx, correlation.EndpointEmbeddings)
@@ -2039,7 +2051,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			defer race.Close()
 			rr, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (gw.EmbeddingsResponse, error) {
 				al := step.Aliases[leg]
-				rr, e := gw.HandleEmbeddings(legCtx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: al, Input: inputText})
+				rr, e := handleEmbeddingsOn(legCtx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: al, Input: inputText})
 				if e != nil {
 					return rr, fmt.Errorf("%s: %w", al, e)
 				}
