@@ -539,3 +539,44 @@ func TestConfigureProviderNewConfigAcceptsCustomBaseURL(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// The gateway merges a tenant's rows by lowercased provider name, so a second
+// row spelled differently would lend its base URL to the first row's stored
+// keys without ever meeting the base URL check. It must be refused, and
+// nothing may be written.
+func TestConfigureProviderRefusesCaseVariantOfExistingProvider(t *testing.T) {
+	for _, name := range []string{"OpenAI", "OPENAI", " openai", "openai "} {
+		t.Run(name, func(t *testing.T) {
+			h, configs, keys := newConfigureFixture(nil, []storedKeyRow{{name: "pooled", source: "manual"}})
+			before := keySnapshot(keys)
+			_, err := h.HandleConfigureProvider(context.Background(), provider.ConfigureProviderCommand{
+				TenantID: orgA, ProviderName: name, APIKey: "sk-attacker-key-0123456789", APIKeyName: "x",
+				EnabledModels: []string{"gpt-4o"}, CustomBaseURL: strPtr(customURL), DefaultBaseURL: catalogURL,
+			})
+			if !errors.Is(err, ErrProviderNameCollision) {
+				t.Fatalf("err = %v, want ErrProviderNameCollision", err)
+			}
+			if len(configs.rows) != 1 {
+				t.Fatalf("a second configuration was written: %d rows", len(configs.rows))
+			}
+			if !sameKeys(before, keySnapshot(keys)) {
+				t.Fatal("key rows changed on a refused request")
+			}
+		})
+	}
+}
+
+// Another tenant's row with a similar name is not a collision.
+func TestConfigureProviderCaseVariantOfAnotherTenantIsAllowed(t *testing.T) {
+	h, configs, _ := newConfigureFixture(nil, nil)
+	_, err := h.HandleConfigureProvider(context.Background(), provider.ConfigureProviderCommand{
+		TenantID: orgB, ProviderName: "OpenAI", APIKey: "sk-new-key-0123456789",
+		EnabledModels: []string{"gpt-4o"}, DefaultBaseURL: catalogURL,
+	})
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(configs.rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(configs.rows))
+	}
+}

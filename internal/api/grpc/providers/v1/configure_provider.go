@@ -71,7 +71,8 @@ func (s *Server) ConfigureProvider(ctx context.Context, req *connect.Request[pro
 		// A stored credential must never follow a base URL change it was
 		// not re-entered for: the next request would send it to the new host.
 		if errors.Is(err, providerHandler.ErrBaseURLChangeRequiresKey) ||
-			errors.Is(err, providerHandler.ErrBaseURLChangeWithStoredKeys) {
+			errors.Is(err, providerHandler.ErrBaseURLChangeWithStoredKeys) ||
+			errors.Is(err, providerHandler.ErrProviderNameCollision) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)

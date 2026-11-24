@@ -30,6 +30,18 @@ var ErrBaseURLChangeRequiresKey = errors.New("re-enter the API key when changing
 // stored key is served against the configuration's base URL.
 var ErrBaseURLChangeWithStoredKeys = errors.New("remove this provider's other API keys before changing the base URL")
 
+// ErrProviderNameCollision rejects a new configuration whose provider name
+// matches an existing one of the same tenant except for case or surrounding
+// space. The gateway would merge the two and serve one row's keys against the
+// other's base URL.
+var ErrProviderNameCollision = errors.New("this provider is already configured under a different spelling")
+
+// sameProviderGroup reports whether two provider names land in the same
+// group when the gateway builds a tenant's provider bundle.
+func sameProviderGroup(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
 // configStore is the slice of the provider configuration repository the
 // handler uses. Every method is tenant-scoped.
 type configStore interface {
@@ -89,6 +101,24 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 	existingConfig, err := h.repo.GetForOrg(ctx, cmd.TenantID, cmd.ProviderName)
 	if err != nil && !isNotFoundError(err) {
 		return nil, fmt.Errorf("failed to get existing configuration: %w", err)
+	}
+
+	// The gateway groups a tenant's rows by lowercased provider name when it
+	// builds the provider bundle, and one row's base URL then serves every
+	// key in the group. A second row whose name differs only by case or
+	// surrounding space ("OpenAI" beside "openai") would therefore redirect
+	// the first row's stored keys to its own base URL without ever meeting
+	// the base URL check below, which only sees the exact-name row.
+	if existingConfig == nil {
+		siblings, err := h.repo.ListForOrg(ctx, cmd.TenantID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check existing providers: %w", err)
+		}
+		for _, cfg := range siblings {
+			if cfg.ProviderName != cmd.ProviderName && sameProviderGroup(cfg.ProviderName, cmd.ProviderName) {
+				return nil, fmt.Errorf("%w: use %q", ErrProviderNameCollision, cfg.ProviderName)
+			}
+		}
 	}
 
 	var apiKey string
