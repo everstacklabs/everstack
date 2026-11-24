@@ -1368,8 +1368,14 @@ func (s *Server) EnsureProvidersForRequest(ctx context.Context) error {
 	if existing := s.tenantBundles.get(key, providerRefreshStaleness); existing != nil {
 		return nil
 	}
+	// A reload just failed and the tenant's stale bundle can serve: do not
+	// queue every request behind another failing reload.
+	if s.tenantBundles.reloadBackoff(key) && s.tenantBundles.getStale(key, providerStaleServeMax) != nil {
+		return nil
+	}
 
 	bundle, err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
+	s.tenantBundles.noteReload(key, err)
 	if err != nil {
 		// Serve this tenant's own last bundle while the reload fails
 		// (see providersFor); the next request tries the reload again.

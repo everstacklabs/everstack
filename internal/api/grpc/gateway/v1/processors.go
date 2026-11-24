@@ -82,7 +82,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		base.bootstrapFromConfig()
 	}
 	if base.routerFor(ctx) == nil {
-		return errProvidersUnavailable
+		return errProvidersUnavailable()
 	}
 	// Inject repository from server context into request context
 	if base.ctx != nil {
@@ -1722,7 +1722,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		base.bootstrapFromConfig()
 	}
 	if base.routerFor(ctx) == nil {
-		return errProvidersUnavailable
+		return errProvidersUnavailable()
 	}
 	// Ensure a server-side correlation ID exists for this request (with emb_ prefix)
 	ctx, _ = correlation.EnsureEndpointCorrelationID(ctx, correlation.EndpointEmbeddings)

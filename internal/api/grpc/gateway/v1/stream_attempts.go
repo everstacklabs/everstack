@@ -131,7 +131,7 @@ var errFirstByteTimeout = fmt.Errorf("upstream sent no response within the step 
 // than five seconds was cut.
 func runStreamAttempt(ctx context.Context, firstByte time.Duration, router *gw.Router, req gw.ChatCompletionRequest, gate *streamDelivery) error {
 	if router == nil {
-		return errProvidersUnavailable
+		return errProvidersUnavailable()
 	}
 	attemptCtx := ctx
 	var fb *firstByteCtx
@@ -225,20 +225,25 @@ func (c *firstByteCtx) release() {
 	c.finish(context.Canceled)
 }
 
-// errProvidersUnavailable is a request whose tenant has no provider bundle:
+// errProvidersUnavailable answers a request whose tenant has no provider bundle:
 // the bundle reload failed (a provider database outage longer than the
 // bundle TTL) and no recent bundle of the same tenant is left to serve.
 // Retrying later is the right answer, so it is Unavailable (503), not the
 // nil-router panic it used to be (HTTP 500 INTERNAL_ERROR).
-var errProvidersUnavailable = connect.NewError(connect.CodeUnavailable,
-	errors.New("provider configuration is temporarily unavailable; retry the request"))
+//
+// Built per call: a *connect.Error carries mutable metadata, so one shared
+// value must not be handed to every request.
+func errProvidersUnavailable() error {
+	return connect.NewError(connect.CodeUnavailable,
+		errors.New("provider configuration is temporarily unavailable; retry the request"))
+}
 
 // handleChatOn is gw.HandleChat that answers errProvidersUnavailable for a
 // nil router. Every dispatch reads the router afresh (a key rotation or a
 // reload installs a new bundle mid-request), so every dispatch checks it.
 func handleChatOn(ctx context.Context, router *gw.Router, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	if router == nil {
-		return gw.ChatCompletionResponse{}, errProvidersUnavailable
+		return gw.ChatCompletionResponse{}, errProvidersUnavailable()
 	}
 	return gw.HandleChat(ctx, router, req)
 }
@@ -246,7 +251,7 @@ func handleChatOn(ctx context.Context, router *gw.Router, req gw.ChatCompletionR
 // handleEmbeddingsOn is gw.HandleEmbeddings with the same nil-router check.
 func handleEmbeddingsOn(ctx context.Context, router *gw.Router, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
 	if router == nil {
-		return gw.EmbeddingsResponse{}, errProvidersUnavailable
+		return gw.EmbeddingsResponse{}, errProvidersUnavailable()
 	}
 	return gw.HandleEmbeddings(ctx, router, req)
 }

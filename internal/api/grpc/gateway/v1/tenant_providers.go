@@ -48,6 +48,33 @@ type tenantBundleCache struct {
 	// requests don't both query the DB and build duplicate bundles. We use
 	// per-key sync.Mutex via sync.Map; each key is collected lazily.
 	loadLocks sync.Map // map[string]*sync.Mutex
+
+	// reloadFailedAt records when a tenant's last reload failed, so that
+	// while a stale bundle can serve it, requests do not each wait on
+	// another failing reload under the load lock (see reloadBackoff).
+	reloadFailedAt sync.Map // map[string]time.Time
+}
+
+// providerReloadRetryAfter is how long after a failed reload the next one
+// is skipped while the tenant's stale bundle can serve. Without it, every
+// request in a database outage queued on the per-tenant load lock behind
+// the previous request's timed-out reload before being served stale.
+const providerReloadRetryAfter = 5 * time.Second
+
+// reloadBackoff reports whether key's last reload failed within
+// providerReloadRetryAfter.
+func (c *tenantBundleCache) reloadBackoff(key string) bool {
+	v, ok := c.reloadFailedAt.Load(key)
+	return ok && time.Since(v.(time.Time)) < providerReloadRetryAfter
+}
+
+// noteReload records the outcome of a reload of key.
+func (c *tenantBundleCache) noteReload(key string, err error) {
+	if err != nil {
+		c.reloadFailedAt.Store(key, time.Now())
+		return
+	}
+	c.reloadFailedAt.Delete(key)
 }
 
 // loadLockFor returns (and creates if necessary) the mutex for a tenant key.
