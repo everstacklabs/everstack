@@ -510,6 +510,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					attempts = 1
 				}
 				for a := 1; a <= attempts; a++ {
+					// The client is gone: start nothing more.
+					if cerr := ctx.Err(); cerr != nil {
+						perfTracker.EndStage(fpmetrics.StageProvider)
+						return cerr
+					}
 					start := time.Now()
 					// The request's first try, a fallback target's first
 					// try, then the repeats the customer's max_attempts
@@ -617,8 +622,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					if !retrypolicy.IsRetryable(err) || a == attempts {
 						break
 					}
-					if step.BackoffMs > 0 {
-						time.Sleep(time.Duration(step.BackoffMs) * time.Millisecond)
+					// Jittered, and abandoned the moment the client goes.
+					if berr := retrypolicy.Backoff(ctx, time.Duration(step.BackoffMs)*time.Millisecond); berr != nil {
+						perfTracker.EndStage(fpmetrics.StageProvider)
+						return berr
 					}
 				}
 			}
@@ -1368,6 +1375,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			continue
 		}
 		if step.Strategy == "parallel" && len(step.Aliases) > 1 {
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
 			// Race all aliases; return first success
 			var tx context.Context = ctx
 			var cancel context.CancelFunc = func() {}
@@ -1458,6 +1468,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			}
 			var last error
 			for a := 1; a <= attempts; a++ {
+				// The client is gone: start nothing more.
+				if cerr := ctx.Err(); cerr != nil {
+					return cerr
+				}
 				// The first try of a fallback target, then the repeats the
 				// customer's max_attempts allows.
 				kind := billingmeter.KindFallback
@@ -1540,8 +1554,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					if !retrypolicy.IsRetryable(e) || a == attempts {
 						break
 					}
-					if step.BackoffMs > 0 {
-						time.Sleep(time.Duration(step.BackoffMs) * time.Millisecond)
+					// Jittered, and abandoned the moment the client goes.
+					if berr := retrypolicy.Backoff(ctx, time.Duration(step.BackoffMs)*time.Millisecond); berr != nil {
+						return berr
 					}
 				}
 			}

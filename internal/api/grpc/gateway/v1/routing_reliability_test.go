@@ -354,3 +354,38 @@ func routeServerBilled(t *testing.T, sink *attemptSink, fb validator.FallbackCon
 	}
 	return s
 }
+
+// The backoff between configured retries ends as soon as the client goes,
+// on both paths, and no further attempt starts.
+func TestBackoffAbandonedWhenClientCancels(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		primary := &routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")}
+		flaky := &routeModel{name: "pa", model: "m-a", fail: errors.New("upstream temporarily unavailable")}
+		later := &routeModel{name: "pb", model: "m-b"}
+		s := routeServer(t, validator.FallbackConfig{
+			Factors: []validator.FallbackFactorConfig{
+				{Name: "f", Priority: 1, Strategy: "priority", MaxAttempts: 3, BackoffMs: int(time.Hour / time.Millisecond), Models: models("m-a")},
+				{Name: "g", Priority: 2, Strategy: "priority", Models: models("m-b")},
+			},
+		}, primary, flaky, later)
+		ctx, cancel := context.WithCancel(tenantCtx())
+		done := make(chan error, 1)
+		go func() {
+			var got collected
+			done <- processChatCompletion(ctx, s, chatReq("m-primary", stream), got.send)
+		}()
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatalf("stream=%v: cancelled request returned nil", stream)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("stream=%v: backoff ignored the cancelled request", stream)
+		}
+		if flaky.callCount() != 1 || later.callCount() != 0 {
+			t.Fatalf("stream=%v: attempts after cancel: retried %d, next target %d", stream, flaky.callCount(), later.callCount())
+		}
+	}
+}
