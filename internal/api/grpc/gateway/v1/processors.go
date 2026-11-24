@@ -472,7 +472,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					attribute.String("reason", "primary model failed"),
 					attribute.String("primary_model", model),
 					attribute.Int("fallback_options", len(steps)-1))
-				base.emitFallbackTriggeredEvent(ctx, model, reason, userID, apiKeyHash, correlationID)
+				// Off the request path: the event writer is a synchronous
+				// database insert, and this runs right before a dispatch.
+				go base.emitFallbackTriggeredEvent(context.WithoutCancel(ctx), model, reason, userID, apiKeyHash, correlationID)
 			}
 			streamFallbackAttempts++
 		}
@@ -498,7 +500,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		finishStream := func(err error) error {
 			perfTracker.EndStage(fpmetrics.StageProvider)
 			if err != nil && streamFallbackAttempts > 0 {
-				base.emitFallbackFailedEvent(ctx, model, "fallback_exhausted", streamFallbackAttempts, userID, apiKeyHash, correlationID, err.Error())
+				go base.emitFallbackFailedEvent(context.WithoutCancel(ctx), model, "fallback_exhausted", streamFallbackAttempts, userID, apiKeyHash, correlationID, err.Error())
 				span.SetAttributes(attribute.Int("fallback.attempts", int(streamFallbackAttempts)))
 				telemetry.AddSpanEvent(span, attrs.EventFallbackExhausted,
 					attribute.Int("attempts", int(streamFallbackAttempts)))
@@ -606,7 +608,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							if served == "" {
 								served = alias
 							}
-							base.emitFallbackSucceededEvent(ctx, model, served, step.Name, streamFallbackAttempts, userID, apiKeyHash, correlationID, time.Since(streamFallbackStart).Milliseconds())
+							go base.emitFallbackSucceededEvent(context.WithoutCancel(ctx), model, served, step.Name, streamFallbackAttempts, userID, apiKeyHash, correlationID, time.Since(streamFallbackStart).Milliseconds())
 							span.SetAttributes(attribute.Int("fallback.attempts", int(streamFallbackAttempts)))
 							telemetry.AddSpanEvent(span, attrs.EventFallbackSuccess,
 								attribute.String("served_model", served),
@@ -1448,7 +1450,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				attribute.String("reason", "primary model failed"),
 				attribute.String("primary_model", requestedModel),
 				attribute.Int("fallback_options", len(plan)))
-			base.emitFallbackTriggeredEvent(ctx, requestedModel, reason, userID, apiKeyHash, correlationID)
+			// Off the request path: the event writer is a synchronous
+			// database insert, and this runs right before a dispatch.
+			go base.emitFallbackTriggeredEvent(context.WithoutCancel(ctx), requestedModel, reason, userID, apiKeyHash, correlationID)
 		}
 		fallbackAttempts += int32(n)
 	}

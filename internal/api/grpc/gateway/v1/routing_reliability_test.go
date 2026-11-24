@@ -37,9 +37,23 @@ type routeModel struct {
 	firstDelay  time.Duration
 	chunkDelay  time.Duration
 	streamErr   error
+	// called, when set, receives a value on every call (non-blocking).
+	called chan struct{}
 
 	mu    sync.Mutex
 	calls int
+}
+
+func (p *routeModel) noteCall() {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	if p.called != nil {
+		select {
+		case p.called <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (p *routeModel) Name() string                { return p.name }
@@ -50,18 +64,14 @@ func (p *routeModel) callCount() int {
 	return p.calls
 }
 func (p *routeModel) Chat(ctx context.Context, r gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	p.mu.Lock()
-	p.calls++
-	p.mu.Unlock()
+	p.noteCall()
 	if p.fail != nil {
 		return gw.ChatCompletionResponse{}, p.fail
 	}
 	return gw.ChatCompletionResponse{ID: "x", Model: p.model, Choices: []gw.Choice{{Message: gw.NewMessage(gw.RoleAssistant, gw.Text("from "+p.model))}}}, nil
 }
 func (p *routeModel) ChatStream(ctx context.Context, r gw.ChatCompletionRequest, on func(gw.ChatResponseChunk) error) error {
-	p.mu.Lock()
-	p.calls++
-	p.mu.Unlock()
+	p.noteCall()
 	if p.fail != nil {
 		return p.fail
 	}
@@ -366,7 +376,7 @@ func routeServerBilled(t *testing.T, sink *attemptSink, fb validator.FallbackCon
 func TestBackoffAbandonedWhenClientCancels(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		primary := &routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")}
-		flaky := &routeModel{name: "pa", model: "m-a", fail: errors.New("upstream temporarily unavailable")}
+		flaky := &routeModel{name: "pa", model: "m-a", fail: errors.New("upstream temporarily unavailable"), called: make(chan struct{}, 1)}
 		later := &routeModel{name: "pb", model: "m-b"}
 		s := routeServer(t, validator.FallbackConfig{
 			Factors: []validator.FallbackFactorConfig{
@@ -380,7 +390,9 @@ func TestBackoffAbandonedWhenClientCancels(t *testing.T) {
 			var got collected
 			done <- processChatCompletion(ctx, s, chatReq("m-primary", stream), got.send)
 		}()
-		time.Sleep(50 * time.Millisecond)
+		// Cancel once the retried target has failed its first try, so
+		// the request is in (or entering) its one-hour backoff.
+		<-flaky.called
 		cancel()
 		select {
 		case err := <-done:
