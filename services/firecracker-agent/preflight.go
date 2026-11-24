@@ -28,9 +28,8 @@ type readiness struct {
 func (r *readiness) Set(v bool)    { r.ok.Store(v) }
 func (r *readiness) IsReady() bool { return r.ok.Load() }
 
-// SetReason records which gate is holding the agent back, so a rejected
-// call names it. "preflight not yet passed" for a failed guard sent the
-// 2026-10-16 incident looking at the wrong check.
+// SetReason records which gate is holding the agent back so a rejected call
+// identifies the failed check instead of returning a generic preflight reason.
 func (r *readiness) SetReason(reason string) { r.reason.Store(&reason) }
 
 // notReadyError is what a call gets while the agent is not ready.

@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/google"
 	"github.com/everstacklabs/everstack/internal/providers/google/geminiusage"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
@@ -290,6 +291,11 @@ func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]by
 	if req.Sampling.TopK != nil {
 		genConfig["topK"] = *req.Sampling.TopK
 	}
+	// Gemini on Vertex takes the same thinkingConfig as the Gemini API. Other
+	// publishers (Claude, Llama, Mistral) are left exactly as they were.
+	if isGooglePublisher(req.Model) {
+		google.ApplyThinkingConfig(genConfig, req.Sampling)
+	}
 	vr := vertexRequest{Contents: convertMessages(req.Messages), Tools: convertTools(req.Tools), GenerationConfig: genConfig}
 	body, _ := json.Marshal(vr)
 	endpoint, err := buildEndpoint(p.cfg.BaseURL, req.Model, stream)
@@ -351,6 +357,12 @@ func buildEndpoint(baseURL string, model string, stream bool) (string, error) {
 		return root + "/" + modelPath + ":streamGenerateContent?alt=sse", nil
 	}
 	return root + "/" + modelPath + ":generateContent", nil
+}
+
+// isGooglePublisher reports whether a model id resolves to a Google
+// (Gemini) model on Vertex.
+func isGooglePublisher(model string) bool {
+	return strings.HasPrefix(resolveModelPath(model), "publishers/google/")
 }
 
 func resolveModelPath(model string) string {

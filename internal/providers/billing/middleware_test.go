@@ -15,6 +15,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 )
 
+const testMarkup = 1.25
+
 const testCatalogYAML = `
 providers:
   fake:
@@ -63,6 +65,7 @@ type fakeSink struct {
 }
 
 func newSink() *fakeSink {
+	return &fakeSink{orgs: map[string]string{"tenant-a": "org-a"}, markup: testMarkup, active: true}
 }
 func (s *fakeSink) Active() bool    { return s.active }
 func (s *fakeSink) Markup() float64 { return s.markup }
