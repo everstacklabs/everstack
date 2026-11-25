@@ -82,6 +82,10 @@ type ExecutionContext struct {
 	TraceID       string
 }
 
+// errInvalidToolArguments is returned for a call whose arguments do not parse.
+// It deliberately says nothing about them.
+var errInvalidToolArguments = errors.New("tool call arguments are not valid JSON")
+
 // ExecuteToolCalls executes the given tool calls and returns tool result messages.
 func (h *Handler) ExecuteToolCalls(ctx context.Context, execCtx *ExecutionContext, toolCalls []ToolCallMessage) ([]ToolResultMessage, error) {
 	if len(toolCalls) == 0 {
@@ -175,12 +179,16 @@ func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext
 		return errorResult(fmt.Sprintf("function '%s' not found or not enabled", toolCall.Function.Name)), err
 	}
 	if errors.Is(err, functioninvoker.ErrInvalidArguments) {
+		// Neither the arguments nor the parse error are logged: the error
+		// quotes the start of the arguments, which are the caller's data.
 		logger.WithFields(
 			"function_name", toolCall.Function.Name,
-			"error", err.Error(),
+			"arguments_bytes", len(toolCall.Function.Arguments),
 			"correlation_id", execCtx.CorrelationID,
 		).Warn("failed to parse tool call arguments")
-		return errorResult(fmt.Sprintf("invalid arguments: %v", err)), err
+		// The model is told what was wrong with its arguments; the caller,
+		// which logs the error it gets, is not handed them.
+		return errorResult(fmt.Sprintf("invalid arguments: %v", err)), errInvalidToolArguments
 	}
 	if err != nil {
 		logger.WithFields(

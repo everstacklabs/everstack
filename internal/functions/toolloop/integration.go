@@ -3,6 +3,7 @@ package toolloop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/retention"
+	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -194,9 +196,39 @@ func (m *LoopManager) ShouldExecuteToolLoop(response *gateway.ChatCompletionResp
 	return false
 }
 
-// CanExecuteToolLoop preflights the whole response using the executor's lookup.
-// Unknown, disabled, or differently owned calls belong to the client. No call
-// may execute until every call in the reply has passed this read-only check.
+// CanExecuteToolLoop is the ownership gate for a model reply on the gateway's
+// client-facing APIs (/v1/chat/completions, /v1/responses, and /v1/messages
+// through chat). It reports whether the gateway, and not the client, runs the
+// reply's tool calls. Every handler that serves a client's own request must
+// pass this before ExecuteToolLoop; a false answer means the reply goes back
+// to the client as the provider produced it, with no tool executed and no
+// further upstream call.
+//
+// A call is gateway-owned when its name resolves, through the same lookup the
+// executor uses, to an enabled function registered by the request's tenant.
+// tenantID must be the authenticated request scope: ownership is never taken
+// from the request body, and a lookup never leaves that tenant, so another
+// tenant's function of the same name is simply not found and the call stays
+// the client's.
+//
+// Name collisions: the gateway does not add registered functions to the tool
+// list on these APIs. The client declares the tool, by the function's name,
+// and that match is what asks the gateway to run it (see
+// docs/isolated-functions/deploy-isolated-functions.md, "Test via Chat
+// Completion"). So when a declared tool has the name of one of the tenant's
+// enabled functions, the gateway owns the call. A client that wants to run
+// such a tool itself has to use another name or disable the function.
+//
+// Mixed replies: the answer covers the whole reply. If any call is not
+// gateway-owned, nothing executes and every call is returned. Neither API can
+// carry a half-executed turn (the model's next turn needs a result for every
+// call, and the client cannot be handed only some of them), and running a
+// function for a turn the client may still discard is a side effect nobody
+// asked for.
+//
+// Fail safe: an empty tenant, a non-function call, a disabled function, or a
+// lookup that fails for any reason answers false. A lookup failure other than
+// "no such function" is logged at warn, without the call's name or arguments.
 func (m *LoopManager) CanExecuteToolLoop(ctx context.Context, tenantID string, response *gateway.ChatCompletionResponse) bool {
 	if tenantID == "" || !m.ShouldExecuteToolLoop(response) {
 		return false
@@ -213,12 +245,29 @@ func (m *LoopManager) CanExecuteToolLoop(ctx context.Context, tenantID string, r
 				FunctionName: call.Function.Name,
 				Source:       functioninvoker.SourceTool,
 			})
-			if err != nil || fn == nil || !fn.Enabled || fn.TenantID != tenantID {
+			if err != nil {
+				if !errors.Is(err, functioninvoker.ErrFunctionNotFound) && !errors.Is(err, functioninvoker.ErrFunctionDisabled) {
+					logger.WithFields(
+						"tenant_id", tenantID,
+						"error", err.Error(),
+					).Warn("tool loop: function ownership lookup failed; returning tool calls to the client")
+				}
+				return false
+			}
+			if !ownedByTenant(fn, tenantID) {
 				return false
 			}
 		}
 	}
 	return found
+}
+
+// ownedByTenant reports whether fn, as the lookup returned it for tenantID,
+// is that tenant's to run. The row must carry the request's tenant id even
+// though the lookup already filtered on it, so a lookup that ever widened
+// could not hand one tenant another's function.
+func ownedByTenant(fn *functionsquery.FunctionReadModel, tenantID string) bool {
+	return fn != nil && fn.Enabled && fn.TenantID == tenantID
 }
 
 // ExtractToolCalls extracts tool calls from a chat completion response.
@@ -249,6 +298,13 @@ func (m *LoopManager) ExtractToolCalls(response *gateway.ChatCompletionResponse)
 
 // ExecuteToolLoop runs the tool execution loop.
 // Returns updated messages to append to the conversation and continue with the LLM.
+//
+// It executes every tool call in the reply and turns a name it cannot resolve
+// into an error result for the model. That is right for callers that built
+// the offered tool list themselves (the agent runtime, workflow nodes), where
+// every call is the gateway's to answer. A handler serving a client's own
+// request must check CanExecuteToolLoop first: there a call may be to a tool
+// the client declared and runs itself.
 func (m *LoopManager) ExecuteToolLoop(
 	ctx context.Context,
 	execCtx *ExecutionContext,
