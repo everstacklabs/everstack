@@ -35,6 +35,7 @@ type Provider struct {
 
 type azureChatMessage struct {
 	Role       string             `json:"role"`
+	Name       string             `json:"name,omitempty"`
 	Content    []azureContentPart `json:"content,omitempty"`
 	ToolCalls  []azureToolCall    `json:"tool_calls,omitempty"`
 	ToolCallID string             `json:"tool_call_id,omitempty"`
@@ -66,6 +67,7 @@ type azureToolFuncDef struct {
 	Name        string                 `json:"name"`
 	Description string                 `json:"description,omitempty"`
 	Parameters  map[string]interface{} `json:"parameters,omitempty"`
+	Strict      *bool                  `json:"strict,omitempty"`
 }
 
 type azureChatRequest struct {
@@ -85,6 +87,13 @@ type azureChatRequest struct {
 	PresencePenalty     float64                `json:"presence_penalty,omitempty"`
 	Seed                *int64                 `json:"seed,omitempty"`
 	Verbosity           string                 `json:"verbosity,omitempty"`
+	ParallelToolCalls   *bool                  `json:"parallel_tool_calls,omitempty"`
+	// ResponseFormat's JSON tags already match the response_format shape
+	// Azure OpenAI shares with OpenAI.
+	ResponseFormat *gw.ChatResponseFormat `json:"response_format,omitempty"`
+	Logprobs       *bool                  `json:"logprobs,omitempty"`
+	TopLogprobs    *int                   `json:"top_logprobs,omitempty"`
+	LogitBias      map[string]float64     `json:"logit_bias,omitempty"`
 }
 
 type azureStreamOptions struct {
@@ -444,6 +453,11 @@ func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 	msgs := make([]azureChatMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		msg := azureChatMessage{Role: string(m.Role)}
+		// name is documented on system, user and assistant messages (and
+		// required on the legacy function role), not on tool messages.
+		if m.Role != gw.RoleTool {
+			msg.Name = m.Name
+		}
 		if len(m.Content) > 0 {
 			parts := make([]azureContentPart, 0, len(m.Content))
 			for _, c := range m.Content {
@@ -454,7 +468,11 @@ func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 					}
 				case "image_url":
 					if c.ImageURL != nil {
-						parts = append(parts, azureContentPart{Type: "image_url", ImageURL: map[string]string{"url": *c.ImageURL}})
+						image := map[string]string{"url": *c.ImageURL}
+						if c.ImageDetail != "" {
+							image["detail"] = c.ImageDetail
+						}
+						parts = append(parts, azureContentPart{Type: "image_url", ImageURL: image})
 					}
 				}
 			}
@@ -498,6 +516,11 @@ func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 		PresencePenalty:     req.Sampling.PresencePenalty,
 		Seed:                req.Sampling.Seed,
 		Verbosity:           req.Sampling.Verbosity,
+		ParallelToolCalls:   req.ParallelToolCalls,
+		ResponseFormat:      req.ResponseFormat,
+		Logprobs:            req.Sampling.Logprobs,
+		TopLogprobs:         req.Sampling.TopLogprobs,
+		LogitBias:           req.Sampling.LogitBias,
 	}
 	for _, t := range req.Tools {
 		azureReq.Tools = append(azureReq.Tools, azureTool{
@@ -506,6 +529,7 @@ func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 				Name:        t.Function.Name,
 				Description: t.Function.Description,
 				Parameters:  t.Function.Parameters,
+				Strict:      t.Function.Strict,
 			},
 		})
 	}
@@ -515,14 +539,21 @@ func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 	return azureReq
 }
 
-// requiresMaxCompletionTokens reports whether a model rejects max_tokens and
-// takes max_completion_tokens instead: o1, o3-mini, and the GPT-5 and GPT-6
-// families.
+// requiresMaxCompletionTokens reports whether model rejects max_tokens:
+// OpenAI documents max_tokens as "not compatible with o-series models"
+// (https://developers.openai.com/api/reference/resources/chat), and every
+// o-series name is "o" followed by a digit. The GPT-5 and GPT-6 families
+// take max_completion_tokens too. On Azure the model is the deployment name,
+// so this only matches deployments named after the model.
 func requiresMaxCompletionTokens(model string) bool {
-	return strings.HasPrefix(model, "o1") ||
-		strings.HasPrefix(model, "o3-mini") ||
-		strings.HasPrefix(model, "gpt-5") ||
-		strings.HasPrefix(model, "gpt-6")
+	m := strings.ToLower(strings.TrimSpace(model))
+	if i := strings.LastIndex(m, "/"); i >= 0 {
+		m = m[i+1:]
+	}
+	if len(m) >= 2 && m[0] == 'o' && m[1] >= '0' && m[1] <= '9' {
+		return true
+	}
+	return strings.HasPrefix(m, "gpt-5") || strings.HasPrefix(m, "gpt-6")
 }
 
 func optionalTemperature(sampling gw.SamplingParams) *float64 {

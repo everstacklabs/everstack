@@ -174,7 +174,8 @@ func TestRequiresMaxCompletionTokens(t *testing.T) {
 		"gpt-6.2-astra": true,
 		"gpt-4o":        false,
 		"gpt-4.1":       false,
-		"o3":            false,
+		"o3":            true,
+		"o4-mini":       true,
 	}
 	for model, want := range tests {
 		if got := requiresMaxCompletionTokens(model); got != want {

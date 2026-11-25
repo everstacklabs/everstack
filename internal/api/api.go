@@ -623,7 +623,11 @@ func jsonCompatForConnectPaths(next http.Handler, gw http.Handler) http.Handler 
 			switch r.URL.Path {
 			case gatewayconnect.GatewayServiceChatCompletionProcedure:
 				mapped = "/v1/chat/completions"
-				r = transformChatCompletionRequest(r)
+				var reject string
+				if r, reject = transformChatCompletionRequestChecked(r); reject != "" {
+					writeInvalidArgument(w, reject)
+					return
+				}
 			case gatewayconnect.GatewayServiceEmbeddingsProcedure:
 				mapped = "/v1/embeddings"
 				r = transformEmbeddingsRequest(r)
@@ -647,7 +651,11 @@ func withOpenAICompatTransform(next http.Handler) http.Handler {
 		if r.Method == http.MethodPost && strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
 			switch r.URL.Path {
 			case "/v1/chat/completions":
-				r = transformChatCompletionRequest(r)
+				var reject string
+				if r, reject = transformChatCompletionRequestChecked(r); reject != "" {
+					writeInvalidArgument(w, reject)
+					return
+				}
 			case "/v1/embeddings":
 				r = transformEmbeddingsRequest(r)
 			case "/v1/responses":
@@ -786,6 +794,15 @@ func isV1OpenAIPath(r *http.Request) bool {
 		p == "/v1/embeddings" && r.Method == http.MethodPost,
 		p == "/v1/models" && r.Method == http.MethodGet,
 		p == "/v1/responses", strings.HasPrefix(p, "/v1/responses/"):
+		return true
+	case r.Method == http.MethodPost && (p == "/v1/images/generations" ||
+		p == "/v1/moderations" ||
+		p == "/v1/rerank"):
+		// JSON-bodied inference routes. Their answers pass through
+		// serveOpenAICompat unreshaped (errors still become the OpenAI
+		// envelope). Image edits and variations (multipart in OpenAI) and the
+		// audio routes (multipart uploads, binary speech) are not listed: the
+		// native routes cannot serve an OpenAI SDK's request or response.
 		return true
 	}
 	return false
@@ -1252,8 +1269,36 @@ func parseCreatedUnix(raw json.RawMessage) int64 {
 // to the proto format expected by grpc-gateway. The main transformation is converting
 // messages.content from a simple string to an array of ContentPart objects.
 func transformChatCompletionRequest(r *http.Request) *http.Request {
+	r, _ = transformChatCompletionRequestChecked(r)
+	return r
+}
+
+// writeInvalidArgument answers in the grpc-gateway error shape (gRPC code 3,
+// HTTP 400), which serveOpenAICompat reshapes into the OpenAI error envelope.
+func writeInvalidArgument(w http.ResponseWriter, message string) {
+	body, _ := json.Marshal(map[string]interface{}{"code": 3, "message": message, "details": []interface{}{}})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = w.Write(body)
+}
+
+// chatRequestRejection reports why a decoded OpenAI chat request cannot be
+// served faithfully, or "" when it can. The gateway returns exactly one
+// choice per request (no adapter forwards n), so n > 1 is refused instead of
+// silently answering with a single choice.
+func chatRequestRejection(reqData map[string]interface{}) string {
+	if n, ok := reqData["n"].(float64); ok && n > 1 {
+		return "n > 1 is not supported: the gateway returns one choice per request; send separate requests instead"
+	}
+	return ""
+}
+
+// transformChatCompletionRequestChecked is transformChatCompletionRequest
+// plus a rejection message ("" when the request is acceptable). On a
+// rejection the request body is restored unchanged.
+func transformChatCompletionRequestChecked(r *http.Request) (*http.Request, string) {
 	if r.Body == nil {
-		return r
+		return r, ""
 	}
 
 	// Read the body
@@ -1262,7 +1307,7 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 	if err != nil {
 		// Restore original body and return
 		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		return r
+		return r, ""
 	}
 
 	// Parse JSON
@@ -1270,10 +1315,20 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 	if err := json.Unmarshal(bodyBytes, &reqData); err != nil {
 		// Not valid JSON, restore and return
 		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		return r
+		return r, ""
+	}
+	if reject := chatRequestRejection(reqData); reject != "" {
+		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		return r, reject
 	}
 
 	modified := false
+	// n of 1 is the only count the gateway serves, and newer OpenAI models
+	// reject an explicit n even when it is 1, so it is dropped here.
+	if _, ok := reqData["n"]; ok {
+		delete(reqData, "n")
+		modified = true
+	}
 
 	// Transform messages: convert string content to array of ContentPart objects
 	if messages, ok := reqData["messages"].([]interface{}); ok {
@@ -1322,6 +1377,9 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 					if partMap, ok := part.(map[string]interface{}); ok {
 						if image, ok := partMap["image_url"].(map[string]interface{}); ok {
 							partMap["image_url"] = image["url"]
+							if detail, ok := image["detail"].(string); ok && detail != "" {
+								partMap["image_detail"] = detail
+							}
 							modified = true
 						}
 						// If it's a simple text part with just "text" key, normalize it
@@ -1383,6 +1441,12 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 		"reasoning_effort",
 		"reasoning_budget_tokens",
 		"reasoning_enabled",
+		"top_k",
+		"seed",
+		"verbosity",
+		"logprobs",
+		"top_logprobs",
+		"logit_bias",
 	} {
 		value, exists := reqData[key]
 		if !exists {
@@ -1425,7 +1489,7 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 	// Restore body with possibly modified content
 	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 	r.ContentLength = int64(len(bodyBytes))
-	return r
+	return r, ""
 }
 
 // mapRoleToProtoEnum converts OpenAI role strings to proto enum format
@@ -1536,7 +1600,10 @@ func normalizeResponsesInputItem(item map[string]interface{}) bool {
 
 func mapRoleToProtoEnum(role string) string {
 	switch strings.ToLower(role) {
-	case "system":
+	case "system", "developer":
+		// developer is OpenAI's successor to system ("with o1 models and
+		// newer, developer messages replace the previous system messages"),
+		// so it carries system-level priority to every provider.
 		return "ROLE_SYSTEM"
 	case "user":
 		return "ROLE_USER"
