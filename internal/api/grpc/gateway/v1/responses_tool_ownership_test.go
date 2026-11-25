@@ -59,6 +59,13 @@ type ownershipRun struct {
 // declares the function lookups the request may make.
 func runOwnership(t *testing.T, stream bool, tenant string, calls []string, expect func(sqlmock.Sqlmock)) ownershipRun {
 	t.Helper()
+	return runOwnershipTurns(t, stream, tenant, [][]string{calls, nil}, expect)
+}
+
+// runOwnershipTurns is runOwnership with every model turn scripted: each
+// entry is the tools that turn calls, and an empty one is the text answer.
+func runOwnershipTurns(t *testing.T, stream bool, tenant string, turns [][]string, expect func(sqlmock.Sqlmock)) ownershipRun {
+	t.Helper()
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
@@ -66,9 +73,12 @@ func runOwnership(t *testing.T, stream bool, tenant string, calls []string, expe
 	t.Cleanup(func() { _ = db.Close() })
 	expect(mock)
 
-	first, firstChunks := ownTurn(calls...)
-	last, lastChunks := ownTurn()
-	p := &scriptedStream{unary: []gw.ChatCompletionResponse{first, last}, turns: [][]gw.ChatResponseChunk{firstChunks, lastChunks}}
+	p := &scriptedStream{}
+	for _, calls := range turns {
+		unary, chunks := ownTurn(calls...)
+		p.unary = append(p.unary, unary)
+		p.turns = append(p.turns, chunks)
+	}
 	h := newStreamHarness(t, p)
 	backend := &liveFunctionBackend{}
 	h.srv.toolLoop = toolloop.NewLoopManagerWithBackend(sqlx.NewDb(db, "sqlmock"), true, backend)
@@ -269,5 +279,40 @@ func TestResponsesWithoutTenantNeverExecute(t *testing.T) {
 	eachResponsesMode(t, func(t *testing.T, stream bool) {
 		r := runOwnership(t, stream, "", calls, func(sqlmock.Sqlmock) {})
 		assertReturnedToClient(t, r, calls)
+	})
+}
+
+// Ownership is decided turn by turn. The model first calls the tenant's
+// function, which the gateway runs, and then, having its result, calls a tool
+// of the client's. The response ends there: it carries the executed call with
+// its output, and the client's call pending, for the client to run.
+func TestResponsesOwnedTurnThenClientTurn(t *testing.T) {
+	eachResponsesMode(t, func(t *testing.T, stream bool) {
+		r := runOwnershipTurns(t, stream, ownTenantA, [][]string{{"owned"}, {"shell"}, nil}, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // ownership
+			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // execution
+			m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+			m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+		})
+		if r.backend.calls != 1 {
+			t.Fatalf("function runs = %d, want only the owned call", r.backend.calls)
+		}
+		if n := r.upstreamCalls(); n != 2 {
+			t.Fatalf("upstream calls = %d, want the owned turn and the client turn, and no third", n)
+		}
+		if r.final["status"] != "completed" {
+			t.Fatalf("status = %v", r.final["status"])
+		}
+		fcs := outputItemsOfType(r.final, "function_call")
+		outs := outputItemsOfType(r.final, "function_call_output")
+		if len(fcs) != 2 || fcs[0]["name"] != "owned" || fcs[1]["name"] != "shell" || fcs[1]["arguments"] != ownCallArguments {
+			t.Fatalf("function_call items = %v", fcs)
+		}
+		if len(outs) != 1 || outs[0]["call_id"] != "call_owned" {
+			t.Fatalf("tool outputs = %v, want only the owned call's", outs)
+		}
+		if got := outputText(r.final); got != "" {
+			t.Fatalf("response carries text from a turn that never ran: %q", got)
+		}
 	})
 }
