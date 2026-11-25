@@ -411,6 +411,12 @@ func (s *Server) authorizePreviousResponse(ctx context.Context, previousResponse
 func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewaypb.CreateResponseRequest], stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
 	logger.Debug("gateway: processing create response request")
 
+	// A function tool the model could never be offered is the caller's
+	// mistake; say so before anything is spent on the request.
+	if err := validateResponseTools(req.Msg); err != nil {
+		return err
+	}
+
 	// Convert proto to gateway request
 	gwReq := convertProtoToResponseRequest(req.Msg)
 
@@ -1455,6 +1461,50 @@ func (s *Server) ListResponses(ctx context.Context, req *connect.Request[gateway
 
 // Helper functions
 
+// responseToolKind is how the Responses handler treats one entry of the
+// request's tools.
+type responseToolKind int
+
+const (
+	// responseToolFunction is a function the model may call.
+	responseToolFunction responseToolKind = iota
+	// responseToolHosted is a tool of another type (web_search, namespace,
+	// custom, ...). It is accepted and, like the builtin tools, not offered
+	// to the model by the chat-backed loop.
+	responseToolHosted
+	// responseToolInvalid is a function tool without a name.
+	responseToolInvalid
+)
+
+// classifyResponseTool decides how a tool entry is handled. The function
+// message is optional on the wire: a caller may send only a type, and the
+// flat OpenAI shape ({"type":"function","name":...}) decodes to exactly that
+// when it reaches the handler without the REST transform, because unknown
+// JSON fields are discarded.
+func classifyResponseTool(tool *gatewaypb.Tool) responseToolKind {
+	if tool.GetFunction().GetName() != "" {
+		// Named: forwarded with whatever type the caller gave, as before.
+		return responseToolFunction
+	}
+	if typ := tool.GetType(); typ != "" && typ != "function" {
+		return responseToolHosted
+	}
+	return responseToolInvalid
+}
+
+// validateResponseTools refuses a function tool that has no name, naming its
+// position, instead of dropping it or sending the provider a tool it will
+// reject.
+func validateResponseTools(msg *gatewaypb.CreateResponseRequest) error {
+	for i, tool := range msg.GetTools() {
+		if classifyResponseTool(tool) == responseToolInvalid {
+			return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+				"tools[%d]: a function tool needs a name; send {\"type\":\"function\",\"name\":...,\"parameters\":...} or {\"type\":\"function\",\"function\":{\"name\":...}}", i))
+		}
+	}
+	return nil
+}
+
 func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.CreateResponseRequest {
 	req := gw.CreateResponseRequest{
 		Model:                 msg.Model,
@@ -1475,7 +1525,10 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	}
 
 	// Convert inputs
-	for _, input := range msg.Input {
+	for _, input := range msg.GetInput() {
+		if input == nil {
+			continue
+		}
 		gwInput := gw.ResponseInput{
 			Type:         input.Type,
 			Role:         convertProtoRole(input.Role),
@@ -1492,22 +1545,34 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 		req.Input = append(req.Input, gwInput)
 	}
 
-	// Convert tools
-	for _, tool := range msg.Tools {
-		def := gw.ToolDefinition{Type: tool.GetType()}
-		if fn := tool.GetFunction(); fn != nil {
-			def.Function = gw.ToolFunctionDef{
-				Name:        fn.Name,
-				Description: fn.Description,
-				Parameters:  protoStructToMap(fn.Parameters),
-				Strict:      fn.Strict,
-			}
+	// Convert tools. Only a function tool is offered to the model. A hosted
+	// tool listed here (the OpenAI Responses API lists web_search, namespace
+	// and the rest next to the functions) is kept by type with the builtin
+	// tools, so both spellings of it are handled alike.
+	var hosted []string
+	for _, tool := range msg.GetTools() {
+		switch classifyResponseTool(tool) {
+		case responseToolFunction:
+			fn := tool.GetFunction()
+			req.Tools = append(req.Tools, gw.ToolDefinition{
+				Type: tool.GetType(),
+				Function: gw.ToolFunctionDef{
+					Name:        fn.GetName(),
+					Description: fn.GetDescription(),
+					Parameters:  protoStructToMap(fn.GetParameters()),
+					Strict:      fn.Strict,
+				},
+			})
+		case responseToolHosted:
+			hosted = append(hosted, tool.GetType())
 		}
-		req.Tools = append(req.Tools, def)
 	}
 
 	// Convert builtin tools
-	for _, bt := range msg.BuiltinTools {
+	for _, bt := range msg.GetBuiltinTools() {
+		if bt == nil {
+			continue
+		}
 		gwBT := gw.BuiltInToolConfig{
 			Type: bt.Type,
 		}
@@ -1569,6 +1634,9 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 			}
 		}
 		req.BuiltinTools = append(req.BuiltinTools, gwBT)
+	}
+	for _, typ := range hosted {
+		req.BuiltinTools = append(req.BuiltinTools, gw.BuiltInToolConfig{Type: typ})
 	}
 
 	// Convert text config
@@ -1757,9 +1825,9 @@ func convertRoleToProto(role gw.MessageRole) gatewaypb.Role {
 
 func convertProtoContentPart(cp *gatewaypb.ContentPart) gw.ContentPart {
 	part := gw.ContentPart{
-		Type: cp.Type,
+		Type: cp.GetType(),
 	}
-	switch data := cp.Data.(type) {
+	switch data := cp.GetData().(type) {
 	case *gatewaypb.ContentPart_Text:
 		part.Text = &data.Text
 	case *gatewaypb.ContentPart_ImageUrl:
