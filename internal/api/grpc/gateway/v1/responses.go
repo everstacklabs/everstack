@@ -663,8 +663,12 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		},
 		// Each turn is a unary provider.Chat call, or a provider stream when
 		// the caller asked for one (streamAgenticTurn sets Stream itself).
-		Stream:     false,
-		ToolChoice: req.ToolChoice,
+		Stream: false,
+	}
+	// A tool choice only means something next to tools the model is offered,
+	// and providers refuse one sent without any.
+	if len(tools) > 0 {
+		chatReq.ToolChoice = req.ToolChoice
 	}
 
 	// Apply configurable conversation truncation for the fallback agentic loop.
@@ -822,6 +826,12 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 							return err
 						}
 					}
+
+					// The choice applied to the turn that made these calls.
+					// Kept, "required" or a named function would make every
+					// later turn call a tool again, up to the iteration cap
+					// (the chat tool loop clears it for the same reason).
+					chatReq.ToolChoice = nil
 
 					// Continue the loop to get the model's response to the tool results
 					continue
@@ -1505,6 +1515,37 @@ func validateResponseTools(msg *gatewaypb.CreateResponseRequest) error {
 	return nil
 }
 
+// responseToolChoice converts the proto tool choice into the value the chat
+// providers take, in the shapes the Chat Completions conversion produces
+// (see toGatewayRequest): the mode as a string, or
+// {"type":"function","function":{"name":...}} for one function.
+//
+// Anything else is no choice at all (nil): an unset or empty message, a mode
+// other than the three the providers know, and a specific tool that is not a
+// named function (a hosted tool, which is not offered to the model either).
+// Requests like those were accepted before the choice was honoured, so they
+// stay accepted rather than failing upstream.
+func responseToolChoice(tc *gatewaypb.ToolChoice) interface{} {
+	switch choice := tc.GetChoice().(type) {
+	case *gatewaypb.ToolChoice_Mode:
+		switch choice.Mode {
+		case "auto", "none", "required":
+			return choice.Mode
+		}
+	case *gatewaypb.ToolChoice_SpecificTool:
+		tool := choice.SpecificTool
+		name := tool.GetFunction().GetName()
+		if typ := tool.GetType(); name == "" || (typ != "" && typ != "function") {
+			return nil
+		}
+		return map[string]interface{}{
+			"type":     "function",
+			"function": map[string]interface{}{"name": name},
+		}
+	}
+	return nil
+}
+
 func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.CreateResponseRequest {
 	req := gw.CreateResponseRequest{
 		Model:                 msg.Model,
@@ -1638,6 +1679,8 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	for _, typ := range hosted {
 		req.BuiltinTools = append(req.BuiltinTools, gw.BuiltInToolConfig{Type: typ})
 	}
+
+	req.ToolChoice = responseToolChoice(msg.GetToolChoice())
 
 	// Convert text config
 	if msg.Text != nil && msg.Text.Format != nil {

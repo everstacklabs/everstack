@@ -1502,7 +1502,9 @@ func transformChatCompletionRequestChecked(r *http.Request) (*http.Request, stri
 //     system message): its proto enum name;
 //   - content as a string: one text part;
 //   - input_text and output_text parts: text parts;
-//   - a function tool with its name on the tool itself: the nested form.
+//   - a function tool with its name on the tool itself: the nested form;
+//   - tool_choice as a string ("auto", "none", "required") or as an OpenAI
+//     object naming a function: the proto ToolChoice message.
 //
 // Anything already in proto shape, and every other input item, is left as
 // it is. instructions is a plain string field and needs nothing.
@@ -1546,6 +1548,9 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 				modified = true
 			}
 		}
+	}
+	if normalizeResponsesToolChoice(reqData) {
+		modified = true
 	}
 	if !modified {
 		return restore(bodyBytes)
@@ -1601,6 +1606,61 @@ func normalizeResponsesTool(tool map[string]interface{}) bool {
 	}
 	tool["function"] = fn
 	return true
+}
+
+// normalizeResponsesToolChoice rewrites, in place, the OpenAI forms of
+// tool_choice into the proto ToolChoice message and reports whether it
+// changed anything. The proto field is a message, so the string an OpenAI
+// client sends ("auto") cannot be decoded as it is.
+//
+//   - "auto", "none", "required" (any string): {"mode": ...};
+//   - {"type":"function","name":"f"} (Responses) and
+//     {"type":"function","function":{"name":"f"}} (Chat Completions):
+//     {"specific_tool":{"type":"function","function":{"name":"f"}}};
+//   - {"type":"allowed_tools","mode":"auto"|"required","tools":[...]}:
+//     {"mode": ...}. The restriction to the listed tools is not applied.
+//
+// An object without a string "type" is taken to be the proto message already
+// ({"mode":...}, {"specific_tool":...}) and is left alone. So is an object
+// naming a tool the gateway does not run ({"type":"web_search"}, "mcp",
+// "custom", ...): its fields are unknown to the proto and discarded on
+// decode, which leaves the choice unset, as it did before this function
+// existed. The tool it names is not offered to the model either.
+func normalizeResponsesToolChoice(reqData map[string]interface{}) bool {
+	switch choice := reqData["tool_choice"].(type) {
+	case string:
+		reqData["tool_choice"] = map[string]interface{}{"mode": choice}
+		return true
+	case map[string]interface{}:
+		typ, ok := choice["type"].(string)
+		if !ok {
+			return false
+		}
+		switch typ {
+		case "function":
+			name, _ := choice["name"].(string)
+			if fn, nested := choice["function"].(map[string]interface{}); nested {
+				if nestedName, _ := fn["name"].(string); nestedName != "" {
+					name = nestedName
+				}
+			}
+			reqData["tool_choice"] = map[string]interface{}{
+				"specific_tool": map[string]interface{}{
+					"type":     "function",
+					"function": map[string]interface{}{"name": name},
+				},
+			}
+			return true
+		case "allowed_tools":
+			mode, _ := choice["mode"].(string)
+			if mode == "" {
+				mode = "auto"
+			}
+			reqData["tool_choice"] = map[string]interface{}{"mode": mode}
+			return true
+		}
+	}
+	return false
 }
 
 // normalizeResponsesInputItem rewrites one OpenAI input message in place
