@@ -365,6 +365,14 @@ func protoOutputItemToOpenAI(item map[string]interface{}) map[string]interface{}
 	if r, ok := item["role"]; ok {
 		out["role"] = roleName(r)
 	}
+	if t, _ := item["type"].(string); t == "function_call" {
+		// The REST gateway omits empty fields, so a call with no arguments
+		// arrives without the key. OpenAI always sends it, and clients
+		// require it; the chat path restores it the same way.
+		if _, ok := out["arguments"].(string); !ok {
+			out["arguments"] = ""
+		}
+	}
 	if t, _ := item["type"].(string); t == "message" {
 		if _, ok := out["role"]; !ok {
 			out["role"] = "assistant"
