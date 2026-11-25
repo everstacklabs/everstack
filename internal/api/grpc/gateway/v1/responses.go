@@ -10,7 +10,6 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/billingmeter"
-	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
@@ -703,6 +702,10 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		return err
 	}
 
+	// Server-side function execution is scoped to the authenticated request
+	// tenant, as on the chat path.
+	toolLoopTenantID := contextkeys.ExtractTenantID(ctx)
+
 	// Execute the agentic loop
 	maxIterations := 10 // Prevent infinite loops
 	for i := 0; i < maxIterations; i++ {
@@ -780,16 +783,20 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 					}
 				}
 
-				// Execute tool calls using the tool loop manager
+				// The gateway runs the calls only when every one of them is
+				// an enabled function of the request's tenant (see
+				// toolloop.CanExecuteToolLoop for the rule, including name
+				// collisions and mixed turns). Anything else is the caller's
+				// to run: Codex and every other Responses client declare
+				// their own tools, and executing those here reported them
+				// to the model as unknown functions and called it again.
+				// The scope is the authenticated request tenant, never the
+				// process-wide license organization; with no tenant on the
+				// request nothing executes.
 				var toolMessages []gw.Message
-				if s.toolLoop != nil && s.toolLoop.IsEnabled() {
+				if s.CanExecuteToolLoop(ctx, toolLoopTenantID, &chatResp) {
 					var err error
-					toolMessages, err = s.toolLoop.ExecuteToolLoop(ctx, &toolloop.ExecutionContext{
-						RequestID:     responseID,
-						TenantID:      s.GetOrganizationID(),
-						CorrelationID: responseID,
-					}, &chatResp)
-
+					toolMessages, err = s.ExecuteToolLoop(ctx, toolLoopTenantID, responseID, responseID, &chatResp)
 					if err != nil {
 						logger.WithFields("error", err.Error()).Warn("gateway: tool execution failed")
 					}
@@ -836,10 +843,11 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 					// Continue the loop to get the model's response to the tool results
 					continue
 				}
-				// The tool loop is off, or ran nothing: the caller runs the
-				// tools. The response ends here with its function_call items,
-				// as OpenAI's does; calling the model again without the tool
-				// results would only make it repeat the calls.
+				// The calls are not the gateway's (or the tool loop is off):
+				// the caller runs the tools. The response ends here with its
+				// function_call items, as OpenAI's does; calling the model
+				// again without the tool results would only make it repeat
+				// the calls.
 			}
 
 			// No tool calls, or tool calls left to the caller: we're done.

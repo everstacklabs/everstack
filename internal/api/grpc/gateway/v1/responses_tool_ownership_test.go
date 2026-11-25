@@ -1,0 +1,273 @@
+package v1
+
+// The chat-backed /v1/responses fallback runs a tool call itself only when
+// the gateway owns it: every call in the turn must be an enabled function of
+// the request's tenant. These tests drive the real Connect handler behind
+// the production REST gateway (the streamHarness) with a tool loop that is
+// ON, a DB-backed function lookup, a tenant on the request, and a function
+// backend that counts what actually ran. Each case runs unary and streamed.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/jmoiron/sqlx"
+)
+
+const (
+	ownTenantA       = "a1111111-1111-4111-8111-111111111111"
+	ownTenantB       = "b1111111-1111-4111-8111-111111111111"
+	ownLookupQuery   = `SELECT .* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
+	ownCallArguments = `{"city":"Paris"}`
+)
+
+// ownTurn scripts one model turn that calls the named tools, for both the
+// unary and the streamed provider call. With no names it is the final text
+// turn.
+func ownTurn(names ...string) (gw.ChatCompletionResponse, []gw.ChatResponseChunk) {
+	if len(names) == 0 {
+		return sunnyTurn(), []gw.ChatResponseChunk{textChunk("Sunny, "), textChunk("21C"), finishChunk("stop", 9, 3)}
+	}
+	msg := gw.Message{Role: gw.RoleAssistant}
+	var chunks []gw.ChatResponseChunk
+	for _, name := range names {
+		msg.ToolCalls = append(msg.ToolCalls, gw.ToolCall{ID: "call_" + name, Type: "function",
+			Function: gw.ToolCallFunction{Name: name, Arguments: ownCallArguments}})
+		chunks = append(chunks, toolChunk("call_"+name, name, ""), toolChunk("", "", `{"city":`), toolChunk("", "", `"Paris"}`))
+	}
+	chunks = append(chunks, finishChunk("tool_calls", 5, 2))
+	return gw.ChatCompletionResponse{ID: "x", Model: streamModelName,
+		Choices: []gw.Choice{{Message: msg, FinishReason: "tool_calls"}},
+		Usage:   gw.Usage{PromptTokens: 5, CompletionTokens: 2, TotalTokens: 7}}, chunks
+}
+
+type ownershipRun struct {
+	final    map[string]interface{}
+	provider *scriptedStream
+	backend  *liveFunctionBackend
+	events   []sseEv
+}
+
+// runOwnership posts one /v1/responses request whose first model turn calls
+// the given tools. tenant is the authenticated tenant ("" for none), expect
+// declares the function lookups the request may make.
+func runOwnership(t *testing.T, stream bool, tenant string, calls []string, expect func(sqlmock.Sqlmock)) ownershipRun {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	expect(mock)
+
+	first, firstChunks := ownTurn(calls...)
+	last, lastChunks := ownTurn()
+	p := &scriptedStream{unary: []gw.ChatCompletionResponse{first, last}, turns: [][]gw.ChatResponseChunk{firstChunks, lastChunks}}
+	h := newStreamHarness(t, p)
+	backend := &liveFunctionBackend{}
+	h.srv.toolLoop = toolloop.NewLoopManagerWithBackend(sqlx.NewDb(db, "sqlmock"), true, backend)
+	if !h.srv.toolLoop.IsEnabled() {
+		t.Fatal("tool loop is off; this test is about the loop being on")
+	}
+	if tenant != "" {
+		h.tenant.Store(&tenant)
+	}
+
+	run := ownershipRun{provider: p, backend: backend}
+	if stream {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		run.events = drain(t, h.postStream(t, ctx))
+		acc := &sdkAccumulator{t: t}
+		for _, ev := range run.events {
+			acc.apply(ev)
+		}
+		if acc.terminal != "response.completed" {
+			t.Fatalf("terminal = %s, events %v", acc.terminal, names(run.events))
+		}
+		run.final = acc.final
+	} else {
+		run.final = h.postUnary(t, responsesBody(false))
+	}
+	h.inflight.Wait()
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("function lookups: %v", err)
+	}
+	return run
+}
+
+func outputItemsOfType(resp map[string]interface{}, typ string) []map[string]interface{} {
+	var items []map[string]interface{}
+	out, _ := resp["output"].([]interface{})
+	for _, raw := range out {
+		if it, _ := raw.(map[string]interface{}); it["type"] == typ {
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+func (r ownershipRun) upstreamCalls() int {
+	sc, cc := r.provider.counts()
+	return sc + cc
+}
+
+// assertReturnedToClient checks a turn the gateway must not touch: one
+// upstream call, nothing executed, and the response ending with exactly the
+// model's function_call items and no tool output or follow-up text.
+func assertReturnedToClient(t *testing.T, r ownershipRun, calls []string) {
+	t.Helper()
+	if r.backend.calls != 0 {
+		t.Fatalf("the gateway executed %d functions for a turn it does not own", r.backend.calls)
+	}
+	if n := r.upstreamCalls(); n != 1 {
+		t.Fatalf("upstream calls = %d, want exactly 1", n)
+	}
+	if r.final["status"] != "completed" {
+		t.Fatalf("status = %v", r.final["status"])
+	}
+	out, _ := r.final["output"].([]interface{})
+	fcs := outputItemsOfType(r.final, "function_call")
+	// A streamed turn opens its (here empty) assistant message item before
+	// it knows the turn is only tool calls; that predates this change and
+	// is not what is under test. Nothing else may be in the output.
+	extra := 0
+	if r.events != nil {
+		extra = len(outputItemsOfType(r.final, "message"))
+	}
+	if len(fcs) != len(calls) || len(out) != len(calls)+extra || extra > 1 {
+		t.Fatalf("output = %v, want only the %d function_call items", out, len(calls))
+	}
+	if n := len(outputItemsOfType(r.final, "function_call_output")); n != 0 {
+		t.Fatalf("response carries %d tool outputs the gateway had no business producing", n)
+	}
+	if got := outputText(r.final); got != "" {
+		t.Fatalf("response carries text from a turn that never ran: %q", got)
+	}
+	for i, name := range calls {
+		fc := fcs[i]
+		if fc["name"] != name || fc["call_id"] != "call_"+name || fc["arguments"] != ownCallArguments || fc["status"] != "completed" {
+			t.Fatalf("function_call %d = %v", i, fc)
+		}
+	}
+}
+
+func ownedRows() *sqlmock.Rows {
+	return sqlmock.NewRows([]string{"id", "tenant_id", "name", "enabled", "mode", "runtime", "code"}).
+		AddRow("fn", ownTenantA, "owned", true, "isolated", "nodejs20", "return 1")
+}
+
+func eachResponsesMode(t *testing.T, fn func(t *testing.T, stream bool)) {
+	t.Run("unary", func(t *testing.T) { fn(t, false) })
+	t.Run("stream", func(t *testing.T) { fn(t, true) })
+}
+
+// Case 2: the model calls tools the client declared and runs itself (Codex's
+// shell, an SDK's function tool). The tenant has no function of that name,
+// so the turn goes back as the provider produced it.
+func TestResponsesClientOwnedCallsAreReturnedNotExecuted(t *testing.T) {
+	calls := []string{"shell", "apply_patch"}
+	eachResponsesMode(t, func(t *testing.T, stream bool) {
+		r := runOwnership(t, stream, ownTenantA, calls, func(m sqlmock.Sqlmock) {
+			// The first call settles it: the second is never looked up.
+			m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+		})
+		assertReturnedToClient(t, r, calls)
+		if stream {
+			// The stream carried the calls as they were generated and ended
+			// normally: argument deltas, then the completed response.
+			var deltas int
+			for _, ev := range r.events {
+				if ev.name == "response.function_call_arguments.delta" {
+					deltas++
+				}
+			}
+			if deltas != 2*len(calls) {
+				t.Fatalf("argument delta events = %d, events %v", deltas, names(r.events))
+			}
+		}
+	})
+}
+
+// Case 3: every call is an enabled function of the request's tenant. The
+// gateway runs it under that tenant and gives the model the result, as it
+// always has.
+func TestResponsesGatewayOwnedCallsStillExecute(t *testing.T) {
+	eachResponsesMode(t, func(t *testing.T, stream bool) {
+		r := runOwnership(t, stream, ownTenantA, []string{"owned"}, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // ownership
+			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // execution
+			m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+		})
+		if r.backend.calls != 1 || r.backend.tenant != ownTenantA {
+			t.Fatalf("function runs = %d under tenant %q, want 1 under the request tenant", r.backend.calls, r.backend.tenant)
+		}
+		if n := r.upstreamCalls(); n != 2 {
+			t.Fatalf("upstream calls = %d, want the tool turn and the answer", n)
+		}
+		if len(outputItemsOfType(r.final, "function_call")) != 1 || len(outputItemsOfType(r.final, "function_call_output")) != 1 {
+			t.Fatalf("output = %v, want the call and its output", r.final["output"])
+		}
+		if got := outputText(r.final); got != "Sunny, 21C" {
+			t.Fatalf("answer = %q", got)
+		}
+		// The model's second turn was given the tool result.
+		msgs := r.provider.requests[1].Messages
+		if last := msgs[len(msgs)-1]; last.Role != gw.RoleTool || last.ToolCallID != "call_owned" {
+			t.Fatalf("second turn did not end with the tool result: %+v", last)
+		}
+	})
+}
+
+// Case 4: a turn that mixes one of the tenant's functions with a client
+// tool. Nothing runs, not even the owned call, and every call goes back.
+func TestResponsesMixedCallsAreAllReturned(t *testing.T) {
+	calls := []string{"owned", "shell"}
+	eachResponsesMode(t, func(t *testing.T, stream bool) {
+		r := runOwnership(t, stream, ownTenantA, calls, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
+			m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+		})
+		assertReturnedToClient(t, r, calls)
+	})
+}
+
+// Tenant A registered "owned". The same name in tenant B's request is looked
+// up in tenant B only, is not found, and is tenant B's own tool to run.
+func TestResponsesAnotherTenantsFunctionIsClientOwned(t *testing.T) {
+	calls := []string{"owned"}
+	eachResponsesMode(t, func(t *testing.T, stream bool) {
+		r := runOwnership(t, stream, ownTenantB, calls, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantB).WillReturnError(sql.ErrNoRows)
+		})
+		assertReturnedToClient(t, r, calls)
+	})
+}
+
+// Ownership that cannot be established (the lookup failed) is treated as the
+// client's: nothing runs and the calls are returned.
+func TestResponsesLookupFailureFailsSafe(t *testing.T) {
+	calls := []string{"owned"}
+	eachResponsesMode(t, func(t *testing.T, stream bool) {
+		r := runOwnership(t, stream, ownTenantA, calls, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnError(errors.New("connection refused"))
+		})
+		assertReturnedToClient(t, r, calls)
+	})
+}
+
+// A request with no authenticated tenant never reaches the function store.
+// The loop used to run here under the process-wide license organization.
+func TestResponsesWithoutTenantNeverExecute(t *testing.T) {
+	calls := []string{"owned"}
+	eachResponsesMode(t, func(t *testing.T, stream bool) {
+		r := runOwnership(t, stream, "", calls, func(sqlmock.Sqlmock) {})
+		assertReturnedToClient(t, r, calls)
+	})
+}

@@ -1386,13 +1386,19 @@ func (s *Server) ShouldExecuteToolLoop(resp *gw.ChatCompletionResponse) bool {
 	return s.toolLoop.ShouldExecuteToolLoop(resp)
 }
 
+// CanExecuteToolLoop reports whether the gateway, not the client, runs the
+// reply's tool calls: every call must resolve to an enabled function of the
+// authenticated request tenant. See toolloop.LoopManager.CanExecuteToolLoop.
 func (s *Server) CanExecuteToolLoop(ctx context.Context, tenantID string, resp *gw.ChatCompletionResponse) bool {
 	return s.toolLoop != nil && s.toolLoop.CanExecuteToolLoop(ctx, tenantID, resp)
 }
 
 // ExecuteToolLoop runs the tool execution loop and returns messages to append.
+// It executes every call in the reply, so a handler calls it only for a reply
+// that passed CanExecuteToolLoop with the same tenant. Without a tenant it
+// runs nothing.
 func (s *Server) ExecuteToolLoop(ctx context.Context, tenantID, requestID, correlationID string, resp *gw.ChatCompletionResponse) ([]gw.Message, error) {
-	if s.toolLoop == nil || !s.toolLoop.IsEnabled() {
+	if s.toolLoop == nil || !s.toolLoop.IsEnabled() || tenantID == "" {
 		return nil, nil
 	}
 
