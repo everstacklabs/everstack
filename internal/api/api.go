@@ -685,20 +685,6 @@ func withOpenAIStreamDefault(ctx context.Context) context.Context {
 	return context.WithValue(ctx, openAIStreamDefaultKey{}, true)
 }
 
-// chatRequestOffersTools reports whether a decoded chat request gives the
-// model tools to call. Anything other than an absent, null or empty `tools`
-// counts, so a malformed value leaves the request's routing as it was.
-func chatRequestOffersTools(body map[string]interface{}) bool {
-	switch tools := body["tools"].(type) {
-	case nil:
-		return false
-	case []interface{}:
-		return len(tools) > 0
-	default:
-		return true
-	}
-}
-
 // openAIStreamDefault reports whether transformChatCompletionRequest should
 // write the OpenAI default (`stream: false`) into the request it forwards.
 func openAIStreamDefault(ctx context.Context) bool {
@@ -949,14 +935,14 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 				// streamed upstream call that is then re-aggregated frame by
 				// frame. Pin the OpenAI meaning so the upstream call is unary.
 				//
-				// Not for a request that offers tools. The handler's unary
-				// branch runs the server-side tool loop on any tool call the
-				// model makes, including calls to tools the client declared
-				// and means to run itself; routing those requests there would
-				// change what they get back and how many upstream calls they
-				// cost. They keep the instance default until that loop only
-				// claims tools the gateway owns.
-				if v, present := m["stream"]; isChat && (!present || v == nil) && !chatRequestOffersTools(m) {
+				// That holds for a request that offers tools too. The unary
+				// branch is where the server-side tool loop lives, and the
+				// loop claims a tool call only when every call in the reply
+				// is an enabled function of the request's tenant (see
+				// toolloop.CanExecuteToolLoop). Calls to tools the client
+				// declared and runs itself come back as the provider produced
+				// them, after one upstream call.
+				if v, present := m["stream"]; isChat && (!present || v == nil) {
 					r2 = r2.WithContext(withOpenAIStreamDefault(r2.Context()))
 				}
 			}
