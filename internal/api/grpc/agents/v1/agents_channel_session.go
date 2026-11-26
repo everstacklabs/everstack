@@ -229,6 +229,7 @@ func channelTenantContext(ctx context.Context, tenantID string) (context.Context
 	// user, so it may resolve the organization's plan on a managed gateway.
 	// Without the mark this detached context resolved Community Edition
 	// limits for a cloud customer.
+	ctx = agentrt.ContextWithTenantIdentity(ctx, tenantID)
 	return enterprise.WithServerResolvedTenant(ctx, tenantID), nil
 }
 

@@ -1015,24 +1015,7 @@ func (s *Server) handleSetupMemoryConnect(w http.ResponseWriter, r *http.Request
 		}
 		memStore := memory.NewTracedVectorStore(pgStore)
 
-		// Create embedder using the request's tenant-scoped registry/router.
-		if s.engine != nil {
-			registry, router, providerErr := s.engine.ProvidersForContext(r.Context())
-			if providerErr != nil {
-				logger.WithFields("error", providerErr.Error()).Error("handleSetupMemory: provider resolution failed")
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				json.NewEncoder(w).Encode(map[string]string{
-					"code":    "internal",
-					"message": providerErr.Error(),
-				})
-				return
-			}
-			memEmbedder := memory.NewTracedEmbedder(memory.NewEmbedder(registry, router))
-			s.SetMemoryBackend(memStore, memEmbedder)
-		} else {
-			s.memoryStore = memStore
-		}
+		s.memoryStore = memStore
 	}
 
 	w.Header().Set("Content-Type", "application/json")

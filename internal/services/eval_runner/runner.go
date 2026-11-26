@@ -22,6 +22,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -275,6 +276,7 @@ func (r *Runner) getClaimedRun(ctx context.Context, runID string, leaseEpoch int
 }
 
 func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int64) error {
+	ctx = agentrt.ContextWithTenantIdentity(ctx, run.TenantID)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopHeartbeat := r.startLeaseHeartbeat(ctx, run.ID, leaseEpoch, cancel)

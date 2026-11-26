@@ -3061,7 +3061,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					logger.WithFields("error", memErr.Error()).Warn("memory: pgvector store init failed — memory tools disabled")
 				} else {
 					memStore = store
-					memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
+					memEmbedder = memory.NewEmbedder(gwServer)
 					logger.WithFields("backend", backend, "default_model", memDefaultModel, "default_dimension", memDefaultDim, "models", len(memoryCfg.EmbeddingModels)).
 						Info("memory backend initialized")
 				}
@@ -3075,7 +3075,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Warn("memory: qdrant health check failed — memory tools may not work")
 			}
 			memStore = store
-			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
+			memEmbedder = memory.NewEmbedder(gwServer)
 			logger.WithFields("backend", backend, "address", qdrantAddr, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
 				Info("memory backend initialized")
 		case "pinecone":
@@ -3091,7 +3091,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Warn("memory: pinecone health check failed — memory tools may not work")
 			}
 			memStore = store
-			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
+			memEmbedder = memory.NewEmbedder(gwServer)
 			logger.WithFields("backend", backend, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
 				Info("memory backend initialized")
 		case "weaviate":
@@ -3105,7 +3105,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Warn("memory: weaviate health check failed — memory tools may not work")
 			}
 			memStore = store
-			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
+			memEmbedder = memory.NewEmbedder(gwServer)
 			logger.WithFields("backend", backend, "url", weaviateCfg.URL, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
 				Info("memory backend initialized")
 		default:
