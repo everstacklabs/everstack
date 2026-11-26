@@ -19,8 +19,8 @@ import (
 // 400, and Meta rejects stop. This pins every top-level field the shared
 // adapter sends for a plain chat request and a plain streamed one, with no
 // sampling options set, so a new default field is a deliberate change. It
-// also pins that a plain message is sent as a string and that image parts
-// are dropped (the adapter forwards only the first text part).
+// also pins that a text-only message is sent as a plain string; image parts
+// switch the content to a parts array (see the wire tests).
 func TestPlainRequestTopLevelFields(t *testing.T) {
 	t.Parallel()
 
@@ -49,7 +49,7 @@ func TestPlainRequestTopLevelFields(t *testing.T) {
 	req := gw.ChatCompletionRequest{
 		Model: "m",
 		Messages: []gw.Message{
-			gw.NewMessage(gw.RoleUser, gw.Text("hello"), gw.ImageURL("https://example.com/cat.png")),
+			gw.NewMessage(gw.RoleUser, gw.Text("hello")),
 		},
 	}
 

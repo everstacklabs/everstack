@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/everstacklabs/everstack/internal/services/catalog"
@@ -30,6 +31,10 @@ type CostDetails struct {
 	// listed with no rate at all, is not priceable: the wallet must never
 	// serve it on a platform key, and never "debit zero" for it
 	// (docs/design/prepaid-credits-v2.md section 5, "Unpriced models").
+	//
+	// Callers must check Priceable before recording a cost: when it is false,
+	// EstimatedUSD and the split fields are 0 because the price is UNKNOWN,
+	// not because the request was free. Write "unknown" (omit the cost), not 0.
 	Priceable bool
 }
 
@@ -238,7 +243,19 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 	// stripped before any prefix match: "claude-fable-5-2[1m]" would otherwise
 	// prefix-match the shorter, differently priced "claude-fable-5".
 	lookup := func(providerName string) (*catalog.ModelDefinition, bool) {
-		return models.ResolveModel(providerName, model)
+		definition, found := models.ResolveModel(providerName, model)
+		// A dated snapshot ("gpt-4o-mini-2024-07-18") is often listed without a
+		// price while its base model carries it. Fall back to the base within
+		// the same provider so traces do not show $0 for a priced model.
+		if found && !hasPrice(definition) {
+			id := catalog.StripModelVariant(strings.TrimSpace(model))
+			if base := stripDateSuffix(id); base != id {
+				if baseDef, ok := models.GetModel(providerName, base); ok && hasPrice(baseDef) {
+					return baseDef, true
+				}
+			}
+		}
+		return definition, found
 	}
 
 	if provider != "" {
@@ -263,6 +280,27 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 		matchedProvider = providerName
 	}
 	return matchedDefinition, matchedProvider, matchedDefinition != nil
+}
+
+func hasPrice(def *catalog.ModelDefinition) bool {
+	return def != nil && (def.InputCostPer1k > 0 || def.OutputCostPer1k > 0)
+}
+
+var (
+	dashedDateSuffix  = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
+	compactDateSuffix = regexp.MustCompile(`-\d{8}$`)
+)
+
+// stripDateSuffix removes a trailing "-YYYY-MM-DD" or "-YYYYMMDD" snapshot
+// marker. Returns the input unchanged when there is none.
+func stripDateSuffix(model string) string {
+	if loc := dashedDateSuffix.FindStringIndex(model); loc != nil {
+		return model[:loc[0]]
+	}
+	if loc := compactDateSuffix.FindStringIndex(model); loc != nil {
+		return model[:loc[0]]
+	}
+	return model
 }
 
 // usesAnthropicCachePricing selects the historical 0.1x cache-read fallback
