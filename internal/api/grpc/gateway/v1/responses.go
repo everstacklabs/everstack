@@ -1485,9 +1485,9 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 		req.Tools = append(req.Tools, gw.ToolDefinition{
 			Type: tool.Type,
 			Function: gw.ToolFunctionDef{
-				Name:        tool.Function.Name,
-				Description: tool.Function.Description,
-				Parameters:  protoStructToMap(tool.Function.Parameters),
+				Name:        tool.GetFunction().GetName(),
+				Description: tool.GetFunction().GetDescription(),
+				Parameters:  protoStructToMap(tool.GetFunction().GetParameters()),
 			},
 		})
 	}
