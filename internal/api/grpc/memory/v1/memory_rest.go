@@ -437,6 +437,13 @@ func (s *Server) handleGetMemoryAnalytics(w http.ResponseWriter, r *http.Request
 
 // handleSetupPgVector handles POST /v1/memory/setup.
 func (s *Server) handleSetupPgVector(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	// Shared DDL. The Connect route is role gated in the auth interceptor;
+	// this REST route does not pass through it, so apply the same rule here:
+	// a signed-in person must be an organization owner or admin.
+	if contextkeys.IsDashboardUser(r.Context()) && !contextkeys.IsVerifiedOrgAdmin(r.Context()) {
+		writeError(w, http.StatusForbidden, "this action needs an organization owner or admin")
+		return
+	}
 	if s.DB == nil {
 		writeError(w, http.StatusServiceUnavailable, "database not configured")
 		return
