@@ -11,13 +11,16 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	providerutil "github.com/everstacklabs/everstack/internal/providers"
+	"github.com/everstacklabs/everstack/internal/providers/anthropic"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/everstacklabs/everstack/internal/providers/openai"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 )
@@ -31,6 +34,14 @@ type Provider struct {
 	// since a unary upstream withholds response headers until the completion
 	// is finished.
 	unaryClient *http.Client
+
+	// Clients for the two formats this package does not implement itself;
+	// built on first use. See hosted.go.
+	hostedOnce   sync.Once
+	responses    *openai.Provider
+	responsesErr error
+	claude       *anthropic.Provider
+	claudeErr    error
 }
 
 type azureChatMessage struct {
@@ -160,7 +171,7 @@ func (p *Provider) Name() string { return "azure-openai" }
 
 func (p *Provider) SupportsModel(model string) bool {
 	if len(p.cfg.SupportedModels) == 0 {
-		return strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "text-embedding-") || strings.HasPrefix(model, "o")
+		return strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "text-embedding-") || strings.HasPrefix(model, "o") || isClaudeModel(model)
 	}
 	model = strings.ToLower(model)
 	for _, m := range p.cfg.SupportedModels {
@@ -177,6 +188,21 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 	if req.Stream {
 		return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("chat_stream_unary")
+	}
+
+	switch p.routeFor(req.Model) {
+	case routeResponses:
+		client, err := p.responsesClient()
+		if err != nil {
+			return gw.ChatCompletionResponse{}, err
+		}
+		return client.Chat(ctx, req)
+	case routeClaude:
+		client, err := p.claudeClient()
+		if err != nil {
+			return gw.ChatCompletionResponse{}, err
+		}
+		return client.Chat(ctx, req)
 	}
 
 	payload := toAzureChatRequest(req)
@@ -230,6 +256,21 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	if strings.TrimSpace(p.cfg.APIKey) == "" {
 		return fmt.Errorf("azure-openai api key not provided")
+	}
+
+	switch p.routeFor(req.Model) {
+	case routeResponses:
+		client, err := p.responsesClient()
+		if err != nil {
+			return err
+		}
+		return client.ChatStream(ctx, req, onChunk)
+	case routeClaude:
+		client, err := p.claudeClient()
+		if err != nil {
+			return err
+		}
+		return client.ChatStream(ctx, req, onChunk)
 	}
 
 	payload := toAzureChatRequest(req)

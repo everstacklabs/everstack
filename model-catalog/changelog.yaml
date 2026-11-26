@@ -1,4 +1,52 @@
 versions:
+  - version: "2.13.0"
+    date: "2026-11-26"
+    description: "11 models on Azure and Amazon Bedrock that the gateway can now serve. Azure: GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra, called through Azure's v1 Responses API, and Claude Haiku 5.5 and Claude Fable 5.2, called through the Foundry Messages API. These need a gateway that includes the Azure Responses and Claude routes; an older gateway lists them but cannot call them. An Azure deployment must be named after the model id. Amazon Bedrock: GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra through their US and Global inference profiles, which is the form Bedrock's Converse API accepts for these models; prices, including the higher rate for prompts over 272K input tokens, are checked against the AWS model cards. Azure prices are copied from the first-party entries, which match the Azure list prices on models.dev as of 2026-11-26, and were not checked against Azure's own pricing page. All carry the same request-setting exclusions as the first-party models."
+    changes:
+      new_models:
+        - { provider: aws-bedrock, model: "global.openai.gpt-6.1-terra", display_name: "GPT-6.1 Terra (Global) (Bedrock)" }
+        - { provider: aws-bedrock, model: "global.openai.gpt-6.2-astra", display_name: "GPT-6.2 Astra (Global) (Bedrock)" }
+        - { provider: aws-bedrock, model: "global.openai.gpt-6.2-sol", display_name: "GPT-6.2 Sol (Global) (Bedrock)" }
+        - { provider: aws-bedrock, model: "us.openai.gpt-6.1-terra", display_name: "GPT-6.1 Terra (US) (Bedrock)" }
+        - { provider: aws-bedrock, model: "us.openai.gpt-6.2-astra", display_name: "GPT-6.2 Astra (US) (Bedrock)" }
+        - { provider: aws-bedrock, model: "us.openai.gpt-6.2-sol", display_name: "GPT-6.2 Sol (US) (Bedrock)" }
+        - { provider: azure-openai, model: "claude-fable-5-2", display_name: "Claude Fable 5.2 (Azure)" }
+        - { provider: azure-openai, model: "claude-haiku-5-5", display_name: "Claude Haiku 5.5 (Azure)" }
+        - { provider: azure-openai, model: "gpt-6.1-terra", display_name: "GPT-6.1 Terra (Azure)" }
+        - { provider: azure-openai, model: "gpt-6.2-astra", display_name: "GPT-6.2 Astra (Azure)" }
+        - { provider: azure-openai, model: "gpt-6.2-sol", display_name: "GPT-6.2 Sol (Azure)" }
+
+  - version: "2.12.0"
+    date: "2026-11-26"
+    description: "Follow-up to 2.11.0: 25 models added. New routes on Fireworks (DeepSeek V4.1 Flash 1017 Flex and US, Kimi K3.1 Pro US, Kimi Latest, Ultramarine 1 Flash, Qwen4 Max, Hy4 flash), Hugging Face (Mistral Large 4, Beam 1.0, Nemotron 3.5 Super VL in two builds, Muse Spark Open, Inkling 2 Mini), Together (Glimpse 1.0, DeepSeek V4.1 Flash 1017 Fast, Ripple 65B Preview), Alibaba (Kimi K3.1 Pro and Pro Prime), Z.ai (GLM-5.3-FlashX-Legal) and OpenRouter (Xiaomi MiMo-V2.6-Flash-MOPD, Upstage Solar Mini 4.5 Preview). On Amazon Bedrock, Kimi K3.1 Pro Highspeed is added through its US and Global inference profiles, with prices checked against the AWS pricing page, and the US and Global profiles of Claude Fable 5.2 get their own entries so requests to those ids are priced: Global at the first-party rate and US at 10 percent above it, following Anthropic's published rule for regional endpoints (the AWS page did not show Anthropic prices to confirm). They carry the same request-setting exclusions as the base model. Prices and limits for the Fireworks, Hugging Face, Together, Alibaba and Z.ai entries come from models.dev as of 2026-11-26 and were not checked against each provider's own page. OpenRouter dates indicate route listing, not necessarily original model launch."
+    changes:
+      new_models:
+        - { provider: aws-bedrock, model: "global.anthropic.claude-fable-5-2", display_name: "Claude Fable 5.2 (Global) (Bedrock)" }
+        - { provider: aws-bedrock, model: "global.moonshotai.kimi-k3.1", display_name: "Kimi K3.1 Pro Highspeed (Global) (Bedrock)" }
+        - { provider: aws-bedrock, model: "us.anthropic.claude-fable-5-2", display_name: "Claude Fable 5.2 (US) (Bedrock)" }
+        - { provider: aws-bedrock, model: "us.moonshotai.kimi-k3.1", display_name: "Kimi K3.1 Pro Highspeed (US) (Bedrock)" }
+        - { provider: fireworks, model: "accounts/fireworks/models/hy4-flash", display_name: "Hy4 flash (Fireworks)" }
+        - { provider: fireworks, model: "accounts/fireworks/models/qwen4-max", display_name: "Qwen4 Max (Fireworks)" }
+        - { provider: fireworks, model: "accounts/fireworks/models/ultramarine-1-flash-us", display_name: "Ultramarine 1 Flash (Fireworks)" }
+        - { provider: fireworks, model: "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex", display_name: "DeepSeek V4.1 Flash 1017 Flex (Fireworks)" }
+        - { provider: fireworks, model: "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us", display_name: "DeepSeek V4.1 Flash 1017 (US) (Fireworks)" }
+        - { provider: fireworks, model: "accounts/fireworks/routers/kimi-k3p1-pro-us", display_name: "Kimi K3.1 Pro (US) (Fireworks)" }
+        - { provider: fireworks, model: "accounts/fireworks/routers/kimi-latest", display_name: "Kimi Latest (Kimi K3.1 Pro) (Fireworks)" }
+        - { provider: huggingface, model: "meta-models/Muse-Spark-Open-816B-A42B", display_name: "Muse Spark Open (Hugging Face)" }
+        - { provider: huggingface, model: "mistralai/Mistral-Large-4-1T-A52B", display_name: "Mistral Large 4 (Hugging Face)" }
+        - { provider: huggingface, model: "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16", display_name: "Nemotron 3.5 Super VL 120B A12B BF16 (Hugging Face)" }
+        - { provider: huggingface, model: "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4", display_name: "Nemotron 3.5 Super VL 120B A12B NVFP4 (Hugging Face)" }
+        - { provider: huggingface, model: "reflection/Beam-1.0-501B-A23B", display_name: "Beam 1.0 501B A23B (Hugging Face)" }
+        - { provider: huggingface, model: "thinkingmachines/Inkling-2-Mini", display_name: "Inkling 2 Mini (Hugging Face)" }
+        - { provider: openrouter, model: "upstage/solar-mini-4-5", display_name: "Upstage: Solar Mini 4.5 (Preview) (OpenRouter)" }
+        - { provider: openrouter, model: "xiaomi/mimo-v2.6-flash-mopd", display_name: "Xiaomi: MiMo-V2.6-Flash-MOPD (OpenRouter)" }
+        - { provider: qwen, model: "kimi-k3.1-pro", display_name: "Kimi K3.1 Pro" }
+        - { provider: qwen, model: "kimi-k3.1-pro-prime", display_name: "Kimi K3.1 Pro Prime" }
+        - { provider: together, model: "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast", display_name: "DeepSeek V4.1 Flash 1017 Fast (Together)" }
+        - { provider: together, model: "elorian-labs/glimpse-1.0", display_name: "Glimpse 1.0 (Together)" }
+        - { provider: together, model: "ricursive-ai/Ripple-65B-Preview", display_name: "Ripple 65B Preview (Together)" }
+        - { provider: zai, model: "glm-5.3-flashx-legal", display_name: "GLM-5.3-FlashX-Legal" }
+
   - version: "2.11.0"
     date: "2026-11-24"
     description: "Refresh for September 30 to November 24, 2026: 232 models added. New first-party models include GPT-6.1 Sol, GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra, Claude Fable 5.2 and Claude Haiku 5.5 (also on Amazon Bedrock and Vertex AI), Gemini 4 Argon, Carbon, Hydrogen and Neon, Mistral Large 4, Kimi K3.1 Pro, MiniMax-M3.1-Flash, Qwen4 Max and Qwen3.8 Flash, and GLM-5.3 Flash and FlashX, plus new routes on OpenRouter, Fireworks, Together, Hugging Face, NVIDIA NIM, Groq and Cerebras. Adds eight providers with 123 models between them: DeepInfra (25), Novita (25), Nebius (23), Chutes (20), Baseten (15), Meta Muse (7), SambaNova (4) and Tencent Hy (4). Models that reject certain request settings now say so, and the gateway leaves those settings out of the request: temperature and top_p for GPT-6.2 Sol and Astra; temperature, top_p, top_k and manual thinking budgets for Claude Haiku 5.5 and Claude Fable 5.2 (Fable 5.2 also ignores an explicit thinking on or off switch, since its thinking is always on); and the thinking switch for MiniMax-M3.1-Flash. Prices are corrected for Claude Sonnet 5.5 cache reads, DeepSeek V4 Pro, Qwen3.7 Plus and MiniMax-M3 long prompts, and mistral-large-latest now points to Mistral Large 4. 22 models their providers have already shut down or removed are marked deprecated. 32 more that their providers plan to retire stay selectable with their current status, because they can still be called. Both groups carry the provider's dates and replacement in their notes. Models on the eight new providers accept text input only through Everstack for now. Gemini 4 Argon and Carbon show their introductory prices, which double on December 1, 2026. OpenRouter dates indicate route listing, not necessarily original model launch. See research/2026-11-24.md for sources, coverage, and exclusions."

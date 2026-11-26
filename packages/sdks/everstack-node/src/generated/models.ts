@@ -1,7 +1,7 @@
 // AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 // Generated from model-catalog/providers
-// Catalog version: 2.11.0
-// Catalog generated: 2026-11-24T05:55:01Z
+// Catalog version: 2.13.0
+// Catalog generated: 2026-11-26T13:39:31Z
 
 /* eslint-disable */
 
@@ -66,16 +66,28 @@ export type AwsBedrockModel =
   | "@aws-bedrock/anthropic.claude-sonnet-4-6"
   | "@aws-bedrock/anthropic.claude-sonnet-5"
   | "@aws-bedrock/deepseek.v3.2"
+  | "@aws-bedrock/global.anthropic.claude-fable-5-2"
+  | "@aws-bedrock/global.moonshotai.kimi-k3.1"
+  | "@aws-bedrock/global.openai.gpt-6.1-terra"
+  | "@aws-bedrock/global.openai.gpt-6.2-astra"
+  | "@aws-bedrock/global.openai.gpt-6.2-sol"
   | "@aws-bedrock/meta.llama3-1-70b-instruct-v1:0"
   | "@aws-bedrock/meta.llama3-3-70b-instruct-v1:0"
   | "@aws-bedrock/mistral.mistral-large-2407-v1:0"
   | "@aws-bedrock/mistral.mistral-large-3-675b-instruct"
+  | "@aws-bedrock/us.anthropic.claude-fable-5-2"
+  | "@aws-bedrock/us.moonshotai.kimi-k3.1"
+  | "@aws-bedrock/us.openai.gpt-6.1-terra"
+  | "@aws-bedrock/us.openai.gpt-6.2-astra"
+  | "@aws-bedrock/us.openai.gpt-6.2-sol"
   | "@aws-bedrock/xai.grok-4.6";
 
 /**
  * Azure OpenAI models
  */
 export type AzureOpenaiModel =
+  | "@azure-openai/claude-fable-5-2"
+  | "@azure-openai/claude-haiku-5-5"
   | "@azure-openai/gpt-4.1"
   | "@azure-openai/gpt-4.1-mini"
   | "@azure-openai/gpt-4.1-nano"
@@ -90,6 +102,9 @@ export type AzureOpenaiModel =
   | "@azure-openai/gpt-5.6-luna"
   | "@azure-openai/gpt-5.6-sol"
   | "@azure-openai/gpt-5.6-terra"
+  | "@azure-openai/gpt-6.1-terra"
+  | "@azure-openai/gpt-6.2-astra"
+  | "@azure-openai/gpt-6.2-sol"
   | "@azure-openai/o3"
   | "@azure-openai/o3-mini"
   | "@azure-openai/o4-mini"
@@ -245,6 +260,7 @@ export type FireworksModel =
   | "@fireworks/accounts/fireworks/models/glm-5p2"
   | "@fireworks/accounts/fireworks/models/gpt-oss-120b"
   | "@fireworks/accounts/fireworks/models/gpt-oss-20b"
+  | "@fireworks/accounts/fireworks/models/hy4-flash"
   | "@fireworks/accounts/fireworks/models/inkling"
   | "@fireworks/accounts/fireworks/models/kimi-k2-instruct"
   | "@fireworks/accounts/fireworks/models/kimi-k2-thinking"
@@ -269,12 +285,18 @@ export type FireworksModel =
   | "@fireworks/accounts/fireworks/models/qwen3p6-plus"
   | "@fireworks/accounts/fireworks/models/qwen3p7-plus"
   | "@fireworks/accounts/fireworks/models/qwen3p8-max"
+  | "@fireworks/accounts/fireworks/models/qwen4-max"
+  | "@fireworks/accounts/fireworks/models/ultramarine-1-flash-us"
   | "@fireworks/accounts/fireworks/routers/deepseek-flash-latest"
+  | "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex"
   | "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot"
   | "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast"
+  | "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-us"
   | "@fireworks/accounts/fireworks/routers/glm-5p2-fast"
   | "@fireworks/accounts/fireworks/routers/kimi-k2p7-code-fast"
-  | "@fireworks/accounts/fireworks/routers/kimi-k3-fast";
+  | "@fireworks/accounts/fireworks/routers/kimi-k3-fast"
+  | "@fireworks/accounts/fireworks/routers/kimi-k3p1-pro-us"
+  | "@fireworks/accounts/fireworks/routers/kimi-latest";
 
 /**
  * Google models
@@ -344,19 +366,25 @@ export type HuggingfaceModel =
   | "@huggingface/huggingface/gpt-4o"
   | "@huggingface/huggingface/gpt-4o-mini"
   | "@huggingface/huggingface/text-embedding-ada-002"
+  | "@huggingface/meta-models/Muse-Spark-Open-816B-A42B"
   | "@huggingface/MiniMaxAI/MiniMax-M3"
   | "@huggingface/MiniMaxAI/MiniMax-M3.1-Flash"
+  | "@huggingface/mistralai/Mistral-Large-4-1T-A52B"
   | "@huggingface/moonshotai/Kimi-K2.6"
   | "@huggingface/moonshotai/Kimi-K2.7-Code"
   | "@huggingface/moonshotai/Kimi-K3"
   | "@huggingface/moonshotai/Kimi-K3.1-Pro"
+  | "@huggingface/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
+  | "@huggingface/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"
   | "@huggingface/Qwen/Qwen3-Coder-480B-A35B-Instruct"
   | "@huggingface/Qwen/Qwen3-Next-80B-A3B-Instruct"
   | "@huggingface/Qwen/Qwen3.8-2.4T-A95B"
+  | "@huggingface/reflection/Beam-1.0-501B-A23B"
   | "@huggingface/stepfun-ai/Step-3.7-Flash"
   | "@huggingface/tencent/Hy4"
   | "@huggingface/tencent/Hy4-flash"
   | "@huggingface/thinkingmachines/Inkling"
+  | "@huggingface/thinkingmachines/Inkling-2-Mini"
   | "@huggingface/thinkingmachines/Inkling-2-Small"
   | "@huggingface/thinkingmachines/Inkling-Small"
   | "@huggingface/zai-org/GLM-5.1"
@@ -819,6 +847,7 @@ export type OpenrouterModel =
   | "@openrouter/unbiased/pareto-26.10"
   | "@openrouter/unbiased/pareto-26.10-preview"
   | "@openrouter/unbiased/pareto-26.9"
+  | "@openrouter/upstage/solar-mini-4-5"
   | "@openrouter/upstage/solar-mini4"
   | "@openrouter/upstage/solar-pro4"
   | "@openrouter/x-ai/grok-3-beta"
@@ -827,6 +856,7 @@ export type OpenrouterModel =
   | "@openrouter/x-ai/grok-4.6"
   | "@openrouter/x-ai/grok-4.7"
   | "@openrouter/xiaomi/mimo-v2.6-flash"
+  | "@openrouter/xiaomi/mimo-v2.6-flash-mopd"
   | "@openrouter/xiaomi/mimo-v2.6-pro"
   | "@openrouter/xiaomi/mimo-v2.6-pro-ultraspeed"
   | "@openrouter/z-ai/glm-5.2"
@@ -851,6 +881,8 @@ export type PerplexityModel =
 export type QwenModel =
   | "@qwen/deepseek-v4-flash-0731"
   | "@qwen/glm-5.2"
+  | "@qwen/kimi-k3.1-pro"
+  | "@qwen/kimi-k3.1-pro-prime"
   | "@qwen/qvq-max"
   | "@qwen/qwen-flash"
   | "@qwen/qwen-max"
@@ -931,6 +963,8 @@ export type TogetherModel =
   | "@together/deepseek-ai/DeepSeek-V4-Pro"
   | "@together/deepseek-ai/DeepSeek-V4-Pro-0813"
   | "@together/deepseek-ai/DeepSeek-V4.1-Flash-1017"
+  | "@together/deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
+  | "@together/elorian-labs/glimpse-1.0"
   | "@together/meta-llama/Llama-3.1-8B-Instruct-Turbo"
   | "@together/meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo"
   | "@together/meta-llama/Llama-3.3-70B-Instruct-Turbo"
@@ -948,6 +982,7 @@ export type TogetherModel =
   | "@together/Qwen/Qwen3.7-Max"
   | "@together/Qwen/Qwen4-Max"
   | "@together/reflection/Beam-1.0-501B-A23B"
+  | "@together/ricursive-ai/Ripple-65B-Preview"
   | "@together/tencent/Hy4"
   | "@together/thinkingmachines/Inkling"
   | "@together/thinkingmachines/Inkling-2-Small"
@@ -1049,6 +1084,7 @@ export type ZaiModel =
   | "@zai/glm-5.3"
   | "@zai/glm-5.3-flash"
   | "@zai/glm-5.3-flashx"
+  | "@zai/glm-5.3-flashx-legal"
   | "@zai/glm-5v-turbo";
 
 /**
@@ -1214,11 +1250,23 @@ export const allModels: readonly AllModels[] = [
   "@aws-bedrock/anthropic.claude-sonnet-4-6",
   "@aws-bedrock/anthropic.claude-sonnet-5",
   "@aws-bedrock/deepseek.v3.2",
+  "@aws-bedrock/global.anthropic.claude-fable-5-2",
+  "@aws-bedrock/global.moonshotai.kimi-k3.1",
+  "@aws-bedrock/global.openai.gpt-6.1-terra",
+  "@aws-bedrock/global.openai.gpt-6.2-astra",
+  "@aws-bedrock/global.openai.gpt-6.2-sol",
   "@aws-bedrock/meta.llama3-1-70b-instruct-v1:0",
   "@aws-bedrock/meta.llama3-3-70b-instruct-v1:0",
   "@aws-bedrock/mistral.mistral-large-2407-v1:0",
   "@aws-bedrock/mistral.mistral-large-3-675b-instruct",
+  "@aws-bedrock/us.anthropic.claude-fable-5-2",
+  "@aws-bedrock/us.moonshotai.kimi-k3.1",
+  "@aws-bedrock/us.openai.gpt-6.1-terra",
+  "@aws-bedrock/us.openai.gpt-6.2-astra",
+  "@aws-bedrock/us.openai.gpt-6.2-sol",
   "@aws-bedrock/xai.grok-4.6",
+  "@azure-openai/claude-fable-5-2",
+  "@azure-openai/claude-haiku-5-5",
   "@azure-openai/gpt-4.1",
   "@azure-openai/gpt-4.1-mini",
   "@azure-openai/gpt-4.1-nano",
@@ -1233,6 +1281,9 @@ export const allModels: readonly AllModels[] = [
   "@azure-openai/gpt-5.6-luna",
   "@azure-openai/gpt-5.6-sol",
   "@azure-openai/gpt-5.6-terra",
+  "@azure-openai/gpt-6.1-terra",
+  "@azure-openai/gpt-6.2-astra",
+  "@azure-openai/gpt-6.2-sol",
   "@azure-openai/o3",
   "@azure-openai/o3-mini",
   "@azure-openai/o4-mini",
@@ -1353,6 +1404,7 @@ export const allModels: readonly AllModels[] = [
   "@fireworks/accounts/fireworks/models/glm-5p2",
   "@fireworks/accounts/fireworks/models/gpt-oss-120b",
   "@fireworks/accounts/fireworks/models/gpt-oss-20b",
+  "@fireworks/accounts/fireworks/models/hy4-flash",
   "@fireworks/accounts/fireworks/models/inkling",
   "@fireworks/accounts/fireworks/models/kimi-k2-instruct",
   "@fireworks/accounts/fireworks/models/kimi-k2-thinking",
@@ -1377,12 +1429,18 @@ export const allModels: readonly AllModels[] = [
   "@fireworks/accounts/fireworks/models/qwen3p6-plus",
   "@fireworks/accounts/fireworks/models/qwen3p7-plus",
   "@fireworks/accounts/fireworks/models/qwen3p8-max",
+  "@fireworks/accounts/fireworks/models/qwen4-max",
+  "@fireworks/accounts/fireworks/models/ultramarine-1-flash-us",
   "@fireworks/accounts/fireworks/routers/deepseek-flash-latest",
+  "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex",
   "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot",
   "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast",
+  "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-us",
   "@fireworks/accounts/fireworks/routers/glm-5p2-fast",
   "@fireworks/accounts/fireworks/routers/kimi-k2p7-code-fast",
   "@fireworks/accounts/fireworks/routers/kimi-k3-fast",
+  "@fireworks/accounts/fireworks/routers/kimi-k3p1-pro-us",
+  "@fireworks/accounts/fireworks/routers/kimi-latest",
   "@google/gemini-1.5-flash",
   "@google/gemini-1.5-flash-8b",
   "@google/gemini-1.5-pro",
@@ -1442,14 +1500,20 @@ export const allModels: readonly AllModels[] = [
   "@huggingface/huggingface/gpt-4o",
   "@huggingface/huggingface/gpt-4o-mini",
   "@huggingface/huggingface/text-embedding-ada-002",
+  "@huggingface/meta-models/Muse-Spark-Open-816B-A42B",
+  "@huggingface/mistralai/Mistral-Large-4-1T-A52B",
   "@huggingface/moonshotai/Kimi-K2.6",
   "@huggingface/moonshotai/Kimi-K2.7-Code",
   "@huggingface/moonshotai/Kimi-K3",
   "@huggingface/moonshotai/Kimi-K3.1-Pro",
+  "@huggingface/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+  "@huggingface/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+  "@huggingface/reflection/Beam-1.0-501B-A23B",
   "@huggingface/stepfun-ai/Step-3.7-Flash",
   "@huggingface/tencent/Hy4",
   "@huggingface/tencent/Hy4-flash",
   "@huggingface/thinkingmachines/Inkling",
+  "@huggingface/thinkingmachines/Inkling-2-Mini",
   "@huggingface/thinkingmachines/Inkling-2-Small",
   "@huggingface/thinkingmachines/Inkling-Small",
   "@huggingface/zai-org/GLM-5.1",
@@ -1857,6 +1921,7 @@ export const allModels: readonly AllModels[] = [
   "@openrouter/unbiased/pareto-26.10",
   "@openrouter/unbiased/pareto-26.10-preview",
   "@openrouter/unbiased/pareto-26.9",
+  "@openrouter/upstage/solar-mini-4-5",
   "@openrouter/upstage/solar-mini4",
   "@openrouter/upstage/solar-pro4",
   "@openrouter/x-ai/grok-3-beta",
@@ -1865,6 +1930,7 @@ export const allModels: readonly AllModels[] = [
   "@openrouter/x-ai/grok-4.6",
   "@openrouter/x-ai/grok-4.7",
   "@openrouter/xiaomi/mimo-v2.6-flash",
+  "@openrouter/xiaomi/mimo-v2.6-flash-mopd",
   "@openrouter/xiaomi/mimo-v2.6-pro",
   "@openrouter/xiaomi/mimo-v2.6-pro-ultraspeed",
   "@openrouter/z-ai/glm-5.2",
@@ -1879,6 +1945,8 @@ export const allModels: readonly AllModels[] = [
   "@perplexity/sonar-reasoning-pro",
   "@qwen/deepseek-v4-flash-0731",
   "@qwen/glm-5.2",
+  "@qwen/kimi-k3.1-pro",
+  "@qwen/kimi-k3.1-pro-prime",
   "@qwen/qvq-max",
   "@qwen/qwen-flash",
   "@qwen/qwen-max",
@@ -1950,6 +2018,8 @@ export const allModels: readonly AllModels[] = [
   "@together/deepseek-ai/DeepSeek-V4-Pro",
   "@together/deepseek-ai/DeepSeek-V4-Pro-0813",
   "@together/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "@together/deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
+  "@together/elorian-labs/glimpse-1.0",
   "@together/meta-llama/Llama-3.1-8B-Instruct-Turbo",
   "@together/meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo",
   "@together/meta-llama/Llama-3.3-70B-Instruct-Turbo",
@@ -1961,6 +2031,7 @@ export const allModels: readonly AllModels[] = [
   "@together/nvidia/nemotron-3-ultra-550b-a55b",
   "@together/openai/gpt-oss-120b",
   "@together/reflection/Beam-1.0-501B-A23B",
+  "@together/ricursive-ai/Ripple-65B-Preview",
   "@together/tencent/Hy4",
   "@together/thinkingmachines/Inkling",
   "@together/thinkingmachines/Inkling-2-Small",
@@ -2037,6 +2108,7 @@ export const allModels: readonly AllModels[] = [
   "@zai/glm-5.3",
   "@zai/glm-5.3-flash",
   "@zai/glm-5.3-flashx",
+  "@zai/glm-5.3-flashx-legal",
   "@zai/glm-5v-turbo",
 ] as const;
 
@@ -2533,6 +2605,51 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@aws-bedrock/global.anthropic.claude-fable-5-2" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "global.anthropic.claude-fable-5-2",
+    displayName: "Claude Fable 5.2 (Global) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/global.moonshotai.kimi-k3.1" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "global.moonshotai.kimi-k3.1",
+    displayName: "Kimi K3.1 Pro Highspeed (Global) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/global.openai.gpt-6.1-terra" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "global.openai.gpt-6.1-terra",
+    displayName: "GPT-6.1 Terra (Global) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/global.openai.gpt-6.2-astra" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "global.openai.gpt-6.2-astra",
+    displayName: "GPT-6.2 Astra (Global) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/global.openai.gpt-6.2-sol" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "global.openai.gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol (Global) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
     id: "@aws-bedrock/meta.llama3-1-70b-instruct-v1:0" as AllModels,
     provider: "aws-bedrock" as Provider,
     model: "meta.llama3-1-70b-instruct-v1:0",
@@ -2569,12 +2686,75 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@aws-bedrock/us.anthropic.claude-fable-5-2" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "us.anthropic.claude-fable-5-2",
+    displayName: "Claude Fable 5.2 (US) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/us.moonshotai.kimi-k3.1" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "us.moonshotai.kimi-k3.1",
+    displayName: "Kimi K3.1 Pro Highspeed (US) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/us.openai.gpt-6.1-terra" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "us.openai.gpt-6.1-terra",
+    displayName: "GPT-6.1 Terra (US) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/us.openai.gpt-6.2-astra" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "us.openai.gpt-6.2-astra",
+    displayName: "GPT-6.2 Astra (US) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/us.openai.gpt-6.2-sol" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "us.openai.gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol (US) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
     id: "@aws-bedrock/xai.grok-4.6" as AllModels,
     provider: "aws-bedrock" as Provider,
     model: "xai.grok-4.6",
     displayName: "Grok 4.6 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 500000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@azure-openai/claude-fable-5-2" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "claude-fable-5-2",
+    displayName: "Claude Fable 5.2 (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@azure-openai/claude-haiku-5-5" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "claude-haiku-5-5",
+    displayName: "Claude Haiku 5.5 (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
+    maxTokens: 1000000,
     status: "stable" as Status,
   },
   {
@@ -2702,6 +2882,33 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1050000,
     status: "beta" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-6.1-terra" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-6.1-terra",
+    displayName: "GPT-6.1 Terra (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning", "computer_use", "coding"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-6.2-astra" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-6.2-astra",
+    displayName: "GPT-6.2 Astra (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning", "coding"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-6.2-sol" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning", "computer_use", "coding"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/o3" as AllModels,
@@ -3784,6 +3991,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@fireworks/accounts/fireworks/models/hy4-flash" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/models/hy4-flash",
+    displayName: "Hy4 flash (Fireworks)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 524288,
+    status: "stable" as Status,
+  },
+  {
     id: "@fireworks/accounts/fireworks/models/inkling" as AllModels,
     provider: "fireworks" as Provider,
     model: "accounts/fireworks/models/inkling",
@@ -4000,12 +4216,39 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@fireworks/accounts/fireworks/models/qwen4-max" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/models/qwen4-max",
+    displayName: "Qwen4 Max (Fireworks)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
+    id: "@fireworks/accounts/fireworks/models/ultramarine-1-flash-us" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/models/ultramarine-1-flash-us",
+    displayName: "Ultramarine 1 Flash (Fireworks)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
     id: "@fireworks/accounts/fireworks/routers/deepseek-flash-latest" as AllModels,
     provider: "fireworks" as Provider,
     model: "accounts/fireworks/routers/deepseek-flash-latest",
     displayName: "DeepSeek Flash Latest (Fireworks)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex",
+    displayName: "DeepSeek V4.1 Flash 1017 Flex (Fireworks)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
     status: "stable" as Status,
   },
   {
@@ -4024,6 +4267,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V4.1 Flash 1017 Ultra-fast (Fireworks)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1017-us" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us",
+    displayName: "DeepSeek V4.1 Flash 1017 (US) (Fireworks)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
     status: "stable" as Status,
   },
   {
@@ -4049,6 +4301,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "fireworks" as Provider,
     model: "accounts/fireworks/routers/kimi-k3-fast",
     displayName: "Kimi K3 Fast (Fireworks)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@fireworks/accounts/fireworks/routers/kimi-k3p1-pro-us" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/routers/kimi-k3p1-pro-us",
+    displayName: "Kimi K3.1 Pro (US) (Fireworks)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@fireworks/accounts/fireworks/routers/kimi-latest" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/routers/kimi-latest",
+    displayName: "Kimi Latest (Kimi K3.1 Pro) (Fireworks)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
@@ -4540,6 +4810,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "deprecated" as Status,
   },
   {
+    id: "@huggingface/meta-models/Muse-Spark-Open-816B-A42B" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "meta-models/Muse-Spark-Open-816B-A42B",
+    displayName: "Muse Spark Open (Hugging Face)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
     id: "@huggingface/MiniMaxAI/MiniMax-M3" as AllModels,
     provider: "huggingface" as Provider,
     model: "MiniMaxAI/MiniMax-M3",
@@ -4555,6 +4834,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax-M3.1-Flash (Hugging Face)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@huggingface/mistralai/Mistral-Large-4-1T-A52B" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "mistralai/Mistral-Large-4-1T-A52B",
+    displayName: "Mistral Large 4 (Hugging Face)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
     status: "stable" as Status,
   },
   {
@@ -4594,6 +4882,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@huggingface/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+    displayName: "Nemotron 3.5 Super VL 120B A12B BF16 (Hugging Face)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@huggingface/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+    displayName: "Nemotron 3.5 Super VL 120B A12B NVFP4 (Hugging Face)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
     id: "@huggingface/Qwen/Qwen3-Coder-480B-A35B-Instruct" as AllModels,
     provider: "huggingface" as Provider,
     model: "Qwen/Qwen3-Coder-480B-A35B-Instruct",
@@ -4618,6 +4924,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3.8 2.4T A95B (Hugging Face)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
+    id: "@huggingface/reflection/Beam-1.0-501B-A23B" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "reflection/Beam-1.0-501B-A23B",
+    displayName: "Beam 1.0 501B A23B (Hugging Face)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 1048576,
     status: "stable" as Status,
   },
   {
@@ -4652,6 +4967,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "huggingface" as Provider,
     model: "thinkingmachines/Inkling",
     displayName: "Inkling (Hugging Face)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@huggingface/thinkingmachines/Inkling-2-Mini" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "thinkingmachines/Inkling-2-Mini",
+    displayName: "Inkling 2 Mini (Hugging Face)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
@@ -8320,6 +8644,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/upstage/solar-mini-4-5" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "upstage/solar-mini-4-5",
+    displayName: "Upstage: Solar Mini 4.5 (Preview) (OpenRouter)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 524288,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/upstage/solar-mini4" as AllModels,
     provider: "openrouter" as Provider,
     model: "upstage/solar-mini4",
@@ -8387,6 +8720,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "openrouter" as Provider,
     model: "xiaomi/mimo-v2.6-flash",
     displayName: "Xiaomi: MiMo-V2.6-Flash (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/xiaomi/mimo-v2.6-flash-mopd" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "xiaomi/mimo-v2.6-flash-mopd",
+    displayName: "Xiaomi: MiMo-V2.6-Flash-MOPD (OpenRouter)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
@@ -8515,6 +8857,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-5.2",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@qwen/kimi-k3.1-pro" as AllModels,
+    provider: "qwen" as Provider,
+    model: "kimi-k3.1-pro",
+    displayName: "Kimi K3.1 Pro",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@qwen/kimi-k3.1-pro-prime" as AllModels,
+    provider: "qwen" as Provider,
+    model: "kimi-k3.1-pro-prime",
+    displayName: "Kimi K3.1 Pro Prime",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
     status: "stable" as Status,
   },
   {
@@ -9103,6 +9463,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@together/deepseek-ai/DeepSeek-V4.1-Flash-1017-fast" as AllModels,
+    provider: "together" as Provider,
+    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
+    displayName: "DeepSeek V4.1 Flash 1017 Fast (Together)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@together/elorian-labs/glimpse-1.0" as AllModels,
+    provider: "together" as Provider,
+    model: "elorian-labs/glimpse-1.0",
+    displayName: "Glimpse 1.0 (Together)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
     id: "@together/meta-llama/Llama-3.1-8B-Instruct-Turbo" as AllModels,
     provider: "together" as Provider,
     model: "meta-llama/Llama-3.1-8B-Instruct-Turbo",
@@ -9254,6 +9632,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
+  },
+  {
+    id: "@together/ricursive-ai/Ripple-65B-Preview" as AllModels,
+    provider: "together" as Provider,
+    model: "ricursive-ai/Ripple-65B-Preview",
+    displayName: "Ripple 65B Preview (Together)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 131072,
+    status: "preview" as Status,
   },
   {
     id: "@together/tencent/Hy4" as AllModels,
@@ -9935,6 +10322,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "zai" as Provider,
     model: "glm-5.3-flashx",
     displayName: "GLM-5.3-FlashX",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@zai/glm-5.3-flashx-legal" as AllModels,
+    provider: "zai" as Provider,
+    model: "glm-5.3-flashx-legal",
+    displayName: "GLM-5.3-FlashX-Legal",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
     status: "stable" as Status,

@@ -164,6 +164,23 @@ func GetUserID(ctx context.Context) string {
 	return ""
 }
 
+type cliOrganizationKey struct{}
+
+// WithCLIOrganizationID marks a request as authenticated by the CLI login
+// token and records the organization that token was issued for. Handlers
+// that accept an organization id from the request use it to keep a CLI
+// caller inside that one organization.
+func WithCLIOrganizationID(ctx context.Context, organizationID string) context.Context {
+	return context.WithValue(ctx, cliOrganizationKey{}, organizationID)
+}
+
+// CLIOrganizationID returns the organization a CLI login token is bound to,
+// and whether the request was authenticated that way.
+func CLIOrganizationID(ctx context.Context) (string, bool) {
+	id, ok := ctx.Value(cliOrganizationKey{}).(string)
+	return id, ok && id != ""
+}
+
 // WithUserRole returns a new context with the caller's active-tenant role
 // (owner/admin/member/viewer) stored. Set once at session-auth time.
 func WithUserRole(ctx context.Context, role string) context.Context {

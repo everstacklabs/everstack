@@ -49,19 +49,27 @@ func NewProvider(cfg Config) *Provider {
 	if cli.Transport == nil {
 		cli.Transport = http.DefaultTransport
 	}
-	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "openai")
+	name := providerName(cfg)
+	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, name)
 
 	unary := cfg.HTTPClient
 	if unary == nil {
 		unary = clientx.Unary()
-		unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, "openai")
+		unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, name)
 	}
 
 	// BaseURL should be provided by bootstrap via provider catalog; do not hardcode here.
 	return &Provider{cfg: cfg, client: cli, unaryClient: unary}
 }
 
-func (p *Provider) Name() string { return "openai" }
+func (p *Provider) Name() string { return providerName(p.cfg) }
+
+func providerName(cfg Config) string {
+	if name := strings.TrimSpace(cfg.ProviderName); name != "" {
+		return name
+	}
+	return "openai"
+}
 
 func (p *Provider) SupportsModel(model string) bool {
 	if len(p.cfg.SupportedModels) == 0 {
@@ -770,7 +778,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	if strings.TrimSpace(p.cfg.APIKey) == "" {
 		return gw.ChatCompletionResponse{}, fmt.Errorf("openai api key not provided")
 	}
-	if err := gw.ValidateAPIKeyFormat("openai", p.cfg.APIKey); err != nil {
+	if err := gw.ValidateAPIKeyFormat(p.Name(), p.cfg.APIKey); err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
 	if req.Stream {
@@ -797,7 +805,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	// Observability: log outgoing provider request
 	cid := correlation.GetCorrelationID(ctx)
 	logger.WithFields(
-		"provider", "openai",
+		"provider", p.Name(),
 		"endpoint", p.cfg.BaseURL+"/chat/completions",
 		"model", req.Model,
 		"stream", false,
@@ -811,12 +819,12 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	defer resp.Body.Close()
 
 	// Capture and monitor rate limit information
-	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model)
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, gw.NewUpstreamError("openai", resp.StatusCode, b)
+		return gw.ChatCompletionResponse{}, gw.NewUpstreamError(p.Name(), resp.StatusCode, b)
 	}
 	var oa oaChatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&oa); err != nil {
@@ -875,7 +883,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 
 	cid := correlation.GetCorrelationID(ctx)
 	logger.WithFields(
-		"provider", "openai",
+		"provider", p.Name(),
 		"endpoint", endpoint,
 		"model", req.Model,
 		"stream", false,
@@ -888,12 +896,12 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 	}
 	defer resp.Body.Close()
 
-	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model)
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, gw.NewUpstreamError("openai", resp.StatusCode, b)
+		return gw.ChatCompletionResponse{}, gw.NewUpstreamError(p.Name(), resp.StatusCode, b)
 	}
 
 	var oa oaResponsesResponse
@@ -993,7 +1001,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	if strings.TrimSpace(p.cfg.APIKey) == "" {
 		return fmt.Errorf("openai api key not provided")
 	}
-	if err := gw.ValidateAPIKeyFormat("openai", p.cfg.APIKey); err != nil {
+	if err := gw.ValidateAPIKeyFormat(p.Name(), p.cfg.APIKey); err != nil {
 		return err
 	}
 
@@ -1019,12 +1027,12 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	defer resp.Body.Close()
 
 	// Capture and monitor rate limit information for streaming
-	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model)
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return gw.NewUpstreamError("openai", resp.StatusCode, b)
+		return gw.NewUpstreamError(p.Name(), resp.StatusCode, b)
 	}
 	// OpenAI streams SSE events prefixed by "data: ", ending with [DONE].
 	// Use bufio.Reader (same as Anthropic/Cohere) for correct buffering across reads.
@@ -1212,12 +1220,12 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 	}
 	defer resp.Body.Close()
 
-	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model)
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return gw.NewUpstreamError("openai", resp.StatusCode, b)
+		return gw.NewUpstreamError(p.Name(), resp.StatusCode, b)
 	}
 
 	// Bound the SSE read loop with an idle timeout. If no bytes arrive
@@ -1814,7 +1822,11 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 }
 
 func (p *Provider) setHeaders(h http.Header) {
-	h.Set("Authorization", "Bearer "+p.cfg.APIKey)
+	if p.cfg.SetAuth != nil {
+		p.cfg.SetAuth(h)
+	} else {
+		h.Set("Authorization", "Bearer "+p.cfg.APIKey)
+	}
 	if p.cfg.Organization != "" {
 		h.Set("OpenAI-Organization", p.cfg.Organization)
 	}

@@ -229,6 +229,7 @@ func channelTenantContext(ctx context.Context, tenantID string) (context.Context
 	// user, so it may resolve the organization's plan on a managed gateway.
 	// Without the mark this detached context resolved Community Edition
 	// limits for a cloud customer.
+	ctx = agentrt.ContextWithTenantIdentity(ctx, tenantID)
 	return enterprise.WithServerResolvedTenant(ctx, tenantID), nil
 }
 
@@ -349,7 +350,10 @@ func (s *Server) buildChannelSessionLoop(
 
 	// Spawn + sandbox config
 	spawnConfig := agenttools.PlanSpawnConfig(ctx, agenttools.ParseSpawnConfig(agentConfig))
-	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
+	sandboxConfig, err := sandbox.ParseSandboxConfig(agentConfig)
+	if err != nil {
+		return nil, err
+	}
 	executionMode, persistenceMode, templateConfigured := classifySessionModes(agentConfig, sandboxConfig)
 	loopInput.ExecutionMode = executionMode
 	loopInput.PersistenceMode = persistenceMode
