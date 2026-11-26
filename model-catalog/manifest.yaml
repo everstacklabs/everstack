@@ -2,8 +2,8 @@
 # Auto-generated - DO NOT EDIT MANUALLY
 # Run: ./scripts/generate-manifest.sh to regenerate
 
-version: "2.12.0"
-generated_at: "2026-11-26T13:09:27Z"
+version: "2.13.0"
+generated_at: "2026-11-26T13:39:31Z"
 schema_version: "1.0"
 
 providers:
@@ -74,12 +74,18 @@ providers:
       - providers/aws-bedrock/models/deepseek.v3.2.yaml
       - providers/aws-bedrock/models/global.anthropic.claude-fable-5-2.yaml
       - providers/aws-bedrock/models/global.moonshotai.kimi-k3.1.yaml
+      - providers/aws-bedrock/models/global.openai.gpt-6.1-terra.yaml
+      - providers/aws-bedrock/models/global.openai.gpt-6.2-astra.yaml
+      - providers/aws-bedrock/models/global.openai.gpt-6.2-sol.yaml
       - providers/aws-bedrock/models/meta.llama3-1-70b-instruct-v1:0.yaml
       - providers/aws-bedrock/models/meta.llama3-3-70b-instruct-v1:0.yaml
       - providers/aws-bedrock/models/mistral.mistral-large-2407-v1:0.yaml
       - providers/aws-bedrock/models/mistral.mistral-large-3-675b-instruct.yaml
       - providers/aws-bedrock/models/us.anthropic.claude-fable-5-2.yaml
       - providers/aws-bedrock/models/us.moonshotai.kimi-k3.1.yaml
+      - providers/aws-bedrock/models/us.openai.gpt-6.1-terra.yaml
+      - providers/aws-bedrock/models/us.openai.gpt-6.2-astra.yaml
+      - providers/aws-bedrock/models/us.openai.gpt-6.2-sol.yaml
       - providers/aws-bedrock/models/xai.grok-4.6.yaml
 
   - name: azure-openai
@@ -88,6 +94,8 @@ providers:
       - providers/azure-openai/categories.yaml
       - providers/azure-openai/templates.yaml
     models:
+      - providers/azure-openai/models/claude-fable-5-2.yaml
+      - providers/azure-openai/models/claude-haiku-5-5.yaml
       - providers/azure-openai/models/gpt-4.1-mini.yaml
       - providers/azure-openai/models/gpt-4.1-nano.yaml
       - providers/azure-openai/models/gpt-4.1.yaml
@@ -102,6 +110,9 @@ providers:
       - providers/azure-openai/models/gpt-5.6-sol.yaml
       - providers/azure-openai/models/gpt-5.6-terra.yaml
       - providers/azure-openai/models/gpt-5.yaml
+      - providers/azure-openai/models/gpt-6.1-terra.yaml
+      - providers/azure-openai/models/gpt-6.2-astra.yaml
+      - providers/azure-openai/models/gpt-6.2-sol.yaml
       - providers/azure-openai/models/o3-mini.yaml
       - providers/azure-openai/models/o3.yaml
       - providers/azure-openai/models/o4-mini.yaml
@@ -1151,6 +1162,6 @@ providers:
 # Statistics
 stats:
   total_providers: 35
-  total_models: 901
+  total_models: 912
   static_providers: 22
   meta_providers: 13

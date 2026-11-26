@@ -150,3 +150,32 @@ func TestEmbeddedCatalogBedrockRegionalProfilePricing(t *testing.T) {
 		t.Fatal("IsPriced(profile without an entry) = true, want false")
 	}
 }
+
+// Bedrock serves the OpenAI GPT-6 models through inference profiles, each
+// with its own rate and the same over-272K tier as first-party.
+func TestEmbeddedCatalogBedrockOpenAIProfilePricing(t *testing.T) {
+	t.Parallel()
+	calc := newEmbeddedCatalogCalculator(t)
+
+	us := calc.CalculateCostWithCacheTokens("aws-bedrock", "us.openai.gpt-6.2-sol", 100_000, 1_000, 0, 0)
+	if want := 100_000*2.2/1e6 + 1_000*11.0/1e6; !us.Priceable || !closeEnough(us.EstimatedUSD, want) {
+		t.Fatalf("US profile cost = %.12f (priceable %v), want %.12f", us.EstimatedUSD, us.Priceable, want)
+	}
+
+	global := calc.CalculateCostWithCacheTokens("aws-bedrock", "global.openai.gpt-6.2-sol", 100_000, 1_000, 0, 0)
+	if want := 100_000*2.0/1e6 + 1_000*10.0/1e6; !global.Priceable || !closeEnough(global.EstimatedUSD, want) {
+		t.Fatalf("global profile cost = %.12f (priceable %v), want %.12f", global.EstimatedUSD, global.Priceable, want)
+	}
+
+	// Over 272K: 2x input and 1.5x output for the whole request.
+	long := calc.CalculateCostWithCacheTokens("aws-bedrock", "us.openai.gpt-6.2-sol", 300_000, 1_000, 0, 0)
+	if want := 300_000*4.4/1e6 + 1_000*16.5/1e6; !closeEnough(long.EstimatedUSD, want) {
+		t.Fatalf("long-prompt cost = %.12f, want %.12f", long.EstimatedUSD, want)
+	}
+
+	// The base id answers only on an endpoint the adapter does not call, so
+	// it has no entry and stays unpriced.
+	if calc.IsPriced("aws-bedrock", "openai.gpt-6.2-sol") {
+		t.Fatal("IsPriced(base Bedrock OpenAI id) = true, want false")
+	}
+}

@@ -1,7 +1,7 @@
 // AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 // Generated from model-catalog/providers
-// Catalog version: 2.12.0
-// Catalog generated: 2026-11-26T13:09:27Z
+// Catalog version: 2.13.0
+// Catalog generated: 2026-11-26T13:39:31Z
 
 /* eslint-disable */
 
@@ -68,18 +68,26 @@ export type AwsBedrockModel =
   | "@aws-bedrock/deepseek.v3.2"
   | "@aws-bedrock/global.anthropic.claude-fable-5-2"
   | "@aws-bedrock/global.moonshotai.kimi-k3.1"
+  | "@aws-bedrock/global.openai.gpt-6.1-terra"
+  | "@aws-bedrock/global.openai.gpt-6.2-astra"
+  | "@aws-bedrock/global.openai.gpt-6.2-sol"
   | "@aws-bedrock/meta.llama3-1-70b-instruct-v1:0"
   | "@aws-bedrock/meta.llama3-3-70b-instruct-v1:0"
   | "@aws-bedrock/mistral.mistral-large-2407-v1:0"
   | "@aws-bedrock/mistral.mistral-large-3-675b-instruct"
   | "@aws-bedrock/us.anthropic.claude-fable-5-2"
   | "@aws-bedrock/us.moonshotai.kimi-k3.1"
+  | "@aws-bedrock/us.openai.gpt-6.1-terra"
+  | "@aws-bedrock/us.openai.gpt-6.2-astra"
+  | "@aws-bedrock/us.openai.gpt-6.2-sol"
   | "@aws-bedrock/xai.grok-4.6";
 
 /**
  * Azure OpenAI models
  */
 export type AzureOpenaiModel =
+  | "@azure-openai/claude-fable-5-2"
+  | "@azure-openai/claude-haiku-5-5"
   | "@azure-openai/gpt-4.1"
   | "@azure-openai/gpt-4.1-mini"
   | "@azure-openai/gpt-4.1-nano"
@@ -94,6 +102,9 @@ export type AzureOpenaiModel =
   | "@azure-openai/gpt-5.6-luna"
   | "@azure-openai/gpt-5.6-sol"
   | "@azure-openai/gpt-5.6-terra"
+  | "@azure-openai/gpt-6.1-terra"
+  | "@azure-openai/gpt-6.2-astra"
+  | "@azure-openai/gpt-6.2-sol"
   | "@azure-openai/o3"
   | "@azure-openai/o3-mini"
   | "@azure-openai/o4-mini"
@@ -1241,13 +1252,21 @@ export const allModels: readonly AllModels[] = [
   "@aws-bedrock/deepseek.v3.2",
   "@aws-bedrock/global.anthropic.claude-fable-5-2",
   "@aws-bedrock/global.moonshotai.kimi-k3.1",
+  "@aws-bedrock/global.openai.gpt-6.1-terra",
+  "@aws-bedrock/global.openai.gpt-6.2-astra",
+  "@aws-bedrock/global.openai.gpt-6.2-sol",
   "@aws-bedrock/meta.llama3-1-70b-instruct-v1:0",
   "@aws-bedrock/meta.llama3-3-70b-instruct-v1:0",
   "@aws-bedrock/mistral.mistral-large-2407-v1:0",
   "@aws-bedrock/mistral.mistral-large-3-675b-instruct",
   "@aws-bedrock/us.anthropic.claude-fable-5-2",
   "@aws-bedrock/us.moonshotai.kimi-k3.1",
+  "@aws-bedrock/us.openai.gpt-6.1-terra",
+  "@aws-bedrock/us.openai.gpt-6.2-astra",
+  "@aws-bedrock/us.openai.gpt-6.2-sol",
   "@aws-bedrock/xai.grok-4.6",
+  "@azure-openai/claude-fable-5-2",
+  "@azure-openai/claude-haiku-5-5",
   "@azure-openai/gpt-4.1",
   "@azure-openai/gpt-4.1-mini",
   "@azure-openai/gpt-4.1-nano",
@@ -1262,6 +1281,9 @@ export const allModels: readonly AllModels[] = [
   "@azure-openai/gpt-5.6-luna",
   "@azure-openai/gpt-5.6-sol",
   "@azure-openai/gpt-5.6-terra",
+  "@azure-openai/gpt-6.1-terra",
+  "@azure-openai/gpt-6.2-astra",
+  "@azure-openai/gpt-6.2-sol",
   "@azure-openai/o3",
   "@azure-openai/o3-mini",
   "@azure-openai/o4-mini",
@@ -2601,6 +2623,33 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@aws-bedrock/global.openai.gpt-6.1-terra" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "global.openai.gpt-6.1-terra",
+    displayName: "GPT-6.1 Terra (Global) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/global.openai.gpt-6.2-astra" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "global.openai.gpt-6.2-astra",
+    displayName: "GPT-6.2 Astra (Global) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/global.openai.gpt-6.2-sol" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "global.openai.gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol (Global) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
     id: "@aws-bedrock/meta.llama3-1-70b-instruct-v1:0" as AllModels,
     provider: "aws-bedrock" as Provider,
     model: "meta.llama3-1-70b-instruct-v1:0",
@@ -2655,12 +2704,57 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@aws-bedrock/us.openai.gpt-6.1-terra" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "us.openai.gpt-6.1-terra",
+    displayName: "GPT-6.1 Terra (US) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/us.openai.gpt-6.2-astra" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "us.openai.gpt-6.2-astra",
+    displayName: "GPT-6.2 Astra (US) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/us.openai.gpt-6.2-sol" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "us.openai.gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol (US) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
     id: "@aws-bedrock/xai.grok-4.6" as AllModels,
     provider: "aws-bedrock" as Provider,
     model: "xai.grok-4.6",
     displayName: "Grok 4.6 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 500000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@azure-openai/claude-fable-5-2" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "claude-fable-5-2",
+    displayName: "Claude Fable 5.2 (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@azure-openai/claude-haiku-5-5" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "claude-haiku-5-5",
+    displayName: "Claude Haiku 5.5 (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
+    maxTokens: 1000000,
     status: "stable" as Status,
   },
   {
@@ -2788,6 +2882,33 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1050000,
     status: "beta" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-6.1-terra" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-6.1-terra",
+    displayName: "GPT-6.1 Terra (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning", "computer_use", "coding"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-6.2-astra" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-6.2-astra",
+    displayName: "GPT-6.2 Astra (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning", "coding"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-6.2-sol" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning", "computer_use", "coding"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/o3" as AllModels,
