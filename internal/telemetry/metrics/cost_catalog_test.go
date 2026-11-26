@@ -116,7 +116,12 @@ func TestEmbeddedCatalogGPT62SolLongContextTier(t *testing.T) {
 	}
 }
 
-func TestEmbeddedCatalogBedrockRegionalProfileIsUnpriced(t *testing.T) {
+// A Bedrock cross-region inference profile id is never mapped to the base
+// entry, because a regional profile can carry a premium over the global one.
+// A profile with its own catalog entry is priced at that entry's rate. One
+// without an entry resolves to nothing: zero cost and not priceable, so
+// billing fails closed on a platform key rather than debiting zero.
+func TestEmbeddedCatalogBedrockRegionalProfilePricing(t *testing.T) {
 	t.Parallel()
 	calc := newEmbeddedCatalogCalculator(t)
 
@@ -125,11 +130,23 @@ func TestEmbeddedCatalogBedrockRegionalProfileIsUnpriced(t *testing.T) {
 		t.Fatalf("base Bedrock cost = %.12f (priceable %v), want %.12f", base.EstimatedUSD, base.Priceable, want)
 	}
 
-	regional := calc.CalculateCostWithCacheTokens("aws-bedrock", "us.anthropic.claude-fable-5-2", 1000, 100, 0, 0)
-	if regional.Priceable || regional.EstimatedUSD != 0 || regional.PricingModel != "unknown" {
-		t.Fatalf("regional Bedrock id = %+v, want unpriced", regional)
+	us := calc.CalculateCostWithCacheTokens("aws-bedrock", "us.anthropic.claude-fable-5-2", 1000, 100, 0, 0)
+	if want := 1000*0.0088/1000 + 100*0.044/1000; !us.Priceable || !closeEnough(us.EstimatedUSD, want) {
+		t.Fatalf("US profile cost = %.12f (priceable %v), want %.12f", us.EstimatedUSD, us.Priceable, want)
 	}
-	if calc.IsPriced("aws-bedrock", "us.anthropic.claude-fable-5-2") {
-		t.Fatal("IsPriced(regional Bedrock id) = true, want false")
+
+	// The global profile has its own, lower rate; it must not inherit the base.
+	global := calc.CalculateCostWithCacheTokens("aws-bedrock", "global.anthropic.claude-fable-5-2", 1000, 100, 0, 0)
+	if want := 1000*0.008/1000 + 100*0.04/1000; !global.Priceable || !closeEnough(global.EstimatedUSD, want) {
+		t.Fatalf("global profile cost = %.12f (priceable %v), want %.12f", global.EstimatedUSD, global.Priceable, want)
+	}
+
+	// No catalog entry for this profile, so it stays unpriced.
+	missing := calc.CalculateCostWithCacheTokens("aws-bedrock", "eu.anthropic.claude-fable-5-2", 1000, 100, 0, 0)
+	if missing.Priceable || missing.EstimatedUSD != 0 || missing.PricingModel != "unknown" {
+		t.Fatalf("profile without an entry = %+v, want unpriced", missing)
+	}
+	if calc.IsPriced("aws-bedrock", "eu.anthropic.claude-fable-5-2") {
+		t.Fatal("IsPriced(profile without an entry) = true, want false")
 	}
 }
