@@ -2546,6 +2546,79 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 0.0002
+              cache_write_cost_per_1k: 0.01
+              canonical_model_id: aws-bedrock/global.anthropic.claude-fable-5-2
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+              display_name: Claude Fable 5.2 (Global) (Bedrock)
+              input_cost_per_1k: 0.008
+              input_modalities:
+                - text
+                - image
+                - pdf
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: global.anthropic.claude-fable-5-2
+              output_cost_per_1k: 0.04
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aws-bedrock
+              release_date: "2026-11-09"
+              status: stable
+              structured_output: false
+              unsupported_parameters:
+                - temperature
+                - top_p
+                - top_k
+                - thinking_toggle
+                - thinking_budget
+              variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 0.0002
+              cache_write_cost_per_1k: 0.005
+              canonical_model_id: aws-bedrock/global.moonshotai.kimi-k3.1
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi K3.1 Pro Highspeed (Global) (Bedrock)
+              input_cost_per_1k: 0.004
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 1048576
+              max_tokens: 1048576
+              name: global.moonshotai.kimi-k3.1
+              output_cost_per_1k: 0.02
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 1.048576e+06
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aws-bedrock
+              release_date: "2026-10-23"
+              status: stable
+              structured_output: true
+              variants: []
             - canonical_model_id: meta/llama3-1-70b-instruct-v1:0
               capabilities:
                 - chat
@@ -2674,6 +2747,79 @@ providers:
               release_date: "2025-12-02"
               status: stable
               structured_output: false
+              variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 0.00022
+              cache_write_cost_per_1k: 0.011
+              canonical_model_id: aws-bedrock/us.anthropic.claude-fable-5-2
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+              display_name: Claude Fable 5.2 (US) (Bedrock)
+              input_cost_per_1k: 0.0088
+              input_modalities:
+                - text
+                - image
+                - pdf
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: us.anthropic.claude-fable-5-2
+              output_cost_per_1k: 0.044
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aws-bedrock
+              release_date: "2026-11-09"
+              status: stable
+              structured_output: false
+              unsupported_parameters:
+                - temperature
+                - top_p
+                - top_k
+                - thinking_toggle
+                - thinking_budget
+              variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 0.00022
+              cache_write_cost_per_1k: 0.0055
+              canonical_model_id: aws-bedrock/us.moonshotai.kimi-k3.1
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi K3.1 Pro Highspeed (US) (Bedrock)
+              input_cost_per_1k: 0.0044
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 1048576
+              max_tokens: 1048576
+              name: us.moonshotai.kimi-k3.1
+              output_cost_per_1k: 0.022
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 1.048576e+06
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aws-bedrock
+              release_date: "2026-10-23"
+              status: stable
+              structured_output: true
               variants: []
             - cache_read_cost_per_1k: 0.00055
               canonical_model_id: aws-bedrock/xai.grok-4.6
@@ -8272,6 +8418,57 @@ providers:
                   description: Deeper reasoning for complex analysis and coding.
                   parameters:
                     reasoning_effort: high
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 3e-06
+              canonical_model_id: fireworks/hy4-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Hy4 flash (Fireworks)
+              input_cost_per_1k: 7e-05
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 65536
+              max_tokens: 524288
+              name: accounts/fireworks/models/hy4-flash
+              output_cost_per_1k: 0.000281
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 65536
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - none
+                    - high
+              publisher: fireworks
+              release_date: "2026-11-16"
+              status: stable
+              structured_output: true
+              variants:
+                - id: none
+                  display_name: No reasoning
+                  description: Fastest response with reasoning disabled when the model permits it.
+                  parameters:
+                    reasoning_effort: none
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
             - cache_read_cost_per_1k: 0.00017
               canonical_model_id: fireworks/inkling
               capabilities:
@@ -9588,6 +9785,126 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 7.5e-05
+              canonical_model_id: qwen/qwen4-max
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen4 Max (Fireworks)
+              input_cost_per_1k: 0.0015
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 262144
+              max_tokens: 262144
+              name: accounts/fireworks/models/qwen4-max
+              output_cost_per_1k: 0.0045
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 262144
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - none
+                    - low
+                    - high
+                    - xhigh
+              publisher: qwen
+              release_date: "2026-11-16"
+              status: stable
+              structured_output: true
+              variants:
+                - id: none
+                  display_name: No reasoning
+                  description: Fastest response with reasoning disabled when the model permits it.
+                  parameters:
+                    reasoning_effort: none
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: xhigh
+                  display_name: Extra-high reasoning
+                  description: Extended reasoning for long-horizon agentic work.
+                  parameters:
+                    reasoning_effort: xhigh
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 3e-05
+              canonical_model_id: fireworks/ultramarine-1-flash-us
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Ultramarine 1 Flash (Fireworks)
+              input_cost_per_1k: 0.00015
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 131072
+              max_tokens: 1048576
+              name: accounts/fireworks/models/ultramarine-1-flash-us
+              output_cost_per_1k: 0.0005
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - high
+                    - max
+              publisher: fireworks
+              release_date: "2026-11-12"
+              status: stable
+              structured_output: false
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
             - added_in_version: 2.11.0
               cache_read_cost_per_1k: 6e-06
               canonical_model_id: deepseek/deepseek-flash-latest
@@ -9605,6 +9922,63 @@ providers:
               max_tokens: 1000000
               name: accounts/fireworks/routers/deepseek-flash-latest
               output_cost_per_1k: 0.0012
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 384000
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - high
+                    - max
+              publisher: deepseek
+              release_date: "2026-10-17"
+              status: stable
+              structured_output: true
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 3e-06
+              canonical_model_id: deepseek/deepseek-v4.1-flash-1017-flex
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: DeepSeek V4.1 Flash 1017 Flex (Fireworks)
+              input_cost_per_1k: 0.00015
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 384000
+              max_tokens: 1048576
+              name: accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex
+              output_cost_per_1k: 0.0006
               output_modalities:
                 - text
               parameters:
@@ -9719,6 +10093,63 @@ providers:
               max_tokens: 1000000
               name: accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast
               output_cost_per_1k: 0.0048
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 384000
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - high
+                    - max
+              publisher: deepseek
+              release_date: "2026-10-17"
+              status: stable
+              structured_output: true
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 9e-06
+              canonical_model_id: deepseek/deepseek-v4.1-flash-1017-us
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: DeepSeek V4.1 Flash 1017 (US) (Fireworks)
+              input_cost_per_1k: 0.00045
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 384000
+              max_tokens: 1048576
+              name: accounts/fireworks/routers/deepseek-v4p1-flash-1017-us
+              output_cost_per_1k: 0.0018
               output_modalities:
                 - text
               parameters:
@@ -9959,6 +10390,126 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 0.00025
+              canonical_model_id: moonshot/kimi-k3.1-pro-us
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi K3.1 Pro (US) (Fireworks)
+              input_cost_per_1k: 0.0025
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 1048576
+              max_tokens: 1048576
+              name: accounts/fireworks/routers/kimi-k3p1-pro-us
+              output_cost_per_1k: 0.0125
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 1.048576e+06
+                  has_min_value: true
+                  has_max_value: true
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - medium
+                    - high
+                    - max
+              publisher: moonshot
+              release_date: "2026-10-23"
+              status: stable
+              structured_output: true
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  description: Balanced reasoning for general-purpose work.
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 0.0002
+              canonical_model_id: moonshot/kimi-latest
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi Latest (Kimi K3.1 Pro) (Fireworks)
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 1048576
+              max_tokens: 1048576
+              name: accounts/fireworks/routers/kimi-latest
+              output_cost_per_1k: 0.01
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 1.048576e+06
+                  has_min_value: true
+                  has_max_value: true
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - medium
+                    - high
+                    - max
+              publisher: moonshot
+              release_date: "2026-10-23"
+              status: stable
+              structured_output: true
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  description: Balanced reasoning for general-purpose work.
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
         name: Fireworks AI
     google:
         base_url: https://generativelanguage.googleapis.com/v1
@@ -13235,6 +13786,124 @@ providers:
               status: deprecated
               structured_output: false
               variants: []
+            - added_in_version: 2.12.0
+              canonical_model_id: meta/muse-spark-open-816b-a42b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Muse Spark Open (Hugging Face)
+              input_cost_per_1k: 0.00125
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 131072
+              max_tokens: 1048576
+              name: meta-models/Muse-Spark-Open-816B-A42B
+              output_cost_per_1k: 0.00425
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - medium
+                    - high
+                    - xhigh
+              publisher: meta
+              release_date: "2026-10-15"
+              status: stable
+              structured_output: true
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  description: Balanced reasoning for general-purpose work.
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: xhigh
+                  display_name: Extra-high reasoning
+                  description: Extended reasoning for long-horizon agentic work.
+                  parameters:
+                    reasoning_effort: xhigh
+            - added_in_version: 2.12.0
+              canonical_model_id: mistralai/mistral-large-4-1t-a52b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Mistral Large 4 (Hugging Face)
+              input_cost_per_1k: 0.0007
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 262144
+              max_tokens: 1048576
+              name: mistralai/Mistral-Large-4-1T-A52B
+              output_cost_per_1k: 0.0021
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 262144
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - medium
+                    - high
+              publisher: mistralai
+              release_date: "2026-10-05"
+              status: stable
+              structured_output: true
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  description: Balanced reasoning for general-purpose work.
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
             - cache_read_cost_per_1k: 0.00016
               canonical_model_id: moonshot/kimi-k2.6
               capabilities:
@@ -13442,6 +14111,140 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.12.0
+              canonical_model_id: nvidia/nvidia-nemotron-3.5-super-vl-120b-a12b-bf16
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Nemotron 3.5 Super VL 120B A12B BF16 (Hugging Face)
+              input_cost_per_1k: 0.0001
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 8192
+              max_tokens: 1048576
+              name: nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16
+              output_cost_per_1k: 0.0004
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 8192
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+              publisher: nvidia
+              release_date: "2026-10-15"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.12.0
+              canonical_model_id: nvidia/nvidia-nemotron-3.5-super-vl-120b-a12b-nvfp4
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Nemotron 3.5 Super VL 120B A12B NVFP4 (Hugging Face)
+              input_cost_per_1k: 0.0002
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 8192
+              max_tokens: 1048576
+              name: nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4
+              output_cost_per_1k: 0.0005
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 8192
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+              publisher: nvidia
+              release_date: "2026-10-15"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.12.0
+              canonical_model_id: reflection/beam-1.0-501b-a23b
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Beam 1.0 501B A23B (Hugging Face)
+              input_cost_per_1k: 0.00025
+              input_modalities:
+                - text
+              max_output_tokens: 131072
+              max_tokens: 1048576
+              name: reflection/Beam-1.0-501B-A23B
+              output_cost_per_1k: 0.001
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - medium
+                    - high
+                    - xhigh
+                    - max
+              publisher: reflection
+              release_date: "2026-10-05"
+              status: stable
+              structured_output: true
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  description: Balanced reasoning for general-purpose work.
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: xhigh
+                  display_name: Extra-high reasoning
+                  description: Extended reasoning for long-horizon agentic work.
+                  parameters:
+                    reasoning_effort: xhigh
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
             - canonical_model_id: stepfun/step-3.7-flash
               capabilities:
                 - chat
@@ -13626,6 +14429,80 @@ providers:
                   description: Deeper reasoning for complex analysis and coding.
                   parameters:
                     reasoning_effort: high
+            - added_in_version: 2.12.0
+              canonical_model_id: thinkingmachines/inkling-2-mini
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Inkling 2 Mini (Hugging Face)
+              input_cost_per_1k: 7.5e-05
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 65536
+              max_tokens: 1048576
+              name: thinkingmachines/Inkling-2-Mini
+              output_cost_per_1k: 0.0003
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 65536
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - none
+                    - minimal
+                    - low
+                    - medium
+                    - high
+                    - max
+              publisher: thinkingmachines
+              release_date: "2026-11-20"
+              status: stable
+              structured_output: true
+              variants:
+                - id: none
+                  display_name: No reasoning
+                  description: Fastest response with reasoning disabled when the model permits it.
+                  parameters:
+                    reasoning_effort: none
+                - id: minimal
+                  display_name: Minimal reasoning
+                  description: Minimal reasoning for low-latency, high-throughput work.
+                  parameters:
+                    reasoning_effort: minimal
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  description: Balanced reasoning for general-purpose work.
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
             - added_in_version: 2.11.0
               canonical_model_id: thinkingmachines/inkling-2-small
               capabilities:
@@ -31626,6 +32503,36 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 1e-06
+              canonical_model_id: upstage/solar-mini-4-5
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: 'Upstage: Solar Mini 4.5 (Preview) (OpenRouter)'
+              input_cost_per_1k: 1e-05
+              input_modalities:
+                - text
+              max_output_tokens: 131072
+              max_tokens: 524288
+              name: upstage/solar-mini-4-5
+              output_cost_per_1k: 4e-05
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: upstage
+              release_date: "2026-11-24"
+              status: stable
+              structured_output: true
+              variants: []
             - added_in_version: 2.9.0
               cache_read_cost_per_1k: 5e-06
               canonical_model_id: upstage/solar-mini4
@@ -32015,6 +32922,40 @@ providers:
               publisher: xai
               status: stable
               structured_output: false
+              variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 5e-05
+              canonical_model_id: xiaomi/mimo-v2.6-flash-mopd
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Xiaomi: MiMo-V2.6-Flash-MOPD (OpenRouter)'
+              input_cost_per_1k: 0.0005
+              input_modalities:
+                - text
+                - image
+                - video
+                - audio
+              max_output_tokens: 32768
+              max_tokens: 1048576
+              name: xiaomi/mimo-v2.6-flash-mopd
+              output_cost_per_1k: 0.001
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 32768
+                  has_min_value: true
+                  has_max_value: true
+              publisher: xiaomi
+              release_date: "2026-11-23"
+              status: stable
+              structured_output: true
               variants: []
             - added_in_version: 2.9.0
               cache_read_cost_per_1k: 2.8e-06
@@ -32720,6 +33661,70 @@ providers:
               release_date: "2026-06-13"
               status: stable
               structured_output: false
+              variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 0.0002
+              canonical_model_id: qwen/kimi-k3.1-pro-prime
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi K3.1 Pro Prime
+              input_cost_per_1k: 0.004
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 1048576
+              max_tokens: 1048576
+              name: kimi-k3.1-pro-prime
+              output_cost_per_1k: 0.02
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 1.048576e+06
+                  has_min_value: true
+                  has_max_value: true
+              publisher: qwen
+              release_date: "2026-10-23"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 0.0002
+              canonical_model_id: qwen/kimi-k3.1-pro
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi K3.1 Pro
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 1048576
+              max_tokens: 1048576
+              name: kimi-k3.1-pro
+              output_cost_per_1k: 0.01
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 1.048576e+06
+                  has_min_value: true
+                  has_max_value: true
+              publisher: qwen
+              release_date: "2026-10-23"
+              status: stable
+              structured_output: true
               variants: []
             - canonical_model_id: qwen/qvq-max
               capabilities:
@@ -35793,6 +36798,69 @@ providers:
                   description: Maximum available reasoning depth for the model.
                   parameters:
                     reasoning_effort: max
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 1.2e-05
+              canonical_model_id: deepseek/deepseek-v4.1-flash-1017-fast
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: DeepSeek V4.1 Flash 1017 Fast (Together)
+              input_cost_per_1k: 0.0006
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 384000
+              max_tokens: 1048576
+              name: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast
+              output_cost_per_1k: 0.0024
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 384000
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - none
+                    - low
+                    - high
+                    - max
+              publisher: deepseek
+              release_date: "2026-10-17"
+              status: stable
+              structured_output: true
+              variants:
+                - id: none
+                  display_name: No reasoning
+                  description: Fastest response with reasoning disabled when the model permits it.
+                  parameters:
+                    reasoning_effort: none
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
             - added_in_version: 2.11.0
               cache_read_cost_per_1k: 6e-06
               canonical_model_id: deepseek/deepseek-v4.1-flash-1017
@@ -35856,6 +36924,70 @@ providers:
                   description: Maximum available reasoning depth for the model.
                   parameters:
                     reasoning_effort: max
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 6e-05
+              canonical_model_id: elorian-labs/glimpse-1.0
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Glimpse 1.0 (Together)
+              input_cost_per_1k: 0.0006
+              input_modalities:
+                - text
+                - image
+                - video
+              max_output_tokens: 256000
+              max_tokens: 262144
+              name: elorian-labs/glimpse-1.0
+              output_cost_per_1k: 0.003
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 256000
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - none
+                    - low
+                    - medium
+                    - xhigh
+              publisher: elorian-labs
+              release_date: "2026-10-16"
+              status: stable
+              structured_output: true
+              variants:
+                - id: none
+                  display_name: No reasoning
+                  description: Fastest response with reasoning disabled when the model permits it.
+                  parameters:
+                    reasoning_effort: none
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  description: Balanced reasoning for general-purpose work.
+                  parameters:
+                    reasoning_effort: medium
+                - id: xhigh
+                  display_name: Extra-high reasoning
+                  description: Extended reasoning for long-horizon agentic work.
+                  parameters:
+                    reasoning_effort: xhigh
             - canonical_model_id: meta/llama-3.1-8b-instruct-turbo
               capabilities:
                 - chat
@@ -36462,6 +37594,39 @@ providers:
                   description: Maximum available reasoning depth for the model.
                   parameters:
                     reasoning_effort: max
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 2e-05
+              canonical_model_id: ricursive-ai/ripple-65b-preview
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Ripple 65B Preview (Together)
+              input_cost_per_1k: 0.0002
+              input_modalities:
+                - text
+              max_output_tokens: 131072
+              max_tokens: 131072
+              name: ricursive-ai/Ripple-65B-Preview
+              output_cost_per_1k: 0.0006
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+              publisher: ricursive-ai
+              release_date: "2026-11-04"
+              status: preview
+              structured_output: true
+              variants: []
             - added_in_version: 2.11.0
               cache_read_cost_per_1k: 4.2e-05
               canonical_model_id: tencent/hy4
@@ -40021,6 +41186,43 @@ providers:
               release_date: "2026-08-26"
               status: stable
               structured_output: false
+              variants: []
+            - added_in_version: 2.12.0
+              cache_read_cost_per_1k: 7.5e-05
+              canonical_model_id: zai/glm-5.3-flashx-legal
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: GLM-5.3-FlashX-Legal
+              input_cost_per_1k: 0.00037
+              input_modalities:
+                - text
+                - image
+                - video
+                - pdf
+              max_output_tokens: 131072
+              max_tokens: 1000000
+              name: glm-5.3-flashx-legal
+              output_cost_per_1k: 0.00125
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+              publisher: zai
+              release_date: "2026-11-02"
+              status: stable
+              structured_output: true
               variants: []
             - added_in_version: 2.11.0
               cache_read_cost_per_1k: 7.5e-05
