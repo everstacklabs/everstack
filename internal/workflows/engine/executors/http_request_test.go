@@ -62,6 +62,26 @@ func TestHTTPRequestBlocksPrivateAddressWhenPublicOnly(t *testing.T) {
 	}
 }
 
+func TestWebhookBlocksPrivateAddressWhenPublicOnly(t *testing.T) {
+	restore := httpclient.SetPublicEndpointsForTest(true)
+	t.Cleanup(restore)
+
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = true }))
+	t.Cleanup(srv.Close)
+
+	node := &engine.GraphNode{ID: "w", Type: "webhook", Config: map[string]interface{}{
+		"url": srv.URL, "method": "POST", "retries": float64(1),
+	}}
+	res := (&WebhookExecutor{}).Execute(context.Background(), node, engine.NewExecutionContext())
+	if res.Error == nil || !errors.Is(res.Error, outboundguard.ErrBlocked) {
+		t.Fatalf("want outboundguard.ErrBlocked, got %v", res.Error)
+	}
+	if hit {
+		t.Fatal("guarded webhook reached the loopback server")
+	}
+}
+
 func TestHTTPRequestCapsResponseSize(t *testing.T) {
 	restore := httpclient.SetPublicEndpointsForTest(false)
 	t.Cleanup(restore)
