@@ -24,9 +24,9 @@ tools, and records what happened.
 
 ## Community Edition
 
-The Community Edition is the Apache-2.0 code in this repository. The Community
-Edition server binary, built with no tags or with `-tags ce`, compiles only that
-code. It contains:
+The Community Edition is the Apache-2.0 code published in
+`everstacklabs/everstack`. The server binary is built from it with no tags or
+with `-tags ce`. It contains:
 
 | Area | What is in the code | Source |
 | --- | --- | --- |
@@ -117,15 +117,32 @@ self-hosting guide for sandboxes yet.
 Requirements: Go 1.25+, Node.js 20+, pnpm 10.5.2, and Buf with the protobuf
 plugins that `make install_grpc_dependencies` installs.
 
+```bash
+make build        # Community Edition server binary, ./everstack
+make build-local  # the same, with the admin dashboard embedded
+make test         # Go tests with the ce tag
+make validate     # repository boundary checks and a build
+```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for the development workflow,
 generated-code rules and pull-request process.
 
 ## Repository layout
 
+```text
+everstack/
+├── cmd/                  # evs CLI and server startup
+├── internal/             # server packages (providers, agents, sandbox, memory, mcp, ...)
+├── apps/admin/           # self-hosted dashboard
+├── apps/docs/            # documentation site
+├── services/             # Firecracker sandbox host services
+├── packages/             # shared UI, API clients and SDKs
+├── proto/everstack/      # API definitions
+├── model-catalog/        # provider and model metadata
+└── examples/             # quickstart and configuration examples
+```
 
 ## Licence
-
 
 
 
