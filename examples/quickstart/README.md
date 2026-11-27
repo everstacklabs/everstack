@@ -11,6 +11,11 @@ and the public base images the build uses.
 The gateway applies its database migrations when it starts. There is no
 separate migration step.
 
+Sign-in is on (`EVS_AUTH_MODE=builtin`): the first account you register in the
+dashboard becomes the instance owner. The port is still published on
+`127.0.0.1` only, because this setup uses plain HTTP and example secrets. Do not
+expose it to a network.
+
 ## What it leaves out
 
 These are left out on purpose so the first run stays small. Each one changes
@@ -23,8 +28,6 @@ what you can see in the dashboard.
 - **Redis.** The cache is in memory (`EVS_CACHE_TYPE=memory`).
 - **Sandboxes.** The container has no access to a Docker daemon, so sandboxes
   and isolated functions are not available. See [Sandboxes](#sandboxes).
-- **Login.** `EVS_AUTH_MODE=none`: the dashboard has no sign-in. The port is
-  published on `127.0.0.1` only for that reason. Do not expose it to a network.
 
 ## Requirements
 
@@ -39,15 +42,21 @@ reuse Docker's cache.
 
 ```bash
 docker compose -f examples/quickstart/compose.yaml up -d --build
-curl --fail --retry 30 --retry-delay 2 http://localhost:8089/debug/healthz
+curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8089/debug/healthz
 ```
 
 Open [http://localhost:8089](http://localhost:8089). In the dashboard:
 
-1. Add an OpenAI, Anthropic, Google, Ollama or other provider key under
+1. Register the first account. It becomes the instance owner.
+2. Add an OpenAI, Anthropic, Google, Ollama or other provider key under
    **Vault → LLM Providers**.
-2. Create an Everstack API key under **Vault → API Keys**.
-3. Send an OpenAI-compatible request with a model that provider serves.
+3. Create an Everstack API key under **Vault → API Keys**.
+4. Send an OpenAI-compatible request with a model that provider serves.
+
+The API needs an Everstack API key, and you create the first one from the
+signed-in dashboard. Until a provider is configured, `GET /v1/models`
+returns an empty list and a chat completion returns `404` with
+`model not found`.
 
 The gateway accepts the Everstack API key in the `x-evs-api-key` header:
 
@@ -122,6 +131,6 @@ docker compose -f examples/quickstart/compose.yaml logs -f everstack
 
 ## Before you run it anywhere else
 
-Do not reuse the example database password or API-key hash secret. Turn on
-authentication (`EVS_AUTH_MODE`), use TLS and managed secrets, and set up
-backups before exposing the service to a network.
+Do not reuse the example database password or API-key hash secret. Keep
+authentication on, use TLS and managed secrets, and set up backups before
+exposing the service to a network.

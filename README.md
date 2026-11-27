@@ -50,10 +50,11 @@ prebuilt Everstack image is needed.
 git clone https://github.com/everstacklabs/everstack.git
 cd everstack
 docker compose -f examples/quickstart/compose.yaml up -d --build
-curl --fail --retry 30 --retry-delay 2 http://localhost:8089/debug/healthz
+curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8089/debug/healthz
 ```
 
-Open [http://localhost:8089](http://localhost:8089), add a provider key under
+Open [http://localhost:8089](http://localhost:8089), register the first
+account (it becomes the instance owner), add a provider key under
 **Vault → LLM Providers**, create an Everstack API key under
 **Vault → API Keys**, then send a request:
 
@@ -78,10 +79,10 @@ It starts two containers: the Everstack server with its embedded dashboard,
 built with the `ce` tag, and PostgreSQL 16 with pgvector. Migrations run when
 the server starts.
 
-It leaves out ClickHouse, Redis and sandbox access, runs with telemetry switched
-off (`EVS_TELEMETRY_ENABLED=false`), and the
-dashboard has no sign-in (`EVS_AUTH_MODE=none`), so the port is bound to
-`127.0.0.1`. The [quickstart README](./examples/quickstart/README.md) explains
+It leaves out ClickHouse, Redis and sandbox access, and runs with telemetry
+switched off (`EVS_TELEMETRY_ENABLED=false`). Sign-in is on
+(`EVS_AUTH_MODE=builtin`), and the port is bound to `127.0.0.1` because the
+setup uses plain HTTP and example secrets. The [quickstart README](./examples/quickstart/README.md) explains
 each of these.
 
 ### From the quickstart to tracing
