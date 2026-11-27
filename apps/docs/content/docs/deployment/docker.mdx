@@ -54,8 +54,9 @@ on the OpenAI-compatible routes under `/v1`.
 | `everstack` | Gateway, API and embedded admin dashboard, built with the `ce` tag | `127.0.0.1:8089` |
 | `postgres` | PostgreSQL 16 with pgvector, for platform state | not published |
 
-It leaves out ClickHouse, Redis, telemetry export and sandbox access, and it runs
-with no sign-in (`EVS_AUTH_MODE=none`). The
+It leaves out ClickHouse, Redis and sandbox access, runs with telemetry switched
+off (`EVS_TELEMETRY_ENABLED=false`), and has no sign-in (`EVS_AUTH_MODE=none`).
+The
 [quickstart README](https://github.com/everstacklabs/everstack/blob/master/examples/quickstart/README.md)
 explains what each omission means.
 

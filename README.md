@@ -24,8 +24,9 @@ tools, and records what happened.
 
 ## Community Edition
 
-The Community Edition is the Apache-2.0 code in this repository. Building with
-no tags, or with `-tags ce`, compiles only that code. It contains:
+The Community Edition is the Apache-2.0 code in this repository. The Community
+Edition server binary, built with no tags or with `-tags ce`, compiles only that
+code. It contains:
 
 | Area | What is in the code | Source |
 | --- | --- | --- |
@@ -77,7 +78,8 @@ It starts two containers: the Everstack server with its embedded dashboard,
 built with the `ce` tag, and PostgreSQL 16 with pgvector. Migrations run when
 the server starts.
 
-It leaves out ClickHouse, Redis, telemetry export and sandbox access, and the
+It leaves out ClickHouse, Redis and sandbox access, runs with telemetry switched
+off (`EVS_TELEMETRY_ENABLED=false`), and the
 dashboard has no sign-in (`EVS_AUTH_MODE=none`), so the port is bound to
 `127.0.0.1`. The [quickstart README](./examples/quickstart/README.md) explains
 each of these.

@@ -19,7 +19,7 @@ what you can see in the dashboard.
 - **ClickHouse.** The gateway runs with `EVS_DATABASE_MODE=single` (PostgreSQL
   only). Trace and log storage needs ClickHouse, so the trace views stay empty
   in this setup. See [Adding tracing](#adding-tracing).
-- **Telemetry export.** `EVS_TELEMETRY_ENABLED` is `false`.
+- **Telemetry.** It is switched off: `EVS_TELEMETRY_ENABLED` is `false`.
 - **Redis.** The cache is in memory (`EVS_CACHE_TYPE=memory`).
 - **Sandboxes.** The container has no access to a Docker daemon, so sandboxes
   and isolated functions are not available. See [Sandboxes](#sandboxes).
