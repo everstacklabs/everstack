@@ -30,11 +30,12 @@ it with PostgreSQL:
 git clone https://github.com/everstacklabs/everstack.git
 cd everstack
 docker compose -f examples/quickstart/compose.yaml up -d --build
-curl --fail --retry 30 --retry-delay 2 http://localhost:8089/debug/healthz
+curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8089/debug/healthz
 ```
 
-Then open [http://localhost:8089](http://localhost:8089), add a model-provider
-key under **Vault → LLM Providers**, create an Everstack API key under
+Then open [http://localhost:8089](http://localhost:8089), register the first
+account (it becomes the instance owner), add a model-provider key under
+**Vault → LLM Providers**, create an Everstack API key under
 **Vault → API Keys**, and send a request:
 
 ```bash
@@ -55,8 +56,8 @@ on the OpenAI-compatible routes under `/v1`.
 | `postgres` | PostgreSQL 16 with pgvector, for platform state | not published |
 
 It leaves out ClickHouse, Redis and sandbox access, runs with telemetry switched
-off (`EVS_TELEMETRY_ENABLED=false`), and has no sign-in (`EVS_AUTH_MODE=none`).
-The
+off (`EVS_TELEMETRY_ENABLED=false`). Sign-in is on (`EVS_AUTH_MODE=builtin`):
+the first account you register becomes the instance owner. The
 [quickstart README](https://github.com/everstacklabs/everstack/blob/master/examples/quickstart/README.md)
 explains what each omission means.
 
@@ -160,5 +161,5 @@ docker compose -f examples/quickstart/compose.yaml up -d --build
 ## Before exposing it to a network
 
 The quickstart's database password and API-key hash secret are examples. Replace
-them, turn on sign-in with `EVS_AUTH_MODE`, put TLS in front of the gateway, and
-back up the PostgreSQL volume.
+them, keep sign-in on, put TLS in front of the gateway, and back up the
+PostgreSQL volume.
