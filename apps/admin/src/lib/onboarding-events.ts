@@ -11,7 +11,11 @@ import { captureEvent } from './posthog'
 
 type Capture = (event: string, props: Record<string, unknown>) => void
 
-function safely(capture: Capture, event: string, props: Record<string, unknown>) {
+function safely(
+  capture: Capture,
+  event: string,
+  props: Record<string, unknown>,
+) {
   try {
     capture(event, props)
   } catch {
