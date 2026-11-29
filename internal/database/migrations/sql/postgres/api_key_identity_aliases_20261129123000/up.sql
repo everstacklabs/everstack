@@ -33,9 +33,6 @@ BEGIN
 END;
 $$;
 
-SELECT capture_api_key_identity(id, COALESCE(NULLIF(instance_id,''), org_id), hash)
-FROM api_keys;
-
 CREATE FUNCTION capture_inserted_api_key_identity() RETURNS trigger
 LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
@@ -45,6 +42,12 @@ END;
 $$;
 CREATE TRIGGER api_key_identity_insert AFTER INSERT OR UPDATE OF org_id, instance_id ON api_keys
 FOR EACH ROW EXECUTE FUNCTION capture_inserted_api_key_identity();
+
+-- CREATE TRIGGER holds its api_keys table lock until this transaction commits.
+-- Capture only after acquiring that lock: earlier inserts have committed and
+-- are visible here; later inserts wait and then execute the installed trigger.
+SELECT capture_api_key_identity(id, COALESCE(NULLIF(instance_id,''), org_id), hash)
+FROM api_keys;
 
 CREATE FUNCTION canonical_api_key_principal(p_tenant text, p_principal text)
 RETURNS text LANGUAGE sql STABLE SET search_path FROM CURRENT AS $$

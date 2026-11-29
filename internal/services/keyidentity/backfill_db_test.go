@@ -209,3 +209,36 @@ func TestIdentityAliasesCaptureNewKeysAndRejectAmbiguousPrefixes(t *testing.T) {
 		t.Fatal("collision changed existing binding", got, err)
 	}
 }
+
+func TestIdentityMigrationCapturesKeyCommittedBeforeTriggerInstallation(t *testing.T) {
+	db, migration := identityDB(t)
+	// Execute the actual migration in one transaction, pausing immediately before
+	// CREATE TRIGGER. Another connection can still commit a new key at this point.
+	marker := "CREATE TRIGGER api_key_identity_insert"
+	prefix, suffix, found := strings.Cut(migration, marker)
+	if !found {
+		t.Fatal("identity trigger missing from migration")
+	}
+	tx, err := db.Beginx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(prefix); err != nil {
+		t.Fatal(err)
+	}
+	id, tenant, hash := uuid.NewString(), uuid.NewString(), strings.Repeat("m", 43)
+	if _, err := db.Exec(`INSERT INTO api_keys VALUES($1,$2,$3,NULL)`, id, hash, tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(marker + suffix); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var principal string
+	if err := db.Get(&principal, `SELECT canonical_api_key_principal($1,$2)`, tenant, "user_"+hash[:12]); err != nil || principal != "apikey:"+id {
+		t.Fatal("key committed during migration lost its alias", err)
+	}
+}
