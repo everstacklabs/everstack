@@ -1504,7 +1504,8 @@ func transformChatCompletionRequestChecked(r *http.Request) (*http.Request, stri
 //   - an OpenAI role name (user, assistant, system, developer; developer is a
 //     system message): its proto enum name;
 //   - content as a string: one text part;
-//   - input_text and output_text parts: text parts.
+//   - input_text and output_text parts: text parts;
+//   - a function tool with its name on the tool itself: the nested form.
 //
 // Anything already in proto shape, and every other input item, is left as
 // it is. instructions is a plain string field and needs nothing.
@@ -1542,6 +1543,13 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 			}
 		}
 	}
+	if tools, ok := reqData["tools"].([]interface{}); ok {
+		for _, raw := range tools {
+			if tool, ok := raw.(map[string]interface{}); ok && normalizeResponsesTool(tool) {
+				modified = true
+			}
+		}
+	}
 	if !modified {
 		return restore(bodyBytes)
 	}
@@ -1550,6 +1558,34 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 		return restore(bodyBytes)
 	}
 	return restore(out)
+}
+
+// normalizeResponsesTool rewrites one OpenAI Responses function tool in
+// place into the proto shape and reports whether it changed anything. The
+// Responses API puts name, description, parameters and strict on the tool
+// itself; the proto (like Chat Completions) nests them under "function". A
+// tool that already has a function block, or is not a function, is left alone.
+func normalizeResponsesTool(tool map[string]interface{}) bool {
+	if typ, _ := tool["type"].(string); typ != "function" {
+		return false
+	}
+	if _, nested := tool["function"]; nested {
+		return false
+	}
+	if _, named := tool["name"].(string); !named {
+		return false
+	}
+	fn := map[string]interface{}{}
+	for _, key := range []string{"name", "description", "parameters", "strict"} {
+		if v, ok := tool[key]; ok {
+			if v != nil {
+				fn[key] = v
+			}
+			delete(tool, key)
+		}
+	}
+	tool["function"] = fn
+	return true
 }
 
 // normalizeResponsesInputItem rewrites one OpenAI input message in place
