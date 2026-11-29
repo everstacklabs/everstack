@@ -314,6 +314,9 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrConnectionInUse):
 		status = http.StatusConflict
 		code = "connection_in_use"
+	case errors.Is(err, ErrConnectionChanged):
+		status = http.StatusConflict
+		code = "connection_changed"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

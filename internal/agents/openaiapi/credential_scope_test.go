@@ -3,9 +3,11 @@ package openaiapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/services/encryption"
 )
@@ -135,5 +137,102 @@ func TestConnectionMetadataUpdatePreservesConcurrentBackfill(t *testing.T) {
 	cleared, err := s.UpdateConnection(ctx, o, c.ID, UpdateConnectionRequest{ExecutorKey: &empty})
 	if err != nil || cleared.executorRef != "" || cleared.credentialRef != replaced.credentialRef {
 		t.Fatal("explicit executor removal changed the application credential or was ignored")
+	}
+
+	t.Run("concurrent credential pair updates revalidate", func(t *testing.T) {
+		initialExecutor := "distinct-executor-key"
+		if _, err := s.UpdateConnection(ctx, o, c.ID, UpdateConnectionRequest{ExecutorKey: &initialExecutor}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		ready, release := make(chan struct{}, 2), make(chan struct{})
+		newUpdatingService := func() *Service {
+			barrier := &backfillOnConnectionRead{Store: postgres, afterRead: func() error {
+				ready <- struct{}{}
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}}
+			service, err := NewService(barrier, cipher, nil, nil, nil, Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = service.Close(context.Background()) })
+			return service
+		}
+		a, b := newUpdatingService(), newUpdatingService()
+		shared := "same-concurrent-key"
+		finished := make(chan error, 2)
+		go func() {
+			_, err := a.UpdateConnection(ctx, o, c.ID, UpdateConnectionRequest{APIKey: &shared})
+			finished <- err
+		}()
+		go func() {
+			_, err := b.UpdateConnection(ctx, o, c.ID, UpdateConnectionRequest{ExecutorKey: &shared})
+			finished <- err
+		}()
+		for i := 0; i < 2; i++ {
+			select {
+			case <-ready:
+			case <-ctx.Done():
+				t.Fatal("updates did not both read the original credential pair")
+			}
+		}
+		close(release)
+		accepted, rejected := 0, 0
+		for i := 0; i < 2; i++ {
+			select {
+			case err := <-finished:
+				if err == nil {
+					accepted++
+				} else if errors.Is(err, ErrInvalid) {
+					rejected++
+				} else {
+					t.Fatalf("unexpected concurrent-update error: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("concurrent updates stalled")
+			}
+		}
+		if accepted != 1 || rejected != 1 {
+			t.Fatal("concurrent updates allowed equal application and executor credentials")
+		}
+		stored, err := postgres.GetConnection(ctx, o, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, err := s.decryptSecret(o, c.ID, "credential_ref", stored.credentialRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec, err := s.decryptSecret(o, c.ID, "executor_credential_ref", stored.executorRef)
+		if err != nil || app.APIKey == exec.ExecutorKey {
+			t.Fatal("stored credential roles are not separated")
+		}
+	})
+}
+
+func TestGetSessionRejectsApplicationKeyInExecutorRole(t *testing.T) {
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "owner", Role: "owner"}
+	base := &restartStore{owner: o, connection: Connection{ID: "connection",
+		credentialRef: `encrypted:{"api_key":"same-key"}`,
+		executorRef:   `encrypted:{"executor_key":"same-key"}`},
+		session: &Session{ID: "session", ConnectionID: "connection", UpstreamSessionID: "upstream", SandboxID: "sandbox", Status: "active", Readiness: "pending", Environment: EnvironmentSpec{Type: "self_hosted"}}}
+	store := &leasedRecoveryStore{recoveryStore: &recoveryStore{restartStore: base}, leases: &sharedLeaseState{}}
+	environment := &recoveryEnvironment{}
+	s, err := NewService(store, testCipher{}, &recoveryUpstream{}, environment, nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	if _, err := s.GetSession(context.Background(), o, "session"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("reconciliation accepted application credential as executor: %v", err)
+	}
+	if environment.got.ExecutorAPIKey != "" {
+		t.Fatal("application credential was passed into sandbox reconciliation")
 	}
 }

@@ -179,6 +179,9 @@ func (s *restartStore) UpdateConnection(_ context.Context, o Ownership, c Connec
 	if o.OrganizationID != s.owner.OrganizationID || o.InstanceID != s.owner.InstanceID {
 		return nil, ErrNotFound
 	}
+	if (app != nil || exec != nil) && (c.credentialRef != s.connection.credentialRef || c.executorRef != s.connection.executorRef) {
+		return nil, ErrConnectionChanged
+	}
 	c.credentialRef, c.executorRef = s.connection.credentialRef, s.connection.executorRef
 	if app != nil {
 		c.credentialRef = *app

@@ -371,6 +371,16 @@ func (s *Service) UpdateConnection(ctx context.Context, o Ownership, id string, 
 	if err := authorize(o, "connection:write"); err != nil {
 		return nil, err
 	}
+	for attempt := 0; attempt < 3; attempt++ {
+		updated, err := s.updateConnection(ctx, o, id, r)
+		if !errors.Is(err, ErrConnectionChanged) {
+			return updated, err
+		}
+	}
+	return nil, ErrConnectionChanged
+}
+
+func (s *Service) updateConnection(ctx context.Context, o Ownership, id string, r UpdateConnectionRequest) (*Connection, error) {
 	c, err := s.store.GetConnection(ctx, o, id)
 	if err != nil {
 		return nil, err
@@ -688,7 +698,7 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	}
 	if owned {
 		if newlyOwned && x.Environment.Type == "self_hosted" && x.SandboxID != "" && s.environments != nil {
-			c, _, credentialErr := s.connectionSecret(ctx, o, x.ConnectionID)
+			c, applicationSecret, credentialErr := s.connectionSecret(ctx, o, x.ConnectionID)
 			if credentialErr != nil || c.executorRef == "" {
 				if credentialErr == nil {
 					credentialErr = ErrUnavailable
@@ -698,6 +708,9 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 			executorSecret, decryptErr := s.decryptSecret(o, c.ID, "executor_credential_ref", c.executorRef)
 			if decryptErr != nil {
 				return nil, decryptErr
+			}
+			if strings.TrimSpace(executorSecret.ExecutorKey) == strings.TrimSpace(applicationSecret.APIKey) {
+				return nil, fmt.Errorf("executor credential must differ from application credential: %w", ErrInvalid)
 			}
 			if _, reconcileErr := s.environments.Reconcile(ownedContext(ctx, o), EnvironmentReconcileRequest{Ownership: o, LocalSessionID: id, UpstreamEnvironmentID: x.UpstreamEnvironmentID, SandboxID: x.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: x.Readiness, Lifetime: s.sessionOwnershipContext(id), FenceStartupTimeout: s.environmentTimeoutFence(o, id)}); reconcileErr != nil {
 				return nil, reconcileErr
