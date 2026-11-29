@@ -64,8 +64,8 @@ type RecoveryAuthorizer interface {
 }
 
 type Cipher interface {
-	Encrypt(string) (string, error)
-	Decrypt(string) (string, error)
+	EncryptFor(string, string, string) (string, error)
+	DecryptFor(string, string, string) (string, error)
 }
 
 type Upstream interface {

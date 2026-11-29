@@ -10,8 +10,10 @@ import (
 
 type testCipher struct{}
 
-func (testCipher) Encrypt(v string) (string, error) { return "encrypted:" + v, nil }
-func (testCipher) Decrypt(v string) (string, error) { return v[len("encrypted:"):], nil }
+func (testCipher) EncryptFor(_, _ string, v string) (string, error) { return "encrypted:" + v, nil }
+func (testCipher) DecryptFor(_, _ string, v string) (string, error) {
+	return v[len("encrypted:"):], nil
+}
 
 type ambiguousUpstream struct{ creates, inputs int }
 type ambiguous struct{}
