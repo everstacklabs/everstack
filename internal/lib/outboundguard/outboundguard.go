@@ -30,7 +30,9 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -114,6 +116,71 @@ var blockedPrefixes = func() []netip.Prefix {
 	return out
 }()
 
+// OwnAddressesEnv names the environment variable that lists the platform's
+// own public addresses: comma or space separated IPs or CIDRs, for example
+// the public address of the node the gateway runs on.
+//
+// Those addresses are public unicast, so IsPublicUnicast lets them through,
+// but a request to them from inside the platform does not cross the edge
+// listens on (kubelet, the Kubernetes API, NodePorts, the gateway's own
+const OwnAddressesEnv = "EVS_EGRESS_OWN_ADDRESSES"
+
+// ownAddressPort is the one port still reachable on the platform's own
+// addresses.
+const ownAddressPort = "443"
+
+var ownPrefixes atomic.Pointer[[]netip.Prefix]
+
+func init() {
+	prefixes, err := ParseOwnAddresses(os.Getenv(OwnAddressesEnv))
+	if err != nil {
+		// A malformed list must not silently leave the host reachable.
+		panic(fmt.Sprintf("outbound guard: %s: %v", OwnAddressesEnv, err))
+	}
+	ownPrefixes.Store(&prefixes)
+}
+
+// ParseOwnAddresses parses a comma or space separated list of IPs and CIDRs.
+// A bare IP means that single address. An empty list is valid.
+func ParseOwnAddresses(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, field := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+		if p, err := netip.ParsePrefix(field); err == nil {
+			out = append(out, netip.PrefixFrom(p.Addr().Unmap(), p.Bits()).Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(field)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not an IP address or CIDR", field)
+		}
+		addr = addr.Unmap()
+		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return out, nil
+}
+
+// SetOwnAddressesForTest replaces the platform's own addresses and returns a
+// function that restores the previous list.
+func SetOwnAddressesForTest(prefixes []netip.Prefix) (restore func()) {
+	prev := ownPrefixes.Swap(&prefixes)
+	return func() { ownPrefixes.Store(prev) }
+}
+
+// ownAddressRefused reports whether addr is one of the platform's own
+// addresses and port is not the public ingress port.
+func ownAddressRefused(addr netip.Addr, port string) bool {
+	list := ownPrefixes.Load()
+	if list == nil || port == ownAddressPort {
+		return false
+	}
+	for _, p := range *list {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsPublicUnicast reports whether addr is a public unicast address the guard
 // may connect to. IPv4-mapped IPv6 addresses are refused outright.
 func IsPublicUnicast(addr netip.Addr) bool {
@@ -195,7 +262,7 @@ func defaultResolver(ctx context.Context, host string) ([]netip.Addr, error) {
 
 // controlCheck re-validates the concrete peer just before connect(2).
 func controlCheck(_, address string, _ syscall.RawConn) error {
-	host, _, err := net.SplitHostPort(address)
+	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return fmt.Errorf("%w: malformed dial address", ErrBlocked)
 	}
@@ -205,6 +272,9 @@ func controlCheck(_, address string, _ syscall.RawConn) error {
 	}
 	if !IsPublicUnicast(addr.Unmap()) {
 		return fmt.Errorf("%w: non-public address %s", ErrBlocked, addr)
+	}
+	if ownAddressRefused(addr.Unmap(), port) {
+		return fmt.Errorf("%w: port %s is not reachable on a platform address", ErrBlocked, port)
 	}
 	return nil
 }
@@ -239,6 +309,9 @@ func guardedDialContext(cfg Config) func(ctx context.Context, network, address s
 			if !IsPublicUnicast(lit) {
 				return nil, fmt.Errorf("%w: non-public address %s", ErrBlocked, lit)
 			}
+			if ownAddressRefused(lit.Unmap(), port) {
+				return nil, fmt.Errorf("%w: port %s is not reachable on a platform address", ErrBlocked, port)
+			}
 			addrs = []netip.Addr{lit}
 		} else {
 			if looksNumericHost(host) {
@@ -255,6 +328,9 @@ func guardedDialContext(cfg Config) func(ctx context.Context, network, address s
 				a = a.Unmap()
 				if !IsPublicUnicast(a) {
 					return nil, fmt.Errorf("%w: %q resolves to non-public address %s", ErrBlocked, host, a)
+				}
+				if ownAddressRefused(a, port) {
+					return nil, fmt.Errorf("%w: %q resolves to a platform address, where port %s is not reachable", ErrBlocked, host, port)
 				}
 				addrs = append(addrs, a)
 			}
