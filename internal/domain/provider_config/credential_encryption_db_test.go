@@ -165,7 +165,7 @@ func TestProviderCredentialRepositoriesAndBackfill(t *testing.T) {
 	defer duplicateCancel()
 	duplicateDone := make(chan error, 1)
 	go func() { duplicateDone <- pool.UpsertConfigKey(duplicateCtx, configKey) }()
-	waitForLock("%DELETE FROM provider_api_keys%")
+	waitForLock("%provider_api_keys%")
 	if err := duplicateTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +187,46 @@ func TestProviderCredentialRepositoriesAndBackfill(t *testing.T) {
 	if k, err := pool.GetByIDForOrg(ctx, "11111111-1111-1111-1111-111111111111", manual.ID); err != nil || k.KeyEncrypted != "duplicate-secret" {
 		t.Fatal("manual duplicate was lost", err)
 	}
+
+	// A manual replacement must also be observed after waiting for the config
+	// row. DELETE USING alone rechecks the target but not its joined manual row.
+	t.Run("manual replacement during duplicate cleanup", func(t *testing.T) {
+		parent := newConfig(org, "manual-race", "parent-secret")
+		config := &poolkeys.ProviderAPIKey{ID: "00000000-0000-0000-0000-000000000001", ProviderConfigID: parent.ID, KeyName: "Config API Key", KeyEncrypted: "original-shared-key", Weight: 1, IsActive: true, Source: "config"}
+		if err := pool.UpsertConfigKey(ctx, config); err != nil {
+			t.Fatal(err)
+		}
+		manual := create(org, parent.ID, "manual", "original-shared-key")
+		blocker, err := db.BeginTxx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blocker.Rollback()
+		if _, err := blocker.Exec(`SELECT id FROM provider_api_keys WHERE id=$1 FOR UPDATE`, config.ID); err != nil {
+			t.Fatal(err)
+		}
+		raceCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- pool.UpsertConfigKey(raceCtx, config) }()
+		waitForLock("%provider_api_keys%")
+		manual.KeyEncrypted = "manual-replacement"
+		if err := pool.UpdateForOrg(ctx, org, manual); err != nil {
+			t.Fatal(err)
+		}
+		if err := blocker.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal("cleanup used the old manual credential", err)
+		}
+		if got, err := pool.GetByIDForOrg(ctx, org, config.ID); err != nil || got.KeyEncrypted != "original-shared-key" {
+			t.Fatal("manual replacement lost the config credential", err)
+		}
+		if got, err := pool.GetByIDForOrg(ctx, org, manual.ID); err != nil || got.KeyEncrypted != "manual-replacement" {
+			t.Fatal("manual replacement was not retained", err)
+		}
+	})
 
 	// Include a legacy pool value as well as the legacy configuration.
 	if _, err := db.Exec(`UPDATE provider_api_keys SET key_encrypted='legacy-pool-key' WHERE id=$1`, ka.ID); err != nil {

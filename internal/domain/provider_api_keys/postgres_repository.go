@@ -293,15 +293,20 @@ func (r *PostgresRepository) fromDB(dbKey *dbProviderAPIKey) (*ProviderAPIKey, e
 }
 
 // reconcileConfigKeys compares plaintext because envelope nonces deliberately
-// make equal credentials unequal at rest. Deletion checks both captured stored
-// values so a concurrent credential replacement cannot delete a different key.
+// make equal credentials unequal at rest. Lock both manual and config rows before
+// comparing, so a concurrent replacement cannot leave a stale duplicate decision.
 func (r *PostgresRepository) reconcileConfigKeys(ctx context.Context, incoming *ProviderAPIKey) (bool, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("failed to begin provider key reconciliation: %w", err)
+	}
+	defer tx.Rollback()
 	const query = `SELECT k.id, k.provider_config_id, k.key_name, k.key_encrypted, k.weight, k.is_active,
  COALESCE(k.source, 'manual') AS source, k.rate_limit_tracking, k.created_at, k.updated_at, c.organization_id
  FROM provider_api_keys k JOIN provider_configurations c ON c.id=k.provider_config_id
- WHERE k.provider_config_id=$1`
+ WHERE k.provider_config_id=$1 ORDER BY k.id FOR UPDATE OF k`
 	var rows []dbProviderAPIKey
-	if err := r.db.SelectContext(ctx, &rows, query, incoming.ProviderConfigID); err != nil {
+	if err := tx.SelectContext(ctx, &rows, query, incoming.ProviderConfigID); err != nil {
 		return false, fmt.Errorf("failed to inspect provider key duplicates: %w", err)
 	}
 	manual := make(map[string]dbProviderAPIKey)
@@ -330,11 +335,14 @@ func (r *PostgresRepository) reconcileConfigKeys(ctx context.Context, incoming *
 		const remove = `DELETE FROM provider_api_keys AS config_key USING provider_api_keys AS manual_key
    WHERE config_key.id=$1 AND config_key.provider_config_id=$2 AND config_key.source='config' AND config_key.key_encrypted=$3
    AND manual_key.id=$4 AND manual_key.provider_config_id=config_key.provider_config_id AND manual_key.source='manual' AND manual_key.key_encrypted=$5`
-		if _, err := r.db.ExecContext(ctx, remove, config.row.ID, incoming.ProviderConfigID, config.row.KeyEncrypted, existing.ID, existing.KeyEncrypted); err != nil {
+		if _, err := tx.ExecContext(ctx, remove, config.row.ID, incoming.ProviderConfigID, config.row.KeyEncrypted, existing.ID, existing.KeyEncrypted); err != nil {
 			return false, fmt.Errorf("failed to remove duplicate config key: %w", err)
 		}
 	}
 	_, duplicate := manual[incoming.KeyEncrypted]
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("failed to commit provider key reconciliation: %w", err)
+	}
 	return duplicate, nil
 }
 
