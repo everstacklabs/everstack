@@ -38,7 +38,7 @@ func Reference(parts ...string) string {
 // LoadCredentialCipher reads the dedicated keyring directly from the environment.
 // A managed gateway must never fall back to writing with the API-key hash secret.
 // Self-hosted installs retain their old format until a keyring is configured.
-func LoadCredentialCipher(managed bool, legacySecret string) (*CredentialCipher, error) {
+func LoadCredentialCipher(managed bool, hashSecret string) (*CredentialCipher, error) {
 	key := strings.TrimSpace(os.Getenv("EVS_CREDENTIAL_MASTER_KEY"))
 	id := strings.TrimSpace(os.Getenv("EVS_CREDENTIAL_KEY_ID"))
 	if id == "" {
@@ -52,6 +52,7 @@ func LoadCredentialCipher(managed bool, legacySecret string) (*CredentialCipher,
 			return nil, ErrCredential
 		}
 	}
+	legacySecret := hashSecret
 	if override, ok := os.LookupEnv("EVS_CREDENTIAL_LEGACY_SECRET"); ok {
 		legacySecret = override
 	}
@@ -69,6 +70,11 @@ func LoadCredentialCipher(managed bool, legacySecret string) (*CredentialCipher,
 	}
 	if key != "" {
 		keys[id] = key
+	}
+	for _, secret := range keys {
+		if secret == hashSecret {
+			return nil, ErrCredential
+		}
 	}
 	return NewCredentialCipher(id, keys, legacySecret, allowLegacy)
 }
@@ -94,7 +100,7 @@ func NewCredentialCipher(id string, keys map[string]string, legacySecret string,
 	domained := make(map[string]string, len(keys))
 	for keyID, secret := range keys {
 		if strings.TrimSpace(keyID) != keyID || keyID == "" || len(keyID) > 128 ||
-			len(strings.TrimSpace(secret)) < 32 || secret == legacySecret ||
+			strings.TrimSpace(secret) != secret || len(secret) < 32 || secret == legacySecret ||
 			strings.Contains(secret, "change-me-in-production") || strings.Contains(secret, "<random-") {
 			return nil, ErrCredential
 		}
@@ -127,39 +133,45 @@ func (c *CredentialCipher) EncryptFor(tenant, reference, plaintext string) (stri
 }
 
 func (c *CredentialCipher) DecryptFor(tenant, reference, ciphertext string) (string, error) {
+	plain, _, err := c.decryptFor(tenant, reference, ciphertext)
+	return plain, err
+}
+
+// decryptFor returns the authenticated envelope key ID, or an empty ID for legacy values.
+func (c *CredentialCipher) decryptFor(tenant, reference, ciphertext string) (string, string, error) {
 	if c == nil || strings.TrimSpace(tenant) == "" || strings.TrimSpace(reference) == "" {
-		return "", ErrCredential
+		return "", "", ErrCredential
 	}
 	if ciphertext == "" {
-		return "", nil
+		return "", "", nil
 	}
 	if strings.HasPrefix(ciphertext, credentialPrefix) {
 		if c.envelope == nil {
-			return "", ErrCredential
+			return "", "", ErrCredential
 		}
 		b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(ciphertext, credentialPrefix))
 		if err != nil {
-			return "", ErrCredential
+			return "", "", ErrCredential
 		}
 		var e credentialEnvelope
 		if json.Unmarshal(b, &e) != nil || e.KeyID == "" {
-			return "", ErrCredential
+			return "", "", ErrCredential
 		}
 		plain, err := c.envelope.Open(tenant, reference, e.KeyID, e.Ciphertext)
 		if err != nil {
-			return "", ErrCredential
+			return "", "", ErrCredential
 		}
-		return string(plain), nil
+		return string(plain), e.KeyID, nil
 	}
 	// A malformed/newer envelope must not fall through to the legacy reader.
 	if strings.Contains(ciphertext, ":") || !c.allowLegacy || c.legacy == nil {
-		return "", ErrCredential
+		return "", "", ErrCredential
 	}
 	plain, err := c.legacy.Decrypt(ciphertext)
 	if err != nil {
-		return "", ErrCredential
+		return "", "", ErrCredential
 	}
-	return plain, nil
+	return plain, "", nil
 }
 
 func (c *CredentialCipher) HasKeyring() bool { return c != nil && c.envelope != nil }
@@ -175,20 +187,15 @@ func (s *Service) DecryptFor(_, _ string, ciphertext string) (string, error) {
 
 // RewrapFor verifies before deciding whether a row already uses the current key.
 func (c *CredentialCipher) RewrapFor(tenant, reference, ciphertext string) (string, bool, error) {
-	plain, err := c.DecryptFor(tenant, reference, ciphertext)
+	plain, keyID, err := c.decryptFor(tenant, reference, ciphertext)
 	if err != nil {
 		return "", false, err
 	}
 	if ciphertext == "" {
 		return "", false, nil
 	}
-	if strings.HasPrefix(ciphertext, credentialPrefix) {
-		b, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(ciphertext, credentialPrefix))
-		var e credentialEnvelope
-		_ = json.Unmarshal(b, &e)
-		if e.KeyID == c.activeKeyID {
-			return ciphertext, false, nil
-		}
+	if keyID != "" && keyID == c.activeKeyID {
+		return ciphertext, false, nil
 	}
 	updated, err := c.EncryptFor(tenant, reference, plain)
 	return updated, err == nil, err

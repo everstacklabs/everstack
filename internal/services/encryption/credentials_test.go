@@ -112,3 +112,21 @@ func TestCredentialKeyIDValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestCredentialKeyCannotReuseCurrentHashWithLegacyOverride(t *testing.T) {
+	currentHash := strings.Repeat("h", 44)
+	t.Setenv("EVS_CREDENTIAL_LEGACY_SECRET", strings.Repeat("l", 44))
+	t.Setenv("EVS_CREDENTIAL_ALLOW_LEGACY_READ", "true")
+	t.Setenv("EVS_CREDENTIAL_KEY_ID", "v1")
+	t.Setenv("EVS_CREDENTIAL_PREVIOUS_KEYS", "")
+	t.Setenv("EVS_CREDENTIAL_MASTER_KEY", currentHash)
+	if _, err := LoadCredentialCipher(true, currentHash); !errors.Is(err, ErrCredential) {
+		t.Fatal("legacy override allowed current hash secret as encryption key")
+	}
+	t.Setenv("EVS_CREDENTIAL_MASTER_KEY", strings.Repeat("m", 44))
+	b, _ := json.Marshal(map[string]string{"previous": currentHash})
+	t.Setenv("EVS_CREDENTIAL_PREVIOUS_KEYS", string(b))
+	if _, err := LoadCredentialCipher(true, currentHash); !errors.Is(err, ErrCredential) {
+		t.Fatal("previous encryption key reused current hash secret")
+	}
+}
