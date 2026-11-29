@@ -27,7 +27,11 @@ const (
 
 	// Budgets for the stages that run after the HTTP drain. Each stage gets its
 	// own fresh deadline so a slow stage never starves the next one.
-	componentShutdownTimeout = 5 * time.Second  // sandbox proxy, agent sessions
+	componentShutdownTimeout = 5 * time.Second // sandbox proxy, agent sessions
+	// functionsShutdownTimeout bounds removing function environments and
+	// sandboxes after the HTTP drain, so a function call that drained is not
+	// left with its container still running when the process exits.
+	functionsShutdownTimeout = 20 * time.Second
 	activityFlushTimeout     = 15 * time.Second // bot-activity recorder flush
 	telemetryShutdownTimeout = 15 * time.Second // OTEL providers (own 10s inside), collector
 )
@@ -112,6 +116,16 @@ func bounded(ctx context.Context, fn func() error) error {
 	}
 }
 
+// gatewayShutdownPhases builds the production order:
+//
+//  1. sandbox proxy, then agent sessions (checkpoint in-flight turns while
+//     their connections are still open, as before)
+//  2. stop accepting and drain in-flight HTTP (its own, configurable budget)
+//  3. wallet-debit settlement, and alongside it the function environments
+//     and sandboxes, once the calls running in them have drained
+//  4. batched writers (bot activity, events), which cannot get more input now
+//  5. telemetry last, so the spans of the requests drained in step 2 are
+//     exported before the exporters stop
 func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]shutdownStep {
 	if drainTimeout <= 0 {
 		drainTimeout = defaultShutdownDrainTimeout
@@ -135,6 +149,10 @@ func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]
 			return err
 		},
 	}})
+	if globalFunctionsShutdown != nil {
+		afterDrain = append(afterDrain, shutdownStep{name: "function environments", budget: functionsShutdownTimeout, run: globalFunctionsShutdown})
+	}
+	phases = append(phases, afterDrain)
 	var flushes []shutdownStep
 	if globalActivityRecorder != nil {
 		flushes = append(flushes, shutdownStep{name: "bot activity", budget: activityFlushTimeout, run: globalActivityRecorder.Stop})

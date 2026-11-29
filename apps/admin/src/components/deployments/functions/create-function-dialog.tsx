@@ -69,7 +69,6 @@ export function CreateFunctionDialog({
   // Isolated config
   const [runtime, setRuntime] = useState('nodejs20')
   const [packages, setPackages] = useState('')
-  const [dockerHost, setDockerHost] = useState('')
 
   // Parameters (JSON Schema)
   const [parametersJson, setParametersJson] = useState('')
@@ -148,7 +147,6 @@ export function CreateFunctionDialog({
                   .split(/[,\n]/)
                   .map((s) => s.trim())
                   .filter(Boolean),
-                dockerHost: dockerHost.trim() || undefined,
               }
             : undefined,
         timeoutMs: parseInt(timeoutMs) || undefined,
@@ -183,7 +181,6 @@ export function CreateFunctionDialog({
     setRuntime('nodejs20')
     setCode('')
     setPackages('')
-    setDockerHost('')
     setTimeoutMs('30000')
     setMemoryMb('128')
     setMaxRetries('3')

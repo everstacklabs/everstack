@@ -19,6 +19,25 @@ func TestNormalizeNetworkAllowCIDRs(t *testing.T) {
 	}
 }
 
+func TestRestrictedFunctionNetworkTargets(t *testing.T) {
+	for _, target := range []string{
+		"10.1.2.3",
+		"169.254.169.254/32",
+		"0.0.0.0/0",
+		"fc00::1",
+		"::/0",
+	} {
+		if !IsRestrictedFunctionNetworkTarget(target) {
+			t.Fatalf("target %q was not restricted", target)
+		}
+	}
+	for _, target := range []string{"8.8.8.8", "1.1.1.0/24", "2606:4700:4700::1111"} {
+		if IsRestrictedFunctionNetworkTarget(target) {
+			t.Fatalf("public target %q was restricted", target)
+		}
+	}
+}
+
 func TestNormalizeNetworkAllowCIDRsRejectsInvalid(t *testing.T) {
 	t.Parallel()
 

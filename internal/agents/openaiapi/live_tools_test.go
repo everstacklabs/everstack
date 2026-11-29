@@ -13,6 +13,7 @@ import (
 
 	toolpkg "github.com/everstacklabs/everstack/internal/agents/openaiapi/tools"
 	functionexecutor "github.com/everstacklabs/everstack/internal/functions/executor"
+	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -104,7 +105,8 @@ func TestLiveOpenAIAgentFunctionRequiredAction(t *testing.T) {
 	approvalGate, _ := toolpkg.NewPostgresApprovalGate(db, 5*time.Minute)
 	registry := functionexecutor.NewRegistry()
 	registry.RegisterExecutor(functionexecutor.NewWebhookExecutor())
-	functionAdapter, _ := toolpkg.NewFunctionAdapter(db, registry)
+	sharedInvoker := functioninvoker.New(db, registry, functioninvoker.Config{})
+	functionAdapter, _ := toolpkg.NewFunctionAdapter(sharedInvoker)
 	manager, _ := toolpkg.NewManager(toolStore, approvalRequiredFunctions{functionAdapter}, nil, approvalGate, 30*time.Second)
 	tools := ToolsAdapter{Manager: manager, Approvals: approvalGate}
 	service, err := NewService(store, cipher, UpstreamAdapter{Timeout: 2 * time.Minute}, nil, tools, Config{})

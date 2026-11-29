@@ -1,6 +1,4 @@
-// Package isolation provides isolated function execution backends.
-// Currently supports Docker for self-hosted deployments.
-// Firecracker support planned for cloud/multi-tenant deployments.
+// Package isolation provides pluggable isolated function execution backends.
 package isolation
 
 import (
@@ -10,7 +8,7 @@ import (
 
 // Backend is the interface for isolated execution backends.
 type Backend interface {
-	// Name returns the backend name (e.g., "docker")
+	// Name returns the backend name, for example "sandbox" or "docker".
 	Name() string
 
 	// Start initializes the backend
@@ -123,10 +121,15 @@ type ErrorType string
 const (
 	ErrorTypeNone    ErrorType = ""
 	ErrorTypeTimeout ErrorType = "timeout"
-	ErrorTypeOOM     ErrorType = "oom"
-	ErrorTypeSyntax  ErrorType = "syntax"
-	ErrorTypeRuntime ErrorType = "runtime"
-	ErrorTypeNetwork ErrorType = "network"
+	// ErrorTypeCancelled means the call was stopped before its own timeout,
+	// because the caller went away or the gateway is shutting down.
+	ErrorTypeCancelled ErrorType = "cancelled"
+	ErrorTypeOOM       ErrorType = "oom"
+	ErrorTypeSyntax    ErrorType = "syntax"
+	ErrorTypeRuntime   ErrorType = "runtime"
+	ErrorTypeNetwork   ErrorType = "network"
+	ErrorTypeSetup     ErrorType = "setup"
+	ErrorTypePackage   ErrorType = "package_install"
 )
 
 // BackendStats contains metrics about the backend.
@@ -141,16 +144,6 @@ type BackendStats struct {
 	ColdStarts      int64
 	TotalDurationMs int64
 	TotalErrors     int64
-
-	// Pool metrics (optional)
-	PoolMetrics *PoolMetrics
-}
-
-// PoolMetrics contains container pool health metrics.
-type PoolMetrics struct {
-	TotalRecycled         int64
-	TotalEvictedIdle      int64
-	TotalEvictedUnhealthy int64
 }
 
 // RuntimeStats contains metrics for a specific runtime.
@@ -224,13 +217,4 @@ func (r *ExecutionRequest) ExecutionTimeout() time.Duration {
 		return 30 * time.Second
 	}
 	return time.Duration(r.TimeoutMS) * time.Millisecond
-}
-
-// BackendResolver resolves the appropriate isolation backend for a given Docker host.
-type BackendResolver interface {
-	// GetBackend returns the backend for the given Docker host.
-	// Empty string returns the global default backend.
-	GetBackend(ctx context.Context, dockerHost string) (Backend, error)
-	// GlobalHost returns the configured global Docker host.
-	GlobalHost() string
 }

@@ -3,9 +3,11 @@ package fnexec
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -133,12 +135,31 @@ func TestSupportsRuntime(t *testing.T) {
 // scriptExecer records writes/execs and returns a scripted result for the
 // final runtime command (identified by a non-mkdir/non-install command).
 type scriptExecer struct {
-	mu        sync.Mutex
-	writes    map[string][]byte
-	runStdout string
-	execCmds  [][]string
-	execCalls []ExecCall
+	mu          sync.Mutex
+	writes      map[string][]byte
+	runStdout   string
+	runTimedOut bool
+	execCmds    [][]string
+	execCalls   []ExecCall
 }
+
+type installerExecer struct {
+	call    ExecCall
+	outcome *ExecOutcome
+	err     error
+}
+
+type failingExecer struct{ err error }
+
+func (e failingExecer) Exec(context.Context, ExecCall) (*ExecOutcome, error) { return nil, e.err }
+func (e failingExecer) WriteFile(context.Context, string, []byte) error      { return e.err }
+
+func (e *installerExecer) Exec(_ context.Context, call ExecCall) (*ExecOutcome, error) {
+	e.call = call
+	return e.outcome, e.err
+}
+
+func (*installerExecer) WriteFile(context.Context, string, []byte) error { return nil }
 
 func newScriptExecer(runStdout string) *scriptExecer {
 	return &scriptExecer{writes: map[string][]byte{}, runStdout: runStdout}
@@ -152,7 +173,7 @@ func (e *scriptExecer) Exec(_ context.Context, cmd ExecCall) (*ExecOutcome, erro
 	// The runtime command is the one that carries the wrapper path.
 	joined := strings.Join(cmd.Command, " ")
 	if strings.Contains(joined, "wrapper.") {
-		return &ExecOutcome{Stdout: e.runStdout, ExitCode: 0}, nil
+		return &ExecOutcome{Stdout: e.runStdout, ExitCode: 0, TimedOut: e.runTimedOut}, nil
 	}
 	return &ExecOutcome{ExitCode: 0}, nil
 }
@@ -195,6 +216,256 @@ func TestDispatch_NodeHappyPath(t *testing.T) {
 	}
 	if !ex.wroteSuffix("wrapper.mjs") {
 		t.Fatalf("expected wrapper written")
+	}
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	for filePath, content := range ex.writes {
+		if strings.HasSuffix(filePath, "wrapper.mjs") {
+			wrapper := string(content)
+			if !strings.Contains(wrapper, "createRequire") || !strings.Contains(wrapper, "loaded.handler") || !strings.Contains(wrapper, "loaded.main") {
+				t.Fatalf("Node wrapper does not include CommonJS and named handler discovery: %s", wrapper)
+			}
+			return
+		}
+	}
+	t.Fatal("Node wrapper was not recorded")
+}
+
+func TestInstallPackagesUsesBoundedNonInteractiveCommandsAndStderrTail(t *testing.T) {
+	longStderr := strings.Repeat("x", 2500) + " useful npm failure"
+	ex := &installerExecer{outcome: &ExecOutcome{ExitCode: 1, Stderr: longStderr}}
+	err := installPackages(context.Background(), ex, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Packages: []string{"left-pad"}, TimeoutMS: 60000,
+	}, runtimeConfig{Runtime: isolation.RuntimeNodeJS20}, "/tmp/function")
+	if err == nil || !strings.Contains(err.Error(), "useful npm failure") || len(strings.TrimPrefix(err.Error(), "npm install failed: ")) > 2000 {
+		t.Fatalf("install error = %v", err)
+	}
+	command := strings.Join(ex.call.Command, " ")
+	for _, flag := range []string{"--no-audit", "--no-fund", "--no-progress", "--fetch-retries=1"} {
+		if !strings.Contains(command, flag) {
+			t.Fatalf("npm command %q missing %q", command, flag)
+		}
+	}
+	if ex.call.TimeoutMS >= 30000 {
+		t.Fatalf("install timeout = %dms, want under 30s", ex.call.TimeoutMS)
+	}
+}
+
+func TestInstallerOutputScrubsCredentials(t *testing.T) {
+	packages := []string{
+		"https://user:package-secret@packages.example.com/private.tgz?token=query-secret",
+		"git@github.example.com:team/private.git",
+	}
+	raw := strings.Join([]string{
+		"pip failed for " + packages[0],
+		"npm ERR registry=https://user:url-secret@registry.example.com/pkg?access_token=access-secret",
+		"npm ERR --token cli-secret",
+		"npm ERR //registry.example.com/:_authToken=auth-secret",
+		"password=plain-secret",
+		"source " + packages[1],
+	}, "\n")
+	got := scrubInstallerOutput(raw, packages)
+	for _, secret := range []string{"package-secret", "query-secret", "url-secret", "access-secret", "cli-secret", "auth-secret", "plain-secret", packages[0], packages[1]} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("scrubbed installer output still contains %q: %s", secret, got)
+		}
+	}
+	if !strings.Contains(got, "https://registry.example.com/pkg?access_token=[redacted]") || !strings.Contains(got, "_authToken=[redacted]") {
+		t.Fatalf("scrubbed installer output = %q", got)
+	}
+}
+
+func TestInstallerBackendErrorsScrubCredentials(t *testing.T) {
+	packageSource := "https://user:package-secret@packages.example.com/private.tgz?token=query-secret"
+	ex := &installerExecer{err: errors.New("exec failed for " + packageSource + " --token cli-secret")}
+	err := installPackages(context.Background(), ex, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Packages: []string{packageSource}, TimeoutMS: 5000,
+	}, runtimeConfig{Runtime: isolation.RuntimeNodeJS20}, "/tmp/function")
+	var infrastructureErr *InfrastructureError
+	if !errors.As(err, &infrastructureErr) {
+		t.Fatalf("error = %v, want InfrastructureError", err)
+	}
+	for _, secret := range []string{"package-secret", "query-secret", "cli-secret", packageSource} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("installer backend error still contains %q: %v", secret, err)
+		}
+	}
+}
+
+func TestDispatchWithOptionsReturnsInfrastructureError(t *testing.T) {
+	private := "dial unix /run/containerd/private.sock: container abc123"
+	result, err := DispatchWithOptions(context.Background(), failingExecer{err: errors.New(private)}, "/tmp/function", DispatchOptions{}, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Code: "export default () => 1",
+	})
+	var infrastructureErr *InfrastructureError
+	if result != nil || !errors.As(err, &infrastructureErr) || !strings.Contains(err.Error(), private) {
+		t.Fatalf("result = %+v, error = %v", result, err)
+	}
+	public := Dispatch(context.Background(), failingExecer{err: errors.New(private)}, "/tmp/function", false, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Code: "export default () => 1",
+	})
+	if public == nil || public.Error != "function execution failed" || strings.Contains(public.Error, "private.sock") || strings.Contains(public.Error, "abc123") {
+		t.Fatalf("public result = %+v", public)
+	}
+}
+
+func TestDispatchNodeSupportsESMAndCommonJSHandlers(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	tests := []struct {
+		name string
+		code string
+		want interface{}
+	}{
+		{name: "esm default", code: `export default async (input) => input.value`, want: "ok"},
+		{name: "esm handler", code: `export async function handler(input) { return input.value }`, want: "ok"},
+		{name: "esm main", code: `export async function main(input) { return input.value }`, want: "ok"},
+		{name: "commonjs function", code: `module.exports = async (input) => input.value`, want: "ok"},
+		{name: "commonjs handler", code: `exports.handler = async (input) => input.value`, want: "ok"},
+		{name: "commonjs object", code: `module.exports = { kind: "object" }`, want: map[string]interface{}{"kind": "object"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			result := Dispatch(context.Background(), hostExecer{}, t.TempDir(), true, isolation.ExecutionRequest{
+				Runtime: isolation.RuntimeNodeJS20, Code: test.code,
+				Arguments: map[string]interface{}{"value": "ok"}, TimeoutMS: 5000,
+			})
+			if !result.Success || !reflect.DeepEqual(result.Result, test.want) {
+				t.Fatalf("Dispatch() = %+v, want %#v", result, test.want)
+			}
+		})
+	}
+}
+
+func TestDispatchNodeReportsThrownTenantError(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	result := Dispatch(context.Background(), hostExecer{}, t.TempDir(), true, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Code: `module.exports = async () => { throw new Error("tenant boom") }`, TimeoutMS: 5000,
+	})
+	if result.Success || result.ErrorType != isolation.ErrorTypeRuntime || !strings.Contains(result.Error, "tenant boom") {
+		t.Fatalf("Dispatch() = %+v", result)
+	}
+}
+
+func TestDispatchPythonSupportsLegacyHandlerShapes(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	for name, code := range map[string]string{
+		"handler":       "def handler(input):\n    return input['value']\n",
+		"async handler": "async def handler(input):\n    return input['value']\n",
+		"main":          "def main(input):\n    return input['value']\n",
+		"default":       "def default(input):\n    return input['value']\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := Dispatch(context.Background(), hostExecer{}, t.TempDir(), true, isolation.ExecutionRequest{
+				Runtime: isolation.RuntimePython3, Code: code,
+				Arguments: map[string]interface{}{"value": "ok"}, TimeoutMS: 5000,
+			})
+			if !result.Success || result.Result != "ok" {
+				t.Fatalf("Dispatch() = %+v", result)
+			}
+		})
+	}
+}
+
+func TestDispatchRejectsPackagesWithoutNetworkBeforeInstallOrRuntime(t *testing.T) {
+	ex := newScriptExecer("")
+	result := Dispatch(context.Background(), ex, "/tmp/function", false, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimePython3, Code: "def handler(args): return args", Packages: []string{"requests"}, NetworkMode: isolation.NetworkDeny,
+	})
+	if result.Success || result.ErrorType != isolation.ErrorTypeSetup || !strings.Contains(result.Error, "has no network access") {
+		t.Fatalf("result = %+v", result)
+	}
+	for _, call := range ex.execCmds {
+		joined := strings.Join(call, " ")
+		if strings.Contains(joined, "pip install") || strings.Contains(joined, "wrapper.py") {
+			t.Fatalf("unexpected execution after denied package preflight: %q", joined)
+		}
+	}
+}
+
+func TestDispatchWithOptionsWrapsRuntimeAndCleansScratch(t *testing.T) {
+	ex := newScriptExecer(`{"__result__":"hi"}`)
+	req := isolation.ExecutionRequest{
+		RequestID: "req-timeout",
+		Runtime:   isolation.RuntimeNodeJS20,
+		Code:      "export default () => 'hi'",
+		TimeoutMS: 1501,
+	}
+	res, err := DispatchWithOptions(context.Background(), ex, "/tmp/function", DispatchOptions{
+		CleanupOnExit:   true,
+		UseGuestTimeout: true,
+	}, req)
+	if err != nil {
+		t.Fatalf("DispatchWithOptions() error = %v", err)
+	}
+	if !res.Success {
+		t.Fatalf("expected success, got %+v", res)
+	}
+
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	var runtimeCall, cleanupCall *ExecCall
+	for i := range ex.execCalls {
+		call := &ex.execCalls[i]
+		if strings.Contains(strings.Join(call.Command, " "), "wrapper.mjs") {
+			runtimeCall = call
+		}
+		if len(call.Command) >= 2 && call.Command[0] == "rm" && call.Command[1] == "-rf" {
+			cleanupCall = call
+		}
+	}
+	if runtimeCall == nil || len(runtimeCall.Command) < 5 {
+		t.Fatalf("runtime call = %+v", runtimeCall)
+	}
+	if got := strings.Join(runtimeCall.Command[:4], " "); got != "timeout -k 2 2" {
+		t.Fatalf("runtime prefix = %q, want timeout -k 2 2", got)
+	}
+	if cleanupCall == nil || len(cleanupCall.Command) != 3 || !strings.HasPrefix(cleanupCall.Command[2], "/tmp/function/") {
+		t.Fatalf("cleanup call = %+v", cleanupCall)
+	}
+}
+
+func TestTimedOutDispatchSkipsGuestCleanupForEnvironmentRetirement(t *testing.T) {
+	ex := newScriptExecer("")
+	ex.runTimedOut = true
+	result, err := DispatchWithOptions(context.Background(), ex, "/tmp/function", DispatchOptions{CleanupOnExit: true}, isolation.ExecutionRequest{
+		Runtime: isolation.RuntimeNodeJS20, Code: "export default () => new Promise(() => {})", TimeoutMS: 3000,
+	})
+	if err != nil {
+		t.Fatalf("DispatchWithOptions() error = %v", err)
+	}
+	if result.ErrorType != isolation.ErrorTypeTimeout {
+		t.Fatalf("result = %+v", result)
+	}
+	for _, call := range ex.execCmds {
+		if len(call) >= 2 && call[0] == "rm" {
+			t.Fatalf("timeout waited for guest cleanup: %v", call)
+		}
+	}
+}
+
+func TestDispatchKeepsExistingRuntimeCommandByDefault(t *testing.T) {
+	ex := newScriptExecer(`{"__result__":"hi"}`)
+	res := Dispatch(context.Background(), ex, "/tmp/function", false, isolation.ExecutionRequest{
+		RequestID: "req-default",
+		Runtime:   isolation.RuntimeNodeJS20,
+		Code:      "export default () => 'hi'",
+		TimeoutMS: 1501,
+	})
+	if !res.Success {
+		t.Fatalf("expected success, got %+v", res)
+	}
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	for _, call := range ex.execCalls {
+		if strings.Contains(strings.Join(call.Command, " "), "wrapper.mjs") && call.Command[0] == "timeout" {
+			t.Fatalf("default dispatch unexpectedly wrapped command: %v", call.Command)
+		}
 	}
 }
 

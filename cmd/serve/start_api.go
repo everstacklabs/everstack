@@ -97,7 +97,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/email"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
-	functionexecutor "github.com/everstacklabs/everstack/internal/functions/executor"
+	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
+	"github.com/everstacklabs/everstack/internal/functions/isolation/sandboxenv"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
@@ -174,6 +175,7 @@ var (
 	globalOTELShutdown         func()
 	globalCollectorShutdown    func() error
 	globalAgentsShutdown       func(context.Context) error
+	globalFunctionsShutdown    func(context.Context) error
 	globalEventsShutdown       func(context.Context) error
 	globalSandboxProxyShutdown func(context.Context) error
 )
@@ -1725,12 +1727,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	// Set isolation availability in context for functions service to check
-	isolationAvailable := false
-	if tlm := gwServer.GetToolLoopManager(); tlm != nil && tlm.HasIsolationBackend() {
-		isolationAvailable = true
+	// Store the live manager so functions read isolation availability at request time.
+	if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+		ctx = context.WithValue(ctx, contextkeys.IsolationAvailable, toolLoopMgr)
+	} else {
+		ctx = context.WithValue(ctx, contextkeys.IsolationAvailable, false)
 	}
-	ctx = context.WithValue(ctx, contextkeys.IsolationAvailable, isolationAvailable)
 
 	if err := apis.RegisterService(ctx, gwServer); err != nil {
 		return nil, err
@@ -1985,7 +1987,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Register Functions gRPC service (for serverless function management)
+	var directFunctionInvoker *functioninvoker.Invoker
+	if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+		directFunctionInvoker = toolLoopMgr.Invoker()
+	}
 	functionsServer := functions.CreateServerWithContext(ctx)
+	if directFunctionInvoker != nil {
+		functionsServer = functions.CreateServerWithContext(ctx, directFunctionInvoker)
+	}
 	if err := apis.RegisterService(ctx, functionsServer); err != nil {
 		return nil, err
 	}
@@ -2142,6 +2151,46 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxCfg = &config.Features.Sandbox
 	}
 	sandboxMgr := initSandboxManager(sandboxCfg, managedGateway)
+	if gwServer.UsesSandboxIsolationBackend() {
+		toolLoopMgr := gwServer.GetToolLoopManager()
+		switch {
+		case toolLoopMgr == nil:
+			logger.Warn("gateway: sandbox-backed functions unavailable because the tool loop manager is disabled")
+		case sandboxMgr == nil:
+			logger.Warn("gateway: sandbox-backed functions unavailable because no sandbox backend is configured")
+		default:
+			functionCfg := sandboxenv.DefaultConfig()
+			functionCfg.Image = sandboxMgr.DefaultImage()
+			functionCfg.DNSServers = sandboxMgr.DNSServers()
+			if config.Features != nil {
+				isolated := config.Features.IsolatedFunctions
+				if isolated.Image != "" {
+					functionCfg.Image = isolated.Image
+				}
+				if isolated.DefaultTimeoutMs > 0 {
+					functionCfg.DefaultTimeoutMS = isolated.DefaultTimeoutMs
+				}
+				if isolated.DefaultMemoryMb > 0 {
+					functionCfg.DefaultMemoryMB = isolated.DefaultMemoryMb
+				}
+				if isolated.MaxEnvironments > 0 {
+					functionCfg.MaxEnvs = isolated.MaxEnvironments
+				}
+				if isolated.MaxEnvironmentsPerTenant > 0 {
+					functionCfg.MaxEnvsPerTenant = isolated.MaxEnvironmentsPerTenant
+				}
+			}
+			functionBackend, backendErr := sandboxenv.New(sandboxMgr.Backend(), sandboxMgr.BackendName(), functionCfg)
+			if backendErr != nil {
+				logger.WithFields("error", backendErr.Error()).Warn("gateway: failed to create sandbox-backed functions backend")
+			} else if bindErr := toolLoopMgr.SetIsolationBackend(ctx, functionBackend); bindErr != nil {
+				logger.WithFields("error", bindErr.Error()).Warn("gateway: failed to bind sandbox-backed functions backend")
+			} else {
+				logger.WithFields("sandbox_backend", sandboxMgr.BackendName(), "image", functionCfg.Image).
+					Info("gateway: sandbox-backed functions initialized")
+			}
+		}
+	}
 	if sandboxMgr != nil && pausedTenants != nil {
 		// Allocation, revival, connect and exec refuse a paused instance;
 		// sandbox crons and webhooks fall back to the same gate.
@@ -3365,9 +3414,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		logger.Info("voice: voice clone service initialized")
 	}
 
-	// Register graceful shutdown for agent sessions, sandboxes, channels, and cron scheduler
-	if mgr := agentsServer.GetSessionManager(); mgr != nil {
-		origShutdown := mgr.GracefulShutdown
+	// Register graceful shutdown for agent sessions, functions, sandboxes, channels, and cron scheduler.
+	{
+		var sessionShutdown func(context.Context) error
+		if mgr := agentsServer.GetSessionManager(); mgr != nil {
+			sessionShutdown = mgr.GracefulShutdown
+		}
 		globalAgentsShutdown = func(shutdownCtx context.Context) error {
 			if openAIAgentsService != nil {
 				_ = openAIAgentsService.Close(shutdownCtx)
@@ -3378,16 +3430,30 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if sandboxCronScheduler != nil {
 				sandboxCronScheduler.Stop()
 			}
-			err := origShutdown(shutdownCtx)
+			var shutdownErr error
+			if sessionShutdown != nil {
+				shutdownErr = sessionShutdown(shutdownCtx)
+			}
+			return shutdownErr
+		}
+		globalFunctionsShutdown = func(shutdownCtx context.Context) error {
+			var shutdownErr error
+			if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+				if err := toolLoopMgr.StopIsolationBackend(shutdownCtx); err != nil {
+					shutdownErr = errors.Join(shutdownErr, err)
+				}
+			}
 			if sandboxMgr != nil {
-				_ = sandboxMgr.DestroyAll(shutdownCtx)
+				if err := sandboxMgr.DestroyAll(shutdownCtx); err != nil {
+					shutdownErr = errors.Join(shutdownErr, err)
+				}
 			}
 			if browserPool != nil {
 				if closeErr := browserPool.Close(); closeErr != nil {
 					logger.WithFields("error", closeErr.Error()).Warn("browser pool: failed to close")
 				}
 			}
-			return err
+			return shutdownErr
 		}
 	}
 
@@ -3409,10 +3475,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if openAIAgentsService != nil {
 			toolStore, toolStoreErr := openaiapitools.NewPostgresStore(agentsDB, 2*time.Minute)
 			approvalGate, approvalErr := openaiapitools.NewPostgresApprovalGate(agentsDB, 15*time.Minute)
-			functionRegistry := functionexecutor.NewRegistry()
-			functionRegistry.RegisterExecutor(functionexecutor.NewWebhookExecutor())
-			functionRegistry.RegisterExecutor(functionexecutor.NewProxyExecutor())
-			functionAdapter, functionErr := openaiapitools.NewFunctionAdapter(agentsDB, functionRegistry)
+			var functionAdapter *openaiapitools.FunctionAdapter
+			var functionErr error
+			if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+				functionAdapter, functionErr = openaiapitools.NewFunctionAdapter(toolLoopMgr.Invoker())
+			} else {
+				functionErr = errors.New("function invoker is unavailable")
+			}
 			toolManager, toolErr := openaiapitools.NewManager(toolStore, functionAdapter, mcpRegistry, approvalGate, 30*time.Second)
 			if toolStoreErr == nil && approvalErr == nil && functionErr == nil && toolErr == nil {
 				adapter := openaiapi.ToolsAdapter{Manager: toolManager, Approvals: approvalGate}

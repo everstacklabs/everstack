@@ -55,6 +55,10 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	if err := sandbox.ValidateUserSandboxIdentity(sessionID, msg.GetName()); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := validateSandboxName(msg.GetName()); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
@@ -258,6 +262,10 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.EnvVars["SANDBOX_COMPUTER_USE"] = "1"
 		cfg.ComputerUse = true
 	}
+	if err := sandbox.ValidateUserSandboxIdentity(sessionID, cfg.Name); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	// The async lifecycle path writes directly to the reconciler repository
 	// instead of passing through SandboxManager.GetOrCreate. Apply the same
@@ -324,6 +332,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 			return nil, connect.NewError(connect.CodeResourceExhausted, err)
 		}
 		if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		if sandbox.IsValidationError(err) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
