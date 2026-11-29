@@ -173,6 +173,11 @@ func SetOwnAddressesForTest(prefixes []netip.Prefix) (restore func()) {
 	return func() { ownPrefixes.Store(prev) }
 }
 
+// IsOwnAddress reports whether addr is one of the platform's own addresses
+// (OwnAddressesEnv). The other egress guards in the tree (agent web_fetch,
+// managed storage endpoints) call it so one setting covers all of them.
+func IsOwnAddress(addr netip.Addr) bool { return ownAddressRefused(addr.Unmap()) }
+
 // ownAddressRefused reports whether addr is one of the platform's own
 // addresses.
 func ownAddressRefused(addr netip.Addr) bool {
