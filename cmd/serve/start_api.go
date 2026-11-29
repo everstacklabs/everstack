@@ -537,6 +537,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Store managed mode in context so request-scoped components, including
 	// provider routing, use tenant bundles for both supported cloud topologies.
 	ctx, managedGateway := gatewayRuntimeContext(ctx, sharedMode)
+	credentialCipher, credentialErr := encryption.LoadCredentialCipher(managedGateway, apikeylib.GetSecret())
+	if credentialErr != nil {
+		return nil, fmt.Errorf("configure independent credential keyring: %w", credentialErr)
+	}
+
 	// Prometheus default registry (billing loss and stall signals) on its own
 	// listener, off the public API port. Opt-in via EVS_METRICS_ADDR.
 	metricsserver.StartFromEnv(ctx, "gateway")
@@ -2853,10 +2858,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// credential encryption. Its route was reserved before the generic /v1
 	// gateway so it cannot shadow native agent sessions.
 	if agentsDB != nil {
-		cipher, cipherErr := encryption.NewService(apikeylib.GetSecret())
+		cipher := credentialCipher
 		store, storeErr := openaiapi.NewPostgresStore(agentsDB)
-		if cipherErr != nil || storeErr != nil {
-			logger.WithFields("cipher_error", cipherErr, "store_error", storeErr).Warn("openai agents API unavailable")
+		if storeErr != nil {
+			logger.WithFields("store_error", storeErr).Warn("openai agents API unavailable")
 		} else {
 			var environmentManager openaiapi.EnvironmentManager
 			if sandboxMgr != nil && openaiapiexe.SupportedBackend(sandboxMgr.BackendName()) {

@@ -6,14 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jmoiron/sqlx"
 )
 
 // Installation represents a stored GitHub App installation.
@@ -101,12 +102,8 @@ func (s *Store) ensureDB() error {
 	return nil
 }
 
-func (s *Store) encryptionService() (*encryption.Service, error) {
-	secret := strings.TrimSpace(apikey.GetSecret())
-	if secret == "" {
-		return nil, fmt.Errorf("github: encryption secret is not configured")
-	}
-	return encryption.NewService(secret)
+func (s *Store) encryptionService() (*encryption.CredentialCipher, error) {
+	return encryption.LoadCredentialCipher(s.sharedGateway, apikey.GetSecret())
 }
 
 func wrapSchemaError(err error) error {
@@ -418,11 +415,11 @@ func (s *Store) UpsertTenantApp(ctx context.Context, tenantID string, appID int6
 	if err != nil {
 		return nil, err
 	}
-	privateKeyEncrypted, err := enc.Encrypt(privateKeyPEM)
+	privateKeyEncrypted, err := enc.EncryptFor(tenantID, encryption.Reference("github_apps", strconv.FormatInt(appID, 10), "private_key_encrypted"), privateKeyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("github: failed to encrypt app private key: %w", err)
 	}
-	webhookSecretEncrypted, err := enc.Encrypt(webhookSecret)
+	webhookSecretEncrypted, err := enc.EncryptFor(tenantID, encryption.Reference("github_apps", strconv.FormatInt(appID, 10), "webhook_secret_encrypted"), webhookSecret)
 	if err != nil {
 		return nil, fmt.Errorf("github: failed to encrypt webhook secret: %w", err)
 	}
@@ -511,11 +508,11 @@ func (s *Store) buildAppClient(rec *AppRecord) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	privateKeyPEM, err := enc.Decrypt(rec.PrivateKeyEncrypted)
+	privateKeyPEM, err := enc.DecryptFor(rec.TenantID, encryption.Reference("github_apps", strconv.FormatInt(rec.AppID, 10), "private_key_encrypted"), rec.PrivateKeyEncrypted)
 	if err != nil {
 		return nil, fmt.Errorf("github: failed to decrypt private key: %w", err)
 	}
-	webhookSecret, err := enc.Decrypt(rec.WebhookSecretEncrypted)
+	webhookSecret, err := enc.DecryptFor(rec.TenantID, encryption.Reference("github_apps", strconv.FormatInt(rec.AppID, 10), "webhook_secret_encrypted"), rec.WebhookSecretEncrypted)
 	if err != nil {
 		return nil, fmt.Errorf("github: failed to decrypt webhook secret: %w", err)
 	}

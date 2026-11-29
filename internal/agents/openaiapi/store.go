@@ -8,11 +8,12 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("openai agents resource not found")
-	ErrUnavailable   = errors.New("openai agents durable store unavailable")
-	ErrForbidden     = errors.New("openai agents action forbidden")
-	ErrInvalid       = errors.New("invalid openai agents request")
-	ErrCreatePending = errors.New("openai agents session creation outcome pending recovery")
+	ErrNotFound          = errors.New("openai agents resource not found")
+	ErrUnavailable       = errors.New("openai agents durable store unavailable")
+	ErrForbidden         = errors.New("openai agents action forbidden")
+	ErrInvalid           = errors.New("invalid openai agents request")
+	ErrCreatePending     = errors.New("openai agents session creation outcome pending recovery")
+	ErrConnectionChanged = errors.New("openai agents credentials changed concurrently; retry the update")
 	// ErrConnectionInUse guards the one destructive path that cannot be undone.
 	// Deleting a connection clears credential_ref and executor_credential_ref,
 	// and those are the only credentials that can tear a session down upstream
@@ -26,7 +27,9 @@ type Store interface {
 	CreateConnection(context.Context, Ownership, Connection, string, string) (*Connection, error)
 	ListConnections(context.Context, Ownership) ([]Connection, error)
 	GetConnection(context.Context, Ownership, string) (*Connection, error)
-	UpdateConnection(context.Context, Ownership, Connection, string, string) (*Connection, error)
+	// Nil credential arguments preserve the stored value atomically. Credential
+	// changes compare both stored values with Connection's original references.
+	UpdateConnection(context.Context, Ownership, Connection, *string, *string) (*Connection, error)
 	UpdateConnectionStatus(context.Context, Ownership, string, string, string) error
 	DeleteConnection(context.Context, Ownership, string) error
 	BeginSessionCreate(context.Context, Ownership, Session) (*Session, bool, error)
@@ -64,8 +67,8 @@ type RecoveryAuthorizer interface {
 }
 
 type Cipher interface {
-	Encrypt(string) (string, error)
-	Decrypt(string) (string, error)
+	EncryptFor(string, string, string) (string, error)
+	DecryptFor(string, string, string) (string, error)
 }
 
 type Upstream interface {

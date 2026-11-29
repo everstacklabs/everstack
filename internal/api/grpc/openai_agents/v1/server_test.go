@@ -57,8 +57,14 @@ func (s *stubStore) GetSession(context.Context, openaiapi.Ownership, string) (*o
 
 type stubCipher struct{}
 
-func (stubCipher) Encrypt(v string) (string, error) { return v, nil }
-func (stubCipher) Decrypt(v string) (string, error) { return v, nil }
+func (stubCipher) EncryptFor(_, _ string, v string) (string, error) { return v, nil }
+func (stubCipher) DecryptFor(_, _ string, v string) (string, error) { return v, nil }
+
+func TestCredentialConflictIsRetryable(t *testing.T) {
+	if got := connect.CodeOf(rpcError(openaiapi.ErrConnectionChanged)); got != connect.CodeAborted {
+		t.Fatalf("credential conflict code = %v, want aborted", got)
+	}
+}
 
 func authenticated(ctx context.Context) context.Context {
 	ctx = contextkeys.WithAuthenticatedAPIKey(ctx, "tenant", "hash")
