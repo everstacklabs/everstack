@@ -1,6 +1,7 @@
 package alerts
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -12,8 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/outboundguard"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/sirupsen/logrus"
 )
 
 // hookServer counts requests by path. /start redirects to *redirectTo; any
@@ -177,6 +180,15 @@ func TestAlertWebhookReachesPublicTargetsWhenPublicRequired(t *testing.T) {
 // Redirects are not followed, whatever their destination: the delivery fails
 // with a clear message and no second request is made.
 func TestAlertWebhookDoesNotFollowRedirects(t *testing.T) {
+	var logs bytes.Buffer
+	previous := logrus.StandardLogger().Out
+	logger.SetOutput(&logs)
+	t.Cleanup(func() { logger.SetOutput(previous) })
+	defer func() {
+		if strings.Contains(logs.String(), "redirect-secret") {
+			t.Fatal("redirect credentials leaked to logs")
+		}
+	}()
 	srv := newHookServer(t)
 	defer httpclient.SetPublicEndpointsForTest(true)()
 	useFakeDNS(t, map[string][]string{
@@ -192,7 +204,7 @@ func TestAlertWebhookDoesNotFollowRedirects(t *testing.T) {
 		"http://public-two.example/leak",
 	}
 	for _, target := range targets {
-		srv.redirectTo.Store(target)
+		srv.redirectTo.Store(target + "?api_key=redirect-secret")
 		err := sendTest("http://public.example/start", "")
 		if err == nil || !strings.Contains(err.Error(), "redirect") {
 			t.Fatalf("redirect to %s: err = %v, want a redirect failure", target, err)
@@ -241,5 +253,23 @@ func TestAlertWebhookStoredInvalidURL(t *testing.T) {
 	defer httpclient.SetPublicEndpointsForTest(true)()
 	for _, url := range []string{"ftp://hooks.customer.example/", "http://user:pw@hooks.customer.example/", "http:///nohost"} {
 		wantGeneric(t, url, sendTest(url, ""))
+	}
+}
+
+func TestAlertWebhookPreservesSelfHostedBasicAuth(t *testing.T) {
+	defer httpclient.SetPublicEndpointsForTest(false)()
+	var authorized atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		authorized.Store(ok && user == "receiver" && pass == "test-password")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	endpoint := strings.Replace(srv.URL, "http://", "http://receiver:test-password@", 1)
+	if err := sendTest(endpoint, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !authorized.Load() {
+		t.Fatal("receiver did not receive Basic authentication")
 	}
 }

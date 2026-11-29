@@ -226,3 +226,21 @@ func TestLifecycleWebhookSelfHosted(t *testing.T) {
 		t.Fatalf("self-hosted unreachable: stored error %v, want the detailed error", d.err)
 	}
 }
+
+func TestLifecycleWebhookPreservesSelfHostedBasicAuth(t *testing.T) {
+	defer httpclient.SetPublicEndpointsForTest(false)()
+	var authorized atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		authorized.Store(ok && user == "receiver" && pass == "test-password")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	endpoint := strings.Replace(srv.URL, "http://", "http://receiver:test-password@", 1)
+	if got := deliver(t, endpoint); got.err != nil {
+		t.Fatalf("delivery: %v", got)
+	}
+	if !authorized.Load() {
+		t.Fatal("receiver did not receive Basic authentication")
+	}
+}

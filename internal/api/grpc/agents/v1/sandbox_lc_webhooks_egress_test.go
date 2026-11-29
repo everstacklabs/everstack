@@ -18,12 +18,13 @@ import (
 func TestCreateLCWebhookValidatesURL(t *testing.T) {
 	invalid := []string{
 		"ftp://hooks.customer.example/",
-		"https://user:pw@hooks.customer.example/",
 		"https:///nohost",
 		"hooks.customer.example/no-scheme",
 		" https://hooks.customer.example/",
 	}
 	managedOnly := []string{
+		"https://user:pw@hooks.customer.example/",
+
 		"http://127.0.0.1:8080/hook",
 		"http://10.43.0.1/hook",
 		"http://169.254.169.254/latest/meta-data/",

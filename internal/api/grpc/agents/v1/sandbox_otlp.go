@@ -177,10 +177,10 @@ func (s *Server) HandleTestOTLPConfig(w http.ResponseWriter, r *http.Request) {
 
 	// Configs saved before save-time validation existed are checked here
 	// too. Failures before a response arrives are reported to the tenant
-	// without address or host detail on a managed gateway; the detail is
-	// logged.
+	// without address or host detail on a managed gateway. Logs omit raw
+	// transport errors, which can include credentials in the URL.
 	fail := func(err error) {
-		logger.WithFields("tenant_id", tenantID, "blocked", httpclient.EgressBlocked(err)).WithError(err).
+		logger.WithFields("tenant_id", tenantID, "blocked", httpclient.EgressBlocked(err)).
 			Warn("otlp: test export failed")
 		writeJSONError(w, http.StatusBadGateway, "OTLP test failed: "+httpclient.TenantEgressError(err).Error())
 	}
@@ -219,7 +219,7 @@ func (s *Server) HandleTestOTLPConfig(w http.ResponseWriter, r *http.Request) {
 		"endpoint":    cfg.Endpoint,
 	}
 	if httpclient.IsRedirectStatus(resp.StatusCode) {
-		logger.WithFields("tenant_id", tenantID, "status", resp.StatusCode, "location", resp.Header.Get("Location")).
+		logger.WithFields("tenant_id", tenantID, "status", resp.StatusCode).
 			Warn("otlp: test endpoint answered with a redirect, not followed")
 		result["error"] = "endpoint answered with a redirect; redirects are not followed"
 	}

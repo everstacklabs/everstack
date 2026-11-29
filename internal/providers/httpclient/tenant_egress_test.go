@@ -23,8 +23,6 @@ func TestValidateEgressURLShape(t *testing.T) {
 		{"ftp", "ftp://hooks.customer.example/", false},
 		{"file", "file:///etc/passwd", false},
 		{"gopher", "gopher://hooks.customer.example/", false},
-		{"userinfo", "https://user:pass@hooks.customer.example/", false},
-		{"user only", "https://user@hooks.customer.example/", false},
 		{"empty host", "https:///path", false},
 		{"port only", "https://:443/path", false},
 		{"leading space", " https://hooks.customer.example/", false},
@@ -133,5 +131,19 @@ func TestRefuseRedirects(t *testing.T) {
 		if got := IsRedirectStatus(code); got != want {
 			t.Errorf("IsRedirectStatus(%d) = %v, want %v", code, got, want)
 		}
+	}
+}
+
+func TestValidateEgressURLPreservesSelfHostedBasicAuth(t *testing.T) {
+	for _, managed := range []bool{true, false} {
+		restore := SetPublicEndpointsForTest(managed)
+		err := ValidateEgressURL("https://user:pass@hooks.customer.example/hook")
+		if managed && !errors.Is(err, ErrInvalidEgressURL) {
+			t.Errorf("managed userinfo must be rejected: %v", err)
+		}
+		if !managed && err != nil {
+			t.Errorf("self-hosted Basic authentication must remain available: %v", err)
+		}
+		restore()
 	}
 }

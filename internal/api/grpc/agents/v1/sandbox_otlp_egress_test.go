@@ -18,8 +18,10 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/outboundguard"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/sirupsen/logrus"
 )
 
 // otlpServer counts requests by path. /start/v1/traces redirects to
@@ -196,6 +198,15 @@ func TestOTLPTestReachesPublicTargetsWhenPublicRequired(t *testing.T) {
 }
 
 func TestOTLPTestDoesNotFollowRedirects(t *testing.T) {
+	var logs bytes.Buffer
+	previous := logrus.StandardLogger().Out
+	logger.SetOutput(&logs)
+	t.Cleanup(func() { logger.SetOutput(previous) })
+	defer func() {
+		if strings.Contains(logs.String(), "redirect-secret") {
+			t.Fatal("redirect credentials leaked to logs")
+		}
+	}()
 	srv := newOTLPServer(t)
 	otlpEgressMode(t, true)
 	otlpFakeDNS(t, map[string][]string{
@@ -206,7 +217,7 @@ func TestOTLPTestDoesNotFollowRedirects(t *testing.T) {
 
 	targets := []string{"http://169.254.169.254/latest/meta-data/", srv.URL + "/leak", "http://internal.example/leak", "http://public-two.example/leak"}
 	for _, target := range targets {
-		srv.redirectTo.Store(target)
+		srv.redirectTo.Store(target + "?api_key=redirect-secret")
 		code, out := runOTLPTest(t, "http://public.example/start", "")
 		if code != http.StatusOK || out["success"] != false || out["status_code"] != float64(302) {
 			t.Fatalf("redirect to %s: status %d body %v, want an unsuccessful 302", target, code, out)
@@ -246,14 +257,15 @@ func TestOTLPTestSelfHosted(t *testing.T) {
 func TestOTLPUpsertValidatesEndpoint(t *testing.T) {
 	invalid := []string{
 		"ftp://otlp.customer.example",
-		"https://user:pw@otlp.customer.example",
 		"https:///nohost",
 		"otlp.customer.example",
 		"https://otlp.customer.example?x=",
 		"https://otlp.customer.example/otlp?x=1",
 		"https://otlp.customer.example/#",
 	}
-	managedOnly := []string{"http://127.0.0.1:4318", "http://10.43.0.1:4318", "http://169.254.169.254", "http://[::1]:4318", "http://localhost:4318"}
+	managedOnly := []string{
+		"https://user:pw@otlp.customer.example",
+		"http://127.0.0.1:4318", "http://10.43.0.1:4318", "http://169.254.169.254", "http://[::1]:4318", "http://localhost:4318"}
 
 	for _, managed := range []bool{true, false} {
 		otlpEgressMode(t, managed)
@@ -303,5 +315,23 @@ func TestOTLPUpsertStoresAValidEndpoint(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOTLPTestPreservesSelfHostedBasicAuth(t *testing.T) {
+	otlpEgressMode(t, false)
+	var authorized atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		authorized.Store(ok && user == "receiver" && pass == "test-password")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	endpoint := strings.Replace(srv.URL, "http://", "http://receiver:test-password@", 1)
+	if code, out := runOTLPTest(t, endpoint, ""); code != 200 || out["success"] != true {
+		t.Fatalf("status %d: %v", code, out)
+	}
+	if !authorized.Load() {
+		t.Fatal("receiver did not receive Basic authentication")
 	}
 }

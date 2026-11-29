@@ -352,8 +352,8 @@ func (n *Notifier) deliverToEndpoint(ctx context.Context, ep Endpoint, event str
 			return
 		}
 		// The stored error is shown to the tenant in the deliveries list, so
-		// on a managed gateway it carries no address or host detail; the log
-		// line keeps the detail.
+		// on a managed gateway it carries no address or host detail. Logs omit
+		// raw transport errors, which can include credentials in the URL.
 		logStr := fmt.Sprintf("attempt %d: status %d", attempt+1, statusCode)
 		errStr := logStr
 		if err != nil {
@@ -363,7 +363,7 @@ func (n *Notifier) deliverToEndpoint(ctx context.Context, ep Endpoint, event str
 				errStr = fmt.Sprintf("attempt %d: %v", attempt+1, httpclient.TenantEgressError(err))
 			}
 		}
-		logger.WithFields("endpoint_id", ep.ID, "event", event, "attempt", attempt+1, "error", logStr,
+		logger.WithFields("endpoint_id", ep.ID, "event", event, "attempt", attempt+1, "status", statusCode,
 			"blocked", httpclient.EgressBlocked(err)).
 			Warn("lcwebhooks: delivery failed")
 		if attempt == len(delays)-1 {

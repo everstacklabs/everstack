@@ -210,10 +210,10 @@ func (n *NotificationRouter) sendViaWebhook(ctx context.Context, target *Notific
 	}
 	// Rows saved before save-time validation existed are checked here too.
 	// The returned errors reach the tenant (the test-notification reply), so
-	// on a managed gateway they carry no address or host detail; the detail
-	// is logged.
+	// on a managed gateway they carry no address or host detail. Logs omit
+	// raw transport errors, which can include credentials in the URL.
 	if err := httpclient.ValidateEgressURL(target.WebhookURL.String); err != nil {
-		logger.WithFields("target", target.Name, "target_id", target.ID).WithError(err).
+		logger.WithFields("target", target.Name, "target_id", target.ID).
 			Warn("alerts: webhook URL rejected")
 		return httpclient.TenantEgressError(err)
 	}
@@ -225,7 +225,7 @@ func (n *NotificationRouter) sendViaWebhook(ctx context.Context, target *Notific
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.WebhookURL.String, bytes.NewReader(payload))
 	if err != nil {
-		logger.WithFields("target", target.Name, "target_id", target.ID).WithError(err).
+		logger.WithFields("target", target.Name, "target_id", target.ID).
 			Warn("alerts: webhook request could not be built")
 		return httpclient.TenantEgressError(fmt.Errorf("create webhook request: %w", err))
 	}
@@ -246,14 +246,14 @@ func (n *NotificationRouter) sendViaWebhook(ctx context.Context, target *Notific
 	resp, err := n.httpClient.Do(req)
 	if err != nil {
 		logger.WithFields("target", target.Name, "target_id", target.ID, "blocked", httpclient.EgressBlocked(err)).
-			WithError(err).Warn("alerts: webhook delivery failed")
+			Warn("alerts: webhook delivery failed")
 		return httpclient.TenantEgressError(err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxWebhookDrainBytes))
 
 	if httpclient.IsRedirectStatus(resp.StatusCode) {
-		logger.WithFields("target", target.Name, "target_id", target.ID, "status", resp.StatusCode, "location", resp.Header.Get("Location")).
+		logger.WithFields("target", target.Name, "target_id", target.ID, "status", resp.StatusCode).
 			Warn("alerts: webhook answered with a redirect, not followed")
 		return fmt.Errorf("webhook returned redirect status %d; redirects are not followed", resp.StatusCode)
 	}

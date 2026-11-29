@@ -23,8 +23,8 @@ var ErrInvalidEgressURL = errors.New("invalid destination URL")
 
 // ValidateEgressURL checks a tenant-supplied destination URL (a webhook or a
 // telemetry endpoint) when it is saved and again before it is used: it must
-// parse, use http or https, name a host and carry no credentials. When public
-// endpoints are required it must also not name localhost or a literal
+// parse, use http or https, name a host. When public
+// endpoints are required it must carry no credentials and not name localhost or a literal
 // non-public address, using the outbound guard's own classification. This is
 // for an early, clear error; the guarded dialer remains the enforcement,
 // since a host name can resolve to anything.
@@ -60,7 +60,7 @@ func validateEgressURL(raw string) (*url.URL, error) {
 	default:
 		return nil, fmt.Errorf("%w: scheme must be http or https", ErrInvalidEgressURL)
 	}
-	if u.User != nil {
+	if u.User != nil && PublicEndpointsRequired() {
 		return nil, fmt.Errorf("%w: credentials in the URL are not allowed", ErrInvalidEgressURL)
 	}
 	host := u.Hostname()
