@@ -175,8 +175,7 @@ func (s *Service) ConfigureProvider(ctx context.Context, req ConfigureProviderRe
 	inputKey := strings.TrimSpace(req.APIKey)
 	if inputKey != "" && !isMaskedKeyPlaceholder(inputKey) {
 		// New API key provided - use it
-		// TODO: Encrypt API key before storing
-		// For now, we'll store it as-is (should be encrypted in production)
+		// The repository encrypts at rest; runtime configuration keeps plaintext.
 		encryptedKey = inputKey
 	} else if existingConfig != nil {
 		// No new API key provided - keep existing one

@@ -180,6 +180,7 @@ Get started:
 	rootCmd.AddCommand(backfill.New())
 	rootCmd.AddCommand(backfill.NewStorageCredentialBackfillCommand())
 	rootCmd.AddCommand(backfill.NewCredentialBackfillCommand())
+	rootCmd.AddCommand(backfill.NewProviderCredentialBackfillCommand())
 	rootCmd.AddCommand(backfill.NewManagedStorageDefaultBackfillCommand())
 	rootCmd.AddCommand(version.New())
 	rootCmd.AddCommand(updatecmd.New())

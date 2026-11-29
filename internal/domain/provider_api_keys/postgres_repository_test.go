@@ -39,10 +39,11 @@ func configKeyFor(secret string) *ProviderAPIKey {
 func TestUpsertConfigKeySkipsCredentialTheUserAlreadyManages(t *testing.T) {
 	repo, mock := mockRepository(t)
 
-	mock.ExpectExec("DELETE FROM provider_api_keys").
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery("SELECT EXISTS").
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT k.id").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "provider_config_id", "key_name", "key_encrypted", "weight", "is_active", "source", "rate_limit_tracking", "created_at", "updated_at", "organization_id"}).
+			AddRow("manual-id", "11111111-1111-1111-1111-111111111111", "User key", "sk-user-secret", 1, true, "manual", []byte("{}"), nowForTest(), nowForTest(), nil))
+	mock.ExpectCommit()
 
 	key := configKeyFor("sk-user-secret")
 	err := repo.UpsertConfigKey(context.Background(), key)
@@ -57,10 +58,10 @@ func TestUpsertConfigKeySkipsCredentialTheUserAlreadyManages(t *testing.T) {
 func TestUpsertConfigKeyStillSeedsAPlatformKey(t *testing.T) {
 	repo, mock := mockRepository(t)
 
-	mock.ExpectExec("DELETE FROM provider_api_keys").
-		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery("SELECT EXISTS").
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT k.id").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "provider_config_id", "key_name", "key_encrypted", "weight", "is_active", "source", "rate_limit_tracking", "created_at", "updated_at", "organization_id"}))
+	mock.ExpectCommit()
 	mock.ExpectQuery("INSERT INTO provider_api_keys").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).
 			AddRow("22222222-2222-2222-2222-222222222222", nowForTest(), nowForTest()))
@@ -112,8 +113,8 @@ func TestForOrgMethodsScopeByOwningOrganization(t *testing.T) {
 
 	t.Run("update", func(t *testing.T) {
 		repo, mock := mockRepository(t)
-		mock.ExpectExec(`UPDATE provider_api_keys AS k[\s\S]+FROM provider_configurations AS c\s+WHERE k\.id = \$1 AND c\.id = k\.provider_config_id AND c\.organization_id = \$8`).
-			WithArgs(keyID, sqlmock.AnyArg(), sqlmock.AnyArg(), 3, true, sqlmock.AnyArg(), sqlmock.AnyArg(), org).
+		mock.ExpectExec(`UPDATE provider_api_keys AS k[\s\S]+FROM provider_configurations AS c\s+WHERE k\.id = \$1 AND c\.id = k\.provider_config_id AND c\.organization_id = \$8 AND k\.provider_config_id = \$9`).
+			WithArgs(keyID, sqlmock.AnyArg(), sqlmock.AnyArg(), 3, true, sqlmock.AnyArg(), sqlmock.AnyArg(), org, cfgID).
 			WillReturnResult(sqlmock.NewResult(0, 0))
 		err := repo.UpdateForOrg(ctx, org, &ProviderAPIKey{ID: keyID, ProviderConfigID: cfgID, KeyName: "k", KeyEncrypted: "sk-x", Weight: 3, IsActive: true})
 		if !errors.Is(err, ErrKeyNotFound) {
