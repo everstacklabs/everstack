@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 )
 
 // WebhookExecutor executes functions by calling customer webhook endpoints.
@@ -22,14 +22,7 @@ type WebhookExecutor struct {
 // NewWebhookExecutor creates a new webhook executor.
 func NewWebhookExecutor() *WebhookExecutor {
 	return &WebhookExecutor{
-		client: &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				MaxIdleConns:        100,
-				MaxIdleConnsPerHost: 10,
-				IdleConnTimeout:     90 * time.Second,
-			},
-		},
+		client: newFunctionEgressClient(30 * time.Second),
 	}
 }
 
@@ -107,6 +100,8 @@ func (w *WebhookExecutor) Execute(ctx context.Context, execCtx *ExecutionContext
 	}
 
 	// Create a client with the specific timeout for this request
+	// Same guarded transport as the constructor client, so egress rules and
+	// pooled connections carry over; only the timeout differs.
 	client := &http.Client{
 		Timeout:   timeout,
 		Transport: w.client.Transport,
@@ -138,7 +133,7 @@ func (w *WebhookExecutor) Execute(ctx context.Context, execCtx *ExecutionContext
 	defer resp.Body.Close()
 
 	// Read response body
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
+	body, err := readFunctionResponse(resp.Body)
 	if err != nil {
 		return &ToolResult{
 			Success: false,
@@ -197,8 +192,11 @@ type WebhookPayload struct {
 
 // resolveWebhookURL rewrites localhost URLs to host.docker.internal when running
 // inside a Docker container, so that webhooks on the host machine are reachable.
+// It is a self-hosted convenience and does nothing when the gateway requires
+// public endpoints: there the egress guard refuses loopback anyway, and would
+// also refuse host.docker.internal, which resolves to a private address.
 func resolveWebhookURL(url string) string {
-	if !isRunningInDocker() {
+	if httpclient.PublicEndpointsRequired() || !runningInDocker() {
 		return url
 	}
 	// Replace localhost and 127.0.0.1 with host.docker.internal
@@ -208,6 +206,10 @@ func resolveWebhookURL(url string) string {
 	url = strings.Replace(url, "://127.0.0.1/", "://host.docker.internal/", 1)
 	return url
 }
+
+// runningInDocker is isRunningInDocker, swappable so tests can exercise the
+// Docker rewrite on a machine without /.dockerenv.
+var runningInDocker = isRunningInDocker
 
 // isRunningInDocker checks if the process is running inside a Docker container.
 func isRunningInDocker() bool {
