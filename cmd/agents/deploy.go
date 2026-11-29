@@ -3,12 +3,17 @@ package agents
 import (
 	"context"
 	"fmt"
+	"io"
+	"sort"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	gatewayv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"github.com/spf13/cobra"
 )
 
@@ -43,8 +48,8 @@ no-op. Changing any existing managed state requires --force; use
 			return runDeploy(cmd, dir, force, *options)
 		},
 	}
+	cmd.Flags().Bool("skip-model-check", false, "deploy without checking that the project's model is enabled for the organization")
 	cmd.Flags().BoolVar(&force, "force", false, "converge existing agent resources to this project, overwriting conflicting state")
-	addConnectionFlags(cmd, false, options)
 	return cmd
 }
 
@@ -60,6 +65,11 @@ func runDeploy(cmd *cobra.Command, dir string, force bool, options connectionOpt
 	if err != nil {
 		return err
 	}
+	if skip, _ := cmd.Flags().GetBool("skip-model-check"); skip {
+		// The caller knows the model routes (a custom model or an alias).
+	} else if err := preflightDeployModel(ctx, f, cmd.ErrOrStderr(), p.Config.Model); err != nil {
+		return err
+	}
 	if err := deployGraph(ctx, f, out, p, force); err != nil {
 		return err
 	}
@@ -70,6 +80,45 @@ func runDeploy(cmd *cobra.Command, dir string, force bool, options connectionOpt
 
 	fmt.Fprintf(out, "\nDeployed %s. Try it:\n  evs agents run %s \"hello\"\n", p.Config.Name, p.Config.Name)
 	return nil
+}
+
+func preflightDeployModel(ctx context.Context, factory *client.Factory, warnings io.Writer, model string) error {
+	resp, err := factory.Gateway().ListModels(ctx, connect.NewRequest(&gatewayv1.ListModelsRequest{}))
+	if err != nil {
+		fmt.Fprintf(warnings, "Warning: could not verify model routing before deploy: %s; continuing.\n", cmdutil.MapError(err))
+		return nil
+	}
+	routable := []string{}
+	seen := map[string]struct{}{}
+	for _, provider := range resp.Msg.GetProviders() {
+		for _, candidate := range provider.GetModels() {
+			if _, dup := seen[candidate]; dup {
+				continue
+			}
+			seen[candidate] = struct{}{}
+			routable = append(routable, candidate)
+		}
+	}
+	// The list is what the organization has enabled, which is narrower than
+	// what the gateway can route: it also accepts "@provider/model"
+	// references, custom models and catalog aliases, and matches names
+	// without regard to case. So only stop on a plain model name that
+	// matches nothing in a non-empty list; everything else is let through.
+	if len(routable) == 0 || strings.HasPrefix(model, "@") {
+		return nil
+	}
+	for _, candidate := range routable {
+		if strings.EqualFold(candidate, model) {
+			return nil
+		}
+	}
+	sort.Strings(routable)
+	if len(routable) > 5 {
+		routable = routable[:5]
+	}
+	return fmt.Errorf("model %q is not enabled for this organization; enabled models include: %s.\n"+
+		"Run `evs providers add <name>`, change `model:` in the project file, or pass --skip-model-check if you know it routes",
+		model, strings.Join(routable, ", "))
 }
 
 // checkDrift validates the structural deployment stamp. Exact desired-state

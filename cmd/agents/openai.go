@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	"github.com/spf13/cobra"
 )
@@ -28,7 +29,7 @@ func newOpenAIHTTP(options connectionOptions) (*openAIHTTP, error) {
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := cliruntime.Resolve(cliruntime.Overrides{APIURL: options.apiURL, APIKey: options.apiKey, TenantID: options.tenantID})
+	resolved, err := cmdutil.Resolve(options.command, cliruntime.Overrides{APIURL: options.apiURL, APIKey: options.apiKey, TenantID: options.tenantID})
 	if err != nil {
 		return nil, err
 	}

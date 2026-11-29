@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/client"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/spf13/cobra"
@@ -20,11 +21,11 @@ type connectionOptions struct {
 	apiURL   string
 	apiKey   string
 	tenantID string
+	command  *cobra.Command
 }
 
 // New creates the `evs agents` command group.
 func New() *cobra.Command {
-	options := &connectionOptions{}
 	cmd := &cobra.Command{
 		Use:   "agents",
 		Short: "Run and sync directory-based agents",
@@ -34,9 +35,15 @@ An agent project is a folder with agent.yaml, instructions.md, tools/ and
 skills/. Deploy it with ` + "`evs deploy`" + `; it becomes a regular platform agent
 (visible in the dashboard, running on the platform agent runtime).`,
 	}
-	addConnectionFlags(cmd, true, options)
+	options := &connectionOptions{command: cmd}
 
+	// `init` and `deploy` also live at the top level (`evs init`, `evs deploy`).
+	// They are registered here as well so the whole agent workflow is
+	// reachable under one group: `evs agents init|deploy|run|pull`.
+	cmd.AddCommand(newInitCmd())
+	cmd.AddCommand(newDeployCmd(options))
 	cmd.AddCommand(newRunCmd(options))
+	cmd.AddCommand(ManagementCommands(options)...)
 	cmd.AddCommand(newPullCmd(options))
 	cmd.AddCommand(newOpenAICmd(options))
 
@@ -67,7 +74,9 @@ func NewInit() *cobra.Command {
 
 // NewDeploy exposes `evs deploy` at the top level.
 func NewDeploy() *cobra.Command {
-	c := newDeployCmd(&connectionOptions{})
+	options := &connectionOptions{}
+	c := newDeployCmd(options)
+	options.command = c
 	c.SilenceUsage = true
 	c.SilenceErrors = true
 	return c
@@ -76,47 +85,39 @@ func NewDeploy() *cobra.Command {
 // requireFactory builds an authenticated client factory. Unlike `evs sites`,
 // every command here needs credentials.
 func requireFactory(options connectionOptions) (*client.Factory, error) {
-	resolved, err := cliruntime.Resolve(cliruntime.Overrides{
+	factory, _, err := cmdutil.NewFactory(options.command, cliruntime.Overrides{
 		APIURL:   options.apiURL,
 		APIKey:   options.apiKey,
 		TenantID: options.tenantID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return client.New(client.Options{
-		APIURL:            resolved.APIURL,
-		AccessToken:       resolved.AccessToken,
-		AccessTokenSource: resolved.AccessTokenSource,
-		APIKey:            resolved.APIKey,
-		OrgID:             resolved.OrgID,
-		TenantID:          resolved.TenantID,
-	}), nil
+	}, 0)
+	return factory, err
 }
 
 // findAgentByName lists agents (including hidden) and returns the one whose
 // name matches exactly, or nil.
 func findAgentByName(ctx context.Context, f *client.Factory, name string) (*agentsv1.AgentDefinition, error) {
-	limit := int32(500)
-	for offset := int32(0); ; offset += limit {
+	var found *agentsv1.AgentDefinition
+	err := cmdutil.Paginate(500, func(limit, offset int32) ([]*agentsv1.AgentDefinition, error) {
 		resp, err := f.Agents().ListAgents(ctx, connect.NewRequest(&agentsv1.ListAgentsRequest{
 			Limit:         &limit,
 			Offset:        &offset,
 			IncludeHidden: true,
 		}))
 		if err != nil {
-			return nil, client.MapError(err)
+			return nil, err
 		}
-		page := resp.Msg.GetAgents()
-		for _, a := range page {
-			if a.GetName() == name {
-				return a, nil
-			}
+		return resp.Msg.GetAgents(), nil
+	}, func(agent *agentsv1.AgentDefinition) bool {
+		if agent.GetName() == name {
+			found = agent
+			return false
 		}
-		if len(page) < int(limit) {
-			return nil, nil
-		}
+		return true
+	})
+	if err != nil {
+		return nil, err
 	}
+	return found, nil
 }
 
 func taskModeToProto(mode string) agentsv1.TaskPermissionMode {

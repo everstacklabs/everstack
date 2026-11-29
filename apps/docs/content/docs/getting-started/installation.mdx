@@ -50,7 +50,7 @@ The CLI is useful for CI/CD pipelines, scripted operations, evaluation runs, and
 brew install everstacklabs/tap/evs
 ```
 
-Upgrade later with `brew upgrade everstacklabs/tap/evs`.
+Upgrade later with `brew upgrade everstacklabs/tap/evs`. Homebrew also installs shell completions for bash, zsh and fish.
 
 ### Install script
 
@@ -98,6 +98,22 @@ Available versions are listed at
   copy in `~/.local/bin`, and puts that directory first on your `PATH`, so a new
   terminal runs the new copy. The old copy is no longer used.
 </Callout>
+
+**Update:**
+
+```bash
+evs update
+```
+
+`evs update` downloads the latest release, checks it against `SHA256SUMS.txt`, and replaces the binary in place. `evs update --check` only reports whether a newer version exists. If you installed with Homebrew, use `brew upgrade everstacklabs/tap/evs` instead.
+
+**Shell completion:**
+
+Homebrew sets this up for you. With the install script, run `evs completion --help` for the setup steps for bash, zsh, fish and PowerShell. For zsh, for example, add this line to `~/.zshrc`:
+
+```bash
+source <(evs completion zsh)
+```
 
 **Authenticate:**
 
