@@ -63,8 +63,8 @@ import (
 //     (e.g. user_ssh_keys.user_id="anonymous"), which
 //     then prevents auth lookups from matching real
 //     grants.
-//  3. ExtractUserID — gRPC metadata headers + API-key hash derivation
-//     for programmatic clients.
+//  3. ExtractUserID — the verified API-key principal for programmatic clients.
+//     Legacy hash-derived identities remain during the staged reader rollout.
 //  4. "admin" — last-resort fallback for unauthenticated internal
 //     callers (cron sweeps, idle reapers).
 func (s *Server) resolveUserID(ctx context.Context) string {
