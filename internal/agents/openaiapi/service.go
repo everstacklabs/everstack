@@ -692,26 +692,37 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	if err != nil {
 		return nil, err
 	}
-	owned, newlyOwned, ownershipErr := s.acquireSessionOwnership(ctx, o, id)
+	// Reject unusable credentials before acquiring a renewing lease, so a
+	// corrected connection can be reconciled immediately on the next read.
+	needsEnvironment := x.Environment.Type == "self_hosted" && x.SandboxID != "" && s.environments != nil
+	var executorSecret ConnectionSecret
+	validateCredentials := func() error {
+		if !needsEnvironment {
+			return nil
+		}
+		c, applicationSecret, credentialErr := s.connectionSecret(ctx, o, x.ConnectionID)
+		if credentialErr != nil || c.executorRef == "" {
+			if credentialErr == nil {
+				credentialErr = ErrUnavailable
+			}
+			return credentialErr
+		}
+		var decryptErr error
+		executorSecret, decryptErr = s.decryptSecret(o, c.ID, "executor_credential_ref", c.executorRef)
+		if decryptErr != nil {
+			return decryptErr
+		}
+		if strings.TrimSpace(executorSecret.ExecutorKey) == strings.TrimSpace(applicationSecret.APIKey) {
+			return fmt.Errorf("executor credential must differ from application credential: %w", ErrInvalid)
+		}
+		return nil
+	}
+	owned, newlyOwned, ownershipErr := s.acquireSessionOwnershipWithValidation(ctx, o, id, validateCredentials)
 	if ownershipErr != nil {
 		return nil, ownershipErr
 	}
 	if owned {
-		if newlyOwned && x.Environment.Type == "self_hosted" && x.SandboxID != "" && s.environments != nil {
-			c, applicationSecret, credentialErr := s.connectionSecret(ctx, o, x.ConnectionID)
-			if credentialErr != nil || c.executorRef == "" {
-				if credentialErr == nil {
-					credentialErr = ErrUnavailable
-				}
-				return nil, credentialErr
-			}
-			executorSecret, decryptErr := s.decryptSecret(o, c.ID, "executor_credential_ref", c.executorRef)
-			if decryptErr != nil {
-				return nil, decryptErr
-			}
-			if strings.TrimSpace(executorSecret.ExecutorKey) == strings.TrimSpace(applicationSecret.APIKey) {
-				return nil, fmt.Errorf("executor credential must differ from application credential: %w", ErrInvalid)
-			}
+		if newlyOwned && needsEnvironment {
 			if _, reconcileErr := s.environments.Reconcile(ownedContext(ctx, o), EnvironmentReconcileRequest{Ownership: o, LocalSessionID: id, UpstreamEnvironmentID: x.UpstreamEnvironmentID, SandboxID: x.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: x.Readiness, Lifetime: s.sessionOwnershipContext(id), FenceStartupTimeout: s.environmentTimeoutFence(o, id)}); reconcileErr != nil {
 				return nil, reconcileErr
 			}

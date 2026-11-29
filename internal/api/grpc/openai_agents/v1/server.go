@@ -89,6 +89,8 @@ func rpcError(err error) error {
 		code = connect.CodeFailedPrecondition
 	case errors.Is(err, openaiapi.ErrConnectionInUse):
 		code = connect.CodeFailedPrecondition
+	case errors.Is(err, openaiapi.ErrConnectionChanged):
+		code = connect.CodeAborted
 	case storage.IsCode(err, storage.ErrorUnauthorized):
 		code = connect.CodePermissionDenied
 	case errors.As(err, &quotaExceeded):

@@ -235,4 +235,14 @@ func TestGetSessionRejectsApplicationKeyInExecutorRole(t *testing.T) {
 	if environment.got.ExecutorAPIKey != "" {
 		t.Fatal("application credential was passed into sandbox reconciliation")
 	}
+	replacement := "distinct-executor-key"
+	if _, err := s.UpdateConnection(context.Background(), o, "connection", UpdateConnectionRequest{ExecutorKey: &replacement}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetSession(context.Background(), o, "session"); err != nil {
+		t.Fatalf("corrected credentials could not recover session: %v", err)
+	}
+	if environment.got.ExecutorAPIKey != replacement {
+		t.Fatal("rejected credential pair retained ownership and skipped later recovery")
+	}
 }
