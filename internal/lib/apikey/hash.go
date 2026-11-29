@@ -28,9 +28,11 @@ var (
 
 func loadSecret() {
 	// Explicit environment variables override the embedded/file default.
-	secretVal = strings.TrimSpace(os.Getenv("EVS_API_KEY_HASH_SECRET"))
+	// Legacy environment secrets were used byte-for-byte, including a final
+	// newline from a Secret file. Preserve those bytes during version-zero use.
+	secretVal = os.Getenv("EVS_API_KEY_HASH_SECRET")
 	if secretVal == "" {
-		secretVal = strings.TrimSpace(os.Getenv("EVS_SERVER_SECURITY_API_KEY_HASH_SECRET"))
+		secretVal = os.Getenv("EVS_SERVER_SECURITY_API_KEY_HASH_SECRET")
 	}
 	if secretVal == "" {
 		secretVal = strings.TrimSpace(viper.GetString("server.security.api_key_hash_secret"))
@@ -51,7 +53,7 @@ func loadSecret() {
 		}
 		for version, secret := range extra {
 			v, err := strconv.ParseInt(version, 10, 64)
-			if err != nil || v < 0 || v > 9007199254740991 || strconv.FormatInt(v, 10) != version || secret == "" || secret != strings.TrimSpace(secret) || (v == hashVersion && secret != secretVal) {
+			if err != nil || v < 0 || v > 9007199254740991 || strconv.FormatInt(v, 10) != version || secret == "" || (v == hashVersion && secret != secretVal) {
 				hashConfigErr = fmt.Errorf("invalid API key hash reader configuration")
 				return
 			}
@@ -59,7 +61,7 @@ func loadSecret() {
 		}
 	}
 	for version, secret := range readSecrets {
-		if version > 0 && (len(secret) < 32 || strings.Contains(secret, "change-me") || strings.Contains(secret, "${") || strings.HasPrefix(secret, "<")) {
+		if version > 0 && (len(secret) < 32 || secret != strings.TrimSpace(secret) || strings.Contains(secret, "change-me") || strings.Contains(secret, "${") || strings.HasPrefix(secret, "<")) {
 			hashConfigErr = fmt.Errorf("versioned API key hash secrets must be independent secrets of at least 32 bytes")
 			return
 		}

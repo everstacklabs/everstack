@@ -254,8 +254,61 @@ func TestDeploymentKeyHashRotationPreservesScopeExpiryAndRevocation(t *testing.T
 	if _, err := db.Exec(`INSERT INTO agent_deployment_keys(id,tenant_id,deployment_id,key_hash) VALUES ($1,'tenant','deployment','old')`, id); err != nil {
 		t.Fatal(err)
 	}
+	// The pre-rotation binary uses this exact strict SELECT * model. Applying
+	// the migration must leave its authentication and listing reads usable.
+	var legacy struct {
+		ID           string     `db:"id"`
+		TenantID     string     `db:"tenant_id"`
+		DeploymentID string     `db:"deployment_id"`
+		KeyHash      string     `db:"key_hash"`
+		KeyPrefix    string     `db:"key_prefix"`
+		Name         string     `db:"name"`
+		ExpiresAt    *time.Time `db:"expires_at"`
+		IsActive     bool       `db:"is_active"`
+		LastUsedAt   *time.Time `db:"last_used_at"`
+		CreatedAt    time.Time  `db:"created_at"`
+	}
+	if err := db.Get(&legacy, `SELECT * FROM agent_deployment_keys WHERE key_hash='old' AND is_active=TRUE`); err != nil || legacy.ID != id {
+		t.Fatal("migration broke the old deployment-key reader", err)
+	}
 	next := apikey.HashCandidate{Hash: "new", Version: 1}
 	old := apikey.HashCandidate{Hash: "old", Version: 0}
+	// Force several first-use requests to wait on the same key. Each must
+	// read the companion version after taking the lock, in a fresh snapshot.
+	tx, err := db.BeginTxx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`SELECT id FROM agent_deployment_keys WHERE id=$1 FOR UPDATE`, id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 6)
+	for range 6 {
+		go func() { _, err := store.GetKeyByHash(ctx, "new", next, old); done <- err }()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		if err := db.Get(&waiting, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'SELECT id FROM agent_deployment_keys%FOR UPDATE'`); err != nil {
+			t.Fatal(err)
+		}
+		if waiting == 6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("concurrent deployment upgrades did not wait for the key lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		if err := <-done; err != nil {
+			t.Fatal("concurrent deployment upgrade rejected a valid key", err)
+		}
+	}
 	key, err := store.GetKeyByHash(ctx, "new", next, old)
 	if err != nil || key.ID != id || key.TenantID != "tenant" || key.DeploymentID != "deployment" {
 		t.Fatal("deployment upgrade changed authority", err)

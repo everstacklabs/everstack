@@ -137,14 +137,25 @@ func (s *PostgresStore) UpdateDeployment(ctx context.Context, d *Deployment) err
 // ─── Keys ─────────────────────────────────────────────────────────────
 
 func (s *PostgresStore) CreateKey(ctx context.Context, key *DeploymentKey) error {
-	q := `
-		INSERT INTO agent_deployment_keys (
-			tenant_id, deployment_id, key_hash, key_prefix, name, expires_at, hash_version
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, created_at`
-	return s.db.QueryRowxContext(ctx, q,
-		key.TenantID, key.DeploymentID, key.KeyHash, key.KeyPrefix, key.Name, key.ExpiresAt, apikeylib.HashVersionFromContext(ctx),
-	).Scan(&key.ID, &key.CreatedAt)
+	q := `INSERT INTO agent_deployment_keys (tenant_id,deployment_id,key_hash,key_prefix,name,expires_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,created_at`
+	args := []interface{}{key.TenantID, key.DeploymentID, key.KeyHash, key.KeyPrefix, key.Name, key.ExpiresAt}
+	version := apikeylib.HashVersionFromContext(ctx)
+	if version == 0 {
+		return s.db.QueryRowxContext(ctx, q, args...).Scan(&key.ID, &key.CreatedAt)
+	}
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowxContext(ctx, q, args...).Scan(&key.ID, &key.CreatedAt); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_deployment_key_hash_versions(key_id,hash_version) VALUES ($1,$2)`, key.ID, version); err != nil {
+		return err
+	}
+	key.HashVersion = version
+	return tx.Commit()
 }
 
 func (s *PostgresStore) GetKeyByHash(ctx context.Context, hash string, candidates ...apikeylib.HashCandidate) (*DeploymentKey, error) {

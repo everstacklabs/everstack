@@ -32,7 +32,7 @@ func NewAPIKeyHashInventoryCommand() *cobra.Command {
 			}
 			rows := []count{}
 			err = conn.RW.SelectContext(ctx, &rows, `SELECT CASE WHEN surfaces IS NULL THEN 'api' ELSE 'bot' END AS kind,hash_version,NOT COALESCE(revoked,false) AS active,count(*) FROM api_keys GROUP BY 1,2,3
-                UNION ALL SELECT 'deployment',hash_version,is_active AND (expires_at IS NULL OR expires_at>now()),count(*) FROM agent_deployment_keys GROUP BY 1,2,3 ORDER BY 1,2,3`)
+                UNION ALL SELECT 'deployment',COALESCE(v.hash_version,0),k.is_active AND (k.expires_at IS NULL OR k.expires_at>now()),count(*) FROM agent_deployment_keys k LEFT JOIN agent_deployment_key_hash_versions v ON v.key_id=k.id GROUP BY 1,2,3 ORDER BY 1,2,3`)
 			if err != nil {
 				return fmt.Errorf("cannot inventory API key hash versions")
 			}

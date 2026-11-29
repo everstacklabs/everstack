@@ -58,6 +58,7 @@ func TestHashRotationRejectsInvalidConfiguration(t *testing.T) {
 		{"bad-version", "oops", "{}", "true", strings.Repeat("s", 40)},
 		{"negative", "-1", "{}", "true", strings.Repeat("s", 40)},
 		{"short", "1", "{}", "true", "short"},
+		{"new-whitespace", "1", "{}", "true", strings.Repeat("s", 40) + "\n"},
 		{"public-default", "1", "{}", "true", "change-me-in-production-use-a-random-64-char-hex-string"},
 		{"missing-identity", "1", "{}", "false", strings.Repeat("s", 40)},
 		{"invalid-json", "0", "[broken", "true", "legacy"},
@@ -72,6 +73,34 @@ func TestHashRotationRejectsInvalidConfiguration(t *testing.T) {
 			t.Setenv("EVS_API_KEY_STABLE_IDENTITY", tt.stable)
 			if ValidateHashConfiguration() == nil {
 				t.Fatal("invalid rollout accepted")
+			}
+		})
+	}
+}
+
+func TestHashRotationPreservesExactLegacyEnvironmentBytes(t *testing.T) {
+	for _, writer := range []string{"0", "1"} {
+		t.Run(writer, func(t *testing.T) {
+			resetHashSettings(t)
+			legacy := "legacy-secret-with-final-newline\n"
+			t.Setenv("EVS_API_KEY_HASH_SECRET", legacy)
+			if writer == "1" {
+				t.Setenv("EVS_API_KEY_HASH_SECRET", strings.Repeat("n", 40))
+				t.Setenv("EVS_API_KEY_HASH_WRITE_VERSION", "1")
+				t.Setenv("EVS_API_KEY_HASH_READ_SECRETS", `{"0":"legacy-secret-with-final-newline\n"}`)
+			}
+			if err := ValidateHashConfiguration(); err != nil {
+				t.Fatal(err)
+			}
+			want, _ := HashWithSecret("test-key", legacy)
+			found := false
+			for _, candidate := range HashCandidatesFromContext(context.Background(), "test-key") {
+				if candidate.Version == 0 && candidate.Hash == want {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("legacy environment bytes changed during migration")
 			}
 		})
 	}

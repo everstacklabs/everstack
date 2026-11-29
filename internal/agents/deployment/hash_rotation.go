@@ -15,22 +15,18 @@ func (s *PostgresStore) lookupVersionedKey(ctx context.Context, candidates []api
 	var args []interface{}
 	for _, c := range candidates {
 		n := len(args) + 1
-		predicates = append(predicates, fmt.Sprintf("(key_hash=$%d AND hash_version=$%d)", n, n+1))
+		predicates = append(predicates, fmt.Sprintf("(k.key_hash=$%d AND COALESCE(v.hash_version,0)=$%d)", n, n+1))
 		args = append(args, c.Hash, c.Version)
 	}
-	query := `SELECT * FROM agent_deployment_keys WHERE (` + strings.Join(predicates, " OR ") + `) AND is_active=TRUE AND (expires_at IS NULL OR expires_at>now())`
-	read := func(db sqlx.QueryerContext, lock bool) (*DeploymentKey, error) {
-		statement := query
-		if lock {
-			statement += " FOR UPDATE"
-		}
+	query := `SELECT k.*,COALESCE(v.hash_version,0) AS hash_version FROM agent_deployment_keys k LEFT JOIN agent_deployment_key_hash_versions v ON v.key_id=k.id WHERE (` + strings.Join(predicates, " OR ") + `) AND k.is_active=TRUE AND (k.expires_at IS NULL OR k.expires_at>now())`
+	read := func(db sqlx.QueryerContext) (*DeploymentKey, error) {
 		var row DeploymentKey
-		if err := sqlx.GetContext(ctx, db, &row, statement, args...); err != nil {
+		if err := sqlx.GetContext(ctx, db, &row, query, args...); err != nil {
 			return nil, errors.New("deployment key unavailable or invalid")
 		}
 		return &row, nil
 	}
-	row, err := read(s.db, false)
+	row, err := read(s.db)
 	if err != nil {
 		return nil, err
 	}
@@ -43,12 +39,22 @@ func (s *PostgresStore) lookupVersionedKey(ctx context.Context, candidates []api
 		return nil, errors.New("deployment key upgrade unavailable")
 	}
 	defer tx.Rollback()
-	row, err = read(tx, true)
+	// Lock the key before a fresh statement reads the companion version. A
+	// joined SELECT started before the lock wait can retain an old join snapshot.
+	var locked string
+	if err := tx.GetContext(ctx, &locked, `SELECT id FROM agent_deployment_keys WHERE id=$1 FOR UPDATE`, row.ID); err != nil {
+		return nil, errors.New("deployment key upgrade unavailable")
+	}
+	row, err = read(tx)
 	if err != nil {
 		return nil, err
 	}
 	if row.HashVersion < writer.Version {
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_deployment_keys SET key_hash=$2,hash_version=$3 WHERE id=$1`, row.ID, writer.Hash, writer.Version); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_deployment_keys SET key_hash=$2 WHERE id=$1`, row.ID, writer.Hash); err != nil {
+			return nil, errors.New("deployment key upgrade unavailable")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_deployment_key_hash_versions (key_id,hash_version) VALUES ($1,$2)
+         ON CONFLICT (key_id) DO UPDATE SET hash_version=EXCLUDED.hash_version WHERE agent_deployment_key_hash_versions.hash_version < EXCLUDED.hash_version`, row.ID, writer.Version); err != nil {
 			return nil, errors.New("deployment key upgrade unavailable")
 		}
 		row.KeyHash, row.HashVersion = writer.Hash, writer.Version
