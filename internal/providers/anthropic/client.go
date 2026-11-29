@@ -29,6 +29,7 @@ type Provider struct {
 	version string
 	client  *http.Client
 	models  map[string]struct{}
+	name    string
 
 	// unaryClient serves non-streaming calls. It omits the shared transport's
 	// ResponseHeaderTimeout, which would otherwise cap total generation time,
@@ -62,15 +63,24 @@ func NewProvider(cfg Config) *Provider {
 	if cli.Transport == nil {
 		cli.Transport = http.DefaultTransport
 	}
-	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "anthropic")
+	name := strings.TrimSpace(cfg.ProviderName)
+	if name == "" {
+		name = "anthropic"
+	}
+	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, name)
 
 	unary := clientx.Unary()
-	unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, "anthropic")
+	unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, name)
 
-	return &Provider{baseURL: base, apiKey: cfg.APIKey, version: ver, client: cli, unaryClient: unary, models: m}
+	return &Provider{baseURL: base, apiKey: cfg.APIKey, version: ver, client: cli, unaryClient: unary, models: m, name: name}
 }
 
-func (p *Provider) Name() string { return "anthropic" }
+func (p *Provider) Name() string {
+	if p.name == "" {
+		return "anthropic"
+	}
+	return p.name
+}
 
 func (p *Provider) SupportsModel(model string) bool {
 	_, ok := p.models[strings.ToLower(model)]
@@ -492,7 +502,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	// Observability: log outgoing provider request
 	cid := correlation.GetCorrelationID(ctx)
 	logger.WithFields(
-		"provider", "anthropic",
+		"provider", p.Name(),
 		"endpoint", p.messagesURL(),
 		"model", req.Model,
 		"stream", false,
@@ -505,7 +515,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	defer resp.Body.Close()
 
 	// Capture and monitor rate limit information
-	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "anthropic", req.Model)
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model)
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
 	if resp.StatusCode >= 400 {
@@ -605,7 +615,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	defer resp.Body.Close()
 
 	// Capture and monitor rate limit information for streaming
-	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "anthropic", req.Model)
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model)
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
 	if resp.StatusCode >= 400 {

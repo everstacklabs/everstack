@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,6 +56,11 @@ type Configuration struct {
 	EnabledModelsJSON  []byte `db:"enabled_models"`
 	CustomSettingsJSON []byte `db:"custom_settings"`
 }
+
+// ErrNotFound reports that no provider configuration matched. The
+// tenant-scoped lookups return it for rows another tenant or the platform
+// owns, so callers cannot tell "foreign" from "missing".
+var ErrNotFound = errors.New("provider configuration not found")
 
 // TrialProviderName is the provider_name the model trial's row is stored
 // under (docs/design/free-trial-onboarding.md 3.1). No provider factory
@@ -682,6 +688,57 @@ func (r *Repository) GetForOrg(ctx context.Context, orgID, providerName string) 
 		return nil, fmt.Errorf("failed to unmarshal JSONB: %w", err)
 	}
 	return &config, nil
+}
+
+// GetByIDForOrg fetches a provider configuration by id, only when orgID owns
+// it. Rows owned by another tenant or by the platform (organization_id NULL)
+// return ErrNotFound, exactly like an id that does not exist.
+func (r *Repository) GetByIDForOrg(ctx context.Context, orgID, id string) (*Configuration, error) {
+	if orgID == "" {
+		return nil, fmt.Errorf("org id is required")
+	}
+	query := `
+		SELECT id, organization_id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
+		       enabled_models, custom_base_url, custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		       COALESCE(catalog_status, '') as catalog_status,
+		       COALESCE(is_from_catalog, false) as is_from_catalog,
+		       catalog_synced_at, deprecated_at,
+		       COALESCE(provider_type, 'static') as provider_type,
+		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
+		       discovery_api_endpoint,
+		       last_used_at
+		FROM provider_configurations
+		WHERE organization_id = $1 AND id = $2
+	`
+	var config Configuration
+	if err := r.db.GetContext(ctx, &config, query, orgID, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("failed to get provider configuration: %w", err)
+	}
+	if err := config.unmarshalJSONB(); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal JSONB: %w", err)
+	}
+	return &config, nil
+}
+
+// EffectiveBaseURL is the upstream base URL the gateway calls for a
+// configuration: the custom base URL when set, else the catalog default.
+func EffectiveBaseURL(custom *string, catalogDefault string) string {
+	if custom != nil {
+		if v := strings.TrimSpace(*custom); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(catalogDefault)
+}
+
+// BaseURLChanged reports whether moving from stored to requested changes the
+// host a stored credential would be sent to. Unset and the catalog default
+// are the same host; any other difference counts as a change.
+func BaseURLChanged(stored, requested *string, catalogDefault string) bool {
+	return EffectiveBaseURL(stored, catalogDefault) != EffectiveBaseURL(requested, catalogDefault)
 }
 
 // ExistsForOrg reports whether a tenant has configured a given provider.

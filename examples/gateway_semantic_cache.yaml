@@ -14,6 +14,7 @@ server:
       - "http://localhost:5173"
       - "http://localhost:8089"
       - "http://localhost:8089"
+      - "https://gateway.example.test"
     allowed_methods:
       - "GET"
       - "POST"

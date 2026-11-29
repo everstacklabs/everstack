@@ -1,5 +1,6 @@
-# Verified 2026-09-29.
+# Verified 2026-11-24.
 # Source: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
+# Source: https://platform.claude.com/docs/en/about-claude/pricing
 name: "claude-sonnet-5-5"
 display_name: "Claude Sonnet 5.5"
 family: "claude-sonnet"
@@ -8,7 +9,7 @@ release_date: "2026-09-28"
 cost:
   input_per_1k: 0.002
   output_per_1k: 0.01
-  cache_read_per_1k: 0.0002
+  cache_read_per_1k: 0.0001
   cache_write_per_1k: 0.0025
   cache_write_1h_per_1k: 0.004
 limits:

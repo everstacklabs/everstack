@@ -21,7 +21,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -194,38 +193,39 @@ var (
 // primary if unset (CE single-binary mode where both DBs collapse).
 var cookieSessionAuthDB *sqlx.DB
 
-func databaseDependencyChecks(config *validator.Config) []api.DependencyCheck {
+// dependencyPools are the gateway's already-open database pools. Readiness
+// pings these instead of dialling a fresh connection on every probe, which
+// cost a TCP+auth handshake per check and could exhaust server connection
+// slots under frequent probes.
+type dependencyPools struct {
+	Primary   *sqlx.DB // postgres (or single-mode clickhouse)
+	Analytics *sqlx.DB // clickhouse in hybrid mode
+}
+
+func databaseDependencyChecks(config *validator.Config, pools dependencyPools) []api.DependencyCheck {
 	if config == nil || config.Database == nil {
 		return nil
 	}
 
-	newCheck := func(name string, dbType database.Type, dsn string, required bool) api.DependencyCheck {
+	newCheck := func(name string, pool *sqlx.DB, required bool) api.DependencyCheck {
 		return api.DependencyCheck{
 			Name:     name,
 			Required: required,
 			Check: func(ctx context.Context) error {
-				if strings.TrimSpace(dsn) == "" {
-					return fmt.Errorf("%s DSN is not configured", name)
+				if pool == nil {
+					return fmt.Errorf("%s connection pool not initialized", name)
 				}
 				pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 				defer cancel()
-				conn, err := database.Open(pingCtx, database.Config{Type: dbType, DSN: dsn})
-				if err != nil {
-					return err
-				}
-				defer conn.Close(pingCtx)
-				if conn.RW == nil {
-					return fmt.Errorf("%s connection not initialized", name)
-				}
-				return conn.RW.PingContext(pingCtx)
+				return pool.PingContext(pingCtx)
 			},
 		}
 	}
 
 	if strings.EqualFold(config.Database.Mode, "hybrid") {
 		return []api.DependencyCheck{
-			newCheck("postgres", database.TypePostgres, database.PostgresDSN(config), true),
-			newCheck("clickhouse", database.TypeClickHouse, database.ClickHouseDSN(config), !config.Database.ClickHouse.Optional),
+			newCheck("postgres", pools.Primary, true),
+			newCheck("clickhouse", pools.Analytics, !config.Database.ClickHouse.Optional),
 		}
 	}
 
@@ -233,14 +233,14 @@ func databaseDependencyChecks(config *validator.Config) []api.DependencyCheck {
 	case "memory":
 		return nil
 	case "clickhouse":
-		return []api.DependencyCheck{newCheck("clickhouse", database.TypeClickHouse, database.ClickHouseDSN(config), true)}
+		return []api.DependencyCheck{newCheck("clickhouse", pools.Primary, true)}
 	default:
-		return []api.DependencyCheck{newCheck("postgres", database.TypePostgres, database.PostgresDSN(config), true)}
+		return []api.DependencyCheck{newCheck("postgres", pools.Primary, true)}
 	}
 }
 
-func gatewayDependencyChecks(config *validator.Config, redisClient *cache.RedisClient) []api.DependencyCheck {
-	checks := databaseDependencyChecks(config)
+func gatewayDependencyChecks(config *validator.Config, pools dependencyPools, redisClient *cache.RedisClient) []api.DependencyCheck {
+	checks := databaseDependencyChecks(config, pools)
 	if config == nil || config.Cache == nil || !config.Cache.Redis.Required {
 		return checks
 	}
@@ -1659,7 +1659,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Transactional dependencies participate in readiness. Optional analytics
 	// dependencies remain visible at /debug/health/dependencies but do not take
 	// customer APIs out of service.
-	apis.SetDependencies(gatewayDependencyChecks(config, redisClient))
+	var readinessPools dependencyPools
+	if initRes != nil {
+		if initRes.Primary != nil {
+			readinessPools.Primary = initRes.Primary.RW
+		}
+		readinessPools.Analytics = initRes.Analytics
+	}
+	apis.SetDependencies(gatewayDependencyChecks(config, readinessPools, redisClient))
+	globalShutdownDrainTimeout = shutdownDrainTimeoutFromConfig(config)
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
 	serviceRegistry := registry.New()
@@ -1837,39 +1845,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	// Warm the fast-path router cache after gateway server is initialized
+	// The fast-path router cache is not warmed with provider instances: the
+	// router resolves from its own bundle's registry only (see
+	// gw.Router.ResolveWithContext), so a process-wide cache of instances
+	// would serve one bundle's credentials to every router.
 	if config.Features.FastPath.Enabled {
 		if engine := fastpath.GetGlobalEngine(); engine != nil {
-			router := gwServer.GetRouter(ctx)
 			registry := gwServer.GetRegistry(ctx)
-
-			if router != nil && registry != nil {
-				// Create warming function that extracts routes from the gateway
-				warmFn := func() map[string]fastpath.RouteInfo {
-					routes := make(map[string]fastpath.RouteInfo)
-
-					// Get all providers from registry
-					for providerName, provider := range registry.All() {
-						// For each provider, we need to discover which models it supports
-						// This is done by checking the provider's catalog or configuration
-
-						// Add provider info
-						routes[providerName] = fastpath.RouteInfo{
-							ProviderName: providerName,
-							ModelName:    providerName, // Use provider name as fallback
-							IsCustom:     false,
-							Provider:     provider,
-						}
-					}
-
-					return routes
-				}
-
-				engine.WarmRouterCache(warmFn)
-				logger.WithFields(
-					"models_cached", engine.RouterCache().Size(),
-				).Info("Router cache warmed successfully")
-			}
 
 			// Pre-warm HTTP connections to providers if enabled
 			if config.Features.FastPath.ConnectionPool.PrewarmOnStartup && registry != nil {
@@ -3110,7 +3092,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					logger.WithFields("error", memErr.Error()).Warn("memory: pgvector store init failed — memory tools disabled")
 				} else {
 					memStore = store
-					memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
+					memEmbedder = memory.NewEmbedder(gwServer)
 					logger.WithFields("backend", backend, "default_model", memDefaultModel, "default_dimension", memDefaultDim, "models", len(memoryCfg.EmbeddingModels)).
 						Info("memory backend initialized")
 				}
@@ -3124,7 +3106,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Warn("memory: qdrant health check failed — memory tools may not work")
 			}
 			memStore = store
-			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
+			memEmbedder = memory.NewEmbedder(gwServer)
 			logger.WithFields("backend", backend, "address", qdrantAddr, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
 				Info("memory backend initialized")
 		case "pinecone":
@@ -3140,7 +3122,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Warn("memory: pinecone health check failed — memory tools may not work")
 			}
 			memStore = store
-			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
+			memEmbedder = memory.NewEmbedder(gwServer)
 			logger.WithFields("backend", backend, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
 				Info("memory backend initialized")
 		case "weaviate":
@@ -3154,7 +3136,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Warn("memory: weaviate health check failed — memory tools may not work")
 			}
 			memStore = store
-			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
+			memEmbedder = memory.NewEmbedder(gwServer)
 			logger.WithFields("backend", backend, "url", weaviateCfg.URL, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
 				Info("memory backend initialized")
 		default:
@@ -4030,8 +4012,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	// Mount SSE streaming route for curl testing
-	path, h := gwServer.SSEChatHandler()
+	// Mount SSE streaming route for curl testing. The handler itself checks
+	// nothing and spends provider credits, so it only runs for a verified
+	// caller. Today the /v1 prefix shadows it; this keeps it closed if that
+	// ever changes.
+	path, sseChat := gwServer.SSEChatHandler()
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !contextkeys.HasVerifiedTenantPrincipal(r.Context()) {
+			http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
+			return
+		}
+		sseChat.ServeHTTP(w, r)
+	})
 	apis.RegisterHandlerOnPrefix(path, h)
 	router.Handle(path, h)
 
@@ -4198,88 +4190,8 @@ func shouldStartSelfHostedCloudLicensing(managedGateway bool) bool {
 const eventsDrainTimeout = 5 * time.Second
 
 func shutdownServer(ctx context.Context, server *http.Server) error {
-	// Shut down sandbox proxy first (before agents, so in-flight proxy requests drain)
-	if globalSandboxProxyShutdown != nil {
-		fmt.Printf("[Shutdown] Shutting down sandbox proxy...\n")
-		if err := globalSandboxProxyShutdown(ctx); err != nil {
-			logger.WithFields("error", err.Error()).Warn("Error shutting down sandbox proxy")
-		}
-	}
-
-	// Gracefully shut down agent sessions (checkpoint in-flight turns)
-	if globalAgentsShutdown != nil {
-		fmt.Printf("[Shutdown] Shutting down agent sessions...\n")
-		if err := globalAgentsShutdown(ctx); err != nil {
-			logger.WithFields("error", err.Error()).Warn("Error shutting down agent sessions")
-		}
-	}
-
-	// Shutdown OTEL and collector
-	if globalOTELShutdown != nil {
-		fmt.Printf("[Shutdown] Shutting down OpenTelemetry...\n")
-		globalOTELShutdown()
-	}
-	if globalCollectorShutdown != nil {
-		fmt.Printf("[Shutdown] Shutting down embedded collector...\n")
-		if err := globalCollectorShutdown(); err != nil {
-			logger.WithFields("error", err.Error()).Warn("Error shutting down collector")
-		}
-	}
-
-	err := server.Shutdown(ctx)
-	shutdownBudgetSpent := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
-	if shutdownBudgetSpent {
-		// Requests still running when the budget ran out (a long function
-		// call, a streaming completion) would otherwise keep running while the
-		// environments under them are removed and the process exits, and a
-		// function call cut off that way is never recorded. Close cancels
-		// their contexts so they end now and are recorded as failed.
-		logger.WithFields("error", err.Error()).Warn("requests were still running when the shutdown budget ran out; stopping them")
-		if closeErr := server.Close(); closeErr != nil {
-			logger.WithFields("error", closeErr.Error()).Warn("Error closing remaining connections")
-		}
-	}
-	// Function executions have now drained up to the HTTP shutdown deadline.
-	// Environment cleanup gets a fresh budget because ctx may already be
-	// expired. This call is synchronous so the process cannot exit while its
-	// function containers are still being removed.
-	if globalFunctionsShutdown != nil {
-		fmt.Printf("[Shutdown] Shutting down function environments and sandboxes...\n")
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		if cleanupErr := globalFunctionsShutdown(cleanupCtx); cleanupErr != nil {
-			logger.WithFields("error", cleanupErr.Error()).Warn("Error shutting down function environments and sandboxes")
-		}
-		cancel()
-	}
-	// The bot-activity flush and the event-writer drain are independent, so
-	// they run together: one after the other, their worst cases (15 s and
-	// eventsDrainTimeout) on top of the drains above overran the pod's
-	// termination grace period, and the last one was cut off by SIGKILL.
-	var flushes sync.WaitGroup
-	if globalActivityRecorder != nil {
-		flushes.Add(1)
-		go func() {
-			defer flushes.Done()
-			flushCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			if flushErr := globalActivityRecorder.Stop(flushCtx); flushErr != nil {
-				logger.WithError(flushErr).Warn("bot activity shutdown flush did not finish")
-			}
-		}()
-	}
-	if globalEventsShutdown != nil {
-		flushes.Add(1)
-		go func() {
-			defer flushes.Done()
-			drainCtx, cancel := context.WithTimeout(context.Background(), eventsDrainTimeout)
-			defer cancel()
-			if drainErr := globalEventsShutdown(drainCtx); drainErr != nil {
-				logger.WithFields("error", drainErr.Error()).Error("event writer drain failed; buffered events lost")
-			}
-		}()
-	}
-	flushes.Wait()
-	if err != nil && !shutdownBudgetSpent {
+	// Order and budgets live in shutdown.go: HTTP drain first, telemetry last.
+	if err := runShutdownPhases(ctx, gatewayShutdownPhases(server, globalShutdownDrainTimeout)); err != nil {
 		return fmt.Errorf("could not shutdown gracefully: %w", err)
 	}
 	logger.New().Info("server shutdown gracefully")

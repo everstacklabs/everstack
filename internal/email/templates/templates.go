@@ -12,11 +12,27 @@ import (
 	"github.com/everstacklabs/everstack/internal/email/types"
 )
 
+// optionalTemplateSets holds template sets that register themselves from
+// their own file with registerTemplateSet, so no other file names them and
+// the file can be left out of a build. They are filled by package-level
+// variable initialisers, which all run before init.
+var optionalTemplateSets []map[types.EmailType]*EmailTemplate
+
+func registerTemplateSet(set map[types.EmailType]*EmailTemplate) bool {
+	optionalTemplateSets = append(optionalTemplateSets, set)
+	return true
+}
+
 // init prepends darkModeStyleBlock to every template's <head> so callers
 // don't have to think about it. Templates that have no <head> are left alone.
 func init() {
 	for typ, tmpl := range accountTemplates {
 		emailTemplates[typ] = tmpl
+	}
+	for _, set := range optionalTemplateSets {
+		for typ, tmpl := range set {
+			emailTemplates[typ] = tmpl
+		}
 	}
 	for _, tmpl := range emailTemplates {
 		tmpl.HTMLTemplate = logoTag.ReplaceAllStringFunc(tmpl.HTMLTemplate, func(tag string) string {

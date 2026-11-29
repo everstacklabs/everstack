@@ -151,6 +151,7 @@ func TestBuildRuntimeEnvScript_AnonymousWithoutManagedInstanceGetsNothing(t *tes
 
 	plain := httptest.NewRequest(http.MethodGet, "https://unknown.eu-gra-1.everstack.ai/login", nil)
 	spoofed := httptest.NewRequest(http.MethodGet, "https://unknown.eu-gra-1.everstack.ai/login", nil)
+	spoofed.Header.Set("X-Forwarded-Host", "prod-a1b2c3.eu-gra-1.everstack.ai")
 	spoofed.Header.Set("X-Tenant-Id", "instance-1")
 	spoofed.AddCookie(&http.Cookie{Name: "es_tenant_session", Value: "x"})
 	for name, req := range map[string]*http.Request{

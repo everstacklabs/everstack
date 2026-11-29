@@ -1,6 +1,7 @@
 package serverauth
 
 import (
+	"errors"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -46,6 +47,10 @@ func TestMCPRestrictedKeyCannotListOrCallADK(t *testing.T) {
 
 func TestHostedADKDepthGapDocumented(t *testing.T) {
 	data, err := os.ReadFile("../../../docs/design/personal-bots-gateway-2026-11-09.md")
+	if errors.Is(err, os.ErrNotExist) {
+		// docs/design is not part of the published tree.
+		t.Skip("design doc not present in this tree")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

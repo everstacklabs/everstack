@@ -224,11 +224,11 @@ func TestHandlerRecordsRaceAndFailedPrimary(t *testing.T) {
 	}
 }
 
-// A stream that fails part way after generating tokens and is taken over by
-// a fallback whose configured retries repeat a failing target: the failed
-// stream is a charged failed_fallback, the failed first try of the retried
-// target is a failed_fallback, its repeat a retry, and the served fallback
-// is charged.
+// A stream whose first try fails before sending anything and is taken over
+// by a fallback whose configured retries repeat a failing target: the failed
+// first try is an uncharged failed_fallback (it generated nothing), the
+// failed first try of the retried target is a failed_fallback, its repeat a
+// retry, and the served fallback is charged.
 func TestHandlerRecordsStreamFallbackAndRetry(t *testing.T) {
 	sink := newAttemptSink()
 	s := attemptServer(t, sink,
@@ -236,7 +236,7 @@ func TestHandlerRecordsStreamFallbackAndRetry(t *testing.T) {
 			{Name: "retrying", Priority: 1, Strategy: "priority", Models: models("m-b"), MaxAttempts: 2},
 			{Name: "last", Priority: 2, Strategy: "priority", Models: models("m-c")},
 		},
-		&scriptedModel{name: "pp", model: "m-primary", streamFailAfterContent: true},
+		&scriptedModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")},
 		&scriptedModel{name: "pb", model: "m-b", fail: errors.New("upstream temporarily unavailable")},
 		&scriptedModel{name: "pc", model: "m-c"},
 	)
@@ -245,8 +245,35 @@ func TestHandlerRecordsStreamFallbackAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := sink.byModel()
+	if want := []string{billingmeter.RoleFailedFallback}; !equalStrings(got["m-primary"], want) {
+		t.Fatalf("primary = %v, want %v", got["m-primary"], want)
+	}
 	if want := []string{billingmeter.RoleFailedFallback, billingmeter.RoleRetry}; !equalStrings(got["m-b"], want) {
 		t.Fatalf("retried target = %v, want %v", got["m-b"], want)
+	}
+}
+
+// A stream that breaks after content reached the client ends there, even
+// with fallback configured: it is charged for the tokens it generated and no
+// fallback target is dispatched.
+func TestHandlerStreamBrokenAfterContentEndsWithoutFallback(t *testing.T) {
+	sink := newAttemptSink()
+	fallback := &scriptedModel{name: "pb", model: "m-b"}
+	s := attemptServer(t, sink,
+		[]validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", Models: models("m-b")}},
+		&scriptedModel{name: "pp", model: "m-primary", streamFailAfterContent: true},
+		fallback,
+	)
+	ctx := contextkeys.WithTenantID(context.Background(), "tenant-1")
+	if err := processChatCompletion(ctx, s, chatReq("m-primary", true), func(*pb.ChatCompletionResponse) error { return nil }); err == nil {
+		t.Fatal("the broken stream must surface its error")
+	}
+	got := sink.byModel()
+	if p := got["m-primary"]; len(p) != 1 || !strings.HasSuffix(p[0], "+charged") {
+		t.Fatalf("primary = %v, want one charged attempt", p)
+	}
+	if fallback.calls != 0 || len(got["m-b"]) != 0 {
+		t.Fatalf("fallback dispatched after content was delivered: calls=%d attempts=%v", fallback.calls, got["m-b"])
 	}
 }
 

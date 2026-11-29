@@ -289,6 +289,16 @@ func newTransportPair(t *testing.T, handler http.Handler) *transportPair {
 	return pair
 }
 
+func withoutOutPayload(events []statsEvent) []statsEvent {
+	var kept []statsEvent
+	for _, e := range events {
+		if e.Kind != "out-payload" {
+			kept = append(kept, e)
+		}
+	}
+	return kept
+}
+
 // compare runs call over both transports and requires the caller's outcome,
 // the requests the handler was served and the stats events to be identical.
 func (p *transportPair) compare(t *testing.T, call func(ctx context.Context, cc grpc.ClientConnInterface) outcome) outcome {
@@ -307,6 +317,16 @@ func (p *transportPair) compare(t *testing.T, call func(ctx context.Context, cc 
 	}
 	if !reflect.DeepEqual(served[0], served[1]) {
 		t.Errorf("the handler was served different requests\n%s: %+v\n%s: %+v", p.names[0], served[0], p.names[1], served[1])
+	}
+	// A request the HTTP/2 server refuses before any handler runs (a
+	// connection-specific header, for one) is refused either before or after
+	// grpc-go has written the message, so whether its client records an
+	// out-payload event is a race inside grpc-go. For a call that reached no
+	// handler on either transport, compare the events without it.
+	if len(served[0]) == 0 && len(served[1]) == 0 {
+		for i := range events {
+			events[i] = withoutOutPayload(events[i])
+		}
 	}
 	if !reflect.DeepEqual(events[0], events[1]) {
 		t.Errorf("the stats handler saw different calls\n%s: %+v\n%s: %+v", p.names[0], events[0], p.names[1], events[1])

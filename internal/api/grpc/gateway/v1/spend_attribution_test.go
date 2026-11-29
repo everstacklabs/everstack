@@ -119,6 +119,10 @@ func TestBYOKRaceAndFailedPrimaryAttributedOnce(t *testing.T) {
 	}
 }
 
+// A stream that fails before sending anything, a retried fallback target
+// that fails twice, and the fallback that serves: four attempts, each once.
+// (A stream that breaks after content ends the request instead of falling
+// back; TestBYOKBrokenStreamCarriesEstimate covers its estimate.)
 func TestBYOKStreamFallbackAndRetryAttributedOnce(t *testing.T) {
 	sink := newAttemptSink()
 	s, cat := byokAttemptServer(t, sink,
@@ -126,7 +130,7 @@ func TestBYOKStreamFallbackAndRetryAttributedOnce(t *testing.T) {
 			{Name: "retrying", Priority: 1, Strategy: "priority", Models: models("m-b"), MaxAttempts: 2},
 			{Name: "last", Priority: 2, Strategy: "priority", Models: models("m-c")},
 		},
-		&scriptedModel{name: "pp", model: "m-primary", streamFailAfterContent: true},
+		&scriptedModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")},
 		&scriptedModel{name: "pb", model: "m-b", fail: errors.New("upstream temporarily unavailable")},
 		&scriptedModel{name: "pc", model: "m-c"},
 	)
@@ -134,11 +138,35 @@ func TestBYOKStreamFallbackAndRetryAttributedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := sink.attributed(t, "key-fb")
+	if p := got["m-primary"]; len(p) != 1 || p[0].role != billingmeter.RoleFailedFallback || p[0].est != 0 {
+		t.Fatalf("failed primary stream = %+v, want one failed_fallback with no estimate", p)
+	}
 	if b := got["m-b"]; len(b) != 2 || b[0].est != 0 || b[1].est != 0 {
 		t.Fatalf("retried target = %+v, want two zero-estimate attempts", b)
 	}
 	if c := got["m-c"]; len(c) != 1 || c[0].role != billingmeter.RoleServed || c[0].est != listMicros(t, cat, "pc", "m-c", 1000, 100) {
 		t.Fatalf("served fallback = %+v", c)
+	}
+}
+
+// A stream that breaks after content, with fallback configured, ends the
+// request: one attempt, carrying its character estimate.
+func TestBYOKBrokenStreamCarriesEstimate(t *testing.T) {
+	sink := newAttemptSink()
+	s, _ := byokAttemptServer(t, sink,
+		[]validator.FallbackFactorConfig{{Name: "f", Priority: 1, Strategy: "priority", Models: models("m-b")}},
+		&scriptedModel{name: "pp", model: "m-primary", streamFailAfterContent: true},
+		&scriptedModel{name: "pb", model: "m-b"},
+	)
+	if err := processChatCompletion(apiKeyRequestCtx("key-fb"), s, chatReq("m-primary", true), func(*pb.ChatCompletionResponse) error { return nil }); err == nil {
+		t.Fatal("the broken stream must surface its error")
+	}
+	got := sink.attributed(t, "key-fb")
+	if p := got["m-primary"]; len(p) != 1 || p[0].est <= 0 {
+		t.Fatalf("broken primary stream = %+v, want one attempt with a positive estimate", p)
+	}
+	if len(got["m-b"]) != 0 {
+		t.Fatalf("fallback dispatched after content was delivered: %+v", got["m-b"])
 	}
 }
 

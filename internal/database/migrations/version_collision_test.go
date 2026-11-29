@@ -2,11 +2,7 @@ package migrations
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
 	"regexp"
-	"sort"
-	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"

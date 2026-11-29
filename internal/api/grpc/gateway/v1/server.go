@@ -36,22 +36,30 @@ import (
 	_ "github.com/everstacklabs/everstack/internal/providers/anthropic"
 	_ "github.com/everstacklabs/everstack/internal/providers/aws_bedrock"
 	_ "github.com/everstacklabs/everstack/internal/providers/azure_openai"
+	_ "github.com/everstacklabs/everstack/internal/providers/baseten"
 	_ "github.com/everstacklabs/everstack/internal/providers/cerebras"
+	_ "github.com/everstacklabs/everstack/internal/providers/chutes"
 	_ "github.com/everstacklabs/everstack/internal/providers/cohere"
+	_ "github.com/everstacklabs/everstack/internal/providers/deepinfra"
 	_ "github.com/everstacklabs/everstack/internal/providers/deepseek"
 	_ "github.com/everstacklabs/everstack/internal/providers/fireworks"
 	_ "github.com/everstacklabs/everstack/internal/providers/google"
 	_ "github.com/everstacklabs/everstack/internal/providers/groq"
 	_ "github.com/everstacklabs/everstack/internal/providers/huggingface"
+	_ "github.com/everstacklabs/everstack/internal/providers/meta"
 	_ "github.com/everstacklabs/everstack/internal/providers/minimax"
 	_ "github.com/everstacklabs/everstack/internal/providers/mistral"
 	_ "github.com/everstacklabs/everstack/internal/providers/moonshot"
+	_ "github.com/everstacklabs/everstack/internal/providers/nebius"
+	_ "github.com/everstacklabs/everstack/internal/providers/novita"
 	_ "github.com/everstacklabs/everstack/internal/providers/nvidia_nim"
 	_ "github.com/everstacklabs/everstack/internal/providers/ollama"
 	_ "github.com/everstacklabs/everstack/internal/providers/openai"
 	_ "github.com/everstacklabs/everstack/internal/providers/openrouter"
 	_ "github.com/everstacklabs/everstack/internal/providers/perplexity"
 	_ "github.com/everstacklabs/everstack/internal/providers/qwen"
+	_ "github.com/everstacklabs/everstack/internal/providers/sambanova"
+	_ "github.com/everstacklabs/everstack/internal/providers/tencent"
 	_ "github.com/everstacklabs/everstack/internal/providers/together"
 	_ "github.com/everstacklabs/everstack/internal/providers/vertex_ai"
 	_ "github.com/everstacklabs/everstack/internal/providers/voyage"
@@ -88,9 +96,9 @@ type Server struct {
 	// the Server and the LLM-key cross-tenant leak rode that race.
 	tenantBundles  tenantBundleCache
 	defaultBundle  atomic.Pointer[tenantBundle]
-	ctx            context.Context // Context containing CQRS system
-	failedKeys     map[string]bool // Track temporarily failed API keys (keyID -> failed)
-	failedKeyMutex sync.RWMutex    // Mutex for failedKeys map
+	ctx            context.Context      // Context containing CQRS system
+	failedKeys     map[string]time.Time // Temporarily failed API keys (keyID -> mark expiry)
+	failedKeyMutex sync.RWMutex         // Mutex for failedKeys map
 
 	// Cache for default model to avoid DB queries on every request
 	defaultModelCache      string
@@ -129,7 +137,7 @@ func CreateServer(cfg *validator.GatewayConfig, features *validator.FeaturesConf
 	s := &Server{
 		cfg:        cfg,
 		feat:       features,
-		failedKeys: make(map[string]bool),
+		failedKeys: make(map[string]time.Time),
 	}
 	s.bootstrapFromConfig()
 	return s
@@ -264,7 +272,7 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 		cfg:                       cfg,
 		feat:                      features,
 		ctx:                       ctx,
-		failedKeys:                make(map[string]bool),
+		failedKeys:                make(map[string]time.Time),
 		otelProvider:              otelProvider,
 		otelLogger:                otelLogger,
 		toolLoop:                  toolLoopMgr,
@@ -1282,9 +1290,21 @@ func (s *Server) EnsureProvidersForRequest(ctx context.Context) error {
 	if existing := s.tenantBundles.get(key, providerRefreshStaleness); existing != nil {
 		return nil
 	}
+	// A reload just failed and the tenant's stale bundle can serve: do not
+	// queue every request behind another failing reload.
+	if s.tenantBundles.reloadBackoff(key) && s.tenantBundles.getStale(key, providerStaleServeMax) != nil {
+		return nil
+	}
 
 	bundle, err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
+	s.tenantBundles.noteReload(key, err)
 	if err != nil {
+		// Serve this tenant's own last bundle while the reload fails
+		// (see providersFor); the next request tries the reload again.
+		if s.tenantBundles.getStale(key, providerStaleServeMax) != nil {
+			logger.WithFields("tenant_key", key, "error", err.Error()).Warn("gateway: provider reload failed, serving the tenant's last loaded providers")
+			return nil
+		}
 		return err
 	}
 	s.tenantBundles.store(key, bundle)

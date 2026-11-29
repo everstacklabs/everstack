@@ -2,6 +2,7 @@ package factory
 
 import (
 	"context"
+	"sort"
 	"strings"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -87,6 +88,16 @@ func (r *Registry) Register(name string, f ProviderFactory) { r.factories[string
 func (r *Registry) Get(name string) (ProviderFactory, bool) {
 	f, ok := r.factories[strings.ToLower(name)]
 	return f, ok
+}
+
+// Names returns every registered provider name, sorted.
+func (r *Registry) Names() []string {
+	names := make([]string, 0, len(r.factories))
+	for name := range r.factories {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Default global registry to be populated by providers in their init().
