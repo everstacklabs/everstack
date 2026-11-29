@@ -31,30 +31,39 @@ type releaseFixture struct {
 }
 
 func TestUpdateReplacesExecutableAndCleansTemporaryFiles(t *testing.T) {
-	original := []byte("original binary\n")
-	path := prepareExecutable(t, original)
-	server := newReleaseServer(t, validFixture(t, testTargetVersion))
-	_ = setCommandDependencies(t, path, server.URL)
+	for _, host := range []struct{ os, arch string }{{"linux", "amd64"}, {"darwin", "arm64"}} {
+		t.Run(host.os+"/"+host.arch, func(t *testing.T) {
+			previousOS, previousArch := runtimeGOOS, runtimeGOARCH
+			runtimeGOOS, runtimeGOARCH = host.os, host.arch
+			t.Cleanup(func() { runtimeGOOS, runtimeGOARCH = previousOS, previousArch })
 
-	stdout, stderr, err := execute(t, "--version", testTargetVersion)
-	if err != nil {
-		t.Fatalf("update failed: %v\nstderr: %s", err, stderr)
-	}
-	if got := readFile(t, path); bytes.Equal(got, original) || !bytes.Contains(got, []byte(testTargetVersion)) {
-		t.Fatalf("executable was not replaced with fixture: %q", got)
-	}
-	if !strings.Contains(stdout, "Updated evs v0.1.45 -> v0.1.46 ("+path+")") {
-		t.Fatalf("stdout = %q", stdout)
-	}
-	if !strings.Contains(stderr, "Downloading evs v0.1.46 for darwin/arm64...") || !strings.Contains(stderr, "Checksum verified.") {
-		t.Fatalf("stderr = %q", stderr)
-	}
-	matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".evs-update-*"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(matches) != 0 {
-		t.Fatalf("temporary files remain: %v", matches)
+			original := []byte("original binary\n")
+			path := prepareExecutable(t, original)
+			server := newReleaseServer(t, validFixture(t, testTargetVersion))
+			_ = setCommandDependencies(t, path, server.URL)
+
+			stdout, stderr, err := execute(t, "--version", testTargetVersion)
+			if err != nil {
+				t.Fatalf("update failed: %v\nstderr: %s", err, stderr)
+			}
+			if got := readFile(t, path); bytes.Equal(got, original) || !bytes.Contains(got, []byte(testTargetVersion)) {
+				t.Fatalf("executable was not replaced with fixture: %q", got)
+			}
+			if !strings.Contains(stdout, "Updated evs v0.1.45 -> v0.1.46 ("+path+")") {
+				t.Fatalf("stdout = %q", stdout)
+			}
+			if !strings.Contains(stderr, "Downloading evs v0.1.46 for darwin/arm64...") || !strings.Contains(stderr, "Checksum verified.") {
+				t.Fatalf("stderr = %q", stderr)
+			}
+			matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".evs-update-*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(matches) != 0 {
+				t.Fatalf("temporary files remain: %v", matches)
+			}
+
+		})
 	}
 }
 
@@ -584,7 +593,9 @@ func newReleaseServer(t *testing.T, fixture releaseFixture) *httptest.Server {
 }
 
 func assetName() string {
-	return "everstack-" + runtimeGOOS + "-" + runtimeGOARCH + ".gz"
+	// Fixtures are built before setCommandDependencies overrides the platform.
+	// Match that explicit test target rather than the machine running the test.
+	return "everstack-darwin-arm64.gz"
 }
 
 func readFile(t *testing.T, path string) []byte {
