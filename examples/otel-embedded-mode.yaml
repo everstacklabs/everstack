@@ -28,7 +28,7 @@ server:
       # Direct export configuration
       direct_export:
         enabled: true
-        clickhouse_url: "100.64.0.1:9000"
+        clickhouse_url: "localhost:9000"
         database: "everstack"
         username: "clickhouse"
         password: "clickhouse"
@@ -57,7 +57,9 @@ server:
 database:
   mode: hybrid
   postgres:
+    dsn: "postgres://postgres:postgres@localhost:5432/everstack?sslmode=disable"
   clickhouse:
+    dsn: "clickhouse://clickhouse:clickhouse@localhost:9000/everstack?dial_timeout=10s"
 
 gateway:
   enable_streaming: true

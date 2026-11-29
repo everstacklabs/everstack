@@ -48,6 +48,7 @@ type DefaultModel struct {
 	StructuredOutput            bool             `mapstructure:"structured_output"`
 	Parameters                  []ModelParameter `mapstructure:"parameters"`
 	Variants                    []ModelVariant   `mapstructure:"variants"`
+	UnsupportedParameters       []string         `mapstructure:"unsupported_parameters"`
 }
 
 // ParseModelsDefaults parses defaults/models.yaml bytes into a ModelsConfig.

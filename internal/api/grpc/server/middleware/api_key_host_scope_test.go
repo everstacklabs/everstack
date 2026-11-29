@@ -21,6 +21,7 @@ import (
 
 const (
 	connectHostSecret = "connect-host-scope-secret"
+	connectKeyA       = "sk-" + "mf-svcacct-api01-connect-tenant-a"
 	connectTenantA    = "aaaaaaaa-1111-0000-0000-00000000000a"
 	connectTenantB    = "bbbbbbbb-1111-0000-0000-00000000000b"
 	connectProc       = "/everstack.storage.v1.ObjectStorageService/ListObjects"

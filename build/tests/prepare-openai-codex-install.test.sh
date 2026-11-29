@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Install mode of infra/images/prepare-openai-codex-firecracker-rootfs.sh:
 # it must leave at most one previous build behind, and none once the new
-# one passes its health check (the 2026-10-13 vmstore incident was two
-# timestamped 4 GiB backups nobody removed).
+# build passes its health check.
 
 set -euo pipefail
 

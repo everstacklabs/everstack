@@ -327,13 +327,20 @@ func TestBuildGuestDenySpec_ConfigWinsAndHostAddrsAreFiltered(t *testing.T) {
 	addrs := []hostAddr{
 		{"lo", net.ParseIP("127.0.0.1")},
 		{"ens3", net.ParseIP("192.0.2.10")},
-		{"ens3", net.ParseIP("2001:41d0:305:2100::bb4b")},
+		{"ens3", net.ParseIP("2001:db8::10")},
 		{"cni0", net.ParseIP("10.42.0.1")},
+		{"tailscale0", net.ParseIP("100.64.0.1")},
 		{"docker0", net.ParseIP("172.17.0.1")},
 		{"tap-0123456789a", net.ParseIP("10.0.7.1")},
 		{"ens3", net.ParseIP("192.0.2.10")}, // duplicate
 		{"eth1", net.ParseIP("203.0.113.9")},
 	}
+	routes := parseRouteTable(`default via 192.0.2.1 dev ens3 proto dhcp src 192.0.2.10 metric 100
+10.42.0.0/24 dev cni0 proto kernel scope link src 10.42.0.1
+10.42.1.0/24 via 10.42.1.0 dev flannel.1 onlink
+192.0.2.1 dev ens3 proto dhcp scope link src 192.0.2.10 metric 100
+172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown
+`)
 	spec := buildGuestDenySpec(mapEnv(map[string]string{
 		envClusterCIDRs:            "10.42.0.0/16, 10.43.0.0/16,bogus",
 		envGuestAllowPrivateCIDRs:  "192.168.77.0/24,10.9.9.9",
@@ -371,6 +378,12 @@ func TestBuildGuestDenySpec_ConfigWinsAndHostAddrsAreFiltered(t *testing.T) {
 }
 
 func TestBuildGuestDenySpec_DetectsClusterCIDRsFromRoutesWhenUnconfigured(t *testing.T) {
+	routes := parseRouteTable(`default via 192.0.2.1 dev ens3
+10.42.0.0/24 dev cni0 proto kernel scope link src 10.42.0.1
+10.42.1.0/24 via 10.42.1.0 dev flannel.1 onlink
+192.0.2.1 dev ens3 proto dhcp scope link
+172.17.0.0/16 dev docker0 proto kernel scope link
+`)
 	spec := buildGuestDenySpec(mapEnv(map[string]string{"KUBERNETES_SERVICE_HOST": "10.43.0.1"}), nil, routes, false)
 	want := []string{"10.42.0.0/24", "10.42.1.0/24", "10.43.0.1/32"}
 	if !reflect.DeepEqual(spec.ClusterCIDRs, want) {
