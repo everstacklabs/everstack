@@ -541,6 +541,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if credentialErr != nil {
 		return nil, fmt.Errorf("configure independent credential keyring: %w", credentialErr)
 	}
+	if _, err := encryption.LoadProviderCredentialCipher(apikeylib.GetSecret()); err != nil {
+		return nil, fmt.Errorf("configure provider credential rollout: %w", err)
+	}
 
 	// Prometheus default registry (billing loss and stall signals) on its own
 	// listener, off the public API port. Opt-in via EVS_METRICS_ADDR.

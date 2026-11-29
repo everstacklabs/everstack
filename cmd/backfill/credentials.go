@@ -1,24 +1,48 @@
 package backfill
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
+	"github.com/jmoiron/sqlx"
 	"github.com/spf13/cobra"
 )
 
 // NewCredentialBackfillCommand inventories by default. Applying requires an
 // independent keyring and preserves concurrent writes with row locks.
 func NewCredentialBackfillCommand() *cobra.Command {
+	return credentialBackfillCommand("backfill-credentials", "Inventory or rewrap stored GitHub App and OpenAI agent credentials", encryption.InventoryCredentials,
+		func(ctx context.Context, db *sqlx.DB, batch int) (int64, error) {
+			c, err := encryption.LoadCredentialCipher(true, apikey.GetSecret())
+			if err != nil {
+				return 0, err
+			}
+			return encryption.BackfillCredentials(ctx, db, c, batch)
+		})
+}
+
+func NewProviderCredentialBackfillCommand() *cobra.Command {
+	return credentialBackfillCommand("backfill-provider-credentials", "Inventory or encrypt stored provider configuration and pool keys", encryption.InventoryProviderCredentials,
+		func(ctx context.Context, db *sqlx.DB, batch int) (int64, error) {
+			c, err := encryption.LoadProviderCredentialCipher(apikey.GetSecret())
+			if err != nil {
+				return 0, err
+			}
+			return encryption.BackfillProviderCredentials(ctx, db, c, batch)
+		})
+}
+
+func credentialBackfillCommand(use, short string, inventory func(context.Context, *sqlx.DB) (encryption.CredentialInventory, error), rewrap func(context.Context, *sqlx.DB, int) (int64, error)) *cobra.Command {
 	var dsn string
 	var batch int
 	var apply bool
 	cmd := &cobra.Command{
-		Use: "backfill-credentials", Hidden: true,
-		Short: "Inventory or rewrap stored GitHub App and OpenAI agent credentials",
+		Use: use, Hidden: true,
+		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if batch < 1 || batch > 1000 {
@@ -36,16 +60,12 @@ func NewCredentialBackfillCommand() *cobra.Command {
 			defer conn.Close(ctx)
 			var changed int64
 			if apply {
-				c, err := encryption.LoadCredentialCipher(true, apikey.GetSecret())
-				if err != nil {
-					return err
-				}
-				changed, err = encryption.BackfillCredentials(ctx, conn.RW, c, batch)
+				changed, err = rewrap(ctx, conn.RW, batch)
 				if err != nil {
 					return fmt.Errorf("rewrapped=%d: %w", changed, err)
 				}
 			}
-			counts, err := encryption.InventoryCredentials(ctx, conn.RW)
+			counts, err := inventory(ctx, conn.RW)
 			if err != nil {
 				return err
 			}

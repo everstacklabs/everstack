@@ -23,7 +23,7 @@ type ProviderAPIKey struct {
 	ID               string
 	ProviderConfigID string
 	KeyName          string
-	KeyEncrypted     string
+	KeyEncrypted     string // Plaintext in memory; the repository encodes it at rest.
 	Weight           int
 	IsActive         bool
 	Source           string // SourceBYOK or SourcePlatform: how the row was written, not who owns it (see BillingSource)

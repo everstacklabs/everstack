@@ -417,7 +417,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 
 		logger.Debugf("gateway: provider %s has %d API keys in database", config.ProviderName, len(apiKeys))
 
-		// Load API keys (stored as plaintext, no decryption needed)
+		// Load API keys already decrypted by the repository.
 		if len(apiKeys) > 0 {
 			// Skip keys that recently failed authentication while
 			// another key is available (see failedKeyTTL).
