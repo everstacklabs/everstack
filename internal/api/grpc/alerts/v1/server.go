@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/alerts"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	alertspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/alerts/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/alerts/v1/alertsconnect"
 	"github.com/google/uuid"
@@ -247,6 +248,9 @@ func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Requ
 		return nil, err
 	}
 	msg := req.Msg
+	if err := validateWebhookURL(msg.WebhookUrl); err != nil {
+		return nil, err
+	}
 
 	webhookHeaders := []byte("{}")
 	if msg.WebhookHeaders != nil {
@@ -318,6 +322,9 @@ func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Requ
 		existing.PlatformChannelRef = optionalStringToNullString(msg.PlatformChannelRef)
 	}
 	if msg.WebhookUrl != nil {
+		if err := validateWebhookURL(msg.WebhookUrl); err != nil {
+			return nil, err
+		}
 		existing.WebhookURL = optionalStringToNullString(msg.WebhookUrl)
 	}
 	if msg.WebhookHeaders != nil {
@@ -775,6 +782,19 @@ func nonNilStrings(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// validateWebhookURL refuses a webhook URL the notifier would not call, so the
+// tenant gets a clear error when saving rather than a failed delivery later.
+// An absent or empty URL is left to the existing handling.
+func validateWebhookURL(u *string) error {
+	if u == nil || *u == "" {
+		return nil
+	}
+	if err := httpclient.ValidateEgressURL(*u); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("webhook_url: %w", err))
+	}
+	return nil
 }
 
 func optionalStringToNullString(s *string) sql.NullString {

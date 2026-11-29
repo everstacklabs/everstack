@@ -12,7 +12,27 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/channels"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 )
+
+// webhookTimeout bounds one webhook delivery.
+const webhookTimeout = 10 * time.Second
+
+// maxWebhookDrainBytes bounds how much of a webhook reply is read (and
+// discarded) so the connection can be reused; nothing reads the body.
+const maxWebhookDrainBytes = 64 << 10
+
+// newWebhookClient returns the client webhook targets are called through.
+// The URL is tenant-supplied, so it is the provider egress client: on a
+// gateway that serves more than one tenant it only dials public addresses
+// and ignores environment proxies. Redirects are never followed: a webhook
+// delivery has no use for one, and following it would let the tenant's
+// server steer the gateway to another address.
+func newWebhookClient() *http.Client {
+	client := httpclient.NewEgressClient(webhookTimeout)
+	client.CheckRedirect = httpclient.RefuseRedirects
+	return client
+}
 
 // Severity → color mapping (hex RGB as int for embeds).
 const (
@@ -39,6 +59,7 @@ func NewNotificationRouter(store AlertStore, channelMgr ChannelNotifier, dashboa
 	return &NotificationRouter{
 		store:        store,
 		channelMgr:   channelMgr,
+		httpClient:   newWebhookClient(),
 		dashboardURL: strings.TrimRight(dashboardURL, "/"),
 	}
 }
@@ -187,6 +208,15 @@ func (n *NotificationRouter) sendViaWebhook(ctx context.Context, target *Notific
 	if !target.WebhookURL.Valid {
 		return fmt.Errorf("webhook URL not set on target %s", target.ID)
 	}
+	// Rows saved before save-time validation existed are checked here too.
+	// The returned errors reach the tenant (the test-notification reply), so
+	// on a managed gateway they carry no address or host detail; the detail
+	// is logged.
+	if err := httpclient.ValidateEgressURL(target.WebhookURL.String); err != nil {
+		logger.WithFields("target", target.Name, "target_id", target.ID).WithError(err).
+			Warn("alerts: webhook URL rejected")
+		return httpclient.TenantEgressError(err)
+	}
 
 	payload, _ := json.Marshal(map[string]string{
 		"text":    message,
@@ -195,10 +225,15 @@ func (n *NotificationRouter) sendViaWebhook(ctx context.Context, target *Notific
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.WebhookURL.String, bytes.NewReader(payload))
 	if err != nil {
-		return fmt.Errorf("create webhook request: %w", err)
+		logger.WithFields("target", target.Name, "target_id", target.ID).WithError(err).
+			Warn("alerts: webhook request could not be built")
+		return httpclient.TenantEgressError(fmt.Errorf("create webhook request: %w", err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
+	// Tenant headers cannot redirect the request: the dialled address comes
+	// from the URL (net/http ignores a Host entry in Header), and the guard
+	// checks that address.
 	if len(target.WebhookHeaders) > 0 {
 		var headers map[string]string
 		if json.Unmarshal(target.WebhookHeaders, &headers) == nil {
@@ -210,12 +245,18 @@ func (n *NotificationRouter) sendViaWebhook(ctx context.Context, target *Notific
 
 	resp, err := n.httpClient.Do(req)
 	if err != nil {
-		logger.WithFields("target", target.Name).WithError(err).Warn("alerts: webhook delivery failed")
-		return err
+		logger.WithFields("target", target.Name, "target_id", target.ID, "blocked", httpclient.EgressBlocked(err)).
+			WithError(err).Warn("alerts: webhook delivery failed")
+		return httpclient.TenantEgressError(err)
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxWebhookDrainBytes))
 
+	if httpclient.IsRedirectStatus(resp.StatusCode) {
+		logger.WithFields("target", target.Name, "target_id", target.ID, "status", resp.StatusCode, "location", resp.Header.Get("Location")).
+			Warn("alerts: webhook answered with a redirect, not followed")
+		return fmt.Errorf("webhook returned redirect status %d; redirects are not followed", resp.StatusCode)
+	}
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("webhook returned status %d", resp.StatusCode)
 	}

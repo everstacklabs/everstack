@@ -52,6 +52,10 @@ func (s *Server) HandleCreateLCWebhook(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "url is required")
 		return
 	}
+	if err := lcwebhooks.ValidateEndpointURL(body.URL); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "url: "+err.Error())
+		return
+	}
 	if err := lcwebhooks.ValidateEvents(body.Events); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
