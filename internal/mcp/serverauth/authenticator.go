@@ -91,6 +91,7 @@ func (a *APIKeyAuthenticator) AuthenticateKeyContext(r *http.Request) (ctx conte
 	}
 
 	q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
+	q.SetCandidates(apikeylib.HashCandidatesFromContext(r.Context(), key))
 	q.Surface = a.surface
 	res, err := a.lookup.Handle(r.Context(), q)
 	if err != nil {

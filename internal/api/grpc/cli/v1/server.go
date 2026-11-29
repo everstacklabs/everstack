@@ -21,6 +21,7 @@ import (
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	clipb "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
@@ -100,10 +101,38 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 	}
 
 	var result apiKeyContext
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL`,
-		keyHash,
-	).Scan(&result.UserID, &result.OrgID)
+	q := apikeyq.NewGetApiKeyByHashQuery(keyHash, "", "")
+	q.SetCandidates(apikeylib.HashCandidatesFromContext(ctx, apiKey))
+	var err error
+	if len(q.Candidates) > 0 {
+		var value interface{}
+		value, err = apikeyq.NewApiKeyByHashQueryHandler(s.db).Handle(ctx, q)
+		if err == nil {
+			row, ok := value.(apikeyq.APIKeyReadModel)
+			if !ok || row.Surfaces != nil {
+				err = sql.ErrNoRows
+			} else {
+				if row.UserID != nil {
+					result.UserID = *row.UserID
+				}
+				if row.OrgID != nil {
+					result.OrgID = *row.OrgID
+				}
+				tenantID := result.OrgID
+				if row.InstanceID != nil && *row.InstanceID != "" {
+					tenantID = *row.InstanceID
+				}
+				if !contextkeys.HostScopeAdmitsTenant(ctx, tenantID) || tenantlive.Deleted(tenantID) {
+					err = sql.ErrNoRows
+				}
+			}
+		}
+	} else {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL`,
+			keyHash,
+		).Scan(&result.UserID, &result.OrgID)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 	}

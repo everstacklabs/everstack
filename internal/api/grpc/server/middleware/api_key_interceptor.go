@@ -200,6 +200,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	revision := apikeylib.CacheRevision()
 	start := time.Now()
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
+	q.SetCandidates(apikeylib.HashCandidatesFromContext(ctx, apiKey))
 	q.CallerEnforces = true
 	resp, qerr := i.lookups.Do(ctx, hash, func(lctx context.Context) (interface{}, error) {
 		return sys.QueryBus.Execute(lctx, q)

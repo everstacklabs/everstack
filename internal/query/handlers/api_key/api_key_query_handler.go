@@ -48,6 +48,8 @@ func (q GetApiKeyByIDQuery) Validate() error {
 
 // APIKeyReadModel maps to api_keys
 type APIKeyReadModel struct {
+	HashVersion  int64          `db:"hash_version" json:"-"`
+	UserID       *string        `db:"user_id" json:"-"`
 	RateLimitRPM *int           `db:"rate_limit_rpm" json:"rate_limit_rpm"`
 	Surfaces     pq.StringArray `db:"surfaces" json:"surfaces"`
 	ID           string         `db:"id" json:"id"`
@@ -106,7 +108,16 @@ type GetApiKeyByHashQuery struct {
 	Hash    string            `json:"hash"`
 	Surface apikeylib.Surface `json:"-"`
 	// CallerEnforces permits lookup only when the resolver checks every request.
-	CallerEnforces bool `json:"-"`
+	CallerEnforces bool                      `json:"-"`
+	Candidates     []apikeylib.HashCandidate `json:"-"`
+}
+
+// SetCandidates enables the version-aware path only during/after rotation.
+// The query carries digests, never the presented credential or hash secrets.
+func (q *GetApiKeyByHashQuery) SetCandidates(candidates []apikeylib.HashCandidate) {
+	if len(candidates) > 1 || (len(candidates) == 1 && candidates[0].Version > 0) {
+		q.Candidates = candidates
+	}
 }
 
 func NewGetApiKeyByHashQuery(hash, userID, traceID string) *GetApiKeyByHashQuery {
@@ -135,6 +146,9 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	qry, ok := q.(*GetApiKeyByHashQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected GetApiKeyByHashQuery")
+	}
+	if len(qry.Candidates) > 0 {
+		return h.lookupVersioned(ctx, qry)
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	logger.WithFields(
