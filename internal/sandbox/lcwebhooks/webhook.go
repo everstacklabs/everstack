@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
+	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 )
 
 var ErrEndpointNotFound = errors.New("webhook endpoint not found")
@@ -206,15 +208,40 @@ type Notifier struct {
 	client *http.Client
 }
 
-// NewNotifier creates a Notifier.
+// deliveryTimeout bounds one delivery attempt.
+const deliveryTimeout = 10 * time.Second
+
+// maxDeliveryDrainBytes bounds how much of an endpoint's reply is read (and
+// discarded) so the connection can be reused; only the status is recorded.
+const maxDeliveryDrainBytes = 64 << 10
+
+// retryDelays are the waits before each delivery attempt. A variable so
+// tests can shorten them.
+var retryDelays = []time.Duration{0, 5 * time.Second, 30 * time.Second}
+
+// errRedirect marks a 3xx reply, which is recorded as a failed delivery.
+var errRedirect = errors.New("endpoint answered with a redirect; redirects are not followed")
+
+// NewNotifier creates a Notifier. Endpoint URLs are tenant-supplied and are
+// called from the gateway process, so the client is the provider egress
+// client: on a gateway that serves more than one tenant it only dials public
+// addresses and ignores environment proxies. Redirects are not followed: a
+// delivery has no use for one, and following it would let the tenant's server
+// steer the gateway to another address.
 func NewNotifier(repo *Repository, bus *sandboxlc.EventBus) *Notifier {
+	client := httpclient.NewEgressClient(deliveryTimeout)
+	client.CheckRedirect = httpclient.RefuseRedirects
 	return &Notifier{
-		repo: repo,
-		bus:  bus,
-		client: &http.Client{
-			Timeout: 10 * time.Second,
-		},
+		repo:   repo,
+		bus:    bus,
+		client: client,
 	}
+}
+
+// ValidateEndpointURL refuses an endpoint URL the notifier would not call,
+// for a clear error when the endpoint is registered.
+func ValidateEndpointURL(raw string) error {
+	return httpclient.ValidateEgressURL(raw)
 }
 
 // Run starts the notification loop. Blocks until ctx is cancelled.
@@ -305,7 +332,7 @@ func (n *Notifier) deliver(ctx context.Context, tenantID, event string, payload 
 
 // deliverToEndpoint sends the payload to one endpoint with 3 retries.
 func (n *Notifier) deliverToEndpoint(ctx context.Context, ep Endpoint, event string, body []byte) {
-	delays := []time.Duration{0, 5 * time.Second, 30 * time.Second}
+	delays := retryDelays
 	for attempt, delay := range delays {
 		if delay > 0 {
 			select {
@@ -315,7 +342,7 @@ func (n *Notifier) deliverToEndpoint(ctx context.Context, ep Endpoint, event str
 			}
 		}
 		start := time.Now()
-		statusCode, err := n.post(ep.URL, ep.Secret, body)
+		statusCode, err := n.post(ctx, ep.URL, ep.Secret, body)
 		durationMs := int(time.Since(start).Milliseconds())
 		if err == nil && statusCode >= 200 && statusCode < 300 {
 			n.repo.logDelivery(ctx, Delivery{
@@ -324,11 +351,20 @@ func (n *Notifier) deliverToEndpoint(ctx context.Context, ep Endpoint, event str
 			})
 			return
 		}
-		errStr := fmt.Sprintf("attempt %d: status %d", attempt+1, statusCode)
+		// The stored error is shown to the tenant in the deliveries list, so
+		// on a managed gateway it carries no address or host detail. Logs omit
+		// raw transport errors, which can include credentials in the URL.
+		logStr := fmt.Sprintf("attempt %d: status %d", attempt+1, statusCode)
+		errStr := logStr
 		if err != nil {
-			errStr = fmt.Sprintf("attempt %d: %v", attempt+1, err)
+			logStr = fmt.Sprintf("attempt %d: %v", attempt+1, err)
+			errStr = logStr
+			if !errors.Is(err, errRedirect) {
+				errStr = fmt.Sprintf("attempt %d: %v", attempt+1, httpclient.TenantEgressError(err))
+			}
 		}
-		logger.WithFields("endpoint_id", ep.ID, "event", event, "attempt", attempt+1, "error", errStr).
+		logger.WithFields("endpoint_id", ep.ID, "event", event, "attempt", attempt+1, "status", statusCode,
+			"blocked", httpclient.EgressBlocked(err)).
 			Warn("lcwebhooks: delivery failed")
 		if attempt == len(delays)-1 {
 			n.repo.logDelivery(ctx, Delivery{
@@ -339,8 +375,13 @@ func (n *Notifier) deliverToEndpoint(ctx context.Context, ep Endpoint, event str
 	}
 }
 
-func (n *Notifier) post(url, secret string, body []byte) (int, error) {
-	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
+func (n *Notifier) post(ctx context.Context, url, secret string, body []byte) (int, error) {
+	// Endpoints registered before registration-time validation existed are
+	// checked here too.
+	if err := ValidateEndpointURL(url); err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
@@ -355,6 +396,10 @@ func (n *Notifier) post(url, secret string, body []byte) (int, error) {
 		return 0, err
 	}
 	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDeliveryDrainBytes))
+	if httpclient.IsRedirectStatus(resp.StatusCode) {
+		return resp.StatusCode, fmt.Errorf("status %d: %w", resp.StatusCode, errRedirect)
+	}
 	return resp.StatusCode, nil
 }
 
