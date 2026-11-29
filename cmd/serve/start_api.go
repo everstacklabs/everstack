@@ -110,6 +110,7 @@ import (
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
+	"github.com/everstacklabs/everstack/internal/lib/keyidentity"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/metricsserver"
 	"github.com/everstacklabs/everstack/internal/lib/region"
@@ -543,6 +544,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	if _, err := encryption.LoadProviderCredentialCipher(apikeylib.GetSecret()); err != nil {
 		return nil, fmt.Errorf("configure provider credential rollout: %w", err)
+	}
+	if err := keyidentity.Validate(); err != nil {
+		return nil, err
 	}
 
 	// Prometheus default registry (billing loss and stall signals) on its own
