@@ -63,37 +63,38 @@ func TestParseOwnAddresses(t *testing.T) {
 }
 
 // The ports are the ones a tenant's workflow HTTP nodes probed on the
-func TestOwnAddressIsReachableOnPort443Only(t *testing.T) {
+// production node on 2026-11-29 (the gateway service port, the Kubernetes
+// API, the kubelet, the sandbox agent, the SSH proxy, the NodePort range),
+// plus 443 and 80: the ingress is refused too, because the staff console's IP
+// allow-list trusts the pod network and the same tenant fetched it that way.
+func TestOwnAddressIsRefusedOnEveryPort(t *testing.T) {
 	withOwnAddresses(t, nodeAddr)
 
 	var dialed atomic.Int32
 	dial := guardedDialContext(Config{Dial: countingDial(&dialed)})
 
-	for _, port := range []string{"8089", "8095", "6443", "10250", "9090", "9091", "2222", "80", "29999", "30000", "32468", "0", "4430"} {
+	for _, port := range []string{"443", "80", "8089", "8095", "6443", "10250", "9090", "9091", "2222", "5432", "29999", "30000", "32468", "0"} {
 		_, err := dial(context.Background(), "tcp", net.JoinHostPort(nodeAddr, port))
 		if !errors.Is(err, ErrBlocked) {
 			t.Errorf("dial %s:%s error = %v, want ErrBlocked", nodeAddr, port, err)
 		}
 	}
 	if n := dialed.Load(); n != 0 {
-		t.Fatalf("%d connection(s) were attempted to refused ports on a platform address", n)
+		t.Fatalf("%d connection(s) were attempted to a platform address", n)
 	}
 
-	// 443 is the public ingress an outside caller can already reach.
-	if _, err := dial(context.Background(), "tcp", net.JoinHostPort(nodeAddr, "443")); errors.Is(err, ErrBlocked) {
-		t.Errorf("dial %s:443 was blocked: %v", nodeAddr, err)
-	}
 	// Any other public address is untouched, on any port.
 	if _, err := dial(context.Background(), "tcp", "8.8.8.8:8089"); errors.Is(err, ErrBlocked) {
 		t.Errorf("dial 8.8.8.8:8089 was blocked: %v", err)
 	}
-	if n := dialed.Load(); n != 2 {
-		t.Errorf("allowed dials = %d, want 2", n)
+	if n := dialed.Load(); n != 1 {
+		t.Errorf("allowed dials = %d, want 1", n)
 	}
 }
 
 // A hostname is no way around it: the check is on the resolved address, and
-// one platform address among several refuses the whole request.
+// one platform address among several refuses the whole request. The staff
+// console and a tenant's own instance host both resolve to the node.
 func TestHostnameResolvingToAnOwnAddressIsRefused(t *testing.T) {
 	withOwnAddresses(t, nodeAddr+"/32")
 
@@ -104,34 +105,33 @@ func TestHostnameResolvingToAnOwnAddressIsRefused(t *testing.T) {
 		{netip.MustParseAddr("::ffff:" + nodeAddr)},
 	} {
 		dial := guardedDialContext(Config{Resolver: staticResolver(resolved...), Dial: countingDial(&dialed)})
-		_, err := dial(context.Background(), "tcp", "rebind.attacker.example:10250")
-		if !errors.Is(err, ErrBlocked) {
-			t.Errorf("resolved %v: error = %v, want ErrBlocked", resolved, err)
+		for _, address := range []string{
+			"rebind.attacker.example:10250",
+			"operations-dev.ops.eu-gra-1.everstack.ai:443",
+			"acme-a1b2c3.eu-gra-1.everstack.ai:443",
+		} {
+			if _, err := dial(context.Background(), "tcp", address); !errors.Is(err, ErrBlocked) {
+				t.Errorf("%s resolved to %v: error = %v, want ErrBlocked", address, resolved, err)
+			}
 		}
 	}
 	if n := dialed.Load(); n != 0 {
 		t.Fatalf("%d connection(s) were attempted", n)
 	}
-
-	// The tenant's own instance URL (same address, port 443) still works.
-	dial := guardedDialContext(Config{Resolver: staticResolver(netip.MustParseAddr(nodeAddr)), Dial: countingDial(&dialed)})
-	if _, err := dial(context.Background(), "tcp", "acme-a1b2c3.eu-gra-1.everstack.ai:443"); errors.Is(err, ErrBlocked) {
-		t.Errorf("own instance URL on 443 was blocked: %v", err)
-	}
 }
 
 // The connect-time hook is the last line: it must refuse the same targets
 // even if a caller reached the dialer some other way.
-func TestControlCheckRefusesOwnAddressPorts(t *testing.T) {
+func TestControlCheckRefusesOwnAddresses(t *testing.T) {
 	withOwnAddresses(t, nodeAddr)
 
-	for _, address := range []string{nodeAddr + ":6443", nodeAddr + ":10250", "[::ffff:" + nodeAddr + "]:8089"} {
+	for _, address := range []string{nodeAddr + ":443", nodeAddr + ":6443", nodeAddr + ":10250", "[::ffff:" + nodeAddr + "]:8089"} {
 		if err := controlCheck("tcp", address, nil); !errors.Is(err, ErrBlocked) {
 			t.Errorf("controlCheck(%s) = %v, want ErrBlocked", address, err)
 		}
 	}
-	if err := controlCheck("tcp", nodeAddr+":443", nil); err != nil {
-		t.Errorf("controlCheck(%s:443) = %v, want allowed", nodeAddr, err)
+	if err := controlCheck("tcp", "8.8.8.8:443", nil); err != nil {
+		t.Errorf("controlCheck(8.8.8.8:443) = %v, want allowed", err)
 	}
 }
 

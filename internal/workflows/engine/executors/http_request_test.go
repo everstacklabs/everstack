@@ -103,9 +103,10 @@ func TestHTTPRequestCapsResponseSize(t *testing.T) {
 }
 
 // On 2026-11-29 a tenant pointed httpRequest nodes at the production node's
-// own public address to reach the host's ports from inside the cluster. With
-// the platform's addresses declared, only the public ingress port is left.
-func TestHTTPRequestCannotReachPlatformHostPorts(t *testing.T) {
+// own public address to reach the host's ports and the staff console from
+// inside the cluster. With the platform's addresses declared, none of it is
+// reachable.
+func TestHTTPRequestCannotReachPlatformAddresses(t *testing.T) {
 	restore := httpclient.SetPublicEndpointsForTest(true)
 	t.Cleanup(restore)
 	own, err := outboundguard.ParseOwnAddresses("192.0.2.10")
@@ -122,6 +123,7 @@ func TestHTTPRequestCannotReachPlatformHostPorts(t *testing.T) {
 		"http://192.0.2.10:2222/",
 		"http://192.0.2.10:32468/healthz",
 		"http://192.0.2.10/",
+		"https://192.0.2.10/sources/prod/healthz",
 	} {
 		res := (&HTTPRequestExecutor{}).Execute(context.Background(), httpNode(url), engine.NewExecutionContext())
 		if res.Error == nil || !errors.Is(res.Error, outboundguard.ErrBlocked) {

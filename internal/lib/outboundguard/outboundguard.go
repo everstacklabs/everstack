@@ -122,12 +122,19 @@ var blockedPrefixes = func() []netip.Prefix {
 //
 // Those addresses are public unicast, so IsPublicUnicast lets them through,
 // but a request to them from inside the platform does not cross the edge
+// firewall. It lands on the host directly and reaches every port the host
 // listens on (kubelet, the Kubernetes API, NodePorts, the gateway's own
+// service port), and it arrives at the ingress from the pod network, which
+// the IP allow-lists of the staff console, Grafana and the gateway admin API
+// trust. On 2026-11-29 a tenant used workflow HTTP nodes both ways: to
+// port-scan the production node and to fetch the staff console past its
+// allow-list.
+//
+// The guard therefore refuses an address in this list on every port. The
+// cost is that a tenant workload cannot call a platform hostname that
+// resolves to the node (its own instance URL included); nothing in between
+// is safe while those allow-lists trust the pod network.
 const OwnAddressesEnv = "EVS_EGRESS_OWN_ADDRESSES"
-
-// ownAddressPort is the one port still reachable on the platform's own
-// addresses.
-const ownAddressPort = "443"
 
 var ownPrefixes atomic.Pointer[[]netip.Prefix]
 
@@ -167,10 +174,10 @@ func SetOwnAddressesForTest(prefixes []netip.Prefix) (restore func()) {
 }
 
 // ownAddressRefused reports whether addr is one of the platform's own
-// addresses and port is not the public ingress port.
-func ownAddressRefused(addr netip.Addr, port string) bool {
+// addresses.
+func ownAddressRefused(addr netip.Addr) bool {
 	list := ownPrefixes.Load()
-	if list == nil || port == ownAddressPort {
+	if list == nil {
 		return false
 	}
 	for _, p := range *list {
@@ -262,7 +269,7 @@ func defaultResolver(ctx context.Context, host string) ([]netip.Addr, error) {
 
 // controlCheck re-validates the concrete peer just before connect(2).
 func controlCheck(_, address string, _ syscall.RawConn) error {
-	host, port, err := net.SplitHostPort(address)
+	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return fmt.Errorf("%w: malformed dial address", ErrBlocked)
 	}
@@ -273,8 +280,8 @@ func controlCheck(_, address string, _ syscall.RawConn) error {
 	if !IsPublicUnicast(addr.Unmap()) {
 		return fmt.Errorf("%w: non-public address %s", ErrBlocked, addr)
 	}
-	if ownAddressRefused(addr.Unmap(), port) {
-		return fmt.Errorf("%w: port %s is not reachable on a platform address", ErrBlocked, port)
+	if ownAddressRefused(addr.Unmap()) {
+		return fmt.Errorf("%w: platform address", ErrBlocked)
 	}
 	return nil
 }
@@ -309,8 +316,8 @@ func guardedDialContext(cfg Config) func(ctx context.Context, network, address s
 			if !IsPublicUnicast(lit) {
 				return nil, fmt.Errorf("%w: non-public address %s", ErrBlocked, lit)
 			}
-			if ownAddressRefused(lit.Unmap(), port) {
-				return nil, fmt.Errorf("%w: port %s is not reachable on a platform address", ErrBlocked, port)
+			if ownAddressRefused(lit.Unmap()) {
+				return nil, fmt.Errorf("%w: platform address", ErrBlocked)
 			}
 			addrs = []netip.Addr{lit}
 		} else {
@@ -329,8 +336,8 @@ func guardedDialContext(cfg Config) func(ctx context.Context, network, address s
 				if !IsPublicUnicast(a) {
 					return nil, fmt.Errorf("%w: %q resolves to non-public address %s", ErrBlocked, host, a)
 				}
-				if ownAddressRefused(a, port) {
-					return nil, fmt.Errorf("%w: %q resolves to a platform address, where port %s is not reachable", ErrBlocked, host, port)
+				if ownAddressRefused(a) {
+					return nil, fmt.Errorf("%w: %q resolves to a platform address", ErrBlocked, host)
 				}
 				addrs = append(addrs, a)
 			}
