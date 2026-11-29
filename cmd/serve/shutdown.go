@@ -116,6 +116,16 @@ func bounded(ctx context.Context, fn func() error) error {
 	}
 }
 
+// gatewayShutdownPhases builds the production order:
+//
+//  1. sandbox proxy, then agent sessions (checkpoint in-flight turns while
+//     their connections are still open, as before)
+//  2. stop accepting and drain in-flight HTTP (its own, configurable budget)
+//  3. wallet-debit settlement, and alongside it the function environments
+//     and sandboxes, once the calls running in them have drained
+//  4. batched writers (bot activity, events), which cannot get more input now
+//  5. telemetry last, so the spans of the requests drained in step 2 are
+//     exported before the exporters stop
 func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]shutdownStep {
 	if drainTimeout <= 0 {
 		drainTimeout = defaultShutdownDrainTimeout
@@ -140,7 +150,9 @@ func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]
 		},
 	}})
 	if globalFunctionsShutdown != nil {
+		afterDrain = append(afterDrain, shutdownStep{name: "function environments", budget: functionsShutdownTimeout, run: globalFunctionsShutdown})
 	}
+	phases = append(phases, afterDrain)
 	var flushes []shutdownStep
 	if globalActivityRecorder != nil {
 		flushes = append(flushes, shutdownStep{name: "bot activity", budget: activityFlushTimeout, run: globalActivityRecorder.Stop})

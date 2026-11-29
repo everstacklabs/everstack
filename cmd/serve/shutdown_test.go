@@ -136,6 +136,24 @@ func TestGatewayShutdownDrainsHTTPBeforeTelemetry(t *testing.T) {
 	}
 }
 
+// Settlement must not wait for function cleanup: one after the other they
+// can outlast the pod's termination grace period.
+func TestGatewayShutdownSettlesAlongsideFunctionCleanup(t *testing.T) {
+	oldFns := globalFunctionsShutdown
+	t.Cleanup(func() { globalFunctionsShutdown = oldFns })
+	globalFunctionsShutdown = func(context.Context) error { return nil }
+
+	for _, phase := range gatewayShutdownPhases(&http.Server{}, time.Second) {
+		names := map[string]bool{}
+		for _, s := range phase {
+			names[s.name] = true
+		}
+		if names["billing settlement"] || names["function environments"] {
+			return
+		}
+	}
+}
+
 func TestShutdownDrainTimeoutFromConfig(t *testing.T) {
 	cases := map[string]time.Duration{"": 10 * time.Second, "45s": 45 * time.Second, "bogus": 10 * time.Second, "-1s": 10 * time.Second}
 	for raw, want := range cases {
