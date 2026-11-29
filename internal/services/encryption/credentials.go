@@ -22,6 +22,7 @@ type CredentialCipher struct {
 	envelope    *storagecredentials.EnvelopeCipher
 	legacy      *Service
 	allowLegacy bool
+	writeLegacy bool
 }
 
 type credentialEnvelope struct {
@@ -36,8 +37,8 @@ func Reference(parts ...string) string {
 }
 
 // LoadCredentialCipher reads the dedicated keyring directly from the environment.
-// A managed gateway must never fall back to writing with the API-key hash secret.
-// Self-hosted installs retain their old format until a keyring is configured.
+// A managed gateway must have an independent keyring. Envelope writes are a
+// separate cutover, enabled only after all replicas can read the new format.
 func LoadCredentialCipher(managed bool, hashSecret string) (*CredentialCipher, error) {
 	key := strings.TrimSpace(os.Getenv("EVS_CREDENTIAL_MASTER_KEY"))
 	id := strings.TrimSpace(os.Getenv("EVS_CREDENTIAL_KEY_ID"))
@@ -76,7 +77,22 @@ func LoadCredentialCipher(managed bool, hashSecret string) (*CredentialCipher, e
 			return nil, ErrCredential
 		}
 	}
-	return NewCredentialCipher(id, keys, legacySecret, allowLegacy)
+	c, err := NewCredentialCipher(id, keys, legacySecret, allowLegacy)
+	if err != nil {
+		return nil, err
+	}
+	writeEnvelopes := false
+	if raw, ok := os.LookupEnv("EVS_CREDENTIAL_WRITE_ENVELOPES"); ok {
+		writeEnvelopes, err = strconv.ParseBool(raw)
+		if err != nil {
+			return nil, ErrCredential
+		}
+	}
+	if (writeEnvelopes && !c.HasKeyring()) || (!writeEnvelopes && c.legacy == nil) {
+		return nil, ErrCredential
+	}
+	c.writeLegacy = !writeEnvelopes
+	return c, nil
 }
 
 func NewCredentialCipher(id string, keys map[string]string, legacySecret string, allowLegacy bool) (*CredentialCipher, error) {
@@ -121,7 +137,7 @@ func (c *CredentialCipher) EncryptFor(tenant, reference, plaintext string) (stri
 	if plaintext == "" {
 		return "", nil
 	}
-	if c.envelope == nil {
+	if c.envelope == nil || c.writeLegacy {
 		return c.legacy.Encrypt(plaintext)
 	}
 	sealed, keyID, err := c.envelope.Seal(tenant, reference, []byte(plaintext))
@@ -175,6 +191,8 @@ func (c *CredentialCipher) decryptFor(tenant, reference, ciphertext string) (str
 }
 
 func (c *CredentialCipher) HasKeyring() bool { return c != nil && c.envelope != nil }
+
+func (c *CredentialCipher) WritesEnvelopes() bool { return c.HasKeyring() && !c.writeLegacy }
 
 // Legacy wrappers let existing local integrations implement scoped encryption
 // while retaining their on-disk format until an independent keyring is configured.

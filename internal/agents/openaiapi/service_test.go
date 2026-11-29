@@ -175,12 +175,17 @@ func (s *restartStore) GetConnection(_ context.Context, o Ownership, id string) 
 	c := s.connection
 	return &c, nil
 }
-func (s *restartStore) UpdateConnection(_ context.Context, o Ownership, c Connection, app, exec string) (*Connection, error) {
+func (s *restartStore) UpdateConnection(_ context.Context, o Ownership, c Connection, app, exec *string) (*Connection, error) {
 	if o.OrganizationID != s.owner.OrganizationID || o.InstanceID != s.owner.InstanceID {
 		return nil, ErrNotFound
 	}
-	c.credentialRef = app
-	c.executorRef = exec
+	c.credentialRef, c.executorRef = s.connection.credentialRef, s.connection.executorRef
+	if app != nil {
+		c.credentialRef = *app
+	}
+	if exec != nil {
+		c.executorRef = *exec
+	}
 	s.connection = c
 	return &c, nil
 }

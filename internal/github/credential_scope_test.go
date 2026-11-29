@@ -18,6 +18,7 @@ func TestGitHubAppCredentialScope(t *testing.T) {
 	t.Setenv("EVS_CREDENTIAL_PREVIOUS_KEYS", "")
 	t.Setenv("EVS_CREDENTIAL_LEGACY_SECRET", "github-legacy-test-secret")
 	t.Setenv("EVS_CREDENTIAL_ALLOW_LEGACY_READ", "true")
+	t.Setenv("EVS_CREDENTIAL_WRITE_ENVELOPES", "true")
 	s := NewStore(nil)
 	s.SetSharedGateway(true)
 	c, err := s.encryptionService()

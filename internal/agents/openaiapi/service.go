@@ -431,7 +431,14 @@ func (s *Service) UpdateConnection(ctx context.Context, o Ownership, id string, 
 			return nil, fmt.Errorf("executor credential must differ from application credential: %w", ErrInvalid)
 		}
 	}
-	updated, err := s.store.UpdateConnection(ctx, o, *c, app, executorRef)
+	var appUpdate, executorUpdate *string
+	if r.APIKey != nil {
+		appUpdate = &app
+	}
+	if r.ExecutorKey != nil {
+		executorUpdate = &executorRef
+	}
+	updated, err := s.store.UpdateConnection(ctx, o, *c, appUpdate, executorUpdate)
 	if err != nil {
 		return nil, err
 	}

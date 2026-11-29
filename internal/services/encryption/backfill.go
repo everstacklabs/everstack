@@ -53,7 +53,7 @@ type credentialRow struct {
 // credential update cannot be replaced by an older value. Completed batches are
 // durable; retries verify current envelopes and leave them unchanged.
 func BackfillCredentials(ctx context.Context, db *sqlx.DB, c *CredentialCipher, batchSize int) (int64, error) {
-	if !c.HasKeyring() || batchSize < 1 || batchSize > 1000 {
+	if !c.WritesEnvelopes() || batchSize < 1 || batchSize > 1000 {
 		return 0, ErrCredential
 	}
 	var changed int64

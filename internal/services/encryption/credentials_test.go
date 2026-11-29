@@ -1,6 +1,7 @@
 package encryption
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -83,6 +84,7 @@ func TestLoadCredentialCipherFailClosed(t *testing.T) {
 	}
 	t.Setenv("EVS_CREDENTIAL_LEGACY_SECRET", legacyTestSecret)
 	t.Setenv("EVS_CREDENTIAL_ALLOW_LEGACY_READ", "true")
+	t.Setenv("EVS_CREDENTIAL_WRITE_ENVELOPES", "false")
 	if _, err := LoadCredentialCipher(true, legacyTestSecret); err == nil {
 		t.Fatal("managed gateway accepted missing encryption key")
 	}
@@ -128,5 +130,44 @@ func TestCredentialKeyCannotReuseCurrentHashWithLegacyOverride(t *testing.T) {
 	t.Setenv("EVS_CREDENTIAL_PREVIOUS_KEYS", string(b))
 	if _, err := LoadCredentialCipher(true, currentHash); !errors.Is(err, ErrCredential) {
 		t.Fatal("previous encryption key reused current hash secret")
+	}
+}
+
+func TestCredentialReaderRolloutBeforeEnvelopeWrites(t *testing.T) {
+	t.Setenv("EVS_CREDENTIAL_MASTER_KEY", strings.Repeat("w", 44))
+	t.Setenv("EVS_CREDENTIAL_KEY_ID", "v1")
+	t.Setenv("EVS_CREDENTIAL_PREVIOUS_KEYS", "")
+	t.Setenv("EVS_CREDENTIAL_LEGACY_SECRET", legacyTestSecret)
+	t.Setenv("EVS_CREDENTIAL_ALLOW_LEGACY_READ", "true")
+	t.Setenv("EVS_CREDENTIAL_WRITE_ENVELOPES", "false")
+	reader, err := LoadCredentialCipher(true, legacyTestSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, _ := NewService(legacyTestSecret)
+	value, err := reader.EncryptFor("tenant", "ref", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := legacy.Decrypt(value); err != nil || plain != "secret" {
+		t.Fatal("reader rollout broke an old replica")
+	}
+	if _, err := BackfillCredentials(context.Background(), nil, reader, 100); !errors.Is(err, ErrCredential) {
+		t.Fatal("backfill allowed before envelope-write cutover")
+	}
+	t.Setenv("EVS_CREDENTIAL_WRITE_ENVELOPES", "true")
+	writer, err := LoadCredentialCipher(true, legacyTestSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err = writer.EncryptFor("tenant", "ref", "secret")
+	if err != nil || !strings.HasPrefix(value, credentialPrefix) {
+		t.Fatal("cutover did not write an envelope")
+	}
+	if plain, err := reader.DecryptFor("tenant", "ref", value); err != nil || plain != "secret" {
+		t.Fatal("previous rollout cannot read the cutover write")
+	}
+	if _, err := writer.DecryptFor("tenant", "ref", value); err != nil {
+		t.Fatal(err)
 	}
 }

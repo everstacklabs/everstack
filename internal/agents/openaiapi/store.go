@@ -26,7 +26,8 @@ type Store interface {
 	CreateConnection(context.Context, Ownership, Connection, string, string) (*Connection, error)
 	ListConnections(context.Context, Ownership) ([]Connection, error)
 	GetConnection(context.Context, Ownership, string) (*Connection, error)
-	UpdateConnection(context.Context, Ownership, Connection, string, string) (*Connection, error)
+	// Nil credential arguments preserve the stored value atomically.
+	UpdateConnection(context.Context, Ownership, Connection, *string, *string) (*Connection, error)
 	UpdateConnectionStatus(context.Context, Ownership, string, string, string) error
 	DeleteConnection(context.Context, Ownership, string) error
 	BeginSessionCreate(context.Context, Ownership, Session) (*Session, bool, error)
