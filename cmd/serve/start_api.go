@@ -532,6 +532,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
 	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
+	if err := apikeylib.ValidateHashConfiguration(); err != nil {
+		return nil, err
+	}
 	if !sharedMode && !apikeylib.SecretPresent() {
 		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or EVS_API_KEY_HASH_SECRET")
 	}

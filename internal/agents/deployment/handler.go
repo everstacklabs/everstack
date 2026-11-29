@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/mux"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
+	"github.com/gorilla/mux"
 )
 
 // Handler exposes HTTP endpoints for invoking agent deployments.
@@ -232,7 +232,7 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (*Deploym
 	}
 
 	// Look up the key
-	key, err := h.store.GetKeyByHash(r.Context(), keyHash)
+	key, err := h.store.GetKeyByHash(r.Context(), keyHash, apikeylib.HashCandidatesFromContext(r.Context(), rawKey)...)
 	if err != nil {
 		writeJSONError(w, http.StatusUnauthorized, "invalid API key")
 		return nil, "", false

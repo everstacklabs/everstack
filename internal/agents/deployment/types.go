@@ -62,6 +62,7 @@ type Deployment struct {
 
 // DeploymentKey represents a per-deployment API key.
 type DeploymentKey struct {
+	HashVersion  int64      `db:"hash_version" json:"-"`
 	ID           string     `db:"id" json:"id"`
 	TenantID     string     `db:"tenant_id" json:"tenant_id"`
 	DeploymentID string     `db:"deployment_id" json:"deployment_id"`
@@ -107,13 +108,13 @@ type InvokeRequest struct {
 
 // InvokeResponse is the HTTP API response for a sync invocation.
 type InvokeResponse struct {
-	SessionID  string        `json:"session_id"`
-	Status     string        `json:"status"`
-	Output     string        `json:"output"`
-	Turns      int           `json:"turns"`
-	Tokens     InvokeTokens  `json:"tokens"`
-	DurationMs int           `json:"duration_ms"`
-	Error      string        `json:"error,omitempty"`
+	SessionID  string       `json:"session_id"`
+	Status     string       `json:"status"`
+	Output     string       `json:"output"`
+	Turns      int          `json:"turns"`
+	Tokens     InvokeTokens `json:"tokens"`
+	DurationMs int          `json:"duration_ms"`
+	Error      string       `json:"error,omitempty"`
 }
 
 // InvokeTokens holds token usage for an invocation.

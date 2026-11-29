@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
-	"github.com/spf13/viper"
 )
 
 // ValidateAndFix runs startup validation on the assembled config. It logs
@@ -109,11 +109,9 @@ func validateCache(cfg *Config) {
 }
 
 // validateSecurity warns when the API key hash secret still has the baked-in
-// default value. We read directly from viper because the security config is
-// consumed via viper.GetString at runtime rather than being unmarshalled into
-// a struct field.
+// default value, using the same environment precedence as authentication.
 func validateSecurity() {
-	secret := strings.TrimSpace(viper.GetString("server.security.api_key_hash_secret"))
+	secret := apikeylib.GetSecret()
 	defaults := []string{
 		"change-me-in-production-use-a-random-64-char-hex-string",
 		"<random-32-bytes-base64-string>",

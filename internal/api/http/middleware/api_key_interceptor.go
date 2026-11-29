@@ -361,6 +361,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		revision := apikeylib.CacheRevision()
 		dbStart := time.Now()
 		q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
+		q.SetCandidates(apikeylib.HashCandidatesFromContext(r.Context(), apiKey))
 		q.CallerEnforces = true
 		resp, qerr := i.lookups.Do(ctx, hash, func(lctx context.Context) (interface{}, error) {
 			return sys.QueryBus.Execute(lctx, q)

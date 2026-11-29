@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -138,15 +139,18 @@ func (s *PostgresStore) UpdateDeployment(ctx context.Context, d *Deployment) err
 func (s *PostgresStore) CreateKey(ctx context.Context, key *DeploymentKey) error {
 	q := `
 		INSERT INTO agent_deployment_keys (
-			tenant_id, deployment_id, key_hash, key_prefix, name, expires_at
-		) VALUES ($1, $2, $3, $4, $5, $6)
+			tenant_id, deployment_id, key_hash, key_prefix, name, expires_at, hash_version
+		) VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, created_at`
 	return s.db.QueryRowxContext(ctx, q,
-		key.TenantID, key.DeploymentID, key.KeyHash, key.KeyPrefix, key.Name, key.ExpiresAt,
+		key.TenantID, key.DeploymentID, key.KeyHash, key.KeyPrefix, key.Name, key.ExpiresAt, apikeylib.HashVersionFromContext(ctx),
 	).Scan(&key.ID, &key.CreatedAt)
 }
 
-func (s *PostgresStore) GetKeyByHash(ctx context.Context, hash string) (*DeploymentKey, error) {
+func (s *PostgresStore) GetKeyByHash(ctx context.Context, hash string, candidates ...apikeylib.HashCandidate) (*DeploymentKey, error) {
+	if len(candidates) > 1 || (len(candidates) == 1 && candidates[0].Version > 0) {
+		return s.lookupVersionedKey(ctx, candidates)
+	}
 	var key DeploymentKey
 	q := `SELECT * FROM agent_deployment_keys WHERE key_hash = $1 AND is_active = TRUE`
 	if err := s.db.GetContext(ctx, &key, q, hash); err != nil {
