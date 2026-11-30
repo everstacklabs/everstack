@@ -756,8 +756,9 @@ type UsersQuery struct {
 // are tenant-scoped, because SDK trace ids are chosen by the caller and two
 // tenants can share one.
 //
-// The user side is limited to the failing traces before the user id is
-// read, so the attribute map is only decoded for spans that can count.
+// The failing traces are referenced once, as the join's right side: a
+// "TraceId IN (failing)" prefilter on the user side re-evaluates that
+// subquery per reference and measured 2.5x slower on the preview fixture.
 func (s *CHStore) GroupUsers(ctx context.Context, tenantID string, q UsersQuery, fingerprints []string) (map[string]int64, int64, error) {
 	out := make(map[string]int64, len(fingerprints))
 	if tenantID == "" {
@@ -785,15 +786,13 @@ func (s *CHStore) GroupUsers(ctx context.Context, tenantID string, q UsersQuery,
 		FROM (
 			SELECT TraceId, ` + userExpr + ` AS u
 			FROM otel_traces
-			WHERE ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
-				AND TraceId IN (SELECT TraceId FROM f) AND u != ''
+			WHERE ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ? AND u != ''
 			UNION ALL
 			SELECT TraceId, ` + userExpr + ` AS u
 			FROM (
 				SELECT TraceId, CAST(JSONExtractKeysAndValues(Metadata, 'String') AS Map(String, String)) AS SpanAttributes
 				FROM otel_custom_observations
 				WHERE TenantId = ? AND TenantId != '' AND StartTime >= ? AND StartTime < ?
-					AND TraceId IN (SELECT TraceId FROM f)
 			)
 			WHERE u != ''
 		) AS t
