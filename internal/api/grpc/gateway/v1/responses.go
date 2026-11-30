@@ -993,10 +993,13 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 				case newPart:
 					structural = true
 				case grown != "":
+					// The index is the trailing text part's position in
+					// the content the client sees, which leaves out the
+					// provider-native parts (see clientVisiblePart).
 					deltas = append(deltas, &gatewaypb.ResponseDelta{
 						ItemId:       msg.ID,
 						OutputIndex:  int32(msgIdx),
-						ContentIndex: int32(len(msg.Content) - 1),
+						ContentIndex: int32(clientVisibleParts(msg.Content) - 1),
 						ContentDelta: grown,
 					})
 				}
@@ -1777,6 +1780,14 @@ func convertResponseToProto(resp *gw.CreateResponseResponse) *gatewaypb.CreateRe
 			Output:       item.Output,
 		}
 		for _, content := range item.Content {
+			// Only text reaches a Responses client. A provider-native part
+			// (an Anthropic thinking block, the OpenAI output sequence) stays
+			// on the stored item, where the next turn and previous_response_id
+			// replay it, but no client could parse it: the Codex CLI rejects a
+			// message whose content holds an unknown type.
+			if !clientVisiblePart(content) {
+				continue
+			}
 			protoItem.Content = append(protoItem.Content, convertContentPartToProto(content))
 		}
 		if item.WebSearch != nil {
@@ -1904,6 +1915,36 @@ func convertProtoContentPart(cp *gatewaypb.ContentPart) gw.ContentPart {
 		part.ToolCallID = &data.ToolCallId
 	}
 	return part
+}
+
+// clientVisiblePart reports whether a content part of an output item may be
+// sent to a Responses client: text, the one kind of message content the
+// Responses API defines for output (output_text) and the only kind every
+// client accepts. The Codex CLI's ContentItem takes input_text, input_image,
+// input_audio and output_text and rejects the whole message on anything else.
+// Provider-native parts (Anthropic thinking and redacted_thinking blocks, the
+// OpenAI Responses output sequence, Mistral native chunks) are not text, even
+// where they carry readable text, and are never shown.
+func clientVisiblePart(cp gw.ContentPart) bool {
+	if cp.Text == nil {
+		return false
+	}
+	switch cp.Type {
+	case "", "text", "output_text", "input_text":
+		return true
+	}
+	return false
+}
+
+// clientVisibleParts counts the parts of content a client is shown.
+func clientVisibleParts(content []gw.ContentPart) int {
+	n := 0
+	for _, cp := range content {
+		if clientVisiblePart(cp) {
+			n++
+		}
+	}
+	return n
 }
 
 func convertContentPartToProto(cp gw.ContentPart) *gatewaypb.ContentPart {
