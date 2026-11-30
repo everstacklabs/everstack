@@ -18,13 +18,17 @@ import (
 const oneTimeSecretNote = "Store this secret now. It will not be shown again."
 
 type apiKeyView struct {
-	ID         string `json:"id" yaml:"id"`
-	Name       string `json:"name" yaml:"name"`
-	Type       string `json:"type" yaml:"type"`
-	Hint       string `json:"hint,omitempty" yaml:"hint,omitempty"`
-	LastUsedAt string `json:"last_used_at,omitempty" yaml:"last_used_at,omitempty"`
-	CreatedAt  string `json:"created_at,omitempty" yaml:"created_at,omitempty"`
-	UpdatedAt  string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
+	PermissionMode string   `json:"permission_mode" yaml:"permission_mode"`
+	Scopes         []string `json:"scopes,omitempty" yaml:"scopes,omitempty"`
+	RequestsToday  int64    `json:"requests_today" yaml:"requests_today"`
+	RequestsMonth  int64    `json:"requests_month" yaml:"requests_month"`
+	ID             string   `json:"id" yaml:"id"`
+	Name           string   `json:"name" yaml:"name"`
+	Type           string   `json:"type" yaml:"type"`
+	Hint           string   `json:"hint,omitempty" yaml:"hint,omitempty"`
+	LastUsedAt     string   `json:"last_used_at,omitempty" yaml:"last_used_at,omitempty"`
+	CreatedAt      string   `json:"created_at,omitempty" yaml:"created_at,omitempty"`
+	UpdatedAt      string   `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
 }
 
 type apiKeySecretResult struct {
@@ -48,13 +52,11 @@ func New() *cobra.Command {
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newGetCmd())
 	cmd.AddCommand(newCreateCmd())
-	// rotate and update are implemented here but hidden: the server still
-	// answers Unimplemented for RegenerateApiKey and UpdateApiKey. Unhide them
-	// when internal/api/grpc/api_key/v1 implements those RPCs.
+	// Rotation remains hidden until the server implements RegenerateApiKey.
 	rotate := newRotateCmd()
 	rotate.Hidden = true
 	update := newUpdateCmd()
-	update.Hidden = true
+	update.Hidden = false
 	cmd.AddCommand(rotate)
 	cmd.AddCommand(update)
 	cmd.AddCommand(newRevokeCmd())
@@ -127,7 +129,7 @@ func newGetCmd() *cobra.Command {
 }
 
 func newCreateCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create an organization API key",
 		Args:  cobra.ExactArgs(1),
@@ -136,9 +138,14 @@ func newCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			permissions, err := keyPermissionsFlags(cmd, false)
+			if err != nil {
+				return err
+			}
 			resp, err := factory.APIKeys().CreateApiKey(cmd.Context(), connect.NewRequest(&apikeyv1.CreateApiKeyRequest{
-				Name: args[0],
-				Type: apikeyv1.ApiKeyType_API_KEY_TYPE_ORG,
+				Name:        args[0],
+				Permissions: permissions,
+				Type:        apikeyv1.ApiKeyType_API_KEY_TYPE_ORG,
 			}))
 			if err != nil {
 				return cmdutil.MapError(err)
@@ -146,6 +153,8 @@ func newCreateCmd() *cobra.Command {
 			return printOneTimeSecret(cmd, resp.Msg.GetApiKey())
 		},
 	}
+	addPermissionFlags(cmd)
+	return cmd
 }
 
 func newRotateCmd() *cobra.Command {
@@ -175,11 +184,22 @@ func newUpdateCmd() *cobra.Command {
 	var name string
 	cmd := &cobra.Command{
 		Use:   "update <id|name>",
-		Short: "Rename an API key",
+		Short: "Update an API key name or permissions",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !cmd.Flags().Changed("name") || strings.TrimSpace(name) == "" {
-				return fmt.Errorf("--name is required")
+			permissions, err := keyPermissionsFlags(cmd, true)
+			if err != nil {
+				return err
+			}
+			var newName *string
+			if cmd.Flags().Changed("name") {
+				if strings.TrimSpace(name) == "" {
+					return fmt.Errorf("--name cannot be empty")
+				}
+				newName = &name
+			}
+			if newName == nil && permissions == nil {
+				return fmt.Errorf("provide --name or --permissions")
 			}
 			factory, err := requireFactory(cmd)
 			if err != nil {
@@ -190,8 +210,9 @@ func newUpdateCmd() *cobra.Command {
 				return err
 			}
 			resp, err := factory.APIKeys().UpdateApiKey(cmd.Context(), connect.NewRequest(&apikeyv1.UpdateApiKeyRequest{
-				Id:   id,
-				Name: &name,
+				Id:          id,
+				Name:        newName,
+				Permissions: permissions,
 			}))
 			if err != nil {
 				return cmdutil.MapError(err)
@@ -203,6 +224,7 @@ func newUpdateCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "new API key name")
+	addPermissionFlags(cmd)
 	return cmd
 }
 
@@ -293,6 +315,9 @@ func printAPIKey(cmd *cobra.Command, item apiKeyView) error {
 		{"Name", item.Name},
 		{"Type", item.Type},
 		{"Hint", item.Hint},
+		{"Permissions", item.PermissionMode},
+		{"Scopes", strings.Join(item.Scopes, ", ")},
+		{"Calls this month", fmt.Sprint(item.RequestsMonth)},
 		{"Last used", item.LastUsedAt},
 		{"Created", item.CreatedAt},
 		{"Updated", item.UpdatedAt},
@@ -334,7 +359,18 @@ func newAPIKeyView(item *apikeyv1.ApiKey) apiKeyView {
 	if item == nil {
 		return apiKeyView{}
 	}
+	permissions := item.GetPermissions()
+	mode := "all"
+	if permissions != nil {
+		switch permissions.Mode {
+		case apikeyv1.ApiKeyPermissionMode_API_KEY_PERMISSION_MODE_READ_ONLY:
+			mode = "read-only"
+		case apikeyv1.ApiKeyPermissionMode_API_KEY_PERMISSION_MODE_RESTRICTED:
+			mode = "restricted"
+		}
+	}
 	return apiKeyView{
+		PermissionMode: mode, Scopes: permissions.GetScopes(), RequestsToday: item.GetRequestsToday(), RequestsMonth: item.GetRequestsMonth(),
 		ID:         item.GetId(),
 		Name:       item.GetName(),
 		Type:       apiKeyTypeName(item.GetType()),
@@ -361,4 +397,31 @@ func timestampString(timestamp *timestamppb.Timestamp) string {
 		return ""
 	}
 	return timestamp.AsTime().UTC().Format("2006-01-02T15:04:05Z")
+}
+
+func addPermissionFlags(cmd *cobra.Command) {
+	cmd.Flags().String("permissions", "all", "permission profile: all, read-only, restricted")
+	cmd.Flags().StringSlice("scope", nil, "explicit resource.action scopes (requires --permissions restricted)")
+}
+func keyPermissionsFlags(cmd *cobra.Command, optional bool) (*apikeyv1.ApiKeyPermissions, error) {
+	if optional && !cmd.Flags().Changed("permissions") && !cmd.Flags().Changed("scope") {
+		return nil, nil
+	}
+	mode, _ := cmd.Flags().GetString("permissions")
+	scopes, _ := cmd.Flags().GetStringSlice("scope")
+	out := &apikeyv1.ApiKeyPermissions{Scopes: scopes}
+	switch mode {
+	case "all":
+		out.Mode = apikeyv1.ApiKeyPermissionMode_API_KEY_PERMISSION_MODE_ALL
+	case "read-only":
+		out.Mode = apikeyv1.ApiKeyPermissionMode_API_KEY_PERMISSION_MODE_READ_ONLY
+	case "restricted":
+		out.Mode = apikeyv1.ApiKeyPermissionMode_API_KEY_PERMISSION_MODE_RESTRICTED
+	default:
+		return nil, fmt.Errorf("--permissions must be all, read-only, or restricted")
+	}
+	if mode != "restricted" && len(scopes) > 0 {
+		return nil, fmt.Errorf("--scope requires --permissions restricted")
+	}
+	return out, nil
 }

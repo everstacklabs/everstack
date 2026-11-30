@@ -9,6 +9,9 @@ import (
 )
 
 func Procedure(surfaces []string, procedure string) bool {
+	if apikey.IsPermissionPolicy(surfaces) {
+		return permissionProcedure(surfaces, procedure)
+	}
 	if surfaces == nil {
 		return true
 	}
@@ -26,6 +29,9 @@ func Procedure(surfaces []string, procedure string) bool {
 }
 
 func HTTP(surfaces []string, method, path string) bool {
+	if apikey.IsPermissionPolicy(surfaces) {
+		return permissionHTTP(surfaces, method, path)
+	}
 	if surfaces == nil {
 		return true
 	}

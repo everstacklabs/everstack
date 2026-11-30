@@ -38,10 +38,8 @@ func NewCreateApiKeyCommand(name, keyType, plaintext, userID, orgID, instanceID 
 func (c CreateApiKeyCommand) AggregateID() string { return c.ID }
 func (c CreateApiKeyCommand) CommandType() string { return "CreateApiKey" }
 func (c CreateApiKeyCommand) Validate() error {
-	for _, surface := range c.Surfaces {
-		if !apikeylib.ValidSurface(apikeylib.Surface(surface)) {
-			return fmt.Errorf("invalid surface")
-		}
+	if err := apikeylib.ValidateCapabilities(c.Surfaces); err != nil {
+		return err
 	}
 	if c.Name == "" {
 		return fmt.Errorf("name cannot be empty")
@@ -86,6 +84,32 @@ func (c RevokeApiKeyCommand) Validate() error {
 	}
 	if c.OrgID == "" {
 		return fmt.Errorf("org_id cannot be empty")
+	}
+	return nil
+}
+
+// UpdateApiKeyCommand changes only display name and permissions. Ownership is
+// immutable, and the projection scopes the write to the authenticated tenant.
+type UpdateApiKeyCommand struct {
+	commands.BaseCommand
+	KeyID          string   `json:"key_id"`
+	OrgID          string   `json:"org_id"`
+	Name           *string  `json:"name,omitempty"`
+	SetPermissions bool     `json:"set_permissions"`
+	Surfaces       []string `json:"surfaces"`
+}
+
+func (c UpdateApiKeyCommand) AggregateID() string { return c.KeyID }
+func (c UpdateApiKeyCommand) CommandType() string { return "UpdateApiKey" }
+func (c UpdateApiKeyCommand) Validate() error {
+	if c.KeyID == "" || c.OrgID == "" {
+		return fmt.Errorf("key and tenant required")
+	}
+	if c.Name != nil && *c.Name == "" {
+		return fmt.Errorf("name cannot be empty")
+	}
+	if c.SetPermissions {
+		return apikeylib.ValidateCapabilities(c.Surfaces)
 	}
 	return nil
 }
