@@ -2,6 +2,7 @@ package issues
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
@@ -29,6 +30,15 @@ type Issue struct {
 	ResolvedAt     *time.Time
 	SnoozeUntil    *time.Time
 	Spark          []int32
+	// PreviousCount is the count in the previous window of equal length (0
+	// when that window is not fully inside the retention).
+	PreviousCount int64
+	IsNew         bool
+	IsSpiking     bool
+	// Users is exact distinct end users; set for page rows only.
+	Users        int64
+	Providers    []string
+	Environments []string
 }
 
 // IssueDetail bundles an issue with its occurrences and trend.
@@ -44,6 +54,8 @@ type IssueDetail struct {
 	Activity    []IssueActivity
 	// Interval is the trend bucket size used: minute, hour or day.
 	Interval string
+	// PreviousWindowComplete: see ListResult.
+	PreviousWindowComplete bool
 }
 
 // StatusCounts is how many issue groups in the window are in each status.
@@ -65,6 +77,25 @@ type ListResult struct {
 	// Truncated reports that the window had more issue groups than one read
 	// aggregates (MaxListGroups), so totals and counts are lower bounds.
 	Truncated bool
+	// Summary covers every group matching the filters except OnlyNew and
+	// OnlySpiking.
+	Summary Summary
+	// Environments and Providers are the values seen in the window, ignoring
+	// the dimension filters (category, provider, environment, assignee).
+	Environments []string
+	Providers    []string
+	// PreviousWindowComplete reports that the previous window lies fully
+	// inside the retention, so previous counts and spikes mean something.
+	PreviousWindowComplete bool
+}
+
+// Summary is the list's summary strip.
+type Summary struct {
+	New     int
+	Spiking int
+	// UsersAffected is distinct end users across all failing traces of the
+	// summarised groups.
+	UsersAffected int64
 }
 
 // ListParams are the inputs to ListIssues.
@@ -77,16 +108,72 @@ type ListParams struct {
 	Query        string
 	Limit        int
 	Offset       int
+	// Sort is one of the Sort* constants; empty means SortEvents.
+	Sort string
+	// Categories, Providers and Environments match any of their values; an
+	// empty list matches everything.
+	Categories   []string
+	Providers    []string
+	Environments []string
+	// Assignee is an email, AssigneeUnassigned, or "" for anyone.
+	Assignee    string
+	OnlyNew     bool
+	OnlySpiking bool
+	// SDKOnly: see AggQuery.SDKOnly.
+	SDKOnly bool
+}
+
+// AssigneeUnassigned is the assignee filter value for issues with nobody
+// assigned.
+const AssigneeUnassigned = "unassigned"
+
+// Spike thresholds: a spike is at least spikeMinCount events in the window
+// and at least spikeRatio times the previous window.
+const (
+	spikeMinCount = 10
+	spikeRatio    = 3
+)
+
+// isSpiking is the one spike rule. The previous window must be fully inside
+// the retention; a previous count of 0 is a spike only for an issue that is
+// not new (a new issue has nothing to spike from).
+func isSpiking(count, previous int64, isNew, previousComplete bool) bool {
+	if !previousComplete || count < spikeMinCount {
+		return false
+	}
+	if previous == 0 {
+		return !isNew
+	}
+	return count >= spikeRatio*previous
+}
+
+// isNewIssue reports whether an issue was first seen inside the window. It is
+// unknowable, and so false, when the window starts at or before the retention
+// start.
+func isNewIssue(firstSeen, from, retentionStart time.Time) bool {
+	return NewIsKnowable(from, retentionStart) && !firstSeen.IsZero() && !firstSeen.Before(from)
+}
+
+// windowSignals fills IsNew and IsSpiking for an issue read over a window.
+func windowSignals(iss *Issue, from, to, retentionStart time.Time) {
+	iss.IsNew = isNewIssue(iss.FirstSeen, from, retentionStart)
+	iss.IsSpiking = isSpiking(iss.Count, iss.PreviousCount, iss.IsNew, PreviousWindowComplete(from, to, retentionStart))
 }
 
 // Service composes the trace-store aggregation with the Postgres triage state.
 type Service struct {
-	ch *CHStore
-	pg *PGStore
+	ch  *CHStore
+	pg  *PGStore
+	now func() time.Time
 }
 
 func NewService(conn clickhouse.Conn, db *sqlx.DB) *Service {
-	return &Service{ch: NewCHStore(conn), pg: NewPGStore(db)}
+	return &Service{ch: NewCHStore(conn), pg: NewPGStore(db), now: time.Now}
+}
+
+// retentionStart is the oldest instant the trace store still holds.
+func (s *Service) retentionStart() time.Time {
+	return s.now().UTC().Add(-Retention)
 }
 
 // deriveStatus overlays triage state onto an aggregation, detecting regressions
@@ -120,6 +207,9 @@ func mergeIssue(a IssueAgg, st *IssueState) Issue {
 		ResolvedAt:     resolvedAt,
 		SnoozeUntil:    snooze,
 		Spark:          a.Spark,
+		PreviousCount:  a.PreviousCount,
+		Providers:      a.Providers,
+		Environments:   a.Environments,
 	}
 }
 
@@ -136,12 +226,14 @@ func matchesStatus(filter, status string) bool {
 	}
 }
 
-// ListIssues returns one page of merged issues ranked by count, with the
-// filtered total and per-status counts. Triage status lives in Postgres and
-// "regressed" is derived, so the status filter cannot run in ClickHouse: the
-// service reads every group in the window (up to MaxListGroups), overlays
-// state, filters, and only then paginates. Filtering after a ClickHouse LIMIT
-// would return short or empty pages and a total that is just the page length.
+// ListIssues returns one page of merged issues in the requested order, with
+// the filtered total, per-status counts and the summary strip. Triage status
+// and the assignee live in Postgres and "regressed" is derived, so filters
+// cannot all run in ClickHouse: the service reads every group in the window
+// (up to MaxListGroups, ordered by the requested sort so the cap keeps the
+// right ones), overlays state, filters, and only then paginates. Filtering
+// after a ClickHouse LIMIT would return short or empty pages and a total that
+// is just the page length.
 func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams) (*ListResult, error) {
 	limit := p.Limit
 	if limit <= 0 {
@@ -154,7 +246,11 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 	if offset < 0 {
 		offset = 0
 	}
-	aggs, err := s.ch.ListIssues(ctx, tenantID, p.From, p.To, p.Query, MaxListGroups, 0)
+	retention := s.retentionStart()
+	aggs, err := s.ch.ListIssues(ctx, tenantID, AggQuery{
+		From: p.From, To: p.To, RetentionStart: retention,
+		Query: p.Query, Sort: p.Sort, SDKOnly: p.SDKOnly, Limit: MaxListGroups,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -166,49 +262,191 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 	if err != nil {
 		return nil, err
 	}
-	res := pageIssues(aggs, states, p.StatusFilter, limit, offset)
-
-	// First seen over the retention, not the window, for the rows shown.
-	if len(res.Issues) > 0 {
-		page := make([]string, 0, len(res.Issues))
-		for _, iss := range res.Issues {
-			page = append(page, iss.Fingerprint)
-		}
-		if first, err := s.ch.FirstSeen(ctx, tenantID, page, p.To); err == nil {
-			for i := range res.Issues {
-				if ts, ok := first[res.Issues[i].Fingerprint]; ok && ts.Before(res.Issues[i].FirstSeen) {
-					res.Issues[i].FirstSeen = ts
-				}
-			}
-		}
-	}
-	return res, nil
+	return pageIssues(aggs, states, p, retention, limit, offset,
+		func(fps []string) (map[string]int64, int64, error) {
+			return s.ch.GroupUsers(ctx, tenantID, fps, p.From, p.To)
+		})
 }
 
-// pageIssues overlays triage state on ranked groups, counts them per status,
-// applies the status filter and then the page. Kept pure for testing.
-func pageIssues(aggs []IssueAgg, states map[string]IssueState, filter string, limit, offset int) *ListResult {
-	res := &ListResult{Issues: []Issue{}, Truncated: len(aggs) >= MaxListGroups}
-	matched := make([]Issue, 0, len(aggs))
+// usersReader counts exact distinct end users per group and across all the
+// given groups (CHStore.GroupUsers).
+type usersReader func(fingerprints []string) (perGroup map[string]int64, total int64, err error)
+
+// sortByUsers orders issues by users, then events, keeping the incoming
+// order for ties.
+func sortByUsers(issues []Issue) {
+	sort.SliceStable(issues, func(i, j int) bool {
+		if issues[i].Users != issues[j].Users {
+			return issues[i].Users > issues[j].Users
+		}
+		return issues[i].Count > issues[j].Count
+	})
+}
+
+// sortIssues orders merged issues like the ClickHouse read does, so the
+// order does not depend on the store. SortUsers ranks by events here; the
+// users order is applied once users are counted.
+func sortIssues(issues []Issue, by string) {
+	less := func(a, b Issue) int {
+		if a.Count != b.Count {
+			if a.Count > b.Count {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Fingerprint, b.Fingerprint)
+	}
+	byTime := func(get func(Issue) time.Time) func(a, b Issue) int {
+		return func(a, b Issue) int {
+			ta, tb := get(a), get(b)
+			if !ta.Equal(tb) {
+				if ta.After(tb) {
+					return -1
+				}
+				return 1
+			}
+			return less(a, b)
+		}
+	}
+	cmp := less
+	switch by {
+	case SortNewest:
+		cmp = byTime(func(i Issue) time.Time { return i.FirstSeen })
+	case SortRecent:
+		cmp = byTime(func(i Issue) time.Time { return i.LastSeen })
+	}
+	sort.SliceStable(issues, func(i, j int) bool { return cmp(issues[i], issues[j]) < 0 })
+}
+
+// matchesDimensions applies the category, provider, environment and assignee
+// filters.
+func matchesDimensions(iss Issue, p ListParams) bool {
+	if len(p.Categories) > 0 && !containsFold(p.Categories, iss.Category) {
+		return false
+	}
+	if len(p.Providers) > 0 && !anyFold(p.Providers, iss.Providers) {
+		return false
+	}
+	if len(p.Environments) > 0 && !anyFold(p.Environments, iss.Environments) {
+		return false
+	}
+	switch p.Assignee {
+	case "":
+	case AssigneeUnassigned:
+		if iss.Assignee != nil && *iss.Assignee != "" {
+			return false
+		}
+	default:
+		if iss.Assignee == nil || !strings.EqualFold(strings.TrimSpace(*iss.Assignee), strings.TrimSpace(p.Assignee)) {
+			return false
+		}
+	}
+	return true
+}
+
+func matchesSignals(iss Issue, p ListParams) bool {
+	return (!p.OnlyNew || iss.IsNew) && (!p.OnlySpiking || iss.IsSpiking)
+}
+
+func containsFold(set []string, v string) bool {
+	for _, s := range set {
+		if strings.EqualFold(s, v) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyFold(set, values []string) bool {
+	for _, v := range values {
+		if containsFold(set, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// pageIssues overlays triage state on ranked groups, derives the window
+// signals, applies the filters, counts users and then pages. Each control's
+// counts ignore that control's own filter: status counts ignore the status
+// filter, and the summary ignores OnlyNew and OnlySpiking. Status counts do
+// apply every other filter (category, provider, environment, assignee and the
+// signal toggles), so the status tabs always add up to what the list can show
+// under the current filters.
+//
+// Users are read once for every summarised group, which includes every
+// matched one, so the users sort orders all matched groups before paging
+// rather than within a page. Kept free of I/O apart from users, for testing.
+func pageIssues(aggs []IssueAgg, states map[string]IssueState, p ListParams, retentionStart time.Time, limit, offset int, users usersReader) (*ListResult, error) {
+	res := &ListResult{
+		Issues:                 []Issue{},
+		Truncated:              len(aggs) >= MaxListGroups,
+		PreviousWindowComplete: PreviousWindowComplete(p.From, p.To, retentionStart),
+	}
+	merged := make([]Issue, 0, len(aggs))
+	envs, provs := map[string]bool{}, map[string]bool{}
 	for _, a := range aggs {
 		var st *IssueState
 		if v, ok := states[a.Fingerprint]; ok {
 			st = &v
 		}
 		iss := mergeIssue(a, st)
-		switch iss.Status {
-		case StatusUnresolved:
-			res.Counts.Unresolved++
-		case StatusRegressed:
-			res.Counts.Regressed++
-		case StatusResolved:
-			res.Counts.Resolved++
-		case StatusIgnored:
-			res.Counts.Ignored++
+		windowSignals(&iss, p.From, p.To, retentionStart)
+		for _, e := range iss.Environments {
+			envs[e] = true
 		}
-		if matchesStatus(filter, iss.Status) {
+		for _, pr := range iss.Providers {
+			provs[pr] = true
+		}
+		merged = append(merged, iss)
+	}
+	res.Environments, res.Providers = sortedKeys(envs), sortedKeys(provs)
+	sortIssues(merged, p.Sort)
+
+	matched := make([]Issue, 0, len(merged))
+	var summarised []string
+	for _, iss := range merged {
+		if !matchesDimensions(iss, p) {
+			continue
+		}
+		if matchesSignals(iss, p) {
+			switch iss.Status {
+			case StatusUnresolved:
+				res.Counts.Unresolved++
+			case StatusRegressed:
+				res.Counts.Regressed++
+			case StatusResolved:
+				res.Counts.Resolved++
+			case StatusIgnored:
+				res.Counts.Ignored++
+			}
+		}
+		if !matchesStatus(p.StatusFilter, iss.Status) {
+			continue
+		}
+		summarised = append(summarised, iss.Fingerprint)
+		if iss.IsNew {
+			res.Summary.New++
+		}
+		if iss.IsSpiking {
+			res.Summary.Spiking++
+		}
+		if matchesSignals(iss, p) {
 			matched = append(matched, iss)
 		}
+	}
+	if len(summarised) > 0 && users != nil {
+		perGroup, total, err := users(summarised)
+		if err != nil {
+			return nil, err
+		}
+		res.Summary.UsersAffected = total
+		for i := range matched {
+			matched[i].Users = perGroup[matched[i].Fingerprint]
+		}
+	}
+	if p.Sort == SortUsers {
+		sortByUsers(matched)
 	}
 	res.Total = len(matched)
 	if offset < len(matched) {
@@ -218,7 +456,16 @@ func pageIssues(aggs []IssueAgg, states map[string]IssueState, filter string, li
 		}
 		res.Issues = matched[offset:end]
 	}
-	return res
+	return res, nil
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // trendInterval picks the trend bucket for a window when the caller did not:
@@ -290,7 +537,8 @@ func zeroFillTrend(points []TrendPoint, from, to time.Time, interval string) []T
 
 // GetIssue returns one issue with occurrences and trend.
 func (s *Service) GetIssue(ctx context.Context, tenantID, fingerprint string, from, to time.Time, interval string) (*IssueDetail, error) {
-	agg, err := s.ch.GetIssue(ctx, tenantID, fingerprint, from, to)
+	retention := s.retentionStart()
+	agg, err := s.ch.GetIssue(ctx, tenantID, fingerprint, from, to, retention)
 	if err != nil {
 		return nil, err
 	}
@@ -321,14 +569,11 @@ func (s *Service) GetIssue(ctx context.Context, tenantID, fingerprint string, fr
 	}
 	trend = zeroFillTrend(trend, from, to, interval)
 
-	detail := &IssueDetail{Issue: iss, Occurrences: occ, Trend: trend, Interval: interval}
 	if agg != nil {
-		if first, e := s.ch.FirstSeen(ctx, tenantID, []string{fingerprint}, to); e == nil {
-			if ts, ok := first[fingerprint]; ok && ts.Before(detail.Issue.FirstSeen) {
-				detail.Issue.FirstSeen = ts
-			}
-		}
+		windowSignals(&iss, from, to, retention)
 	}
+	detail := &IssueDetail{Issue: iss, Occurrences: occ, Trend: trend, Interval: interval,
+		PreviousWindowComplete: PreviousWindowComplete(from, to, retention)}
 
 	// Event-centric enrichment. These power the highlights / breadcrumbs /
 	// tags / users panels; a failure in any one shouldn't sink the whole
@@ -344,6 +589,7 @@ func (s *Service) GetIssue(ctx context.Context, tenantID, fingerprint string, fr
 	}
 	if users, sessions, e := s.ch.AffectedUsers(ctx, tenantID, fingerprint, from, to); e == nil {
 		detail.Users, detail.Sessions = users, sessions
+		detail.Issue.Users = users
 	}
 	if acts, e := s.pg.ListActivity(ctx, tenantID, fingerprint, 50); e == nil {
 		detail.Activity = acts
@@ -406,7 +652,10 @@ func (s *Service) UpdateStatus(ctx context.Context, tenantID, actor string, st *
 	}
 	to := time.Now().UTC()
 	from := to.AddDate(0, 0, -7)
-	agg, err := s.ch.GetIssue(ctx, tenantID, st.Fingerprint, from, to)
+	// The returned issue carries no window signals, so pass the window start
+	// as the retention start: that skips the previous-window and first-seen
+	// lookback scans on this write path.
+	agg, err := s.ch.GetIssue(ctx, tenantID, st.Fingerprint, from, to, from)
 	if err != nil {
 		return nil, err
 	}

@@ -156,7 +156,13 @@ func Classify(msg string) string {
 // per-span tenant attribute, falling back to the resource attribute only when
 // the span has no per-span tenant (the empty-string guard prevents cross-tenant
 // leaks in shared gateway mode).
+//
+// An empty tenant matches nothing: spans without any tenant attribute must
+// never be readable through a missing tenant.
 func tenantBridgeFilter(tenantID string) (string, []interface{}) {
+	if tenantID == "" {
+		return "0", nil
+	}
 	return "(SpanAttributes['tenant.id'] = ? OR (SpanAttributes['tenant.id'] = '' AND ResourceAttributes['tenant.id'] = ?))",
 		[]interface{}{tenantID, tenantID}
 }

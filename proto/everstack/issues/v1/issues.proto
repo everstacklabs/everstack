@@ -30,6 +30,22 @@ enum IssueCategory {
   ISSUE_CATEGORY_OTHER = 9;
 }
 
+// IssueSort orders the issue list.
+enum IssueSort {
+  // Events, highest first: the order before sorting existed.
+  ISSUE_SORT_UNSPECIFIED = 0;
+  ISSUE_SORT_EVENTS = 1;
+  // Users affected, highest first, then events. One read aggregates at most
+  // 2000 groups, taken by events; within those every matching group is
+  // ordered by users before paging. Only a truncated response (truncated)
+  // can miss a group with many users and few events.
+  ISSUE_SORT_USERS = 2;
+  // First seen, newest first.
+  ISSUE_SORT_NEWEST = 3;
+  // Last seen, most recent first.
+  ISSUE_SORT_RECENT = 4;
+}
+
 // ─── Resources ───────────────────────────────────────────────────────
 
 // Issue is a group of recurring failures sharing one normalized signature.
@@ -59,6 +75,26 @@ message Issue {
   // Fixed-width occurrence histogram across the queried window (oldest to
   // newest), for an inline list sparkline. Empty when no buckets computed.
   repeated int32 sparkline = 16;
+  // Occurrences in the previous window of equal length, [from - len, from).
+  // 0 when the previous window is not fully inside the 30-day retention;
+  // the response says so in previous_window_complete.
+  int64 previous_count = 17;
+  // First seen (over the 30-day retention) falls inside the window. Always
+  // false when the window starts within an hour of the retention start (the
+  // 30-day preset): nothing earlier can be read to rule it out, so otherwise
+  // every issue would read as new.
+  bool is_new = 18;
+  // Count >= 10 in the window and >= 3x previous_count, with the previous
+  // window fully inside retention. A previous count of 0 is a spike only for
+  // an issue that is not new.
+  bool is_spiking = 19;
+  // Exact distinct end users across the issue's failing traces in the
+  // window (the same rule as GetIssueResponse.users).
+  int64 users = 20;
+  // Every provider seen on the issue's events in the window, sorted. A list,
+  // not the single provider field, because one issue can fail on several
+  // providers and the provider filter matches any of them.
+  repeated string providers = 21;
 }
 
 // Occurrence is a single failure instance belonging to an issue.
@@ -140,6 +176,26 @@ message ListIssuesRequest {
   string query = 4;
   int32 limit = 5;
   int32 offset = 6;
+  IssueSort sort = 7;
+  // Any of these categories; empty means all.
+  repeated IssueCategory categories = 8;
+  // Issues where any provider seen is in this set (case-insensitive).
+  repeated string providers = 9;
+  // An assignee email (case-insensitive), or the literal "unassigned".
+  // Empty means anyone. The server has no email for the caller, so "me" is
+  // resolved by the client.
+  string assignee = 10;
+  bool only_new = 11;
+  bool only_spiking = 12;
+  // Issues with an event in any of these environments: the resource
+  // attribute deployment.environment (or deployment.environment.name), or
+  // metadata deployment.environment for SDK-captured errors.
+  repeated string environments = 13;
+  // Only errors captured by the SDKs (capture_exception, failed SDK spans).
+  // Counts, previous counts and first seen then cover the SDK-captured
+  // events only; this is what the Connect SDK sheet's "received N errors
+  // from your code" reads.
+  bool sdk_only = 14;
 }
 
 message ListIssuesResponse {
@@ -147,11 +203,34 @@ message ListIssuesResponse {
   // Issues matching the filter across all pages (not the page length).
   int32 total = 2;
   // Issues in the window per status, ignoring the status filter but applying
-  // the query. Buckets are exclusive: regressed issues count only there.
+  // the query and every other filter (dimensions and the only_new /
+  // only_spiking toggles), so each status tab counts what it would show.
+  // Buckets are exclusive: regressed issues count only there.
   IssueStatusCounts status_counts = 3;
   // True when the window had more issue groups than one read aggregates, so
   // total and status_counts are lower bounds.
   bool truncated = 4;
+  // Over every group in the window matching the filters, ignoring only_new
+  // and only_spiking (the summary strip toggles those) and the page.
+  IssueSummary summary = 5;
+  // Environments seen in the window, for the environment filter. Ignores the
+  // category, provider, environment and assignee filters.
+  repeated string environments = 6;
+  // Providers seen in the window, for the provider filter's options (the
+  // client has no other source for them). Same scope as environments.
+  repeated string providers = 7;
+  // The previous window of equal length lies fully inside the 30-day
+  // retention, so previous_count and is_spiking are meaningful. Without it a
+  // client cannot tell "no previous data" from "dropped to zero", and would
+  // show every row of a long window as new or spiking.
+  bool previous_window_complete = 8;
+}
+
+message IssueSummary {
+  int32 new = 1;
+  int32 spiking = 2;
+  // Distinct end users across all failing traces of the matching groups.
+  int64 users_affected = 3;
 }
 
 message IssueStatusCounts {
@@ -190,6 +269,8 @@ message GetIssueResponse {
   // Trend bucket size used: "minute", "hour" or "day". The trend is
   // zero-filled across the window.
   string interval = 10;
+  // See ListIssuesResponse.previous_window_complete.
+  bool previous_window_complete = 11;
 }
 
 message UpdateIssueStatusRequest {

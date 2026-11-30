@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -75,6 +76,12 @@ func (s *Server) ListIssues(ctx context.Context, req *connect.Request[issuespb.L
 	if err != nil {
 		return nil, err
 	}
+	cats := make([]string, 0, len(req.Msg.GetCategories()))
+	for _, c := range req.Msg.GetCategories() {
+		if v := categoryToString(c); v != "" {
+			cats = append(cats, v)
+		}
+	}
 	res, err := s.svc.ListIssues(ctx, tenantID, issuepkg.ListParams{
 		From:         from,
 		To:           to,
@@ -82,6 +89,14 @@ func (s *Server) ListIssues(ctx context.Context, req *connect.Request[issuespb.L
 		Query:        req.Msg.GetQuery(),
 		Limit:        int(req.Msg.GetLimit()),
 		Offset:       int(req.Msg.GetOffset()),
+		Sort:         sortToString(req.Msg.GetSort()),
+		Categories:   cats,
+		Providers:    nonEmpty(req.Msg.GetProviders()),
+		Environments: nonEmpty(req.Msg.GetEnvironments()),
+		Assignee:     strings.TrimSpace(req.Msg.GetAssignee()),
+		OnlyNew:      req.Msg.GetOnlyNew(),
+		OnlySpiking:  req.Msg.GetOnlySpiking(),
+		SDKOnly:      req.Msg.GetSdkOnly(),
 	})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -100,6 +115,14 @@ func (s *Server) ListIssues(ctx context.Context, req *connect.Request[issuespb.L
 			Ignored:    int32(res.Counts.Ignored),
 		},
 		Truncated: res.Truncated,
+		Summary: &issuespb.IssueSummary{
+			New:           int32(res.Summary.New),
+			Spiking:       int32(res.Summary.Spiking),
+			UsersAffected: res.Summary.UsersAffected,
+		},
+		Environments:           res.Environments,
+		Providers:              res.Providers,
+		PreviousWindowComplete: res.PreviousWindowComplete,
 	}), nil
 }
 
@@ -187,6 +210,8 @@ func (s *Server) GetIssue(ctx context.Context, req *connect.Request[issuespb.Get
 		Sessions:    detail.Sessions,
 		Interval:    detail.Interval,
 		Activity:    activity,
+
+		PreviousWindowComplete: detail.PreviousWindowComplete,
 	}), nil
 }
 
@@ -267,6 +292,11 @@ func toProtoIssue(i issuepkg.Issue) *issuespb.Issue {
 		SampleTraceIds: i.SampleTraceIDs,
 		Assignee:       i.Assignee,
 		Sparkline:      i.Spark,
+		PreviousCount:  i.PreviousCount,
+		IsNew:          i.IsNew,
+		IsSpiking:      i.IsSpiking,
+		Users:          i.Users,
+		Providers:      i.Providers,
 	}
 	if !i.FirstSeen.IsZero() {
 		out.FirstSeen = timestamppb.New(i.FirstSeen)
@@ -311,6 +341,41 @@ func statusToString(s issuespb.IssueStatus) string {
 	default:
 		return ""
 	}
+}
+
+// sortToString maps the list sort; unspecified keeps the events order the
+// CLI relies on.
+func sortToString(s issuespb.IssueSort) string {
+	switch s {
+	case issuespb.IssueSort_ISSUE_SORT_USERS:
+		return issuepkg.SortUsers
+	case issuespb.IssueSort_ISSUE_SORT_NEWEST:
+		return issuepkg.SortNewest
+	case issuespb.IssueSort_ISSUE_SORT_RECENT:
+		return issuepkg.SortRecent
+	default:
+		return issuepkg.SortEvents
+	}
+}
+
+func nonEmpty(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// categoryToString is the inverse of categoryToProto; unspecified maps to "".
+func categoryToString(c issuespb.IssueCategory) string {
+	for _, name := range []string{"rate_limit", "context_length", "provider_5xx", "guardrail_block", "tool_error", "timeout", "auth", "parse_error", "other"} {
+		if categoryToProto(name) == c {
+			return name
+		}
+	}
+	return ""
 }
 
 func categoryToProto(c string) issuespb.IssueCategory {

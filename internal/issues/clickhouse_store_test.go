@@ -2,6 +2,7 @@ package issues
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -136,6 +137,14 @@ func TestCHStore_ClickHouse(t *testing.T) {
 	span(t0.Add(5*time.Hour), "texc", "wrap", "", "agent.run", "t1", "STATUS_CODE_ERROR", "",
 		map[string]string{"exception.message": "agent gave up after 3 tool errors"})
 	span(t0.Add(5*time.Hour), "texc", "tool", "wrap", "agent.tool.search", "t1", "STATUS_CODE_ERROR", "search backend down", nil)
+	// Once more in the previous window [t0-6h, t0): the previous count.
+	span(t0.Add(-3*time.Hour), "tprev", "llm", "", "provider.openai", "t1", "STATUS_CODE_ERROR", "rate limit exceeded, retry after 7s", nil)
+	// The other tenant had the same error earlier still: it must not move
+	// t1's first seen. And it reuses one of t1's trace ids with a user of its
+	// own: t1's user counts must not see it.
+	span(t0.Add(-72*time.Hour), "tx-old", "llm", "", "provider.openai", "t2", "STATUS_CODE_ERROR", "rate limit exceeded, retry after 2s", nil)
+	span(t0.Add(time.Hour), "ta0", "intruder", "", "agents.run", "t2", "STATUS_CODE_OK", "",
+		map[string]string{"trace.user_id": "u-other"})
 	// Another tenant's identical error, and one at the exclusive end.
 	span(t0.Add(time.Hour), "tx", "llm", "", "provider.openai", "t2", "STATUS_CODE_ERROR", "rate limit exceeded, retry after 1s", nil)
 	span(t0.Add(6*time.Hour), "tend", "llm", "", "provider.openai", "t1", "STATUS_CODE_ERROR", "rate limit exceeded, retry after 1s", nil)
@@ -148,7 +157,9 @@ func TestCHStore_ClickHouse(t *testing.T) {
 
 	store := NewCHStore(conn)
 	from, to := t0, t0.Add(6*time.Hour)
-	aggs, err := store.ListIssues(ctx, "t1", from, to, "", 100, 0)
+	retention := t0.Add(-20 * 24 * time.Hour)
+	q := AggQuery{From: from, To: to, RetentionStart: retention, Limit: 100}
+	aggs, err := store.ListIssues(ctx, "t1", q)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +206,28 @@ func TestCHStore_ClickHouse(t *testing.T) {
 	if rate.Count != 3 || rate.Category != "rate_limit" {
 		t.Fatalf("rate-limit group %+v", rate)
 	}
+	// The previous window holds one; first seen reaches back two days (to
+	// t1's own early occurrence, not t2's older one); the sparkline covers
+	// the current window only.
+	if rate.PreviousCount != 1 {
+		t.Errorf("previous count %d, want 1", rate.PreviousCount)
+	}
+	if !rate.FirstSeen.Equal(t0.Add(-48 * time.Hour)) {
+		t.Errorf("first seen %v, want two days before the window", rate.FirstSeen)
+	}
+	var sparkSum int64
+	for _, v := range rate.Spark {
+		sparkSum += int64(v)
+	}
+	if sparkSum != rate.Count || len(rate.Spark) != sparkBuckets {
+		t.Errorf("spark %v sums to %d, want %d", rate.Spark, sparkSum, rate.Count)
+	}
+	if fmt.Sprint(rate.Providers) != "[openai]" {
+		t.Errorf("providers %v", rate.Providers)
+	}
+	if !rate.LastSeen.Equal(t0.Add(3 * time.Hour)) {
+		t.Errorf("last seen %v", rate.LastSeen)
+	}
 	if _, ok := byTitle["tool.search: TimeoutError"]; !ok {
 		t.Errorf("missing fallback title for tool.search: %v", keys(byTitle))
 	}
@@ -213,12 +246,59 @@ func TestCHStore_ClickHouse(t *testing.T) {
 		t.Fatalf("tags %+v", tags)
 	}
 
-	first, err := store.FirstSeen(ctx, "t1", []string{rate.Fingerprint}, to)
+	// GetIssue reads the same first seen and previous count.
+	one, err := store.GetIssue(ctx, "t1", rate.Fingerprint, from, to, retention)
+	if err != nil || one == nil || one.Count != 3 || one.PreviousCount != 1 || !one.FirstSeen.Equal(rate.FirstSeen) {
+		t.Fatalf("get issue %+v err %v", one, err)
+	}
+	// Without retention before the window there is no lookback and no
+	// previous window: first seen is the window's own.
+	edge, err := store.ListIssues(ctx, "t1", AggQuery{From: from, To: to, RetentionStart: from, Fingerprint: rate.Fingerprint, Limit: 1})
+	if err != nil || len(edge) != 1 || edge[0].PreviousCount != 0 || !edge[0].FirstSeen.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("at the retention edge %+v err %v", edge, err)
+	}
+
+	// The cap keeps the requested order: newest first seen, or most recent.
+	newest, err := store.ListIssues(ctx, "t1", AggQuery{From: from, To: to, RetentionStart: retention, Sort: SortNewest, Limit: 1})
+	if err != nil || len(newest) != 1 || !newest[0].FirstSeen.Equal(t0.Add(5*time.Hour)) {
+		t.Fatalf("newest %+v err %v", newest, err)
+	}
+	recent, err := store.ListIssues(ctx, "t1", AggQuery{From: from, To: to, RetentionStart: retention, Sort: SortRecent, Limit: 1})
+	if err != nil || len(recent) != 1 || !recent[0].LastSeen.Equal(t0.Add(5*time.Hour)) {
+		t.Fatalf("recent %+v err %v", recent, err)
+	}
+
+	// SDK only: just the captured error.
+	sdkOnly, err := store.ListIssues(ctx, "t1", AggQuery{From: from, To: to, RetentionStart: retention, SDKOnly: true, Limit: 100})
+	if err != nil || len(sdkOnly) != 1 || sdkOnly[0].Title != "card declined" {
+		t.Fatalf("sdk only %+v err %v", sdkOnly, err)
+	}
+
+	// Users per group and overall: u1 and u2 on the rate limit, u9 on the
+	// SDK error, never t2's user on the shared trace id.
+	fpsAll := make([]string, 0, len(aggs))
+	for _, a := range aggs {
+		fpsAll = append(fpsAll, a.Fingerprint)
+	}
+	perGroup, total, err := store.GroupUsers(ctx, "t1", fpsAll, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !first[rate.Fingerprint].Equal(t0.Add(-48 * time.Hour)) {
-		t.Fatalf("first seen %v, want two days before the window", first[rate.Fingerprint])
+	if perGroup[rate.Fingerprint] != 2 || perGroup[byTitle["card declined"].Fingerprint] != 1 || total != 3 {
+		t.Fatalf("group users %v total %d, want rate 2, sdk 1, total 3", perGroup, total)
+	}
+	// t2's failing trace (tx) carries no user, and the shared ta0 is not
+	// one of its failing traces: nothing.
+	if per, total, err := store.GroupUsers(ctx, "t2", fpsAll, from, to); err != nil || total != 0 || per[rate.Fingerprint] != 0 {
+		t.Fatalf("t2 group users %v total %d err %v", per, total, err)
+	}
+
+	// No tenant: an error, not every tenant's rows.
+	if _, err := store.ListIssues(ctx, "", q); err == nil {
+		t.Fatal("list without a tenant must fail")
+	}
+	if _, _, err := store.GroupUsers(ctx, "", fpsAll, from, to); err == nil {
+		t.Fatal("group users without a tenant must fail")
 	}
 
 	users, sessions, err := store.AffectedUsers(ctx, "t1", rate.Fingerprint, from, to)
@@ -240,12 +320,14 @@ func TestCHStore_ClickHouse(t *testing.T) {
 	if len(crumbs) != 2 || crumbs[1].DurationMs != 1500 {
 		t.Fatalf("breadcrumbs %+v", crumbs)
 	}
-	// The other tenant cannot read t1's trace.
-	if crumbs, err := store.Breadcrumbs(ctx, "t2", "ta0"); err != nil || len(crumbs) != 0 {
+	// The other tenant cannot read t1's spans of the shared trace id, only
+	// its own one.
+	if crumbs, err := store.Breadcrumbs(ctx, "t2", "ta0"); err != nil || len(crumbs) != 1 {
 		t.Fatalf("cross-tenant breadcrumbs %d err %v", len(crumbs), err)
 	}
-	other, err := store.ListIssues(ctx, "t2", from, to, "", 100, 0)
-	if err != nil || len(other) != 1 || other[0].Count != 1 {
+	other, err := store.ListIssues(ctx, "t2", q)
+	if err != nil || len(other) != 1 || other[0].Count != 1 || other[0].PreviousCount != 0 ||
+		!other[0].FirstSeen.Equal(t0.Add(-72*time.Hour)) {
 		t.Fatalf("t2 groups %+v err %v", other, err)
 	}
 }

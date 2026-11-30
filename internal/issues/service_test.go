@@ -6,6 +6,19 @@ import (
 	"time"
 )
 
+// pageOf runs pageIssues with a status filter only, over a window far from
+// the retention edge, without users.
+func pageOf(t *testing.T, aggs []IssueAgg, states map[string]IssueState, status string, limit, offset int) *ListResult {
+	t.Helper()
+	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	r, err := pageIssues(aggs, states, ListParams{StatusFilter: status, From: t0, To: t0.Add(6 * time.Hour)},
+		t0.Add(-Retention+7*24*time.Hour), limit, offset, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func TestPageIssues_FiltersBeforePaging(t *testing.T) {
 	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	resolvedAt := t0.Add(time.Hour)
@@ -27,7 +40,7 @@ func TestPageIssues_FiltersBeforePaging(t *testing.T) {
 	states["fp5"] = IssueState{Status: StatusIgnored}
 	states["fp6"] = IssueState{Status: StatusIgnored}
 
-	all := pageIssues(aggs, states, "", 100, 0)
+	all := pageOf(t, aggs, states, "", 100, 0)
 	if all.Total != 10 || len(all.Issues) != 10 {
 		t.Fatalf("all: total %d, page %d", all.Total, len(all.Issues))
 	}
@@ -38,7 +51,7 @@ func TestPageIssues_FiltersBeforePaging(t *testing.T) {
 
 	// Unresolved includes regressed: 7 issues. A page of 3 from offset 3
 	// must hold the 4th to 6th of them, not a slice of the unfiltered list.
-	page := pageIssues(aggs, states, StatusUnresolved, 3, 3)
+	page := pageOf(t, aggs, states, StatusUnresolved, 3, 3)
 	if page.Total != 7 {
 		t.Fatalf("unresolved total %d, want 7", page.Total)
 	}
@@ -50,10 +63,10 @@ func TestPageIssues_FiltersBeforePaging(t *testing.T) {
 		t.Fatalf("unresolved page %v", got)
 	}
 
-	if r := pageIssues(aggs, states, StatusRegressed, 100, 0); r.Total != 4 {
+	if r := pageOf(t, aggs, states, StatusRegressed, 100, 0); r.Total != 4 {
 		t.Fatalf("regressed total %d, want 4", r.Total)
 	}
-	if r := pageIssues(aggs, states, StatusIgnored, 1, 5); r.Total != 2 || len(r.Issues) != 0 {
+	if r := pageOf(t, aggs, states, StatusIgnored, 1, 5); r.Total != 2 || len(r.Issues) != 0 {
 		t.Fatalf("ignored past the end: total %d, page %d", r.Total, len(r.Issues))
 	}
 	if all.Truncated {
@@ -162,5 +175,164 @@ func TestKeepUnchanged(t *testing.T) {
 	keepUnchanged(st, nil)
 	if st.Status != StatusUnresolved {
 		t.Fatalf("untracked: %+v", st)
+	}
+}
+
+func TestIsSpiking(t *testing.T) {
+	for _, c := range []struct {
+		count, prev     int64
+		isNew, complete bool
+		want            bool
+	}{
+		{30, 10, false, true, true},   // exactly 3x
+		{29, 10, false, true, false},  // under 3x
+		{9, 0, false, true, false},    // under the floor
+		{10, 0, false, true, true},    // from nothing, not new
+		{10, 0, true, true, false},    // new: nothing to spike from
+		{100, 1, false, false, false}, // previous window cut by retention
+	} {
+		if got := isSpiking(c.count, c.prev, c.isNew, c.complete); got != c.want {
+			t.Errorf("isSpiking(%+v) = %v", c, got)
+		}
+	}
+}
+
+func TestRetentionEdge(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	retention := now.Add(-Retention)
+	// A "last 30 days" window from a client 5 s ahead of the server starts
+	// just after the retention start: new is still not knowable.
+	from := now.Add(5 * time.Second).Add(-Retention)
+	if NewIsKnowable(from, retention) {
+		t.Fatal("30d window from a skewed client: new must not be knowable")
+	}
+	if isNewIssue(from.Add(time.Minute), from, retention) {
+		t.Fatal("30d window: no issue is new")
+	}
+	if !NewIsKnowable(now.Add(-14*24*time.Hour), retention) {
+		t.Fatal("14d window: new is knowable")
+	}
+	// A 15-day window from a client 5 s behind: the previous window starts
+	// a few seconds before the retention start and still counts as complete.
+	to := now.Add(-5 * time.Second)
+	if !PreviousWindowComplete(to.Add(-15*24*time.Hour), to, retention) {
+		t.Fatal("15d window, skewed client: previous window is complete")
+	}
+	if PreviousWindowComplete(now.Add(-16*24*time.Hour), now, retention) {
+		t.Fatal("16d window: previous window is cut by the retention")
+	}
+}
+
+func TestPageIssues_SignalsFiltersAndSummary(t *testing.T) {
+	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	from, to := t0, t0.Add(24*time.Hour)
+	retention := t0.Add(-20 * 24 * time.Hour)
+	alice := "Alice@example.com"
+	aggs := []IssueAgg{
+		// spiking: 40 vs 10, first seen long before.
+		{Fingerprint: "spike", Count: 40, PreviousCount: 10, FirstSeen: t0.Add(-5 * 24 * time.Hour), LastSeen: t0.Add(time.Hour),
+			Category: "rate_limit", Providers: []string{"openai"}, Environments: []string{"prod"}},
+		// new: first seen inside the window.
+		{Fingerprint: "new", Count: 12, FirstSeen: t0.Add(2 * time.Hour), LastSeen: t0.Add(3 * time.Hour),
+			Category: "provider_5xx", Providers: []string{"anthropic", "openai"}, Environments: []string{"staging"}},
+		// steady, assigned, most users.
+		{Fingerprint: "steady", Count: 5, PreviousCount: 5, FirstSeen: t0.Add(-3 * 24 * time.Hour), LastSeen: t0.Add(20 * time.Hour),
+			Category: "timeout", Providers: []string{"groq"}, Environments: []string{"prod"}},
+		// ignored.
+		{Fingerprint: "ignored", Count: 3, FirstSeen: t0.Add(-3 * 24 * time.Hour), LastSeen: t0.Add(time.Hour), Category: "other"},
+	}
+	states := map[string]IssueState{
+		"steady":  {Status: StatusUnresolved, Assignee: &alice},
+		"ignored": {Status: StatusIgnored},
+	}
+	var asked []string
+	users := func(fps []string) (map[string]int64, int64, error) {
+		asked = fps
+		return map[string]int64{"spike": 2, "new": 1, "steady": 7, "ignored": 9}, 9, nil
+	}
+	run := func(p ListParams, limit, offset int) *ListResult {
+		t.Helper()
+		p.From, p.To = from, to
+		r, err := pageIssues(aggs, states, p, retention, limit, offset, users)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	fps := func(r *ListResult) string {
+		out := []string{}
+		for _, iss := range r.Issues {
+			out = append(out, iss.Fingerprint)
+		}
+		return fmt.Sprint(out)
+	}
+
+	all := run(ListParams{StatusFilter: StatusUnresolved}, 100, 0)
+	if got := fps(all); got != "[spike new steady]" {
+		t.Fatalf("events order %s", got)
+	}
+	if !all.Issues[0].IsSpiking || all.Issues[0].IsNew || !all.Issues[1].IsNew || all.Issues[1].IsSpiking || all.Issues[2].IsSpiking {
+		t.Fatalf("signals %+v", all.Issues)
+	}
+	if all.Summary != (Summary{New: 1, Spiking: 1, UsersAffected: 9}) {
+		t.Fatalf("summary %+v", all.Summary)
+	}
+	if fmt.Sprint(asked) != "[spike new steady]" {
+		t.Fatalf("users asked for %v, want the summarised (unresolved) groups", asked)
+	}
+	if fmt.Sprint(all.Environments) != "[prod staging]" || fmt.Sprint(all.Providers) != "[anthropic groq openai]" {
+		t.Fatalf("options envs %v providers %v", all.Environments, all.Providers)
+	}
+	if !all.PreviousWindowComplete {
+		t.Fatal("previous window is inside retention")
+	}
+
+	// The users sort orders every matched group before paging: page 1 of 1
+	// row is the group with the most users, not the first by events.
+	if r := run(ListParams{StatusFilter: StatusUnresolved, Sort: SortUsers}, 1, 0); fps(r) != "[steady]" || r.Issues[0].Users != 7 || r.Total != 3 {
+		t.Fatalf("users sort page 1 %s total %d", fps(r), r.Total)
+	}
+	if r := run(ListParams{StatusFilter: StatusUnresolved, Sort: SortRecent}, 100, 0); fps(r) != "[steady new spike]" {
+		t.Fatalf("recent %s", fps(r))
+	}
+	if r := run(ListParams{StatusFilter: StatusUnresolved, Sort: SortNewest}, 100, 0); fps(r) != "[new steady spike]" {
+		t.Fatalf("newest %s", fps(r))
+	}
+
+	// Signal toggles filter the list but not the summary; status counts
+	// follow them.
+	r := run(ListParams{StatusFilter: StatusUnresolved, OnlySpiking: true}, 100, 0)
+	if fps(r) != "[spike]" || r.Summary.New != 1 || r.Summary.Spiking != 1 || r.Counts.Unresolved != 1 {
+		t.Fatalf("only spiking %s summary %+v counts %+v", fps(r), r.Summary, r.Counts)
+	}
+	if r := run(ListParams{StatusFilter: StatusUnresolved, OnlyNew: true}, 100, 0); fps(r) != "[new]" {
+		t.Fatalf("only new %s", fps(r))
+	}
+
+	// Dimension filters: any-of, case-insensitive; status counts follow.
+	if r := run(ListParams{Providers: []string{"OpenAI"}}, 100, 0); fps(r) != "[spike new]" || r.Counts.Unresolved != 2 {
+		t.Fatalf("provider %s counts %+v", fps(r), r.Counts)
+	}
+	if r := run(ListParams{Environments: []string{"prod"}}, 100, 0); fps(r) != "[spike steady]" {
+		t.Fatalf("environment %s", fps(r))
+	}
+	if r := run(ListParams{Categories: []string{"timeout", "other"}}, 100, 0); fps(r) != "[steady ignored]" || r.Counts.Ignored != 1 {
+		t.Fatalf("categories %s counts %+v", fps(r), r.Counts)
+	}
+	if r := run(ListParams{Assignee: "alice@EXAMPLE.com"}, 100, 0); fps(r) != "[steady]" {
+		t.Fatalf("assignee %s", fps(r))
+	}
+	if r := run(ListParams{Assignee: AssigneeUnassigned, StatusFilter: StatusUnresolved}, 100, 0); fps(r) != "[spike new]" {
+		t.Fatalf("unassigned %s", fps(r))
+	}
+
+	// A window cut by the retention: no spikes, and the response says so.
+	cut := ListParams{StatusFilter: StatusUnresolved, From: retention.Add(time.Hour), To: retention.Add(25 * time.Hour)}
+	rc, err := pageIssues(aggs, states, cut, retention, 100, 0, users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.PreviousWindowComplete || rc.Summary.Spiking != 0 {
+		t.Fatalf("cut window: complete %v spiking %d", rc.PreviousWindowComplete, rc.Summary.Spiking)
 	}
 }
