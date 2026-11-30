@@ -90,41 +90,47 @@ func (l *ExecutionLedger) Resolve(expr string, ec *ExecutionContext) string {
 // InterpolateTemplate replaces all {{expression}} patterns in a template string.
 // It first tries ledger expressions (those starting with $), then falls back to
 // legacy variable interpolation for backward compatibility.
+//
+// It makes a single left-to-right pass. An unresolved tag is kept verbatim and
+// skipped, and the text a tag resolves to is written out without being scanned
+// again. Rescanning never terminated on an unresolved tag (one workflow could
+// pin a gateway CPU forever), and it let resolved values such as user input or
+// an HTTP response inject further template expressions.
 func (l *ExecutionLedger) InterpolateTemplate(template string, ec *ExecutionContext) string {
 	if l == nil || !strings.Contains(template, "{{") {
 		return template
 	}
 
-	result := template
+	var out strings.Builder
+	out.Grow(len(template))
+	rest := template
 	for {
-		start := strings.Index(result, "{{")
+		start := strings.Index(rest, "{{")
 		if start < 0 {
 			break
 		}
-		end := strings.Index(result[start:], "}}")
+		end := strings.Index(rest[start:], "}}")
 		if end < 0 {
 			break
 		}
 		end += start
 
-		expr := strings.TrimSpace(result[start+2 : end])
-		var replacement string
+		expr := strings.TrimSpace(rest[start+2 : end])
+		replacement := rest[start : end+2] // kept verbatim when unresolved
 		if strings.HasPrefix(expr, "$") {
 			replacement = l.Resolve(expr, ec)
-		} else {
+		} else if v, ok := ec.GetVariable(expr); ok {
 			// Legacy: try ec.Variables, then ec.Metadata
-			if v, ok := ec.GetVariable(expr); ok {
-				replacement = fmt.Sprintf("%v", v)
-			} else if strings.HasPrefix(expr, "meta.") {
-				key := strings.TrimPrefix(expr, "meta.")
-				replacement = ec.Metadata[key]
-			} else {
-				replacement = result[start : end+2] // Keep original if unresolved
-			}
+			replacement = fmt.Sprintf("%v", v)
+		} else if strings.HasPrefix(expr, "meta.") {
+			replacement = ec.Metadata[strings.TrimPrefix(expr, "meta.")]
 		}
 
-		result = result[:start] + replacement + result[end+2:]
+		out.WriteString(rest[:start])
+		out.WriteString(replacement)
+		rest = rest[end+2:]
 	}
+	out.WriteString(rest)
 
-	return result
+	return out.String()
 }

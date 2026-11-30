@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	workflowscmd "github.com/everstacklabs/everstack/internal/commands/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -45,7 +47,7 @@ func (s *Server) CreateWorkflow(ctx context.Context, req *connect.Request[workfl
 	// (Phase 1c of editions-and-billing.md), so this stays a CE-only gate —
 	// but tenant-scoped, like every other count.
 	if err := enterprise.CheckCELimit(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
-		`SELECT COUNT(*) FROM workflows WHERE tenant_id = $1 AND deleted_at IS NULL`,
+		`SELECT COUNT(*) FROM workflows WHERE tenant_id = $1`,
 		[]interface{}{tenantID}, enterprise.CEMaxWorkflows, "workflow"); err != nil {
 		return nil, connect.NewError(connect.CodeResourceExhausted, err)
 	}
@@ -693,7 +695,11 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		Router:   s.router,
 		ToolLoop: s.toolLoop,
 	})
-	eng.RegisterExecutor(&executors.FunctionExecutor{ServerCtx: s.ctx})
+	var workflowFunctionInvoker *functioninvoker.Invoker
+	if s.toolLoop != nil {
+		workflowFunctionInvoker = s.toolLoop.Invoker()
+	}
+	eng.RegisterExecutor(&executors.FunctionExecutor{Invoker: workflowFunctionInvoker})
 	eng.RegisterExecutor(&executors.HTTPRequestExecutor{})
 	eng.RegisterExecutor(&executors.WebhookExecutor{})
 	eng.RegisterExecutor(&executors.IfElseExecutor{})
@@ -723,9 +729,9 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	eng.RegisterExecutor(&executors.STTExecutor{Registry: s.registry})
 	eng.RegisterExecutor(&executors.VoiceCloneExecutor{Registry: s.registry, VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
 
-	// 6. Execute — ensure tenant ID is on the context for downstream executors
+	// 6. Execute with the tenant identity required by provider and database routing.
 	if tenantID != "" {
-		ctx = contextkeys.WithTenantID(ctx, tenantID)
+		ctx = agentrt.ContextWithTenantIdentity(ctx, tenantID)
 	}
 
 	logger.WithFields("workflow_id", workflowID, "tenant_id", tenantID, "execution_id", executionID).

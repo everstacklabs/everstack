@@ -168,6 +168,12 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if err == nil && !instanceBelongsToTenant(inst, webhook.TenantID) {
+		logger.WithFields("webhook_id", webhook.ID, "tenant_id", webhook.TenantID).
+			Warn("webhook_router: session belongs to another tenant's sandbox; refusing")
+		err = fmt.Errorf("sandbox not running for session %s", webhook.SessionID)
+	}
+
 	if err != nil {
 		wr.recordTrigger(ctx, webhook, "", "failed", err.Error(), 0, r, body)
 		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusServiceUnavailable)

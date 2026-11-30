@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cli/credentials"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
+	"github.com/spf13/cobra"
 )
 
 type refreshingAgentsHandler struct {
@@ -99,11 +100,13 @@ func TestRequireFactoryUsesRefreshableOAuthSession(t *testing.T) {
 }
 
 func TestConnectionOverridesAreCommandLocal(t *testing.T) {
-	first := New()
+	first := &cobra.Command{Use: "first"}
+	addConnectionFlags(first, true, &connectionOptions{})
 	if err := first.PersistentFlags().Set("api-url", "https://first.example"); err != nil {
 		t.Fatal(err)
 	}
-	second := New()
+	second := &cobra.Command{Use: "second"}
+	addConnectionFlags(second, true, &connectionOptions{})
 
 	firstValue, err := first.PersistentFlags().GetString("api-url")
 	if err != nil {

@@ -67,9 +67,19 @@ func (s *PostgresStore) ListConnections(ctx context.Context, o Ownership) ([]Con
 func (s *PostgresStore) GetConnection(ctx context.Context, o Ownership, id string) (*Connection, error) {
 	return scanConnection(s.db.QueryRowxContext(ctx, `SELECT `+connectionColumns+` FROM openai_agent_connections WHERE id=$1 AND organization_id=$2 AND instance_id=$3 AND deleted_at IS NULL`, id, o.OrganizationID, o.InstanceID))
 }
-func (s *PostgresStore) UpdateConnection(ctx context.Context, o Ownership, c Connection, credentialRef, executorRef string) (*Connection, error) {
+func (s *PostgresStore) UpdateConnection(ctx context.Context, o Ownership, c Connection, credentialRef, executorRef *string) (*Connection, error) {
 	models, _ := json.Marshal(c.AllowedModels)
-	return scanConnection(s.db.QueryRowxContext(ctx, `UPDATE openai_agent_connections SET name=$4,openai_project_id=$5,openai_organization_id=$6,openai_principal_id=$7,allowed_models=$8,credential_ref=$9,executor_credential_ref=NULLIF($10,''),status='pending',last_error=NULL,updated_at=NOW() WHERE id=$1 AND organization_id=$2 AND instance_id=$3 AND deleted_at IS NULL RETURNING `+connectionColumns, c.ID, o.OrganizationID, o.InstanceID, c.Name, c.ProjectID, c.OpenAIOrganization, c.OpenAIPrincipal, models, credentialRef, executorRef))
+	updated, err := scanConnection(s.db.QueryRowxContext(ctx, `UPDATE openai_agent_connections SET name=$4,openai_project_id=$5,openai_organization_id=$6,openai_principal_id=$7,allowed_models=$8,credential_ref=COALESCE($9::text,credential_ref),executor_credential_ref=CASE WHEN $10::text IS NULL THEN executor_credential_ref ELSE NULLIF($10,'') END,status='pending',last_error=NULL,updated_at=NOW()
+ WHERE id=$1 AND organization_id=$2 AND instance_id=$3 AND deleted_at IS NULL
+ AND (($9::text IS NULL AND $10::text IS NULL) OR (credential_ref=$11 AND COALESCE(executor_credential_ref,'')=$12))
+ RETURNING `+connectionColumns, c.ID, o.OrganizationID, o.InstanceID, c.Name, c.ProjectID, c.OpenAIOrganization, c.OpenAIPrincipal, models, credentialRef, executorRef, c.credentialRef, c.executorRef))
+	if errors.Is(err, ErrNotFound) && (credentialRef != nil || executorRef != nil) {
+		if _, lookupErr := s.GetConnection(ctx, o, c.ID); lookupErr != nil {
+			return nil, lookupErr
+		}
+		return nil, ErrConnectionChanged
+	}
+	return updated, err
 }
 func (s *PostgresStore) UpdateConnectionStatus(ctx context.Context, o Ownership, id, status, lastErr string) error {
 	lastErr = sanitizeError(lastErr)

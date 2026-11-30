@@ -47,7 +47,7 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	if err := m.validateInstanceMachineProfile(cfg); err != nil {
 		return nil, err
 	}
-	inst, err := m.backend.Create(ctx, sandboxID, cfg)
+	inst, err := m.createBackendInstance(ctx, sandboxID, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +275,7 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 		defer func() { _ = os.Remove(snapshotPath) }()
 	}
 
-	inst, err := m.backend.Create(ctx, sandboxID, *savedConfig)
+	inst, err := m.createBackendInstance(ctx, sandboxID, *savedConfig)
 	if err != nil {
 		return nil, fmt.Errorf("create for revive: %w", err)
 	}

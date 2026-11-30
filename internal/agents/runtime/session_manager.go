@@ -1039,6 +1039,19 @@ func (m *SessionManager) handleUserInputRequest(ctx context.Context, sessionID s
 	}()
 }
 
+// PendingUserInputSession returns the session that is waiting on inputID.
+// Callers that accept an input id from outside use it to check that the
+// session belongs to the caller before delivering a response.
+func (m *SessionManager) PendingUserInputSession(inputID string) (string, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	gate, ok := m.userInputs[inputID]
+	if !ok || gate == nil {
+		return "", false
+	}
+	return gate.sessionID, true
+}
+
 // SubmitUserInput delivers a user's response to a pending ask_user call.
 func (m *SessionManager) SubmitUserInput(ctx context.Context, inputID string, text string) error {
 	m.mu.RLock()

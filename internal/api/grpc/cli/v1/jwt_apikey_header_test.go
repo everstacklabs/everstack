@@ -88,6 +88,8 @@ func TestResolveAPIKeyContext_JWTMustAgreeWithSessionOrg(t *testing.T) {
 			WithArgs("user-1", orgB).WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("member", "user-1"))
 		mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 			WithArgs("user-1").WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+		mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("user-1").
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 		ak, err := s.resolveAPIKeyContext(sessionCtx, hdr)
 		if err != nil || ak.OrgID != orgB {
 			t.Fatalf("current member must resolve to org B, got %+v err %v", ak, err)

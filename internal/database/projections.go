@@ -632,11 +632,19 @@ func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Even
 			surfaces = append(surfaces, surface)
 		}
 	}
+	hashVersion := int64(0)
+	if value, exists := payload["hash_version"]; exists {
+		n, ok := value.(float64)
+		if !ok || n < 0 || n > 9007199254740991 || n != float64(int64(n)) {
+			return fmt.Errorf("invalid API key hash version")
+		}
+		hashVersion = int64(n)
+	}
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked, surfaces)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11)
-		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=EXCLUDED.hash, type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, revoked=FALSE, revoked_at=NULL, surfaces=EXCLUDED.surfaces
-	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces))
+		INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked, surfaces, hash_version)
+		VALUES ($1,$2,COALESCE((SELECT hash FROM api_key_hash_upgrades WHERE key_id=$1 AND hash_version >= $12),$3),$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11,GREATEST($12,COALESCE((SELECT hash_version FROM api_key_hash_upgrades WHERE key_id=$1),0)))
+		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=CASE WHEN EXCLUDED.hash_version > api_keys.hash_version THEN EXCLUDED.hash ELSE api_keys.hash END, hash_version=GREATEST(api_keys.hash_version,EXCLUDED.hash_version), type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, surfaces=EXCLUDED.surfaces
+	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces), hashVersion)
 	return err
 }
 
@@ -729,8 +737,9 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 	}
 
 	// Extract isolated config if present (Phase 2)
-	var runtime, code *string
+	var runtime, code, networkMode *string
 	var packages []string
+	var allowedHosts []string
 	if isolated, ok := payload["isolated"].(map[string]interface{}); ok {
 		if r, ok := isolated["runtime"].(string); ok {
 			runtime = &r
@@ -745,12 +754,15 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 				}
 			}
 		}
-	}
-
-	var dockerHost *string
-	if isolated, ok := payload["isolated"].(map[string]interface{}); ok {
-		if dh, ok := isolated["docker_host"].(string); ok && dh != "" {
-			dockerHost = &dh
+		if mode, ok := isolated["network_mode"].(string); ok {
+			networkMode = &mode
+		}
+		if hosts, ok := isolated["allowed_hosts"].([]interface{}); ok {
+			for _, host := range hosts {
+				if value, ok := host.(string); ok {
+					allowedHosts = append(allowedHosts, value)
+				}
+			}
 		}
 	}
 
@@ -767,29 +779,28 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 			id, tenant_id, name, description, mode, parameters,
 			webhook_url, webhook_method, webhook_headers, webhook_timeout_ms,
 			proxy_base_url, proxy_path, proxy_method, proxy_query_mapping, proxy_header_mapping, proxy_body_mapping, proxy_response_mapping,
-			runtime, code, packages,
-			timeout_ms, memory_mb, max_retries, enabled, created_at, updated_at, docker_host
+			runtime, code, packages, network_mode, allowed_hosts,
+			timeout_ms, memory_mb, max_retries, enabled, created_at, updated_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10,
 			$11, $12, $13, $14, $15, $16, $17,
-			$18, $19, $20,
-			$21, $22, $23, $24, $25::timestamptz, $26::timestamptz, $27
+			$18, $19, $20, $21, $22,
+			$23, $24, $25, $26, $27::timestamptz, $28::timestamptz
 		)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, mode=EXCLUDED.mode, parameters=EXCLUDED.parameters,
 			webhook_url=EXCLUDED.webhook_url, webhook_method=EXCLUDED.webhook_method, webhook_headers=EXCLUDED.webhook_headers, webhook_timeout_ms=EXCLUDED.webhook_timeout_ms,
 			proxy_base_url=EXCLUDED.proxy_base_url, proxy_path=EXCLUDED.proxy_path, proxy_method=EXCLUDED.proxy_method,
 			proxy_query_mapping=EXCLUDED.proxy_query_mapping, proxy_header_mapping=EXCLUDED.proxy_header_mapping, proxy_body_mapping=EXCLUDED.proxy_body_mapping, proxy_response_mapping=EXCLUDED.proxy_response_mapping,
-			runtime=EXCLUDED.runtime, code=EXCLUDED.code, packages=EXCLUDED.packages,
-			timeout_ms=EXCLUDED.timeout_ms, memory_mb=EXCLUDED.memory_mb, max_retries=EXCLUDED.max_retries, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at, docker_host=EXCLUDED.docker_host
+			runtime=EXCLUDED.runtime, code=EXCLUDED.code, packages=EXCLUDED.packages, network_mode=EXCLUDED.network_mode, allowed_hosts=EXCLUDED.allowed_hosts,
+			timeout_ms=EXCLUDED.timeout_ms, memory_mb=EXCLUDED.memory_mb, max_retries=EXCLUDED.max_retries, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["description"], payload["mode"], parametersJSON,
 		webhookURL, webhookMethod, webhookHeaders, webhookTimeoutMs,
 		proxyBaseURL, proxyPath, proxyMethod, proxyQueryMapping, proxyHeaderMapping, proxyBodyMapping, proxyResponseMapping,
-		runtime, code, packages,
+		runtime, code, packages, networkMode, allowedHosts,
 		payload["timeout_ms"], payload["memory_mb"], payload["max_retries"], payload["enabled"], payload["created_at"], payload["updated_at"],
-		dockerHost,
 	)
 	return err
 }
@@ -942,19 +953,33 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 			args = append(args, packages)
 			argIndex++
 		}
-	}
-
-	// Handle docker_host from isolated config
-	if isolated, ok := payload["isolated"].(map[string]interface{}); ok {
-		if dh, ok := isolated["docker_host"].(string); ok {
-			setClauses = append(setClauses, fmt.Sprintf("docker_host = $%d", argIndex))
-			args = append(args, dh)
+		if mode, ok := isolated["network_mode"].(string); ok {
+			setClauses = append(setClauses, fmt.Sprintf("network_mode = $%d", argIndex))
+			args = append(args, mode)
+			argIndex++
+		}
+		if hosts, ok := isolated["allowed_hosts"].([]interface{}); ok {
+			allowedHosts := make([]string, 0, len(hosts))
+			for _, host := range hosts {
+				if value, ok := host.(string); ok {
+					allowedHosts = append(allowedHosts, value)
+				}
+			}
+			setClauses = append(setClauses, fmt.Sprintf("allowed_hosts = $%d", argIndex))
+			args = append(args, allowedHosts)
 			argIndex++
 		}
 	}
 
-	query := fmt.Sprintf("UPDATE functions SET %s WHERE id = $1",
-		joinStrings(setClauses, ", "))
+	// Scope to the owning tenant, like the delete below. The id alone is not
+	// an ownership check.
+	tenantID, _ := payload["tenant_id"].(string)
+	if tenantID == "" {
+		return fmt.Errorf("function updated event has no tenant")
+	}
+	args = append(args, tenantID)
+	query := fmt.Sprintf("UPDATE functions SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), len(args))
 
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
@@ -1313,6 +1338,10 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		logger.Warn("handleAgentUpdated: db is nil, skipping projection")
 		return nil
 	}
+	tenantID := getString(payload, "tenant_id")
+	if tenantID == "" {
+		return errors.New("agent.updated projection requires tenant_id")
+	}
 	logger.WithFields(
 		"agent_id", payload["id"],
 		"has_config", payload["config"] != nil,
@@ -1530,8 +1559,9 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE agent_definitions SET %s WHERE id = $1",
-		joinStrings(setClauses, ", "))
+	query := fmt.Sprintf("UPDATE agent_definitions SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), argIndex)
+	args = append(args, tenantID)
 
 	result, err := pm.db.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -1562,27 +1592,37 @@ func (pm *ProjectionManager) handleAgentDeleted(ctx context.Context, event Event
 	}
 
 	agentID, _ := payload["id"].(string)
+	tenantID := getString(payload, "tenant_id")
+	if tenantID == "" {
+		return errors.New("agent.deleted projection requires tenant_id")
+	}
 	deletedAt := payload["deleted_at"]
 
 	_, err := pm.db.ExecContext(ctx, `
 		UPDATE agent_definitions
 		SET deleted_at = $2::timestamptz, enabled = FALSE, updated_at = $2::timestamptz
-		WHERE id = $1 AND deleted_at IS NULL
-	`, agentID, deletedAt)
+		WHERE id = $1 AND tenant_id = $3 AND deleted_at IS NULL
+	`, agentID, deletedAt, tenantID)
 	if err != nil {
 		return err
 	}
 
 	// Clean up crons and webhooks scoped to this agent's sessions.
 	// Disable rather than delete so history is preserved.
-	pm.db.ExecContext(ctx, `
+	if _, err := pm.db.ExecContext(ctx, `
 		UPDATE sandbox_crons SET enabled = FALSE, updated_at = NOW()
-		WHERE session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1)
-	`, agentID)
-	pm.db.ExecContext(ctx, `
+		WHERE tenant_id = $2
+		AND session_id IN (SELECT id::text FROM agent_sessions WHERE agent_id = $1 AND tenant_id::text = $2)
+	`, agentID, tenantID); err != nil {
+		return fmt.Errorf("disable agent sandbox crons: %w", err)
+	}
+	if _, err := pm.db.ExecContext(ctx, `
 		UPDATE sandbox_webhooks SET enabled = FALSE, updated_at = NOW()
-		WHERE session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1)
-	`, agentID)
+		WHERE tenant_id = $2
+		AND session_id IN (SELECT id::text FROM agent_sessions WHERE agent_id = $1 AND tenant_id::text = $2)
+	`, agentID, tenantID); err != nil {
+		return fmt.Errorf("disable agent sandbox webhooks: %w", err)
+	}
 
 	return nil
 }
@@ -3143,6 +3183,10 @@ func (pm *ProjectionManager) handleTrooperUpdated(ctx context.Context, event Eve
 	if pm.db == nil {
 		return nil
 	}
+	tenantID := getString(payload, "tenant_id")
+	if tenantID == "" {
+		return errors.New("trooper.updated projection requires tenant_id")
+	}
 
 	id := getString(payload, "id")
 	now := time.Now().Format(time.RFC3339)
@@ -3170,9 +3214,9 @@ func (pm *ProjectionManager) handleTrooperUpdated(ctx context.Context, event Eve
 	}
 
 	_, err := pm.db.ExecContext(ctx, fmt.Sprintf(
-		"UPDATE troopers SET %s WHERE id = $%d",
-		strings.Join(sets, ", "), argIdx,
-	), append(args, id)...)
+		"UPDATE troopers SET %s WHERE id = $%d AND tenant_id = $%d",
+		strings.Join(sets, ", "), argIdx, argIdx+1,
+	), append(args, id, tenantID)...)
 	return err
 }
 
@@ -3184,11 +3228,15 @@ func (pm *ProjectionManager) handleTrooperDeleted(ctx context.Context, event Eve
 	if pm.db == nil {
 		return nil
 	}
+	tenantID := getString(payload, "tenant_id")
+	if tenantID == "" {
+		return errors.New("trooper.deleted projection requires tenant_id")
+	}
 
 	now := time.Now().Format(time.RFC3339)
 	_, err := pm.db.ExecContext(ctx,
-		"UPDATE troopers SET deleted_at = $1::timestamptz, updated_at = $1::timestamptz WHERE id = $2",
-		now, getString(payload, "id"),
+		"UPDATE troopers SET deleted_at = $1::timestamptz, updated_at = $1::timestamptz WHERE id = $2 AND tenant_id = $3",
+		now, getString(payload, "id"), tenantID,
 	)
 	return err
 }

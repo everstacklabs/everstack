@@ -27,9 +27,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
-	"github.com/everstacklabs/everstack/internal/functions/isolation/docker"
 	functionsfcagent "github.com/everstacklabs/everstack/internal/functions/isolation/fcagent"
-	firecrackeriso "github.com/everstacklabs/everstack/internal/functions/isolation/firecracker"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
@@ -38,22 +36,30 @@ import (
 	_ "github.com/everstacklabs/everstack/internal/providers/anthropic"
 	_ "github.com/everstacklabs/everstack/internal/providers/aws_bedrock"
 	_ "github.com/everstacklabs/everstack/internal/providers/azure_openai"
+	_ "github.com/everstacklabs/everstack/internal/providers/baseten"
 	_ "github.com/everstacklabs/everstack/internal/providers/cerebras"
+	_ "github.com/everstacklabs/everstack/internal/providers/chutes"
 	_ "github.com/everstacklabs/everstack/internal/providers/cohere"
+	_ "github.com/everstacklabs/everstack/internal/providers/deepinfra"
 	_ "github.com/everstacklabs/everstack/internal/providers/deepseek"
 	_ "github.com/everstacklabs/everstack/internal/providers/fireworks"
 	_ "github.com/everstacklabs/everstack/internal/providers/google"
 	_ "github.com/everstacklabs/everstack/internal/providers/groq"
 	_ "github.com/everstacklabs/everstack/internal/providers/huggingface"
+	_ "github.com/everstacklabs/everstack/internal/providers/meta"
 	_ "github.com/everstacklabs/everstack/internal/providers/minimax"
 	_ "github.com/everstacklabs/everstack/internal/providers/mistral"
 	_ "github.com/everstacklabs/everstack/internal/providers/moonshot"
+	_ "github.com/everstacklabs/everstack/internal/providers/nebius"
+	_ "github.com/everstacklabs/everstack/internal/providers/novita"
 	_ "github.com/everstacklabs/everstack/internal/providers/nvidia_nim"
 	_ "github.com/everstacklabs/everstack/internal/providers/ollama"
 	_ "github.com/everstacklabs/everstack/internal/providers/openai"
 	_ "github.com/everstacklabs/everstack/internal/providers/openrouter"
 	_ "github.com/everstacklabs/everstack/internal/providers/perplexity"
 	_ "github.com/everstacklabs/everstack/internal/providers/qwen"
+	_ "github.com/everstacklabs/everstack/internal/providers/sambanova"
+	_ "github.com/everstacklabs/everstack/internal/providers/tencent"
 	_ "github.com/everstacklabs/everstack/internal/providers/together"
 	_ "github.com/everstacklabs/everstack/internal/providers/vertex_ai"
 	_ "github.com/everstacklabs/everstack/internal/providers/voyage"
@@ -90,9 +96,9 @@ type Server struct {
 	// the Server and the LLM-key cross-tenant leak rode that race.
 	tenantBundles  tenantBundleCache
 	defaultBundle  atomic.Pointer[tenantBundle]
-	ctx            context.Context // Context containing CQRS system
-	failedKeys     map[string]bool // Track temporarily failed API keys (keyID -> failed)
-	failedKeyMutex sync.RWMutex    // Mutex for failedKeys map
+	ctx            context.Context      // Context containing CQRS system
+	failedKeys     map[string]time.Time // Temporarily failed API keys (keyID -> mark expiry)
+	failedKeyMutex sync.RWMutex         // Mutex for failedKeys map
 
 	// Cache for default model to avoid DB queries on every request
 	defaultModelCache      string
@@ -104,7 +110,8 @@ type Server struct {
 	otelLogger log.Logger
 
 	// Tool loop manager for serverless function execution
-	toolLoop *toolloop.LoopManager
+	toolLoop                  *toolloop.LoopManager
+	sandboxIsolationRequested bool
 
 	// Voice clone profile repository for resolving profile IDs to provider voice IDs
 	voiceCloneRepo voice_clone.Repository
@@ -130,7 +137,7 @@ func CreateServer(cfg *validator.GatewayConfig, features *validator.FeaturesConf
 	s := &Server{
 		cfg:        cfg,
 		feat:       features,
-		failedKeys: make(map[string]bool),
+		failedKeys: make(map[string]time.Time),
 	}
 	s.bootstrapFromConfig()
 	return s
@@ -144,8 +151,12 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 		otelLogger = otelProvider.Logger("everstack-gateway")
 	}
 
+	isolationBackendType := resolveIsolatedFunctionsBackend(features)
+	warnIgnoredIsolatedFunctionsConfig(features)
+
 	// Initialize tool loop manager if DB is available
 	var toolLoopMgr *toolloop.LoopManager
+	sandboxIsolationRequested := isolationBackendType == "sandbox"
 	if dbAny := ctx.Value(contextkeys.PrimaryDB); dbAny != nil {
 		if db, ok := dbAny.(*sqlx.DB); ok {
 			// Check if tool loop is enabled via context or features
@@ -156,139 +167,15 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 				}
 			}
 
+			// Initialize isolation backends that are available before the sandbox manager.
+			// The generic sandbox backend is bound later in cmd/serve.
 			var isolationBackend isolation.Backend
-			var backendMgr *docker.BackendManager
-
-			isolationBackendType := "docker"
-			if features != nil {
-				sandboxBackend := strings.ToLower(strings.TrimSpace(features.Sandbox.Backend))
-				if sandboxBackend == "firecracker-agent" || strings.TrimSpace(features.Sandbox.FirecrackerAgent.Service) != "" {
-					isolationBackendType = "firecracker-agent"
-				}
-			}
-			if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_BACKEND")); v != "" {
-				isolationBackendType = strings.ToLower(v)
-			}
-			if features != nil && strings.TrimSpace(features.IsolatedFunctions.Backend) != "" {
-				isolationBackendType = strings.ToLower(strings.TrimSpace(features.IsolatedFunctions.Backend))
-			}
 
 			switch isolationBackendType {
-			case "", "docker":
-				dockerCfg := docker.DefaultConfig()
-				if features != nil {
-					if features.IsolatedFunctions.DockerHost != "" {
-						dockerCfg.Host = features.IsolatedFunctions.DockerHost
-					}
-					dockerCfg.AutoDetect = features.IsolatedFunctions.IsDockerAutoDetectEnabled()
-					if len(features.IsolatedFunctions.DockerFallbackHosts) > 0 {
-						dockerCfg.FallbackHosts = features.IsolatedFunctions.DockerFallbackHosts
-					}
-					if features.IsolatedFunctions.ImagePrefix != "" {
-						dockerCfg.ImagePrefix = features.IsolatedFunctions.ImagePrefix
-					}
-					if features.IsolatedFunctions.DefaultTimeoutMs > 0 {
-						dockerCfg.DefaultTimeoutMS = features.IsolatedFunctions.DefaultTimeoutMs
-					}
-					if features.IsolatedFunctions.DefaultMemoryMb > 0 {
-						dockerCfg.DefaultMemoryMB = features.IsolatedFunctions.DefaultMemoryMb
-					}
-					capturedCtx := ctx
-
-					// Apply container pool configuration
-					poolCfg := features.IsolatedFunctions.Pool
-					dockerCfg.Pool.Enabled = poolCfg.Enabled
-					if poolCfg.MinContainersPerRuntime > 0 {
-						dockerCfg.Pool.MinContainersPerRuntime = poolCfg.MinContainersPerRuntime
-					}
-					if poolCfg.MaxContainersPerRuntime > 0 {
-						dockerCfg.Pool.MaxContainersPerRuntime = poolCfg.MaxContainersPerRuntime
-					}
-					if poolCfg.IdleTimeoutSeconds > 0 {
-						dockerCfg.Pool.IdleTimeout = time.Duration(poolCfg.IdleTimeoutSeconds) * time.Second
-					}
-					if poolCfg.MaxUses > 0 {
-						dockerCfg.Pool.MaxUses = poolCfg.MaxUses
-					}
-					dockerCfg.Pool.WarmupOnStart = poolCfg.IsWarmupOnStartEnabled()
-				}
-
-				dockerBackend, err := docker.New(dockerCfg)
-				if err != nil {
-					logger.WithFields("error", err.Error()).Warn("gateway: docker not available - isolated functions will be disabled")
-				} else {
-					isolationBackend = dockerBackend
-					backendMgr = docker.NewBackendManager(dockerBackend)
-					logger.Info("gateway: docker isolation backend initialized for isolated functions")
-				}
+			case "sandbox":
+				logger.Info("gateway: sandbox isolation backend will be bound after sandbox initialization")
 			case "none", "disabled", "off":
 				logger.Info("gateway: isolated functions backend disabled by config")
-			case "firecracker":
-				fcCfg := firecrackeriso.DefaultConfig()
-
-				// Apply generic isolated defaults
-				if features != nil {
-					if features.IsolatedFunctions.DefaultTimeoutMs > 0 {
-						fcCfg.DefaultTimeoutMS = features.IsolatedFunctions.DefaultTimeoutMs
-					}
-					if features.IsolatedFunctions.DefaultMemoryMb > 0 {
-						fcCfg.DefaultMemoryMB = features.IsolatedFunctions.DefaultMemoryMb
-					}
-					capturedCtx := ctx
-
-					// Reuse Firecracker host-level settings from sandbox feature config.
-					if features.Sandbox.Firecracker.BinaryPath != "" {
-						fcCfg.Firecracker.BinaryPath = features.Sandbox.Firecracker.BinaryPath
-					}
-					if features.Sandbox.Firecracker.KernelPath != "" {
-						fcCfg.Firecracker.KernelPath = features.Sandbox.Firecracker.KernelPath
-					}
-					if features.Sandbox.Firecracker.RootfsDir != "" {
-						fcCfg.Firecracker.RootfsDir = features.Sandbox.Firecracker.RootfsDir
-					}
-					if features.Sandbox.Firecracker.WorkDir != "" {
-						fcCfg.Firecracker.WorkDir = features.Sandbox.Firecracker.WorkDir
-					}
-					if len(features.Sandbox.DNSServers) > 0 {
-						fcCfg.DNSServers = features.Sandbox.DNSServers
-					}
-				}
-
-				// Env overrides mirror sandbox Firecracker config.
-				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_BINARY")); v != "" {
-					fcCfg.Firecracker.BinaryPath = v
-				}
-				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_KERNEL")); v != "" {
-					fcCfg.Firecracker.KernelPath = v
-				}
-				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_ROOTFS_DIR")); v != "" {
-					fcCfg.Firecracker.RootfsDir = v
-				}
-				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_WORK_DIR")); v != "" {
-					fcCfg.Firecracker.WorkDir = v
-				}
-				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FIRECRACKER_GUEST_WORKDIR")); v != "" {
-					fcCfg.GuestWorkDir = v
-				}
-
-				// Per-runtime rootfs overrides. Values are image names without ".ext4".
-				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FIRECRACKER_ROOTFS_NODEJS20")); v != "" {
-					fcCfg.RuntimeRootfs[isolation.RuntimeNodeJS20] = v
-				}
-				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FIRECRACKER_ROOTFS_DENO")); v != "" {
-					fcCfg.RuntimeRootfs[isolation.RuntimeDeno] = v
-				}
-				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FIRECRACKER_ROOTFS_PYTHON3")); v != "" {
-					fcCfg.RuntimeRootfs[isolation.RuntimePython3] = v
-				}
-
-				firecrackerBackend, err := firecrackeriso.New(fcCfg)
-				if err != nil {
-					logger.WithFields("error", err.Error()).Warn("gateway: firecracker not available - isolated functions will be disabled")
-				} else {
-					isolationBackend = firecrackerBackend
-					logger.Info("gateway: firecracker isolation backend initialized for isolated functions")
-				}
 			case "firecracker-agent", "fcagent":
 				// Remote-agent execution: the gateway has no KVM, so it
 				// dials the firecracker-agent fleet (the SAME agents the
@@ -361,12 +248,13 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 					Warn("gateway: unknown isolated functions backend; isolated functions are disabled")
 			}
 
-			toolLoopMgr = toolloop.NewLoopManagerWithBackend(db, toolLoopEnabled, isolationBackend)
-			// Set backend resolver for per-function Docker host targeting
-			if backendMgr != nil {
-				toolLoopMgr.SetBackendResolver(backendMgr)
+			maxConcurrentPerTenant := 0
+			if features != nil {
+				maxConcurrentPerTenant = features.IsolatedFunctions.MaxConcurrentPerTenant
 			}
-
+			toolLoopMgr = toolloop.NewLoopManagerWithBackendAndConfig(db, toolLoopEnabled, isolationBackend, toolloop.ManagerConfig{
+				MaxConcurrentPerTenant: maxConcurrentPerTenant,
+			})
 			// Start isolation backend
 			if isolationBackend != nil {
 				if err := toolLoopMgr.StartIsolationBackend(ctx); err != nil {
@@ -381,13 +269,14 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 	}
 
 	s := &Server{
-		cfg:          cfg,
-		feat:         features,
-		ctx:          ctx,
-		failedKeys:   make(map[string]bool),
-		otelProvider: otelProvider,
-		otelLogger:   otelLogger,
-		toolLoop:     toolLoopMgr,
+		cfg:                       cfg,
+		feat:                      features,
+		ctx:                       ctx,
+		failedKeys:                make(map[string]time.Time),
+		otelProvider:              otelProvider,
+		otelLogger:                otelLogger,
+		toolLoop:                  toolLoopMgr,
+		sandboxIsolationRequested: sandboxIsolationRequested,
 	}
 
 	// Try to load providers from database first (if repos available in context)
@@ -433,6 +322,39 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 	logger.Warn("gateway: no database available, using YAML config (not recommended for production)")
 	s.bootstrapFromConfig()
 	return s
+}
+
+func resolveIsolatedFunctionsBackend(features *validator.FeaturesConfig) string {
+	backendType := "sandbox"
+	if features != nil {
+		sandboxBackend := strings.ToLower(strings.TrimSpace(features.Sandbox.Backend))
+		if sandboxBackend == "firecracker-agent" || strings.TrimSpace(features.Sandbox.FirecrackerAgent.Service) != "" {
+			backendType = "firecracker-agent"
+		}
+	}
+	if value := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_BACKEND")); value != "" {
+		backendType = strings.ToLower(value)
+	}
+	if features != nil && strings.TrimSpace(features.IsolatedFunctions.Backend) != "" {
+		backendType = strings.ToLower(strings.TrimSpace(features.IsolatedFunctions.Backend))
+	}
+	if backendType == "docker" || backendType == "firecracker" {
+		logger.Warnf("isolated_functions.backend=%s is no longer supported; functions run on the sandbox backend", backendType)
+		return "sandbox"
+	}
+	return backendType
+}
+
+func warnIgnoredIsolatedFunctionsConfig(features *validator.FeaturesConfig) {
+	if features == nil {
+		return
+	}
+	keys := features.IsolatedFunctions.DeprecatedDockerKeys()
+	if len(keys) == 0 {
+		return
+	}
+	logger.WithFields("keys", strings.Join(keys, ", ")).
+		Warn("deprecated isolated_functions Docker settings are ignored")
 }
 
 // CreateClassicServer builds the classic gRPC server backed by the same implementation.
@@ -1368,9 +1290,21 @@ func (s *Server) EnsureProvidersForRequest(ctx context.Context) error {
 	if existing := s.tenantBundles.get(key, providerRefreshStaleness); existing != nil {
 		return nil
 	}
+	// A reload just failed and the tenant's stale bundle can serve: do not
+	// queue every request behind another failing reload.
+	if s.tenantBundles.reloadBackoff(key) && s.tenantBundles.getStale(key, providerStaleServeMax) != nil {
+		return nil
+	}
 
 	bundle, err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
+	s.tenantBundles.noteReload(key, err)
 	if err != nil {
+		// Serve this tenant's own last bundle while the reload fails
+		// (see providersFor); the next request tries the reload again.
+		if s.tenantBundles.getStale(key, providerStaleServeMax) != nil {
+			logger.WithFields("tenant_key", key, "error", err.Error()).Warn("gateway: provider reload failed, serving the tenant's last loaded providers")
+			return nil
+		}
 		return err
 	}
 	s.tenantBundles.store(key, bundle)
@@ -1411,6 +1345,11 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 // GetToolLoopManager returns the tool loop manager for serverless function execution.
 func (s *Server) GetToolLoopManager() *toolloop.LoopManager {
 	return s.toolLoop
+}
+
+// UsesSandboxIsolationBackend reports whether functions await late sandbox binding.
+func (s *Server) UsesSandboxIsolationBackend() bool {
+	return s.sandboxIsolationRequested
 }
 
 // SetVoiceCloneRepo sets the voice clone profile repository for resolving

@@ -667,6 +667,9 @@ func (m *SandboxManager) IsBrowserHeadedEnabled(tenantID string) bool {
 // GetOrCreateTrooper returns the persistent trooper for an agent, creating
 // or reviving it as needed. Multiple sessions share the same trooper.
 func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, config.Name); err != nil {
+		return nil, err
+	}
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}
@@ -933,6 +936,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		}
 	}
 
+	config = DropReservedAgentSandboxName(config, agentID)
 	// Clamp config to trooper tier limits, then to global+tenant caps.
 	config = m.ClampToTrooperLimits(config, tenantID)
 	config = m.clampToGlobalLimitsForTenant(config, tenantID)
@@ -1019,7 +1023,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	defer m.createSem.Release(1)
 
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
-	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
+	inst, err := m.createBackendInstance(ctx, sandboxID, instanceConfig)
 	if err != nil {
 		m.mu.Lock()
 		delete(m.instances, sessionID)
@@ -1149,6 +1153,9 @@ func (m *SandboxManager) restoreInstances() {
 	var cleanupLegacy []string
 
 	for _, inst := range instances {
+		if inst == nil || IsFunctionEnvironmentID(inst.ID) {
+			continue
+		}
 		sessionID := inst.Config.SessionID
 		if sessionID == "" {
 			continue
@@ -1485,6 +1492,12 @@ func (m *SandboxManager) GetOrCreateAsync(ctx context.Context, sessionID, tenant
 }
 
 func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantID, instanceID string, config SandboxConfig, async bool) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, config.Name); err != nil {
+		return nil, err
+	}
+	if err := ValidateSandboxName(config.Name); err != nil {
+		return nil, err
+	}
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}
@@ -1836,7 +1849,7 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 		Info("finalizeCreate: calling backend.Create")
 
 	createStart := time.Now()
-	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
+	inst, err := m.createBackendInstance(ctx, sandboxID, instanceConfig)
 	logger.WithFields("sandbox_id", sandboxID, "duration_ms", time.Since(createStart).Milliseconds(), "err", fmt.Sprintf("%v", err)).
 		Info("finalizeCreate: backend.Create returned")
 	m.createSem.Release(1)
@@ -1877,6 +1890,13 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 		Info("sandbox_manager: created sandbox")
 
 	return inst, nil
+}
+
+func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID string, config InstanceConfig) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(config.SessionID, config.Name); err != nil {
+		return nil, err
+	}
+	return m.backend.Create(ctx, sandboxID, config)
 }
 
 // removePlaceholder evicts a pending instance from the in-memory maps if it
@@ -2000,7 +2020,7 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	recreateConfig.RepoHostPath = repoHostPath
 	recreateConfig.GitCommitSHA = commitSHA
 
-	recreated, recreateErr := m.backend.Create(ctx, oldInst.ID, recreateConfig)
+	recreated, recreateErr := m.createBackendInstance(ctx, oldInst.ID, recreateConfig)
 	if recreateErr != nil {
 		m.mu.Lock()
 		if cur, ok := m.instances[sessionID]; ok && cur.ID == oldInst.ID {
@@ -2425,7 +2445,7 @@ func (m *SandboxManager) DestroyBySessionPrefix(ctx context.Context, prefix stri
 	}
 
 	for _, inst := range instances {
-		if inst == nil || !sandboxInstanceMatchesPrefix(inst, inst.Config.SessionID, prefix) {
+		if inst == nil || IsFunctionEnvironmentID(inst.ID) || !sandboxInstanceMatchesPrefix(inst, inst.Config.SessionID, prefix) {
 			continue
 		}
 		if _, ok := destroyed[inst.ID]; ok {
@@ -3107,6 +3127,22 @@ func (m *SandboxManager) Healthy(ctx context.Context) error {
 // BackendName returns the name of the underlying backend.
 func (m *SandboxManager) BackendName() string {
 	return m.backend.Name()
+}
+
+// DefaultImage returns the effective image used when a sandbox does not select one.
+func (m *SandboxManager) DefaultImage() string {
+	if m == nil {
+		return ""
+	}
+	return m.globalConfig.DefaultImage
+}
+
+// DNSServers returns a copy of the sandbox backend DNS configuration.
+func (m *SandboxManager) DNSServers() []string {
+	if m == nil {
+		return nil
+	}
+	return append([]string(nil), m.globalConfig.DNSServers...)
 }
 
 // Backend returns the underlying backend handle. Exposed so the
@@ -3880,31 +3916,60 @@ func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, san
 	if m.db == nil {
 		return nil, fmt.Errorf("database not available")
 	}
-	var row struct {
-		ID             string         `db:"id"`
-		InstanceID     sql.NullString `db:"instance_id"`
-		ContainerID    sql.NullString `db:"container_id"`
-		Backend        string         `db:"backend"`
-		Status         string         `db:"status"`
-		LifecycleState sql.NullString `db:"lifecycle_state"`
-		CreatedAt      time.Time      `db:"created_at"`
-		BillingStarted sql.NullTime   `db:"billing_started_at"`
-		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
-		Name           string         `db:"name"`
-		AgentID        sql.NullString `db:"agent_id"`
-		Persistent     sql.NullBool   `db:"persistent"`
-		Config         []byte         `db:"config"`
-		Image          string         `db:"image"`
-		ShortCode      sql.NullString `db:"short_code"`
-		AgentTarget    sql.NullString `db:"agent_target"`
-	}
-	var err error
 	if tenantID != "" {
-		err = m.db.GetContext(ctx, &row, qScoped, sandboxID, tenantID)
-	} else {
-		err = m.db.GetContext(ctx, &row, q, sandboxID)
+		return m.lookupSandboxInstanceRow(ctx, qScoped, sandboxID, tenantID)
 	}
-	if err != nil {
+	return m.lookupSandboxInstanceRow(ctx, q, sandboxID)
+}
+
+// LookupInstanceByIDOrShortCodeFromDBInScope resolves only an exact sandbox
+// id or short code inside the supplied tenant scope.
+func (m *SandboxManager) LookupInstanceByIDOrShortCodeFromDBInScope(ctx context.Context, identifier string, scope TenantInstanceScope) (*Instance, error) {
+	owner := scope.SandboxTenantID()
+	if owner == "" {
+		return nil, fmt.Errorf("sandbox lookup requires tenant or instance scope")
+	}
+	if m.db == nil {
+		return nil, fmt.Errorf("database not available")
+	}
+	return m.lookupSandboxInstanceRow(ctx, q, identifier, owner)
+}
+
+// LookupInstanceByNameFromDBInScope resolves a running sandbox by exact
+// display name inside the supplied tenant scope.
+func (m *SandboxManager) LookupInstanceByNameFromDBInScope(ctx context.Context, name string, scope TenantInstanceScope) (*Instance, error) {
+	owner := scope.SandboxTenantID()
+	if owner == "" {
+		return nil, fmt.Errorf("sandbox lookup requires tenant or instance scope")
+	}
+	if m.db == nil {
+		return nil, fmt.Errorf("database not available")
+	}
+	return m.lookupSandboxInstanceRow(ctx, q, name, owner)
+}
+
+type sandboxInstanceLookupRow struct {
+	ID             string         `db:"id"`
+	InstanceID     sql.NullString `db:"instance_id"`
+	ContainerID    sql.NullString `db:"container_id"`
+	Backend        string         `db:"backend"`
+	Status         string         `db:"status"`
+	LifecycleState sql.NullString `db:"lifecycle_state"`
+	CreatedAt      time.Time      `db:"created_at"`
+	BillingStarted sql.NullTime   `db:"billing_started_at"`
+	BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+	Name           string         `db:"name"`
+	AgentID        sql.NullString `db:"agent_id"`
+	Persistent     sql.NullBool   `db:"persistent"`
+	Config         []byte         `db:"config"`
+	Image          string         `db:"image"`
+	ShortCode      sql.NullString `db:"short_code"`
+	AgentTarget    sql.NullString `db:"agent_target"`
+}
+
+func (m *SandboxManager) lookupSandboxInstanceRow(ctx context.Context, query string, args ...interface{}) (*Instance, error) {
+	var row sandboxInstanceLookupRow
+	if err := m.db.GetContext(ctx, &row, query, args...); err != nil {
 		return nil, fmt.Errorf("sandbox lookup failed: %w", err)
 	}
 	var cfg InstanceConfig
@@ -4855,6 +4920,9 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 // Sandboxes created through this path are automatically marked as keep-warm
 // since they are bound to active triggers.
 func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID string, savedConfig json.RawMessage) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, ""); err != nil {
+		return nil, err
+	}
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
 	m.mu.RUnlock()
@@ -4902,6 +4970,11 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 // to query trigger-related tables.
 func (m *SandboxManager) DB() *sqlx.DB {
 	return m.db
+}
+
+// SetDBForTest attaches a database without running startup restoration.
+func (m *SandboxManager) SetDBForTest(db *sqlx.DB) {
+	m.db = db
 }
 
 // SetMaxPortsPerSandbox sets the maximum number of exposed ports per sandbox.

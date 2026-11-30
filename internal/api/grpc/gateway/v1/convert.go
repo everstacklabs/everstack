@@ -29,6 +29,15 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 		value := sampling.GetSeed()
 		seed = &value
 	}
+	var logprobs *bool
+	var topLogprobs *int
+	if sampling != nil {
+		logprobs = sampling.Logprobs
+		if sampling.TopLogprobs != nil {
+			value := int(sampling.GetTopLogprobs())
+			topLogprobs = &value
+		}
+	}
 	out := gw.ChatCompletionRequest{
 		Model:             in.GetModel(),
 		ParallelToolCalls: in.ParallelToolCalls,
@@ -50,9 +59,14 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 			TopK:                  topK,
 			Seed:                  seed,
 			Verbosity:             sampling.GetVerbosity(),
+			Logprobs:              logprobs,
+			TopLogprobs:           topLogprobs,
+			LogitBias:             sampling.GetLogitBias(),
 		},
-		Stream:   in.GetStream(),
-		Metadata: convertMetadata(in.GetMetadata()),
+		Stream:         in.GetStream(),
+		Metadata:       convertMetadata(in.GetMetadata()),
+		ResponseFormat: convertResponseFormat(in.GetResponseFormat()),
+		ServiceTier:    in.GetServiceTier(),
 	}
 	for _, m := range in.GetMessages() {
 		parts := make([]gw.ContentPart, 0, len(m.GetContent()))
@@ -74,6 +88,7 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 			case "image_url":
 				u := p.GetImageUrl()
 				part.ImageURL = &u
+				part.ImageDetail = p.GetImageDetail()
 			}
 			if raw := p.GetProviderJson(); raw != "" {
 				providerJSON := json.RawMessage(raw)
@@ -86,6 +101,7 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 			}
 		}
 		msg := gw.NewMessage(mapRoleFromProto(m.GetRole()), parts...)
+		msg.Name = m.GetName()
 		// Convert tool calls if present
 		for _, tc := range m.GetToolCalls() {
 			msg.ToolCalls = append(msg.ToolCalls, gw.ToolCall{
@@ -111,6 +127,7 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 			Function: gw.ToolFunctionDef{
 				Name:        t.GetFunction().GetName(),
 				Description: t.GetFunction().GetDescription(),
+				Strict:      t.GetFunction().Strict,
 			},
 		}
 		// Convert parameters from Struct to map
@@ -155,6 +172,33 @@ func mapRoleFromProto(r gatewaypb.Role) gw.MessageRole {
 	default:
 		return gw.RoleUser
 	}
+}
+
+// convertResponseFormat reads the OpenAI response_format object
+// ({"type":"json_object"} or {"type":"json_schema","json_schema":{name,
+// description, schema, strict}}) into the gateway shape. An absent or
+// typeless value is nil, meaning plain text.
+func convertResponseFormat(pbStruct *structpb.Struct) *gw.ChatResponseFormat {
+	if pbStruct == nil {
+		return nil
+	}
+	raw := pbStruct.AsMap()
+	typ, _ := raw["type"].(string)
+	if typ == "" {
+		return nil
+	}
+	out := &gw.ChatResponseFormat{Type: typ}
+	if js, ok := raw["json_schema"].(map[string]interface{}); ok {
+		schema := &gw.ChatJSONSchema{}
+		schema.Name, _ = js["name"].(string)
+		schema.Description, _ = js["description"].(string)
+		schema.Schema, _ = js["schema"].(map[string]interface{})
+		if strict, ok := js["strict"].(bool); ok {
+			schema.Strict = &strict
+		}
+		out.JSONSchema = schema
+	}
+	return out
 }
 
 // convertMetadata converts google.protobuf.Struct to map[string]interface{}

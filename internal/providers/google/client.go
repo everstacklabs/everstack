@@ -526,6 +526,14 @@ func applySamplingWindow(genConfig map[string]interface{}, sampling gw.SamplingP
 	}
 }
 
+// ApplyThinkingConfig adds Gemini's generationConfig.thinkingConfig for the
+// request's reasoning controls. Exported so the Vertex AI adapter, which
+// speaks the same generateContent format for Gemini models, sends the same
+// thinking controls as the Gemini API adapter.
+func ApplyThinkingConfig(config map[string]interface{}, sampling gw.SamplingParams) {
+	applyThinkingConfig(config, sampling)
+}
+
 func applyThinkingConfig(config map[string]interface{}, sampling gw.SamplingParams) {
 	thinking := make(map[string]interface{})
 	if sampling.ReasoningEffort != "" {

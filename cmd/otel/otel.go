@@ -43,13 +43,13 @@ Available modes:
 
 Examples:
   # Export default config
-  mf otel export -o otel-collector-config.yaml
+  evs otel export -o otel-collector-config.yaml
 
   # Export ClickHouse config
-  mf otel export --mode clickhouse -o otel-collector-config.yaml
+  evs otel export --mode clickhouse -o otel-collector-config.yaml
 
   # Print to stdout
-  mf otel export`,
+  evs otel export`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			config := otelconfig.GetConfig(mode)
 
@@ -107,7 +107,7 @@ via process substitution or a temporary file.`,
 			fmt.Fprintln(w, "# Run OTEL collector with embedded configuration")
 			fmt.Fprintln(w, "")
 			fmt.Fprintln(w, "# Option 1: Using temporary file")
-			fmt.Fprintf(w, "mf otel export --mode %s -o /tmp/otel-collector-config.yaml\n", mode)
+			fmt.Fprintf(w, "evs otel export --mode %s -o /tmp/otel-collector-config.yaml\n", mode)
 			fmt.Fprintln(w, "docker run -d \\")
 			fmt.Fprintln(w, "  --name everstack-otel-collector \\")
 			fmt.Fprintln(w, "  --network host \\")

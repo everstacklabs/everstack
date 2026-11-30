@@ -163,6 +163,15 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 		}
 	}
 
+	// The job runs by session id. Refuse when that session leads to a
+	// sandbox of a different tenant than the job's, whatever was stored on
+	// the job when it was created.
+	if err == nil && !instanceBelongsToTenant(inst, c.TenantID) {
+		logger.WithFields("cron_id", c.ID, "tenant_id", c.TenantID).
+			Warn("cron_scheduler: session belongs to another tenant's sandbox; refusing")
+		err = fmt.Errorf("sandbox not running for session %s", c.SessionID)
+	}
+
 	var execErr string
 	var execOutput string
 	var durationMs int64
@@ -326,14 +335,14 @@ func (s *CronScheduler) calculateNextRun(schedule string) *time.Time {
 	return &next
 }
 
-// RunCronNow executes a persisted cron immediately.
-func (m *SandboxManager) RunCronNow(ctx context.Context, cronID int64) error {
+// RunCronNow executes a tenant-owned persisted cron immediately.
+func (m *SandboxManager) RunCronNow(ctx context.Context, cronID int64, tenantID string) error {
 	if m == nil || m.DB() == nil {
 		return fmt.Errorf("database not available")
 	}
 
 	var c SandboxCron
-	if err := m.DB().GetContext(ctx, &c, `SELECT * FROM sandbox_crons WHERE id = $1`, cronID); err != nil {
+	if err := m.DB().GetContext(ctx, &c, `SELECT * FROM sandbox_crons WHERE id = $1 AND tenant_id = $2`, cronID, tenantID); err != nil {
 		return fmt.Errorf("load cron %d: %w", cronID, err)
 	}
 
@@ -375,4 +384,16 @@ func (s *CronScheduler) SetNotifier(n CronNotifier) {
 func (s *CronScheduler) Stop() {
 	s.cancel()
 	<-s.done
+}
+
+// instanceBelongsToTenant reports whether inst may be used on behalf of
+// tenantID. Scheduled commands and webhook triggers reach a sandbox by a
+// session id that was supplied by whoever created them, so the sandbox that
+// session id leads to has to be checked at the moment of use. A sandbox with
+// no recorded tenant (rehydrated before backfill) is not treated as foreign.
+func instanceBelongsToTenant(inst *Instance, tenantID string) bool {
+	if inst == nil || tenantID == "" {
+		return false
+	}
+	return inst.Config.TenantID == "" || inst.Config.TenantID == tenantID
 }

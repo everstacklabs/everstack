@@ -177,14 +177,6 @@ features:
       - model: text-embedding-3-small
         dimension: 1536
   # Fast-path engine for ultra-low latency
-  isolated_functions:
-    pool:
-      enabled: true # Enable warm container pooling
-      min_per_runtime: 1 # Minimum warm containers per runtime
-      max_per_runtime: 10 # Maximum containers per runtime
-      idle_timeout_seconds: 300 # Remove idle containers after 5 min
-      max_uses: 100 # Recycle after 100 executions
-      warmup_on_start: true
   fastpath:
     enabled: true
     auth:

@@ -83,6 +83,14 @@ func TestReviewFailedAttemptToolsNeverEscape(t *testing.T) {
 				}
 				return nil
 			})
+			if mode == "text before failure" {
+				// Text reached the client, so the request ends with the
+				// error: no fallback answer is appended to the partial one.
+				if err == nil || len(calls) != 0 || text.String() != "A" || b.returned {
+					t.Fatal(err, calls, text.String(), b.returned)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,11 +99,7 @@ func TestReviewFailedAttemptToolsNeverEscape(t *testing.T) {
 					t.Fatal(calls, finish)
 				}
 			} else {
-				want := "B"
-				if mode == "text before failure" {
-					want = "AB"
-				}
-				if len(calls) != 0 || text.String() != want || finish != "stop" {
+				if len(calls) != 0 || text.String() != "B" || finish != "stop" {
 					t.Fatal(calls, text.String(), finish)
 				}
 			}

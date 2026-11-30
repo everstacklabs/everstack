@@ -1482,14 +1482,16 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 
 	// Convert tools
 	for _, tool := range msg.Tools {
-		req.Tools = append(req.Tools, gw.ToolDefinition{
-			Type: tool.Type,
-			Function: gw.ToolFunctionDef{
-				Name:        tool.Function.Name,
-				Description: tool.Function.Description,
-				Parameters:  protoStructToMap(tool.Function.Parameters),
-			},
-		})
+		def := gw.ToolDefinition{Type: tool.GetType()}
+		if fn := tool.GetFunction(); fn != nil {
+			def.Function = gw.ToolFunctionDef{
+				Name:        fn.Name,
+				Description: fn.Description,
+				Parameters:  protoStructToMap(fn.Parameters),
+				Strict:      fn.Strict,
+			}
+		}
+		req.Tools = append(req.Tools, def)
 	}
 
 	// Convert builtin tools

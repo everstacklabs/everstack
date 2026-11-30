@@ -77,7 +77,6 @@ export function EditFunctionDialog({
   // Isolated config
   const [runtime, setRuntime] = useState('nodejs20')
   const [packages, setPackages] = useState('')
-  const [dockerHost, setDockerHost] = useState('')
 
   // Advanced settings
   const [timeoutMs, setTimeoutMs] = useState('30000')
@@ -128,7 +127,6 @@ export function EditFunctionDialog({
         setRuntime(functionData.isolated.runtime || 'nodejs20')
         setCode(functionData.isolated.code || '')
         setPackages((functionData.isolated.packages ?? []).join('\n'))
-        setDockerHost(functionData.isolated.dockerHost || '')
       }
     }
   }, [functionData])
@@ -198,7 +196,6 @@ export function EditFunctionDialog({
                   .split(/[,\n]/)
                   .map((s) => s.trim())
                   .filter(Boolean),
-                dockerHost: dockerHost.trim() || undefined,
               }
             : undefined,
         timeoutMs: parseInt(timeoutMs) || undefined,
@@ -500,20 +497,6 @@ export function EditFunctionDialog({
                     </p>
                   </div>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="dockerHost">Docker Host</Label>
-                    <Input
-                      id="dockerHost"
-                      placeholder="Leave empty for default (local Docker)"
-                      value={dockerHost}
-                      onChange={(e) => setDockerHost(e.target.value)}
-                      className="bg-brand-main-800 border-brand-main-600"
-                    />
-                    <p className="text-xs text-white/40 light:text-black/40">
-                      Optional: specify a remote Docker host (e.g.,
-                      tcp://remote:2375)
-                    </p>
-                  </div>
                 </>
               )}
             </TabsContent>

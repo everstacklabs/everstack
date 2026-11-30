@@ -8,6 +8,25 @@ import (
 	"github.com/google/uuid"
 )
 
+// maxMetricsWindow bounds the window a metrics query may ask for. Raw spans are
+// kept 30 days, so nothing beyond that has data; the cap exists because the
+// number of time buckets, and with it the response held in memory, grows with
+// the window. A year of daily buckets is the largest series this allows.
+const maxMetricsWindow = 366 * 24 * time.Hour
+
+func validateMetricsWindow(start, end time.Time) error {
+	if start.IsZero() || end.IsZero() {
+		return fmt.Errorf("start_time and end_time are required")
+	}
+	if start.After(end) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	if end.Sub(start) > maxMetricsWindow {
+		return fmt.Errorf("time range cannot exceed %d days", int(maxMetricsWindow.Hours()/24))
+	}
+	return nil
+}
+
 // ============================================================================
 // Metrics Dashboard Query
 // ============================================================================
@@ -20,6 +39,7 @@ type MetricsDashboardQuery struct {
 	Models       []string  `json:"models,omitempty"`
 	Providers    []string  `json:"providers,omitempty"`
 	Environments []string  `json:"environments,omitempty"`
+	Kinds        []string  `json:"kinds,omitempty"`
 	Compare      bool      `json:"compare,omitempty"`
 }
 
@@ -42,11 +62,8 @@ func NewMetricsDashboardQuery(startTime, endTime time.Time, models, providers, e
 func (q MetricsDashboardQuery) QueryType() string { return "GetMetricsDashboard" }
 
 func (q MetricsDashboardQuery) Validate() error {
-	if q.StartTime.IsZero() || q.EndTime.IsZero() {
-		return fmt.Errorf("start_time and end_time are required")
-	}
-	if q.StartTime.After(q.EndTime) {
-		return fmt.Errorf("start_time cannot be after end_time")
+	if err := validateMetricsWindow(q.StartTime, q.EndTime); err != nil {
+		return err
 	}
 	return nil
 }
@@ -60,13 +77,16 @@ type MetricsTimeSeriesQuery struct {
 	query.BaseQuery
 	StartTime    time.Time `json:"start_time"`
 	EndTime      time.Time `json:"end_time"`
-	Metric       string    `json:"metric"`      // "request_count", "error_count", "avg_latency_ms", "total_cost", "error_rate", "tokens", "ttft_p50", "ttft_p95"
-	GroupBy      string    `json:"group_by"`    // "model", "provider", ""
-	Granularity  string    `json:"granularity"` // "minute", "hour", "day"
+	Metric       string    `json:"metric"`      // any metric in the engine catalog (metrics_engine.go)
+	GroupBy      string    `json:"group_by"`    // a dimension valid for the metric, or ""
+	Granularity  string    `json:"granularity"` // "minute", "5minute", "15minute", "hour", "6hour", "day"
 	Models       []string  `json:"models,omitempty"`
 	Providers    []string  `json:"providers,omitempty"`
 	Environments []string  `json:"environments,omitempty"`
+	Kinds        []string  `json:"kinds,omitempty"`
 	Compare      bool      `json:"compare,omitempty"`
+	// Limit caps the groups returned as their own series when GroupBy is set.
+	Limit int `json:"limit,omitempty"`
 }
 
 func NewMetricsTimeSeriesQuery(startTime, endTime time.Time, metric, groupBy, granularity string, models, providers, environments []string, compare ...bool) *MetricsTimeSeriesQuery {
@@ -91,40 +111,26 @@ func NewMetricsTimeSeriesQuery(startTime, endTime time.Time, metric, groupBy, gr
 func (q MetricsTimeSeriesQuery) QueryType() string { return "GetMetricsTimeSeries" }
 
 func (q MetricsTimeSeriesQuery) Validate() error {
-	if q.StartTime.IsZero() || q.EndTime.IsZero() {
-		return fmt.Errorf("start_time and end_time are required")
+	if err := validateMetricsWindow(q.StartTime, q.EndTime); err != nil {
+		return err
 	}
-	if q.StartTime.After(q.EndTime) {
-		return fmt.Errorf("start_time cannot be after end_time")
-	}
-	validMetrics := map[string]bool{
-		"request_count":     true,
-		"error_count":       true,
-		"avg_latency_ms":    true,
-		"total_cost":        true,
-		"error_rate":        true,
-		"tokens":            true,
-		"total_tokens":      true,
-		"input_tokens":      true,
-		"output_tokens":     true,
-		"agent_turn_count":  true,
-		"avg_agent_turn_ms": true,
-		"ttft_p50":          true,
-		"ttft_p95":          true,
-	}
-	if !validMetrics[q.Metric] {
-		return fmt.Errorf("invalid metric: %s", q.Metric)
+	if err := validateMetricQuery(q.Metric, q.GroupBy); err != nil {
+		return err
 	}
 	validGranularities := map[string]bool{
-		"":        true,
-		"minute":  true,
-		"5minute": true,
-		"hour":    true,
-		"6hour":   true,
-		"day":     true,
+		"":         true,
+		"minute":   true,
+		"5minute":  true,
+		"15minute": true,
+		"hour":     true,
+		"6hour":    true,
+		"day":      true,
 	}
 	if !validGranularities[q.Granularity] {
 		return fmt.Errorf("invalid granularity: %s", q.Granularity)
+	}
+	if q.Limit < 0 {
+		return fmt.Errorf("limit cannot be negative")
 	}
 	return nil
 }
@@ -145,6 +151,7 @@ type MetricsBreakdownQuery struct {
 	Models       []string  `json:"models,omitempty"`
 	Providers    []string  `json:"providers,omitempty"`
 	Environments []string  `json:"environments,omitempty"`
+	Kinds        []string  `json:"kinds,omitempty"`
 }
 
 func NewMetricsBreakdownQuery(startTime, endTime time.Time, metric, groupBy string, limit int, compare bool, models, providers, environments []string) *MetricsBreakdownQuery {
@@ -175,31 +182,14 @@ func NewMetricsBreakdownQuery(startTime, endTime time.Time, metric, groupBy stri
 func (q MetricsBreakdownQuery) QueryType() string { return "GetMetricsBreakdown" }
 
 func (q MetricsBreakdownQuery) Validate() error {
-	if q.StartTime.IsZero() || q.EndTime.IsZero() {
-		return fmt.Errorf("start_time and end_time are required")
+	if err := validateMetricsWindow(q.StartTime, q.EndTime); err != nil {
+		return err
 	}
-	if q.StartTime.After(q.EndTime) {
-		return fmt.Errorf("start_time cannot be after end_time")
+	if q.GroupBy == "" {
+		return fmt.Errorf("breakdown group_by is required")
 	}
-	validMetrics := map[string]bool{
-		"requests": true,
-		"errors":   true,
-		"cost":     true,
-		"tokens":   true,
-	}
-	if !validMetrics[q.Metric] {
-		return fmt.Errorf("invalid breakdown metric: %s", q.Metric)
-	}
-	validGroups := map[string]bool{
-		"model":       true,
-		"provider":    true,
-		"environment": true,
-		"trace_name":  true,
-		"session":     true,
-		"user":        true,
-	}
-	if !validGroups[q.GroupBy] {
-		return fmt.Errorf("invalid breakdown group_by: %s", q.GroupBy)
+	if err := validateMetricQuery(q.Metric, q.GroupBy); err != nil {
+		return err
 	}
 	if q.Limit < 0 || q.Limit > 50 {
 		return fmt.Errorf("limit must be between 0 and 50")

@@ -175,8 +175,7 @@ func (s *Service) ConfigureProvider(ctx context.Context, req ConfigureProviderRe
 	inputKey := strings.TrimSpace(req.APIKey)
 	if inputKey != "" && !isMaskedKeyPlaceholder(inputKey) {
 		// New API key provided - use it
-		// TODO: Encrypt API key before storing
-		// For now, we'll store it as-is (should be encrypted in production)
+		// The repository encrypts at rest; runtime configuration keeps plaintext.
 		encryptedKey = inputKey
 	} else if existingConfig != nil {
 		// No new API key provided - keep existing one
@@ -184,6 +183,14 @@ func (s *Service) ConfigureProvider(ctx context.Context, req ConfigureProviderRe
 	} else {
 		// No new API key and no existing config - this is an error
 		return nil, fmt.Errorf("api_key is required for initial configuration")
+	}
+
+	// Keeping the stored key while moving the base URL would send that key
+	// to the new host. Require it to be re-entered, as the command handler
+	// does (this unscoped path has no callers; it cannot check pooled keys).
+	if existingConfig != nil && (inputKey == "" || isMaskedKeyPlaceholder(inputKey)) &&
+		provider_config.BaseURLChanged(existingConfig.CustomBaseURL, req.CustomBaseURL, catalogEntry.BaseURL) {
+		return nil, fmt.Errorf("re-enter the API key when changing the base URL")
 	}
 
 	// Auto-set as default if this is the first/only provider

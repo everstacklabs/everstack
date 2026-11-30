@@ -30,6 +30,7 @@ import (
 
 	adk "github.com/everstacklabs/everstack/internal/adk"
 	"github.com/everstacklabs/everstack/internal/agents/agentrun"
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	tools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/mcp"
@@ -205,6 +206,7 @@ func (p *Provider) CallTool(ctx context.Context, tenantID, name string, args map
 	if tenantID == "" {
 		return nil, errNoTenant
 	}
+	ctx = agentrt.ContextWithTenantIdentity(ctx, tenantID)
 	if name == toolRunADKAgent && contextkeys.GetAPIKeySurfaces(ctx) != nil {
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}

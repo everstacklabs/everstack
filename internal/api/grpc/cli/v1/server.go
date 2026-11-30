@@ -21,6 +21,7 @@ import (
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	clipb "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
@@ -100,17 +101,46 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 	}
 
 	var result apiKeyContext
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL`,
-		keyHash,
-	).Scan(&result.UserID, &result.OrgID)
+	q := apikeyq.NewGetApiKeyByHashQuery(keyHash, "", "")
+	q.SetCandidates(apikeylib.HashCandidatesFromContext(ctx, apiKey))
+	var err error
+	if len(q.Candidates) > 0 {
+		var value interface{}
+		value, err = apikeyq.NewApiKeyByHashQueryHandler(s.db).Handle(ctx, q)
+		if err == nil {
+			row, ok := value.(apikeyq.APIKeyReadModel)
+			if !ok || row.Surfaces != nil {
+				err = sql.ErrNoRows
+			} else {
+				if row.UserID != nil {
+					result.UserID = *row.UserID
+				}
+				if row.OrgID != nil {
+					result.OrgID = *row.OrgID
+				}
+				tenantID := result.OrgID
+				if row.InstanceID != nil && *row.InstanceID != "" {
+					tenantID = *row.InstanceID
+				}
+				if !contextkeys.HostScopeAdmitsTenant(ctx, tenantID) || tenantlive.Deleted(tenantID) ||
+					tenantlive.Moderated(tenantID, row.ID, result.UserID) {
+					err = sql.ErrNoRows
+				}
+			}
+		}
+	} else {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL`,
+			keyHash,
+		).Scan(&result.UserID, &result.OrgID)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resolve API key: %w", err))
 	}
-	if tenantlive.Deleted(result.OrgID) {
+	if tenantlive.Deleted(result.OrgID) || tenantlive.Moderated(result.OrgID, "", result.UserID) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 	}
 
@@ -524,7 +554,7 @@ func (s *CLIServer) StopSandbox(ctx context.Context, req *connect.Request[clipb.
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
 	if inst.Config.TenantID != akCtx.OrgID {
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("sandbox does not belong to your organization"))
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
 
 	if err := s.sandboxMgr.StopSandbox(ctx, req.Msg.SandboxId); err != nil {

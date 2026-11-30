@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { ui } from '@everstack/ui'
-import { Download, RefreshCw, SlidersHorizontal } from 'lucide-react'
-import type { BoardGraphKey } from './metrics-board'
-import { BOARD_GRAPHS } from './metrics-board'
+import { Download, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import { Badge } from '@everstack/ui/components'
+import { cn } from '@everstack/utils/functions/cn'
+import { GRANULARITY_LABELS, type Granularity } from './buckets'
+import { REQUEST_KINDS, REQUEST_KIND_LABELS, type RequestKind } from './catalog'
+import { RANGE_PRESETS } from './time-window'
 
 const {
   Button,
@@ -30,11 +31,84 @@ const {
   TooltipProvider,
 } = ui
 
+const CONTROL =
+  'h-8 border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50'
+const SET_CHIP =
+  'border-brand-secondary-500/40 bg-brand-secondary-600/20 text-brand-secondary-300'
+
+/**
+ * A filter dropdown. Once set it reads as a filled chip with its own clear
+ * button, so a narrowed page is obvious at a glance. The filters have a row
+ * of their own, so a set chip shows its whole value; only an unusually long
+ * one (a long model id) truncates.
+ */
+function FilterSelect({
+  value,
+  allLabel,
+  options,
+  optionLabel = (v) => v,
+  onChange,
+}: {
+  value: string
+  allLabel: string
+  options: readonly string[]
+  optionLabel?: (value: string) => string
+  onChange: (value: string) => void
+}) {
+  const set = value !== 'all'
+  return (
+    <div className="flex shrink-0 items-center">
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger
+          className={cn(
+            'h-8 w-auto min-w-0 max-w-56 text-sm [&>div]:min-w-0 [&>div]:gap-2 [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:overflow-hidden',
+            set ? cn(SET_CHIP, 'rounded-r-none border-r-0') : CONTROL,
+          )}
+        >
+          <SelectValue placeholder={allLabel}>
+            {set ? (
+              <span className="block min-w-0 truncate">
+                {optionLabel(value)}
+              </span>
+            ) : (
+              allLabel
+            )}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent className="border-brand-main-600 bg-brand-main-900">
+          <SelectItem value="all">{allLabel}</SelectItem>
+          {options.map((opt) => (
+            <SelectItem key={opt} value={opt}>
+              {optionLabel(opt)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {set && (
+        <button
+          type="button"
+          aria-label="Clear filter"
+          onClick={() => onChange('all')}
+          className={cn(
+            SET_CHIP,
+            'flex h-8 items-center rounded-r border border-l-0 pr-2 pl-1 transition-opacity hover:opacity-70',
+          )}
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function MetricsToolbar({
+  part,
   provider,
   model,
   environment,
+  kind,
   granularity,
+  granularityOptions,
   compare,
   timeRange,
   from,
@@ -42,22 +116,27 @@ export function MetricsToolbar({
   providerOptions,
   modelOptions,
   environmentOptions,
-  visibleGraphs,
+  graphs,
   lastUpdatedAt,
-  exportPayload,
+  getExportPayload,
   onProviderChange,
   onModelChange,
   onEnvironmentChange,
+  onKindChange,
   onGranularityChange,
   onCompareChange,
   onTimeRangeChange,
   onCustomRangeChange,
   onGraphToggle,
+  onRefresh,
 }: {
   provider: string
   model: string
   environment: string
-  granularity: string
+  /** A request kind, or "all". */
+  kind: string
+  granularity: Granularity
+  granularityOptions: Granularity[]
   compare: boolean
   timeRange: string
   from?: string
@@ -65,19 +144,30 @@ export function MetricsToolbar({
   providerOptions: string[]
   modelOptions: string[]
   environmentOptions: string[]
-  visibleGraphs: Record<BoardGraphKey, boolean>
+  /** The current tab's widgets, in order, with their visibility. */
+  /**
+   * The current tab's widgets, in order, with their visibility. Absent on a
+   * custom dashboard, whose layout is the user's own.
+   */
+  graphs?: Array<{ id: string; label: string; visible: boolean }>
   lastUpdatedAt?: number
-  exportPayload: unknown
+  getExportPayload: () => unknown
   onProviderChange: (value: string) => void
   onModelChange: (value: string) => void
   onEnvironmentChange: (value: string) => void
+  onKindChange: (value: string) => void
   onGranularityChange: (value: string) => void
   onCompareChange: (value: boolean) => void
   onTimeRangeChange: (value: string) => void
   onCustomRangeChange: (range: { start: Date; end: Date }) => void
-  onGraphToggle: (key: BoardGraphKey, value: boolean) => void
+  onGraphToggle: (id: string, value: boolean) => void
+  onRefresh: () => void
+  /**
+   * The page renders the toolbar twice: the time controls beside the tabs and
+   * the filters on a row of their own, so set filters never get squeezed.
+   */
+  part: 'filters' | 'controls'
 }) {
-  const queryClient = useQueryClient()
   const [rangeOpen, setRangeOpen] = useState(false)
   const customRange =
     from && to ? { start: new Date(from), end: new Date(to) } : null
@@ -86,8 +176,8 @@ export function MetricsToolbar({
     return `${dayjs(customRange.start).format('MMM D, HH:mm')} - ${dayjs(customRange.end).format('MMM D, HH:mm')}`
   }
   const graphsCount = useMemo(
-    () => Object.values(visibleGraphs).filter(Boolean).length,
-    [visibleGraphs],
+    () => (graphs ?? []).filter((g) => g.visible).length,
+    [graphs],
   )
   const lastUpdated = lastUpdatedAt
     ? new Date(lastUpdatedAt).toLocaleTimeString()
@@ -97,8 +187,15 @@ export function MetricsToolbar({
     const name = `metrics-board-${new Date().toISOString().replace(/[:.]/g, '-')}`
     let content = ''
     let mime = ''
+    const exportPayload = getExportPayload()
     if (format === 'json') {
-      content = JSON.stringify(exportPayload, null, 2)
+      // int64 proto fields are bigint, which JSON.stringify rejects.
+      content = JSON.stringify(
+        exportPayload,
+        (_key, value: unknown) =>
+          typeof value === 'bigint' ? value.toString() : value,
+        2,
+      )
       mime = 'application/json'
     } else {
       content = toCsv(exportPayload)
@@ -117,191 +214,191 @@ export function MetricsToolbar({
 
   return (
     <TooltipProvider>
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Select value={environment} onValueChange={onEnvironmentChange}>
-          <SelectTrigger className="h-8 min-w-[132px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
-            <SelectValue placeholder="All envs" />
-          </SelectTrigger>
-          <SelectContent className="border-brand-main-600 bg-brand-main-900">
-            <SelectItem value="all">All envs</SelectItem>
-            {environmentOptions.map((opt) => (
-              <SelectItem key={opt} value={opt}>
-                {opt}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <div className="flex items-center justify-between gap-4">
+        {part === 'filters' && (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <FilterSelect
+              value={environment}
+              allLabel="All envs"
+              options={environmentOptions}
+              onChange={onEnvironmentChange}
+            />
+            <FilterSelect
+              value={kind}
+              allLabel="All kinds"
+              options={REQUEST_KINDS}
+              optionLabel={(k) => REQUEST_KIND_LABELS[k as RequestKind] ?? k}
+              onChange={onKindChange}
+            />
+            <FilterSelect
+              value={provider}
+              allLabel="All providers"
+              options={providerOptions}
+              onChange={onProviderChange}
+            />
+            <FilterSelect
+              value={model}
+              allLabel="All models"
+              options={modelOptions}
+              onChange={onModelChange}
+            />
+          </div>
+        )}
 
-        <Select value={provider} onValueChange={onProviderChange}>
-          <SelectTrigger className="h-8 min-w-[150px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
-            <SelectValue placeholder="All providers" />
-          </SelectTrigger>
-          <SelectContent className="border-brand-main-600 bg-brand-main-900">
-            <SelectItem value="all">All providers</SelectItem>
-            {providerOptions.map((opt) => (
-              <SelectItem key={opt} value={opt}>
-                {opt}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select value={model} onValueChange={onModelChange}>
-          <SelectTrigger className="h-8 min-w-[168px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
-            <SelectValue placeholder="All models" />
-          </SelectTrigger>
-          <SelectContent className="border-brand-main-600 bg-brand-main-900">
-            <SelectItem value="all">All models</SelectItem>
-            {modelOptions.map((opt) => (
-              <SelectItem key={opt} value={opt}>
-                {opt}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select value={granularity} onValueChange={onGranularityChange}>
-          <SelectTrigger className="h-8 w-[118px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="border-brand-main-600 bg-brand-main-900">
-            <SelectItem value="hour">Hourly</SelectItem>
-            <SelectItem value="6hour">6 hours</SelectItem>
-            <SelectItem value="day">Daily</SelectItem>
-            <Tooltip content="Metrics are pre-aggregated hourly">
-              <div>
-                <SelectItem value="minute" disabled>
-                  By minute
-                </SelectItem>
-              </div>
-            </Tooltip>
-          </SelectContent>
-        </Select>
-
-        <Popover open={rangeOpen} onOpenChange={setRangeOpen}>
-          <Select
-            value={timeRange}
-            onValueChange={(value) => {
-              if (value === 'custom') setRangeOpen(true)
-              onTimeRangeChange(value)
-            }}
-          >
-            {timeRange === 'custom' ? (
-              <PopoverTrigger asChild>
-                <SelectTrigger className="h-8 min-w-[200px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
-                  <SelectValue>{formatCustomRange()}</SelectValue>
-                </SelectTrigger>
-              </PopoverTrigger>
-            ) : (
-              <SelectTrigger className="h-8 w-[112px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
-                <SelectValue />
-              </SelectTrigger>
-            )}
-            <SelectContent className="border-brand-main-600 bg-brand-main-900">
-              <SelectItem value="15m">15m</SelectItem>
-              <SelectItem value="6h">6h</SelectItem>
-              <SelectItem value="12h">12h</SelectItem>
-              <SelectItem value="24h">24h</SelectItem>
-              <SelectItem value="3d">3d</SelectItem>
-              <SelectItem value="7d">7d</SelectItem>
-              <SelectItem value="14d">14d</SelectItem>
-              <SelectItem value="30d">30d</SelectItem>
-              <SelectItem value="90d">90d</SelectItem>
-              <SelectItem
-                value="custom"
-                onPointerDown={() => {
-                  if (timeRange === 'custom') setTimeout(() => setRangeOpen(true), 0)
+        {part === 'controls' && (
+          <div className="flex shrink-0 items-center gap-2">
+            <Popover open={rangeOpen} onOpenChange={setRangeOpen}>
+              <Select
+                value={timeRange}
+                onValueChange={(value) => {
+                  if (value === 'custom') setRangeOpen(true)
+                  onTimeRangeChange(value)
                 }}
               >
-                Custom
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <PopoverContent
-            className="w-auto rounded p-0"
-            align="end"
-            side="bottom"
-          >
-            <DateTimePicker
-              dateRange={customRange}
-              onDateRangeChange={(range: { start: Date; end: Date }) => {
-                onCustomRangeChange(range)
-                setRangeOpen(false)
-              }}
-              onOpenChange={setRangeOpen}
-            />
-          </PopoverContent>
-        </Popover>
-
-        <label className="flex h-8 items-center gap-2 rounded border border-brand-main-600 bg-brand-main-800/50 px-2 text-xs text-white/70 light:text-black/70">
-          Compare
-          <Switch checked={compare} onCheckedChange={onCompareChange} />
-        </label>
-
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="font-normal h-8 gap-1.5 text-xs">
-              <SlidersHorizontal className="size-3.5" />
-              Graphs <Badge variant="secondary" className='text-[10px]'>{graphsCount}</Badge>
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="border-brand-main-600 bg-brand-main-900"
-          >
-            <DropdownMenuLabel>Visible graphs</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {BOARD_GRAPHS.map((graph) => (
-              <DropdownMenuCheckboxItem
-                key={graph.key}
-                checked={visibleGraphs[graph.key]}
-                onCheckedChange={(checked) =>
-                  onGraphToggle(graph.key, Boolean(checked))
-                }
+                {timeRange === 'custom' ? (
+                  <PopoverTrigger asChild>
+                    <SelectTrigger
+                      className={cn(CONTROL, 'w-auto [&>div]:gap-2')}
+                    >
+                      <SelectValue>{formatCustomRange()}</SelectValue>
+                    </SelectTrigger>
+                  </PopoverTrigger>
+                ) : (
+                  <SelectTrigger
+                    className={cn(CONTROL, 'w-auto [&>div]:gap-2')}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                )}
+                <SelectContent className="border-brand-main-600 bg-brand-main-900">
+                  {RANGE_PRESETS.map((p) => (
+                    <SelectItem key={p.key} value={p.key}>
+                      {p.label}
+                    </SelectItem>
+                  ))}
+                  <SelectItem
+                    value="custom"
+                    onPointerDown={() => {
+                      if (timeRange === 'custom')
+                        setTimeout(() => setRangeOpen(true), 0)
+                    }}
+                  >
+                    Custom
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <PopoverContent
+                className="w-auto rounded p-0"
+                align="end"
+                side="bottom"
               >
-                {graph.label}
-              </DropdownMenuCheckboxItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+                <DateTimePicker
+                  dateRange={customRange}
+                  onDateRangeChange={(range: { start: Date; end: Date }) => {
+                    onCustomRangeChange(range)
+                    setRangeOpen(false)
+                  }}
+                  onOpenChange={setRangeOpen}
+                />
+              </PopoverContent>
+            </Popover>
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="icon" className="h-8 w-8">
-              <Download className="size-3.5" />
+            <Select value={granularity} onValueChange={onGranularityChange}>
+              <SelectTrigger className={cn(CONTROL, 'w-auto [&>div]:gap-2')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-brand-main-600 bg-brand-main-900">
+                {granularityOptions.map((g) => (
+                  <SelectItem key={g} value={g}>
+                    {GRANULARITY_LABELS[g]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Tooltip
+              content={
+                <span className="block w-max max-w-[240px] px-2 py-1 text-xs text-white light:text-brand-main-50">
+                  Overlay the previous period on charts and show each change in
+                  tables. Headline numbers always compare.
+                </span>
+              }
+            >
+              <label className="flex h-8 cursor-pointer items-center gap-2 rounded border border-brand-main-600 bg-brand-main-800/50 px-2 text-xs whitespace-nowrap text-white/70 light:text-black/70">
+                Compare
+                <Switch checked={compare} onCheckedChange={onCompareChange} />
+              </label>
+            </Tooltip>
+
+            <Button
+              variant="outline"
+              className="h-8 w-8"
+              onClick={onRefresh}
+              title={`Last updated ${lastUpdated}`}
+            >
+              <RefreshCw className="size-3.5" />
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="border-brand-main-600 bg-brand-main-900"
-          >
-            <DropdownMenuItem onClick={() => download('csv')}>
-              Export CSV
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => download('json')}>
-              Export JSON
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
 
-        <Button
-          variant="outline"
-          className="h-8 w-8"
-          onClick={() =>
-            queryClient.invalidateQueries({
-              predicate: (query) =>
-                Array.isArray(query.queryKey) &&
-                typeof query.queryKey[0] === 'string' &&
-                query.queryKey[0].startsWith('metrics-'),
-            })
-          }
-          title={`Last updated ${lastUpdated}`}
-        >
-          <RefreshCw className="size-3.5" />
-        </Button>
-        <span className="hidden text-[10px] text-white/35 light:text-black/35 2xl:block">
-          Updated {lastUpdated}
-        </span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-8 w-8"
+                  aria-label="Export"
+                >
+                  <Download className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="border-brand-main-600 bg-brand-main-900"
+              >
+                <DropdownMenuItem onClick={() => download('csv')}>
+                  Export CSV
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => download('json')}>
+                  Export JSON
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {graphs && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  className="font-normal h-8 gap-1.5 text-xs"
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                  Graphs{' '}
+                  <Badge variant="secondary" className="text-xs">
+                    {graphsCount}
+                  </Badge>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="border-brand-main-600 bg-brand-main-900"
+              >
+                <DropdownMenuLabel>Visible graphs</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {graphs.map((graph) => (
+                  <DropdownMenuCheckboxItem
+                    key={graph.id}
+                    checked={graph.visible}
+                    onCheckedChange={(checked) =>
+                      onGraphToggle(graph.id, Boolean(checked))
+                    }
+                  >
+                    {graph.label}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            )}
+          </div>
+        )}
       </div>
     </TooltipProvider>
   )

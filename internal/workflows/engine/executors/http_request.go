@@ -10,8 +10,21 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
 )
+
+// maxHTTPNodeResponseBytes caps how much of a response an httpRequest node
+// reads into memory.
+const maxHTTPNodeResponseBytes = 10 << 20
+
+// httpNodeClient sends httpRequest node traffic. The URL is tenant-supplied,
+// so it goes through the provider egress guard: on a gateway that serves more
+// than one tenant it can only reach public addresses (not loopback, cluster
+// services, peer pods or the metadata address), and redirects are checked on
+// every hop. Self-hosted gateways keep reaching private addresses. Each
+// request carries its own timeout through its context.
+var httpNodeClient = httpclient.NewEgressClient(0)
 
 // HTTPRequestExecutor handles HTTP request nodes with template variable interpolation.
 type HTTPRequestExecutor struct{}
@@ -76,16 +89,18 @@ func (e *HTTPRequestExecutor) Execute(ctx context.Context, node *engine.GraphNod
 
 	logger.WithFields("method", method, "url", url).Debug("httpRequest executor: sending request")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := httpNodeClient.Do(req)
 	if err != nil {
 		return engine.NodeResult{Error: fmt.Errorf("HTTP request failed: %w", err)}
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPNodeResponseBytes+1))
 	if err != nil {
 		return engine.NodeResult{Error: fmt.Errorf("failed to read HTTP response: %w", err)}
+	}
+	if len(respBody) > maxHTTPNodeResponseBytes {
+		return engine.NodeResult{Error: fmt.Errorf("HTTP response exceeds %d MiB", maxHTTPNodeResponseBytes>>20)}
 	}
 
 	// Store response in execution context

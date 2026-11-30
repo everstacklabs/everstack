@@ -55,6 +55,13 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	if err := sandbox.ValidateUserSandboxIdentity(sessionID, msg.GetName()); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if err := validateSandboxName(msg.GetName()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := s.sandboxMgr.RequireSandboxBilling(tenantID); err != nil {
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
@@ -255,6 +262,10 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.EnvVars["SANDBOX_COMPUTER_USE"] = "1"
 		cfg.ComputerUse = true
 	}
+	if err := sandbox.ValidateUserSandboxIdentity(sessionID, cfg.Name); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	// The async lifecycle path writes directly to the reconciler repository
 	// instead of passing through SandboxManager.GetOrCreate. Apply the same
@@ -263,6 +274,18 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	cfg = s.sandboxMgr.ClampToGlobalLimitsForTenant(cfg, tenantID)
 	if err := s.sandboxMgr.ValidateSandboxMachineProfile(cfg, tenantID); err != nil {
 		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	admissionCtx, admissionCancel := context.WithTimeout(ctx, 3*time.Second)
+	defer admissionCancel()
+	if err := s.sandboxMgr.RequireConcurrentSandboxSlot(admissionCtx, tenantID, ""); err != nil {
+		telemetry.RecordError(span, err)
+		if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
+			return nil, connect.NewError(connect.CodeResourceExhausted, err)
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if err := s.sessionIDAvailableToTenant(admissionCtx, sessionID, tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
@@ -311,6 +334,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
+		if sandbox.IsValidationError(err) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	span.SetAttributes(
@@ -346,6 +372,10 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		ExpiresAt:   inst.ExpiresAt.Format(time.RFC3339),
 		Name:        inst.Name,
 	}), nil
+}
+
+func validateSandboxName(name string) error {
+	return sandbox.ValidateSandboxName(name)
 }
 
 // createSandboxAsync writes a pending sandbox_instances row and returns
@@ -496,13 +526,6 @@ func (s *Server) createSandboxAsync(
 
 	insCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if err := s.sandboxMgr.RequireConcurrentSandboxSlot(insCtx, tenantID, row.ID); err != nil {
-		telemetry.RecordError(span, err)
-		if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
-			return nil, connect.NewError(connect.CodeResourceExhausted, err)
-		}
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
 	concurrentLimit := s.sandboxMgr.ConcurrentSandboxLimit(tenantID)
 	concurrencyScope := s.sandboxMgr.ConcurrencyScope(insCtx, tenantID)
 	inserted, err := s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit, concurrencyScope)
@@ -620,8 +643,39 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
-	inst, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Recreate(ctx, sandboxcp.RecreateRequest{
-		SandboxID: msg.GetSandboxId(),
+	source, ok := s.sandboxMgr.GetBySandboxIDOrNameScoped(msg.GetSandboxId(), tenantID)
+	if !ok || source == nil {
+		dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		source, err = s.sandboxMgr.LookupInstanceByIDFromDBScoped(dbCtx, msg.GetSandboxId(), tenantID)
+	}
+	if err != nil || source == nil {
+		connErr := connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+		telemetry.RecordError(span, connErr)
+		return nil, connErr
+	}
+	if err := validateSandboxName(source.Name); err != nil {
+		connErr := connect.NewError(connect.CodeInvalidArgument, err)
+		telemetry.RecordError(span, connErr)
+		return nil, connErr
+	}
+	if err := s.sandboxMgr.RequireSandboxBilling(tenantID); err != nil {
+		connErr := mapLifecycleError(err)
+		telemetry.RecordError(span, connErr)
+		return nil, connErr
+	}
+	if err := s.sandboxMgr.RequireConcurrentSandboxSlot(ctx, tenantID, ""); err != nil {
+		connErr := mapLifecycleError(err)
+		telemetry.RecordError(span, connErr)
+		return nil, connErr
+	}
+	if err := s.sessionIDAvailableToTenant(ctx, sessionID, tenantID); err != nil {
+		connErr := connect.NewError(connect.CodeInvalidArgument, err)
+		telemetry.RecordError(span, connErr)
+		return nil, connErr
+	}
+	inst, err := s.lifecycleService().Recreate(ctx, sandboxcp.RecreateRequest{
+		SandboxID: source.ID,
 		SessionID: sessionID,
 		TenantID:  tenantID,
 	})
@@ -717,17 +771,7 @@ func (s *Server) SetupMemory(ctx context.Context, _ *connect.Request[agentspb.Se
 		}
 		memStore := memory.NewTracedVectorStore(pgStore)
 
-		if s.engine != nil {
-			registry, router, providerErr := s.engine.ProvidersForContext(ctx)
-			if providerErr != nil {
-				telemetry.RecordError(span, providerErr)
-				return nil, connect.NewError(connect.CodeInternal, providerErr)
-			}
-			memEmbedder := memory.NewTracedEmbedder(memory.NewEmbedder(registry, router))
-			s.SetMemoryBackend(memStore, memEmbedder)
-		} else {
-			s.memoryStore = memStore
-		}
+		s.memoryStore = memStore
 	}
 	span.SetAttributes(attribute.String("memory.backend", "pgvector"))
 	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)

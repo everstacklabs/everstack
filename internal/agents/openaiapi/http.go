@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/keyidentity"
 )
 
 type HTTPHandler struct{ service *Service }
@@ -268,6 +269,11 @@ func OwnershipFromContext(ctx context.Context) (Ownership, error) {
 	}
 	if u := contextkeys.GetAuthenticatedUserID(ctx); u != "" {
 		o.PrincipalID = u
+	} else if keyidentity.Enabled() {
+		o.PrincipalID = keyidentity.Principal(contextkeys.GetAPIKeyID(ctx))
+		if o.PrincipalID == "" {
+			return Ownership{}, ErrForbidden
+		}
 	} else if k := contextkeys.GetAPIKeyHash(ctx); k != "" {
 		o.PrincipalID = "apikey:" + k
 	}
@@ -314,6 +320,9 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrConnectionInUse):
 		status = http.StatusConflict
 		code = "connection_in_use"
+	case errors.Is(err, ErrConnectionChanged):
+		status = http.StatusConflict
+		code = "connection_changed"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

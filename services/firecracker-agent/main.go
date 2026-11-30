@@ -62,6 +62,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"github.com/prometheus/client_golang/prometheus"
@@ -304,7 +305,16 @@ func runPreflight(
 	// against the node VM cap. Runs before serving so a fresh invocation
 	// cold-starts a clean env.
 	sweepCtx, sweepCancel := context.WithTimeout(ctx, 60*time.Second)
-	SweepRecoveredFunctionEnvs(sweepCtx, backend)
+	sweepManager := envmanager.New(backend, envmanager.Options{
+		Image:        "base",
+		IDPrefix:     envmanager.DefaultIDPrefix,
+		IdleLifetime: 10 * time.Minute,
+		GuestWorkDir: "/tmp/function",
+	})
+	if err := sweepManager.Sweep(sweepCtx, 0); err != nil {
+		log.Printf("firecracker-agent: function env startup sweep failed: %v", err)
+	}
+	sweepManager.Stop()
 	sweepCancel()
 
 	agentServer.SetBackend(backend)
@@ -313,7 +323,12 @@ func runPreflight(
 	// by the same tracked-VM path sandboxes use. Reuses the node's
 	// Firecracker guest workdir and DNS config; envs idle-reap after the
 	// lifetime window. Stopped on ctx.Done alongside the reapers below.
-	funcEnvs := NewFunctionEnvManager(backend, defaultGuestWorkDir, nil, 0)
+	funcEnvs := envmanager.New(backend, envmanager.Options{
+		Image:        "base",
+		IDPrefix:     envmanager.DefaultIDPrefix,
+		IdleLifetime: 10 * time.Minute,
+		GuestWorkDir: "/tmp/function",
+	})
 	agentServer.SetFunctionEnvManager(funcEnvs)
 	go func() {
 		<-ctx.Done()

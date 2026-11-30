@@ -74,32 +74,40 @@ func newTransport() *http.Transport {
 }
 
 var (
-	defaultClient     *http.Client
-	defaultTransport  *http.Transport // the base; providers wrap defaultClient's
-	defaultClientOnce sync.Once
+	defaultTransport     *http.Transport
+	defaultTransportOnce sync.Once
 )
 
-// Default returns a shared HTTP client with a tuned Transport suitable for
-// high-QPS, low-latency provider requests. The client Timeout is left at zero
-// so long-lived streaming requests are not forcibly terminated. Callers should
-// apply per-request context timeouts for unary operations.
+// Default returns an HTTP client on the shared tuned streaming Transport,
+// suitable for high-QPS, low-latency provider requests. The client Timeout is
+// left at zero so long-lived streaming requests are not forcibly terminated.
+// Callers should apply per-request context timeouts for unary operations.
+//
+// The transport (and therefore the connection pool) is shared by every call,
+// but each call returns a fresh http.Client, exactly as Unary does. Provider
+// constructors assign cli.Transport = <instrumented wrapper>(cli.Transport)
+// on the client they get here. When Default handed out one process-wide
+// client, every provider construction stacked another wrapper onto it (a
+// tenant bundle rebuild every 15 seconds in shared mode grew the chain without
+// bound, so per-request overhead grew with uptime) and the assignment raced
+// with requests reading the field. A per-call client keeps each wrapper on
+// the caller's own client.
 //
 // Connection limits and reuse are set by newTransport and shared with Unary.
 func Default() *http.Client {
-	defaultClientOnce.Do(func() {
+	return &http.Client{Transport: Transport()}
+}
+
+// Transport returns the underlying shared streaming transport for advanced
+// configuration. Use with caution - modifying the transport after
+// initialization may cause races.
+func Transport() *http.Transport {
+	defaultTransportOnce.Do(func() {
 		tr := newTransport()
 		tr.ResponseHeaderTimeout = 30 * time.Second
 		defaultTransport = tr
-		defaultClient = &http.Client{Transport: tr}
 	})
-	return defaultClient
-}
-
-// Transport returns the underlying transport for advanced configuration.
-// Use with caution - modifying the transport after initialization may cause races.
-func Transport() *http.Transport {
-	Default() // Ensure initialized
-	return defaultClient.Transport.(*http.Transport)
+	return defaultTransport
 }
 
 var (
