@@ -212,6 +212,12 @@ func (n *ResponsesToolNames) RewriteRequest(req map[string]interface{}) bool {
 		}
 		req["tools"] = out
 	}
+	if choice, ok := req["tool_choice"].(map[string]interface{}); ok {
+		if offered, ok := n.offeredChoice(choice); ok {
+			req["tool_choice"] = map[string]interface{}{"type": "function", "name": offered}
+			changed = true
+		}
+	}
 	if input, ok := req["input"].([]interface{}); ok {
 		for i, raw := range input {
 			item, ok := raw.(map[string]interface{})
@@ -225,6 +231,28 @@ func (n *ResponsesToolNames) RewriteRequest(req map[string]interface{}) bool {
 		}
 	}
 	return changed
+}
+
+// offeredChoice maps a tool_choice naming a custom tool
+// ({"type":"custom","name":n}) or a namespace's tool (a "namespace" next to
+// the name) to the function the model is offered for it. A choice naming a
+// tool the mapping does not know is left alone.
+func (n *ResponsesToolNames) offeredChoice(choice map[string]interface{}) (string, bool) {
+	typ, _ := choice["type"].(string)
+	name, _ := choice["name"].(string)
+	ns, _ := choice["namespace"].(string)
+	if name == "" || (typ != "custom" && typ != "function") || (typ == "function" && ns == "") {
+		return "", false
+	}
+	offered := name
+	if ns != "" {
+		offered = FlatToolName(ns, name)
+	}
+	entry, ok := n.byOffered[offered]
+	if !ok || entry.Name != name || entry.Namespace != ns || entry.Custom != (typ == "custom") {
+		return "", false
+	}
+	return offered, true
 }
 
 // rewriteInputItem maps a replayed item into the function form the model was

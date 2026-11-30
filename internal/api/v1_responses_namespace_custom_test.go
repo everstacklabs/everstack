@@ -300,3 +300,22 @@ func TestResponsesNativeCallersKeepNamespaceAndCustomTools(t *testing.T) {
 		t.Fatalf("tools = %v, want %s", got, want)
 	}
 }
+
+// A tool_choice naming the custom tool, or a namespace's tool, reaches the
+// handler as the function the model is offered for it.
+func TestResponsesToolChoiceNamesTheOfferedFunction(t *testing.T) {
+	v1, g := scriptedCallsChain(t)
+	for _, tc := range []struct{ choice, want string }{
+		{`{"type":"custom","name":"apply_patch"}`, "apply_patch"},
+		{`{"type":"function","name":"search","namespace":"mcp__docs"}`, "mcp__docs__search"},
+	} {
+		body := strings.TrimSuffix(nsBody(false, `"hi"`), "}") + `,"tool_choice":` + tc.choice + `}`
+		resp := doResponses(t, v1, "/v1/responses", body, codexHeaders())
+		if resp.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", resp.Code, resp.Body.String())
+		}
+		if got := g.last(t).GetToolChoice().GetSpecificTool().GetFunction().GetName(); got != tc.want {
+			t.Fatalf("tool_choice %s reached the handler as %v, want function %s", tc.choice, g.last(t).GetToolChoice(), tc.want)
+		}
+	}
+}

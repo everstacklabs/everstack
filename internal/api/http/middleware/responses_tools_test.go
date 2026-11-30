@@ -110,3 +110,27 @@ func TestMapOutputItem(t *testing.T) {
 	var none *ResponsesToolNames
 	none.MapOutputItem(other) // nil mapping is a no-op
 }
+
+// A tool_choice naming a custom tool or a namespace's tool names the
+// function the model is offered for it; any other choice is left alone.
+func TestRewriteRequestMapsToolChoice(t *testing.T) {
+	tools := `[{"type":"namespace","name":"mcp__docs","tools":[{"type":"function","name":"search"},{"type":"custom","name":"edit"}]},{"type":"custom","name":"apply_patch"},{"type":"function","name":"shell"}]`
+	for _, tc := range []struct{ name, choice, want string }{
+		{"custom", `{"type":"custom","name":"apply_patch"}`, `{"name":"apply_patch","type":"function"}`},
+		{"namespaced function", `{"type":"function","name":"search","namespace":"mcp__docs"}`, `{"name":"mcp__docs__search","type":"function"}`},
+		{"namespaced custom", `{"type":"custom","name":"edit","namespace":"mcp__docs"}`, `{"name":"mcp__docs__edit","type":"function"}`},
+		{"plain function", `{"type":"function","name":"shell"}`, `{"name":"shell","type":"function"}`},
+		{"unknown custom", `{"type":"custom","name":"nope"}`, `{"name":"nope","type":"custom"}`},
+		{"wrong kind", `{"type":"custom","name":"search","namespace":"mcp__docs"}`, `{"name":"search","namespace":"mcp__docs","type":"custom"}`},
+		{"mode", `"required"`, `"required"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := map[string]interface{}{"tools": decodeTools(t, tools), "tool_choice": decodeTools(t, tc.choice)}
+			BuildResponsesToolNames(req["tools"]).RewriteRequest(req)
+			got, _ := json.Marshal(req["tool_choice"])
+			if string(got) != tc.want {
+				t.Fatalf("tool_choice = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
