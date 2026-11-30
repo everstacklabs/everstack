@@ -33,6 +33,13 @@ import {
   GetTraceUserRequestSchema,
   GetOutcomeDashboardRequestSchema,
   GetOutcomeTimeSeriesRequestSchema,
+  ListCustomDashboardsRequestSchema,
+  GetCustomDashboardRequestSchema,
+  CreateCustomDashboardRequestSchema,
+  UpdateCustomDashboardRequestSchema,
+  DeleteCustomDashboardRequestSchema,
+  type CustomDashboard,
+  type DashboardWidget,
 } from '@everstack/proto/everstack/traces/v1/observability_pb'
 function timestampFromDate(date: Date) {
   const ms = date.getTime()
@@ -329,4 +336,76 @@ export async function getOutcomeTimeSeries(params: OutcomeTimeSeriesParams) {
   return observabilityClient.getOutcomeTimeSeries(req)
 }
 
-export type { MetricsDashboard, MetricsTimeSeries, TraceSession, TraceUser }
+// ─── Custom dashboards ───────────────────────────────────────────────
+
+/** A DashboardWidget as plain data, every field set. */
+export type DashboardWidgetInit = Omit<DashboardWidget, '$typeName' | '$unknown'>
+
+export async function listCustomDashboards(): Promise<CustomDashboard[]> {
+  const resp = await observabilityClient.listCustomDashboards(
+    create(ListCustomDashboardsRequestSchema, {}),
+  )
+  return resp.dashboards
+}
+
+export async function getCustomDashboard(id: string): Promise<CustomDashboard | undefined> {
+  const resp = await observabilityClient.getCustomDashboard(
+    create(GetCustomDashboardRequestSchema, { id }),
+  )
+  return resp.dashboard
+}
+
+export type CreateCustomDashboardParams = {
+  name: string
+  description?: string
+  widgets?: DashboardWidgetInit[]
+  shared?: boolean
+}
+
+export async function createCustomDashboard(
+  params: CreateCustomDashboardParams,
+): Promise<CustomDashboard | undefined> {
+  const resp = await observabilityClient.createCustomDashboard(
+    create(CreateCustomDashboardRequestSchema, {
+      name: params.name,
+      description: params.description ?? '',
+      widgets: params.widgets ?? [],
+      shared: params.shared ?? false,
+    }),
+  )
+  return resp.dashboard
+}
+
+/**
+ * Only the fields present are sent. An absent widgets list leaves the
+ * widgets alone, and an empty one removes them all, so a rename never
+ * touches widgets and an unshare is exactly { id, shared: false }.
+ */
+export type UpdateCustomDashboardParams = {
+  id: string
+  name?: string
+  description?: string
+  widgets?: DashboardWidgetInit[]
+  shared?: boolean
+}
+
+export async function updateCustomDashboard(
+  params: UpdateCustomDashboardParams,
+): Promise<CustomDashboard | undefined> {
+  const resp = await observabilityClient.updateCustomDashboard(
+    create(UpdateCustomDashboardRequestSchema, {
+      id: params.id,
+      ...(params.name !== undefined ? { name: params.name } : {}),
+      ...(params.description !== undefined ? { description: params.description } : {}),
+      ...(params.shared !== undefined ? { shared: params.shared } : {}),
+      ...(params.widgets !== undefined ? { widgets: { widgets: params.widgets } } : {}),
+    }),
+  )
+  return resp.dashboard
+}
+
+export async function deleteCustomDashboard(id: string): Promise<void> {
+  await observabilityClient.deleteCustomDashboard(create(DeleteCustomDashboardRequestSchema, { id }))
+}
+
+export type { MetricsDashboard, MetricsTimeSeries, TraceSession, TraceUser, CustomDashboard, DashboardWidget }

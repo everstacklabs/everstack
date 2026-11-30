@@ -145,7 +145,11 @@ export function MetricsToolbar({
   modelOptions: string[]
   environmentOptions: string[]
   /** The current tab's widgets, in order, with their visibility. */
-  graphs: Array<{ id: string; label: string; visible: boolean }>
+  /**
+   * The current tab's widgets, in order, with their visibility. Absent on a
+   * custom dashboard, whose layout is the user's own.
+   */
+  graphs?: Array<{ id: string; label: string; visible: boolean }>
   lastUpdatedAt?: number
   getExportPayload: () => unknown
   onProviderChange: (value: string) => void
@@ -172,7 +176,7 @@ export function MetricsToolbar({
     return `${dayjs(customRange.start).format('MMM D, HH:mm')} - ${dayjs(customRange.end).format('MMM D, HH:mm')}`
   }
   const graphsCount = useMemo(
-    () => graphs.filter((g) => g.visible).length,
+    () => (graphs ?? []).filter((g) => g.visible).length,
     [graphs],
   )
   const lastUpdated = lastUpdatedAt
@@ -359,6 +363,7 @@ export function MetricsToolbar({
               </DropdownMenuContent>
             </DropdownMenu>
 
+            {graphs && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -367,7 +372,7 @@ export function MetricsToolbar({
                 >
                   <SlidersHorizontal className="size-3.5" />
                   Graphs{' '}
-                  <Badge variant="secondary" className="text-[10px]">
+                  <Badge variant="secondary" className="text-xs">
                     {graphsCount}
                   </Badge>
                 </Button>
@@ -391,6 +396,7 @@ export function MetricsToolbar({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
+            )}
           </div>
         )}
       </div>
