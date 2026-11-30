@@ -67,9 +67,12 @@ export function useIssue(
 }
 
 /**
- * The newest loaded detail for an issue, whatever window it was loaded for.
- * The topbar reads this instead of resolving a window of its own: the page
- * owns the clock, and two clocks drift apart and split the cache.
+ * The detail the page is currently showing for an issue. The topbar reads
+ * this instead of resolving a window of its own: the page owns the clock, and
+ * two clocks drift apart and split the cache. Only active (observed) queries
+ * count: status depends on the window (regressed means seen after resolving
+ * within it), so a cached detail for another window could offer the wrong
+ * triage action.
  */
 export function useCachedIssue(fingerprint: string): GetIssueResponse | undefined {
   const qc = useQueryClient()
@@ -77,7 +80,7 @@ export function useCachedIssue(fingerprint: string): GetIssueResponse | undefine
   const subscribe = useCallback((onChange: () => void) => cache.subscribe(onChange), [cache])
   const read = useCallback(() => {
     let best: { at: number; data: GetIssueResponse } | undefined
-    for (const q of cache.findAll({ queryKey: detailKey(fingerprint) })) {
+    for (const q of cache.findAll({ queryKey: detailKey(fingerprint), type: 'active' })) {
       const data = q.state.data as GetIssueResponse | undefined
       if (data && (!best || q.state.dataUpdatedAt > best.at)) best = { at: q.state.dataUpdatedAt, data }
     }
@@ -92,8 +95,10 @@ export function useUpdateIssueStatus() {
     mutationFn: (vars: UpdateIssueStatusParams) => updateIssueStatus(vars),
     onSuccess: () => {
       // The response is computed over a fixed 7 day window, not the page's,
-      // so refetch rather than write it into the cache.
-      void qc.invalidateQueries({ queryKey: ISSUES_KEY })
+      // so refetch rather than write it into the cache. Returning the promise
+      // keeps the mutation pending until the refetch lands, so the triage
+      // buttons cannot offer the old status for a moment and double-send.
+      return qc.invalidateQueries({ queryKey: ISSUES_KEY })
     },
     onError: (err: Error) => {
       toast.error(`Could not update the issue: ${err.message}`)

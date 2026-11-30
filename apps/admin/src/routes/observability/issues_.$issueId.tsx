@@ -413,8 +413,15 @@ function IssueDetailPage() {
   const toolbar = (
     <div className="flex shrink-0 items-center justify-between gap-3 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-2">
       <span className="truncate text-xs text-white/45 light:text-black/45">
-        Counts and trend cover {rangeLabel(search.range)}
-        {data?.interval ? `, in ${INTERVAL_BUCKETS[data.interval] ?? `${data.interval} buckets`}.` : '.'}
+        {detail.isPlaceholderData ? (
+          // The numbers on screen are still the previous window's.
+          <>Loading {rangeLabel(search.range)}…</>
+        ) : (
+          <>
+            Counts and trend cover {rangeLabel(search.range)}
+            {data?.interval ? `, in ${INTERVAL_BUCKETS[data.interval] ?? `${data.interval} buckets`}.` : '.'}
+          </>
+        )}
       </span>
       <div className="flex items-center gap-3">
         {detail.dataUpdatedAt > 0 && (

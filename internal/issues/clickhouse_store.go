@@ -108,6 +108,20 @@ var errorStatusClause = otelstatus.IsError(otelstatus.Column)
 // branch (each references its own tenant column), so the outer query must not
 // re-scope — that also keeps the per-branch tenant isolation intact.
 func issueSource(tenantID string, from, to time.Time) (string, []interface{}) {
+	return issueSourceOpts(tenantID, from, to, true)
+}
+
+// propagationSlack widens the failed-children lookup past the window edges,
+// so a parent inside the window whose failed child started just after it is
+// still recognised as the same failure.
+const propagationSlack = time.Hour
+
+// issueSourceOpts builds the error-event source. dedupe drops failed parents
+// that only propagate a failed child (see issueSource); FirstSeen skips it,
+// because a dropped parent has the same fingerprint as its child and starts
+// at most microseconds earlier, and the lookup is the expensive part of a
+// 30-day scan.
+func issueSourceOpts(tenantID string, from, to time.Time, dedupe bool) (string, []interface{}) {
 	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
 
 	b1 := `SELECT
@@ -115,15 +129,25 @@ func issueSource(tenantID string, from, to time.Time) (string, []interface{}) {
 			toString(StatusCode) AS StatusCode, StatusMessage,
 			toInt64(Duration) AS Duration, SpanAttributes
 		FROM otel_traces
-		WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
-			AND (TraceId, SpanId, StatusMessage) NOT IN (
-				SELECT TraceId, ParentSpanId, StatusMessage FROM otel_traces
+		WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?`
+	args := make([]interface{}, 0, 2*len(tenantArgs)+7)
+	args = append(args, tenantArgs...)
+	args = append(args, from, to)
+	if dedupe {
+		// A parent is the same failure as a failed child when it has no
+		// message of its own or the same message. The lookup yields, per
+		// failed child, (trace, parent, child message) and (trace, parent,
+		// '\0'); a parent's key is its own message, or '\0' when it has
+		// none, so one IN covers both cases.
+		b1 += `
+			AND (TraceId, SpanId, if(` + chRawMessage + ` = '', '\0', ` + chRawMessage + `)) NOT IN (
+				SELECT TraceId, ParentSpanId, arrayJoin([` + chRawMessage + `, '\0'])
+				FROM otel_traces
 				WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
-					AND ParentSpanId != '')
-			AND NOT (StatusMessage = '' AND (TraceId, SpanId) IN (
-				SELECT TraceId, ParentSpanId FROM otel_traces
-				WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
-					AND ParentSpanId != ''))`
+					AND ParentSpanId != '')`
+		args = append(args, tenantArgs...)
+		args = append(args, from.Add(-propagationSlack), to.Add(propagationSlack))
+	}
 
 	b2 := `SELECT
 			StartTime AS Timestamp, TraceId, ObservationId AS SpanId,
@@ -136,18 +160,9 @@ func issueSource(tenantID string, from, to time.Time) (string, []interface{}) {
 			) AS SpanAttributes
 		FROM otel_custom_observations
 		WHERE Level = 'ERROR' AND TenantId = ? AND StartTime >= ? AND StartTime < ?`
+	args = append(args, tenantID, from, to)
 
-	src := "(" + b1 + " UNION ALL " + b2 + ")"
-	args := make([]interface{}, 0, 3*len(tenantArgs)+9)
-	args = append(args, tenantArgs...) // branch 1 tenant
-	args = append(args, from, to)      // branch 1 window
-	for i := 0; i < 2; i++ {           // branch 1 failed-children subqueries
-		args = append(args, tenantArgs...)
-		args = append(args, from, to)
-	}
-	args = append(args, tenantID) // branch 2 tenant
-	args = append(args, from, to) // branch 2 window
-	return src, args
+	return "(" + b1 + " UNION ALL " + b2 + ")", args
 }
 
 // MaxListGroups caps how many issue groups one list read aggregates. Status
@@ -182,12 +197,12 @@ func (s *CHStore) ListIssues(ctx context.Context, tenantID string, from, to time
 			max(Timestamp) AS last_seen,
 			any(%s) AS provider,
 			any(%s) AS model,
-			arraySlice(groupUniqArray(TraceId), 1, 5) AS samples,
+			groupUniqArray(5)(TraceId) AS samples,
 			%s AS spark
 		FROM %s
 		WHERE %s
 		GROUP BY fingerprint
-		ORDER BY cnt DESC
+		ORDER BY cnt DESC, fingerprint
 		LIMIT ? OFFSET ?`,
 		chFingerprint, chErrorMessage, chSignature, chCategory, chProvider, chModel, sparkExpr(from, to), src, where)
 	args = append(args, limit, offset)
@@ -230,7 +245,7 @@ func (s *CHStore) GetIssue(ctx context.Context, tenantID, fingerprint string, fr
 			max(Timestamp) AS last_seen,
 			any(%s) AS provider,
 			any(%s) AS model,
-			arraySlice(groupUniqArray(TraceId), 1, 5) AS samples
+			groupUniqArray(5)(TraceId) AS samples
 		FROM %s
 		WHERE %s = ?
 		GROUP BY fingerprint
@@ -401,7 +416,7 @@ func (s *CHStore) Breadcrumbs(ctx context.Context, tenantID, traceID string) ([]
 	}
 	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
 	sql := `
-		SELECT SpanId, ParentSpanId, SpanName, StatusCode, StatusMessage, Timestamp, Duration
+		SELECT SpanId, ParentSpanId, SpanName, toString(StatusCode), StatusMessage, Timestamp, toInt64(Duration)
 		FROM otel_traces
 		WHERE TraceId = ? AND ` + tenantClause + `
 		ORDER BY Timestamp ASC
@@ -429,40 +444,56 @@ func (s *CHStore) Breadcrumbs(ctx context.Context, tenantID, traceID string) ([]
 }
 
 // TagDistributions returns value breakdowns for a fixed set of attributes
-// across an issue's events.
+// across an issue's events, in one pass over the issue's events: each event
+// contributes one (key, value) pair per tag, and LIMIT BY keeps the top
+// values of each key.
 func (s *CHStore) TagDistributions(ctx context.Context, tenantID, fingerprint string, from, to time.Time) ([]TagDistribution, error) {
+	pairs := make([]string, 0, len(distTags))
+	for _, tag := range distTags {
+		pairs = append(pairs, fmt.Sprintf("('%s', %s)", tag.Key, tag.Expr))
+	}
+	src, args := issueSource(tenantID, from, to)
+	sql := `
+		SELECT kv.1 AS k, kv.2 AS v, toInt64(count()) AS c
+		FROM (
+			SELECT arrayJoin([` + strings.Join(pairs, ", ") + `]) AS kv
+			FROM ` + src + `
+			WHERE ` + chFingerprint + ` = ?
+		)
+		WHERE v != ''
+		GROUP BY k, v
+		ORDER BY k, c DESC, v
+		LIMIT 8 BY k`
+	args = append(args, fingerprint)
+
+	rows, err := s.conn.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, fmt.Errorf("issues tag-dist query: %w", err)
+	}
+	defer rows.Close()
+	byKey := map[string]*TagDistribution{}
+	for rows.Next() {
+		var k string
+		var tv TagValue
+		if err := rows.Scan(&k, &tv.Value, &tv.Count); err != nil {
+			return nil, fmt.Errorf("issues tag-dist scan: %w", err)
+		}
+		d := byKey[k]
+		if d == nil {
+			d = &TagDistribution{Key: k}
+			byKey[k] = d
+		}
+		d.Total += tv.Count
+		d.Values = append(d.Values, tv)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Keep the fixed display order.
 	var out []TagDistribution
 	for _, tag := range distTags {
-		key := tag.Key
-		src, srcArgs := issueSource(tenantID, from, to)
-		sql := `
-			SELECT v, toInt64(count()) AS c
-			FROM (SELECT ` + tag.Expr + ` AS v, ` + chFingerprint + ` AS fp FROM ` + src + `)
-			WHERE fp = ? AND v != ''
-			GROUP BY v
-			ORDER BY c DESC
-			LIMIT 8`
-		qargs := append([]interface{}{}, srcArgs...)
-		qargs = append(qargs, fingerprint)
-
-		rows, err := s.conn.Query(ctx, sql, qargs...)
-		if err != nil {
-			return nil, fmt.Errorf("issues tag-dist query (%s): %w", key, err)
-		}
-		var dist TagDistribution
-		dist.Key = key
-		for rows.Next() {
-			var tv TagValue
-			if err := rows.Scan(&tv.Value, &tv.Count); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("issues tag-dist scan (%s): %w", key, err)
-			}
-			dist.Total += tv.Count
-			dist.Values = append(dist.Values, tv)
-		}
-		rows.Close()
-		if len(dist.Values) > 0 {
-			out = append(out, dist)
+		if d := byKey[tag.Key]; d != nil {
+			out = append(out, *d)
 		}
 	}
 	return out, nil
@@ -477,7 +508,7 @@ func (s *CHStore) FirstSeen(ctx context.Context, tenantID string, fingerprints [
 	if len(fingerprints) == 0 {
 		return out, nil
 	}
-	src, args := issueSource(tenantID, to.Add(-firstSeenLookback), to)
+	src, args := issueSourceOpts(tenantID, to.Add(-firstSeenLookback), to, false)
 	sql := fmt.Sprintf(`
 		SELECT fingerprint, min(Timestamp)
 		FROM (SELECT %s AS fingerprint, Timestamp FROM %s)

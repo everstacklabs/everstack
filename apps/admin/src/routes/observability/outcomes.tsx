@@ -155,8 +155,13 @@ function OutcomesPage() {
 
   const valueState: ValueState = data ? 'ready' : summary.isError ? 'error' : 'loading'
   const retry = () => void summary.refetch()
+  // Placeholder data belongs to the previous window: an empty 15m window must
+  // not keep saying "no scores" while a longer range loads.
   const empty =
-    !!data && toNumber(data.current.dashboard?.totalEvaluations) === 0 && data.current.scores.length === 0
+    !!data &&
+    !summary.isPlaceholderData &&
+    toNumber(data.current.dashboard?.totalEvaluations) === 0 &&
+    data.current.scores.length === 0
 
   const exportData = (format: 'csv' | 'json') => {
     if (!data) return

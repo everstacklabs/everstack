@@ -75,6 +75,9 @@ func TestScoreTenancy_ClickHouse(t *testing.T) {
 	}
 	_ = b.Append(now, "tr1", map[string]string{}, map[string]string{"tenant.id": "t1"})
 	_ = b.Append(now, "tr2", map[string]string{"tenant.id": "t2"}, map[string]string{})
+	// tr3 is t1's trace, but t2 posted a span claiming the same trace id.
+	_ = b.Append(now, "tr3", map[string]string{}, map[string]string{"tenant.id": "t1"})
+	_ = b.Append(now, "tr3", map[string]string{}, map[string]string{"tenant.id": "t2"})
 	if err := b.Send(); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +94,7 @@ func TestScoreTenancy_ClickHouse(t *testing.T) {
 	}
 	legacy("legacy-own", "tr1", "", "")        // t1's trace, no owner recorded
 	legacy("legacy-other", "tr2", "", "")      // t2's trace, no owner recorded
+	legacy("legacy-contested", "tr3", "", "")  // t1's trace that t2 also claims
 	legacy("legacy-auto", "tr9", "t1", "")     // autoscorer row: tenant in Environment
 	legacy("legacy-sampled", "tr9", "t1", "c") // sampling-runner row: customer environment
 
@@ -131,11 +135,25 @@ func TestScoreTenancy_ClickHouse(t *testing.T) {
 		sort.Strings(out)
 		return out
 	}
-	if got := strings.Join(ids(t1, "tr1", "tr2"), ","); got != "helpfulness,legacy-own" {
+	if got := strings.Join(ids(t1, "tr1", "tr2", "tr9"), ","); got != "helpfulness,legacy-auto,legacy-own" {
 		t.Errorf("t1 sees %s", got)
 	}
-	if got := strings.Join(ids(t2, "tr1", "tr2"), ","); got != "legacy-other,spam" {
+	if got := strings.Join(ids(t2, "tr1", "tr2", "tr9"), ","); got != "legacy-other,spam" {
 		t.Errorf("t2 sees %s", got)
+	}
+	// A trace id claimed by two tenants exposes its legacy rows to neither.
+	if got := ids(t2, "tr3"); len(got) != 0 {
+		t.Errorf("t2 claiming tr3 sees %v", got)
+	}
+	if got := ids(t1, "tr3"); len(got) != 0 {
+		t.Errorf("t1 sees contested legacy rows %v", got)
+	}
+	if err := rec.Delete(t2, "legacy-contested", "tr3"); !errors.Is(err, ErrScoreNotFound) {
+		t.Errorf("t2 deleting a contested legacy row: %v", err)
+	}
+	// A score without an owner is refused.
+	if err := rec.Record(ctx, &Score{TraceID: "tr1", Name: "x", Source: "API", DataType: "NUMERIC", NumericValue: &val}); !errors.Is(err, ErrNoTenant) {
+		t.Errorf("ownerless record: %v", err)
 	}
 	if got := ids(context.Background(), "tr1", "tr2"); len(got) != 0 {
 		t.Errorf("no tenant sees %v", got)

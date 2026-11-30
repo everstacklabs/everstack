@@ -357,8 +357,13 @@ func (s *Service) GetIssue(ctx context.Context, tenantID, fingerprint string, fr
 func (s *Service) UpdateStatus(ctx context.Context, tenantID, actor string, st *IssueState) (*Issue, error) {
 	st.TenantID = tenantID
 
-	// Capture the prior state so we can record what actually changed.
-	prev, _ := s.pg.GetState(ctx, tenantID, st.Fingerprint)
+	// Capture the prior state so we can record what actually changed. A read
+	// error must stop the update: treating it as "no prior state" would turn
+	// an assign-only change into a reopen that clears resolved_at.
+	prev, err := s.pg.GetState(ctx, tenantID, st.Fingerprint)
+	if err != nil {
+		return nil, err
+	}
 	fromStatus := StatusUnresolved
 	var prevAssignee *string
 	if prev != nil {
@@ -366,6 +371,7 @@ func (s *Service) UpdateStatus(ctx context.Context, tenantID, actor string, st *
 		prevAssignee = prev.Assignee
 	}
 
+	statusSent := st.Status != ""
 	keepUnchanged(st, prev)
 
 	if err := s.pg.UpsertState(ctx, st); err != nil {
@@ -376,7 +382,9 @@ func (s *Service) UpdateStatus(ctx context.Context, tenantID, actor string, st *
 	if actor == "" {
 		actor = "system"
 	}
-	if st.Status != fromStatus {
+	// Log a transition, and also a resolve of an already resolved issue: that
+	// is resolving a regression again, which moves resolved_at.
+	if st.Status != fromStatus || (statusSent && st.Status == StatusResolved) {
 		action := st.Status
 		if st.Status == StatusUnresolved {
 			action = "reopened"

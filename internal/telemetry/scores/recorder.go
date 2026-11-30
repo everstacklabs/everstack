@@ -37,6 +37,9 @@ func (r *Recorder) Record(ctx context.Context, score *Score) error {
 	if score.TenantID == "" {
 		score.TenantID = pkgdb.TenantSchemaFromContext(ctx)
 	}
+	if score.TenantID == "" {
+		return ErrNoTenant
+	}
 
 	// Ensure timestamps are set
 	now := time.Now()
@@ -145,6 +148,13 @@ func (r *Recorder) RecordBatch(ctx context.Context, scores []*Score) error {
 		if score.TenantID == "" {
 			score.TenantID = pkgdb.TenantSchemaFromContext(ctx)
 		}
+		if score.TenantID == "" {
+			// An ownerless score would be invisible to its tenant and, under
+			// the legacy rules, readable by whoever can claim the trace id.
+			// Skip it rather than fail the rest of the batch.
+			logger.WithFields("trace_id", score.TraceID, "name", score.Name).Warn("dropping score without a tenant")
+			continue
+		}
 
 		now := time.Now()
 		if score.Timestamp.IsZero() {
@@ -217,18 +227,36 @@ func (r *Recorder) GetScoresByTrace(ctx context.Context, traceID string) ([]*Sco
 const spanTenantClause = "(SpanAttributes['tenant.id'] = ? OR (SpanAttributes['tenant.id'] = '' AND ResourceAttributes['tenant.id'] = ?))"
 
 // scoreVisibility returns the WHERE fragment and args that limit a read of
-// the given traces' scores to what tenantID may see.
+// the given traces' scores to what tenantID may see:
+//
+//   - rows it owns (TenantId), which is every row written since the column
+//     existed;
+//   - legacy autoscorer rows, which named their tenant in Environment and
+//     carry no score config;
+//   - any other legacy row only when the trace belongs to this tenant alone.
+//     Trace ids come from the client (OTLP keeps the caller's TraceId), so
+//     "one of my spans has this trace id" proves nothing: another tenant can
+//     post a span with a trace id it learned. Requiring that no span of the
+//     trace belongs to anyone else means such a span can at most hide the
+//     victim's legacy scores, never reveal or delete them.
+//
+// Legacy sampling-runner rows (a score config plus the customer's deployment
+// environment in Environment) only pass the third rule.
 func scoreVisibility(tenantID, inList string, ids []interface{}) (string, []interface{}) {
-	clause := fmt.Sprintf(
-		"(TenantId = ? OR (TenantId = '' AND TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE TraceId IN (%s) AND %s)))",
-		inList, spanTenantClause)
-	args := append([]interface{}{tenantID}, ids...)
-	return clause, append(args, tenantID, tenantID)
+	clause := fmt.Sprintf(`(TenantId = ?
+		OR (TenantId = '' AND ConfigId = '' AND Environment != '' AND Environment = ?)
+		OR (TenantId = '' AND NOT (ConfigId = '' AND Environment != '')
+			AND TraceId IN (SELECT TraceId FROM otel_traces WHERE TraceId IN (%s) AND %s)
+			AND TraceId NOT IN (SELECT TraceId FROM otel_traces WHERE TraceId IN (%s) AND NOT %s)))`,
+		inList, spanTenantClause, inList, spanTenantClause)
+	args := []interface{}{tenantID, tenantID}
+	args = append(args, ids...)
+	args = append(args, tenantID, tenantID)
+	args = append(args, ids...)
+	args = append(args, tenantID, tenantID)
+	return clause, args
 }
 
-// GetScoresByTraces retrieves scores for several traces at once, keyed by
-// TraceId. Used to resolve score-sourced custom columns for a page of traces in
-// one query instead of one per trace.
 func (r *Recorder) GetScoresByTraces(ctx context.Context, traceIDs []string) (map[string][]*Score, error) {
 	out := map[string][]*Score{}
 	tenantID := pkgdb.TenantSchemaFromContext(ctx)
@@ -271,6 +299,9 @@ func (r *Recorder) GetScoresByTraces(ctx context.Context, traceIDs []string) (ma
 	}
 	return out, rows.Err()
 }
+
+// ErrNoTenant is returned when a score would be written without an owner.
+var ErrNoTenant = errors.New("score has no tenant")
 
 // ErrScoreNotFound is returned when a score does not exist or belongs to
 // another tenant; the two are deliberately indistinguishable.

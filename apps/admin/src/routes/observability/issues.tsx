@@ -184,10 +184,17 @@ function IssuesPage() {
     query: search.q,
   })
   // Counts ignore the status filter, so switching tabs keeps the last ones
-  // on the tabs while the new tab loads instead of blanking them.
-  const lastCounts = useRef(data?.statusCounts)
-  if (data?.statusCounts) lastCounts.current = data.statusCounts
-  const counts = data?.statusCounts ?? lastCounts.current
+  // on the tabs while the new tab loads instead of blanking them. They do
+  // depend on the search and the window, so they are only reused for the
+  // same search and window.
+  // Keyed by the URL's range, not the resolved window, which advances every
+  // minute while live.
+  const countsKey = `${search.q ?? ''}|${search.range ?? ''}|${search.from ?? ''}|${search.to ?? ''}`
+  const lastCounts = useRef<{ key: string; counts: NonNullable<typeof data>['statusCounts'] } | undefined>(undefined)
+  if (data?.statusCounts && !list.isPlaceholderData) lastCounts.current = { key: countsKey, counts: data.statusCounts }
+  const counts =
+    (!list.isPlaceholderData ? data?.statusCounts : undefined) ??
+    (lastCounts.current?.key === countsKey ? lastCounts.current.counts : undefined)
 
   const body = (() => {
     if (view === 'loading' || pastEnd) return <IssuesListSkeleton />

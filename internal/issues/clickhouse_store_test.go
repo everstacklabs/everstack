@@ -125,6 +125,17 @@ func TestCHStore_ClickHouse(t *testing.T) {
 	span(t0.Add(4*time.Hour), "trep", "exec", "wrap", "studio.agent.execute", "t1", "STATUS_CODE_ERROR", "agent loop failed: no model", nil)
 	span(t0.Add(4*time.Hour), "town", "wrap", "", "workflow.run", "t1", "STATUS_CODE_ERROR", "workflow aborted after retries", nil)
 	span(t0.Add(4*time.Hour), "town", "step", "wrap", "workflow.node.http", "t1", "STATUS_CODE_ERROR", "GET /api: connection reset", nil)
+	// The same span failing message-less with different statuses is two
+	// failures: digits in the status are not normalized away.
+	span(t0.Add(5*time.Hour), "t429", "p", "", "provider.groq.chat", "t1", "STATUS_CODE_ERROR", "",
+		map[string]string{"error.type": "upstream_4xx", "http.status_code": "429"})
+	span(t0.Add(5*time.Hour), "t503", "p", "", "provider.groq.chat", "t1", "STATUS_CODE_ERROR", "",
+		map[string]string{"error.type": "upstream_5xx", "http.status_code": "503"})
+	// A parent whose own message lives in exception.message is not a
+	// propagation of its failed child.
+	span(t0.Add(5*time.Hour), "texc", "wrap", "", "agent.run", "t1", "STATUS_CODE_ERROR", "",
+		map[string]string{"exception.message": "agent gave up after 3 tool errors"})
+	span(t0.Add(5*time.Hour), "texc", "tool", "wrap", "agent.tool.search", "t1", "STATUS_CODE_ERROR", "search backend down", nil)
 	// Another tenant's identical error, and one at the exclusive end.
 	span(t0.Add(time.Hour), "tx", "llm", "", "provider.openai", "t2", "STATUS_CODE_ERROR", "rate limit exceeded, retry after 1s", nil)
 	span(t0.Add(6*time.Hour), "tend", "llm", "", "provider.openai", "t1", "STATUS_CODE_ERROR", "rate limit exceeded, retry after 1s", nil)
@@ -145,8 +156,22 @@ func TestCHStore_ClickHouse(t *testing.T) {
 	for _, a := range aggs {
 		byTitle[a.Title] = a
 	}
-	if len(aggs) != 8 {
-		t.Fatalf("want 8 groups, got %d: %v", len(aggs), keys(byTitle))
+	if len(aggs) != 12 {
+		t.Fatalf("want 12 groups, got %d: %v", len(aggs), keys(byTitle))
+	}
+	for _, title := range []string{
+		"provider.groq.chat: upstream_4xx (HTTP 429)", "provider.groq.chat: upstream_5xx (HTTP 503)",
+		"agent gave up after 3 tool errors", "search backend down",
+	} {
+		if a := byTitle[title]; a.Count != 1 {
+			t.Errorf("%q counted %d times, want once (%v)", title, a.Count, keys(byTitle))
+		}
+	}
+	if a, b := byTitle["provider.groq.chat: upstream_4xx (HTTP 429)"], byTitle["provider.groq.chat: upstream_5xx (HTTP 503)"]; a.Fingerprint == b.Fingerprint {
+		t.Errorf("429 and 503 share a fingerprint")
+	}
+	if a := byTitle["provider.groq.chat: upstream_4xx (HTTP 429)"]; a.Category != "rate_limit" {
+		t.Errorf("429 category %q", a.Category)
 	}
 	if a := byTitle["agent loop failed: no model"]; a.Count != 1 {
 		t.Errorf("repeated message counted %d times, want once", a.Count)
