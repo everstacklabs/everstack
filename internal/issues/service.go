@@ -44,6 +44,8 @@ type Issue struct {
 	Where string
 	// Labels are the workspace labels on the issue, sorted.
 	Labels []string
+	// GitHub is the issue's primary GitHub link (PrimaryGitHubLinks), or nil.
+	GitHub *GitHubLink
 }
 
 // IssueDetail bundles an issue with its occurrences and trend.
@@ -314,14 +316,41 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 		res, err := pageIssues(aggs, states, p, retention, limit, offset, nil)
 		if err == nil {
 			res.UsersUnavailable = true
+			s.attachGitHub(ctx, tenantID, res.Issues)
 		}
 		return res, err
 	}
 	uq := UsersQuery{From: p.From, To: p.To, Query: p.Query, SDKOnly: p.SDKOnly}
-	return pageIssues(aggs, states, p, retention, limit, offset,
+	res, err := pageIssues(aggs, states, p, retention, limit, offset,
 		func(summarised []string) (usersResult, error) {
 			return s.readUsers(ctx, tenantID, uq, summarised)
 		})
+	if err == nil {
+		s.attachGitHub(ctx, tenantID, res.Issues)
+	}
+	return res, err
+}
+
+// attachGitHub sets each page row's primary GitHub link, as stored. A failed
+// read leaves the rows without one rather than failing the list.
+func (s *Service) attachGitHub(ctx context.Context, tenantID string, issues []Issue) {
+	if len(issues) == 0 {
+		return
+	}
+	fps := make([]string, 0, len(issues))
+	for _, iss := range issues {
+		fps = append(fps, iss.Fingerprint)
+	}
+	links, err := s.pg.PrimaryGitHubLinks(ctx, tenantID, fps)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("issues: GitHub links could not be read; listing without them")
+		return
+	}
+	for i := range issues {
+		if l, ok := links[issues[i].Fingerprint]; ok {
+			issues[i].GitHub = &l
+		}
+	}
 }
 
 // usersResult is a users read: exact users per group, and distinct users
@@ -700,6 +729,9 @@ func (s *Service) GetIssue(ctx context.Context, tenantID string, caller Caller, 
 		detail.Issue.Users = users
 	}
 	detail.Timeline, detail.Activity, detail.TimelineHasMore = s.timeline(ctx, tenantID, fingerprint, detail.Issue, to, caller)
+	one := []Issue{detail.Issue}
+	s.attachGitHub(ctx, tenantID, one)
+	detail.Issue.GitHub = one[0].GitHub
 
 	return detail, nil
 }

@@ -65,7 +65,15 @@ func collabError(err error) error {
 type Server struct {
 	ctx                 context.Context
 	svc                 *issuepkg.Service
+	gh                  *issuepkg.GitHubService
 	serviceInterceptors []connect.Interceptor
+}
+
+// WithGitHub enables the GitHub create and link RPCs. Without it they say
+// GitHub is not set up.
+func (s *Server) WithGitHub(gh *issuepkg.GitHubService) *Server {
+	s.gh = gh
+	return s
 }
 
 func CreateServer(ctx context.Context, svc *issuepkg.Service) *Server {
@@ -249,6 +257,7 @@ func (s *Server) GetIssue(ctx context.Context, req *connect.Request[issuespb.Get
 		Stacktrace:             detail.Stacktrace,
 		Timeline:               toProtoTimeline(detail.Timeline),
 		TimelineHasMore:        detail.TimelineHasMore,
+		GithubLinks:            toProtoLinks(s.gh.DetailLinks(ctx, tenantID, req.Msg.GetFingerprint())),
 	}), nil
 }
 
@@ -390,6 +399,7 @@ var timelineKinds = map[string]issuespb.TimelineKind{
 	issuepkg.KindComment:    issuespb.TimelineKind_TIMELINE_KIND_COMMENT,
 	issuepkg.KindFirstSeen:  issuespb.TimelineKind_TIMELINE_KIND_FIRST_SEEN,
 	issuepkg.KindRegressed:  issuespb.TimelineKind_TIMELINE_KIND_REGRESSED,
+	issuepkg.KindGitHub:     issuespb.TimelineKind_TIMELINE_KIND_GITHUB,
 }
 
 func toProtoEntry(e issuepkg.TimelineEntry) *issuespb.TimelineEntry {
@@ -409,6 +419,7 @@ func toProtoEntry(e issuepkg.TimelineEntry) *issuespb.TimelineEntry {
 		CanEdit:      e.CanEdit,
 		Edited:       e.Edited,
 		CommentId:    e.CommentID,
+		Url:          e.URL,
 	}
 }
 
@@ -462,6 +473,9 @@ func toProtoIssue(i issuepkg.Issue) *issuespb.Issue {
 		Providers:      i.Providers,
 		Where:          i.Where,
 		Labels:         i.Labels,
+	}
+	if i.GitHub != nil {
+		out.Github = toProtoLink(*i.GitHub)
 	}
 	if !i.FirstSeen.IsZero() {
 		out.FirstSeen = timestamppb.New(i.FirstSeen)

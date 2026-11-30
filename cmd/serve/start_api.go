@@ -2952,6 +2952,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
+	// Issues reach the GitHub integration through these: the store and the
+	// legacy shared App, when configured.
+	var issuesGitHubStore *ghpkg.Store
+	var issuesGitHubApp *ghpkg.App
+
 	// Initialize GitHub App integration if env vars are configured.
 	// Webhook endpoint is registered before auth middleware (uses own HMAC verification).
 	{
@@ -2989,6 +2994,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 
 			agentsServer.SetGitHubApp(ghApp, ghStore)
+			issuesGitHubStore, issuesGitHubApp = ghStore, ghApp
 
 			// Manifest flow endpoints (Dokploy-style): start + callback.
 			manifestHandler := ghpkg.NewManifestHandler(ghStore)
@@ -3346,6 +3352,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				issuesSvc.WithDisplayResolver(issuepkg.NewPGDisplayResolver(cookieSessionAuthDB))
 			}
 			issuesServer := issuessvc.CreateServer(ctx, issuesSvc)
+			// GitHub issues are created in the workspace's own repositories
+			// through its GitHub App installations.
+			if issuesGitHubStore != nil {
+				var instanceOrg ghpkg.TenantKeyResolver
+				if cookieSessionAuthDB != nil {
+					instanceOrg = ghpkg.NewInstanceOrgResolver(cookieSessionAuthDB)
+				}
+				consoleURL := issuesConsoleURL(config)
+				issuesServer.WithGitHub(issuepkg.NewGitHubService(issuesSvc,
+					ghpkg.NewIssueIntegration(issuesGitHubStore, issuesGitHubApp), consoleURL, instanceOrg))
+				if issuepkg.NormalizeConsoleURL(consoleURL) == "" {
+				}
+			}
 			if err := apis.RegisterService(ctx, issuesServer); err != nil {
 				logger.WithError(err).Warn("issues: failed to register issues service")
 			} else {
@@ -4263,6 +4282,16 @@ func newCLIDeviceTokenManager(config *validator.Config, cloudAuthProvider bool) 
 		return nil
 	}
 	return manager
+}
+
+func issuesConsoleURL(config *validator.Config) string {
+	if config == nil || config.Server == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(config.Server.Config.ConsoleURL); v != "" {
+		return v
+	}
+	return authExternalURL(config.Server)
 }
 
 func authExternalURL(server *validator.ServerConfig) string {
