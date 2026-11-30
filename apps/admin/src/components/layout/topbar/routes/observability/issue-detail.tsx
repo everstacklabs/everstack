@@ -1,10 +1,11 @@
 import { Link, useLocation, useSearch } from '@tanstack/react-router'
-import { Button } from '@everstack/ui/components'
+import { Button, Tooltip, TooltipProvider } from '@everstack/ui/components'
 import { Check, BellOff, RotateCcw, Bell } from 'lucide-react'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useCachedIssue, useUpdateIssueStatus } from '@/hooks/observability/use-issues'
 import { contextSearch, detailView, issuesContextSchema, triageActions } from '@/components/observability/issues/model'
 import { IssueStatus } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import { replayMask } from '@/lib/replay-privacy'
 
 // The page owns the window and loads the issue; these widgets read the
 // newest loaded detail from the query cache, so they never resolve a window
@@ -31,9 +32,14 @@ function IssueBreadcrumb() {
       </Link>
       <span className="text-sm text-brand-main-400">/</span>
       {data ? (
-        <span className="max-w-[420px] truncate text-sm font-normal text-white light:text-brand-main-50" title={title}>
-          {title}
-        </span>
+        // The topbar sits outside the masked <main>, so the title is masked here.
+        <TooltipProvider>
+          <Tooltip content={title} side="bottom" align="start">
+            <span {...replayMask} className="max-w-[420px] truncate text-sm font-normal text-white light:text-brand-main-50">
+              {title}
+            </span>
+          </Tooltip>
+        </TooltipProvider>
       ) : (
         <span className="inline-block h-4 w-32 animate-pulse rounded bg-white/10 light:bg-black/10" />
       )}

@@ -35,7 +35,7 @@ import type { EventDetail, SpanCrumb, TagDistribution } from '@everstack/proto/e
 
 dayjs.extend(relativeTime)
 
-const { Button, TooltipProvider } = ui
+const { Button, Tooltip, TooltipProvider } = ui
 
 // The detail page takes the list's search params as-is, so the window and
 // filters survive list -> detail -> back, and drill-downs to traces.
@@ -205,9 +205,9 @@ function TagSummary({ tags }: { tags: TagDistribution[] }) {
         const top = t.values[0]
         return (
           <div key={t.key} className="grid grid-cols-[84px_1fr] items-center gap-2">
-            <span className="truncate text-[11px] text-white/45 light:text-black/45" title={t.key}>
-              {TAG_LABEL[t.key] ?? t.key}
-            </span>
+            <Tooltip content={t.key} side="left">
+              <span className="truncate text-[11px] text-white/45 light:text-black/45">{TAG_LABEL[t.key] ?? t.key}</span>
+            </Tooltip>
             <TagBar label={top?.value ?? '-'} ratio={top ? share(top.count, t.total) : 0} />
           </div>
         )

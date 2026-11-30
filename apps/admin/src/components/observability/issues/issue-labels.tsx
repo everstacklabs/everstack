@@ -5,28 +5,50 @@ import { cn } from '@everstack/utils/functions/cn'
 import { useIssueLabelMutation, useIssueLabels } from '@/hooks/observability/use-issues'
 import { MAX_LABELS, labelSuggestions, normalizeLabel } from './model'
 
-const { Input, Popover, PopoverContent, PopoverTrigger } = ui
+const { Input, Popover, PopoverContent, PopoverTrigger, Tooltip } = ui
 
 const CHIP =
   'inline-flex h-5 max-w-44 items-center gap-1 rounded border border-brand-main-600 bg-brand-main-800/60 px-1.5 font-mono text-[10px] text-white/70 light:text-black/70'
 
-/** A workspace label. With onRemove it carries its own remove button. */
-export function LabelChip({ label, onRemove, disabled }: { label: string; onRemove?: () => void; disabled?: boolean }) {
-  return (
-    <span className={CHIP} title={label}>
+/**
+ * A workspace label. With onRemove it carries its own remove button.
+ * Labels are customer text, so the hover hint is a Tooltip and the remove
+ * button is named by visually hidden text: session replay records
+ * attributes verbatim but masks text.
+ */
+export function LabelChip({
+  label,
+  onRemove,
+  disabled,
+  tooltip = true,
+}: {
+  label: string
+  onRemove?: () => void
+  disabled?: boolean
+  /** Off when a parent shows one tooltip for a group of chips. */
+  tooltip?: boolean
+}) {
+  const chip = (
+    <span className={CHIP}>
       <span className="truncate">{label}</span>
       {onRemove && (
         <button
           type="button"
           onClick={onRemove}
           disabled={disabled}
-          aria-label={`Remove label ${label}`}
           className="-mr-0.5 shrink-0 rounded text-white/40 hover:text-white/80 disabled:opacity-40 light:text-black/40 light:hover:text-black/80"
         >
-          <X className="size-3" />
+          <X className="size-3" aria-hidden />
+          <span className="sr-only">Remove label {label}</span>
         </button>
       )}
     </span>
+  )
+  if (!tooltip) return chip
+  return (
+    <Tooltip content={label} side="bottom">
+      {chip}
+    </Tooltip>
   )
 }
 
@@ -35,12 +57,14 @@ export function RowLabels({ labels, max = 3 }: { labels: readonly string[]; max?
   if (!labels.length) return null
   const shown = labels.slice(0, max)
   return (
-    <span className="flex min-w-0 shrink items-center gap-1" title={labels.join(', ')}>
-      {shown.map((l) => (
-        <LabelChip key={l} label={l} />
-      ))}
-      {labels.length > max && <span className="shrink-0 text-[10px] text-white/35 light:text-black/35">+{labels.length - max}</span>}
-    </span>
+    <Tooltip content={labels.join(', ')} side="bottom" align="start">
+      <span className="flex min-w-0 shrink items-center gap-1">
+        {shown.map((l) => (
+          <LabelChip key={l} label={l} tooltip={false} />
+        ))}
+        {labels.length > max && <span className="shrink-0 text-[10px] text-white/35 light:text-black/35">+{labels.length - max}</span>}
+      </span>
+    </Tooltip>
   )
 }
 

@@ -52,7 +52,7 @@ import { IssueStatus, type Issue } from '@everstack/proto/everstack/issues/v1/is
 
 dayjs.extend(relativeTime)
 
-const { Button } = ui
+const { Button, Tooltip } = ui
 
 export const Route = createFileRoute('/observability/issues')({
   component: IssuesPage,
@@ -438,9 +438,9 @@ function IssueCell({ row }: { row: Issue }) {
   const firstSeen = timestampToMillis(row.firstSeen)
   return (
     <div className="min-w-0 py-0.5 leading-tight">
-      <div className="truncate text-sm font-semibold text-white/90 light:text-black/90" title={row.title || row.signature}>
-        {row.title || row.signature || '(no message)'}
-      </div>
+      <Tooltip content={row.title || row.signature} disabled={!(row.title || row.signature)} side="bottom" align="start">
+        <div className="truncate text-sm font-semibold text-white/90 light:text-black/90">{row.title || row.signature || '(no message)'}</div>
+      </Tooltip>
       <div className="mt-1.5 flex min-w-0 items-center gap-2">
         {signals.map((sig) => (
           <IssueSignalBadge
@@ -459,24 +459,26 @@ function IssueCell({ row }: { row: Issue }) {
             </span>
             <span className="truncate">{[row.provider, row.model].filter(Boolean).join(' · ')}</span>
             {row.providers.length > 1 && (
-              <span className="shrink-0 text-white/30 light:text-black/30" title={row.providers.join(', ')}>
-                +{row.providers.length - 1}
-              </span>
+              <Tooltip content={row.providers.join(', ')} side="bottom">
+                <span className="shrink-0 text-white/30 light:text-black/30">+{row.providers.length - 1}</span>
+              </Tooltip>
             )}
           </span>
         )}
         {!row.provider && whereLine(row.title || row.signature, row.where) && (
           // Where it happens when no provider says so: the failing span, or
           // the SDK observation's name.
-          <span className="min-w-0 truncate font-mono text-[11px] text-white/40 light:text-black/40" title={row.where}>
-            {row.where}
-          </span>
+          <Tooltip content={row.where} side="bottom" align="start">
+            <span className="min-w-0 truncate font-mono text-[11px] text-white/40 light:text-black/40">{row.where}</span>
+          </Tooltip>
         )}
         {row.assignee && (
-          <span className="flex min-w-0 items-center gap-1 text-[11px] text-white/45 light:text-black/45" title={`Assigned to ${row.assignee}`}>
-            <User className="size-3 shrink-0" />
-            <span className="truncate">{row.assignee}</span>
-          </span>
+          <Tooltip content={`Assigned to ${row.assignee}`} side="bottom">
+            <span className="flex min-w-0 items-center gap-1 text-[11px] text-white/45 light:text-black/45">
+              <User className="size-3 shrink-0" />
+              <span className="truncate">{row.assignee}</span>
+            </span>
+          </Tooltip>
         )}
         <GitHubRowMark link={row.github} />
         <RowLabels labels={row.labels ?? []} />
