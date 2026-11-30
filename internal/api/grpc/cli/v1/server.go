@@ -122,7 +122,8 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 				if row.InstanceID != nil && *row.InstanceID != "" {
 					tenantID = *row.InstanceID
 				}
-				if !contextkeys.HostScopeAdmitsTenant(ctx, tenantID) || tenantlive.Deleted(tenantID) {
+				if !contextkeys.HostScopeAdmitsTenant(ctx, tenantID) || tenantlive.Deleted(tenantID) ||
+					tenantlive.Moderated(tenantID, row.ID, result.UserID) {
 					err = sql.ErrNoRows
 				}
 			}
@@ -139,7 +140,7 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resolve API key: %w", err))
 	}
-	if tenantlive.Deleted(result.OrgID) {
+	if tenantlive.Deleted(result.OrgID) || tenantlive.Moderated(result.OrgID, "", result.UserID) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 	}
 
