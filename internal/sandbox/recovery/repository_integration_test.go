@@ -45,7 +45,7 @@ func recoveryDB(t *testing.T) *sqlx.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close(); admin.Exec(`DROP SCHEMA ` + schema + ` CASCADE`); admin.Close() })
-	for _, name := range []string{"sandboxes_20260206000000", "sandbox_checkpoint_operations_20261130170000", "sandbox_recovery_catalog_20261130171000"} {
+	for _, name := range []string{"sandboxes_20260206000000", "sandbox_checkpoint_operations_20261130170500", "sandbox_recovery_catalog_20261130171000"} {
 		b, err := os.ReadFile("../../database/migrations/sql/postgres/" + name + "/up.sql")
 		if err != nil {
 			t.Fatal(err)

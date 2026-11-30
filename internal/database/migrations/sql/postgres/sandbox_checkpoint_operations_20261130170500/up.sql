@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS sandbox_checkpoint_operations (
 CREATE INDEX IF NOT EXISTS sandbox_checkpoint_operations_source
 ON sandbox_checkpoint_operations (tenant_id, source_sandbox_id);
 
+-- Shadow usage only. There is deliberately no Stripe product or debit hook.
 CREATE TABLE IF NOT EXISTS sandbox_recovery_usage (
     operation_id TEXT NOT NULL,
     tenant_id TEXT NOT NULL,

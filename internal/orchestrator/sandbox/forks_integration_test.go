@@ -50,7 +50,7 @@ func forkTestDB(t *testing.T) *sqlx.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile("../../database/migrations/sql/postgres/sandbox_checkpoint_operations_20261130170000/up.sql")
+	migration, err := os.ReadFile("../../database/migrations/sql/postgres/sandbox_checkpoint_operations_20261130170500/up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
