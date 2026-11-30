@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, User } from 'lucide-react'
 import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
 import { useIssueLabels, useIssues, useUpdateIssueStatus } from '@/hooks/observability/use-issues'
 import { RowLabels } from '@/components/observability/issues/issue-labels'
+import { GitHubRowMark } from '@/components/observability/issues/issue-github'
 import { useSession } from '@/hooks/auth/use-auth'
 import { IssueSignalBadge, IssueStatusBadge } from '@/components/observability/issue-status-badge'
 import { IssueSparkline } from '@/components/observability/issue-sparkline'
@@ -477,6 +478,7 @@ function IssueCell({ row }: { row: Issue }) {
             <span className="truncate">{row.assignee}</span>
           </span>
         )}
+        <GitHubRowMark link={row.github} />
         <RowLabels labels={row.labels ?? []} />
       </div>
     </div>

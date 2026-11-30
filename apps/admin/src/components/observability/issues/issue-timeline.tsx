@@ -8,6 +8,8 @@ import { timestampToMillis } from '@/components/observability/metrics/buckets'
 import { ConfirmDialog } from '@/components/observability/metrics/dashboard-dialogs'
 import { useAddIssueComment, useDeleteIssueComment, useUpdateIssueComment } from '@/hooks/observability/use-issues'
 import { TimelineKind, type TimelineEntry } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import { githubRef, safeGitHubURL } from './github'
+import { replayBlock } from '@/lib/replay-privacy'
 import {
   MAX_COMMENT_LENGTH,
   commentLength,
@@ -199,6 +201,30 @@ function CommentEntry({ entry }: { entry: TimelineEntry }) {
   )
 }
 
+/** The GitHub item a GitHub entry names, as owner/repo#12, opening on GitHub. */
+function GitHubRefLink({ url }: { url: string }) {
+  const href = safeGitHubURL(url)
+  const label = githubRef(url)
+  return (
+    <>
+      {' '}
+      {href ? (
+        <a
+          {...replayBlock}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-mono text-white/70 hover:text-white hover:underline light:text-black/70 light:hover:text-black"
+        >
+          {label}
+        </a>
+      ) : (
+        <span className="font-mono text-white/70 light:text-black/70">{label}</span>
+      )}
+    </>
+  )
+}
+
 function EventEntry({ entry }: { entry: TimelineEntry }) {
   const at = when(timestampToMillis(entry.at))
   const derived = isDerived(entry)
@@ -212,6 +238,7 @@ function EventEntry({ entry }: { entry: TimelineEntry }) {
         <>
           <span className="text-white/75 light:text-black/75">{entry.actorDisplay}</span>{' '}
           <span className="text-white/50 light:text-black/50">{timelineText(entry)}</span>
+          {entry.kind === TimelineKind.GITHUB && entry.url && <GitHubRefLink url={entry.url} />}
         </>
       )}
       <div className="text-[10px] text-white/30 light:text-black/30" title={at.abs}>
