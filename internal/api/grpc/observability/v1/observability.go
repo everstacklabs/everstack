@@ -767,3 +767,66 @@ func userToProto(u *traceshandler.UserReadModel) *tracespb.TraceUser {
 		AvgLatencyNs: int64(u.AvgLatencyNs),
 	}
 }
+
+// ============================================================================
+// GetMetricsTable
+// ============================================================================
+
+func (s *Server) GetMetricsTable(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetMetricsTableRequest],
+) (*connect.Response[tracespb.GetMetricsTableResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	filter := req.Msg.GetFilter()
+	startTime, endTime := parseFilterTimes(filter)
+	tq := &traceshandler.MetricsTableQuery{
+		StartTime:    startTime,
+		EndTime:      endTime,
+		GroupBy:      req.Msg.GetGroupBy(),
+		Metrics:      req.Msg.GetMetrics(),
+		SortBy:       req.Msg.GetSortBy(),
+		Ascending:    req.Msg.GetAscending(),
+		Limit:        int(req.Msg.GetLimit()),
+		Compare:      req.Msg.GetCompare(),
+		Models:       filter.GetModels(),
+		Providers:    filter.GetProviders(),
+		Environments: filter.GetEnvironments(),
+		Kinds:        filter.GetKinds(),
+	}
+	if err := tq.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
+	result, err := sys.QueryBus.Execute(ctx, tq)
+	if err != nil {
+		logger.WithError(err).Error("failed to get metrics table")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+	table, ok := response.Data.(traceshandler.MetricsTableResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	rows := make([]*tracespb.MetricsTableRow, 0, len(table.Rows))
+	for _, row := range table.Rows {
+		rows = append(rows, &tracespb.MetricsTableRow{
+			Key:            row.Key,
+			Values:         row.Values,
+			PreviousValues: row.PreviousValues,
+			Provider:       row.Provider,
+		})
+	}
+	return connect.NewResponse(&tracespb.GetMetricsTableResponse{
+		Metrics:     table.Metrics,
+		Rows:        rows,
+		TotalGroups: int64(table.TotalGroups),
+	}), nil
+}

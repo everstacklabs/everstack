@@ -11,11 +11,13 @@ import {
   getMetricsDashboard,
   getMetricsTimeSeries,
   getMetricsBreakdown,
+  getMetricsTable,
   type MetricsFilter,
 } from '@/server/observability'
 import type {
   GetMetricsBreakdownResponse,
   GetMetricsDashboardResponse,
+  GetMetricsTableResponse,
   GetMetricsTimeSeriesResponse,
 } from '@everstack/proto/everstack/traces/v1/observability_pb'
 import { floorToMinute } from '@/components/observability/metrics/time-window'
@@ -24,6 +26,7 @@ import { floorToMinute } from '@/components/observability/metrics/time-window'
 const METRICS_DASHBOARD_KEY = 'metrics-dashboard'
 const METRICS_TIMESERIES_KEY = 'metrics-timeseries'
 const METRICS_BREAKDOWN_KEY = 'metrics-breakdown'
+const METRICS_TABLE_KEY = 'metrics-table'
 const METRICS_OPTIONS_KEY = 'metrics-options'
 
 export type MetricsFilterOptions = {
@@ -89,8 +92,13 @@ const COMMON = {
   placeholderData: keepPreviousData,
 } as const
 
+/**
+ * Headline numbers always carry their previous-period delta, so the dashboard
+ * is always asked for the previous window; the page's compare switch only
+ * adds overlays to charts and tables. One cache entry serves both states.
+ */
 export function metricsDashboardQuery(filters: MetricsQueryFilters) {
-  const kf = keyFilters(filters, filters.compare)
+  const kf = keyFilters(filters, true)
   return queryOptions({
     queryKey: [METRICS_DASHBOARD_KEY, kf],
     queryFn: async (): Promise<Windowed<GetMetricsDashboardResponse>> => ({
@@ -166,6 +174,43 @@ export function useMetricsBreakdown(
         metric,
         groupBy,
         limit,
+        compare: kf.compare,
+      }),
+    ...COMMON,
+  })
+}
+
+export type TableRequest = {
+  groupBy: string
+  metrics: string[]
+  sortBy: string
+  ascending: boolean
+  limit: number
+}
+
+export function useMetricsTable(
+  filters: MetricsQueryFilters,
+  req: TableRequest,
+): UseQueryResult<GetMetricsTableResponse, Error> {
+  const kf = keyFilters(filters, filters.compare)
+  return useQuery({
+    queryKey: [
+      METRICS_TABLE_KEY,
+      req.groupBy,
+      req.metrics.join(','),
+      req.sortBy,
+      req.ascending,
+      req.limit,
+      kf,
+    ],
+    queryFn: () =>
+      getMetricsTable({
+        filter: toFilter(filters),
+        groupBy: req.groupBy,
+        metrics: req.metrics,
+        sortBy: req.sortBy,
+        ascending: req.ascending,
+        limit: req.limit,
         compare: kf.compare,
       }),
     ...COMMON,

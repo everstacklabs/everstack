@@ -6,14 +6,21 @@
  */
 import {
   DIMENSIONS,
+  MAX_BREAKDOWN_LIMIT,
+  MAX_SERIES_LIMIT,
+  MAX_TABLE_LIMIT,
+  MAX_TABLE_METRICS,
   METRICS,
   POPULATION_DEFINITION,
+  isMetricId,
+  supportsGroupBy,
   type DimensionId,
   type MetricId,
+  type Population,
 } from './catalog'
-import type { StatId } from './stats'
+import { isStatId, type StatId } from './stats'
 
-export type WidgetSize = 'full' | 'half' | 'third'
+export type WidgetSize = 'full' | 'half' | 'third' | 'quarter'
 
 /** A stat tile that is not read from the metrics dashboard message. */
 export type ExternalStatId = 'win_rate'
@@ -64,12 +71,60 @@ export type StatWidget = WidgetBase & {
   stats: Array<StatId | ExternalStatId>
 }
 
+/**
+ * What clicking a row does: narrow this page to the group, or open the
+ * Traces page filtered to it.
+ */
+export type RowDrill = 'filter' | 'traces'
+
+/** Several metrics side by side for the top groups of one dimension. */
+export type TableWidget = WidgetBase & {
+  viz: 'table'
+  groupBy: DimensionId
+  /** Columns, in order; every one must be valid for groupBy. */
+  metrics: MetricId[]
+  /** Initial ranking; one of metrics, defaults to the first. */
+  sortBy?: MetricId
+  limit?: number
+  /** Defaults to what the dimension supports (see defaultDrill). */
+  drill?: RowDrill
+}
+
 export type WidgetSpec =
   | KpiWidget
   | TimeseriesWidget
   | GroupedWidget
   | TopNWidget
   | StatWidget
+  | TableWidget
+
+/** Dimensions that are also page filters. */
+const FILTER_DIMENSIONS: readonly DimensionId[] = ['model', 'provider', 'environment', 'kind']
+/** Dimensions the Traces page can filter by. */
+const TRACE_DIMENSIONS: readonly DimensionId[] = [
+  'user',
+  'session',
+  'trace_name',
+  'environment',
+  'provider_api_key_id',
+]
+
+export function canDrill(dim: DimensionId, drill: RowDrill): boolean {
+  return (drill === 'filter' ? FILTER_DIMENSIONS : TRACE_DIMENSIONS).includes(dim)
+}
+
+/** A page filter when the dimension is one, else Traces, else nothing. */
+export function defaultDrill(dim: DimensionId): RowDrill | null {
+  if (canDrill(dim, 'filter')) return 'filter'
+  if (canDrill(dim, 'traces')) return 'traces'
+  return null
+}
+
+export function rowDrill(spec: { groupBy: DimensionId; drill?: RowDrill }): RowDrill | null {
+  return spec.drill ?? defaultDrill(spec.groupBy)
+}
+
+export const DEFAULT_TABLE_LIMIT = 10
 
 export type MetricsTab = 'overview' | 'requests' | 'performance' | 'costs'
 
@@ -82,20 +137,36 @@ export const TAB_LABELS: Record<MetricsTab, string> = {
 
 export const DEFAULT_TOPN_LIMIT = 5
 
+const MODEL_TABLE: Omit<TableWidget, 'id'> = {
+  title: 'Models',
+  viz: 'table',
+  groupBy: 'model',
+  metrics: [
+    'request_count',
+    'total_cost',
+    'cost_per_request',
+    'llm_call_count',
+    'llm_error_rate',
+    'llm_p50_latency_ms',
+    'llm_p95_latency_ms',
+    'ttft_p95',
+    'output_tokens_per_sec',
+  ],
+  sortBy: 'total_cost',
+  size: 'full',
+}
+
 export const TAB_WIDGETS: Record<MetricsTab, WidgetSpec[]> = {
   overview: [
-    { id: 'overview.requests', title: 'Requests', viz: 'kpi', metric: 'request_count', size: 'full', large: true },
-    { id: 'overview.error_rate', title: 'Error rate', viz: 'kpi', metric: 'error_rate', size: 'third', drill: 'errors' },
-    { id: 'overview.cost', title: 'Cost', viz: 'kpi', metric: 'total_cost', size: 'third' },
-    { id: 'overview.tokens', title: 'Tokens', viz: 'kpi', metric: 'total_tokens', size: 'third' },
-    { id: 'overview.p95_latency', title: 'P95 latency', viz: 'kpi', metric: 'p95_latency_ms', size: 'third' },
-    { id: 'overview.llm_calls', title: 'LLM calls', viz: 'kpi', metric: 'llm_call_count', size: 'third' },
-    { id: 'overview.requests_by_kind', title: 'Requests by kind', viz: 'grouped', metric: 'request_count', groupBy: 'kind', size: 'third' },
-    { id: 'overview.models_by_cost', title: 'Models by cost', viz: 'topn', metric: 'total_cost', groupBy: 'model', size: 'third' },
-    { id: 'overview.traces_by_requests', title: 'Trace names by requests', viz: 'topn', metric: 'request_count', groupBy: 'trace_name', size: 'third' },
-    { id: 'overview.models_by_errors', title: 'Models by errors', viz: 'topn', metric: 'error_count', groupBy: 'model', size: 'third' },
-    { id: 'overview.users_by_cost', title: 'Users by cost', viz: 'topn', metric: 'total_cost', groupBy: 'user', size: 'third' },
-    { id: 'overview.sessions_by_cost', title: 'Sessions by cost', viz: 'topn', metric: 'total_cost', groupBy: 'session', size: 'third' },
+    { id: 'overview.requests', title: 'Requests', viz: 'kpi', metric: 'request_count', size: 'quarter' },
+    { id: 'overview.error_rate', title: 'Error rate', viz: 'kpi', metric: 'error_rate', size: 'quarter', drill: 'errors' },
+    { id: 'overview.cost', title: 'Cost', viz: 'kpi', metric: 'total_cost', size: 'quarter' },
+    { id: 'overview.model_p95_latency', title: 'Model latency P95', viz: 'kpi', metric: 'llm_p95_latency_ms', size: 'quarter' },
+    { id: 'overview.models', ...MODEL_TABLE },
+    { id: 'overview.requests_by_kind', title: 'Requests by kind', viz: 'grouped', metric: 'request_count', groupBy: 'kind', size: 'half' },
+    { id: 'overview.cost_by_provider', title: 'Cost by provider', viz: 'grouped', metric: 'total_cost', groupBy: 'provider', size: 'half' },
+    { id: 'overview.traces_by_cost', title: 'Trace names by cost', viz: 'topn', metric: 'total_cost', groupBy: 'trace_name', size: 'third' },
+    { id: 'overview.traces_by_errors', title: 'Trace names by errors', viz: 'topn', metric: 'error_count', groupBy: 'trace_name', size: 'third' },
     { id: 'overview.keys_by_cost', title: 'Provider keys by cost', viz: 'topn', metric: 'total_cost', groupBy: 'provider_api_key_id', size: 'third' },
   ],
   requests: [
@@ -106,12 +177,13 @@ export const TAB_WIDGETS: Record<MetricsTab, WidgetSpec[]> = {
       size: 'full',
       stats: ['request_count', 'requests_per_min', 'error_count', 'error_rate', 'llm_call_count', 'llm_error_rate', 'active_users', 'active_sessions'],
     },
-    { id: 'requests.volume', title: 'Request volume', viz: 'timeseries', metrics: ['request_count'], compare: true, size: 'full' },
-    { id: 'requests.error_rate', title: 'Error rate over time', viz: 'timeseries', metrics: ['error_rate'], compare: true, size: 'half' },
     { id: 'requests.by_environment', title: 'Requests by environment', viz: 'grouped', metric: 'request_count', groupBy: 'environment', size: 'half' },
-    { id: 'requests.llm_error_rate_by_provider', title: 'LLM error rate by provider', viz: 'grouped', metric: 'llm_error_rate', groupBy: 'provider', size: 'full' },
-    { id: 'requests.llm_errors_by_type', title: 'LLM errors by error type', viz: 'topn', metric: 'llm_error_count', groupBy: 'error_type', size: 'half' },
-    { id: 'requests.llm_errors_by_status', title: 'LLM errors by status code', viz: 'topn', metric: 'llm_error_count', groupBy: 'status_code', size: 'half' },
+    { id: 'requests.error_rate', title: 'Error rate over time', viz: 'timeseries', metrics: ['error_rate'], compare: true, size: 'half' },
+    { id: 'requests.errors_by_kind', title: 'Errors by kind', viz: 'grouped', metric: 'error_count', groupBy: 'kind', size: 'half' },
+    { id: 'requests.llm_errors_by_provider', title: 'LLM errors by provider', viz: 'grouped', metric: 'llm_error_count', groupBy: 'provider', size: 'half' },
+    { id: 'requests.llm_errors_by_type', title: 'LLM errors by error type', viz: 'topn', metric: 'llm_error_count', groupBy: 'error_type', size: 'third' },
+    { id: 'requests.llm_errors_by_status', title: 'LLM errors by status code', viz: 'topn', metric: 'llm_error_count', groupBy: 'status_code', size: 'third' },
+    { id: 'requests.llm_errors_by_model', title: 'LLM errors by model', viz: 'topn', metric: 'llm_error_count', groupBy: 'model', size: 'third' },
   ],
   performance: [
     {
@@ -120,25 +192,47 @@ export const TAB_WIDGETS: Record<MetricsTab, WidgetSpec[]> = {
       viz: 'stat',
       size: 'full',
       stats: [
-        'avg_latency_ms',
-        'p50_latency_ms',
-        'p95_latency_ms',
-        'p99_latency_ms',
         'llm_p50_latency_ms',
         'llm_p95_latency_ms',
         'ttft_p50',
         'ttft_p95',
         'output_tokens_per_sec',
-        'agent_turn_count',
         'avg_agent_turn_ms',
+        'agent_turn_count',
         'win_rate',
       ],
     },
-    { id: 'performance.latency_percentiles', title: 'Request latency percentiles', viz: 'timeseries', metrics: ['p50_latency_ms', 'p95_latency_ms', 'p99_latency_ms'], size: 'full' },
-    { id: 'performance.llm_p95_by_model', title: 'LLM latency P95 by model', viz: 'grouped', metric: 'llm_p95_latency_ms', groupBy: 'model', size: 'half' },
-    { id: 'performance.llm_p95_by_provider', title: 'LLM latency P95 by provider', viz: 'grouped', metric: 'llm_p95_latency_ms', groupBy: 'provider', size: 'half' },
-    { id: 'performance.ttft', title: 'Time to first token', viz: 'timeseries', metrics: ['ttft_p50', 'ttft_p95'], size: 'half' },
-    { id: 'performance.tokens_per_sec_by_model', title: 'Output tokens/sec by model', viz: 'grouped', metric: 'output_tokens_per_sec', groupBy: 'model', size: 'half' },
+    { id: 'performance.model_latency', title: 'Model latency', viz: 'timeseries', metrics: ['llm_p50_latency_ms', 'llm_p95_latency_ms'], size: 'third' },
+    { id: 'performance.ttft', title: 'Time to first token', viz: 'timeseries', metrics: ['ttft_p50', 'ttft_p95'], size: 'third' },
+    { id: 'performance.p95_by_kind', title: 'Request latency P95 by kind', viz: 'grouped', metric: 'p95_latency_ms', groupBy: 'kind', limit: 6, size: 'third' },
+    {
+      id: 'performance.kinds',
+      title: 'Request kinds',
+      viz: 'table',
+      groupBy: 'kind',
+      metrics: ['request_count', 'p50_latency_ms', 'p95_latency_ms', 'p99_latency_ms', 'error_rate'],
+      limit: 6,
+      size: 'full',
+    },
+    { id: 'performance.models', ...MODEL_TABLE },
+    {
+      id: 'performance.providers',
+      title: 'Providers',
+      viz: 'table',
+      groupBy: 'provider',
+      metrics: [
+        'request_count',
+        'total_cost',
+        'llm_call_count',
+        'llm_error_rate',
+        'llm_p50_latency_ms',
+        'llm_p95_latency_ms',
+        'ttft_p95',
+        'output_tokens_per_sec',
+      ],
+      sortBy: 'llm_call_count',
+      size: 'full',
+    },
   ],
   costs: [
     {
@@ -146,17 +240,32 @@ export const TAB_WIDGETS: Record<MetricsTab, WidgetSpec[]> = {
       title: 'Usage stats',
       viz: 'stat',
       size: 'full',
-      stats: ['total_cost', 'cost_per_request', 'cost_per_1k_tokens', 'total_tokens', 'input_tokens', 'output_tokens', 'cached_tokens', 'reasoning_tokens'],
+      stats: ['total_cost', 'cost_per_request', 'cost_per_1k_tokens', 'cache_share', 'total_tokens', 'input_tokens', 'output_tokens', 'reasoning_tokens'],
     },
     { id: 'costs.cost_by_model', title: 'Cost by model', viz: 'grouped', metric: 'total_cost', groupBy: 'model', size: 'half' },
-    { id: 'costs.cost_by_provider', title: 'Cost by provider', viz: 'grouped', metric: 'total_cost', groupBy: 'provider', size: 'half' },
-    { id: 'costs.token_usage', title: 'Token usage', viz: 'timeseries', metrics: ['input_tokens', 'output_tokens', 'cached_tokens'], size: 'full' },
-    { id: 'costs.cost_per_request', title: 'Cost per request over time', viz: 'timeseries', metrics: ['cost_per_request'], compare: true, size: 'third' },
-    { id: 'costs.tokens_per_request', title: 'Tokens per request over time', viz: 'timeseries', metrics: ['tokens_per_request'], compare: true, size: 'third' },
-    { id: 'costs.active_users', title: 'Active users over time', viz: 'timeseries', metrics: ['active_users'], compare: true, size: 'third' },
-    { id: 'costs.users_by_cost', title: 'Users by cost', viz: 'topn', metric: 'total_cost', groupBy: 'user', size: 'third' },
-    { id: 'costs.sessions_by_cost', title: 'Sessions by cost', viz: 'topn', metric: 'total_cost', groupBy: 'session', size: 'third' },
-    { id: 'costs.keys_by_cost', title: 'Provider keys by cost', viz: 'topn', metric: 'total_cost', groupBy: 'provider_api_key_id', size: 'third' },
+    { id: 'costs.token_usage', title: 'Token usage', viz: 'timeseries', metrics: ['input_tokens', 'output_tokens', 'cached_tokens'], size: 'half' },
+    { id: 'costs.cost_per_request', title: 'Cost per request over time', viz: 'timeseries', metrics: ['cost_per_request'], compare: true, size: 'half' },
+    { id: 'costs.tokens_per_request', title: 'Tokens per request over time', viz: 'timeseries', metrics: ['tokens_per_request'], compare: true, size: 'half' },
+    {
+      id: 'costs.trace_names',
+      title: 'Trace names',
+      viz: 'table',
+      groupBy: 'trace_name',
+      metrics: ['request_count', 'error_rate', 'p95_latency_ms', 'total_cost', 'cost_per_request'],
+      sortBy: 'total_cost',
+      size: 'full',
+    },
+    {
+      id: 'costs.users',
+      title: 'Users',
+      viz: 'table',
+      groupBy: 'user',
+      metrics: ['request_count', 'total_cost', 'total_tokens', 'error_rate'],
+      sortBy: 'total_cost',
+      limit: 6,
+      size: 'half',
+    },
+    { id: 'costs.active_users', title: 'Active users over time', viz: 'timeseries', metrics: ['active_users'], compare: true, size: 'half' },
   ],
 }
 
@@ -210,7 +319,66 @@ export function widgetInfo(spec: WidgetSpec): string | undefined {
       const m = METRICS[spec.metric]
       return `${m.definition} Ranked by ${DIMENSIONS[spec.groupBy].label.toLowerCase()}.`
     }
+    case 'table': {
+      const dim = DIMENSIONS[spec.groupBy].label.toLowerCase()
+      const sortBy = METRICS[spec.sortBy ?? spec.metrics[0]!].label.toLowerCase()
+      const populations = [...new Set(spec.metrics.map((m) => METRICS[m].population))]
+      return `One row per ${dim}, the top ones by ${sortBy}. ${populations
+        .map((p: Population) => POPULATION_DEFINITION[p])
+        .join(' ')} Hover a column for its definition.`
+    }
     case 'stat':
       return undefined
   }
+}
+
+/**
+ * Problems with a spec, empty when the server will accept it. A user-built
+ * dashboard is checked with this before it is saved or drawn.
+ */
+export function validateWidgetSpec(spec: WidgetSpec): string[] {
+  const errors: string[] = []
+  const pairs = (metric: string, dim: DimensionId) => {
+    if (!isMetricId(metric)) errors.push(`unknown metric ${metric}`)
+    else if (!supportsGroupBy(metric, dim)) {
+      errors.push(`${metric} cannot be split by ${dim}`)
+    }
+  }
+  switch (spec.viz) {
+    case 'kpi':
+      if (!isMetricId(spec.metric)) errors.push(`unknown metric ${spec.metric}`)
+      break
+    case 'timeseries': {
+      if (spec.metrics.length === 0) errors.push('no metrics')
+      const unknown = spec.metrics.filter((m) => !isMetricId(m))
+      for (const m of unknown) errors.push(`unknown metric ${m}`)
+      if (unknown.length === 0 && spec.metrics.length > 0) {
+        if (new Set(spec.metrics.map((m) => METRICS[m].unit)).size > 1) errors.push('metrics have different units')
+        if (new Set(spec.metrics.map((m) => METRICS[m].population)).size > 1) errors.push('metrics count different things')
+      }
+      break
+    }
+    case 'grouped':
+      pairs(spec.metric, spec.groupBy)
+      if (spec.limit !== undefined && (spec.limit < 1 || spec.limit > MAX_SERIES_LIMIT)) errors.push(`limit must be 1 to ${MAX_SERIES_LIMIT}`)
+      break
+    case 'topn':
+      pairs(spec.metric, spec.groupBy)
+      if (spec.limit !== undefined && (spec.limit < 1 || spec.limit > MAX_BREAKDOWN_LIMIT)) errors.push(`limit must be 1 to ${MAX_BREAKDOWN_LIMIT}`)
+      break
+    case 'stat':
+      for (const id of spec.stats) {
+        if (id !== 'win_rate' && !isStatId(id)) errors.push(`unknown stat ${id}`)
+      }
+      break
+    case 'table':
+      if (spec.metrics.length < 1 || spec.metrics.length > MAX_TABLE_METRICS) errors.push(`a table needs 1 to ${MAX_TABLE_METRICS} metrics`)
+      if (new Set(spec.metrics).size !== spec.metrics.length) errors.push('metrics repeat')
+      for (const m of spec.metrics) pairs(m, spec.groupBy)
+      if (spec.sortBy !== undefined && !spec.metrics.includes(spec.sortBy)) errors.push(`sortBy ${spec.sortBy} is not a column`)
+      if (spec.limit !== undefined && (spec.limit < 1 || spec.limit > MAX_TABLE_LIMIT)) errors.push(`limit must be 1 to ${MAX_TABLE_LIMIT}`)
+      if (spec.drill !== undefined && !canDrill(spec.groupBy, spec.drill)) errors.push(`rows of ${spec.groupBy} cannot drill to ${spec.drill}`)
+      break
+  }
+  return errors
 }

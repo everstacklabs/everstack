@@ -15,6 +15,7 @@ import { useProviderKeyNames } from '@/hooks/observability/use-provider-key-name
 import { MetricsBoard } from '@/components/observability/metrics/metrics-board'
 import { MetricsToolbar } from '@/components/observability/metrics/metrics-toolbar'
 import {
+  type FilterDimension,
   type TraceLinkParams,
   type WidgetContext,
 } from '@/components/observability/metrics/metric-widget'
@@ -44,6 +45,10 @@ import {
   REQUEST_KINDS,
   type RequestKind,
 } from '@/components/observability/metrics/catalog'
+
+function isRequestKind(value: string): value is RequestKind {
+  return (REQUEST_KINDS as readonly string[]).includes(value)
+}
 import { ui } from '@everstack/ui'
 
 const { Tabs, TabsList, TabsTrigger } = ui
@@ -54,7 +59,11 @@ const TABS = ['overview', 'requests', 'performance', 'costs'] as const
 // covers) loading with a default instead of failing validation.
 const metricsSearchSchema = z.object({
   tab: z.enum(TABS).optional().default('overview').catch('overview'),
-  range: z.enum(RANGE_KEYS).optional().default(DEFAULT_RANGE).catch(DEFAULT_RANGE),
+  range: z
+    .enum(RANGE_KEYS)
+    .optional()
+    .default(DEFAULT_RANGE)
+    .catch(DEFAULT_RANGE),
   from: z.string().optional(),
   to: z.string().optional(),
   env: z.string().optional(),
@@ -91,16 +100,23 @@ function MetricsDashboardPage() {
 function readVisibility(): WidgetVisibility {
   if (typeof window === 'undefined') return {}
   try {
-    return parseWidgetVisibility(window.localStorage.getItem(WIDGET_VISIBILITY_KEY))
+    return parseWidgetVisibility(
+      window.localStorage.getItem(WIDGET_VISIBILITY_KEY),
+    )
   } catch {
     return {}
   }
 }
 
 /** Keeps the current selection selectable even if it is not in the top values. */
-function withSelected(options: string[] | undefined, selected: string): string[] {
+function withSelected(
+  options: string[] | undefined,
+  selected: string,
+): string[] {
   const list = options ?? []
-  return selected !== 'all' && !list.includes(selected) ? [...list, selected].sort() : list
+  return selected !== 'all' && !list.includes(selected)
+    ? [...list, selected].sort()
+    : list
 }
 
 function MetricsDashboardPageContent() {
@@ -128,14 +144,20 @@ function MetricsDashboardPageContent() {
   )
 
   const isCustom = timeRange === 'custom' && !!search.from && !!search.to
-  const { now, refresh } = useMetricsClock(!isCustom, liveStepMs(presetMs(timeRange)))
+  const { now, refresh } = useMetricsClock(
+    !isCustom,
+    liveStepMs(presetMs(timeRange)),
+  )
   const window_ = useMemo(
     () => resolveWindow(timeRange, search.from, search.to, now),
     [timeRange, search.from, search.to, now],
   )
   const rangeMs = windowMs(window_)
   const granularity = resolveGranularity(search.granularity, rangeMs)
-  const granularityOptions = useMemo(() => allowedGranularities(rangeMs), [rangeMs])
+  const granularityOptions = useMemo(
+    () => allowedGranularities(rangeMs),
+    [rangeMs],
+  )
 
   const filters: MetricsQueryFilters = useMemo(
     () => ({
@@ -160,8 +182,14 @@ function MetricsDashboardPageContent() {
     environment: filters.environment,
     kind: filters.kind,
   }
-  const modelOptions = useDimensionValues({ ...base, model: undefined }, 'model')
-  const providerOptions = useDimensionValues({ ...base, provider: undefined }, 'provider')
+  const modelOptions = useDimensionValues(
+    { ...base, model: undefined },
+    'model',
+  )
+  const providerOptions = useDimensionValues(
+    { ...base, provider: undefined },
+    'provider',
+  )
   const environmentOptions = useDimensionValues(
     { ...base, environment: undefined },
     'environment',
@@ -193,12 +221,37 @@ function MetricsDashboardPageContent() {
         },
       })
     },
-    [navigateAny, filters.startTime, filters.endTime, filters.environment, filters.model, filters.provider],
+    [
+      navigateAny,
+      filters.startTime,
+      filters.endTime,
+      filters.environment,
+      filters.model,
+      filters.provider,
+    ],
+  )
+
+  // A row of a model, provider, environment or kind narrows this page.
+  const setFilter = useCallback(
+    (dim: FilterDimension, value: string) => {
+      if (dim === 'model') updateSearch({ model: value })
+      else if (dim === 'provider') updateSearch({ provider: value })
+      else if (dim === 'environment') updateSearch({ env: value })
+      else if (isRequestKind(value)) updateSearch({ kind: value })
+    },
+    [updateSearch],
   )
 
   const ctx: WidgetContext = useMemo(
-    () => ({ filters, granularity, providerKeyNames, openTraces }),
-    [filters, granularity, providerKeyNames, openTraces],
+    () => ({
+      filters,
+      granularity,
+      providerKeyNames,
+      openTraces,
+      setFilter,
+      nowMs: now,
+    }),
+    [filters, granularity, providerKeyNames, openTraces, setFilter, now],
   )
 
   const specs = TAB_WIDGETS[activeTab]
@@ -243,9 +296,70 @@ function MetricsDashboardPageContent() {
     return { window: window_, granularity, filters, queries: entries }
   }
 
+  const renderToolbar = (part: 'filters' | 'controls') => (
+    <MetricsToolbar
+      part={part}
+      provider={provider}
+      model={model}
+      environment={environment}
+      kind={kind}
+      granularity={granularity}
+      granularityOptions={granularityOptions}
+      compare={compare}
+      timeRange={timeRange}
+      from={search.from}
+      to={search.to}
+      providerOptions={withSelected(providerOptions.data, provider)}
+      modelOptions={withSelected(modelOptions.data, model)}
+      environmentOptions={withSelected(environmentOptions.data, environment)}
+      graphs={graphs}
+      lastUpdatedAt={dashboard.dataUpdatedAt || undefined}
+      getExportPayload={getExportPayload}
+      onProviderChange={(value) =>
+        updateSearch({ provider: value === 'all' ? undefined : value })
+      }
+      onModelChange={(value) =>
+        updateSearch({ model: value === 'all' ? undefined : value })
+      }
+      onEnvironmentChange={(value) =>
+        updateSearch({ env: value === 'all' ? undefined : value })
+      }
+      onKindChange={(value) =>
+        updateSearch({
+          kind: value === 'all' ? undefined : (value as RequestKind),
+        })
+      }
+      onGranularityChange={(value) =>
+        updateSearch({ granularity: value as (typeof GRANULARITIES)[number] })
+      }
+      onCompareChange={(value) =>
+        updateSearch({ compare: value ? 'true' : 'false' })
+      }
+      onTimeRangeChange={(value) =>
+        updateSearch({
+          range: value as typeof timeRange,
+          from: undefined,
+          to: undefined,
+          // A granularity picked for another range rarely suits this one.
+          granularity: undefined,
+        })
+      }
+      onCustomRangeChange={(range) =>
+        updateSearch({
+          range: 'custom',
+          from: range.start.toISOString(),
+          to: range.end.toISOString(),
+          granularity: undefined,
+        })
+      }
+      onGraphToggle={setGraphVisible}
+      onRefresh={refresh}
+    />
+  )
+
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
-      <div className="shrink-0 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-1.5">
+      <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-2">
         <div className="flex items-center justify-between gap-3">
           <Tabs
             value={activeTab}
@@ -264,67 +378,26 @@ function MetricsDashboardPageContent() {
               ))}
             </TabsList>
           </Tabs>
+          {renderToolbar('controls')}
+        </div>
 
-          <MetricsToolbar
-            provider={provider}
-            model={model}
-            environment={environment}
-            kind={kind}
-            granularity={granularity}
-            granularityOptions={granularityOptions}
-            compare={compare}
-            timeRange={timeRange}
-            from={search.from}
-            to={search.to}
-            providerOptions={withSelected(providerOptions.data, provider)}
-            modelOptions={withSelected(modelOptions.data, model)}
-            environmentOptions={withSelected(environmentOptions.data, environment)}
-            graphs={graphs}
-            lastUpdatedAt={dashboard.dataUpdatedAt || undefined}
-            getExportPayload={getExportPayload}
-            onProviderChange={(value) =>
-              updateSearch({ provider: value === 'all' ? undefined : value })
-            }
-            onModelChange={(value) =>
-              updateSearch({ model: value === 'all' ? undefined : value })
-            }
-            onEnvironmentChange={(value) =>
-              updateSearch({ env: value === 'all' ? undefined : value })
-            }
-            onKindChange={(value) =>
-              updateSearch({ kind: value === 'all' ? undefined : (value as RequestKind) })
-            }
-            onGranularityChange={(value) =>
-              updateSearch({ granularity: value as (typeof GRANULARITIES)[number] })
-            }
-            onCompareChange={(value) =>
-              updateSearch({ compare: value ? 'true' : 'false' })
-            }
-            onTimeRangeChange={(value) =>
-              updateSearch({
-                range: value as typeof timeRange,
-                from: undefined,
-                to: undefined,
-                // A granularity picked for another range rarely suits this one.
-                granularity: undefined,
-              })
-            }
-            onCustomRangeChange={(range) =>
-              updateSearch({
-                range: 'custom',
-                from: range.start.toISOString(),
-                to: range.end.toISOString(),
-                granularity: undefined,
-              })
-            }
-            onGraphToggle={setGraphVisible}
-            onRefresh={refresh}
-          />
+        <div className="flex items-center justify-between gap-3">
+          {renderToolbar('filters')}
+          {dashboard.dataUpdatedAt > 0 && (
+            <span className="shrink-0 text-xs text-white/35 light:text-black/35">
+              Updated {new Date(dashboard.dataUpdatedAt).toLocaleTimeString()}
+            </span>
+          )}
         </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <MetricsBoard key={activeTab} specs={specs} visibility={visibility} ctx={ctx} />
+        <MetricsBoard
+          key={activeTab}
+          specs={specs}
+          visibility={visibility}
+          ctx={ctx}
+        />
       </div>
     </div>
   )

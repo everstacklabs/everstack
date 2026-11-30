@@ -264,6 +264,63 @@ func TestMetricsEngine_ClickHouse(t *testing.T) {
 		eq(t, "agent llm p95", rows[0].Value, 900)
 	})
 
+	t.Run("model table mixes request and LLM-call metrics per model", func(t *testing.T) {
+		q := &MetricsTableQuery{StartTime: start, EndTime: end, GroupBy: "model", Limit: 10, Compare: true,
+			Metrics: []string{"request_count", "total_cost", "llm_call_count", "llm_error_rate", "llm_p95_latency_ms", "ttft_p50"}}
+		if err := q.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		res, err := NewMetricsTableHandler(conn).Handle(tctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		table := res.(MetricsTableResult)
+		keys := []string{}
+		for _, r := range table.Rows {
+			keys = append(keys, r.Key)
+		}
+		// Ranked by requests: gpt-4o served A, B and the agent run F; ties
+		// break by name.
+		eqStrings(t, "rows", keys, []string{"gpt-4o", "claude-sonnet", "gpt-4o-mini"})
+		if table.TotalGroups != 3 {
+			t.Fatalf("total groups = %d, want 3", table.TotalGroups)
+		}
+		g := table.Rows[0].Values
+		eq(t, "gpt-4o requests", g["request_count"], 3)
+		eq(t, "gpt-4o cost", g["total_cost"], 0.01)
+		eq(t, "gpt-4o llm calls", g["llm_call_count"], 3)
+		eq(t, "gpt-4o llm error rate", g["llm_error_rate"], 1.0/3)
+		eq(t, "gpt-4o ttft", g["ttft_p50"], 200)
+		if table.Rows[0].Provider != "openai" {
+			t.Fatalf("gpt-4o provider = %q", table.Rows[0].Provider)
+		}
+		// No streaming call for claude: the TTFT cell is empty, not 0.
+		if _, ok := table.Rows[1].Values["ttft_p50"]; ok {
+			t.Fatal("claude-sonnet has a TTFT value without any TTFT sample")
+		}
+		eq(t, "claude llm calls", table.Rows[1].Values["llm_call_count"], 1)
+		// Previous window: only trace H, served by gpt-4o.
+		eq(t, "gpt-4o previous requests", table.Rows[0].PreviousValues["request_count"], 1)
+		eq(t, "claude previous requests", table.Rows[1].PreviousValues["request_count"], 0)
+	})
+
+	t.Run("kind table ranks ascending and refuses LLM-call metrics", func(t *testing.T) {
+		q := &MetricsTableQuery{StartTime: start, EndTime: end, GroupBy: "kind", Metrics: []string{"p95_latency_ms", "request_count"}, Ascending: true}
+		res, err := NewMetricsTableHandler(conn).Handle(tctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := res.(MetricsTableResult).Rows
+		// p95 by kind, fastest first: llm (500), workflow (2000), gateway, agent (5000).
+		if len(rows) != 4 || rows[0].Key != "llm" || rows[len(rows)-1].Key != "agent" {
+			t.Fatalf("kind rows = %+v", rows)
+		}
+		bad := &MetricsTableQuery{StartTime: start, EndTime: end, GroupBy: "kind", Metrics: []string{"request_count", "llm_call_count"}}
+		if err := bad.Validate(); err == nil {
+			t.Fatal("an LLM-call metric split by kind was accepted")
+		}
+	})
+
 	t.Run("compare returns the previous window with its own timestamps", func(t *testing.T) {
 		res := series(t, &MetricsTimeSeriesQuery{Metric: "request_count", Granularity: "hour", Compare: true})
 		eqSlice(t, "previous requests per hour", values(res.Previous[0]), []float64{0, 0, 1})

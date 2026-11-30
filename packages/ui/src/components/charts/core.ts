@@ -12,7 +12,7 @@
  * nowhere else.
  */
 import * as echarts from 'echarts/core'
-import { BarChart, LineChart, ScatterChart } from 'echarts/charts'
+import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts'
 import {
     AxisPointerComponent,
     DataZoomComponent,
@@ -31,6 +31,7 @@ echarts.use([
     LineChart,
     BarChart,
     ScatterChart,
+    CustomChart,
     // layout + interaction components
     GridComponent,
     TooltipComponent,

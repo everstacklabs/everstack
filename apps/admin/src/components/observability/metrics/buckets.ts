@@ -195,7 +195,7 @@ export function bucketLabelZone(stepMs: number, localZone?: string): string | un
 /** Axis tick label for a bucket start. */
 export function formatBucketTick(ms: number, stepMs: number, windowMs: number, localZone?: string): string {
   const zone = bucketLabelZone(stepMs, localZone)
-  if (stepMs >= DAY) return formatBucketDay(ms, zone)
+  if (stepMs >= DAY || windowMs >= MULTI_DAY) return formatBucketDay(ms, zone)
   if (windowMs <= DAY) return formatBucketTime(ms, zone)
   return `${formatBucketDay(ms, zone)} ${formatBucketTime(ms, zone)}`
 }
@@ -222,11 +222,61 @@ export function bucketAxisTicks(
 ): AxisTick[] {
   const n = starts.length
   if (n === 0) return []
-  const every = Math.max(1, Math.ceil(n / maxLabels))
+  // Over several days, sub-day buckets are labelled by day, so put each tick
+  // on the first bucket of a day: a "Nov 26" label sitting at 20:30 on the
+  // 25th would point at the wrong part of the chart.
+  const candidates =
+    stepMs < DAY && windowMs >= MULTI_DAY ? firstBucketOfEachDay(starts, localZone) : [...starts]
+  const every = Math.max(1, Math.ceil(candidates.length / maxLabels))
   const out: AxisTick[] = []
-  for (let i = n - 1; i >= 0; i -= every) {
-    const value = starts[i]!
+  for (let i = candidates.length - 1; i >= 0; i -= every) {
+    const value = candidates[i]!
     out.unshift({ value, label: formatBucketTick(value, stepMs, windowMs, localZone) })
   }
   return out
+}
+
+/** Windows at least this long label sub-day buckets by day. */
+const MULTI_DAY = 2 * DAY
+
+function firstBucketOfEachDay(starts: readonly number[], localZone?: string): number[] {
+  const out: number[] = []
+  let previous = ''
+  for (const t of starts) {
+    const day = formatBucketDay(t, localZone)
+    if (day !== previous) out.push(t)
+    previous = day
+  }
+  // The first bucket usually starts mid-day; it is not a day boundary.
+  if (out.length > 1 && out[0] === starts[0]) out.shift()
+  // A centred label this close to the left edge is cut off by the plot area
+  // on small charts, so start the day ticks a little way in.
+  const first = starts[0]
+  const span = (starts[starts.length - 1] ?? 0) - (first ?? 0)
+  if (first !== undefined && span > 0) {
+    const inset = out.filter((t) => t - first >= span * EDGE_INSET)
+    if (inset.length >= 2) return inset
+  }
+  return out
+}
+
+/** Share of the axis at its left edge kept free of day ticks. */
+const EDGE_INSET = 0.08
+
+/**
+ * Index of the first bucket that is still filling at `nowMs` (its end is in
+ * the future), or -1 when every bucket is complete. Only the newest buckets of
+ * a window that ends now can be partial; their counts are low because time is
+ * missing, not traffic, so charts draw them apart from the rest.
+ */
+export function partialBucketIndex(
+  starts: readonly number[],
+  stepMs: number,
+  nowMs: number,
+): number {
+  if (!(stepMs > 0)) return -1
+  for (let i = starts.length - 1; i >= 0; i--) {
+    if (starts[i]! + stepMs <= nowMs) return i === starts.length - 1 ? -1 : i + 1
+  }
+  return starts.length > 0 ? 0 : -1
 }

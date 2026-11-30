@@ -32,8 +32,9 @@ export const formatTokens = formatCount
 
 /**
  * One cost formatter for tiles, axes, tooltips and rankings. Two decimals at
- * or above $1; below that up to four significant digits, so a $0.00042 call
- * does not collapse to $0.00. Exactly zero is "$0".
+ * or above $1; below that up to three significant digits, so a $0.00042 call
+ * does not collapse to $0.00 and a column of small costs stays scannable.
+ * Exactly zero is "$0".
  */
 export function formatUsd(n: number): string {
   if (!Number.isFinite(n)) return NO_DATA
@@ -47,7 +48,7 @@ export function formatUsd(n: number): string {
     })}`
   }
   if (abs < 1e-8) return `${sign}<$0.00000001`
-  const decimals = Math.min(10, Math.max(2, 3 - Math.floor(Math.log10(abs))))
+  const decimals = Math.min(10, Math.max(2, 2 - Math.floor(Math.log10(abs))))
   let s = abs.toFixed(decimals)
   // Strip zeros past the significant digits, keeping cents.
   while (s.endsWith('0') && s.split('.')[1]!.length > 2) s = s.slice(0, -1)

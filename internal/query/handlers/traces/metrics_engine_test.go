@@ -142,3 +142,31 @@ func TestMetricsQueries_RejectOversizedWindow(t *testing.T) {
 		t.Fatalf("largest window yields %d buckets at %s, above the cap of %d", n, step.Name, maxBuckets)
 	}
 }
+
+func TestValidateMetricsTable(t *testing.T) {
+	ok := [][]string{{"request_count", "total_cost", "llm_p95_latency_ms", "ttft_p95"}}
+	for _, m := range ok {
+		if err := validateMetricsTable("model", m, ""); err != nil {
+			t.Fatalf("%v rejected: %v", m, err)
+		}
+	}
+	bad := map[string]struct {
+		group   string
+		metrics []string
+		sort    string
+	}{
+		"no dimension":          {"", []string{"request_count"}, ""},
+		"no metrics":            {"model", nil, ""},
+		"alias":                 {"model", []string{"requests"}, ""},
+		"duplicate":             {"model", []string{"request_count", "request_count"}, ""},
+		"wrong level":           {"kind", []string{"llm_call_count"}, ""},
+		"sort not in metrics":   {"model", []string{"request_count"}, "total_cost"},
+		"eleven metrics":        {"model", []string{"request_count", "error_count", "error_rate", "avg_latency_ms", "p50_latency_ms", "p95_latency_ms", "p99_latency_ms", "total_cost", "cost_per_request", "total_tokens", "input_tokens"}, ""},
+		"unknown dimension sql": {"SpanAttributes['x']", []string{"request_count"}, ""},
+	}
+	for name, c := range bad {
+		if err := validateMetricsTable(c.group, c.metrics, c.sort); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}

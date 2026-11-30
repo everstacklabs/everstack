@@ -23,6 +23,7 @@ export function MetricMultiChart({
   unit,
   stacked = false,
   height = 240,
+  nowMs,
   onRetry,
 }: {
   title: string
@@ -33,6 +34,7 @@ export function MetricMultiChart({
   unit: Unit
   stacked?: boolean
   height?: number
+  nowMs?: number
   onRetry?: () => void
 }) {
   const [hidden, setHidden] = useState<Set<string>>(new Set())
@@ -40,7 +42,7 @@ export function MetricMultiChart({
     () => lines.filter((l) => !hidden.has(l.name)),
     [lines, hidden],
   )
-  const option = useTimeChartOption(visible, axis, unit, stacked)
+  const option = useTimeChartOption(visible, axis, unit, stacked, nowMs)
   const legend = useMemo(
     () =>
       lines

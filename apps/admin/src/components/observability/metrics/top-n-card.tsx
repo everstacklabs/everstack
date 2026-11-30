@@ -10,7 +10,7 @@ import {
   type WidgetState,
 } from './time-chart'
 
-const { Card, CardContent } = ui
+const { Card, CardContent, Tooltip } = ui
 
 export type TopNRow = {
   key: string
@@ -33,6 +33,7 @@ export function TopNCard({
   labelFormatter,
   compare = false,
   onRowClick,
+  drillHint,
   onRetry,
 }: {
   title: string
@@ -47,6 +48,8 @@ export function TopNCard({
   labelFormatter?: (key: string) => string
   compare?: boolean
   onRowClick?: (key: string) => void
+  /** What a row click does, shown on hover. */
+  drillHint?: string
   onRetry?: () => void
 }) {
   const max = Math.max(...rows.map((r) => r.value), 0)
@@ -82,7 +85,7 @@ export function TopNCard({
               const badge = compare
                 ? deltaBadge(row.value, row.previousValue, lowerIsBetter)
                 : null
-              return (
+              const button = (
                 <button
                   key={row.key}
                   type="button"
@@ -90,7 +93,8 @@ export function TopNCard({
                   onClick={() => onRowClick?.(row.key)}
                   className={cn(
                     'group relative w-full overflow-hidden rounded border border-white/5 bg-white/[0.025] px-2 py-2 text-left light:border-black/5 light:bg-black/[0.025]',
-                    onRowClick && 'hover:border-brand-secondary-500/40',
+                    onRowClick &&
+                      'cursor-pointer transition-colors hover:border-brand-secondary-500/40 hover:bg-white/[0.05] light:hover:bg-black/[0.04]',
                   )}
                 >
                   <div
@@ -123,6 +127,22 @@ export function TopNCard({
                     </div>
                   </div>
                 </button>
+              )
+              return onRowClick && drillHint ? (
+                <Tooltip
+                  key={row.key}
+                  delayDuration={500}
+                  side="left"
+                  content={
+                    <span className="block w-max px-2 py-1 text-xs text-white light:text-brand-main-50">
+                      {drillHint}
+                    </span>
+                  }
+                >
+                  {button}
+                </Tooltip>
+              ) : (
+                button
               )
             })}
           </div>

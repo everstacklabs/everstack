@@ -5,8 +5,8 @@
  */
 export { EChart, exportChartPng, useChartMode } from './echart.js'
 export type { EChartProps, EChartsInstance, ZoomRange } from './echart.js'
-export { brandTooltip } from './tooltip.js'
-export type { BrandTooltipOptions } from './tooltip.js'
+export { brandTooltip, TOOLTIP_HIDDEN_PREFIX } from './tooltip.js'
+export type { BrandTooltipOptions, TipRow } from './tooltip.js'
 export {
     BRAND_PALETTE,
     SEMANTIC,

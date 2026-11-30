@@ -367,6 +367,7 @@ func (s *System) RegisterTraceHandlers(conn clickhouse.Conn) error {
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsDashboardHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsTimeSeriesHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsBreakdownHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsTableHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewListSessionsHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewGetSessionHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewListUsersHandler(conn))

@@ -22,8 +22,14 @@ export function deltaBadge(
   return { kind: 'change', text: formatDelta(delta), tone: deltaTone(delta, lowerIsBetter) }
 }
 
+/**
+ * Changes smaller than this read as noise, not as better or worse: a 0.9%
+ * latency rise in red pulls the eye to nothing.
+ */
+export const DELTA_SIGNAL = 0.02
+
 export function deltaTone(delta: number, lowerIsBetter: boolean | null): DeltaTone {
-  if (delta === 0 || lowerIsBetter === null) return 'neutral'
+  if (lowerIsBetter === null || Math.abs(delta) < DELTA_SIGNAL) return 'neutral'
   const rose = delta > 0
   return rose === lowerIsBetter ? 'bad' : 'good'
 }
@@ -43,4 +49,11 @@ export const DELTA_TONE_CLASS: Record<DeltaTone | 'new', string> = {
   neutral:
     'border-white/10 bg-white/5 text-white/45 light:border-black/10 light:bg-black/5 light:text-black/45',
   new: 'border-white/10 bg-white/5 text-white/45 light:border-black/10 light:bg-black/5 light:text-black/45',
+}
+
+/** Text-only tone, for deltas inside table cells where a pill is too loud. */
+export const DELTA_TONE_TEXT_CLASS: Record<DeltaTone, string> = {
+  good: 'text-success',
+  bad: 'text-danger',
+  neutral: 'text-white/40 light:text-black/40',
 }
