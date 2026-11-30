@@ -4097,6 +4097,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Auth Service proxy for managed (cloud) instances.
 	// Proxies browser auth, OAuth PKCE, and AuthService RPCs to the auth service.
 	// OAuth callbacks therefore set cookies on the instance's domain.
+	var cliAuthIssuer http.Handler
 	if authServiceURL := os.Getenv("EVS_AUTH_SERVICE_URL"); authServiceURL != "" {
 		authTarget, err := url.Parse(authServiceURL)
 		if err != nil {
@@ -4127,7 +4128,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				req.Host = authTarget.Host
 			}
 			authProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
-				logger.WithFields("path", r.URL.Path, "error", e.Error()).Error("auth proxy error")
+				// Transport errors can contain OAuth query parameters. Log only
+				// the route, never an authorization code or other credential.
+				logger.WithFields("path", r.URL.Path).Error("auth proxy error")
 				http.Error(w, "Auth service unavailable", http.StatusBadGateway)
 			}
 
@@ -4137,6 +4140,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			authHTTPHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				authProxy.ServeHTTP(w, r)
 			})
+			cliAuthIssuer = authHTTPHandler
 			router.PathPrefix("/api/auth/").Handler(authHTTPHandler)
 			router.PathPrefix("/oauth/").Handler(authHTTPHandler)
 			router.Handle("/.well-known/oauth-authorization-server", authHTTPHandler)
@@ -4148,6 +4152,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithFields("url", authServiceURL).Info("Auth service proxy registered for managed instance")
 		}
 	}
+	// A later proxy route cannot replace an earlier builtin route. Keep CLI
+	// authorization on the cloud issuer without rerouting instance sessions.
+	router.Use(managedCLIAuthRouting(managedGateway, cliAuthIssuer))
 
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
 	// or EVS_UI_DIST if provided, with index.html fallback for client routes.

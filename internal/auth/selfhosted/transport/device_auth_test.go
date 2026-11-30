@@ -37,7 +37,7 @@ func TestBindDeviceIdentityToVerifiedRequestInstance(t *testing.T) {
 	}
 }
 
-func (s *exchangeResultStore) Create(context.Context, string, string, time.Duration) (*deviceauth.Session, error) {
+func (s *exchangeResultStore) Create(context.Context, string, string, *uuid.UUID, time.Duration) (*deviceauth.Session, error) {
 	return nil, errors.New("not implemented")
 }
 
