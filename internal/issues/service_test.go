@@ -249,10 +249,10 @@ func TestPageIssues_SignalsFiltersAndSummary(t *testing.T) {
 		"steady":  {Status: StatusUnresolved, Assignee: &alice},
 		"ignored": {Status: StatusIgnored},
 	}
-	var asked, askedPage []string
-	users := func(summarised, page []string) (usersResult, error) {
-		asked, askedPage = summarised, page
-		return usersResult{perGroup: map[string]int64{"spike": 2, "new": 1, "steady": 7, "ignored": 9}, total: 9, full: page == nil}, nil
+	var asked []string
+	users := func(summarised []string) (usersResult, error) {
+		asked = summarised
+		return usersResult{perGroup: map[string]int64{"spike": 2, "new": 1, "steady": 7, "ignored": 9}, total: 9}, nil
 	}
 	run := func(p ListParams, limit, offset int) *ListResult {
 		t.Helper()
@@ -283,9 +283,6 @@ func TestPageIssues_SignalsFiltersAndSummary(t *testing.T) {
 	}
 	if fmt.Sprint(asked) != "[spike new steady]" {
 		t.Fatalf("users asked for %v, want the summarised (unresolved) groups", asked)
-	}
-	if fmt.Sprint(askedPage) != "[spike new steady]" {
-		t.Fatalf("events order reads the page's groups, got %v", askedPage)
 	}
 	if fmt.Sprint(all.Environments) != "[prod staging]" || fmt.Sprint(all.Providers) != "[anthropic groq openai]" {
 		t.Fatalf("options envs %v providers %v", all.Environments, all.Providers)
@@ -352,33 +349,34 @@ func TestPageIssues_UsersReads(t *testing.T) {
 		aggs = append(aggs, IssueAgg{Fingerprint: fmt.Sprintf("fp%d", i), Count: int64(50 - i), FirstSeen: t0.Add(-48 * time.Hour), LastSeen: t0})
 	}
 	perGroup := map[string]int64{"fp0": 1, "fp1": 2, "fp2": 3, "fp3": 9, "fp4": 4}
-	var gotPage []string
-	reader := func(summarised, page []string) (usersResult, error) {
-		gotPage = page
-		return usersResult{perGroup: perGroup, total: 12, full: page == nil}, nil
+	var got []string
+	reader := func(summarised []string) (usersResult, error) {
+		got = summarised
+		return usersResult{perGroup: perGroup, total: 12}, nil
 	}
 	p := ListParams{From: t0, To: t0.Add(24 * time.Hour)}
 
-	// Events order: only the page is read, and the total is flagged partial.
+	// Every sort reads all summarised groups, so the total is the full one
+	// on any page.
 	r, err := pageIssues(aggs, nil, p, retention, 2, 2, reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(gotPage) != "[fp2 fp3]" || !r.UsersAffectedPartial || r.Issues[1].Users != 9 {
-		t.Fatalf("events order: read %v partial %v rows %+v", gotPage, r.UsersAffectedPartial, r.Issues)
+	if fmt.Sprint(got) != "[fp0 fp1 fp2 fp3 fp4]" || r.Summary.UsersAffected != 12 || r.Issues[1].Users != 9 {
+		t.Fatalf("events order: read %v total %d rows %+v", got, r.Summary.UsersAffected, r.Issues)
 	}
-	// Users order: the full set, sorted before paging.
+	// Users order: sorted before paging.
 	p.Sort = SortUsers
 	r, err = pageIssues(aggs, nil, p, retention, 1, 0, reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotPage != nil || r.UsersAffectedPartial || r.Issues[0].Fingerprint != "fp3" || r.Summary.UsersAffected != 12 {
-		t.Fatalf("users order: read %v partial %v first %s", gotPage, r.UsersAffectedPartial, r.Issues[0].Fingerprint)
+	if r.Issues[0].Fingerprint != "fp3" || r.Summary.UsersAffected != 12 {
+		t.Fatalf("users order: first %s total %d", r.Issues[0].Fingerprint, r.Summary.UsersAffected)
 	}
 	// A failed read degrades: the list still answers, in events order, with
 	// users flagged unavailable.
-	failing := func(_, _ []string) (usersResult, error) { return usersResult{}, fmt.Errorf("clickhouse down") }
+	failing := func(_ []string) (usersResult, error) { return usersResult{}, fmt.Errorf("clickhouse down") }
 	r, err = pageIssues(aggs, nil, p, retention, 2, 0, failing)
 	if err != nil {
 		t.Fatal(err)
@@ -392,7 +390,7 @@ func TestUsersCache(t *testing.T) {
 	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	q := UsersQuery{From: t0, To: t0.Add(time.Hour)}
 	c := newUsersCache(2, time.Minute)
-	r := usersResult{total: 3, full: true}
+	r := usersResult{total: 3}
 	k := usersCacheKey("t1", q, []string{"b", "a"})
 	c.put(k, r, t0)
 	if got, ok := c.get(usersCacheKey("t1", q, []string{"a", "b"}), t0.Add(30*time.Second)); !ok || got.total != 3 {

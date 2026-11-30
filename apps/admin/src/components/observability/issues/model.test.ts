@@ -15,6 +15,7 @@ import {
   statusTabCount,
   triageActions,
   trendSeries,
+  whereLine,
 } from './model'
 
 const counts = { unresolved: 143, regressed: 2, resolved: 20, ignored: 11 }
@@ -203,5 +204,26 @@ describe('issueSignals', () => {
     expect(issueSignals({ isNew: true, isSpiking: true, status: IssueStatus.UNRESOLVED })).toEqual(['new', 'spiking'])
     expect(issueSignals({ isNew: false, isSpiking: true, status: IssueStatus.REGRESSED })).toEqual(['regressed', 'spiking'])
     expect(issueSignals({ isNew: false, isSpiking: false, status: IssueStatus.RESOLVED })).toEqual([])
+  })
+})
+
+describe('whereLine', () => {
+  it('hides the span name when the title already leads with it', () => {
+    expect(whereLine('sandbox.exec.sh failed', 'sandbox.exec.sh')).toBe('')
+    expect(whereLine('tool.search: TimeoutError', 'tool.search')).toBe('')
+    expect(whereLine('http.fetch failed (HTTP 502)', 'HTTP.fetch')).toBe('')
+    expect(whereLine('checkout', 'checkout')).toBe('')
+  })
+
+  it('shows it when the title says something else', () => {
+    expect(whereLine("tool 'search_docs' failed: dial tcp", 'agent.tool.search_docs')).toBe('agent.tool.search_docs')
+    expect(whereLine('card declined', 'checkout')).toBe('checkout')
+    // A longer name that merely starts the same is a different span.
+    expect(whereLine('sandbox.exec.shell failed', 'sandbox.exec.sh')).toBe('sandbox.exec.sh')
+  })
+
+  it('is empty without a span name', () => {
+    expect(whereLine('card declined', '')).toBe('')
+    expect(whereLine('card declined', undefined)).toBe('')
   })
 })

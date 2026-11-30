@@ -232,21 +232,17 @@ message ListIssuesResponse {
   // summary.users_affected) is 0 and means "unknown", not "nobody". Set when
   // the users read failed (the list is still returned, in events order for
   // the users sort) and for sdk_only requests not sorted by users, which skip
-  // the read.
+  // the read. Otherwise users are read for every matching issue, whatever the
+  // sort; the gateway caches that read for up to a minute per tenant, window
+  // and set of matching issues.
   bool users_unavailable = 9;
-  // summary.users_affected counts only the returned page's issues, so it is
-  // a lower bound. Users are a scan over every span in the window, so they
-  // are read for every matching issue only under ISSUE_SORT_USERS (or when a
-  // full read for the same issues is cached, for up to a minute); other
-  // orders read the page's issues. Issue.users is exact either way.
-  bool users_affected_partial = 10;
 }
 
 message IssueSummary {
   int32 new = 1;
   int32 spiking = 2;
   // Distinct end users across all failing traces of the matching groups;
-  // see ListIssuesResponse.users_affected_partial and users_unavailable.
+  // 0 when ListIssuesResponse.users_unavailable is set.
   int64 users_affected = 3;
 }
 

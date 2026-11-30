@@ -38,6 +38,7 @@ import {
   formatTotal,
   hasListFilters,
   issueSignals,
+  whereLine,
   issuesContextSchema,
   listView,
   pageInfo,
@@ -397,7 +398,6 @@ function IssuesPage() {
           // change or a live tick), where the summary is the same or close.
           summary={data?.summary}
           usersUnavailable={usersUnavailable}
-          usersPartial={data?.usersAffectedPartial ?? false}
           regressed={counts?.regressed}
           truncated={truncated}
           signal={search.signal}
@@ -457,7 +457,7 @@ function IssueCell({ row }: { row: Issue }) {
             )}
           </span>
         )}
-        {!row.provider && row.where && (
+        {!row.provider && whereLine(row.title || row.signature, row.where) && (
           // Where it happens when no provider says so: the failing span, or
           // the SDK observation's name.
           <span className="min-w-0 truncate font-mono text-[11px] text-white/40 light:text-black/40" title={row.where}>

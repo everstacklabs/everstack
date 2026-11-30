@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Users cache bounds: a full users read is a scan over every span in the
+// Users cache bounds: a users read is a scan over every span in the
 // window, and the list is re-read on page changes, refetches after triage
 // and other sorts over the same groups.
 const (
@@ -49,7 +49,7 @@ type usersCacheEntry struct {
 	at time.Time
 }
 
-// usersCache is a small in-memory cache of full users reads, bounded in
+// usersCache is a small in-memory cache of users reads, bounded in
 // size and age. Per gateway process; nothing is shared across replicas.
 type usersCache struct {
 	mu      sync.Mutex

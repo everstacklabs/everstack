@@ -381,3 +381,22 @@ export function triageActions(status: IssueStatus): Array<'resolve' | 'ignore' |
       return ['resolve', 'ignore']
   }
 }
+
+/**
+ * The "where it happens" line for a row without a provider, or '' to hide
+ * it: hidden when the title already leads with that span name ("sandbox.exec.sh
+ * failed", "tool.search: TimeoutError"), since it would only repeat it. The
+ * name must end at a word boundary, so "sandbox.exec.sh" still shows under
+ * "sandbox.exec.shell failed".
+ */
+export function whereLine(title: string, where: string | undefined): string {
+  const w = (where ?? '').trim()
+  if (!w) return ''
+  const t = title.trim().toLowerCase()
+  const lw = w.toLowerCase()
+  if (t.startsWith(lw)) {
+    const next = t.charAt(lw.length)
+    if (next === '' || next === ' ' || next === ':' || next === '(') return ''
+  }
+  return w
+}

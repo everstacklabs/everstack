@@ -93,9 +93,6 @@ type ListResult struct {
 	// UsersUnavailable: users were not read (the read failed, or an SDK-only
 	// list not sorted by users), so every users figure is 0.
 	UsersUnavailable bool
-	// UsersAffectedPartial: Summary.UsersAffected covers only the returned
-	// page's issues, a lower bound. Row users are exact either way.
-	UsersAffectedPartial bool
 }
 
 // Summary is the list's summary strip.
@@ -278,11 +275,11 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 	if err != nil {
 		return nil, err
 	}
-	// Users are a second scan over every span in the window, so they are
-	// only read in full when the order needs them (the users sort). Other
-	// orders read the page's groups only, unless a full result for the same
-	// groups is cached. SDK-only lists (the Connect SDK sheet's poll) skip
-	// the read unless sorted by users.
+	// Users are a second scan over every span in the window. They are read
+	// for every summarised group whatever the sort (counting just a page
+	// measured no cheaper: the span scan dominates), and cached, so page
+	// changes, other sorts and refetches reuse one read. SDK-only lists (the
+	// Connect SDK sheet's poll) skip the read unless sorted by users.
 	if p.SDKOnly && p.Sort != SortUsers {
 		res, err := pageIssues(aggs, states, p, retention, limit, offset, nil)
 		if err == nil {
@@ -292,46 +289,37 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 	}
 	uq := UsersQuery{From: p.From, To: p.To, Query: p.Query, SDKOnly: p.SDKOnly}
 	return pageIssues(aggs, states, p, retention, limit, offset,
-		func(summarised, page []string) (usersResult, error) {
-			return s.readUsers(ctx, tenantID, uq, summarised, page)
+		func(summarised []string) (usersResult, error) {
+			return s.readUsers(ctx, tenantID, uq, summarised)
 		})
 }
 
 // usersResult is a users read: exact users per group, and distinct users
-// across the groups read. Full means those were every summarised group.
+// across all the groups read.
 type usersResult struct {
 	perGroup map[string]int64
 	total    int64
-	full     bool
 }
 
-// usersReader reads users for the summarised groups. page is nil when the
-// full set is required (the users sort); otherwise the reader may read just
-// the page's groups and say so.
-type usersReader func(summarised, page []string) (usersResult, error)
+// usersReader reads users for the summarised groups.
+type usersReader func(summarised []string) (usersResult, error)
 
-// readUsers serves a users read from the cache, or reads ClickHouse. A full
-// read is cached under the exact set of summarised groups, so a page change,
+// readUsers serves a users read from the cache, or reads ClickHouse. A read
+// is cached under the exact set of summarised groups, so a page change,
 // another sort or a refetch over the same groups reuses it, while a triage
 // change that moves a group in or out of the set misses.
-func (s *Service) readUsers(ctx context.Context, tenantID string, q UsersQuery, summarised, page []string) (usersResult, error) {
+func (s *Service) readUsers(ctx context.Context, tenantID string, q UsersQuery, summarised []string) (usersResult, error) {
 	key := usersCacheKey(tenantID, q, summarised)
 	if r, ok := s.users.get(key, s.now()); ok {
 		return r, nil
 	}
-	fps, full := summarised, true
-	if page != nil {
-		fps, full = page, false
-	}
-	perGroup, total, err := s.ch.GroupUsers(ctx, tenantID, q, fps)
+	perGroup, total, err := s.ch.GroupUsers(ctx, tenantID, q, summarised)
 	if err != nil {
-		logger.WithFields("error", err.Error(), "groups", len(fps)).Warn("issues: users read failed; listing without users")
+		logger.WithFields("error", err.Error(), "groups", len(summarised)).Warn("issues: users read failed; listing without users")
 		return usersResult{}, err
 	}
-	r := usersResult{perGroup: perGroup, total: total, full: full}
-	if full {
-		s.users.put(key, r, s.now())
-	}
+	r := usersResult{perGroup: perGroup, total: total}
+	s.users.put(key, r, s.now())
 	return r, nil
 }
 
@@ -437,10 +425,9 @@ func anyFold(set, values []string) bool {
 // signal toggles), so the status tabs always add up to what the list can show
 // under the current filters.
 //
-// Under the users sort, users are read for every summarised group (which
-// includes every matched one), so the sort orders all matched groups before
-// paging. Other orders let the reader count just the page. Kept free of I/O
-// apart from users, for testing.
+// Users are read for every summarised group (which includes every matched
+// one), so the users sort orders all matched groups before paging. Kept free
+// of I/O apart from users, for testing.
 func pageIssues(aggs []IssueAgg, states map[string]IssueState, p ListParams, retentionStart time.Time, limit, offset int, users usersReader) (*ListResult, error) {
 	res := &ListResult{
 		Issues:                 []Issue{},
@@ -500,23 +487,13 @@ func pageIssues(aggs []IssueAgg, states map[string]IssueState, p ListParams, ret
 		}
 	}
 	if len(summarised) > 0 && users != nil {
-		var page []string
-		if p.Sort != SortUsers {
-			for _, iss := range pageOf(matched, limit, offset) {
-				page = append(page, iss.Fingerprint)
-			}
-			if page == nil {
-				page = []string{}
-			}
-		}
-		r, err := users(summarised, page)
+		r, err := users(summarised)
 		if err != nil {
 			// The list still answers without users; the response says so
 			// and the users sort falls back to events.
 			res.UsersUnavailable = true
 		} else {
 			res.Summary.UsersAffected = r.total
-			res.UsersAffectedPartial = !r.full
 			for i := range matched {
 				matched[i].Users = r.perGroup[matched[i].Fingerprint]
 			}

@@ -124,7 +124,6 @@ func (s *Server) ListIssues(ctx context.Context, req *connect.Request[issuespb.L
 		Providers:              res.Providers,
 		PreviousWindowComplete: res.PreviousWindowComplete,
 		UsersUnavailable:       res.UsersUnavailable,
-		UsersAffectedPartial:   res.UsersAffectedPartial,
 	}), nil
 }
 
