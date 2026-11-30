@@ -128,11 +128,28 @@ function SideRow({ label, value, title }: { label: string; value: ReactNode; tit
   )
 }
 
-function Stat({ label, value, hint, sub, subTone }: { label: string; value: number; hint: string; sub?: string; subTone?: string }) {
+function Stat({
+  label,
+  value,
+  hint,
+  sub,
+  subTone,
+  unknown,
+}: {
+  label: string
+  value: number
+  hint: string
+  sub?: string
+  subTone?: string
+  /** Shown as "-" with this title instead of the value (nothing to count by). */
+  unknown?: string
+}) {
   return (
-    <div className="text-right" title={hint}>
+    <div className="text-right" title={unknown ?? hint}>
       <div className="text-[11px] uppercase text-white/45 light:text-black/45">{label}</div>
-      <div className="mt-0.5 font-mono text-xl font-semibold text-white light:text-brand-main-50">{formatCount(value)}</div>
+      <div className="mt-0.5 font-mono text-xl font-semibold text-white light:text-brand-main-50">
+        {unknown ? <span className="text-white/35 light:text-black/35">-</span> : formatCount(value)}
+      </div>
       {sub && <div className={`mt-0.5 font-mono text-[10px] ${subTone ?? 'text-white/40 light:text-black/40'}`}>{sub}</div>}
     </div>
   )
@@ -328,7 +345,12 @@ function StackTrace({ trace }: { trace: string }) {
       >
         <Copy className="size-3" />
       </button>
-      <pre className="max-h-96 overflow-auto px-3 py-2 pr-9 font-mono text-[11px] leading-relaxed whitespace-pre text-white/75 light:text-black/75">
+      {/* Frames never wrap: a long line scrolls sideways inside the block. */}
+      <pre
+        tabIndex={0}
+        aria-label="Stack trace"
+        className="max-h-96 w-full max-w-full overflow-x-auto overflow-y-auto px-3 py-2 pr-9 font-mono text-[11px] leading-relaxed whitespace-pre text-white/75 [scrollbar-width:thin] light:text-black/75"
+      >
         {trace}
       </pre>
     </div>

@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/secretlog"
 )
 
@@ -20,9 +21,6 @@ type Caller struct {
 	UserID string
 	// Admin: a verified owner or admin of the workspace.
 	Admin bool
-	// Display is the caller's name or email as the console sent it: a label
-	// stored with what they write, never used to authorize.
-	Display string
 }
 
 // ErrInvalid wraps a validation failure; its text is safe to show.
@@ -70,20 +68,21 @@ func ValidateCommentBody(raw string) (string, error) {
 	return body, nil
 }
 
-// maxDisplayLength caps a stored display label.
+// maxDisplayLength caps a display label.
 const maxDisplayLength = 120
 
-// SanitizeDisplay makes a client-sent display label safe to store and show:
-// control characters dropped, surrounding space trimmed, at most 120
-// characters, and the timeline's own labels ("You", "System", "A teammate")
-// refused.
+// SanitizeDisplay makes a stored email or name safe to show: control and
+// format characters (Unicode Cc and Cf: zero-width and bidi marks, which
+// could make one name look like another) dropped, surrounding space
+// trimmed, at most 120 characters, and the timeline's own labels ("You",
+// "System", "A teammate") refused.
 func SanitizeDisplay(raw string) string {
 	if !utf8.ValidString(raw) {
 		raw = strings.ToValidUTF8(raw, "")
 	}
 	var b strings.Builder
 	for _, r := range raw {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			continue
 		}
 		b.WriteRune(r)
@@ -143,20 +142,50 @@ const (
 	displaySystem   = "System"
 )
 
-// actorDisplay names who did something: "You" for the caller, the stored
-// snapshot for anyone else, "A teammate" when none was stored, and "System"
-// for changes without a user.
-func actorDisplay(actorID, snapshot string, caller Caller) string {
+// actorDisplay names who did something: "You" for the caller; for anyone
+// else their current display as the resolver finds it in this workspace,
+// else the snapshot taken when they wrote it (people since removed), else
+// "A teammate"; and "System" for changes without a user. Nothing here comes
+// from a request.
+func actorDisplay(actorID, snapshot string, caller Caller, names map[string]string) string {
 	if actorID == "" || actorID == "system" {
 		return displaySystem
 	}
 	if caller.UserID != "" && actorID == caller.UserID {
 		return displayYou
 	}
-	if snapshot != "" {
-		return snapshot
+	if d := names[actorID]; d != "" {
+		return d
+	}
+	if d := SanitizeDisplay(snapshot); d != "" {
+		return d
 	}
 	return displayTeammate
+}
+
+// timelineActors are the user ids a timeline names.
+func timelineActors(acts []IssueActivity, comments []Comment) []string {
+	ids := make([]string, 0, len(acts)+len(comments))
+	for _, a := range acts {
+		ids = append(ids, a.Actor)
+	}
+	for _, c := range comments {
+		ids = append(ids, c.AuthorID)
+	}
+	return ids
+}
+
+// displays resolves user ids to displays, or nothing without a resolver or
+// when it fails (the timeline then falls back to snapshots).
+func (s *Service) displays(ctx context.Context, tenantID string, ids []string) map[string]string {
+	if s.names == nil || len(ids) == 0 {
+		return nil
+	}
+	m, err := s.names.Displays(ctx, tenantID, ids)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("issues: display names could not be read")
+	}
+	return m
 }
 
 // activityKind maps a stored activity action to a timeline kind.
@@ -186,13 +215,13 @@ func legacyActivity(acts []IssueActivity) []IssueActivity {
 // buildTimeline merges stored activity, comments and the derived first seen
 // and regressed events, newest first, capped at MaxTimeline. hasMore is set
 // when anything was left out, including when a source hit its read cap.
-func buildTimeline(acts []IssueActivity, comments []Comment, firstSeen time.Time, regressedAt *time.Time, caller Caller) (entries []TimelineEntry, hasMore bool) {
+func buildTimeline(acts []IssueActivity, comments []Comment, firstSeen time.Time, regressedAt *time.Time, caller Caller, names map[string]string) (entries []TimelineEntry, hasMore bool) {
 	entries = make([]TimelineEntry, 0, len(acts)+len(comments)+2)
 	for _, a := range acts {
 		e := TimelineEntry{
 			ID:           "activity:" + strconv.FormatInt(a.ID, 10),
 			Kind:         activityKind(a.Action),
-			ActorDisplay: actorDisplay(a.Actor, a.ActorDisplay, caller),
+			ActorDisplay: actorDisplay(a.Actor, a.ActorDisplay, caller, names),
 			At:           a.CreatedAt,
 		}
 		switch e.Kind {
@@ -215,7 +244,7 @@ func buildTimeline(acts []IssueActivity, comments []Comment, firstSeen time.Time
 			ID:           "comment:" + c.ID,
 			Kind:         KindComment,
 			CommentID:    c.ID,
-			ActorDisplay: actorDisplay(c.AuthorID, c.AuthorDisplay, caller),
+			ActorDisplay: actorDisplay(c.AuthorID, c.AuthorDisplay, caller, names),
 			Body:         c.Body,
 			At:           c.CreatedAt,
 			Deleted:      deleted,
@@ -264,7 +293,8 @@ func (s *Service) timeline(ctx context.Context, tenantID, fingerprint string, is
 			regressedAt = &at
 		}
 	}
-	entries, more := buildTimeline(acts, comments, iss.FirstSeen, regressedAt, caller)
+	names := s.displays(ctx, tenantID, timelineActors(acts, comments))
+	entries, more := buildTimeline(acts, comments, iss.FirstSeen, regressedAt, caller, names)
 	legacy := legacyActivity(acts)
 	if len(legacy) > 50 {
 		legacy = legacy[:50]
@@ -274,19 +304,28 @@ func (s *Service) timeline(ctx context.Context, tenantID, fingerprint string, is
 
 // ─── Writes ──────────────────────────────────────────────────────────
 
+// fingerprintRe is the form chFingerprint produces: lower(hex(cityHash64)),
+// where hex drops leading zero bytes, so 1 to 8 bytes of lowercase hex.
+var fingerprintRe = regexp.MustCompile(`^(?:[0-9a-f]{2}){1,8}$`)
+
+// ValidFingerprint reports whether fp has the form of an issue fingerprint.
+func ValidFingerprint(fp string) bool { return fingerprintRe.MatchString(fp) }
+
 func validFingerprint(fp string) error {
-	if fp == "" || len(fp) > 128 {
-		return ErrInvalid{"fingerprint required"}
+	if !ValidFingerprint(fp) {
+		return ErrInvalid{"not an issue fingerprint: expected up to 16 lowercase hex characters"}
 	}
 	return nil
 }
 
-func activityActor(caller Caller) IssueActivity {
-	actor := caller.UserID
-	if actor == "" {
-		actor = "system"
+// activityActor is the actor of a write: the caller's user id ("system"
+// without one), with their display as the server resolves it, kept as the
+// fallback for when they are no longer a member.
+func (s *Service) activityActor(ctx context.Context, tenantID string, caller Caller) IssueActivity {
+	if caller.UserID == "" {
+		return IssueActivity{Actor: "system"}
 	}
-	return IssueActivity{Actor: actor, ActorDisplay: SanitizeDisplay(caller.Display)}
+	return IssueActivity{Actor: caller.UserID, ActorDisplay: s.displays(ctx, tenantID, []string{caller.UserID})[caller.UserID]}
 }
 
 // AddLabel adds a label to an issue. Labels are triage metadata like status,
@@ -300,7 +339,7 @@ func (s *Service) AddLabel(ctx context.Context, tenantID string, caller Caller, 
 	if err != nil {
 		return false, nil, err
 	}
-	return s.pg.AddLabel(ctx, tenantID, fingerprint, label, activityActor(caller))
+	return s.pg.AddLabel(ctx, tenantID, fingerprint, label, s.activityActor(ctx, tenantID, caller))
 }
 
 // RemoveLabel removes a label from an issue.
@@ -312,7 +351,7 @@ func (s *Service) RemoveLabel(ctx context.Context, tenantID string, caller Calle
 	if err != nil {
 		return false, nil, err
 	}
-	return s.pg.RemoveLabel(ctx, tenantID, fingerprint, label, activityActor(caller))
+	return s.pg.RemoveLabel(ctx, tenantID, fingerprint, label, s.activityActor(ctx, tenantID, caller))
 }
 
 // WorkspaceLabels lists the tenant's labels by use.
@@ -321,8 +360,8 @@ func (s *Service) WorkspaceLabels(ctx context.Context, tenantID string) ([]Label
 }
 
 // commentEntry renders one comment as the caller sees it.
-func commentEntry(c *Comment, caller Caller) TimelineEntry {
-	entries, _ := buildTimeline(nil, []Comment{*c}, time.Time{}, nil, caller)
+func (s *Service) commentEntry(ctx context.Context, tenantID string, c *Comment, caller Caller) TimelineEntry {
+	entries, _ := buildTimeline(nil, []Comment{*c}, time.Time{}, nil, caller, s.displays(ctx, tenantID, []string{c.AuthorID}))
 	return entries[0]
 }
 
@@ -338,11 +377,12 @@ func (s *Service) AddComment(ctx context.Context, tenantID string, caller Caller
 	if err != nil {
 		return TimelineEntry{}, err
 	}
-	c, err := s.pg.AddComment(ctx, tenantID, fingerprint, caller.UserID, SanitizeDisplay(caller.Display), body)
+	snapshot := s.displays(ctx, tenantID, []string{caller.UserID})[caller.UserID]
+	c, err := s.pg.AddComment(ctx, tenantID, fingerprint, caller.UserID, snapshot, body)
 	if err != nil {
 		return TimelineEntry{}, err
 	}
-	return commentEntry(c, caller), nil
+	return s.commentEntry(ctx, tenantID, c, caller), nil
 }
 
 // UpdateComment edits a comment. Only its author may.
@@ -358,7 +398,7 @@ func (s *Service) UpdateComment(ctx context.Context, tenantID string, caller Cal
 	if err != nil {
 		return TimelineEntry{}, err
 	}
-	return commentEntry(c, caller), nil
+	return s.commentEntry(ctx, tenantID, c, caller), nil
 }
 
 // DeleteComment deletes a comment for good. Its author or a workspace admin
@@ -371,7 +411,7 @@ func (s *Service) DeleteComment(ctx context.Context, tenantID string, caller Cal
 	if err != nil {
 		return TimelineEntry{}, err
 	}
-	return commentEntry(c, caller), nil
+	return s.commentEntry(ctx, tenantID, c, caller), nil
 }
 
 // IsClientError reports errors whose text the RPC layer may return as is.
@@ -384,12 +424,16 @@ func IsClientError(err error) bool {
 // AttrStacktrace is the attribute an event's stack trace rides in.
 const AttrStacktrace = "exception.stacktrace"
 
-// maxStacktrace caps a returned stack trace. The SDKs send at most 16 KB;
-// OTel exporters may send more. The tail is kept, where the failing frame is.
-const maxStacktrace = 32 * 1024
-
-// lineSnap is how far past the cut ScrubStacktrace looks for a line start.
-const lineSnap = 1024
+// Stack trace limits. The SDKs send at most 16 KB; OTel exporters may send
+// more. A longer trace keeps its head (the exception and the innermost or
+// outermost frames, depending on the language) and its tail.
+const (
+	maxStacktrace  = 32 * 1024
+	stackHeadBytes = 8 * 1024
+	stackTailBytes = 24 * 1024
+	// lineSnap is how far from a cut truncation looks for a line break.
+	lineSnap = 1024
+)
 
 // TakeStacktrace removes the stack trace from an event's attributes and
 // returns it raw, so only the scrubbed copy reaches the client.
@@ -399,20 +443,31 @@ func TakeStacktrace(attrs map[string]string) string {
 	return st
 }
 
+// ScrubStacktrace prepares a stack trace for display: credentials are
+// scrubbed (secretlog.ScrubCredentials), and a trace over 32 KB keeps its
+// first 8 KB and last 24 KB around a "[... N bytes truncated ...]" marker,
+// each cut moved to a line break when one is near.
 func ScrubStacktrace(st string) string {
 	st = strings.TrimRight(st, "\n")
 	if st == "" {
 		return ""
 	}
-	st = secretlog.Redact(st)
-	if len(st) > maxStacktrace {
-		cut := st[len(st)-maxStacktrace:]
-		// Start at a line when one begins near the cut; a single huge line
-		// is cut mid-line rather than dropped whole.
-		if i := strings.IndexByte(cut, '\n'); i >= 0 && i < lineSnap && i < len(cut)-1 {
-			cut = cut[i+1:]
-		}
-		st = "...\n" + strings.ToValidUTF8(cut, "")
+	st = secretlog.ScrubCredentials(st)
+	if len(st) <= maxStacktrace {
+		return st
 	}
-	return st
+	head := st[:stackHeadBytes]
+	if i := strings.LastIndexByte(head, '\n'); i > 0 && len(head)-i <= lineSnap {
+		head = head[:i]
+	}
+	tail := st[len(st)-stackTailBytes:]
+	if i := strings.IndexByte(tail, '\n'); i >= 0 && i < lineSnap && i < len(tail)-1 {
+		tail = tail[i+1:]
+	}
+	head, tail = strings.ToValidUTF8(head, ""), strings.ToValidUTF8(tail, "")
+	dropped := len(st) - len(head) - len(tail)
+	return head + "\n[... " + strconv.Itoa(dropped) + " bytes truncated ...]\n" + tail
 }
+
+// ScrubMessage scrubs credentials from an event's message for display.
+func ScrubMessage(msg string) string { return secretlog.ScrubCredentials(msg) }

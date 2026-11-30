@@ -190,10 +190,19 @@ type Service struct {
 	pg    *PGStore
 	now   func() time.Time
 	users *usersCache
+	// names resolves user ids to displays for the timeline; nil names
+	// nobody (timelines then read "A teammate").
+	names DisplayResolver
 }
 
 func NewService(conn clickhouse.Conn, db *sqlx.DB) *Service {
 	return &Service{ch: NewCHStore(conn), pg: NewPGStore(db), now: time.Now, users: newUsersCache(usersCacheSize, usersCacheTTL)}
+}
+
+// WithDisplayResolver sets how the timeline names people.
+func (s *Service) WithDisplayResolver(r DisplayResolver) *Service {
+	s.names = r
+	return s
 }
 
 // retentionStart is the oldest instant the trace store still holds.
@@ -677,6 +686,7 @@ func (s *Service) GetIssue(ctx context.Context, tenantID string, caller Caller, 
 			st, _ = s.ch.ExceptionEventStacktrace(ctx, tenantID, ev.TraceID, ev.SpanID, ev.Timestamp)
 		}
 		detail.Stacktrace = ScrubStacktrace(st)
+		ev.Message = ScrubMessage(ev.Message)
 		detail.LatestEvent = ev
 		if crumbs, e2 := s.ch.Breadcrumbs(ctx, tenantID, ev.TraceID); e2 == nil {
 			detail.Breadcrumbs = crumbs
@@ -721,7 +731,7 @@ func (s *Service) UpdateStatus(ctx context.Context, tenantID string, caller Call
 	}
 
 	// Triage history: log a status transition and/or an (un)assignment.
-	actor := activityActor(caller)
+	actor := s.activityActor(ctx, tenantID, caller)
 	// Log a transition, and also a resolve of an already resolved issue: that
 	// is resolving a regression again, which moves resolved_at.
 	if st.Status != fromStatus || (statusSent && st.Status == StatusResolved) {

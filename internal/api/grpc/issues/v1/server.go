@@ -33,12 +33,12 @@ func requireTenantID(ctx context.Context) (string, error) {
 // callerFrom resolves who is asking. The user id is the authenticated one
 // (console session, Cloud user or CLI login), never a request field; a plain
 // API key has none. Admin is a verified owner or admin of the workspace.
-// display is the client-sent name or email, kept as a label only.
-func callerFrom(ctx context.Context, display string) issuepkg.Caller {
+// How the caller is named comes from the server's resolver, never from the
+// request.
+func callerFrom(ctx context.Context) issuepkg.Caller {
 	return issuepkg.Caller{
-		UserID:  contextkeys.GetAuthenticatedUserID(ctx),
-		Admin:   contextkeys.IsVerifiedOrgAdmin(ctx),
-		Display: display,
+		UserID: contextkeys.GetAuthenticatedUserID(ctx),
+		Admin:  contextkeys.IsVerifiedOrgAdmin(ctx),
 	}
 }
 
@@ -172,7 +172,7 @@ func (s *Server) GetIssue(ctx context.Context, req *connect.Request[issuespb.Get
 	if err != nil {
 		return nil, err
 	}
-	detail, err := s.svc.GetIssue(ctx, tenantID, callerFrom(ctx, ""), req.Msg.GetFingerprint(), from, to, req.Msg.GetInterval())
+	detail, err := s.svc.GetIssue(ctx, tenantID, callerFrom(ctx), req.Msg.GetFingerprint(), from, to, req.Msg.GetInterval())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -285,7 +285,7 @@ func (s *Server) UpdateIssueStatus(ctx context.Context, req *connect.Request[iss
 	}
 	// The actor is the signed-in user (console session or Cloud user), so the
 	// activity log names who triaged; "system" only when there is none.
-	iss, err := s.svc.UpdateStatus(ctx, tenantID, callerFrom(ctx, req.Msg.GetActorDisplay()), st)
+	iss, err := s.svc.UpdateStatus(ctx, tenantID, callerFrom(ctx), st)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -297,7 +297,7 @@ func (s *Server) AddIssueLabel(ctx context.Context, req *connect.Request[issuesp
 	if err != nil {
 		return nil, err
 	}
-	added, labels, err := s.svc.AddLabel(ctx, tenantID, callerFrom(ctx, req.Msg.GetActorDisplay()), req.Msg.GetFingerprint(), req.Msg.GetLabel())
+	added, labels, err := s.svc.AddLabel(ctx, tenantID, callerFrom(ctx), req.Msg.GetFingerprint(), req.Msg.GetLabel())
 	if err != nil {
 		return nil, collabError(err)
 	}
@@ -309,7 +309,7 @@ func (s *Server) RemoveIssueLabel(ctx context.Context, req *connect.Request[issu
 	if err != nil {
 		return nil, err
 	}
-	removed, labels, err := s.svc.RemoveLabel(ctx, tenantID, callerFrom(ctx, req.Msg.GetActorDisplay()), req.Msg.GetFingerprint(), req.Msg.GetLabel())
+	removed, labels, err := s.svc.RemoveLabel(ctx, tenantID, callerFrom(ctx), req.Msg.GetFingerprint(), req.Msg.GetLabel())
 	if err != nil {
 		return nil, collabError(err)
 	}
@@ -337,7 +337,7 @@ func (s *Server) AddIssueComment(ctx context.Context, req *connect.Request[issue
 	if err != nil {
 		return nil, err
 	}
-	e, err := s.svc.AddComment(ctx, tenantID, callerFrom(ctx, req.Msg.GetAuthorDisplay()), req.Msg.GetFingerprint(), req.Msg.GetBody())
+	e, err := s.svc.AddComment(ctx, tenantID, callerFrom(ctx), req.Msg.GetFingerprint(), req.Msg.GetBody())
 	if err != nil {
 		return nil, collabError(err)
 	}
@@ -349,7 +349,7 @@ func (s *Server) UpdateIssueComment(ctx context.Context, req *connect.Request[is
 	if err != nil {
 		return nil, err
 	}
-	e, err := s.svc.UpdateComment(ctx, tenantID, callerFrom(ctx, ""), req.Msg.GetId(), req.Msg.GetBody())
+	e, err := s.svc.UpdateComment(ctx, tenantID, callerFrom(ctx), req.Msg.GetId(), req.Msg.GetBody())
 	if err != nil {
 		return nil, collabError(err)
 	}
@@ -361,7 +361,7 @@ func (s *Server) DeleteIssueComment(ctx context.Context, req *connect.Request[is
 	if err != nil {
 		return nil, err
 	}
-	e, err := s.svc.DeleteComment(ctx, tenantID, callerFrom(ctx, ""), req.Msg.GetId())
+	e, err := s.svc.DeleteComment(ctx, tenantID, callerFrom(ctx), req.Msg.GetId())
 	if err != nil {
 		return nil, collabError(err)
 	}

@@ -3,7 +3,6 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
-  type QueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
 import { toast } from '@everstack/ui/components'
@@ -133,20 +132,10 @@ export function useCachedIssue(fingerprint: string): GetIssueResponse | undefine
   return useSyncExternalStore(subscribe, read, read)
 }
 
-/**
- * The signed-in user's email (or name) from the cached session, stored with
- * what they write so teammates can read who did it. Read from the cache at
- * write time rather than through useSession, which polls.
- */
-export function sessionDisplay(qc: QueryClient): string {
-  const data = qc.getQueryData(['auth', 'session']) as { user?: { user?: { email?: string; name?: string } } } | undefined
-  return data?.user?.user?.email || data?.user?.user?.name || ''
-}
-
 export function useUpdateIssueStatus() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (vars: UpdateIssueStatusParams) => updateIssueStatus({ actorDisplay: sessionDisplay(qc), ...vars }),
+    mutationFn: (vars: UpdateIssueStatusParams) => updateIssueStatus(vars),
     onSuccess: () => {
       // The response is computed over a fixed 7 day window, not the page's,
       // so refetch rather than write it into the cache. Returning the promise
@@ -187,10 +176,8 @@ export function useIssueLabels(options: { enabled?: boolean } = {}) {
 export function useIssueLabelMutation(kind: 'add' | 'remove') {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (vars: IssueLabelParams): Promise<string[]> => {
-      const withActor = { actorDisplay: sessionDisplay(qc), ...vars }
-      return (kind === 'add' ? await addIssueLabel(withActor) : await removeIssueLabel(withActor)).labels
-    },
+    mutationFn: async (vars: IssueLabelParams): Promise<string[]> =>
+      (kind === 'add' ? await addIssueLabel(vars) : await removeIssueLabel(vars)).labels,
     onSuccess: () => qc.invalidateQueries({ queryKey: ISSUES_KEY }),
     onError: (err: Error) => {
       toast.error(`Could not ${kind === 'add' ? 'add' : 'remove'} the label: ${writeErrorMessage(err)}`)
@@ -214,11 +201,7 @@ function useCommentMutation<V>(fn: (vars: V) => Promise<unknown>, verb: string) 
 }
 
 export function useAddIssueComment() {
-  const qc = useQueryClient()
-  return useCommentMutation(
-    (vars: { fingerprint: string; body: string }) => addIssueComment({ ...vars, authorDisplay: sessionDisplay(qc) }),
-    'post',
-  )
+  return useCommentMutation(addIssueComment, 'post')
 }
 
 export function useUpdateIssueComment() {

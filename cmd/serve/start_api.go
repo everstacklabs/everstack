@@ -3339,6 +3339,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// state lives in Postgres (agentsDB). Needs the eval ClickHouse conn.
 		if evalClickHouseConn != nil {
 			issuesSvc := issuepkg.NewService(evalClickHouseConn, agentsDB)
+			// The timeline names people from their user ids, read from the
+			// platform DB (everstack.users and organization_members) that
+			// the session check uses, never from what a request claims.
+			if cookieSessionAuthDB != nil {
+				issuesSvc.WithDisplayResolver(issuepkg.NewPGDisplayResolver(cookieSessionAuthDB))
+			}
 			issuesServer := issuessvc.CreateServer(ctx, issuesSvc)
 			if err := apis.RegisterService(ctx, issuesServer); err != nil {
 				logger.WithError(err).Warn("issues: failed to register issues service")

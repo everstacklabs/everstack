@@ -2,6 +2,10 @@ package issues
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,7 +26,31 @@ import (
 //
 //	EVS_TEST_POSTGRES_DSN=postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable \
 //	  go test -run Postgres ./internal/api/grpc/issues/v1/
+//
+// testFP is a fingerprint in the form the store produces.
+const testFP = "a1b2c3d4e5f60718"
+
+// fixedNames resolves user ids from a map, as the platform resolver would
+// for members of the workspace.
+type fixedNames map[string]string
+
+func (f fixedNames) Displays(_ context.Context, _ string, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, id := range ids {
+		if d, ok := f[id]; ok {
+			out[id] = d
+		}
+	}
+	return out, nil
+}
+
 func testServer(t *testing.T) *Server {
+	t.Helper()
+	s, _ := testServerDB(t)
+	return s
+}
+
+func testServerDB(t *testing.T) (*Server, *sqlx.DB) {
 	t.Helper()
 	dsn := os.Getenv("EVS_TEST_POSTGRES_DSN")
 	if dsn == "" {
@@ -59,7 +87,10 @@ func testServer(t *testing.T) *Server {
 			t.Fatalf("migration %s: %v", pattern, err)
 		}
 	}
-	return CreateServer(context.Background(), issuepkg.NewService(nil, db))
+	svc := issuepkg.NewService(nil, db).WithDisplayResolver(fixedNames{
+		"u-member": "member@example.com", "u-viewer": "viewer@example.com", "u-admin": "admin@example.com",
+	})
+	return CreateServer(context.Background(), svc), db
 }
 
 // sessionCtx is a signed-in console user in a tenant, with a role.
@@ -93,14 +124,14 @@ func TestCommentRPCAuth_Postgres(t *testing.T) {
 	key := apiKeyCtx("tA")
 
 	// An API key carries no user: every comment write is refused.
-	_, err := s.AddIssueComment(key, connect.NewRequest(&issuespb.AddIssueCommentRequest{Fingerprint: "fp", Body: "hi"}))
+	_, err := s.AddIssueComment(key, connect.NewRequest(&issuespb.AddIssueCommentRequest{Fingerprint: testFP, Body: "hi"}))
 	wantCode(t, err, connect.CodePermissionDenied, "api key add")
 	// No tenant at all.
-	_, err = s.AddIssueComment(context.Background(), connect.NewRequest(&issuespb.AddIssueCommentRequest{Fingerprint: "fp", Body: "hi"}))
+	_, err = s.AddIssueComment(context.Background(), connect.NewRequest(&issuespb.AddIssueCommentRequest{Fingerprint: testFP, Body: "hi"}))
 	wantCode(t, err, connect.CodePermissionDenied, "no tenant")
 
 	add, err := s.AddIssueComment(member, connect.NewRequest(&issuespb.AddIssueCommentRequest{
-		Fingerprint: "fp", Body: "first", AuthorDisplay: "member@example.com",
+		Fingerprint: testFP, Body: "first",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +140,7 @@ func TestCommentRPCAuth_Postgres(t *testing.T) {
 	if e := add.Msg.GetEntry(); e.GetKind() != issuespb.TimelineKind_TIMELINE_KIND_COMMENT || e.GetActorDisplay() != "You" || !e.GetCanEdit() {
 		t.Fatalf("entry %+v", e)
 	}
-	_, err = s.AddIssueComment(member, connect.NewRequest(&issuespb.AddIssueCommentRequest{Fingerprint: "fp", Body: " "}))
+	_, err = s.AddIssueComment(member, connect.NewRequest(&issuespb.AddIssueCommentRequest{Fingerprint: testFP, Body: " "}))
 	wantCode(t, err, connect.CodeInvalidArgument, "empty body")
 
 	_, err = s.UpdateIssueComment(key, connect.NewRequest(&issuespb.UpdateIssueCommentRequest{Id: id, Body: "x"}))
@@ -149,27 +180,27 @@ func TestLabelRPCs_Postgres(t *testing.T) {
 	s := testServer(t)
 	member := sessionCtx("tA", "u-member", "member")
 
-	r, err := s.AddIssueLabel(member, connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: "fp", Label: "Checkout", ActorDisplay: "m@example.com"}))
+	r, err := s.AddIssueLabel(member, connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: testFP, Label: "Checkout"}))
 	if err != nil || !r.Msg.GetAdded() || strings.Join(r.Msg.GetLabels(), ",") != "checkout" {
 		t.Fatalf("add %v %v", r, err)
 	}
-	_, err = s.AddIssueLabel(member, connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: "fp", Label: "no spaces"}))
+	_, err = s.AddIssueLabel(member, connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: testFP, Label: "no spaces"}))
 	wantCode(t, err, connect.CodeInvalidArgument, "invalid label")
 	// Labels are triage metadata like status: an API key may set them.
-	if _, err := s.AddIssueLabel(apiKeyCtx("tA"), connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: "fp", Label: "from-ci"})); err != nil {
+	if _, err := s.AddIssueLabel(apiKeyCtx("tA"), connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: testFP, Label: "from-ci"})); err != nil {
 		t.Fatalf("api key label: %v", err)
 	}
 	for i := 0; i < 8; i++ {
-		if _, err := s.AddIssueLabel(member, connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: "fp", Label: "l" + string(rune('a'+i))})); err != nil {
+		if _, err := s.AddIssueLabel(member, connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: testFP, Label: "l" + string(rune('a'+i))})); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, err = s.AddIssueLabel(member, connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: "fp", Label: "eleventh"}))
+	_, err = s.AddIssueLabel(member, connect.NewRequest(&issuespb.AddIssueLabelRequest{Fingerprint: testFP, Label: "eleventh"}))
 	wantCode(t, err, connect.CodeFailedPrecondition, "label cap")
 
 	// Tenant B sees and removes nothing of A's.
 	other := sessionCtx("tB", "u-member", "member")
-	rm, err := s.RemoveIssueLabel(other, connect.NewRequest(&issuespb.RemoveIssueLabelRequest{Fingerprint: "fp", Label: "checkout"}))
+	rm, err := s.RemoveIssueLabel(other, connect.NewRequest(&issuespb.RemoveIssueLabelRequest{Fingerprint: testFP, Label: "checkout"}))
 	if err != nil || rm.Msg.GetRemoved() || len(rm.Msg.GetLabels()) != 0 {
 		t.Fatalf("cross-tenant remove %v %v", rm, err)
 	}
@@ -183,4 +214,50 @@ func TestLabelRPCs_Postgres(t *testing.T) {
 	}
 	_, err = s.ListIssueLabels(context.Background(), connect.NewRequest(&issuespb.ListIssueLabelsRequest{}))
 	wantCode(t, err, connect.CodePermissionDenied, "labels without a tenant")
+}
+
+// A client cannot choose how it is named: the old display fields are gone
+// from the contract, and JSON that still carries them changes nothing. What
+// is stored with the write is the server's resolution of the session user.
+func TestDisplayCannotBeForged_Postgres(t *testing.T) {
+	s, db := testServerDB(t)
+	path, h := s.RegisterConnectServer()
+	// Stand in for the auth middleware: every request is the member's session.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(sessionCtx("tA", "u-member", "member")))
+	}))
+	defer srv.Close()
+	post := func(method, body string) (int, map[string]any) {
+		t.Helper()
+		resp, err := http.Post(srv.URL+path+method, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out
+	}
+	code, out := post("AddIssueComment", `{"fingerprint":"`+testFP+`","body":"hi","authorDisplay":"ceo@example.com"}`)
+	if code != http.StatusOK {
+		t.Fatalf("comment with an unknown field: %d %v", code, out)
+	}
+	if entry, _ := out["entry"].(map[string]any); entry["actorDisplay"] != "You" {
+		t.Fatalf("entry %v", entry)
+	}
+	code, out = post("AddIssueLabel", `{"fingerprint":"`+testFP+`","label":"p1","actorDisplay":"ceo@example.com"}`)
+	if code != http.StatusOK {
+		t.Fatalf("label with an unknown field: %d %v", code, out)
+	}
+	var comment, activity string
+	if err := db.Get(&comment, `SELECT author_display FROM issue_comments WHERE tenant_id = 'tA'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&activity, `SELECT actor_display FROM issue_activity WHERE tenant_id = 'tA' AND action = 'labeled'`); err != nil {
+		t.Fatal(err)
+	}
+	if comment != "member@example.com" || activity != "member@example.com" {
+		t.Fatalf("stored displays %q %q", comment, activity)
+	}
 }

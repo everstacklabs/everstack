@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -97,26 +98,26 @@ func openTestSchema(t *testing.T, dsn, dir string) *sqlx.DB {
 func TestLabels_Postgres(t *testing.T) {
 	db := testPGDB(t)
 	ctx := context.Background()
-	svc := &Service{pg: NewPGStore(db)}
+	svc := &Service{pg: NewPGStore(db), names: fakeNames{"u-alice": "alice@example.com"}}
 	pg := svc.pg
-	alice := Caller{UserID: "u-alice", Display: "alice@example.com"}
+	alice := Caller{UserID: "u-alice"}
 
-	added, labels, err := svc.AddLabel(ctx, "tA", alice, "fp1", "  Checkout ")
+	added, labels, err := svc.AddLabel(ctx, "tA", alice, "f1f1f1f1f1f1f1f1", "  Checkout ")
 	if err != nil || !added || fmt.Sprint(labels) != "[checkout]" {
 		t.Fatalf("add: %v %v %v", added, labels, err)
 	}
 	// The same label again changes nothing and logs nothing.
-	added, labels, err = svc.AddLabel(ctx, "tA", alice, "fp1", "checkout")
+	added, labels, err = svc.AddLabel(ctx, "tA", alice, "f1f1f1f1f1f1f1f1", "checkout")
 	if err != nil || added || fmt.Sprint(labels) != "[checkout]" {
 		t.Fatalf("re-add: %v %v %v", added, labels, err)
 	}
-	if _, _, err := svc.AddLabel(ctx, "tA", alice, "fp1", "p1"); err != nil {
+	if _, _, err := svc.AddLabel(ctx, "tA", alice, "f1f1f1f1f1f1f1f1", "p1"); err != nil {
 		t.Fatal(err)
 	}
 
 	// Validation.
 	for _, bad := range []string{"", " ", "-lead", ".lead", "has space", "emoji✨", strings.Repeat("a", 41), "semi;colon", "a/b"} {
-		if _, _, err := svc.AddLabel(ctx, "tA", alice, "fp1", bad); !IsClientError(err) {
+		if _, _, err := svc.AddLabel(ctx, "tA", alice, "f1f1f1f1f1f1f1f1", bad); !IsClientError(err) {
 			t.Fatalf("label %q: want a validation error, got %v", bad, err)
 		}
 	}
@@ -125,12 +126,27 @@ func TestLabels_Postgres(t *testing.T) {
 			t.Fatalf("label %q: %v", good, err)
 		}
 	}
-	if _, _, err := svc.AddLabel(ctx, "tA", alice, "", "x"); !IsClientError(err) {
-		t.Fatalf("empty fingerprint: %v", err)
+	// Fingerprints have the form lower(hex(cityHash64)): 1 to 8 bytes of
+	// lowercase hex.
+	for _, bad := range []string{"", "fp1", "F1F1F1F1", "abc", "a1b2c3d4e5f60718a9", "zz", "f1f1 f1f1", "f1f1\nf1"} {
+		if _, _, err := svc.AddLabel(ctx, "tA", alice, bad, "x"); !IsClientError(err) {
+			t.Fatalf("fingerprint %q: %v", bad, err)
+		}
+		if _, err := svc.AddComment(ctx, "tA", alice, bad, "x"); !IsClientError(err) {
+			t.Fatalf("comment on fingerprint %q: %v", bad, err)
+		}
+		if _, _, err := svc.RemoveLabel(ctx, "tA", alice, bad, "x"); !IsClientError(err) {
+			t.Fatalf("unlabel fingerprint %q: %v", bad, err)
+		}
+	}
+	for _, good := range []string{"ff", "0a1b", "a1b2c3d4e5f60718"} {
+		if !ValidFingerprint(good) {
+			t.Fatalf("fingerprint %q rejected", good)
+		}
 	}
 
 	// Activity records each real change with the actor and display.
-	acts, err := pg.ListActivity(ctx, "tA", "fp1", 50)
+	acts, err := pg.ListActivity(ctx, "tA", "f1f1f1f1f1f1f1f1", 50)
 	if err != nil || len(acts) != 2 {
 		t.Fatalf("activity %+v err %v", acts, err)
 	}
@@ -139,40 +155,40 @@ func TestLabels_Postgres(t *testing.T) {
 	}
 
 	// An API key (no user) may label; the actor is "system".
-	if _, _, err := svc.AddLabel(ctx, "tA", Caller{}, "fp1", "from-ci"); err != nil {
+	if _, _, err := svc.AddLabel(ctx, "tA", Caller{}, "f1f1f1f1f1f1f1f1", "from-ci"); err != nil {
 		t.Fatal(err)
 	}
-	if acts, _ := pg.ListActivity(ctx, "tA", "fp1", 1); acts[0].Actor != "system" {
+	if acts, _ := pg.ListActivity(ctx, "tA", "f1f1f1f1f1f1f1f1", 1); acts[0].Actor != "system" {
 		t.Fatalf("api key actor %+v", acts[0])
 	}
 
 	// Remove.
-	removed, labels, err := svc.RemoveLabel(ctx, "tA", alice, "fp1", "P1")
+	removed, labels, err := svc.RemoveLabel(ctx, "tA", alice, "f1f1f1f1f1f1f1f1", "P1")
 	if err != nil || !removed || fmt.Sprint(labels) != "[checkout from-ci]" {
 		t.Fatalf("remove: %v %v %v", removed, labels, err)
 	}
-	removed, _, err = svc.RemoveLabel(ctx, "tA", alice, "fp1", "p1")
+	removed, _, err = svc.RemoveLabel(ctx, "tA", alice, "f1f1f1f1f1f1f1f1", "p1")
 	if err != nil || removed {
 		t.Fatalf("remove missing: %v %v", removed, err)
 	}
-	if acts, _ := pg.ListActivity(ctx, "tA", "fp1", 50); len(acts) != 4 || acts[0].Action != ActionUnlabeled || acts[0].Note != "p1" {
+	if acts, _ := pg.ListActivity(ctx, "tA", "f1f1f1f1f1f1f1f1", 50); len(acts) != 4 || acts[0].Action != ActionUnlabeled || acts[0].Note != "p1" {
 		t.Fatalf("unlabel activity %+v", acts)
 	}
 
 	// Tenant isolation: B labels and unlabels the same fingerprint in its
 	// own workspace only, and never sees A's labels.
-	if _, _, err := svc.AddLabel(ctx, "tB", alice, "fp1", "b-only"); err != nil {
+	if _, _, err := svc.AddLabel(ctx, "tB", alice, "f1f1f1f1f1f1f1f1", "b-only"); err != nil {
 		t.Fatal(err)
 	}
-	if removed, _, err := svc.RemoveLabel(ctx, "tB", alice, "fp1", "checkout"); err != nil || removed {
+	if removed, _, err := svc.RemoveLabel(ctx, "tB", alice, "f1f1f1f1f1f1f1f1", "checkout"); err != nil || removed {
 		t.Fatalf("B removed A's label: %v %v", removed, err)
 	}
-	a, _ := pg.GetLabels(ctx, "tA", []string{"fp1"})
-	b, _ := pg.GetLabels(ctx, "tB", []string{"fp1"})
-	if fmt.Sprint(a["fp1"]) != "[checkout from-ci]" || fmt.Sprint(b["fp1"]) != "[b-only]" {
+	a, _ := pg.GetLabels(ctx, "tA", []string{"f1f1f1f1f1f1f1f1"})
+	b, _ := pg.GetLabels(ctx, "tB", []string{"f1f1f1f1f1f1f1f1"})
+	if fmt.Sprint(a["f1f1f1f1f1f1f1f1"]) != "[checkout from-ci]" || fmt.Sprint(b["f1f1f1f1f1f1f1f1"]) != "[b-only]" {
 		t.Fatalf("isolation: A %v B %v", a, b)
 	}
-	if acts, _ := pg.ListActivity(ctx, "tB", "fp1", 50); len(acts) != 1 {
+	if acts, _ := pg.ListActivity(ctx, "tB", "f1f1f1f1f1f1f1f1", 50); len(acts) != 1 {
 		t.Fatalf("B activity %+v", acts)
 	}
 	wb, _ := svc.WorkspaceLabels(ctx, "tB")
@@ -182,11 +198,11 @@ func TestLabels_Postgres(t *testing.T) {
 
 	// The per-issue cap holds, also under concurrent adds.
 	for i := 0; i < MaxLabelsPerIssue; i++ {
-		if _, _, err := svc.AddLabel(ctx, "tA", alice, "fp2", fmt.Sprintf("l%d", i)); err != nil {
+		if _, _, err := svc.AddLabel(ctx, "tA", alice, "f2f2f2f2f2f2f2f2", fmt.Sprintf("l%d", i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := svc.AddLabel(ctx, "tA", alice, "fp2", "one-more"); !errors.Is(err, ErrLabelLimit) {
+	if _, _, err := svc.AddLabel(ctx, "tA", alice, "f2f2f2f2f2f2f2f2", "one-more"); !errors.Is(err, ErrLabelLimit) {
 		t.Fatalf("11th label: %v", err)
 	}
 	var wg sync.WaitGroup
@@ -194,19 +210,19 @@ func TestLabels_Postgres(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, _, _ = svc.AddLabel(ctx, "tA", alice, "fp3", fmt.Sprintf("c%d", i))
+			_, _, _ = svc.AddLabel(ctx, "tA", alice, "f3f3f3f3f3f3f3f3", fmt.Sprintf("c%d", i))
 		}(i)
 	}
 	wg.Wait()
-	if got, _ := pg.GetLabels(ctx, "tA", []string{"fp3"}); len(got["fp3"]) != MaxLabelsPerIssue {
-		t.Fatalf("concurrent adds kept %d labels", len(got["fp3"]))
+	if got, _ := pg.GetLabels(ctx, "tA", []string{"f3f3f3f3f3f3f3f3"}); len(got["f3f3f3f3f3f3f3f3"]) != MaxLabelsPerIssue {
+		t.Fatalf("concurrent adds kept %d labels", len(got["f3f3f3f3f3f3f3f3"]))
 	}
 
 	// Workspace labels: by use, then name.
-	if _, _, err := svc.AddLabel(ctx, "tA", alice, "fp2", "x"); !errors.Is(err, ErrLabelLimit) {
+	if _, _, err := svc.AddLabel(ctx, "tA", alice, "f2f2f2f2f2f2f2f2", "x"); !errors.Is(err, ErrLabelLimit) {
 		t.Fatal("cap")
 	}
-	if _, _, err := svc.AddLabel(ctx, "tA", alice, "fp4", "l3"); err != nil {
+	if _, _, err := svc.AddLabel(ctx, "tA", alice, "f4f4f4f4f4f4f4f4", "l3"); err != nil {
 		t.Fatal(err)
 	}
 	wa, err := svc.WorkspaceLabels(ctx, "tA")
@@ -220,7 +236,7 @@ func TestLabels_Postgres(t *testing.T) {
 	}
 	// At most 50.
 	for i := 0; i < 60; i++ {
-		if _, _, err := svc.AddLabel(ctx, "tC", alice, fmt.Sprintf("fp%d", i), fmt.Sprintf("w%02d", i)); err != nil {
+		if _, _, err := svc.AddLabel(ctx, "tC", alice, fmt.Sprintf("%016x", i+1), fmt.Sprintf("w%02d", i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -232,31 +248,32 @@ func TestLabels_Postgres(t *testing.T) {
 func TestComments_Postgres(t *testing.T) {
 	db := testPGDB(t)
 	ctx := context.Background()
-	svc := &Service{pg: NewPGStore(db)}
+	names := fakeNames{"u-alice": "alice@example.com", "u-bob": "bob@example.com", "u-admin": "admin@example.com"}
+	svc := &Service{pg: NewPGStore(db), names: names}
 	pg := svc.pg
-	alice := Caller{UserID: "u-alice", Display: "alice@example.com"}
-	bob := Caller{UserID: "u-bob", Display: "bob@example.com"}
-	admin := Caller{UserID: "u-admin", Admin: true, Display: "admin@example.com"}
+	alice := Caller{UserID: "u-alice"}
+	bob := Caller{UserID: "u-bob"}
+	admin := Caller{UserID: "u-admin", Admin: true}
 	apiKey := Caller{}
 
 	// A plain API key (no user) cannot write, at the service or the store.
-	if _, err := svc.AddComment(ctx, "tA", apiKey, "fp1", "hi"); !errors.Is(err, ErrNoUser) {
+	if _, err := svc.AddComment(ctx, "tA", apiKey, "f1f1f1f1f1f1f1f1", "hi"); !errors.Is(err, ErrNoUser) {
 		t.Fatalf("api key add: %v", err)
 	}
-	if _, err := pg.AddComment(ctx, "tA", "fp1", "", "", "hi"); !errors.Is(err, ErrNoUser) {
+	if _, err := pg.AddComment(ctx, "tA", "f1f1f1f1f1f1f1f1", "", "", "hi"); !errors.Is(err, ErrNoUser) {
 		t.Fatalf("store add without author: %v", err)
 	}
 
 	// Body rules.
 	for _, bad := range []string{"", "  \n\t ", "nul\x00here", "bell\x07", strings.Repeat("x", MaxCommentLength+1)} {
-		if _, err := svc.AddComment(ctx, "tA", alice, "fp1", bad); !IsClientError(err) {
+		if _, err := svc.AddComment(ctx, "tA", alice, "f1f1f1f1f1f1f1f1", bad); !IsClientError(err) {
 			t.Fatalf("body %q: %v", bad[:min(len(bad), 12)], err)
 		}
 	}
-	if _, err := svc.AddComment(ctx, "tA", alice, "fp1", strings.Repeat("é", MaxCommentLength)); err != nil {
+	if _, err := svc.AddComment(ctx, "tA", alice, "f1f1f1f1f1f1f1f1", strings.Repeat("é", MaxCommentLength)); err != nil {
 		t.Fatalf("10,000 characters (multi-byte) must fit: %v", err)
 	}
-	e, err := svc.AddComment(ctx, "tA", alice, "fp1", "  line one\r\n<b>two</b>\n\n\tthree  ")
+	e, err := svc.AddComment(ctx, "tA", alice, "f1f1f1f1f1f1f1f1", "  line one\r\n<b>two</b>\n\n\tthree  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,11 +318,11 @@ func TestComments_Postgres(t *testing.T) {
 	if c, err := pg.GetComment(ctx, "tB", id); err != nil || c != nil {
 		t.Fatalf("cross-tenant read: %+v %v", c, err)
 	}
-	if _, err := svc.AddComment(ctx, "tB", bob, "fp1", "b's own"); err != nil {
+	if _, err := svc.AddComment(ctx, "tB", bob, "f1f1f1f1f1f1f1f1", "b's own"); err != nil {
 		t.Fatal(err)
 	}
-	ca, _ := pg.ListComments(ctx, "tA", "fp1", 50)
-	cb, _ := pg.ListComments(ctx, "tB", "fp1", 50)
+	ca, _ := pg.ListComments(ctx, "tA", "f1f1f1f1f1f1f1f1", 50)
+	cb, _ := pg.ListComments(ctx, "tB", "f1f1f1f1f1f1f1f1", 50)
 	if len(ca) != 2 || len(cb) != 1 || cb[0].Body != "b's own" {
 		t.Fatalf("lists A %d B %d", len(ca), len(cb))
 	}
@@ -345,7 +362,7 @@ func TestComments_Postgres(t *testing.T) {
 	}
 
 	// The author may delete their own.
-	own, err := svc.AddComment(ctx, "tA", bob, "fp1", "mine")
+	own, err := svc.AddComment(ctx, "tA", bob, "f1f1f1f1f1f1f1f1", "mine")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,14 +370,28 @@ func TestComments_Postgres(t *testing.T) {
 		t.Fatalf("author delete %+v err %v", e, err)
 	}
 
-	// Display snapshots are sanitized and capped.
-	long := Caller{UserID: "u-long", Display: "  \x1bname\n" + strings.Repeat("n", 200)}
-	e, err = svc.AddComment(ctx, "tA", long, "fp9", "x")
+	// The snapshot stored with a comment is the server's resolution of the
+	// author, never anything the caller said: bob's comment stores bob's
+	// email, and reads as bob to alice.
+	e, err = svc.AddComment(ctx, "tA", bob, "f9f9f9f9f9f9f9f9", "hello")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c, _ := pg.GetComment(ctx, "tA", e.CommentID)
-	if c == nil || strings.ContainsAny(c.AuthorDisplay, "\x1b\n") || len([]rune(c.AuthorDisplay)) != maxDisplayLength {
-		t.Fatalf("display %q", c.AuthorDisplay)
+	if c == nil || c.AuthorDisplay != "bob@example.com" {
+		t.Fatalf("snapshot %+v", c)
+	}
+	tl, _ := buildTimeline(nil, []Comment{*c}, time.Time{}, nil, alice, svc.displays(ctx, "tA", []string{c.AuthorID}))
+	if tl[0].ActorDisplay != "bob@example.com" {
+		t.Fatalf("read as %q", tl[0].ActorDisplay)
+	}
+	// Someone the resolver does not know (another organization's user)
+	// gets no snapshot and reads as a teammate.
+	e, err = svc.AddComment(ctx, "tA", Caller{UserID: "u-stranger"}, "f9f9f9f9f9f9f9f9", "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := pg.GetComment(ctx, "tA", e.CommentID); c == nil || c.AuthorDisplay != "" {
+		t.Fatalf("stranger snapshot %+v", c)
 	}
 }

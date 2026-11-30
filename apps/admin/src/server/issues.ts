@@ -115,8 +115,6 @@ export type UpdateIssueStatusParams = {
   title?: string
   /** Leave undefined to keep the assignee; "" unassigns. */
   assignee?: string
-  /** The signed-in user's email or name, stored with the timeline entry. */
-  actorDisplay?: string
 }
 
 export async function updateIssueStatus(params: UpdateIssueStatusParams): Promise<UpdateIssueStatusResponse> {
@@ -127,22 +125,21 @@ export async function updateIssueStatus(params: UpdateIssueStatusParams): Promis
     title: params.title ?? '',
     // undefined = leave unchanged; a string (incl. "") sets/clears the assignee.
     assignee: params.assignee,
-    actorDisplay: params.actorDisplay ?? '',
   })
   return issuesClient.updateIssueStatus(req)
 }
 
-export type IssueLabelParams = { fingerprint: string; label: string; actorDisplay?: string }
+export type IssueLabelParams = { fingerprint: string; label: string }
 
 export async function addIssueLabel(p: IssueLabelParams): Promise<AddIssueLabelResponse> {
   return issuesClient.addIssueLabel(
-    create(AddIssueLabelRequestSchema, { fingerprint: p.fingerprint, label: p.label, actorDisplay: p.actorDisplay ?? '' }),
+    create(AddIssueLabelRequestSchema, { fingerprint: p.fingerprint, label: p.label }),
   )
 }
 
 export async function removeIssueLabel(p: IssueLabelParams): Promise<RemoveIssueLabelResponse> {
   return issuesClient.removeIssueLabel(
-    create(RemoveIssueLabelRequestSchema, { fingerprint: p.fingerprint, label: p.label, actorDisplay: p.actorDisplay ?? '' }),
+    create(RemoveIssueLabelRequestSchema, { fingerprint: p.fingerprint, label: p.label }),
   )
 }
 
@@ -150,11 +147,9 @@ export async function listIssueLabels(): Promise<ListIssueLabelsResponse> {
   return issuesClient.listIssueLabels(create(ListIssueLabelsRequestSchema, {}))
 }
 
-/** Posts a comment; `authorDisplay` is shown with it (display only). */
-export async function addIssueComment(p: { fingerprint: string; body: string; authorDisplay?: string }): Promise<TimelineEntry | undefined> {
-  const res = await issuesClient.addIssueComment(
-    create(AddIssueCommentRequestSchema, { fingerprint: p.fingerprint, body: p.body, authorDisplay: p.authorDisplay ?? '' }),
-  )
+/** Posts a comment. The server names the author from the session. */
+export async function addIssueComment(p: { fingerprint: string; body: string }): Promise<TimelineEntry | undefined> {
+  const res = await issuesClient.addIssueComment(create(AddIssueCommentRequestSchema, { fingerprint: p.fingerprint, body: p.body }))
   return res.entry
 }
 
