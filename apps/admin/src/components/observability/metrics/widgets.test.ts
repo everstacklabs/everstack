@@ -188,3 +188,21 @@ describe('widget visibility', () => {
     expect(parseWidgetVisibility('{"a":false,"b":"x"}')).toEqual({ a: false })
   })
 })
+
+// The server validates custom dashboards against the metric catalog, and a Go
+// test checks every built-in tab against that validation from this fixture,
+// so cloning a built-in tab always saves. Regenerate after changing
+// TAB_WIDGETS:  UPDATE_DASHBOARD_FIXTURE=1 pnpm exec vitest run src/components/observability/metrics/widgets.test.ts
+describe('built-in tabs fixture for the server', () => {
+  it('matches TAB_WIDGETS', async () => {
+    const { readFileSync, writeFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const path = resolve(
+      __dirname,
+      '../../../../../../internal/query/handlers/traces/testdata/builtin_dashboard_widgets.json',
+    )
+    const current = `${JSON.stringify(TAB_WIDGETS, null, 2)}\n`
+    if (process.env.UPDATE_DASHBOARD_FIXTURE) writeFileSync(path, current)
+    expect(readFileSync(path, 'utf8')).toBe(current)
+  })
+})

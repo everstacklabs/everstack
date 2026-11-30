@@ -3816,6 +3816,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register Observability gRPC service (Connect) - metrics/sessions/users dashboards
 	observabilityServer := observability.CreateServerWithContext(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		observabilityServer.SetDB(initRes.Primary.RW)
+	}
+	// Only creating and changing custom dashboards is gated, inside the
+	// handlers; the metrics, sessions and users RPCs on this service are not.
+	observabilityServer.SetDashboardGate(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"custom_dashboards",
+		"Custom dashboards",
+		enterprise.Edition(),
+	).Check)
 	if err := apis.RegisterService(ctx, observabilityServer); err != nil {
 		return nil, err
 	}

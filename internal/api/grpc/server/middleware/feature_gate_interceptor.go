@@ -65,6 +65,13 @@ func (i *FeatureGateInterceptor) WrapStreamingHandler(next connect.StreamingHand
 	}
 }
 
+// Check applies the gate to one call from inside a handler, for services
+// that gate some requests but not others. The denial is the one the
+// interceptor returns, so the console recognises it the same way.
+func (i *FeatureGateInterceptor) Check(ctx context.Context, procedure string) error {
+	return i.checkFeatureAccess(ctx, procedure)
+}
+
 func (i *FeatureGateInterceptor) checkFeatureAccess(ctx context.Context, procedure string) error {
 	// Dev build (-tags dev): everything unlocked
 	if i.edition == "dev" || enterprise.IsDev() {
