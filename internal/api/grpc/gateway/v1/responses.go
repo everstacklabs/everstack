@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -705,6 +706,10 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	// Server-side function execution is scoped to the authenticated request
 	// tenant, as on the chat path.
 	toolLoopTenantID := contextkeys.ExtractTenantID(ctx)
+	var hold *streamToolHold
+	if req.Stream {
+		hold = s.newStreamToolHold(ctx, toolLoopTenantID)
+	}
 
 	// Execute the agentic loop
 	maxIterations := 10 // Prevent infinite loops
@@ -728,7 +733,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 				delta: func(d *gatewaypb.ResponseDelta) error {
 					return stream.Send(&gatewaypb.CreateResponseResponse{Id: response.ID, Object: "response", Delta: d})
 				},
-			})
+			}, hold)
 		} else {
 			chatResp, cacheHit, err = s.processChatCompletionInternal(ctx, chatReq)
 			metered = turnUsage{model: chatResp.Model, usage: chatResp.Usage}
@@ -802,6 +807,15 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 					}
 				}
 				if len(toolMessages) > 0 {
+					// The gateway ran these calls: the client is not shown
+					// them (it would run them again), the store keeps them.
+					markServerExecuted(response.Output, choice.Message.ToolCalls)
+				} else {
+					// The client's calls: shown now, with everything the
+					// model generated for them.
+					revealWithheld(response.Output)
+				}
+				if len(toolMessages) > 0 {
 					// ExecuteToolLoop returns messages in correct order:
 					// [0] = assistant message with tool_calls
 					// [1..n] = tool result messages
@@ -814,11 +828,12 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 							for _, content := range tm.Content {
 								if content.Text != nil {
 									toolOutputItem := gw.ResponseOutputItem{
-										ID:     generateItemID(),
-										Type:   "function_call_output",
-										Status: "completed",
-										CallID: tm.ToolCallID,
-										Output: *content.Text,
+										ID:             generateItemID(),
+										Type:           "function_call_output",
+										Status:         "completed",
+										CallID:         tm.ToolCallID,
+										Output:         *content.Text,
+										ServerExecuted: true,
 									}
 									response.Output = append(response.Output, toolOutputItem)
 								}
@@ -865,6 +880,93 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	}
 	save()
 	return stream.Send(convertResponseToProto(response))
+}
+
+// streamToolHold keeps a streamed turn's function calls from the client while
+// the gateway may still run them. Ownership is decided once the turn ends
+// (toolloop.CanExecuteToolLoop), but a stream announces calls as they are
+// generated, and a call the client has been shown must never also run here.
+//
+// Only a call that could be one of the tenant's enabled functions is
+// withheld: one whose name, as far as it has streamed, is a prefix of such a
+// function's name. As soon as one call of the turn cannot be the gateway's,
+// the whole turn is the client's and every call of it is shown. A tenant with
+// no functions withholds nothing, so a client that runs its own tools (the
+// Codex CLI) streams exactly as before.
+type streamToolHold struct {
+	owned []string
+	// unknown: the tenant's functions could not be listed, so every call
+	// is withheld until its turn is decided.
+	unknown bool
+	// client: the current turn cannot be the gateway's.
+	client bool
+}
+
+// newStreamToolHold returns the hold for one streamed request, or nil when
+// the gateway can run nothing for it.
+func (s *Server) newStreamToolHold(ctx context.Context, tenantID string) *streamToolHold {
+	if s.toolLoop == nil || !s.toolLoop.IsEnabled() || tenantID == "" {
+		return nil
+	}
+	names, err := s.toolLoop.ListEnabledFunctionNames(ctx, tenantID)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: could not list the tenant's functions; streamed tool calls are held until each turn ends")
+		return &streamToolHold{unknown: true}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return &streamToolHold{owned: names}
+}
+
+func (h *streamToolHold) startTurn() {
+	if h != nil {
+		h.client = false
+	}
+}
+
+// withholding reports whether a call that starts now is withheld.
+func (h *streamToolHold) withholding() bool {
+	return h != nil && !h.client
+}
+
+// mayOwn reports whether a call named name (so far) could still turn out to
+// be one of the tenant's functions.
+func (h *streamToolHold) mayOwn(name string) bool {
+	if h == nil {
+		return false
+	}
+	if h.unknown {
+		return true
+	}
+	for _, owned := range h.owned {
+		if strings.HasPrefix(owned, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// revealWithheld shows every withheld item of items.
+func revealWithheld(items []gw.ResponseOutputItem) {
+	for i := range items {
+		items[i].Withheld = false
+	}
+}
+
+// markServerExecuted marks the function_call items of calls, which the
+// gateway ran, as server-executed.
+func markServerExecuted(items []gw.ResponseOutputItem, calls []gw.ToolCall) {
+	ran := make(map[string]bool, len(calls))
+	for _, tc := range calls {
+		ran[tc.ID] = true
+	}
+	for i := range items {
+		if items[i].Type == "function_call" && ran[items[i].CallID] {
+			items[i].ServerExecuted = true
+			items[i].Withheld = false
+		}
+	}
 }
 
 // turnUsage is one turn's usage and the model it is priced for.
@@ -939,7 +1041,8 @@ type responseStreamSender struct {
 // accumulated as a ChatCompletionResponse, so the rest of the loop (usage,
 // tool execution, history) is the same for both paths. On error, items left
 // in progress are marked incomplete; an item nobody was sent is dropped.
-func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender) (gw.ChatCompletionResponse, turnUsage, error) {
+func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender, hold *streamToolHold) (gw.ChatCompletionResponse, turnUsage, error) {
+	hold.startTurn()
 	router := s.routerFor(ctx)
 	if router == nil {
 		return gw.ChatCompletionResponse{}, turnUsage{}, gw.ErrNotImplemented("responses stream: no providers configured for this tenant")
@@ -998,7 +1101,7 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 					// provider-native parts (see clientVisiblePart).
 					deltas = append(deltas, &gatewaypb.ResponseDelta{
 						ItemId:       msg.ID,
-						OutputIndex:  int32(msgIdx),
+						OutputIndex:  clientOutputIndex(response.Output, msgIdx),
 						ContentIndex: int32(clientVisibleParts(msg.Content) - 1),
 						ContentDelta: grown,
 					})
@@ -1017,10 +1120,11 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 						toolCalls = append(toolCalls, gw.ToolCall{ID: tc.ID, Type: tc.Type})
 						toolItems = append(toolItems, len(response.Output))
 						response.Output = append(response.Output, gw.ResponseOutputItem{
-							ID:     tc.ID,
-							Type:   "function_call",
-							Status: "in_progress",
-							CallID: tc.ID,
+							ID:       tc.ID,
+							Type:     "function_call",
+							Status:   "in_progress",
+							CallID:   tc.ID,
+							Withheld: hold.withholding(),
 						})
 						i = len(toolCalls) - 1
 						structural = true
@@ -1045,15 +1149,26 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 					toolCalls[i].Function.Name += tc.Function.Name
 					item.Name = toolCalls[i].Function.Name
 					structural = true
+					if item.Withheld && !hold.mayOwn(item.Name) {
+						// This call can never be the gateway's, so the turn
+						// is the client's (ownership is all or nothing):
+						// every call of it is shown from now on.
+						hold.client = true
+						revealWithheld(response.Output[start:])
+					}
 				}
 				if tc.Function.Arguments != "" {
 					toolCalls[i].Function.Arguments += tc.Function.Arguments
 					item.Arguments = toolCalls[i].Function.Arguments
-					deltas = append(deltas, &gatewaypb.ResponseDelta{
-						ItemId:         item.ID,
-						OutputIndex:    int32(toolItems[i]),
-						ArgumentsDelta: tc.Function.Arguments,
-					})
+					// A withheld call's arguments go out whole if it is
+					// revealed; until then the client is sent nothing of it.
+					if !item.Withheld {
+						deltas = append(deltas, &gatewaypb.ResponseDelta{
+							ItemId:         item.ID,
+							OutputIndex:    clientOutputIndex(response.Output, toolItems[i]),
+							ArgumentsDelta: tc.Function.Arguments,
+						})
+					}
 				}
 			}
 		}
@@ -1089,6 +1204,9 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 		if !sent {
 			response.Output = response.Output[:start]
 		} else {
+			// A turn that broke off is never executed: its calls are the
+			// client's to see, incomplete, as before withholding existed.
+			revealWithheld(response.Output[start:])
 			for i := start; i < len(response.Output); i++ {
 				response.Output[i].Status = "incomplete"
 			}
@@ -1768,6 +1886,9 @@ func convertResponseToProto(resp *gw.CreateResponseResponse) *gatewaypb.CreateRe
 
 	// Convert output items
 	for _, item := range resp.Output {
+		if !clientVisibleItem(item) {
+			continue
+		}
 		protoItem := &gatewaypb.ResponseOutputItem{
 			Id:           item.ID,
 			Type:         item.Type,
@@ -1915,6 +2036,24 @@ func convertProtoContentPart(cp *gatewaypb.ContentPart) gw.ContentPart {
 		part.ToolCallID = &data.ToolCallId
 	}
 	return part
+}
+
+// clientVisibleItem reports whether an output item is shown to a client: a
+// call the gateway ran (and its output) and a call still withheld are not.
+func clientVisibleItem(item gw.ResponseOutputItem) bool {
+	return !item.ServerExecuted && !item.Withheld
+}
+
+// clientOutputIndex is item i's position in the output the client sees,
+// which leaves out the items clientVisibleItem hides.
+func clientOutputIndex(output []gw.ResponseOutputItem, i int) int32 {
+	n := 0
+	for j := 0; j < i && j < len(output); j++ {
+		if clientVisibleItem(output[j]) {
+			n++
+		}
+	}
+	return int32(n)
 }
 
 // clientVisiblePart reports whether a content part of an output item may be

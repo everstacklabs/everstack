@@ -737,6 +737,15 @@ type ResponseOutputItem struct {
 	Output       string             `json:"output,omitempty"`
 	WebSearch    *WebSearchResults  `json:"web_search_results,omitempty"`
 	FileSearch   *FileSearchResults `json:"file_search_results,omitempty"`
+	// ServerExecuted marks a function_call the gateway ran itself, and its
+	// function_call_output. The item stays in the stored response, which is
+	// the history a previous_response_id chain replays, but is never shown
+	// to the client: a client following OpenAI semantics would run the call
+	// again.
+	ServerExecuted bool `json:"server_executed,omitempty"`
+	// Withheld marks a streamed function_call the gateway may still run,
+	// kept from the client until its turn is decided. Never stored set.
+	Withheld bool `json:"-"`
 }
 
 // WebSearchResults represents web search results.

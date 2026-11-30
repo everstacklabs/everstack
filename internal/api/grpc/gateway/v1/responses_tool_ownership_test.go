@@ -10,7 +10,10 @@ package v1
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +28,7 @@ const (
 	ownTenantB       = "b1111111-1111-4111-8111-111111111111"
 	ownLookupQuery   = `SELECT .* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
 	ownCallArguments = `{"city":"Paris"}`
+	ownListQuery     = `SELECT name FROM functions\s+WHERE enabled = true AND tenant_id = \$1`
 )
 
 // ownTurn scripts one model turn that calls the named tools, for both the
@@ -48,6 +52,7 @@ func ownTurn(names ...string) (gw.ChatCompletionResponse, []gw.ChatResponseChunk
 }
 
 type ownershipRun struct {
+	h        *streamHarness
 	final    map[string]interface{}
 	provider *scriptedStream
 	backend  *liveFunctionBackend
@@ -71,6 +76,11 @@ func runOwnershipTurns(t *testing.T, stream bool, tenant string, turns [][]strin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	if stream && tenant != "" {
+		// A streamed request lists the tenant's functions once, to know
+		// which calls it must withhold while their turn is undecided.
+		mock.ExpectQuery(ownListQuery).WithArgs(tenant).WillReturnRows(sqlmock.NewRows([]string{"name"}).AddRow("owned"))
+	}
 	expect(mock)
 
 	p := &scriptedStream{}
@@ -89,7 +99,7 @@ func runOwnershipTurns(t *testing.T, stream bool, tenant string, turns [][]strin
 		h.tenant.Store(&tenant)
 	}
 
-	run := ownershipRun{provider: p, backend: backend}
+	run := ownershipRun{h: h, provider: p, backend: backend}
 	if stream {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -221,8 +231,15 @@ func TestResponsesGatewayOwnedCallsStillExecute(t *testing.T) {
 		if n := r.upstreamCalls(); n != 2 {
 			t.Fatalf("upstream calls = %d, want the tool turn and the answer", n)
 		}
-		if len(outputItemsOfType(r.final, "function_call")) != 1 || len(outputItemsOfType(r.final, "function_call_output")) != 1 {
-			t.Fatalf("output = %v, want the call and its output", r.final["output"])
+		// The client is not shown a call the gateway ran, nor its output: it
+		// would run the call again.
+		if len(outputItemsOfType(r.final, "function_call")) != 0 || len(outputItemsOfType(r.final, "function_call_output")) != 0 {
+			t.Fatalf("output = %v, want no executed call or its output", r.final["output"])
+		}
+		for _, ev := range r.events {
+			if strings.Contains(ev.data, "call_owned") {
+				t.Fatalf("the stream showed the executed call: %s %s", ev.name, ev.data)
+			}
 		}
 		if got := outputText(r.final); got != "Sunny, 21C" {
 			t.Fatalf("answer = %q", got)
@@ -284,8 +301,9 @@ func TestResponsesWithoutTenantNeverExecute(t *testing.T) {
 
 // Ownership is decided turn by turn. The model first calls the tenant's
 // function, which the gateway runs, and then, having its result, calls a tool
-// of the client's. The response ends there: it carries the executed call with
-// its output, and the client's call pending, for the client to run.
+// of the client's. The response ends there, carrying only the client's call,
+// for the client to run: the executed call and its output are not shown (the
+// client would run it again) but stay in the stored response.
 func TestResponsesOwnedTurnThenClientTurn(t *testing.T) {
 	eachResponsesMode(t, func(t *testing.T, stream bool) {
 		r := runOwnershipTurns(t, stream, ownTenantA, [][]string{{"owned"}, {"shell"}, nil}, func(m sqlmock.Sqlmock) {
@@ -305,14 +323,102 @@ func TestResponsesOwnedTurnThenClientTurn(t *testing.T) {
 		}
 		fcs := outputItemsOfType(r.final, "function_call")
 		outs := outputItemsOfType(r.final, "function_call_output")
-		if len(fcs) != 2 || fcs[0]["name"] != "owned" || fcs[1]["name"] != "shell" || fcs[1]["arguments"] != ownCallArguments {
-			t.Fatalf("function_call items = %v", fcs)
+		if len(fcs) != 1 || fcs[0]["name"] != "shell" || fcs[0]["call_id"] != "call_shell" || fcs[0]["arguments"] != ownCallArguments {
+			t.Fatalf("function_call items = %v, want only the client's call", fcs)
 		}
-		if len(outs) != 1 || outs[0]["call_id"] != "call_owned" {
-			t.Fatalf("tool outputs = %v, want only the owned call's", outs)
+		if len(outs) != 0 {
+			t.Fatalf("tool outputs = %v, want none shown", outs)
+		}
+		for _, ev := range r.events {
+			if strings.Contains(ev.data, "call_owned") {
+				t.Fatalf("the stream showed the executed call: %s %s", ev.name, ev.data)
+			}
 		}
 		if got := outputText(r.final); got != "" {
 			t.Fatalf("response carries text from a turn that never ran: %q", got)
 		}
 	})
+}
+
+// The executed call is hidden from the client but not forgotten: a request
+// chained to the response with previous_response_id gives the model the whole
+// conversation, the call the gateway ran and its result included, before the
+// client's own call and the output the client sends for it.
+func TestResponsesExecutedCallsStayInStoredHistory(t *testing.T) {
+	eachResponsesMode(t, func(t *testing.T, stream bool) {
+		r := runOwnershipTurns(t, stream, ownTenantA, [][]string{{"owned"}, {"shell"}, nil}, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
+			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
+			m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+			m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+		})
+		id, _ := r.final["id"].(string)
+		r.provider.mu.Lock()
+		r.provider.unary = nil // the chained turn answers with plain text
+		r.provider.mu.Unlock()
+		r.h.postUnary(t, fmt.Sprintf(`{"model":%q,"stream":false,"previous_response_id":%q,"input":[{"type":"function_call_output","call_id":"call_shell","output":"ok"}]}`, streamModelName, id))
+
+		r.provider.mu.Lock()
+		defer r.provider.mu.Unlock()
+		msgs := r.provider.requests[len(r.provider.requests)-1].Messages
+		var shape []string
+		for _, m := range msgs {
+			switch {
+			case m.Role == gw.RoleAssistant && len(m.ToolCalls) > 0:
+				shape = append(shape, "call:"+m.ToolCalls[0].ID)
+			case m.Role == gw.RoleTool:
+				shape = append(shape, "result:"+m.ToolCallID)
+			}
+		}
+		if want := "call:call_owned,result:call_owned,call:call_shell,result:call_shell"; strings.Join(shape, ",") != want {
+			t.Fatalf("chained history = %v, want %s", shape, want)
+		}
+	})
+}
+
+// When the tenant's functions cannot be listed, a streamed call cannot be
+// known to be the client's until its turn is decided: it is withheld until
+// then and arrives whole, never run.
+func TestResponsesStreamWithheldWhenFunctionsCannotBeListed(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	mock.ExpectQuery(ownListQuery).WithArgs(ownTenantA).WillReturnError(errors.New("connection refused"))
+	mock.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+	unary, chunks := ownTurn("shell")
+	p := &scriptedStream{unary: []gw.ChatCompletionResponse{unary}, turns: [][]gw.ChatResponseChunk{chunks}}
+	h := newStreamHarness(t, p)
+	backend := &liveFunctionBackend{}
+	h.srv.toolLoop = toolloop.NewLoopManagerWithBackend(sqlx.NewDb(db, "sqlmock"), true, backend)
+	tenant := ownTenantA
+	h.tenant.Store(&tenant)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	events := drain(t, h.postStream(t, ctx))
+	acc := &sdkAccumulator{t: t}
+	var deltas []string
+	for _, ev := range events {
+		acc.apply(ev)
+		if ev.name == "response.function_call_arguments.delta" {
+			var m map[string]interface{}
+			_ = json.Unmarshal([]byte(ev.data), &m)
+			d, _ := m["delta"].(string)
+			deltas = append(deltas, d)
+		}
+	}
+	h.inflight.Wait()
+	if acc.terminal != "response.completed" || backend.calls != 0 {
+		t.Fatalf("terminal = %s, runs = %d", acc.terminal, backend.calls)
+	}
+	if fcs := outputItemsOfType(acc.final, "function_call"); len(fcs) != 1 || fcs[0]["name"] != "shell" || fcs[0]["arguments"] != ownCallArguments {
+		t.Fatalf("function_call items = %v", fcs)
+	}
+	if len(deltas) != 1 || deltas[0] != ownCallArguments {
+		t.Fatalf("argument deltas = %q, want the arguments whole, once", deltas)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
 }
