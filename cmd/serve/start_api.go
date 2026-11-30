@@ -1739,6 +1739,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// in the services pod and cannot reach this table).
 		if cookieSessionAuthDB != nil {
 			startDeletedInstanceKeyGuard(ctx, cookieSessionAuthDB, initRes.Primary.RW, time.Minute)
+			// Keys of banned users and suspended organisations: refused at
+			// auth time, revoked in the gateway DB within a minute.
+			startModerationKeyGuard(ctx, cookieSessionAuthDB, initRes.Primary.RW, time.Minute)
 		}
 	}
 
