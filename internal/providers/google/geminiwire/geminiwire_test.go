@@ -77,3 +77,14 @@ func TestParallelToolResultIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestNoArgumentFunctionReplay(t *testing.T) {
+	// A function call without an args field currently decodes to JSON null
+	// in the gateway's tool-call history.
+	call := gw.ToolCall{ID: "call_0", Function: gw.ToolCallFunction{Name: "now", Arguments: "null"}}
+	msgs := []gw.Message{{Role: gw.RoleAssistant, ToolCalls: []gw.ToolCall{call}}, {Role: gw.RoleTool, ToolCallID: call.ID}}
+	turns, _, err := Messages(msgs, GeminiAPI)
+	if err != nil || len(turns) != 2 || turns[0].Parts[0].FunctionCall.Name != "now" {
+		t.Fatalf("replaying no-argument call: turns=%+v err=%v", turns, err)
+	}
+}

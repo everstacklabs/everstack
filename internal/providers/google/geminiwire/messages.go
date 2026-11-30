@@ -87,7 +87,7 @@ func Messages(msgs []gw.Message, dialect Dialect) ([]Content, *Content, error) {
 		for _, call := range m.ToolCalls {
 			var args map[string]any
 			if call.Function.Arguments != "" {
-				if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil || args == nil {
+				if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 					return nil, nil, InvalidRequest("function arguments must be a JSON object")
 				}
 			}
