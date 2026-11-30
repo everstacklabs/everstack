@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"sync"
@@ -136,5 +137,101 @@ func TestPGAssignedCreateStaysOnOwnerAfterLostResponse(t *testing.T) {
 	got, err := repo.GetByID(ctx, row.ID)
 	if err != nil || !got.BillingStartedAt.Valid || got.AgentTarget.String != "runner-a:9090" {
 		t.Fatalf("missing owner or billing start: %v", err)
+	}
+}
+
+type wakeExecutor struct {
+	fakeBackend
+	selections, attempts int
+	runID                string
+	ready                time.Time
+}
+
+func (ex *wakeExecutor) SelectReviveRunner(context.Context) (string, error) {
+	ex.selections++
+	return "runner-b", nil
+}
+func (ex *wakeExecutor) ExecuteAssignedRevive(_ context.Context, id, snapshotRef, archiveRef, runner, runID string) (*sandbox.Instance, error) {
+	if archiveRef != "saved" || runner != "runner-b" || runID != ex.runID {
+		return nil, errors.New("incorrect wake assignment")
+	}
+	ex.attempts++
+	if ex.attempts == 1 {
+		return nil, sandbox.ErrCreateOutcomeUnknown
+	}
+}
+
+func TestPGAssignedReviveReplayWithConcurrentSleep(t *testing.T) {
+	db := pgscratch.New(t, "wake_replay")
+	pgscratch.MustExec(t, db, sandboxInstancesDDL)
+	// Exercise the actual upgrade and rollback against an existing row.
+	seed := NewRepository(db)
+	seedSandbox(t, seed, "sbx_wake", sbxOrgA, StateSleeping)
+	for _, name := range []string{"down.sql", "up.sql"} {
+		s, err := os.ReadFile("../../database/migrations/sql/postgres/sandbox_revive_runner_20261130233000/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pgscratch.MustExec(t, db, string(s))
+	}
+	const id = "sbx_wake"
+	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET backend='firecracker-agent', config='{"machine_class":"linux-cpu"}', create_runner='old-runner', workspace_archive_ref='saved'`)
+	ctx := context.Background()
+	if err := seed.SetDesiredState(ctx, id, DesireRunning); err != nil {
+		t.Fatal(err)
+	}
+	_, runID := runIDOf(t, seed, id)
+	ex := &wakeExecutor{runID: runID, ready: time.Now().UTC().Truncate(time.Microsecond)}
+	var ack Row
+	for attempt := 0; attempt < 3; attempt++ {
+		repo := NewRepository(db)
+		row, err := repo.GetByID(ctx, id)
+		if err != nil || row.WorkspaceRunID != runID || row.WorkspaceArchiveRef.String != "saved" || row.BillingStartedAt.Valid || row.LifecycleState != StateReviving {
+			t.Fatalf("before pass %d: %+v %v", attempt, row, err)
+		}
+		next, err := Step(ctx, ex, row)
+		if attempt == 1 {
+			if !errors.Is(err, sandbox.ErrCreateOutcomeUnknown) {
+				t.Fatalf("uncertain dispatch: %v", err)
+			}
+			if err := repo.RecordFailure(ctx, "", row, err, 1); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attempt == 2 {
+			ack = next
+			if err := repo.SetDesiredState(ctx, id, DesireSleeping); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := repo.ApplyTransition(ctx, "", next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row, err := seed.GetByID(ctx, id)
+	if err != nil || ex.selections != 1 || ex.attempts != 2 || row.LifecycleState != StateStopping || row.WorkspaceRunID == runID || row.ReviveRunner != "" || row.CreateRunner != "runner-b" || row.WorkspaceArchiveRef.Valid || !row.BillingStartedAt.Time.Equal(ex.ready) {
+		t.Fatalf("committed after replay: %+v, selections %d dispatches %d, %v", row, ex.selections, ex.attempts, err)
+	}
+	var cfg sandbox.InstanceConfig
+	if err := json.Unmarshal(row.Config, &cfg); err != nil || cfg.MemoryMB != 2048 || cfg.CPULimit != 2 || cfg.MachineClass != sandbox.LinuxCPUClass {
+		t.Fatalf("metered size after wake: %+v %v", cfg, err)
+	}
+	if err := seed.ApplyTransition(ctx, "", ack); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("stale wake ack applied after run rotation: %v", err)
+	}
+	// A refused stop keeps the original billing window and run identity.
+	next := row
+	next.LifecycleState, next.Status, next.DesiredState, next.OverrideDesired = StateRunning, StateRunning, DesireRunning, true
+	next.BillingStartedAt.Time = ex.ready.Add(time.Hour)
+	if err := seed.ApplyTransition(ctx, "", next); err != nil {
+		t.Fatal(err)
+	}
+	after, err := seed.GetByID(ctx, id)
+	if err != nil || after.WorkspaceRunID != row.WorkspaceRunID || !after.BillingStartedAt.Time.Equal(ex.ready) {
+		t.Fatalf("refused stop reopened the run: %+v %v", after, err)
 	}
 }

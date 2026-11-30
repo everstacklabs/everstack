@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"net"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,14 +25,15 @@ import (
 // FirecrackerBackend implements sandbox.Backend using Firecracker microVMs.
 // Each sandbox gets a dedicated VM with hardware-level KVM isolation.
 type FirecrackerBackend struct {
-	config  FirecrackerConfig
-	pool    *VMPool
-	vms     map[string]*MicroVM // sandbox ID → running VM
-	mu      sync.RWMutex
-	logsMu  sync.RWMutex
-	logs    map[string]*logbuffer.Buffer // sandbox ID → log buffer
-	statsMu sync.Mutex
-	stats   map[string]cpuSample // sandbox ID → previous CPU sample
+	allocationLocks [1024]allocationLock
+	config          FirecrackerConfig
+	pool            *VMPool
+	vms             map[string]*MicroVM // sandbox ID → running VM
+	mu              sync.RWMutex
+	logsMu          sync.RWMutex
+	logs            map[string]*logbuffer.Buffer // sandbox ID → log buffer
+	statsMu         sync.Mutex
+	stats           map[string]cpuSample // sandbox ID → previous CPU sample
 
 	portMu       sync.Mutex
 	portMappings map[string]map[int]*firecrackerPortMapping // sandbox ID -> guest port -> mapping
@@ -102,6 +105,16 @@ func DefaultFirecrackerConfig() FirecrackerConfig {
 
 // New creates a new Firecracker sandbox backend.
 func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
+	return newBackend(context.Background(), cfg, false)
+}
+
+// NewRecovered reattaches surviving allocations before the pool starts booting
+// guests in the same state directory.
+func NewRecovered(ctx context.Context, cfg FirecrackerConfig) (*FirecrackerBackend, error) {
+	return newBackend(ctx, cfg, true)
+}
+
+func newBackend(ctx context.Context, cfg FirecrackerConfig, recoverVMs bool) (*FirecrackerBackend, error) {
 	// Validate pool sizing invariants before anything else — a
 	// MaxSize > MaxTotal misconfig used to silently spin the
 	// replenish loop forever after the hard cap was hit.
@@ -119,7 +132,7 @@ func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
 		return nil, fmt.Errorf("KVM not available: %w", err)
 	}
 
-	pool := NewVMPool(cfg)
+	pool := newVMPool(cfg)
 
 	b := &FirecrackerBackend{
 		config: cfg,
@@ -131,6 +144,12 @@ func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
 		portMappings: make(map[string]map[int]*firecrackerPortMapping),
 	}
 
+	if recoverVMs {
+		if err := b.Recover(ctx); err != nil {
+			return nil, fmt.Errorf("recover runner allocations: %w", err)
+		}
+	}
+	pool.start()
 	logger.WithFields(
 		"binary", cfg.BinaryPath,
 		"kernel", cfg.KernelPath,
@@ -183,7 +202,7 @@ func (b *FirecrackerBackend) TrackedPIDs() []int {
 	return pids
 }
 
-// TrackedIDs returns the set of sandbox IDs currently held in the
+// TrackedIDs returns the set of work directory names currently held in the
 // backend's live map (active VMs + warm pool slots). The workdir
 // reconciler uses this to distinguish "this directory belongs to a
 // live VM" from "this directory is an orphan." Returned as a set so
@@ -191,7 +210,10 @@ func (b *FirecrackerBackend) TrackedPIDs() []int {
 func (b *FirecrackerBackend) TrackedIDs() map[string]struct{} {
 	b.mu.RLock()
 	ids := make(map[string]struct{}, len(b.vms))
-	for id := range b.vms {
+	for id, vm := range b.vms {
+		if vm != nil && vm.workDir != "" {
+			id = filepath.Base(vm.workDir)
+		}
 		ids[id] = struct{}{}
 	}
 	b.mu.RUnlock()
@@ -257,8 +279,28 @@ func (b *FirecrackerBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 	return sl
 }
 
+var allocationHashSeed = maphash.MakeSeed()
+
+// Serialize create, revive and destroy for a sandbox, including guest restore
+// I/O and teardown. A fixed lock table bounds memory across sandbox churn.
+type allocationLock struct {
+	sync.Mutex
+	probeToken string
+}
+
+func (b *FirecrackerBackend) allocationLock(id string) *allocationLock {
+	return &b.allocationLocks[maphash.String(allocationHashSeed, id)%uint64(len(b.allocationLocks))]
+}
+
 // Create provisions a new Firecracker microVM for the sandbox.
 func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
+	lock := b.allocationLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	return b.create(ctx, id, config)
+}
+
+func (b *FirecrackerBackend) create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
 	b.mu.Lock()
 
 	// A gateway may have lost the original create response. The allocation ID
@@ -497,6 +539,12 @@ func (b *FirecrackerBackend) ListFiles(ctx context.Context, id string, path stri
 // on an otherwise-idle node — visible on dev clusters after just a
 // handful of sandbox cycles.
 func (b *FirecrackerBackend) Destroy(ctx context.Context, id string) error {
+	lock := b.allocationLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	// Invalidate streams that passed their gateway generation check before
+	// this destroy but have not reached the runner yet.
+	lock.probeToken = ""
 	b.mu.Lock()
 	vm, ok := b.vms[id]
 	if ok {

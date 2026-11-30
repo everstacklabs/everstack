@@ -17,6 +17,9 @@ service FirecrackerAgent {
   rpc CreateSandbox(CreateSandboxRequest) returns (SandboxInstance);
   // Older runners reject this method before allocating anything.
   rpc CreateAssignedSandbox(CreateAssignedSandboxRequest) returns (SandboxInstance);
+  // The first frame carries the assignment, followed by the workspace archive.
+  rpc ReviveAssignedSandbox(stream ReviveChunk) returns (ReviveResult);
+  rpc CheckAssignedRevive(CreateAssignedSandboxRequest) returns (ReviveResult);
 
   // Exec runs a command inside a running microVM.
   rpc Exec(ExecRequest) returns (ExecResult);
@@ -467,6 +470,24 @@ message SnapshotChunk {
   bytes data = 1;
 }
 
+message ReviveChunk {
+  CreateAssignedSandboxRequest assignment = 1;
+  bytes data = 2;
+  string probe_token = 3;
+  // Header only. Zero selects a fresh workspace.
+  int64 archive_size = 4;
+}
+
+message ReviveResult {
+  // Absent when the allocation does not exist on the assigned runner.
+  SandboxInstance instance = 1;
+  // Zero while the workspace is still being restored.
+  int64 ready_unix_nano = 2;
+  double cpu_limit = 3;
+  int64 memory_mb = 4;
+  string probe_token = 5;
+}
+
 message RestoreChunk {
   // First frame: sandbox_id + dest_path are required. Subsequent
   // frames may leave them empty; the server reads them only from the
@@ -493,6 +514,7 @@ message NodeInfoResponse {
   int32 max_total = 5;
   int64 timestamp_unix = 6;
   bool assigned_create = 7;
+  bool assigned_revive = 8;
 }
 
 // NodeHealth is the host's self-reported pressure signal. Returned by

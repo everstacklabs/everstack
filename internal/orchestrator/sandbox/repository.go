@@ -28,10 +28,12 @@ import (
 )
 
 // Row is the reconciler's view of a sandbox row. Mirrors the columns
-// the state machine cares about. Other columns (config, image, name,
+// the state machine cares about. Other columns (image, name,
 // created_at, etc.) are read-only here — they're set at insert time
 // and never re-written by the reconciler.
 type Row struct {
+	ReviveRunner      string         `db:"revive_runner"`
+	WorkspaceRunID    string         `db:"workspace_run_id"`
 	CreateRunner      string         `db:"create_runner"`
 	CreateFingerprint string         `db:"create_fingerprint"`
 	Incarnation       string         `db:"workspace_incarnation"`
@@ -81,6 +83,9 @@ type Row struct {
 	// step ran (a wake during a stop) is not overwritten by the claimed
 	// copy. Not a column.
 	OverrideDesired bool `db:"-"`
+	// Actual host-reported size for the assigned wake being committed.
+	RevivedCPU      float64 `db:"-"`
+	RevivedMemoryMB int64   `db:"-"`
 	// Notice is a customer-facing reason Step attaches to a transition.
 	// Not a column: ApplyTransition writes it to error_reason (and stamps
 	// error_at) for this transition only; empty clears both as before.
@@ -562,6 +567,10 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    desired_state       = nxt.eff,
 		    container_id        = $5,
 		    agent_target        = $6,
+		    config = CASE WHEN $2::text = 'running' AND $16::text <> ''
+		        THEN si.config || jsonb_build_object('cpu_limit', $17::double precision, 'memory_mb', $18::bigint)
+		        ELSE si.config END,
+		    revive_runner       = CASE WHEN $2::text = 'reviving' AND si.lifecycle_state = 'reviving' THEN COALESCE(NULLIF(si.revive_runner, ''), $16::text) ELSE '' END,
 		    create_runner       = CASE WHEN si.create_runner = '' OR si.lifecycle_state = 'reviving' THEN $15 ELSE si.create_runner END,
 		    error               = $7,
 		    reconcile_after     = CASE WHEN nxt.state <> $2::text THEN NOW() ELSE $8 END,
@@ -571,7 +580,7 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    -- Forward progress clears the auto-recovery counter: any
 		    -- successful transition (incl. error→reviving→running) means
 		    -- the row is healthy again, so a future death starts clean.
-		    recovery_attempts   = 0,
+		    recovery_attempts   = CASE WHEN $2::text = 'reviving' AND si.lifecycle_state = 'reviving' THEN si.recovery_attempts ELSE 0 END,
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
 		    error_reason        = NULLIF($13::text, ''),
@@ -585,12 +594,12 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		        WHEN $2::text = 'running'  THEN NULL
 		        ELSE si.archived_at END,
 		    billing_started_at = CASE
-		        WHEN $2::text = 'running' AND si.lifecycle_state IS DISTINCT FROM 'running'
+		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving')
 		            THEN COALESCE($12, NOW())
 		        WHEN $2::text IN ('sleeping', 'archived', 'terminated') THEN NULL
 		        ELSE si.billing_started_at END,
 		    billing_ended_at = CASE
-		        WHEN $2::text = 'running' AND si.lifecycle_state IS DISTINCT FROM 'running' THEN NULL
+		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving') THEN NULL
 		        WHEN $2::text IN ('sleeping', 'archived', 'terminated') THEN NULL
 		        ELSE si.billing_ended_at END,
 		    last_used_at        = CASE WHEN $2::text = 'running' THEN NOW() ELSE si.last_used_at END,
@@ -598,14 +607,24 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    -- tarballs uploaded by this run's stop are told apart from the
 		    -- one the wake consumed and from any earlier run.
 		    workspace_run_id    = CASE
-		        WHEN nxt.state = 'running' AND si.lifecycle_state IS DISTINCT FROM 'running'
+		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving')
 		            THEN gen_random_uuid()::text
 		        ELSE si.workspace_run_id END,
 		    updated_at          = NOW()
 		FROM nxt
 		WHERE si.id = nxt.id AND ($11 = '' OR si.reconcile_locked_by = $11)
+		  AND ($2::text <> 'running' OR $16::text = '' OR
+		       (si.lifecycle_state = 'reviving' AND si.revive_runner = $16 AND si.workspace_run_id = $19))
 		RETURNING si.lifecycle_state`
 	var committedState string
+	err = tx.QueryRowxContext(ctx, q,
+		next.ID, next.LifecycleState, next.Status, next.DesiredState,
+		next.ContainerID, next.AgentTarget, next.Error,
+		next.ReconcileAfter,
+		next.WorkspaceSnapshotRef, next.WorkspaceArchiveRef,
+		leaderID, next.BillingStartedAt, next.Notice, next.OverrideDesired, next.CreateRunner, next.ReviveRunner,
+		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID,
+	).Scan(&committedState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrLeaseLost
 	}

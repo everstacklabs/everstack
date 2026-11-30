@@ -409,11 +409,45 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		}
 
 	case StateReviving:
-		// ExecuteRevive recreates the VM AND restores /workspace from the
-		// local tarball, or from object storage when the row was
-		// archived. Config parsing lives in the executor (it loads the
-		// saved config from the DB row itself).
-		inst, err := ex.ExecuteRevive(ctx, row.ID, row.WorkspaceSnapshotRef.String, row.WorkspaceArchiveRef.String)
+		var inst *sandbox.Instance
+		cfg, err := unmarshalConfig(row.Config)
+		if err != nil {
+			return row, err
+		}
+		if row.Backend == "firecracker-agent" && cfg.MachineClass == sandbox.LinuxCPUClass {
+			fleet, ok := ex.(interface {
+				SelectReviveRunner(context.Context) (string, error)
+				ExecuteAssignedRevive(ctx context.Context, id, snapshotRef, archiveRef, runner, allocationID string) (*sandbox.Instance, error)
+			})
+			if !ok || row.WorkspaceRunID == "" {
+				return row, fmt.Errorf("%w: assigned revive unavailable", sandbox.ErrCreateOutcomeUnknown)
+			}
+			if row.ReviveRunner == "" {
+				if row.DesiredState == DesireTerminated {
+					next := row
+					next.LifecycleState, next.Status = StateTerminating, StateTerminating
+					next.ReconcileAfter = time.Now()
+					return next, nil
+				}
+				if row.DesiredState == DesireSleeping {
+					next := row
+					next.LifecycleState, next.Status = StateSleeping, "stopped"
+					next.ReconcileAfter = parkUntil(24 * time.Hour)
+					return next, nil
+				}
+				node, err := fleet.SelectReviveRunner(ctx)
+				if err != nil || node == "" {
+					return row, fmt.Errorf("%w: select revive runner: %v", sandbox.ErrCreateOutcomeUnknown, err)
+				}
+				next := row
+				next.ReviveRunner = node
+				next.ReconcileAfter = time.Now()
+				return next, nil
+			}
+			inst, err = fleet.ExecuteAssignedRevive(ctx, row.ID, row.WorkspaceSnapshotRef.String, row.WorkspaceArchiveRef.String, row.ReviveRunner, row.WorkspaceRunID)
+		} else {
+			inst, err = ex.ExecuteRevive(ctx, row.ID, row.WorkspaceSnapshotRef.String, row.WorkspaceArchiveRef.String)
+		}
 		if err != nil {
 			if we, ok := sandbox.AsWorkspaceError(err); ok && errors.Is(err, sandbox.ErrWorkspaceRestoreFailed) {
 				// Permanent: retrying cannot bring the data back, and
@@ -432,6 +466,12 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 			return row, fmt.Errorf("reviving: ExecuteRevive: %w", err)
 		}
 		next := row
+		if row.ReviveRunner != "" {
+			if inst == nil || inst.RunnerNode != row.ReviveRunner || inst.BillingStartedAt.IsZero() {
+				return row, fmt.Errorf("%w: missing assigned wake receipt", sandbox.ErrCreateOutcomeUnknown)
+			}
+			next.RevivedCPU, next.RevivedMemoryMB = inst.Config.CPULimit, inst.Config.MemoryMB
+		}
 		next.LifecycleState = StateRunning
 		next.Status = StateRunning
 		if inst != nil {

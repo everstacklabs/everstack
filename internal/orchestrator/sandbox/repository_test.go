@@ -81,7 +81,7 @@ func TestApplyTransitionMaintainsLifecycleTimestamps(t *testing.T) {
 			"leader-1",
 			sql.NullTime{},
 			"",
-			false, next.CreateRunner,
+			false, next.CreateRunner, next.ReviveRunner, next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}).AddRow(next.LifecycleState))
 	mock.ExpectCommit()
@@ -114,7 +114,7 @@ func TestApplyTransitionWritesNoticeToErrorReason(t *testing.T) {
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			"saved workspace is missing", false, next.CreateRunner,
+			"saved workspace is missing", false, next.CreateRunner, next.ReviveRunner, next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}).AddRow("error"))
 	mock.ExpectCommit()
@@ -145,6 +145,8 @@ func TestApplyTransitionStartsNewBillingWindowWhenSandboxRuns(t *testing.T) {
 	next.BillingStartedAt = sql.NullTime{Time: time.Now().UTC(), Valid: true}
 
 	mock.ExpectBegin()
+	mock.ExpectQuery(`(?s)UPDATE sandbox_instances.*billing_started_at\s*=\s*CASE.*WHEN \$2::text = 'running' AND si.lifecycle_state IN \('creating', 'reviving'\)\s+THEN COALESCE\(\$12, NOW\(\)\).*WHEN \$2::text IN \('sleeping', 'archived', 'terminated'\) THEN NULL.*billing_ended_at\s*=\s*CASE.*WHEN \$2::text = 'running' AND si.lifecycle_state IN \('creating', 'reviving'\) THEN NULL.*updated_at\s*=\s*NOW\(\)`).
+		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}).AddRow("running"))
 	mock.ExpectCommit()
 
 	if err := repo.ApplyTransition(context.Background(), "leader-1", next); err != nil {

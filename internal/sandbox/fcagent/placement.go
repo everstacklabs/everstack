@@ -16,6 +16,14 @@ import (
 // Node names identify hosts across endpoint changes. Only a runner implementing
 // the fenced create RPC may receive an explicit Linux CPU placement.
 func (b *FCAgentBackend) SelectCreateRunner(ctx context.Context) (string, error) {
+	return b.selectRunner(ctx, false)
+}
+
+func (b *FCAgentBackend) SelectReviveRunner(ctx context.Context) (string, error) {
+	return b.selectRunner(ctx, true)
+}
+
+func (b *FCAgentBackend) selectRunner(ctx context.Context, revive bool) (string, error) {
 	node, _, err := TryEach(b.lb, ctx, func(ctx context.Context, target string, cli fcpb.FirecrackerAgentClient) (string, bool, error) {
 		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
@@ -23,7 +31,7 @@ func (b *FCAgentBackend) SelectCreateRunner(ctx context.Context) (string, error)
 		if err != nil {
 			return "", true, err
 		}
-		if !info.GetAssignedCreate() || info.GetNodeName() == "" {
+		if (revive && !info.GetAssignedRevive()) || !info.GetAssignedCreate() || info.GetNodeName() == "" {
 			return "", true, errors.New("runner does not support assigned creates")
 		}
 		health, err := cli.GetNodeHealth(probe, &fcpb.Empty{})
@@ -39,6 +47,24 @@ func (b *FCAgentBackend) SelectCreateRunner(ctx context.Context) (string, error)
 }
 
 func (b *FCAgentBackend) createAssigned(ctx context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error) {
+	cli, target, err := b.assignedClient(ctx, cfg.CreateRunner, false)
+	if err != nil {
+		return nil, err
+	}
+	out, err := cli.CreateAssignedSandbox(ctx, &fcpb.CreateAssignedSandboxRequest{Id: id, Config: configToProto(cfg), ExpectedNode: cfg.CreateRunner, AllocationId: cfg.AllocationID})
+	if err != nil {
+		return nil, fmt.Errorf("%w on %s: %w", sandbox.ErrCreateOutcomeUnknown, cfg.CreateRunner, err)
+	}
+	if out.GetId() != id || out.GetNodeName() != cfg.CreateRunner {
+		return nil, fmt.Errorf("%w: runner returned a different allocation", sandbox.ErrCreateOutcomeUnknown)
+	}
+	b.setRoute(id, target)
+	inst := instanceFromProto(out, cfg)
+	inst.AgentTarget = target
+	return inst, nil
+}
+
+func (b *FCAgentBackend) assignedClient(ctx context.Context, node string, revive bool) (fcpb.FirecrackerAgentClient, string, error) {
 	for _, target := range b.discovery.Targets() {
 		cli, err := b.discovery.Client(target)
 		if err != nil {
@@ -47,22 +73,12 @@ func (b *FCAgentBackend) createAssigned(ctx context.Context, id string, cfg sand
 		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 		info, err := cli.NodeInfo(probe, &fcpb.Empty{})
 		cancel()
-		if err != nil || info.GetNodeName() != cfg.CreateRunner || !info.GetAssignedCreate() {
+		if err != nil || info.GetNodeName() != node || !info.GetAssignedCreate() || (revive && !info.GetAssignedRevive()) {
 			continue
 		}
-		out, err := cli.CreateAssignedSandbox(ctx, &fcpb.CreateAssignedSandboxRequest{Id: id, Config: configToProto(cfg), ExpectedNode: cfg.CreateRunner, AllocationId: cfg.AllocationID})
-		if err != nil {
-			return nil, fmt.Errorf("%w on %s: %w", sandbox.ErrCreateOutcomeUnknown, cfg.CreateRunner, err)
-		}
-		if out.GetId() != id || out.GetNodeName() != cfg.CreateRunner {
-			return nil, fmt.Errorf("%w: runner returned a different allocation", sandbox.ErrCreateOutcomeUnknown)
-		}
-		b.setRoute(id, target)
-		inst := instanceFromProto(out, cfg)
-		inst.AgentTarget = target
-		return inst, nil
+		return cli, target, nil
 	}
-	return nil, fmt.Errorf("%w: runner %q is unavailable", sandbox.ErrCreateOutcomeUnknown, cfg.CreateRunner)
+	return nil, "", fmt.Errorf("%w: runner %q is unavailable", sandbox.ErrCreateOutcomeUnknown, node)
 }
 
 // RemoteSandboxMissing requires the recorded owner and all discovered peers to

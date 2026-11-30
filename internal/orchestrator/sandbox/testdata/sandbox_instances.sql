@@ -50,6 +50,7 @@ CREATE TABLE sandbox_instances (
     recovery_attempts integer DEFAULT 0 NOT NULL,
     billing_started_at timestamp with time zone,
     billing_ended_at timestamp with time zone,
+    revive_runner text DEFAULT '' NOT NULL,
     create_runner text DEFAULT '' NOT NULL,
     create_fingerprint text DEFAULT '' NOT NULL,
     workspace_incarnation text DEFAULT gen_random_uuid()::text NOT NULL,
