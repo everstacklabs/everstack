@@ -432,9 +432,8 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 						}}
 						nextToolID++
 						chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
-							Index:        0,
-							Delta:        msg,
-							FinishReason: "tool_calls",
+							Index: 0,
+							Delta: msg,
 						})
 					}
 				}
@@ -443,6 +442,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 			// Gemini also sends terminal candidates with no content parts,
 			// and a blocked prompt arrives as promptFeedback alone.
 			if finish := partial.finishReason(); finish != "" {
+				if finish == "stop" && nextToolID > 0 {
+					finish = "tool_calls"
+				}
 				sawFinish = true
 				chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{Index: 0, Delta: gw.Message{Role: gw.RoleAssistant}, FinishReason: finish})
 			}

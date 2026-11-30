@@ -198,6 +198,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	reader := bufio.NewReader(resp.Body)
 	sawFinish := false
+	nextToolID := 0
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -216,8 +217,14 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				}
 				continue
 			}
-			chunk := chunkFromVertex(partial, req.Model)
+			chunk := chunkFromVertex(partial, req.Model, nextToolID)
+			if len(chunk.Choices) > 0 {
+				nextToolID += len(chunk.Choices[0].Delta.ToolCalls)
+			}
 			if finish := partial.finishReason(); finish != "" {
+				if finish == "stop" && nextToolID > 0 {
+					finish = "tool_calls"
+				}
 				sawFinish = true
 				if len(chunk.Choices) == 0 {
 					chunk.Choices = []gw.ChoiceDelta{{Index: 0, Delta: gw.Message{Role: gw.RoleAssistant}}}
@@ -479,7 +486,7 @@ func resolveModelPath(model string) string {
 }
 
 func toGatewayResponse(resp vertexResponse, model string) gw.ChatCompletionResponse {
-	chunk := chunkFromVertex(resp, model)
+	chunk := chunkFromVertex(resp, model, 0)
 	message := gw.Message{Role: gw.RoleAssistant}
 	finishReason := resp.finishReason()
 	if len(chunk.Choices) > 0 {
@@ -498,18 +505,19 @@ func toGatewayResponse(resp vertexResponse, model string) gw.ChatCompletionRespo
 	return gw.ChatCompletionResponse{ID: fmt.Sprintf("vertex-%d", time.Now().UnixNano()), Created: time.Now().UTC(), Model: model, Choices: []gw.Choice{{Index: 0, Message: message, FinishReason: finishReason}}, Usage: usage}
 }
 
-func chunkFromVertex(resp vertexResponse, model string) gw.ChatResponseChunk {
+func chunkFromVertex(resp vertexResponse, model string, nextToolID int) gw.ChatResponseChunk {
 	chunk := gw.ChatResponseChunk{ID: fmt.Sprintf("vertex-%d", time.Now().UnixNano()), Created: time.Now().UTC(), Model: model}
 	if len(resp.Candidates) > 0 {
 		var content string
 		var toolCalls []gw.ToolCall
-		for i, part := range resp.Candidates[0].Content.Parts {
+		for _, part := range resp.Candidates[0].Content.Parts {
 			if part.Text != "" {
 				content += part.Text
 			}
 			if part.FunctionCall != nil {
 				argsJSON, _ := json.Marshal(part.FunctionCall.Args)
-				toolCalls = append(toolCalls, gw.ToolCall{ID: fmt.Sprintf("call_%d", i), Type: "function", Function: gw.ToolCallFunction{Name: part.FunctionCall.Name, Arguments: string(argsJSON)}})
+				toolCalls = append(toolCalls, gw.ToolCall{ID: fmt.Sprintf("call_%d", nextToolID), Type: "function", Function: gw.ToolCallFunction{Name: part.FunctionCall.Name, Arguments: string(argsJSON)}})
+				nextToolID++
 			}
 		}
 		msg := gw.Message{Role: gw.RoleAssistant, ToolCalls: toolCalls}

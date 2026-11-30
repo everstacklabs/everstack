@@ -254,3 +254,26 @@ func TestStreamFinishesNormallyAndOnBlockedPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamParallelToolCalls(t *testing.T) {
+	body := "data: " + `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"weather","args":{}}}]}}]}` + "\n\n" +
+		"data: " + `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"time","args":{}}}]}}]}` + "\n\n" +
+		"data: " + `{"candidates":[{"finishReason":"STOP"}]}` + "\n\n"
+	srv := fakeGemini(t, 200, body, nil)
+	p := NewProvider(Config{BaseURL: srv.URL, APIKey: "k"})
+	var ids, finishes []string
+	err := p.ChatStream(context.Background(), gw.ChatCompletionRequest{Model: "gemini", Messages: []gw.Message{gw.NewMessage(gw.RoleUser, gw.Text("weather and time"))}}, func(chunk gw.ChatResponseChunk) error {
+		for _, choice := range chunk.Choices {
+			for _, call := range choice.Delta.ToolCalls {
+				ids = append(ids, call.ID)
+			}
+			if choice.FinishReason != "" {
+				finishes = append(finishes, choice.FinishReason)
+			}
+		}
+		return nil
+	})
+	if err != nil || len(ids) != 2 || ids[0] == "" || ids[1] == "" || ids[0] == ids[1] || len(finishes) != 1 || finishes[0] != "tool_calls" {
+		t.Fatalf("ids=%v finish reasons=%v error=%v", ids, finishes, err)
+	}
+}
