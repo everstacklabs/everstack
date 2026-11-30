@@ -63,6 +63,11 @@ type ModerationTargets struct {
 	SuspendedOrganizations []string
 	// SuspendedInstances are every managed instance of those organisations.
 	SuspendedInstances []string
+	// MissingTables names the moderation tables the platform database does
+	// not have. Missing means nobody is banned or suspended, which is right
+	// on a self-hosted gateway and a misconfiguration on a managed one, so
+	// the snapshot logs it.
+	MissingTables []string
 }
 
 // Empty reports whether nothing is banned or suspended.
@@ -110,6 +115,9 @@ func LoadModerationTargets(ctx context.Context, platformDB *sqlx.DB) (Moderation
 			return t, fmt.Errorf("look up %s: %w", name, err)
 		}
 		exists[name] = ok
+		if !ok && (name == "everstack.user_bans" || name == "everstack.organization_suspensions") {
+			t.MissingTables = append(t.MissingTables, name)
+		}
 	}
 	if exists[`identity."user"`] && exists["everstack.identity_links"] {
 		principalsQuery = `
@@ -199,6 +207,10 @@ type ModerationSnapshot struct {
 	platformDB, gatewayDB *sqlx.DB
 	state                 atomic.Pointer[moderationState]
 	neverLoadedLogged     atomic.Bool
+	// lastSummary is the last logged "tenants/keys/users/missing" summary;
+	// a change is logged so an empty snapshot caused by a wrong database or
+	// a missing migration is visible, not silent.
+	lastSummary atomic.Pointer[string]
 }
 
 // NewModerationSnapshot reads bans and suspensions from platformDB and the
@@ -229,7 +241,24 @@ func (m *ModerationSnapshot) Refresh(ctx context.Context) error {
 		users:    setOf(targets.BannedPrincipals),
 		loadedAt: time.Now(),
 	})
+	m.logIfChanged(targets.MissingTables)
 	return nil
+}
+
+func (m *ModerationSnapshot) logIfChanged(missing []string) {
+	tenants, keys, users := m.Size()
+	summary := fmt.Sprintf("%d/%d/%d/%s", tenants, keys, users, strings.Join(missing, ","))
+	if prev := m.lastSummary.Load(); prev != nil && *prev == summary {
+		return
+	}
+	m.lastSummary.Store(&summary)
+	fields := []interface{}{"refused_tenants", tenants, "refused_keys", keys, "refused_users", users}
+	if len(missing) > 0 {
+		logger.WithFields(append(fields, "missing_tables", strings.Join(missing, ","))...).
+			Warn("tenantlive: moderation tables missing in the platform database; nobody is treated as banned or suspended")
+		return
+	}
+	logger.WithFields(fields...).Info("tenantlive: moderation snapshot changed")
 }
 
 // Loaded reports whether a snapshot has ever loaded.
