@@ -139,7 +139,8 @@ func TestResponsesCodexRequestDecodes(t *testing.T) {
 			for _, tool := range req.GetTools() {
 				got = append(got, tool.GetType()+":"+tool.GetFunction().GetName())
 			}
-			if want := "function:shell,namespace:,web_search:"; strings.Join(got, ",") != want {
+			// The namespace's function is offered under its flattened name.
+			if want := "function:shell,function:mcp__docs__search,web_search:"; strings.Join(got, ",") != want {
 				t.Fatalf("tools = %v, want %s", got, want)
 			}
 			assertOneUserMessage(t, req, "hi")
@@ -219,7 +220,7 @@ func TestResponsesCodexToolListDecodes(t *testing.T) {
 	for _, tool := range rec.last(t).GetTools() {
 		got = append(got, tool.GetType()+":"+tool.GetFunction().GetName())
 	}
-	if want := "function:shell,namespace:,web_search:,function:update_plan"; strings.Join(got, ",") != want {
+	if want := "function:shell,function:mcp__docs__search,web_search:,function:update_plan"; strings.Join(got, ",") != want {
 		t.Fatalf("tools = %v, want %s", got, want)
 	}
 }

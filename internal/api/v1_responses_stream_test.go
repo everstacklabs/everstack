@@ -395,7 +395,7 @@ func TestResponsesNativeCallersKeepProtoStream(t *testing.T) {
 func TestResponsesBufferedSkipsDeltaFrames(t *testing.T) {
 	body := []byte(respFrameInProgress + respFrameCompleted +
 		`{"result":{"id":"resp_1","object":"response","delta":{"item_id":"msg_1","content_delta":"x"}}}` + "\n")
-	out, ok := protoResponseStreamToOpenAI(body)
+	out, ok := protoResponseStreamToOpenAI(body, nil)
 	if !ok || !strings.Contains(string(out), `"status":"completed"`) || !strings.Contains(string(out), `"hello"`) {
 		t.Fatalf("buffered response = %s (ok=%v)", out, ok)
 	}

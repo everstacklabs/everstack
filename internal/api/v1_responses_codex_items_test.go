@@ -75,7 +75,9 @@ func TestResponsesToolOutputContentArrayArrivesAsText(t *testing.T) {
 					t.Fatalf("status %d: %s", resp.Code, resp.Body.String())
 				}
 				in := rec.last(t).GetInput()
-				if len(in) != 3 || in[2].GetType() != typ || in[2].GetCallId() != "c1" || in[2].GetOutput() != tc.want {
+				// custom_tool_call_output is the output of a custom tool, which
+				// the model was offered as a function: it arrives as one.
+				if len(in) != 3 || in[2].GetType() != "function_call_output" || in[2].GetCallId() != "c1" || in[2].GetOutput() != tc.want {
 					t.Fatalf("input = %v, want output %q", in, tc.want)
 				}
 			})
@@ -94,7 +96,8 @@ func TestResponsesToolOutputStringUnchanged(t *testing.T) {
 }
 
 // Codex replays reasoning items, and lists custom and namespace tools next
-// to its functions. They decode and reach the handler with their type kept.
+// to its functions. The reasoning item decodes and keeps its type; the
+// custom tool and the namespace's function are offered as functions.
 func TestResponsesCodexReasoningAndToolKindsReachTheHandler(t *testing.T) {
 	v1, _, rec := realGatewayChain(t)
 	body := codexBody(true, `[`+codexWeatherTool+`,{"type":"custom","name":"apply_patch","format":{"type":"grammar","syntax":"lark","definition":"start: x"}},{"type":"namespace","name":"mcp__docs","tools":[{"type":"function","name":"search","parameters":{"type":"object"}}]}]`,
@@ -113,7 +116,7 @@ func TestResponsesCodexReasoningAndToolKindsReachTheHandler(t *testing.T) {
 	for _, tool := range req.GetTools() {
 		kinds = append(kinds, tool.GetType()+":"+tool.GetFunction().GetName())
 	}
-	if want := "function:get_weather,custom:,namespace:"; strings.Join(kinds, ",") != want {
+	if want := "function:get_weather,function:apply_patch,function:mcp__docs__search"; strings.Join(kinds, ",") != want {
 		t.Fatalf("tools = %v, want %s", kinds, want)
 	}
 }

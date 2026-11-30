@@ -59,7 +59,7 @@ func WrapWithSSENegotiationWith(next http.Handler, selectFormat func(*http.Reque
 		w.Header().Set("X-Accel-Buffering", "no")
 
 		// Wrap ResponseWriter to transform newline-delimited JSON to SSE events
-		sseW := &sseWriter{ResponseWriter: w, buf: make([]byte, 0, 4096), format: format}
+		sseW := &sseWriter{ResponseWriter: w, buf: make([]byte, 0, 4096), format: format, names: ResponsesToolNamesFrom(r.Context())}
 		next.ServeHTTP(sseW, r)
 		sseW.flushPending()
 	})
@@ -92,6 +92,8 @@ type sseWriter struct {
 	// responses carries the OpenAI Responses event state when format is
 	// SSEFormatOpenAIResponses.
 	responses *responsesStreamState
+	// names is the request's Responses tool mapping, if any.
+	names *ResponsesToolNames
 
 	// passthrough is set when the downstream answered with an error status
 	// before streaming began (a refused key, a spend block, a grpc-gateway
@@ -446,7 +448,7 @@ func (s *sseWriter) flushPending() {
 // implies, each as "event: <name>" plus its JSON data, and flushes them.
 func (s *sseWriter) writeResponsesEvents(line string) error {
 	if s.responses == nil {
-		s.responses = &responsesStreamState{}
+		s.responses = &responsesStreamState{names: s.names}
 	}
 	for _, ev := range s.responses.events(line) {
 		if _, err := s.ResponseWriter.Write([]byte("event: " + ev.name + "\ndata: ")); err != nil {

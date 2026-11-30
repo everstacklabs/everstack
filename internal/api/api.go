@@ -921,6 +921,7 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 
 	// Read the body once to learn whether the caller wants a stream.
 	streamWanted := false
+	var responsesNames *httpmw.ResponsesToolNames
 	if (isChat || isResponses) && r2.Body != nil {
 		if b, err := io.ReadAll(r2.Body); err == nil {
 			_ = r2.Body.Close()
@@ -928,6 +929,13 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 			if json.Unmarshal(b, &m) == nil {
 				if s, ok := m["stream"].(bool); ok && s {
 					streamWanted = true
+				}
+				if isResponses {
+					// One mapping for both directions: the request
+					// transform offers the tools through it and the
+					// response conversion maps the calls back.
+					responsesNames = httpmw.BuildResponsesToolNames(m["tools"])
+					r2 = r2.WithContext(httpmw.WithResponsesToolNames(r2.Context(), responsesNames))
 				}
 				// OpenAI defines an absent (or null) `stream` as false. The
 				// native handler instead falls back to the instance's
@@ -965,7 +973,7 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 			// Same path for the Responses API, in its own event format
 			// (the chat chunk format cannot carry a response object).
 			r2.Header.Set("X-SSE-Format", httpmw.SSEFormatOpenAIResponses)
-			sniff.convert = protoResponseStreamToOpenAI
+			sniff.convert = func(body []byte) ([]byte, bool) { return protoResponseStreamToOpenAI(body, responsesNames) }
 			sniff.convertErr = protoResponseStreamErrorToOpenAI
 		}
 		next.ServeHTTP(sniff, r2)
@@ -996,7 +1004,7 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 				body, status = conv, mapped
 			}
 		case isResponses:
-			if conv, ok := protoResponseStreamToOpenAI(body); ok {
+			if conv, ok := protoResponseStreamToOpenAI(body, responsesNames); ok {
 				body = conv
 			} else if conv, mapped, ok := protoResponseStreamErrorToOpenAI(body, status); ok {
 				body, status = conv, mapped
@@ -1528,7 +1536,14 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 	if err := json.Unmarshal(bodyBytes, &reqData); err != nil {
 		return restore(bodyBytes)
 	}
-	modified := normalizeToolChoice(reqData)
+	modified := false
+	// On the OpenAI-compatible surface, namespace and custom tools and the
+	// items that replay their calls become the functions the model is
+	// offered (see httpmw.ResponsesToolNames). This runs first, so what it
+	// produces is normalized below like any other function tool or item.
+	if httpmw.ResponsesToolNamesFrom(r.Context()).RewriteRequest(reqData) {
+		modified = true
+	}
 	switch input := reqData["input"].(type) {
 	case string:
 		reqData["input"] = []interface{}{map[string]interface{}{
