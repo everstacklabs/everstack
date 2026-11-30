@@ -241,36 +241,36 @@ function OutcomesPage() {
       </div>
 
       <TooltipProvider>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {valueState === 'error' ? (
-          <OutcomesError onRetry={retry} />
-        ) : empty ? (
-          <OutcomesEmpty
-            agentLabel={agentId ? (agentName ?? agentId) : undefined}
-            previousRuns={toNumber(data?.previous.dashboard?.totalEvaluations)}
-            onClearAgent={() => updateSearch({ agent: 'all' })}
-          />
-        ) : tab === 'overview' ? (
-          <OverviewTab ctx={ctx} summary={data} valueState={valueState} rows={rows} onRetry={retry} />
-        ) : valueState === 'loading' ? (
-          <SkeletonGrid count={6} height={220} />
-        ) : tab === 'trends' ? (
-          <TrendsTab ctx={ctx} rows={rows} valueState={valueState} onRetry={retry} />
-        ) : (
-          <ScoreExplorerTab
-            ctx={ctx}
-            rows={rows}
-            search={search.q ?? ''}
-            category={search.category as Parameters<typeof ScoreExplorerTab>[0]['category']}
-            sort={search.sort}
-            selected={search.score}
-            onSearchChange={(value) => updateSearch({ q: value || undefined })}
-            onCategoryChange={(value) => updateSearch({ category: value })}
-            onSortChange={(value) => updateSearch({ sort: value })}
-            onSelect={(name) => updateSearch({ score: name })}
-          />
-        )}
-      </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {valueState === 'error' ? (
+            <OutcomesError onRetry={retry} />
+          ) : empty ? (
+            <OutcomesEmpty
+              agentLabel={agentId ? (agentName ?? agentId) : undefined}
+              previousRuns={toNumber(data?.previous.dashboard?.totalEvaluations)}
+              onClearAgent={() => updateSearch({ agent: 'all' })}
+            />
+          ) : tab === 'overview' ? (
+            <OverviewTab ctx={ctx} summary={data} valueState={valueState} rows={rows} onRetry={retry} />
+          ) : valueState === 'loading' ? (
+            <SkeletonGrid count={6} height={220} />
+          ) : tab === 'trends' ? (
+            <TrendsTab ctx={ctx} rows={rows} valueState={valueState} onRetry={retry} />
+          ) : (
+            <ScoreExplorerTab
+              ctx={ctx}
+              rows={rows}
+              search={search.q ?? ''}
+              category={search.category as Parameters<typeof ScoreExplorerTab>[0]['category']}
+              sort={search.sort}
+              selected={search.score}
+              onSearchChange={(value) => updateSearch({ q: value || undefined })}
+              onCategoryChange={(value) => updateSearch({ category: value })}
+              onSortChange={(value) => updateSearch({ sort: value })}
+              onSelect={(name) => updateSearch({ score: name })}
+            />
+          )}
+        </div>
       </TooltipProvider>
     </div>
   )

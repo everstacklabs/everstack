@@ -4,6 +4,7 @@ import {
   MIN_SAMPLES,
   buildScoreRows,
   formatPoints,
+  formatScore,
   headlineDef,
   headlineSample,
   movers,
@@ -152,6 +153,12 @@ describe('scoreChange', () => {
   it('stays neutral on too few samples', () => {
     const few = MIN_SAMPLES - 1
     expect(scoreChange(higher, { value: 0.5, samples: few }, { value: 0.9, samples: n })!.tone).toBe('neutral')
+  })
+
+  it('formats small averages with two decimals', () => {
+    expect(formatScore({ unit: 'number' }, 0.4552)).toBe('0.46')
+    expect(formatScore({ unit: 'number' }, 1500)).toBe('1.5K')
+    expect(formatScore({ unit: 'ratio' }, null)).toBe('No data')
   })
 
   it('formats points', () => {

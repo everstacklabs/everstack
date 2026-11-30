@@ -259,7 +259,11 @@ const NO_DATA = 'No data'
 
 export function formatScore(def: Pick<ScoreDef, 'unit'>, value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return NO_DATA
-  return def.unit === 'ratio' ? formatPercent(value) : formatCount(value)
+  if (def.unit === 'ratio') return formatPercent(value)
+  // Small averages (0.46 tool calls per iteration) keep two decimals so a
+  // 1% change is not shown between two equal-looking values.
+  if (Math.abs(value) < 100) return String(Number(value.toFixed(2)))
+  return formatCount(value)
 }
 
 // ── Change against the previous period ─────────────────────────────
