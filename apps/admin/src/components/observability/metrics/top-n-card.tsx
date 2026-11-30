@@ -1,10 +1,16 @@
-import { Info } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { ProviderDisplay } from '../../providers/provider-icon'
-import { formatDelta } from './format'
+import { deltaBadge } from './delta'
+import {
+  DeltaPill,
+  WidgetError,
+  WidgetSkeleton,
+  WidgetTitle,
+  type WidgetState,
+} from './time-chart'
 
-const { Card, CardContent, Badge, Tooltip } = ui
+const { Card, CardContent, Tooltip } = ui
 
 export type TopNRow = {
   key: string
@@ -14,75 +20,81 @@ export type TopNRow = {
   provider?: string
 }
 
+const BODY_HEIGHT = 168
+
 export function TopNCard({
   title,
   info,
+  state,
   rows,
   totalGroups,
   valueFormatter,
+  lowerIsBetter,
   labelFormatter,
   compare = false,
   onRowClick,
+  drillHint,
+  onRetry,
 }: {
   title: string
   info?: string
+  state: WidgetState
   rows: TopNRow[]
   totalGroups?: bigint | number
   valueFormatter: (value: number) => string
+  lowerIsBetter: boolean | null
   // Maps a row key to its display label (e.g. provider-key id -> human name).
   // Defaults to showing the raw key.
   labelFormatter?: (key: string) => string
   compare?: boolean
   onRowClick?: (key: string) => void
+  /** What a row click does, shown on hover. */
+  drillHint?: string
+  onRetry?: () => void
 }) {
   const max = Math.max(...rows.map((r) => r.value), 0)
   return (
-    <Card className="border-brand-main-700 bg-brand-main-950/80 rounded">
+    <Card className="h-full border-brand-main-700 bg-brand-main-950/80 rounded">
       <CardContent className="px-3">
         <div className="mb-2 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1">
-            <span className="text-[11px] uppercase text-white/45 light:text-black/45">
-              {title}
-            </span>
-            {info && (
-              <Tooltip
-                content={
-                  <span className="block w-max max-w-[240px] px-2 py-1 text-left text-xs text-white light:text-brand-main-50">
-                    {info}
-                  </span>
-                }
-              >
-                <Info className="size-3 shrink-0 text-white/30 transition-colors hover:text-white/60 light:text-black/30 light:hover:text-black/60" />
-              </Tooltip>
+          <WidgetTitle title={title} info={info} />
+          {state === 'ready' &&
+            totalGroups !== undefined &&
+            Number(totalGroups) > rows.length && (
+              <span className="text-[10px] text-white/35 light:text-black/35">
+                {Number(totalGroups)} groups
+              </span>
             )}
-          </div>
-          {totalGroups !== undefined && Number(totalGroups) > rows.length && (
-            <span className="text-[10px] text-white/35 light:text-black/35">
-              {Number(totalGroups)} groups
-            </span>
-          )}
         </div>
 
-        {rows.length === 0 ? (
-          <div className="flex h-[168px] items-center justify-center text-xs text-white/25 light:text-black/25">
-            No data
+        {state === 'loading' ? (
+          <WidgetSkeleton height={BODY_HEIGHT} />
+        ) : state === 'error' ? (
+          <WidgetError height={BODY_HEIGHT} onRetry={onRetry} />
+        ) : state === 'empty' || rows.length === 0 ? (
+          <div
+            className="flex items-center justify-center text-xs text-white/25 light:text-black/25"
+            style={{ height: BODY_HEIGHT }}
+          >
+            No data in this range
           </div>
         ) : (
           <div className="space-y-1.5">
             {rows.map((row, index) => {
               const width = max > 0 ? Math.max((row.value / max) * 100, 4) : 0
-              const delta =
-                compare && row.previousValue
-                  ? (row.value - row.previousValue) / row.previousValue
-                  : undefined
-              return (
+              const badge = compare
+                ? deltaBadge(row.value, row.previousValue, lowerIsBetter)
+                : null
+              const button = (
                 <button
                   key={row.key}
                   type="button"
+                  disabled={!onRowClick}
                   onClick={() => onRowClick?.(row.key)}
                   className={cn(
                     'group relative w-full overflow-hidden rounded border border-white/5 bg-white/[0.025] px-2 py-2 text-left light:border-black/5 light:bg-black/[0.025]',
-                    onRowClick && 'hover:border-brand-secondary-500/40',
+                    onRowClick &&
+                      'cursor-pointer transition-colors hover:border-brand-secondary-500/40 hover:bg-white/[0.05] light:hover:bg-black/[0.04]',
                   )}
                 >
                   <div
@@ -108,28 +120,29 @@ export function TopNCard({
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      {delta !== undefined && (
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            'rounded px-1 py-0 text-[10px] font-mono',
-                            delta > 0 &&
-                              'border-success-border bg-success-surface text-success',
-                            delta < 0 &&
-                              'border-danger-border bg-danger-surface text-danger',
-                            delta === 0 &&
-                              'border-white/10 bg-white/5 text-white/45 light:border-black/10 light:bg-black/5 light:text-black/45',
-                          )}
-                        >
-                          {formatDelta(delta)}
-                        </Badge>
-                      )}
+                      <DeltaPill badge={badge} />
                       <span className="font-mono text-xs text-white light:text-brand-main-50">
                         {valueFormatter(row.value)}
                       </span>
                     </div>
                   </div>
                 </button>
+              )
+              return onRowClick && drillHint ? (
+                <Tooltip
+                  key={row.key}
+                  delayDuration={500}
+                  side="left"
+                  content={
+                    <span className="block w-max px-2 py-1 text-xs text-white light:text-brand-main-50">
+                      {drillHint}
+                    </span>
+                  }
+                >
+                  {button}
+                </Tooltip>
+              ) : (
+                button
               )
             })}
           </div>

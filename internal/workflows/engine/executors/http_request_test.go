@@ -101,3 +101,33 @@ func TestHTTPRequestCapsResponseSize(t *testing.T) {
 		t.Fatalf("want size-cap error, got %v", res.Error)
 	}
 }
+
+// On 2026-11-29 a tenant pointed httpRequest nodes at the production node's
+// own public address to reach the host's ports and the staff console from
+// inside the cluster. With the platform's addresses declared, none of it is
+// reachable.
+func TestHTTPRequestCannotReachPlatformAddresses(t *testing.T) {
+	restore := httpclient.SetPublicEndpointsForTest(true)
+	t.Cleanup(restore)
+	own, err := outboundguard.ParseOwnAddresses("192.0.2.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(outboundguard.SetOwnAddressesForTest(own))
+
+	for _, url := range []string{
+		"http://192.0.2.10:8089/debug/version",
+		"http://192.0.2.10:6443/",
+		"http://192.0.2.10:10250/",
+		"http://192.0.2.10:9091/",
+		"http://192.0.2.10:2222/",
+		"http://192.0.2.10:32468/healthz",
+		"http://192.0.2.10/",
+		"https://192.0.2.10/sources/prod/healthz",
+	} {
+		res := (&HTTPRequestExecutor{}).Execute(context.Background(), httpNode(url), engine.NewExecutionContext())
+		if res.Error == nil || !errors.Is(res.Error, outboundguard.ErrBlocked) {
+			t.Fatalf("%s: want outboundguard.ErrBlocked, got %v", url, res.Error)
+		}
+	}
+}

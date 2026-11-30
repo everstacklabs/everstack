@@ -33,6 +33,15 @@ service ObservabilityService {
     };
   }
 
+  // GetMetricsTable returns several metrics side by side for the top groups
+  // of one dimension (a model leaderboard, latency per request kind).
+  rpc GetMetricsTable(GetMetricsTableRequest) returns (GetMetricsTableResponse) {
+    option (google.api.http) = {
+      post: "/v1/observability/metrics/table"
+      body: "*"
+    };
+  }
+
   // ListTraceSessions returns paginated session aggregations
   rpc ListTraceSessions(ListTraceSessionsRequest) returns (ListTraceSessionsResponse) {
     option (google.api.http) = {
