@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
@@ -80,7 +80,7 @@ function IssuesPage() {
 
   // A page past the end (after resolving its last rows, or an old link)
   // moves back to the last page that has rows.
-  const pastEnd = !!data && issues.length === 0 && data.total > 0 && requestedPage > 1
+  const pastEnd = !!data && !list.isPlaceholderData && issues.length === 0 && data.total > 0 && requestedPage > 1
   useEffect(() => {
     if (pastEnd) update({ page: page.page > 1 ? page.page : undefined })
   }, [pastEnd, page.page, update])
@@ -176,8 +176,18 @@ function IssuesPage() {
     [from, to],
   )
 
-  const view = listView({ isPending: list.isPending, isError: list.isError, data, query: search.q })
-  const counts = data?.statusCounts
+  const view = listView({
+    isPending: list.isPending,
+    isError: list.isError,
+    isPlaceholderData: list.isPlaceholderData,
+    data,
+    query: search.q,
+  })
+  // Counts ignore the status filter, so switching tabs keeps the last ones
+  // on the tabs while the new tab loads instead of blanking them.
+  const lastCounts = useRef(data?.statusCounts)
+  if (data?.statusCounts) lastCounts.current = data.statusCounts
+  const counts = data?.statusCounts ?? lastCounts.current
 
   const body = (() => {
     if (view === 'loading' || pastEnd) return <IssuesListSkeleton />

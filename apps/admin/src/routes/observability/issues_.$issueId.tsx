@@ -45,6 +45,12 @@ const INTERVAL_LABEL: Record<string, string> = {
   day: 'Daily (UTC)',
 }
 
+const INTERVAL_BUCKETS: Record<string, string> = {
+  minute: 'one-minute buckets',
+  hour: 'hourly buckets',
+  day: 'daily buckets (UTC days)',
+}
+
 function rangeLabel(range: string): string {
   const preset = RANGE_PRESETS.find((p) => p.key === range)
   return preset ? `the last ${preset.label}` : 'this window'
@@ -398,7 +404,7 @@ function IssueDetailPage() {
     <div className="flex shrink-0 items-center justify-between gap-3 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-2">
       <span className="truncate text-xs text-white/45 light:text-black/45">
         Counts and trend cover {rangeLabel(search.range)}
-        {data?.interval ? `, in ${(INTERVAL_LABEL[data.interval] ?? data.interval).toLowerCase()} buckets.` : '.'}
+        {data?.interval ? `, in ${INTERVAL_BUCKETS[data.interval] ?? `${data.interval} buckets`}.` : '.'}
       </span>
       <div className="flex items-center gap-3">
         {detail.dataUpdatedAt > 0 && (

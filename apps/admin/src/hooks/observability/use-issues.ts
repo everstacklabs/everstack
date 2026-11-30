@@ -1,6 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import {
-  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -19,8 +18,8 @@ import type { ListIssuesResponse, GetIssueResponse } from '@everstack/proto/ever
 export const ISSUES_KEY = ['issues'] as const
 
 // A live window gives a new query key every step. Keeping the previous
-// data while the next window loads stops the rows and charts from flashing
-// back to a skeleton on each step.
+// rows while the next window loads stops the list from flashing back to a
+// skeleton on each step.
 export function useIssues(params: ListIssuesParams): UseQueryResult<ListIssuesResponse, Error> {
   return useQuery({
     queryKey: [
@@ -34,7 +33,12 @@ export function useIssues(params: ListIssuesParams): UseQueryResult<ListIssuesRe
       params.offset ?? 0,
     ],
     queryFn: () => listIssues(params),
-    placeholderData: keepPreviousData,
+    // Previous rows stay up only while the same status and search load for
+    // a new window or page; under another tab or search they would be wrong.
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey[4] === (params.statusFilter ?? 0) && prevQuery?.queryKey[5] === (params.query ?? '')
+        ? prev
+        : undefined,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
     retry: 1,

@@ -125,11 +125,15 @@ export type ListView = 'loading' | 'error' | 'no-issues' | 'no-matches' | 'ready
 export function listView(q: {
   isPending: boolean
   isError: boolean
+  /** True while `data` is the previous request's answer, shown as a placeholder. */
+  isPlaceholderData?: boolean
   data?: { issues: readonly unknown[]; statusCounts?: StatusCounts }
   query?: string
 }): ListView {
   if (q.data) {
     if (q.data.issues.length > 0) return 'ready'
+    // An empty placeholder answered other filters; it says nothing about these.
+    if (q.isPlaceholderData) return 'loading'
     const inWindow = statusTabCount(q.data.statusCounts, 'all')
     return inWindow === 0 && !q.query ? 'no-issues' : 'no-matches'
   }

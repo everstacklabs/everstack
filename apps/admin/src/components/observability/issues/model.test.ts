@@ -59,6 +59,11 @@ describe('listView', () => {
     expect(listView({ isPending: false, isError: false, data: { issues: [], statusCounts: zero }, query: 'nope' })).toBe('no-matches')
   })
 
+  it('does not show an empty state for the previous filters while new ones load', () => {
+    expect(listView({ isPending: false, isError: false, isPlaceholderData: true, data: { issues: [], statusCounts: zero }, query: '' })).toBe('loading')
+    expect(listView({ isPending: false, isError: false, isPlaceholderData: true, data: { issues: [1], statusCounts: counts } })).toBe('ready')
+  })
+
   it('keeps rows on a background error and shows the error only without data', () => {
     expect(listView({ isPending: false, isError: true, data: { issues: [1], statusCounts: counts } })).toBe('ready')
     expect(listView({ isPending: false, isError: true })).toBe('error')
