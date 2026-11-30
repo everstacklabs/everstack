@@ -94,7 +94,7 @@ var errorStatusClause = otelstatus.IsError(otelstatus.Column)
 //
 //  1. Native OTEL error spans in otel_traces (gateway-proxied LLM failures,
 //     or any customer OTLP export).
-//  2. ERROR-level custom observations in otel_custom_observations — the spans
+//  2. ERROR-level custom observations in otel_custom_observations: the spans
 //     our SDKs record via traces.span()/withSpan() (auto-captured on a thrown
 //     exception) and client.capture_exception(). This is what lets a customer
 //     "create" an issue straight from their app code without proxying through
