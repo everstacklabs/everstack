@@ -19,6 +19,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
 )
 
 // Custom dashboards (docs/design/observability-metrics-engine.md section 4).
@@ -143,6 +144,7 @@ type storedWidget struct {
 	Large   bool     `json:"large,omitempty"`
 	Drill   string   `json:"drill,omitempty"`
 	Stats   []string `json:"stats,omitempty"`
+	SortBy  string   `json:"sort_by,omitempty"`
 }
 
 func encodeWidgets(widgets []*tracespb.DashboardWidget) ([]byte, error) {
@@ -152,6 +154,7 @@ func encodeWidgets(widgets []*tracespb.DashboardWidget) ([]byte, error) {
 			ID: w.GetId(), Title: w.GetTitle(), Viz: w.GetViz(), Size: w.GetSize(),
 			Metrics: w.GetMetrics(), GroupBy: w.GetGroupBy(), Limit: w.GetLimit(),
 			Compare: w.GetCompare(), Large: w.GetLarge(), Drill: w.GetDrill(), Stats: w.GetStats(),
+			SortBy: w.GetSortBy(),
 		})
 	}
 	return json.Marshal(out)
@@ -170,6 +173,7 @@ func decodeWidgets(raw []byte) ([]*tracespb.DashboardWidget, error) {
 			Id: w.ID, Title: w.Title, Viz: w.Viz, Size: w.Size,
 			Metrics: w.Metrics, GroupBy: w.GroupBy, Limit: w.Limit,
 			Compare: w.Compare, Large: w.Large, Drill: w.Drill, Stats: w.Stats,
+			SortBy: w.SortBy,
 		})
 	}
 	return out, nil
@@ -234,6 +238,7 @@ func validateWidgets(widgets []*tracespb.DashboardWidget) error {
 			Limit:   w.GetLimit(),
 			Drill:   w.GetDrill(),
 			Stats:   w.GetStats(),
+			SortBy:  w.GetSortBy(),
 		})
 	}
 	if err := traceshandler.ValidateDashboardWidgets(specs); err != nil {
@@ -275,7 +280,10 @@ func (s *Server) ListCustomDashboards(
 		}
 		out = append(out, d)
 	}
-	return connect.NewResponse(&tracespb.ListCustomDashboardsResponse{Dashboards: out}), nil
+	return connect.NewResponse(&tracespb.ListCustomDashboardsResponse{
+		Dashboards: out,
+		CanCreate:  s.gate(ctx, tracesconnect.ObservabilityServiceCreateCustomDashboardProcedure) == nil,
+	}), nil
 }
 
 // GetCustomDashboard returns one dashboard the caller may see. Another user's

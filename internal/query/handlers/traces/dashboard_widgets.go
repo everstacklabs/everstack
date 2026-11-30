@@ -21,6 +21,8 @@ type DashboardWidgetSpec struct {
 	Limit   int32
 	Drill   string
 	Stats   []string
+	// SortBy is a table's initial ranking metric; empty means its first.
+	SortBy string
 }
 
 const (
@@ -46,17 +48,6 @@ var derivedStats = map[string]bool{
 	"requests_per_min":   true,
 	"cost_per_1k_tokens": true,
 	"win_rate":           true,
-}
-
-// canonicalMetric accepts only the catalog's own names, not the short aliases
-// the breakdown RPC takes, so a stored dashboard holds exactly one spelling of
-// each metric.
-func canonicalMetric(name string) (metricDef, error) {
-	canonical, def, ok := resolveMetric(name)
-	if !ok || canonical != name {
-		return metricDef{}, fmt.Errorf("unknown metric %q", name)
-	}
-	return def, nil
 }
 
 // ValidateDashboardWidgets checks a dashboard's widget list: the count, unique
@@ -91,18 +82,25 @@ func ValidateDashboardWidget(w DashboardWidgetSpec) error {
 			return fmt.Errorf("title cannot contain control characters")
 		}
 	}
-	// drill only means something on a KPI; anywhere else it is free text that
-	// would be stored and served to every viewer.
-	if w.Viz != "kpi" && w.Drill != "" {
-		return fmt.Errorf("drill is only allowed on a kpi widget")
+	// drill only means something on a KPI or a table; anywhere else it is free
+	// text that would be stored and served to every viewer.
+	if w.Viz != "kpi" && w.Viz != "table" && w.Drill != "" {
+		return fmt.Errorf("drill is only allowed on a kpi or table widget")
 	}
 	switch w.Size {
-	case "", "full", "half", "third":
+	case "", "full", "half", "third", "quarter":
 	default:
-		return fmt.Errorf("size must be full, half or third")
+		return fmt.Errorf("size must be full, half, third or quarter")
 	}
-	if w.Limit < 0 || w.Limit > maxWidgetGroupLimit {
-		return fmt.Errorf("limit must be between 0 and %d", maxWidgetGroupLimit)
+	maxLimit := int32(maxWidgetGroupLimit)
+	if w.Viz == "table" {
+		maxLimit = maxTableLimit
+	}
+	if w.Limit < 0 || w.Limit > maxLimit {
+		return fmt.Errorf("limit must be between 0 and %d", maxLimit)
+	}
+	if w.SortBy != "" && w.Viz != "table" {
+		return fmt.Errorf("sort_by is only allowed on a table widget")
 	}
 
 	switch w.Viz {
@@ -160,8 +158,16 @@ func ValidateDashboardWidget(w DashboardWidgetSpec) error {
 			}
 		}
 		return nil
+	case "table":
+		if w.Drill != "" && w.Drill != "filter" && w.Drill != "traces" {
+			return fmt.Errorf(`a table's drill must be "", "filter" or "traces"`)
+		}
+		if len(w.Stats) > 0 {
+			return fmt.Errorf("stats are only allowed on a stat widget")
+		}
+		return validateMetricsTable(w.GroupBy, w.Metrics, w.SortBy)
 	default:
-		return fmt.Errorf("viz must be kpi, timeseries, grouped, topn or stat")
+		return fmt.Errorf("viz must be kpi, timeseries, grouped, topn, stat or table")
 	}
 }
 

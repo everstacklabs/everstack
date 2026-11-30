@@ -19,6 +19,7 @@ type builtinWidget struct {
 	Limit   int32    `json:"limit"`
 	Drill   string   `json:"drill"`
 	Stats   []string `json:"stats"`
+	SortBy  string   `json:"sortBy"`
 }
 
 // Every built-in Metrics tab must pass the server's widget validation, or
@@ -44,7 +45,7 @@ func TestBuiltinTabsAreValidDashboards(t *testing.T) {
 			if w.Metric != "" {
 				metrics = []string{w.Metric}
 			}
-			specs = append(specs, DashboardWidgetSpec{ID: w.ID, Title: w.Title, Viz: w.Viz, Size: w.Size, Metrics: metrics, GroupBy: w.GroupBy, Limit: w.Limit, Drill: w.Drill, Stats: w.Stats})
+			specs = append(specs, DashboardWidgetSpec{ID: w.ID, Title: w.Title, Viz: w.Viz, Size: w.Size, Metrics: metrics, GroupBy: w.GroupBy, Limit: w.Limit, Drill: w.Drill, Stats: w.Stats, SortBy: w.SortBy})
 		}
 		if err := ValidateDashboardWidgets(specs); err != nil {
 			t.Fatalf("built-in tab %q is not a valid dashboard: %v", tab, err)
@@ -59,6 +60,7 @@ func TestValidateDashboardWidget(t *testing.T) {
 		{ID: "c", Title: "Errors by type", Viz: "topn", Metrics: []string{"llm_error_count"}, GroupBy: "error_type", Limit: 10},
 		{ID: "d", Title: "Cost by kind", Viz: "grouped", Metrics: []string{"total_cost"}, GroupBy: "kind"},
 		{ID: "e", Title: "Stats", Viz: "stat", Stats: []string{"win_rate", "requests_per_min", "ttft_p95"}},
+		{ID: "f", Title: "Models", Viz: "table", Size: "quarter", Metrics: []string{"request_count", "total_cost", "llm_p95_latency_ms"}, GroupBy: "model", SortBy: "total_cost", Limit: 50, Drill: "filter"},
 	}
 	for _, w := range ok {
 		if err := ValidateDashboardWidget(w); err != nil {
@@ -84,6 +86,10 @@ func TestValidateDashboardWidget(t *testing.T) {
 		"stat unknown":            {ID: "a", Title: "t", Viz: "stat", Stats: []string{"nope"}},
 		"stat without headline":   {ID: "a", Title: "t", Viz: "stat", Stats: []string{"llm_avg_latency_ms"}},
 		"stat with metrics":       {ID: "a", Title: "t", Viz: "stat", Metrics: []string{"request_count"}, Stats: []string{"request_count"}},
+		"table wrong level":       {ID: "a", Title: "t", Viz: "table", Metrics: []string{"request_count", "llm_call_count"}, GroupBy: "kind"},
+		"table sort not a column": {ID: "a", Title: "t", Viz: "table", Metrics: []string{"request_count"}, GroupBy: "model", SortBy: "total_cost"},
+		"table bad drill":         {ID: "a", Title: "t", Viz: "table", Metrics: []string{"request_count"}, GroupBy: "model", Drill: "anything"},
+		"sort_by outside table":   {ID: "a", Title: "t", Viz: "topn", Metrics: []string{"request_count"}, GroupBy: "model", SortBy: "request_count"},
 		"drill outside kpi":       {ID: "a", Title: "t", Viz: "stat", Stats: []string{"request_count"}, Drill: strings.Repeat("x", 1<<20)},
 		"control char in title":   {ID: "a", Title: "a\x00b", Viz: "kpi", Metrics: []string{"request_count"}},
 	}

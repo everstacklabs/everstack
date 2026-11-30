@@ -3826,7 +3826,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		"custom_dashboards",
 		"Custom dashboards",
 		enterprise.Edition(),
-	).Check)
+	).CheckWithPlan)
 	if err := apis.RegisterService(ctx, observabilityServer); err != nil {
 		return nil, err
 	}
