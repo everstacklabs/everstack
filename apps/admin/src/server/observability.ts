@@ -93,6 +93,8 @@ export type TimeSeriesParams = {
   groupBy?: string
   granularity?: string
   compare?: boolean
+  /** Groups returned as their own series when grouped (server default 8, max 25). */
+  limit?: number
 }
 
 export async function getMetricsTimeSeries(
@@ -116,6 +118,7 @@ export async function getMetricsTimeSeries(
       groupBy: params.groupBy ?? '',
       granularity: params.granularity ?? 'hour',
       compare: params.compare ?? false,
+      limit: params.limit ?? 0,
     },
   )
   return observabilityClient.getMetricsTimeSeries(req)
