@@ -159,6 +159,8 @@ func TestApplyCLIBearerContextEnforcesRoleOnCredentialWrites(t *testing.T) {
 		mock.ExpectQuery("FROM everstack.organization_members").
 			WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow(role, "user-1"))
 		mock.ExpectQuery("user_credential_revocations").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(`FROM everstack\.user_bans`).
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 		i := &APIKeyConnectInterceptor{cliTokens: tokens, cliAuthDB: sqlx.NewDb(rawDB, "sqlmock")}
 		h := http.Header{}
@@ -276,6 +278,8 @@ func TestValidateAPIKeyRoutesLoginTokenByProcedure(t *testing.T) {
 		mock.ExpectQuery("FROM everstack.organization_members").
 			WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow(role, "user-1"))
 		mock.ExpectQuery("user_credential_revocations").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(`FROM everstack\.user_bans`).
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 		return &APIKeyConnectInterceptor{cliTokens: tokens, cliAuthDB: sqlx.NewDb(rawDB, "sqlmock")}
 	}
 
@@ -322,6 +326,8 @@ func TestAdminWritesRefuseARoleFoundByEmailFallback(t *testing.T) {
 		mock.ExpectQuery("identity_links").
 			WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("owner", "user-9"))
 		mock.ExpectQuery("user_credential_revocations").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(`FROM everstack\.user_bans`).
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 		i := &APIKeyConnectInterceptor{cliTokens: tokens, cliAuthDB: sqlx.NewDb(rawDB, "sqlmock")}
 		h := http.Header{}
 		h.Set("Authorization", "Bearer "+token)

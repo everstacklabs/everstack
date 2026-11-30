@@ -152,6 +152,8 @@ func TestRawSandboxOwnedAcceptsDeviceTokenForOwner(t *testing.T) {
 	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 		WithArgs("user-a").
 		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("user-a").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM everstack.tenant_config").
 		WithArgs(instanceID, orgID).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
