@@ -1449,6 +1449,7 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	req := gw.CreateResponseRequest{
 		Model:                 msg.Model,
 		Instructions:          msg.Instructions,
+		ToolChoice:            toolChoiceFromProto(msg.GetToolChoice()),
 		ParallelToolCalls:     msg.ParallelToolCalls,
 		MaxOutputTokens:       int(msg.GetMaxOutputTokens()),
 		MaxOutputConfigured:   msg.MaxOutputTokens != nil,

@@ -137,24 +137,22 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 		out.Tools = append(out.Tools, tool)
 	}
 
-	// Convert tool_choice
-	if tc := in.GetToolChoice(); tc != nil {
-		switch choice := tc.GetChoice().(type) {
-		case *gatewaypb.ToolChoice_Mode:
-			// String mode: "auto", "none", "required"
-			out.ToolChoice = choice.Mode
-		case *gatewaypb.ToolChoice_SpecificTool:
-			// Specific tool selection
-			out.ToolChoice = map[string]interface{}{
-				"type": choice.SpecificTool.GetType(),
-				"function": map[string]interface{}{
-					"name": choice.SpecificTool.GetFunction().GetName(),
-				},
-			}
-		}
-	}
-
+	out.ToolChoice = toolChoiceFromProto(in.GetToolChoice())
 	return out
+}
+
+func toolChoiceFromProto(tc *gatewaypb.ToolChoice) any {
+	switch choice := tc.GetChoice().(type) {
+	case *gatewaypb.ToolChoice_Mode:
+		return choice.Mode
+	case *gatewaypb.ToolChoice_SpecificTool:
+		return map[string]any{
+			"type":     choice.SpecificTool.GetType(),
+			"function": map[string]any{"name": choice.SpecificTool.GetFunction().GetName()},
+		}
+	default:
+		return nil
+	}
 }
 
 func mapRoleFromProto(r gatewaypb.Role) gw.MessageRole {

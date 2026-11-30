@@ -53,3 +53,26 @@ func TestNormalizeResponsesToolLeavesOtherShapesAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestResponsesAcceptsOpenAIToolChoice(t *testing.T) {
+	v1, alias, rec := realGatewayChain(t)
+	for _, ep := range []struct {
+		path string
+		h    http.Handler
+	}{{"/v1/responses", v1}, {"/openai/v1/responses", alias}} {
+		for _, tc := range []struct{ choice, mode, name string }{
+			{`"none"`, "none", ""},
+			{`{"type":"function","name":"get_time"}`, "", "get_time"},
+			{`{"specific_tool":{"type":"function","function":{"name":"get_time"}}}`, "", "get_time"},
+		} {
+			t.Run(ep.path+"/"+tc.choice, func(t *testing.T) {
+				body := `{"input":"Hello","model":"gpt-5.5","tools":[{"type":"function","name":"get_time"}],"tool_choice":` + tc.choice + `}`
+				assertOpenAIResponseObject(t, doResponses(t, ep.h, ep.path, body, openAISDKHeaders()))
+				got := rec.last(t).GetToolChoice()
+				if got.GetMode() != tc.mode || got.GetSpecificTool().GetFunction().GetName() != tc.name {
+					t.Fatalf("tool_choice = %v, want mode %q and name %q", got, tc.mode, tc.name)
+				}
+			})
+		}
+	}
+}

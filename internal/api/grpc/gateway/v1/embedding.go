@@ -40,8 +40,7 @@ func (s *Server) Embeddings(ctx context.Context, req *connect.Request[gatewaypb.
 	// Seed sticky key from incoming headers per gateway.yaml load_balancer.key_source
 	ctx = s.withKeySourceFromHeaders(ctx, req.Header())
 
-	retErr = processEmbeddings(ctx, s, req.Msg, func(r *gatewaypb.EmbeddingsResponse) error { return stream.Send(r) })
-	return retErr
+	return providerErrorToConnect(processEmbeddings(ctx, s, req.Msg, stream.Send))
 }
 
 // Classic gRPC Embeddings
@@ -56,16 +55,17 @@ func (g *GrpcServer) Embeddings(req *gatewaypb.EmbeddingsRequest, srv gatewaypb.
 	}
 
 	// Seed sticky key from incoming headers per gateway.yaml load_balancer.key_source
-	if md, ok := metadata.FromIncomingContext(srv.Context()); ok {
+	ctx := srv.Context()
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		hdr := http.Header{}
 		for k, vals := range md {
 			for _, v := range vals {
 				hdr.Add(k, v)
 			}
 		}
-		ctx := g.base.withKeySourceFromHeaders(srv.Context(), hdr)
-		return processEmbeddings(ctx, g.base, req, func(r *gatewaypb.EmbeddingsResponse) error { return srv.Send(r) })
+		ctx = g.base.withKeySourceFromHeaders(ctx, hdr)
 	}
 
-	return processEmbeddings(srv.Context(), g.base, req, func(r *gatewaypb.EmbeddingsResponse) error { return srv.Send(r) })
+	err := processEmbeddings(ctx, g.base, req, srv.Send)
+	return connectToGRPCError(providerErrorToConnect(err))
 }
