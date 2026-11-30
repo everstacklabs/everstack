@@ -65,6 +65,18 @@ const ALLOWED: Allowed[] = [
   { file: 'routes/evaluations/runs_.compare.tsx', attribute: 'title', expression: '`${d.name}: ${fmtMean(d.baseline)} → ${fmtMean(d.candidate)}`', reason: 'scorer name and numbers' },
   { file: 'routes/observability/saved-queries.tsx', attribute: 'aria-label', expression: 'label', reason: 'icon button label; callers pass literals' },
   { file: 'routes/observability/saved-queries.tsx', attribute: 'title', expression: 'label', reason: 'icon button label; callers pass literals' },
+  { file: 'components/observability/issues/issues-toolbar.tsx', attribute: 'title', expression: "`Last updated ${lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleTimeString() : 'never'}`", reason: 'timestamp' },
+  { file: 'components/observability/outcomes/outcomes-toolbar.tsx', attribute: 'title', expression: '`Last updated ${lastUpdated}`', reason: 'timestamp' },
+  { file: 'routes/observability/issues.tsx', attribute: 'title', expression: "`${Number(row.users).toLocaleString('en-US')} users`", reason: NUMBERS },
+  { file: 'routes/observability/issues.tsx', attribute: 'title', expression: "`${Number(row.count).toLocaleString('en-US')} events${previousComplete && !row.isNew ? `, ${Number(row.previousCount).toLocaleString('en-US')} in the previous window` : ''}`", reason: NUMBERS },
+  { file: 'components/observability/issue-status-badge.tsx', attribute: 'title', expression: 'meta.hint', reason: 'signal hint from SIGNAL_META' },
+  { file: 'components/observability/issues/issues-toolbar.tsx', attribute: 'title', expression: 't.hint', reason: 'summary tile hint; signalMeta() hints and literals' },
+  { file: 'routes/observability/issues.tsx', attribute: 'title', expression: "dayjs(ms).format('MMM D, YYYY HH:mm:ss')", reason: 'timestamp' },
+  { file: 'routes/observability/issues_.$issueId.tsx', attribute: 'title', expression: 'title', reason: 'SideRow hint; callers pass absolute() timestamps' },
+  { file: 'routes/observability/issues_.$issueId.tsx', attribute: 'title', expression: 'hint', reason: 'Stat hint; callers pass literals or rangeLabel() product text' },
+  { file: 'routes/observability/issues_.$issueId.tsx', attribute: 'title', expression: 'absolute(ms)', reason: 'timestamp' },
+  { file: 'routes/observability/issues_.$issueId.tsx', attribute: 'title', expression: 'absolute(resolvedAt)', reason: 'timestamp' },
+  { file: 'routes/observability/issues_.$issueId.tsx', attribute: 'title', expression: 'absolute(eventAt)', reason: 'timestamp' },
   { file: 'components/evaluations/create-eval-run-page.tsx', attribute: 'href', expression: 'EVAL_RUNS_DOCS_URL', reason: 'docs URL constant' },
   { file: 'components/ee/feature-gate-banner.tsx', attribute: 'href', expression: 'upgradeUrl', reason: 'plan upgrade URL from the feature gate response' },
   { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'href', expression: 'link.href', reason: 'help link constants' },
@@ -73,7 +85,6 @@ const ALLOWED: Allowed[] = [
   { file: 'routes/evaluations/runs_.$runId.tsx', attribute: 'href', expression: '`/observability/traces?trace=${encodeURIComponent(tid)}`', reason: 'same-origin path; the query is a generated trace id (and the block selector hides it anyway)' },
   { file: 'routes/evaluations/datasets_.$datasetId.tsx', attribute: 'href', expression: 'selectedExample.docsUrl', reason: 'docs URL constants' },
   { file: 'routes/evaluations/runs.tsx', attribute: 'href', expression: 'selectedExample.docsUrl', reason: 'docs URL constants' },
-  { file: 'routes/observability/issues_.$issueId.tsx', attribute: 'href', expression: '`#sec-${a.toLowerCase()}`', reason: 'in-page section anchor from constants' },
 ]
 
 const SRC = join(__dirname, '..')
