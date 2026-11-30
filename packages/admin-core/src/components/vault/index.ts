@@ -1,9 +1,7 @@
-// Vault components
-// Will be populated with extracted components from apps/admin
-
-// Placeholder exports
-export const ApiKeysPage = () => null
-export const ProvidersPage = () => null
-
-
-
+// Shared Vault components
+export { ApiKeysPage } from "./api-keys-page";
+export {
+  ApiKeyPermissionsEditor,
+  permissionDraft,
+} from "./api-key-permissions";
+export const ProvidersPage = () => null;

@@ -37,6 +37,7 @@ func TestCLIBearerSurfaceAdmitsOnlyTheListedProcedures(t *testing.T) {
 		"/everstack.api_key.v1.ApiKeyService/GetApiKey",
 		"/everstack.api_key.v1.ApiKeyService/CreateApiKey",
 		"/everstack.api_key.v1.ApiKeyService/DeleteApiKey",
+		"/everstack.api_key.v1.ApiKeyService/UpdateApiKey",
 		"/everstack.memory.v1.MemoryService/ListCollections",
 		"/everstack.memory.v1.MemoryService/GetCollection",
 		"/everstack.memory.v1.MemoryService/CreateCollection",
@@ -67,7 +68,6 @@ func TestCLIBearerSurfaceAdmitsOnlyTheListedProcedures(t *testing.T) {
 		// Same service as an admitted procedure, not itself listed.
 		"/everstack.providers.v1.ProvidersService/UpdateRoutingConfig",
 		"/everstack.api_key.v1.ApiKeyService/RegenerateApiKey",
-		"/everstack.api_key.v1.ApiKeyService/UpdateApiKey",
 		"/everstack.functions.v1.FunctionsService/DeleteFunction",
 		// Organization writes are not admitted.
 		"/everstack.org.v1.OrganizationService/CreateOrganization",
@@ -98,6 +98,7 @@ func TestCLIBearerRoleGate(t *testing.T) {
 		"/everstack.providers.v1.ProvidersService/DeleteProviderConfiguration",
 		"/everstack.api_key.v1.ApiKeyService/CreateApiKey",
 		"/everstack.api_key.v1.ApiKeyService/DeleteApiKey",
+		"/everstack.api_key.v1.ApiKeyService/UpdateApiKey",
 	}
 	for _, p := range adminOnly {
 		for _, role := range []string{"owner", "admin", " admin "} {
