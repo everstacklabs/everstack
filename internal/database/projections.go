@@ -125,6 +125,10 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
+	if err := pm.bus.SubscribeCritical("api-key-updated-projection", "api.key.updated", "api-keys", pm.handleApiKeyUpdated); err != nil {
+		return err
+	}
+
 	// Functions projections
 	if err := pm.bus.Subscribe(
 		"function-created-projection",
@@ -640,11 +644,27 @@ func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Even
 		}
 		hashVersion = int64(n)
 	}
-	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked, surfaces, hash_version)
-		VALUES ($1,$2,COALESCE((SELECT hash FROM api_key_hash_upgrades WHERE key_id=$1 AND hash_version >= $12),$3),$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11,GREATEST($12,COALESCE((SELECT hash_version FROM api_key_hash_upgrades WHERE key_id=$1),0)))
-		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=CASE WHEN EXCLUDED.hash_version > api_keys.hash_version THEN EXCLUDED.hash ELSE api_keys.hash END, hash_version=GREATEST(api_keys.hash_version,EXCLUDED.hash_version), type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, surfaces=EXCLUDED.surfaces
-	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces), hashVersion)
+	var policy struct {
+		Name      string
+		Surfaces  pq.StringArray
+		UpdatedAt time.Time `db:"updated_at"`
+	}
+	var policyAt any
+	err := pm.db.GetContext(ctx, &policy, `SELECT name,surfaces,updated_at FROM api_key_policy_updates WHERE key_id=$1 AND org_id=$2`, payload["id"], payload["org_id"])
+	if err == nil {
+		payload["name"] = policy.Name
+		payload["updated_at"] = policy.UpdatedAt.Format(time.RFC3339Nano)
+		surfaces = policy.Surfaces
+		payload["hash"] = apikey.StoredHash(strings.TrimPrefix(fmt.Sprint(payload["hash"]), apikey.StoredHashPrefix), surfaces)
+		policyAt = policy.UpdatedAt
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	_, err = pm.db.ExecContext(ctx, `
+        INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked, surfaces, hash_version, policy_updated_at)
+		VALUES ($1,$2,COALESCE((SELECT hash FROM api_key_hash_upgrades WHERE key_id=$1 AND hash_version >= $12),$3),$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11,GREATEST($12,COALESCE((SELECT hash_version FROM api_key_hash_upgrades WHERE key_id=$1),0)),COALESCE($13::timestamptz,'-infinity'))
+		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=CASE WHEN EXCLUDED.hash_version > api_keys.hash_version THEN EXCLUDED.hash ELSE api_keys.hash END, hash_version=GREATEST(api_keys.hash_version,EXCLUDED.hash_version), type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, surfaces=EXCLUDED.surfaces WHERE api_keys.updated_at <= EXCLUDED.updated_at
+	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces), hashVersion, policyAt)
 	return err
 }
 
@@ -3544,4 +3564,81 @@ func (pm *ProjectionManager) handlePromptVersionLabelsSet(ctx context.Context, e
 		payload["prompt_id"], payload["tenant_id"], payload["updated_at"],
 	)
 	return err
+}
+
+// handleApiKeyUpdated commits policy and stored hash form together. Changing
+// All to Restricted must never leave a bare hash readable by old gateways.
+func (pm *ProjectionManager) handleApiKeyUpdated(ctx context.Context, event Event) error {
+	var p struct {
+		KeyID          string    `json:"key_id"`
+		OrgID          string    `json:"org_id"`
+		Name           *string   `json:"name"`
+		SetPermissions bool      `json:"set_permissions"`
+		Surfaces       []string  `json:"surfaces"`
+		Timestamp      time.Time `json:"timestamp"`
+	}
+	if err := json.Unmarshal(event.Payload, &p); err != nil {
+		return err
+	}
+	if p.KeyID == "" || p.OrgID == "" || p.Timestamp.IsZero() {
+		return fmt.Errorf("invalid key update")
+	}
+	if err := apikey.ValidateCapabilities(p.Surfaces); err != nil {
+		return err
+	}
+	if pm.db == nil {
+		return nil
+	}
+	tx, err := pm.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// policy_updated_at makes replay of an older policy event harmless.
+	// A concurrent hash rotation does not advance the policy revision.
+	var row struct {
+		Name     string
+		Hash     string
+		Surfaces pq.StringArray
+	}
+	err = tx.GetContext(ctx, &row, `SELECT name,hash,surfaces FROM api_keys WHERE id=$1 AND org_id=$2 AND NOT COALESCE(revoked,FALSE) FOR UPDATE`, p.KeyID, p.OrgID)
+	if err != nil {
+		return err
+	}
+	if apikey.IsBotKey(row.Surfaces) {
+		return fmt.Errorf("bot key policies cannot be edited here")
+	}
+	if !p.SetPermissions {
+		p.Surfaces = row.Surfaces
+	}
+	hash := apikey.StoredHash(strings.TrimPrefix(row.Hash, apikey.StoredHashPrefix), p.Surfaces)
+	result, err := tx.ExecContext(ctx, `UPDATE api_keys SET name=COALESCE($3,name),surfaces=$4,hash=$5,updated_at=GREATEST(updated_at,$6),policy_updated_at=$6 WHERE id=$1 AND org_id=$2 AND policy_updated_at <= $6`, p.KeyID, p.OrgID, p.Name, pq.Array(p.Surfaces), hash, p.Timestamp)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		name := row.Name
+		if p.Name != nil {
+			name = *p.Name
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO api_key_policy_updates (key_id,org_id,name,surfaces,updated_at) VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (key_id) DO UPDATE SET name=EXCLUDED.name,surfaces=EXCLUDED.surfaces,updated_at=EXCLUDED.updated_at
+         WHERE api_key_policy_updates.org_id=EXCLUDED.org_id AND api_key_policy_updates.updated_at<=EXCLUDED.updated_at`, p.KeyID, p.OrgID, name, pq.Array(p.Surfaces), p.Timestamp); err != nil {
+			return err
+		}
+		// The rotation ledger is reapplied on projection rebuild. Keep its
+		// prefix in sync even though the cryptographic hash version is stable.
+		if _, err = tx.ExecContext(ctx, `UPDATE api_key_hash_upgrades SET hash=$2 WHERE key_id=$1`, p.KeyID, hash); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	apikey.InvalidateCaches("", p.KeyID)
+	return nil
 }

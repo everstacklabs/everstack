@@ -50,6 +50,11 @@ type spendBudget interface {
 	ReleaseSpend(p billingmeter.PendingSpend)
 }
 
+type enforcingSpendBudget interface {
+	spendBudget
+	AcquireSpend(context.Context, billingmeter.SpendAttempt) (billingmeter.PendingSpend, error)
+}
+
 // Config is what a provider factory knows about billing at construction.
 type Config struct {
 	// Meter is the wallet sink. Nil or inactive means the provider is not
@@ -116,6 +121,10 @@ type responsesMiddleware struct {
 	responses gw.ResponsesProvider
 }
 
+// byokMiddleware counts a BYOK provider's attempts and is otherwise
+// transparent: it implements Unwrapper so capability discovery (audio, image,
+// rerank, moderation, voice enrolment) stays discoverable. ResolveCapability
+// keeps those calls behind the per-key spend gate when a budget is enabled.
 type byokMiddleware struct {
 	*Middleware
 }
@@ -184,7 +193,21 @@ func (m *Middleware) preDispatch(ctx context.Context, modality, model string, es
 	case ok:
 		a.org = org
 	}
-	m.shadowSpend(ctx, a, est)
+	// Spend limits v2: every attempt, platform and BYOK. Real meters
+	// enforce per-key budgets; shadow-only sinks retain their old contract.
+	if budget, ok := m.cfg.Meter.(enforcingSpendBudget); ok {
+		estimate := a.estimateMicros
+		if !m.debit && est != nil {
+		}
+		a.spendEstimate = estimate
+		if err != nil {
+			m.done(a)
+			return nil, err
+		}
+		a.held = true
+	} else {
+		m.shadowSpend(ctx, a, est)
+	}
 	return a, nil
 }
 

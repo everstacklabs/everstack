@@ -20,13 +20,16 @@ const oneTimeSecret = "evs-svcacct-api01-one-time-secret"
 
 type testAPIKeyHandler struct {
 	api_keyconnect.UnimplementedApiKeyServiceHandler
-	deleteCalls int
+	deleteCalls        int
+	createdPermissions *apikeyv1.ApiKeyPermissions
+	updateRequest      *apikeyv1.UpdateApiKeyRequest
 }
 
 func (h *testAPIKeyHandler) CreateApiKey(
 	_ context.Context,
 	req *connect.Request[apikeyv1.CreateApiKeyRequest],
 ) (*connect.Response[apikeyv1.CreateApiKeyResponse], error) {
+	h.createdPermissions = req.Msg.Permissions
 	return connect.NewResponse(&apikeyv1.CreateApiKeyResponse{ApiKey: &apikeyv1.ApiKey{
 		Id:   "key-created",
 		Name: req.Msg.GetName(),
@@ -160,4 +163,25 @@ func executeKeys(t *testing.T, apiURL string, args ...string) (string, error) {
 	root.SetErr(&stdout)
 	err := root.ExecuteContext(context.Background())
 	return stdout.String(), err
+}
+
+func (h *testAPIKeyHandler) UpdateApiKey(_ context.Context, req *connect.Request[apikeyv1.UpdateApiKeyRequest]) (*connect.Response[apikeyv1.UpdateApiKeyResponse], error) {
+	h.updateRequest = req.Msg
+	return connect.NewResponse(&apikeyv1.UpdateApiKeyResponse{ApiKey: &apikeyv1.ApiKey{Id: req.Msg.Id, Name: req.Msg.GetName(), Permissions: req.Msg.Permissions}}), nil
+}
+func TestPermissionFlagsAndOmittedUpdate(t *testing.T) {
+	h := &testAPIKeyHandler{}
+	server := newAPIKeyServer(t, h)
+	_, err := executeKeys(t, server.URL, "create", "restricted", "--permissions", "restricted", "--scope", "models.read,inference.write")
+	if err != nil || h.createdPermissions.GetMode() != apikeyv1.ApiKeyPermissionMode_API_KEY_PERMISSION_MODE_RESTRICTED || len(h.createdPermissions.GetScopes()) != 2 {
+		t.Fatalf("create: %v %+v", err, h.createdPermissions)
+	}
+	_, err = executeKeys(t, server.URL, "update", "first", "--name", "renamed")
+	if err != nil || h.updateRequest == nil || h.updateRequest.Permissions != nil {
+		t.Fatalf("rename changed permissions: %v %+v", err, h.updateRequest)
+	}
+	_, err = executeKeys(t, server.URL, "update", "first", "--permissions", "read-only")
+	if err != nil || h.updateRequest.Name != nil || h.updateRequest.Permissions.GetMode() != apikeyv1.ApiKeyPermissionMode_API_KEY_PERMISSION_MODE_READ_ONLY {
+		t.Fatalf("policy changed name: %v %+v", err, h.updateRequest)
+	}
 }

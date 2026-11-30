@@ -68,6 +68,7 @@ func TestBotSurfacesEveryGatewayProcedure(t *testing.T) {
 	}{
 		{"all", []string{"inference", "mcp", "telemetry", "a2a"}},
 		{"mcp", []string{"mcp"}}, {"empty", []string{}},
+		{"inference-policy", []string{"api:restricted", "api:inference.write"}}, {"empty-policy", []string{"api:restricted"}},
 	} {
 		t.Run(set.name, func(t *testing.T) {
 			store := &surfaceStore{surfaces: set.surfaces}
@@ -79,6 +80,23 @@ func TestBotSurfacesEveryGatewayProcedure(t *testing.T) {
 			for procedure, descriptor := range procedures {
 				// Keep the expected allowlist literal and independent of production code.
 				allowed := set.name == "all" && (procedure == "/everstack.gateway.v1.GatewayService/ChatCompletion" || procedure == "/everstack.gateway.v1.GatewayService/CreateResponse" || procedure == "/everstack.gateway.v1.GatewayService/Embeddings" || procedure == "/everstack.gateway.v1.GatewayService/ListModels")
+				if set.name == "inference-policy" {
+					switch procedure {
+					case "/everstack.gateway.v1.GatewayService/ChatCompletion",
+						"/everstack.gateway.v1.GatewayService/CreateResponse",
+						"/everstack.gateway.v1.GatewayService/Embeddings",
+						"/everstack.gateway.v1.GatewayService/Speech",
+						"/everstack.gateway.v1.GatewayService/Transcription",
+						"/everstack.gateway.v1.GatewayService/Translation",
+						"/everstack.gateway.v1.GatewayService/ImageGeneration",
+						"/everstack.gateway.v1.GatewayService/ImageEdit",
+						"/everstack.gateway.v1.GatewayService/ImageVariation",
+						"/everstack.gateway.v1.GatewayService/Moderation",
+						"/everstack.gateway.v1.GatewayService/Rerank":
+						allowed = true
+					}
+
+				}
 				for _, mode := range []string{"cold", "warm", "context", "forwarded"} {
 					if mode == "cold" {
 						interceptor.ClearCache()
