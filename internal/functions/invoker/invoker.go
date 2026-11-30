@@ -237,7 +237,7 @@ func (i *Invoker) Lookup(ctx context.Context, req Request) (*functionsquery.Func
 	}
 	// The row must be the request tenant's, whatever the lookup returned: a
 	// function is only ever run for the tenant that registered it.
-	if !sameTenant(fn.TenantID, req.TenantID) {
+	if !SameTenant(fn.TenantID, req.TenantID) {
 		return nil, ErrFunctionNotFound
 	}
 	if !fn.Enabled {
@@ -246,10 +246,11 @@ func (i *Invoker) Lookup(ctx context.Context, req Request) (*functionsquery.Func
 	return fn, nil
 }
 
-// sameTenant compares tenant ids the way the functions table does: the
+// SameTenant compares tenant ids the way the functions table does: the
 // column is a UUID, so a row comes back in canonical form whatever spelling
-// the request used. Ids that are not UUIDs compare as strings.
-func sameTenant(a, b string) bool {
+// the request used. Ids that are not UUIDs compare as strings. Every check
+// that a function row is the request tenant's uses it.
+func SameTenant(a, b string) bool {
 	if a == b {
 		return true
 	}

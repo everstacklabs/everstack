@@ -267,7 +267,7 @@ func (m *LoopManager) CanExecuteToolLoop(ctx context.Context, tenantID string, r
 // though the lookup already filtered on it, so a lookup that ever widened
 // could not hand one tenant another's function.
 func ownedByTenant(fn *functionsquery.FunctionReadModel, tenantID string) bool {
-	return fn != nil && fn.Enabled && fn.TenantID == tenantID
+	return fn != nil && fn.Enabled && functioninvoker.SameTenant(fn.TenantID, tenantID)
 }
 
 // ExtractToolCalls extracts tool calls from a chat completion response.

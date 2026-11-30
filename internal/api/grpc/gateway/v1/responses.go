@@ -1818,10 +1818,13 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	}
 	if len(hosted) > 0 {
 		// The chat-backed loop offers the model function tools only. A
-		// custom (freeform) or namespace tool, or a hosted one, is accepted
-		// and kept by type, but the model is not offered it.
+		// hosted tool (web_search, tool_search, ...) is accepted and kept by
+		// type, but the model is not offered it. So is a namespace or custom
+		// tool from a native caller; on the OpenAI-compatible surface those
+		// arrive as functions (httpmw.ResponsesToolNames). Codex lists these
+		// on every request, so this is not logged above debug.
 		logger.WithFields("tool_types", hosted).
-			Info("responses: tools that are not functions are not offered to the model")
+			Debug("responses: tools that are not functions are not offered to the model")
 	}
 
 	req.ToolChoice = responseToolChoice(msg.GetToolChoice())

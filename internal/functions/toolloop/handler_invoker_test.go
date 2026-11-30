@@ -2,6 +2,7 @@ package toolloop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestToolLoopUsesStableMessageForLookupFailures(t *testing.T) {
 	if !errors.Is(err, functioninvoker.ErrFunctionLookup) {
 		t.Fatalf("error = %v, want lookup failure", err)
 	}
-	if got, want := result.Content, `{"error": "function 'lookup' not found or not enabled"}`; got != want {
+	if got, want := result.Content, `{"error":"function 'lookup' not found or not enabled"}`; got != want {
 		t.Fatalf("content = %q, want %q", got, want)
 	}
 }
@@ -59,7 +60,7 @@ func TestToolLoopUsesGenericMessageForInvokerFailures(t *testing.T) {
 	if !errors.Is(err, functioninvoker.ErrNoExecutorAvailable) {
 		t.Fatalf("error = %v, want no executor", err)
 	}
-	if got, want := result.Content, `{"error": "function execution failed"}`; got != want {
+	if got, want := result.Content, `{"error":"function execution failed"}`; got != want {
 		t.Fatalf("content = %q, want %q", got, want)
 	}
 }
@@ -77,7 +78,7 @@ func TestToolLoopResultContentIsPreservedThroughInvoker(t *testing.T) {
 		want string
 	}{
 		{name: "success", tool: &executor.ToolResult{Success: true, Content: map[string]interface{}{"ok": true}}, want: `{"ok":true}`},
-		{name: "failure", tool: &executor.ToolResult{Success: false, Error: "boom"}, want: `{"error": "boom"}`},
+		{name: "failure", tool: &executor.ToolResult{Success: false, Error: "boom"}, want: `{"error":"boom"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lookup := &ownershipLookup{entries: map[string]*functionsquery.FunctionReadModel{
@@ -94,5 +95,15 @@ func TestToolLoopResultContentIsPreservedThroughInvoker(t *testing.T) {
 				t.Fatalf("content = %q, want %q", result.Content, tc.want)
 			}
 		})
+	}
+}
+
+// An error message with characters JSON escapes still gives the model valid
+// JSON.
+func TestToolErrorContentIsValidJSON(t *testing.T) {
+	msg := "bad \"quote\" \\ and\nnewline"
+	var got map[string]string
+	if err := json.Unmarshal([]byte(toolErrorContent(msg)), &got); err != nil || got["error"] != msg {
+		t.Fatalf("content %q decodes to %v, %v", toolErrorContent(msg), got, err)
 	}
 }

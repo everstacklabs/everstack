@@ -368,8 +368,8 @@ func TestSameTenantCanonicalizesUUIDs(t *testing.T) {
 		{"license-org", id, false},
 		{"", id, false},
 	} {
-		if got := sameTenant(tc.a, tc.b); got != tc.want {
-			t.Fatalf("sameTenant(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		if got := SameTenant(tc.a, tc.b); got != tc.want {
+			t.Fatalf("SameTenant(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
 		}
 	}
 }

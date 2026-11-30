@@ -3,6 +3,7 @@ package toolloop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -152,7 +153,7 @@ func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext
 		return ToolResultMessage{
 			Role:       "tool",
 			ToolCallID: toolCall.ID,
-			Content:    fmt.Sprintf(`{"error": "%s"}`, err),
+			Content:    toolErrorContent(err),
 		}
 	}
 
@@ -225,4 +226,16 @@ func HasToolCalls(finishReason string, toolCalls []ToolCallMessage) bool {
 // GenerateToolCallID generates a unique tool call ID.
 func GenerateToolCallID() string {
 	return "call_" + uuid.New().String()[:8]
+}
+
+// toolErrorContent is the tool result the model is given for a call that
+// failed: {"error": message} as JSON, whatever the message contains. It used
+// to be formatted by hand, so a message with a quote, a backslash or a
+// newline gave the model invalid JSON.
+func toolErrorContent(message string) string {
+	out, err := json.Marshal(map[string]string{"error": message})
+	if err != nil {
+		return `{"error":"tool call failed"}`
+	}
+	return string(out)
 }

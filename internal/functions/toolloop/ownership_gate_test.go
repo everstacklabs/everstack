@@ -274,3 +274,16 @@ func TestToolCallArgumentsAreNotLogged(t *testing.T) {
 		t.Fatalf("log leaks tool arguments:\n%s", out)
 	}
 }
+
+// The gate compares tenant ids as the functions table does: a UUID spelled
+// in upper case is the same tenant as the row's canonical one, and a
+// different UUID never is.
+func TestOwnershipGateComparesTenantUUIDsCanonically(t *testing.T) {
+	fn := gateFunction(gateTenantA, "owned")
+	if !ownedByTenant(fn, strings.ToUpper(gateTenantA)) {
+		t.Fatal("the same tenant in another spelling was refused")
+	}
+	if ownedByTenant(fn, gateTenantB) {
+		t.Fatal("another tenant's row was accepted")
+	}
+}
