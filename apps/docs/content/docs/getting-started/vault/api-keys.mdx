@@ -41,8 +41,8 @@ Policy changes can take up to 30 seconds to reach another gateway replica.
 ### Monitoring
 
 The key list shows its permission profile, last use, and this month's API call
-count. **Details** shows today's and this month's calls. Cloud additionally
-shows inference attempts, input and output tokens, and spending. These counters
+count. **Details** shows today's and this month's calls, inference attempts,
+input and output tokens, and spending. API call and Cloud spend counters
 update asynchronously. Retries and fallback attempts can produce more provider
 attempts than API calls.
 
@@ -61,11 +61,39 @@ Spending combines Everstack credit charged with estimated catalog cost on your
 own provider keys (BYOK). The page shows both amounts. BYOK estimates may differ
 from your provider's invoice.
 
+Limits cover priced chat, Responses, and embeddings. Models without a known
+price and currently unmetered operations (audio, images, moderation, reranking,
+and voice enrollment) are unavailable to keys with an enabled blocking limit.
+Compute, storage, and scheduled work without an inherited API key use
+organization billing controls.
 
 Already running requests and delays in metering across replicas can increase
 the final total beyond the limit. This is a cutoff for new inference, not a
 guaranteed maximum invoice amount. Usage can temporarily be unavailable while
 limits continue to apply.
+
+### Self-hosted spend limits
+
+Upgraded self-hosted gateways offer daily and monthly USD budgets in the same
+key details view. Limits use estimated catalog costs on your own provider keys,
+with no Cloud billing service or subscription requirement. They cover the same
+priced inference operations as Cloud limits. Compute and storage are outside
+this budget.
+
+Pending estimates count toward the budget before a provider request starts.
+The dashboard shows them separately from recorded spend. Once the budget is
+exhausted, new inference is blocked while permitted reads and usage remain
+available. Changing one window preserves the other window and all consumption.
+Changes apply to the next admission; UTC resets match the Cloud windows.
+
+Reservations persist in the gateway database across restarts and are shared by
+replicas. If a process stops or final usage cannot be saved, its pending estimate
+remains until the corresponding window resets. Final cost can exceed estimates,
+so this is an admission cutoff rather than a guaranteed provider invoice cap.
+If the spend store is unavailable, API-key inference is refused until it recovers.
+
+Upgrade every replica before setting local budgets. Older gateway binaries do
+not enforce them.
 
 ### CLI
 

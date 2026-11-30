@@ -43,6 +43,8 @@ message ApiKey {
   // These are operational counters, never the source for spend enforcement.
   int64 requests_today = 13;
   int64 requests_month = 14;
+  // Present only when local spend controls are available on this self-hosted gateway.
+  ApiKeyLocalSpend local_spend = 15;
 }
 
 message CreateApiKeyRequest {
@@ -99,8 +101,30 @@ message UpdateApiKeyRequest {
   optional string org_id = 4;
   optional ApiKeyType type = 5;
   ApiKeyPermissions permissions = 6;
+  // Self-hosted only. Omitted windows remain unchanged; zero removes the limit.
+  ApiKeyLocalSpendLimits local_spend_limits = 7;
 }
 
 message UpdateApiKeyResponse {
   ApiKey api_key = 1;
+}
+// Local budgets use integer millionths of a USD to avoid rounding at admission.
+message ApiKeyLocalSpendLimits {
+  optional int64 daily_micros = 1;
+  optional int64 monthly_micros = 2;
+}
+message ApiKeyLocalSpendWindow {
+  int64 spent_micros = 1;
+  int64 pending_micros = 2;
+  int64 input_tokens = 3;
+  int64 output_tokens = 4;
+  int64 attempts = 5;
+  int64 unpriced_attempts = 6;
+  google.protobuf.Timestamp resets_at = 7;
+}
+message ApiKeyLocalSpend {
+  ApiKeyLocalSpendLimits limits = 1;
+  ApiKeyLocalSpendWindow today = 2;
+  ApiKeyLocalSpendWindow month = 3;
+  bool available = 4;
 }

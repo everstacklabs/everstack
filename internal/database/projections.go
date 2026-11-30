@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"strings"
 	"time"
 
@@ -3570,12 +3571,13 @@ func (pm *ProjectionManager) handlePromptVersionLabelsSet(ctx context.Context, e
 // All to Restricted must never leave a bare hash readable by old gateways.
 func (pm *ProjectionManager) handleApiKeyUpdated(ctx context.Context, event Event) error {
 	var p struct {
-		KeyID          string    `json:"key_id"`
-		OrgID          string    `json:"org_id"`
-		Name           *string   `json:"name"`
-		SetPermissions bool      `json:"set_permissions"`
-		Surfaces       []string  `json:"surfaces"`
-		Timestamp      time.Time `json:"timestamp"`
+		KeyID            string                       `json:"key_id"`
+		OrgID            string                       `json:"org_id"`
+		Name             *string                      `json:"name"`
+		SetPermissions   bool                         `json:"set_permissions"`
+		Surfaces         []string                     `json:"surfaces"`
+		Timestamp        time.Time                    `json:"timestamp"`
+		LocalSpendLimits *billingmeter.LocalKeyLimits `json:"local_spend_limits,omitempty"`
 	}
 	if err := json.Unmarshal(event.Payload, &p); err != nil {
 		return err
@@ -3597,11 +3599,12 @@ func (pm *ProjectionManager) handleApiKeyUpdated(ctx context.Context, event Even
 	// policy_updated_at makes replay of an older policy event harmless.
 	// A concurrent hash rotation does not advance the policy revision.
 	var row struct {
+		Tenant   string `db:"tenant"`
 		Name     string
 		Hash     string
 		Surfaces pq.StringArray
 	}
-	err = tx.GetContext(ctx, &row, `SELECT name,hash,surfaces FROM api_keys WHERE id=$1 AND org_id=$2 AND NOT COALESCE(revoked,FALSE) FOR UPDATE`, p.KeyID, p.OrgID)
+	err = tx.GetContext(ctx, &row, `SELECT name,hash,surfaces,COALESCE(NULLIF(instance_id,''),org_id) AS tenant FROM api_keys WHERE id=$1 AND org_id=$2 AND NOT COALESCE(revoked,FALSE) FOR UPDATE`, p.KeyID, p.OrgID)
 	if err != nil {
 		return err
 	}
@@ -3621,6 +3624,9 @@ func (pm *ProjectionManager) handleApiKeyUpdated(ctx context.Context, event Even
 		return err
 	}
 	if n > 0 {
+		if err = billingmeter.UpdateLocalKeyLimits(ctx, tx, row.Tenant, p.KeyID, p.LocalSpendLimits, p.Timestamp); err != nil {
+			return err
+		}
 		name := row.Name
 		if p.Name != nil {
 			name = *p.Name

@@ -120,6 +120,7 @@ func (s *Server) GetApiKey(ctx context.Context, req *connect.Request[api_keypb.G
 	}
 	pb := &api_keypb.ApiKey{Id: rm.ID, Name: rm.Name, Hash: "", Type: api_keypb.ApiKeyType(api_keypb.ApiKeyType_value[rm.Type]), SensitiveId: sensitiveID, CreatedAt: utils.ParseTimestamp(rm.CreatedAt), UpdatedAt: utils.ParseTimestamp(rm.UpdatedAt)}
 	applyKeyMetadata(pb, rm)
+	s.attachLocalSpend(ctx, []*api_keypb.ApiKey{pb})
 	return connect.NewResponse(&api_keypb.GetApiKeyResponse{ApiKey: pb}), nil
 }
 
@@ -224,6 +225,7 @@ func (s *Server) ListApiKeys(ctx context.Context, req *connect.Request[api_keypb
 		}
 	}
 
+	s.attachLocalSpend(ctx, apiKeys)
 	return connect.NewResponse(&api_keypb.ListApiKeysResponse{ApiKeys: apiKeys}), nil
 }
 
@@ -237,6 +239,10 @@ func (s *Server) UpdateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	}
 	if apikeylib.IsPermissionPolicy(contextkeys.GetAPIKeySurfaces(ctx)) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("restricted keys cannot change credentials"))
+	}
+	localLimits, err := s.localLimitsForUpdate(req.Msg.LocalSpendLimits)
+	if err != nil {
+		return nil, err
 	}
 	org := contextkeys.GetTenantID(ctx)
 	if org == "" {
@@ -275,7 +281,7 @@ func (s *Server) UpdateApiKey(ctx context.Context, req *connect.Request[api_keyp
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name cannot be empty"))
 		}
 	}
-	cmd := &api_keycmd.UpdateApiKeyCommand{BaseCommand: commands.BaseCommand{ID: uuid.NewString(), Timestamp: time.Now(), UserID: contextkeys.GetAuthenticatedUserID(ctx)}, KeyID: rm.ID, OrgID: org, Name: name, SetPermissions: req.Msg.Permissions != nil, Surfaces: caps}
+	cmd := &api_keycmd.UpdateApiKeyCommand{BaseCommand: commands.BaseCommand{ID: uuid.NewString(), Timestamp: time.Now(), UserID: contextkeys.GetAuthenticatedUserID(ctx)}, KeyID: rm.ID, OrgID: org, Name: name, SetPermissions: req.Msg.Permissions != nil, Surfaces: caps, LocalSpendLimits: localLimits}
 	if err = sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
