@@ -45,6 +45,7 @@ var (
 	errGitHubUnavailable   = ghErr(GitHubErrUnavailable, "GitHub did not answer; try again in a minute")
 	errGitHubItemNotFound  = ghErr(GitHubErrNotFound, "GitHub has no issue or pull request at that URL that the App can read")
 	errGitHubTitleEmpty    = ghErr(GitHubErrInvalid, "the title is empty")
+	errGitHubListTruncated = ghErr(GitHubErrFailedPrecondition, "this installation has more than 1,000 repositories and Everstack checks the first 1,000 only; that repository is not among them")
 	errGitHubRepoInvalid   = ghErr(GitHubErrInvalid, "the repository must be owner/name")
 )
 
@@ -302,6 +303,9 @@ func (g *GitHubService) Create(ctx context.Context, tenantID string, caller Call
 	}
 	repo, err := g.gh.SelectedRepository(ctx, org, inst, p.Repository)
 	if err != nil {
+		if errors.Is(err, github.ErrRepositoryListTruncated) {
+			return nil, errGitHubListTruncated
+		}
 		if errors.Is(err, github.ErrRepositoryNotSelected) {
 			return nil, errGitHubNotSelected
 		}
@@ -319,12 +323,14 @@ func (g *GitHubService) Create(ctx context.Context, tenantID string, caller Call
 	}
 
 	title, body := strings.TrimSpace(p.Title), strings.TrimSpace(p.Body)
+	// The summary gives the defaults and the server's own ids to keep
+	// intact when an edited body is scrubbed again.
+	in, sumErr := g.svc.githubSummary(ctx, tenantID, p.Fingerprint, time.Time{})
+	in.ConsoleURL = g.consoleURL
 	if title == "" || body == "" {
-		in, err := g.svc.githubSummary(ctx, tenantID, p.Fingerprint, time.Time{})
-		if err != nil {
-			return nil, err
+		if sumErr != nil {
+			return nil, sumErr
 		}
-		in.ConsoleURL = g.consoleURL
 		if title == "" {
 			title = DefaultGitHubTitle(in.Signature, in.Title)
 		}
@@ -337,7 +343,11 @@ func (g *GitHubService) Create(ctx context.Context, tenantID string, caller Call
 	if title = NormalizeGitHubTitle(title); title == "" {
 		return nil, errGitHubTitleEmpty
 	}
-	body = FinalizeGitHubBody(body, g.consoleLinkShields(body))
+	shields := g.consoleLinkShields(body)
+	if sumErr == nil {
+		shields = append(shields, in.ShieldedLinks()...)
+	}
+	body = FinalizeGitHubBody(body, shields)
 
 	app, _, err := g.gh.ClientFor(ctx, org, inst)
 	if err != nil {
@@ -443,10 +453,11 @@ func (g *GitHubService) Link(ctx context.Context, tenantID string, caller Caller
 		return nil, false, errGitHubNotInstalled
 	}
 	var (
-		inst    *github.Installation
-		repo    *github.Repository
-		failed  bool
-		listing bool
+		inst      *github.Installation
+		repo      *github.Repository
+		failed    bool
+		listing   bool
+		truncated bool
 	)
 	for i := range insts {
 		r, err := g.gh.SelectedRepository(ctx, org, &insts[i], ref.FullName())
@@ -454,15 +465,21 @@ func (g *GitHubService) Link(ctx context.Context, tenantID string, caller Caller
 			inst, repo = &insts[i], r
 			break
 		}
-		if errors.Is(err, github.ErrRepositoryNotSelected) {
+		switch {
+		case errors.Is(err, github.ErrRepositoryListTruncated):
+			listing, truncated = true, true
+		case errors.Is(err, github.ErrRepositoryNotSelected):
 			listing = true
-		} else {
+		default:
 			failed = true
 		}
 	}
 	if repo == nil {
-		if failed && !listing {
+		switch {
+		case failed && !listing:
 			return nil, false, errGitHubUnavailable
+		case truncated:
+			return nil, false, errGitHubListTruncated
 		}
 		return nil, false, errGitHubNotSelected
 	}

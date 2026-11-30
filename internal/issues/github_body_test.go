@@ -165,10 +165,19 @@ func TestBodyKeepsAllDigitLinks(t *testing.T) {
 	if !strings.Contains(body, issue) || !strings.Contains(body, trace) {
 		t.Fatalf("links broken:\n%s", body)
 	}
+	if !strings.Contains(body, "[`1234567890123456`]("+trace) {
+		t.Fatalf("short id label broken:\n%s", body)
+	}
 	edited := body + "\nalso card 4242424242424242"
 	again := FinalizeGitHubBody(edited, in.ShieldedLinks())
 	if !strings.Contains(again, issue) || !strings.Contains(again, trace) || strings.Contains(again, "4242424242424242") {
 		t.Fatalf("re-scrub:\n%s", again)
+	}
+	// Without a console URL the ids are shown as code; they survive too.
+	in.ConsoleURL = ""
+	plain := BuildGitHubIssueBody(in)
+	if !strings.Contains(plain, "`1234567890123456`") || !strings.Contains(plain, "Everstack issue `1234567890123456`") || strings.Contains(plain, "REDACTED") {
+		t.Fatalf("ids redacted without a console URL:\n%s", plain)
 	}
 }
 

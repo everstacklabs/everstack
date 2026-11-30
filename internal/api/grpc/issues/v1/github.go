@@ -15,16 +15,24 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-var errGitHubRole = errors.New("creating and linking GitHub issues needs a workspace owner, admin or member; viewers can only read them")
+var (
+	errGitHubRole   = errors.New("creating and linking GitHub issues needs a workspace owner, admin or member; viewers can only read them")
+	errGitHubPerson = errors.New("creating and linking GitHub issues needs a signed-in person; API keys cannot")
+)
 
 // githubWriteAllowed is the rule for GitHub writes (create, link, unlink):
-// a signed-in user (a plain API key has none) whose role is above viewer.
-// As for the gateway's other role-gated writes, a user whose role is not
-// recorded is let through on a self-hosted gateway (older single-operator
-// installs) and refused on a managed one.
+// a signed-in person (console session or CLI login) whose role is above
+// viewer. A plain API key has no user and is refused; so is a key that
+// carries its creator's user id, since a key has no role. As for the
+// gateway's other role-gated writes, a person whose role is not recorded is
+// let through on a self-hosted gateway (older single-operator installs) and
+// refused on a managed one.
 func githubWriteAllowed(ctx context.Context) error {
 	if contextkeys.GetAuthenticatedUserID(ctx) == "" {
 		return connect.NewError(connect.CodePermissionDenied, issuepkg.ErrNoUser)
+	}
+	if !contextkeys.IsDashboardUser(ctx) {
+		return connect.NewError(connect.CodePermissionDenied, errGitHubPerson)
 	}
 	switch strings.TrimSpace(contextkeys.GetUserRole(ctx)) {
 	case "owner", "admin", "member":

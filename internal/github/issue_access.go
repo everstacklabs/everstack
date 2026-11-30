@@ -371,10 +371,15 @@ func (g *IssueIntegration) SelectedRepositories(ctx context.Context, orgID strin
 // selected (it may still be readable, being public).
 var ErrRepositoryNotSelected = errors.New("github: the repository is not one of the installation's selected repositories")
 
+// ErrRepositoryListTruncated: the repository is not among the first
+// MaxSelectedRepositories the installation lists, and it lists more, so
+// whether it is selected is unknown.
+var ErrRepositoryListTruncated = errors.New("github: the installation has more repositories than one read lists")
+
 // SelectedRepository finds owner/name (case-insensitive) among the
 // installation's selected repositories.
 func (g *IssueIntegration) SelectedRepository(ctx context.Context, orgID string, inst *Installation, fullName string) (*Repository, error) {
-	repos, _, err := g.SelectedRepositories(ctx, orgID, inst)
+	repos, truncated, err := g.SelectedRepositories(ctx, orgID, inst)
 	if err != nil {
 		return nil, err
 	}
@@ -383,6 +388,9 @@ func (g *IssueIntegration) SelectedRepository(ctx context.Context, orgID string,
 			r := repos[i]
 			return &r, nil
 		}
+	}
+	if truncated {
+		return nil, ErrRepositoryListTruncated
 	}
 	return nil, ErrRepositoryNotSelected
 }

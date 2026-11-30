@@ -13,18 +13,35 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
 // DefaultAPIBaseURL is GitHub's REST API root.
 const DefaultAPIBaseURL = "https://api.github.com"
 
+// apiBaseFromEnv is the REST API root: EVS_GITHUB_API_URL when it is a valid
+// http(s) URL with no query or fragment, else DefaultAPIBaseURL (with a
+// warning when it was set but unusable). It is an operator setting for
+// tests and previews against a fake GitHub, never a tenant one. Web URLs
+// (links, settings pages, the link parser) stay github.com, so it is not
+// GitHub Enterprise support.
 func apiBaseFromEnv() string {
-	if v, err := normalizeAPIBase(os.Getenv("EVS_GITHUB_API_URL")); err == nil && v != "" {
+	v, err := normalizeAPIBase(os.Getenv("EVS_GITHUB_API_URL"))
+	if err != nil {
+		badAPIBaseOnce.Do(func() {
+			logger.WithFields("error", err.Error()).Warn("github: EVS_GITHUB_API_URL is not a usable URL; using " + DefaultAPIBaseURL)
+		})
+	}
+	if err == nil && v != "" {
 		return v
 	}
 	return DefaultAPIBaseURL
 }
+
+var badAPIBaseOnce sync.Once
 
 func normalizeAPIBase(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)

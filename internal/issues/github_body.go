@@ -104,16 +104,31 @@ func sampleIDs(in []string) []string {
 	return out
 }
 
-// ShieldedLinks are the URLs FinalizeGitHubBody keeps intact for this
-// issue: a fingerprint or trace id can be all digits, which the PII pass
+// ShieldedLinks are the server's own strings FinalizeGitHubBody keeps
+// intact for this issue: its console links, the fingerprint and the trace
+// ids (full and as shown). Any of them can be all digits, which the PII pass
 // would read as a card number.
 func (in GitHubBodyInput) ShieldedLinks() []string {
-	issue, traces, _ := in.consoleLinks()
+	issue, traces, ids := in.consoleLinks()
 	out := append([]string{}, traces...)
 	if issue != "" {
 		out = append(out, issue)
 	}
+	if ValidFingerprint(in.Fingerprint) {
+		out = append(out, in.Fingerprint)
+	}
+	for _, id := range ids {
+		out = append(out, id, shortTraceID(id))
+	}
 	return out
+}
+
+// shortTraceID is how the body shows a trace id: its first 16 characters.
+func shortTraceID(id string) string {
+	if len(id) > 16 {
+		return id[:16]
+	}
+	return id
 }
 
 // scrubText removes credentials (secretlog) and personal data (emails,
@@ -253,10 +268,7 @@ func BuildGitHubIssueBody(in GitHubBodyInput) string {
 	if len(ids) > 0 {
 		b.WriteString("\n**Sample traces**\n\n")
 		for i, id := range ids {
-			short := id
-			if len(short) > 16 {
-				short = short[:16]
-			}
+			short := shortTraceID(id)
 			if i < len(traceURLs) {
 				fmt.Fprintf(&b, "- [`%s`](%s)\n", short, traceURLs[i])
 			} else {

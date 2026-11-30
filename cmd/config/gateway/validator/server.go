@@ -31,13 +31,14 @@ type ServerConfigConfig struct {
 	ExternalDomain        string   `mapstructure:"external_domain"`
 	EnforceExternalDomain bool     `mapstructure:"enforce_external_domain"` // When true, rejects requests not matching external_domain
 	ExternalSecure        bool     `mapstructure:"external_secure"`
+	PublicHostHeaders     []string `mapstructure:"public_host_headers"`
+	InstanceHostHeaders   []string `mapstructure:"instance_host_headers"`
+
 	// ConsoleURL is the console's public base URL, for links the gateway
 	// puts in messages that leave it (GitHub issues it creates). Empty
 	// derives it from external_domain on a self-hosted gateway; a localhost
 	// or otherwise unusable value leaves those links out.
 	ConsoleURL string `mapstructure:"console_url"`
-	PublicHostHeaders     []string `mapstructure:"public_host_headers"`
-	InstanceHostHeaders   []string `mapstructure:"instance_host_headers"`
 	// ShutdownDrainTimeout is how long in-flight HTTP requests get to finish
 	// after SIGTERM (a Go duration, default 10s). Other shutdown stages have
 	// their own budgets. terminationGracePeriodSeconds must cover the sum.

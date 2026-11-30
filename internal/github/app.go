@@ -25,7 +25,10 @@ type App struct {
 	privateKey    *rsa.PrivateKey
 	webhookSecret string
 	httpClient    *http.Client
-	apiBase       string
+	// apiBase is the REST API root, https://api.github.com unless
+	// EVS_GITHUB_API_URL overrides it (a fake GitHub in tests and
+	// previews).
+	apiBase string
 
 	// Installation token cache: installationID → cached token
 	tokenMu    sync.RWMutex

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/github/githubtest"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
@@ -113,6 +114,35 @@ func TestGitHubRPCAuth_Postgres(t *testing.T) {
 	_, err = f.create(contextkeys.WithUserRole(key, "owner"), 501, "acme/api", false)
 	wantCode(t, err, connect.CodePermissionDenied, "api key with a role")
 
+	// A key that carries its creator's user id is still a key: no role.
+	userKey := contextkeys.WithUserID(key, "u-member")
+	_, err = f.create(userKey, 501, "acme/api", false)
+	wantCode(t, err, connect.CodePermissionDenied, "api key with a user id")
+	_, err = f.link(contextkeys.WithUserRole(userKey, "owner"), "https://github.com/acme/api/issues/40")
+	wantCode(t, err, connect.CodePermissionDenied, "api key with a user id and a role")
+
+	// A person whose role is not recorded: let through on a self-hosted
+	// gateway, refused on a managed one.
+	noRole := sessionCtx("tA", "u-member", "")
+	enterprise.SetManagedGateway(true)
+	_, err = f.link(noRole, "https://github.com/acme/api/issues/40")
+	enterprise.SetManagedGateway(false)
+	wantCode(t, err, connect.CodePermissionDenied, "no role on a managed gateway")
+	if r, err := f.link(noRole, "https://github.com/acme/api/issues/40"); err != nil || r.Msg.GetLink().GetNumber() != 40 {
+		t.Fatalf("no role on self-hosted: %v %v", r, err)
+	}
+	var linked []string
+	_ = f.db.Select(&linked, `SELECT id::text FROM issue_github_links WHERE number = 40`)
+	if len(linked) != 1 {
+		t.Fatal("no-role link not stored")
+	}
+	if _, err := f.s.UnlinkGitHubIssue(noRole, connect.NewRequest(&issuespb.UnlinkGitHubIssueRequest{Id: linked[0]})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`DELETE FROM issue_activity`); err != nil {
+		t.Fatal(err)
+	}
+
 	// Viewers read, never write.
 	_, err = f.create(viewer, 501, "acme/api", false)
 	wantCode(t, err, connect.CodePermissionDenied, "viewer create")
@@ -120,8 +150,8 @@ func TestGitHubRPCAuth_Postgres(t *testing.T) {
 	wantCode(t, err, connect.CodePermissionDenied, "viewer link")
 	_, err = f.s.UnlinkGitHubIssue(viewer, connect.NewRequest(&issuespb.UnlinkGitHubIssueRequest{Id: "00000000-0000-0000-0000-000000000000"}))
 	wantCode(t, err, connect.CodePermissionDenied, "viewer unlink")
-	if f.repoCalls(http.MethodPost) != 0 || f.repoCalls(http.MethodGet) != 0 {
-		t.Fatal("a refused write reached GitHub")
+	if f.repoCalls(http.MethodPost) != 0 || f.repoCalls(http.MethodGet) != 1 {
+		t.Fatal("a refused write reached GitHub (the one GET is the no-role self-hosted link)")
 	}
 
 	for _, c := range []struct {
