@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -39,6 +40,8 @@ type Issue struct {
 	Users        int64
 	Providers    []string
 	Environments []string
+	// Where is a span (or SDK observation) name the issue failed in.
+	Where string
 }
 
 // IssueDetail bundles an issue with its occurrences and trend.
@@ -87,6 +90,12 @@ type ListResult struct {
 	// PreviousWindowComplete reports that the previous window lies fully
 	// inside the retention, so previous counts and spikes mean something.
 	PreviousWindowComplete bool
+	// UsersUnavailable: users were not read (the read failed, or an SDK-only
+	// list not sorted by users), so every users figure is 0.
+	UsersUnavailable bool
+	// UsersAffectedPartial: Summary.UsersAffected covers only the returned
+	// page's issues, a lower bound. Row users are exact either way.
+	UsersAffectedPartial bool
 }
 
 // Summary is the list's summary strip.
@@ -137,12 +146,16 @@ const (
 // isSpiking is the one spike rule. The previous window must be fully inside
 // the retention; a previous count of 0 is a spike only for an issue that is
 // not new (a new issue has nothing to spike from).
-func isSpiking(count, previous int64, isNew, previousComplete bool) bool {
+//
+// newKnowable is NewIsKnowable for the window: a previous count of 0 only
+// counts as a spike when "not new" is known, not merely unknowable at the
+// retention edge.
+func isSpiking(count, previous int64, isNew, previousComplete, newKnowable bool) bool {
 	if !previousComplete || count < spikeMinCount {
 		return false
 	}
 	if previous == 0 {
-		return !isNew
+		return newKnowable && !isNew
 	}
 	return count >= spikeRatio*previous
 }
@@ -157,18 +170,20 @@ func isNewIssue(firstSeen, from, retentionStart time.Time) bool {
 // windowSignals fills IsNew and IsSpiking for an issue read over a window.
 func windowSignals(iss *Issue, from, to, retentionStart time.Time) {
 	iss.IsNew = isNewIssue(iss.FirstSeen, from, retentionStart)
-	iss.IsSpiking = isSpiking(iss.Count, iss.PreviousCount, iss.IsNew, PreviousWindowComplete(from, to, retentionStart))
+	iss.IsSpiking = isSpiking(iss.Count, iss.PreviousCount, iss.IsNew,
+		PreviousWindowComplete(from, to, retentionStart), NewIsKnowable(from, retentionStart))
 }
 
 // Service composes the trace-store aggregation with the Postgres triage state.
 type Service struct {
-	ch  *CHStore
-	pg  *PGStore
-	now func() time.Time
+	ch    *CHStore
+	pg    *PGStore
+	now   func() time.Time
+	users *usersCache
 }
 
 func NewService(conn clickhouse.Conn, db *sqlx.DB) *Service {
-	return &Service{ch: NewCHStore(conn), pg: NewPGStore(db), now: time.Now}
+	return &Service{ch: NewCHStore(conn), pg: NewPGStore(db), now: time.Now, users: newUsersCache(usersCacheSize, usersCacheTTL)}
 }
 
 // retentionStart is the oldest instant the trace store still holds.
@@ -210,6 +225,7 @@ func mergeIssue(a IssueAgg, st *IssueState) Issue {
 		PreviousCount:  a.PreviousCount,
 		Providers:      a.Providers,
 		Environments:   a.Environments,
+		Where:          a.Where,
 	}
 }
 
@@ -262,15 +278,62 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 	if err != nil {
 		return nil, err
 	}
+	// Users are a second scan over every span in the window, so they are
+	// only read in full when the order needs them (the users sort). Other
+	// orders read the page's groups only, unless a full result for the same
+	// groups is cached. SDK-only lists (the Connect SDK sheet's poll) skip
+	// the read unless sorted by users.
+	if p.SDKOnly && p.Sort != SortUsers {
+		res, err := pageIssues(aggs, states, p, retention, limit, offset, nil)
+		if err == nil {
+			res.UsersUnavailable = true
+		}
+		return res, err
+	}
+	uq := UsersQuery{From: p.From, To: p.To, Query: p.Query, SDKOnly: p.SDKOnly}
 	return pageIssues(aggs, states, p, retention, limit, offset,
-		func(fps []string) (map[string]int64, int64, error) {
-			return s.ch.GroupUsers(ctx, tenantID, fps, p.From, p.To)
+		func(summarised, page []string) (usersResult, error) {
+			return s.readUsers(ctx, tenantID, uq, summarised, page)
 		})
 }
 
-// usersReader counts exact distinct end users per group and across all the
-// given groups (CHStore.GroupUsers).
-type usersReader func(fingerprints []string) (perGroup map[string]int64, total int64, err error)
+// usersResult is a users read: exact users per group, and distinct users
+// across the groups read. Full means those were every summarised group.
+type usersResult struct {
+	perGroup map[string]int64
+	total    int64
+	full     bool
+}
+
+// usersReader reads users for the summarised groups. page is nil when the
+// full set is required (the users sort); otherwise the reader may read just
+// the page's groups and say so.
+type usersReader func(summarised, page []string) (usersResult, error)
+
+// readUsers serves a users read from the cache, or reads ClickHouse. A full
+// read is cached under the exact set of summarised groups, so a page change,
+// another sort or a refetch over the same groups reuses it, while a triage
+// change that moves a group in or out of the set misses.
+func (s *Service) readUsers(ctx context.Context, tenantID string, q UsersQuery, summarised, page []string) (usersResult, error) {
+	key := usersCacheKey(tenantID, q, summarised)
+	if r, ok := s.users.get(key, s.now()); ok {
+		return r, nil
+	}
+	fps, full := summarised, true
+	if page != nil {
+		fps, full = page, false
+	}
+	perGroup, total, err := s.ch.GroupUsers(ctx, tenantID, q, fps)
+	if err != nil {
+		logger.WithFields("error", err.Error(), "groups", len(fps)).Warn("issues: users read failed; listing without users")
+		return usersResult{}, err
+	}
+	r := usersResult{perGroup: perGroup, total: total, full: full}
+	if full {
+		s.users.put(key, r, s.now())
+	}
+	return r, nil
+}
 
 // sortByUsers orders issues by users, then events, keeping the incoming
 // order for ties.
@@ -374,9 +437,10 @@ func anyFold(set, values []string) bool {
 // signal toggles), so the status tabs always add up to what the list can show
 // under the current filters.
 //
-// Users are read once for every summarised group, which includes every
-// matched one, so the users sort orders all matched groups before paging
-// rather than within a page. Kept free of I/O apart from users, for testing.
+// Under the users sort, users are read for every summarised group (which
+// includes every matched one), so the sort orders all matched groups before
+// paging. Other orders let the reader count just the page. Kept free of I/O
+// apart from users, for testing.
 func pageIssues(aggs []IssueAgg, states map[string]IssueState, p ListParams, retentionStart time.Time, limit, offset int, users usersReader) (*ListResult, error) {
 	res := &ListResult{
 		Issues:                 []Issue{},
@@ -436,27 +500,48 @@ func pageIssues(aggs []IssueAgg, states map[string]IssueState, p ListParams, ret
 		}
 	}
 	if len(summarised) > 0 && users != nil {
-		perGroup, total, err := users(summarised)
+		var page []string
+		if p.Sort != SortUsers {
+			for _, iss := range pageOf(matched, limit, offset) {
+				page = append(page, iss.Fingerprint)
+			}
+			if page == nil {
+				page = []string{}
+			}
+		}
+		r, err := users(summarised, page)
 		if err != nil {
-			return nil, err
+			// The list still answers without users; the response says so
+			// and the users sort falls back to events.
+			res.UsersUnavailable = true
+		} else {
+			res.Summary.UsersAffected = r.total
+			res.UsersAffectedPartial = !r.full
+			for i := range matched {
+				matched[i].Users = r.perGroup[matched[i].Fingerprint]
+			}
+			if p.Sort == SortUsers {
+				sortByUsers(matched)
+			}
 		}
-		res.Summary.UsersAffected = total
-		for i := range matched {
-			matched[i].Users = perGroup[matched[i].Fingerprint]
-		}
-	}
-	if p.Sort == SortUsers {
-		sortByUsers(matched)
 	}
 	res.Total = len(matched)
-	if offset < len(matched) {
-		end := offset + limit
-		if end > len(matched) {
-			end = len(matched)
-		}
-		res.Issues = matched[offset:end]
+	if pg := pageOf(matched, limit, offset); pg != nil {
+		res.Issues = pg
 	}
 	return res, nil
+}
+
+// pageOf is one page of issues, or nil past the end.
+func pageOf(issues []Issue, limit, offset int) []Issue {
+	if offset >= len(issues) {
+		return nil
+	}
+	end := offset + limit
+	if end > len(issues) {
+		end = len(issues)
+	}
+	return issues[offset:end]
 }
 
 func sortedKeys(m map[string]bool) []string {

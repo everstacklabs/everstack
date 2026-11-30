@@ -123,6 +123,8 @@ func (s *Server) ListIssues(ctx context.Context, req *connect.Request[issuespb.L
 		Environments:           res.Environments,
 		Providers:              res.Providers,
 		PreviousWindowComplete: res.PreviousWindowComplete,
+		UsersUnavailable:       res.UsersUnavailable,
+		UsersAffectedPartial:   res.UsersAffectedPartial,
 	}), nil
 }
 
@@ -297,6 +299,7 @@ func toProtoIssue(i issuepkg.Issue) *issuespb.Issue {
 		IsSpiking:      i.IsSpiking,
 		Users:          i.Users,
 		Providers:      i.Providers,
+		Where:          i.Where,
 	}
 	if !i.FirstSeen.IsZero() {
 		out.FirstSeen = timestamppb.New(i.FirstSeen)

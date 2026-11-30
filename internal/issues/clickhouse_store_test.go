@@ -154,6 +154,19 @@ func TestCHStore_ClickHouse(t *testing.T) {
 		VALUES ('t1', 'o1', 'tsdk', '', 'checkout', toDateTime64('2026-11-20 13:00:00', 9, 'UTC'), 0, 'ERROR', 'card declined', '', '{"user.id":"u9"}')`); err != nil {
 		t.Fatal(err)
 	}
+	// Nested SDK spans: the error passes through three withSpan levels and
+	// each records ERROR with the same message, under a parent with no
+	// message of its own. It is one occurrence. A wrapper with its own
+	// message is its own issue.
+	if err := conn.Exec(ctx, `INSERT INTO otel_custom_observations
+		(TenantId, ObservationId, TraceId, ParentObservationId, Name, StartTime, Duration, Level, StatusMessage, Model, Metadata) VALUES
+		('t1', 'n-top', 'tnest', '', 'handler', toDateTime64('2026-11-20 13:30:00', 9, 'UTC'), 0, 'ERROR', '', '', '{}'),
+		('t1', 'n-mid', 'tnest', 'n-top', 'charge', toDateTime64('2026-11-20 13:30:00', 9, 'UTC'), 0, 'ERROR', 'payment failed: gateway timeout', '', '{}'),
+		('t1', 'n-leaf', 'tnest', 'n-mid', 'stripe.call', toDateTime64('2026-11-20 13:30:00', 9, 'UTC'), 0, 'ERROR', 'payment failed: gateway timeout', '', '{}'),
+		('t1', 'w-top', 'twrap', '', 'order.flow', toDateTime64('2026-11-20 13:40:00', 9, 'UTC'), 0, 'ERROR', 'checkout aborted', '', '{}'),
+		('t1', 'w-leaf', 'twrap', 'w-top', 'stripe.call', toDateTime64('2026-11-20 13:40:00', 9, 'UTC'), 0, 'ERROR', 'card expired', '', '{}')`); err != nil {
+		t.Fatal(err)
+	}
 	// t2 reuses the SDK trace id with a user of its own, on a non-error
 	// observation: t1's user counts must not see it on the SDK side either.
 	if err := conn.Exec(ctx, `INSERT INTO otel_custom_observations
@@ -174,8 +187,20 @@ func TestCHStore_ClickHouse(t *testing.T) {
 	for _, a := range aggs {
 		byTitle[a.Title] = a
 	}
-	if len(aggs) != 12 {
-		t.Fatalf("want 12 groups, got %d: %v", len(aggs), keys(byTitle))
+	if len(aggs) != 15 {
+		t.Fatalf("want 15 groups, got %d: %v", len(aggs), keys(byTitle))
+	}
+	for _, title := range []string{"payment failed: gateway timeout", "checkout aborted", "card expired"} {
+		if a := byTitle[title]; a.Count != 1 {
+			t.Errorf("nested SDK %q counted %d times, want once", title, a.Count)
+		}
+	}
+	// Where it happens: the span where the failure occurred.
+	if w := byTitle["payment failed: gateway timeout"].Where; w != "stripe.call" {
+		t.Errorf("nested SDK where %q, want the leaf span", w)
+	}
+	if w := byTitle["card declined"].Where; w != "checkout" {
+		t.Errorf("SDK where %q, want the observation name", w)
 	}
 	for _, title := range []string{
 		"provider.groq.chat: upstream_4xx (HTTP 429)", "provider.groq.chat: upstream_5xx (HTTP 503)",
@@ -277,7 +302,11 @@ func TestCHStore_ClickHouse(t *testing.T) {
 
 	// SDK only: just the captured error.
 	sdkOnly, err := store.ListIssues(ctx, "t1", AggQuery{From: from, To: to, RetentionStart: retention, SDKOnly: true, Limit: 100})
-	if err != nil || len(sdkOnly) != 1 || sdkOnly[0].Title != "card declined" {
+	sdkTitles := map[string]bool{}
+	for _, a := range sdkOnly {
+		sdkTitles[a.Title] = true
+	}
+	if err != nil || len(sdkOnly) != 4 || !sdkTitles["card declined"] || !sdkTitles["payment failed: gateway timeout"] {
 		t.Fatalf("sdk only %+v err %v", sdkOnly, err)
 	}
 
@@ -287,16 +316,24 @@ func TestCHStore_ClickHouse(t *testing.T) {
 	for _, a := range aggs {
 		fpsAll = append(fpsAll, a.Fingerprint)
 	}
-	perGroup, total, err := store.GroupUsers(ctx, "t1", fpsAll, from, to)
+	perGroup, total, err := store.GroupUsers(ctx, "t1", UsersQuery{From: from, To: to}, fpsAll)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if perGroup[rate.Fingerprint] != 2 || perGroup[byTitle["card declined"].Fingerprint] != 1 || total != 3 {
 		t.Fatalf("group users %v total %d, want rate 2, sdk 1, total 3", perGroup, total)
 	}
+	// The users read follows the list's search and SDK-only source.
+	if per, total, err := store.GroupUsers(ctx, "t1", UsersQuery{From: from, To: to, Query: "card"}, fpsAll); err != nil || total != 1 || per[rate.Fingerprint] != 0 {
+		t.Fatalf("users with a search: %v total %d err %v", per, total, err)
+	}
+	if per, total, err := store.GroupUsers(ctx, "t1", UsersQuery{From: from, To: to, SDKOnly: true}, fpsAll); err != nil || total != 1 || per[rate.Fingerprint] != 0 {
+		t.Fatalf("users SDK only: %v total %d err %v", per, total, err)
+	}
+
 	// t2's failing trace (tx) carries no user, and the shared ta0 is not
 	// one of its failing traces: nothing.
-	if per, total, err := store.GroupUsers(ctx, "t2", fpsAll, from, to); err != nil || total != 0 || per[rate.Fingerprint] != 0 {
+	if per, total, err := store.GroupUsers(ctx, "t2", UsersQuery{From: from, To: to}, fpsAll); err != nil || total != 0 || per[rate.Fingerprint] != 0 {
 		t.Fatalf("t2 group users %v total %d err %v", per, total, err)
 	}
 
@@ -304,7 +341,7 @@ func TestCHStore_ClickHouse(t *testing.T) {
 	if _, err := store.ListIssues(ctx, "", q); err == nil {
 		t.Fatal("list without a tenant must fail")
 	}
-	if _, _, err := store.GroupUsers(ctx, "", fpsAll, from, to); err == nil {
+	if _, _, err := store.GroupUsers(ctx, "", UsersQuery{From: from, To: to}, fpsAll); err == nil {
 		t.Fatal("group users without a tenant must fail")
 	}
 

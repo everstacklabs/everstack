@@ -308,6 +308,8 @@ type SummaryTile = {
  */
 export function IssuesSummaryStrip({
   summary,
+  usersUnavailable,
+  usersPartial,
   regressed,
   truncated,
   signal,
@@ -318,6 +320,10 @@ export function IssuesSummaryStrip({
   onSort,
 }: {
   summary?: { new: number; spiking: number; usersAffected: bigint | number }
+  /** Users could not be counted: the tile says so instead of showing 0. */
+  usersUnavailable?: boolean
+  /** Users affected covers only the page's issues: a lower bound. */
+  usersPartial?: boolean
   regressed?: number
   truncated: boolean
   signal?: SignalKey
@@ -362,8 +368,16 @@ export function IssuesSummaryStrip({
     {
       key: 'users',
       label: 'Users affected',
-      value: summary ? formatCount(Number(summary.usersAffected)) : '-',
-      hint: 'Distinct end users (user id on the trace) across the failing traces of these issues. Click to sort by users.',
+      value: !summary
+        ? '-'
+        : usersUnavailable
+          ? 'unavailable'
+          : `${formatCount(Number(summary.usersAffected))}${usersPartial ? '+' : ''}`,
+      hint: usersUnavailable
+        ? 'Users could not be counted for this window. Events and the rest of the list are unaffected.'
+        : usersPartial
+          ? 'At least this many: counted over the issues on this page. Click to sort by users and count every issue.'
+          : 'Distinct end users (user id on the trace) across the failing traces of these issues. Click to sort by users.',
       // Sorting is not a filter, so this tile never reads as a set chip.
       active: false,
       onClick: () => onSort('users'),

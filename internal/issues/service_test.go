@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-// pageOf runs pageIssues with a status filter only, over a window far from
+// statusPage runs pageIssues with a status filter only, over a window far from
 // the retention edge, without users.
-func pageOf(t *testing.T, aggs []IssueAgg, states map[string]IssueState, status string, limit, offset int) *ListResult {
+func statusPage(t *testing.T, aggs []IssueAgg, states map[string]IssueState, status string, limit, offset int) *ListResult {
 	t.Helper()
 	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	r, err := pageIssues(aggs, states, ListParams{StatusFilter: status, From: t0, To: t0.Add(6 * time.Hour)},
@@ -40,7 +40,7 @@ func TestPageIssues_FiltersBeforePaging(t *testing.T) {
 	states["fp5"] = IssueState{Status: StatusIgnored}
 	states["fp6"] = IssueState{Status: StatusIgnored}
 
-	all := pageOf(t, aggs, states, "", 100, 0)
+	all := statusPage(t, aggs, states, "", 100, 0)
 	if all.Total != 10 || len(all.Issues) != 10 {
 		t.Fatalf("all: total %d, page %d", all.Total, len(all.Issues))
 	}
@@ -51,7 +51,7 @@ func TestPageIssues_FiltersBeforePaging(t *testing.T) {
 
 	// Unresolved includes regressed: 7 issues. A page of 3 from offset 3
 	// must hold the 4th to 6th of them, not a slice of the unfiltered list.
-	page := pageOf(t, aggs, states, StatusUnresolved, 3, 3)
+	page := statusPage(t, aggs, states, StatusUnresolved, 3, 3)
 	if page.Total != 7 {
 		t.Fatalf("unresolved total %d, want 7", page.Total)
 	}
@@ -63,10 +63,10 @@ func TestPageIssues_FiltersBeforePaging(t *testing.T) {
 		t.Fatalf("unresolved page %v", got)
 	}
 
-	if r := pageOf(t, aggs, states, StatusRegressed, 100, 0); r.Total != 4 {
+	if r := statusPage(t, aggs, states, StatusRegressed, 100, 0); r.Total != 4 {
 		t.Fatalf("regressed total %d, want 4", r.Total)
 	}
-	if r := pageOf(t, aggs, states, StatusIgnored, 1, 5); r.Total != 2 || len(r.Issues) != 0 {
+	if r := statusPage(t, aggs, states, StatusIgnored, 1, 5); r.Total != 2 || len(r.Issues) != 0 {
 		t.Fatalf("ignored past the end: total %d, page %d", r.Total, len(r.Issues))
 	}
 	if all.Truncated {
@@ -180,18 +180,22 @@ func TestKeepUnchanged(t *testing.T) {
 
 func TestIsSpiking(t *testing.T) {
 	for _, c := range []struct {
-		count, prev     int64
-		isNew, complete bool
-		want            bool
+		count, prev               int64
+		isNew, complete, knowable bool
+		want                      bool
 	}{
-		{30, 10, false, true, true},   // exactly 3x
-		{29, 10, false, true, false},  // under 3x
-		{9, 0, false, true, false},    // under the floor
-		{10, 0, false, true, true},    // from nothing, not new
-		{10, 0, true, true, false},    // new: nothing to spike from
-		{100, 1, false, false, false}, // previous window cut by retention
+		{30, 10, false, true, true, true},   // exactly 3x
+		{29, 10, false, true, true, false},  // under 3x
+		{9, 0, false, true, true, false},    // under the floor
+		{10, 0, false, true, true, true},    // from nothing, not new
+		{10, 0, true, true, true, false},    // new: nothing to spike from
+		{100, 1, false, false, true, false}, // previous window cut by retention
+		// Near the retention edge "new" is unknowable: from nothing is not
+		// a spike, it may be a new issue. A ratio still is.
+		{10, 0, false, true, false, false},
+		{30, 10, false, true, false, true},
 	} {
-		if got := isSpiking(c.count, c.prev, c.isNew, c.complete); got != c.want {
+		if got := isSpiking(c.count, c.prev, c.isNew, c.complete, c.knowable); got != c.want {
 			t.Errorf("isSpiking(%+v) = %v", c, got)
 		}
 	}
@@ -245,10 +249,10 @@ func TestPageIssues_SignalsFiltersAndSummary(t *testing.T) {
 		"steady":  {Status: StatusUnresolved, Assignee: &alice},
 		"ignored": {Status: StatusIgnored},
 	}
-	var asked []string
-	users := func(fps []string) (map[string]int64, int64, error) {
-		asked = fps
-		return map[string]int64{"spike": 2, "new": 1, "steady": 7, "ignored": 9}, 9, nil
+	var asked, askedPage []string
+	users := func(summarised, page []string) (usersResult, error) {
+		asked, askedPage = summarised, page
+		return usersResult{perGroup: map[string]int64{"spike": 2, "new": 1, "steady": 7, "ignored": 9}, total: 9, full: page == nil}, nil
 	}
 	run := func(p ListParams, limit, offset int) *ListResult {
 		t.Helper()
@@ -279,6 +283,9 @@ func TestPageIssues_SignalsFiltersAndSummary(t *testing.T) {
 	}
 	if fmt.Sprint(asked) != "[spike new steady]" {
 		t.Fatalf("users asked for %v, want the summarised (unresolved) groups", asked)
+	}
+	if fmt.Sprint(askedPage) != "[spike new steady]" {
+		t.Fatalf("events order reads the page's groups, got %v", askedPage)
 	}
 	if fmt.Sprint(all.Environments) != "[prod staging]" || fmt.Sprint(all.Providers) != "[anthropic groq openai]" {
 		t.Fatalf("options envs %v providers %v", all.Environments, all.Providers)
@@ -334,5 +341,85 @@ func TestPageIssues_SignalsFiltersAndSummary(t *testing.T) {
 	}
 	if rc.PreviousWindowComplete || rc.Summary.Spiking != 0 {
 		t.Fatalf("cut window: complete %v spiking %d", rc.PreviousWindowComplete, rc.Summary.Spiking)
+	}
+}
+
+func TestPageIssues_UsersReads(t *testing.T) {
+	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	retention := t0.Add(-20 * 24 * time.Hour)
+	var aggs []IssueAgg
+	for i := 0; i < 5; i++ {
+		aggs = append(aggs, IssueAgg{Fingerprint: fmt.Sprintf("fp%d", i), Count: int64(50 - i), FirstSeen: t0.Add(-48 * time.Hour), LastSeen: t0})
+	}
+	perGroup := map[string]int64{"fp0": 1, "fp1": 2, "fp2": 3, "fp3": 9, "fp4": 4}
+	var gotPage []string
+	reader := func(summarised, page []string) (usersResult, error) {
+		gotPage = page
+		return usersResult{perGroup: perGroup, total: 12, full: page == nil}, nil
+	}
+	p := ListParams{From: t0, To: t0.Add(24 * time.Hour)}
+
+	// Events order: only the page is read, and the total is flagged partial.
+	r, err := pageIssues(aggs, nil, p, retention, 2, 2, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(gotPage) != "[fp2 fp3]" || !r.UsersAffectedPartial || r.Issues[1].Users != 9 {
+		t.Fatalf("events order: read %v partial %v rows %+v", gotPage, r.UsersAffectedPartial, r.Issues)
+	}
+	// Users order: the full set, sorted before paging.
+	p.Sort = SortUsers
+	r, err = pageIssues(aggs, nil, p, retention, 1, 0, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPage != nil || r.UsersAffectedPartial || r.Issues[0].Fingerprint != "fp3" || r.Summary.UsersAffected != 12 {
+		t.Fatalf("users order: read %v partial %v first %s", gotPage, r.UsersAffectedPartial, r.Issues[0].Fingerprint)
+	}
+	// A failed read degrades: the list still answers, in events order, with
+	// users flagged unavailable.
+	failing := func(_, _ []string) (usersResult, error) { return usersResult{}, fmt.Errorf("clickhouse down") }
+	r, err = pageIssues(aggs, nil, p, retention, 2, 0, failing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.UsersUnavailable || r.Total != 5 || r.Issues[0].Fingerprint != "fp0" || r.Issues[0].Users != 0 || r.Summary.UsersAffected != 0 {
+		t.Fatalf("failed read: %+v", r)
+	}
+}
+
+func TestUsersCache(t *testing.T) {
+	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	q := UsersQuery{From: t0, To: t0.Add(time.Hour)}
+	c := newUsersCache(2, time.Minute)
+	r := usersResult{total: 3, full: true}
+	k := usersCacheKey("t1", q, []string{"b", "a"})
+	c.put(k, r, t0)
+	if got, ok := c.get(usersCacheKey("t1", q, []string{"a", "b"}), t0.Add(30*time.Second)); !ok || got.total != 3 {
+		t.Fatal("same tenant, window and groups (any order) must hit")
+	}
+	for name, key := range map[string]string{
+		"other tenant": usersCacheKey("t2", q, []string{"a", "b"}),
+		"other groups": usersCacheKey("t1", q, []string{"a"}),
+		"other window": usersCacheKey("t1", UsersQuery{From: t0, To: t0.Add(2 * time.Hour)}, []string{"a", "b"}),
+		"sdk only":     usersCacheKey("t1", UsersQuery{From: q.From, To: q.To, SDKOnly: true}, []string{"a", "b"}),
+		"search":       usersCacheKey("t1", UsersQuery{From: q.From, To: q.To, Query: "x"}, []string{"a", "b"}),
+	} {
+		if _, ok := c.get(key, t0); ok {
+			t.Errorf("%s must miss", name)
+		}
+	}
+	if _, ok := c.get(k, t0.Add(time.Minute)); ok {
+		t.Fatal("an entry a minute old must miss")
+	}
+	// Bounded: a third entry evicts the oldest.
+	c.put("k1", r, t0)
+	c.put("k2", r, t0.Add(time.Second))
+	c.put("k3", r, t0.Add(2*time.Second))
+	if len(c.entries) != 2 {
+		t.Fatalf("size %d, want 2", len(c.entries))
+	}
+	if _, ok := c.get("k1", t0.Add(3*time.Second)); ok {
+		t.Fatal("the oldest entry must be evicted")
 	}
 }

@@ -45,9 +45,19 @@ function listFilterKey(params: ListIssuesParams): string {
 // skeleton on each step.
 export function useIssues(
   params: ListIssuesParams,
-  options: { enabled?: boolean; refetchInterval?: number } = {},
+  options: {
+    enabled?: boolean
+    refetchInterval?: number
+    /**
+     * The window as the user chose it (preset or custom range), not its
+     * resolved bounds. Previous rows stay up while a live window advances,
+     * but not after another range is picked: they would show the old
+     * window's counts and changes as if they were the new one's.
+     */
+    windowKey?: string
+  } = {},
 ): UseQueryResult<ListIssuesResponse, Error> {
-  const filterKey = listFilterKey(params)
+  const filterKey = JSON.stringify([listFilterKey(params), options.windowKey ?? ''])
   return useQuery({
     queryKey: [
       ...ISSUES_KEY,

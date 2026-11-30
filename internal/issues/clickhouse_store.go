@@ -43,6 +43,10 @@ type IssueAgg struct {
 	// group's events in the window, sorted.
 	Providers    []string
 	Environments []string
+	// Where is a span name the group failed in during the window (for an
+	// SDK-captured error, the observation name): where it happens when no
+	// provider says so.
+	Where string
 }
 
 // errNoTenant is returned by reads called without a tenant. The SQL guards
@@ -151,6 +155,24 @@ type sourceOpts struct {
 // chEnvironment reads the deployment environment of an otel_traces row.
 const chEnvironment = `coalesce(nullIf(ResourceAttributes['deployment.environment'], ''), nullIf(ResourceAttributes['deployment.environment.name'], ''), '')`
 
+// sdkErrorRows projects ERROR-level SDK observations onto the otel_traces
+// error columns (plus TenantId, for scoping). The SpanAttributes map is the
+// observation's JSON metadata plus its model, so the classifier, provider
+// and model resolution and tag reads work unchanged.
+const sdkErrorRows = `(SELECT
+			TenantId,
+			StartTime AS Timestamp, TraceId, ObservationId AS SpanId,
+			ParentObservationId AS ParentSpanId, Name AS SpanName,
+			'STATUS_CODE_ERROR' AS StatusCode, StatusMessage,
+			toInt64(Duration) AS Duration,
+			mapUpdate(
+				CAST(JSONExtractKeysAndValues(Metadata, 'String') AS Map(String, String)),
+				map('llm.model', Model)
+			) AS SpanAttributes,
+			JSONExtractString(Metadata, 'deployment.environment') AS Env
+		FROM otel_custom_observations
+		WHERE Level = 'ERROR')`
+
 // issueSourceOpts builds the error-event source. Both branches project the
 // same columns, including Env (the deployment environment). An empty tenant
 // matches nothing in either branch.
@@ -185,19 +207,25 @@ func issueSourceOpts(tenantID string, from, to time.Time, o sourceOpts) (string,
 		}
 	}
 
-	b2 := `SELECT
-			StartTime AS Timestamp, TraceId, ObservationId AS SpanId,
-			ParentObservationId AS ParentSpanId, Name AS SpanName,
-			'STATUS_CODE_ERROR' AS StatusCode, StatusMessage,
-			toInt64(Duration) AS Duration,
-			mapUpdate(
-				CAST(JSONExtractKeysAndValues(Metadata, 'String') AS Map(String, String)),
-				map('llm.model', Model)
-			) AS SpanAttributes,
-			JSONExtractString(Metadata, 'deployment.environment') AS Env
-		FROM otel_custom_observations
-		WHERE Level = 'ERROR' AND TenantId = ? AND TenantId != '' AND StartTime >= ? AND StartTime < ?`
+	// Branch 2: SDK-captured errors. Its rows are built by sdkErrorRows so
+	// the propagation dedupe below can read the same columns.
+	b2 := `SELECT * FROM ` + sdkErrorRows + ` WHERE TenantId = ? AND TenantId != '' AND Timestamp >= ? AND Timestamp < ?`
 	args = append(args, tenantID, from, to)
+	if o.dedupe {
+		// Nested SDK spans fail at every level (Node withSpan records ERROR
+		// on each span the error passes through), so the branch 1 rule
+		// applies here too, over ParentObservationId: a failed parent whose
+		// failed child has the same message, or which has none of its own,
+		// is that failure propagating. Tenant-scoped, with the same slack.
+		b2 += `
+			AND (TraceId, SpanId, if(` + chRawMessage + ` = '', '\0', ` + chRawMessage + `)) NOT IN (
+				SELECT TraceId, ParentSpanId, arrayJoin([` + chRawMessage + `, '\0'])
+				FROM ` + sdkErrorRows + `
+				WHERE TenantId = ? AND TenantId != '' AND Timestamp >= ? AND Timestamp < ?
+					AND ParentSpanId != '')`
+		args = append(args, tenantID, from.Add(-propagationSlack), to.Add(propagationSlack))
+	}
+	b2 = `SELECT * EXCEPT (TenantId) FROM (` + b2 + `)`
 
 	if o.sdkOnly {
 		return "(" + b2 + ")", args
@@ -351,7 +379,7 @@ func (s *CHStore) ListIssues(ctx context.Context, tenantID string, q AggQuery) (
 		SELECT
 			w.fingerprint, w.title, w.signature, w.category, w.cnt, w.prev,
 			%s AS first_seen,
-			w.last_seen, w.provider, w.model, w.samples, w.spark, w.providers, w.envs
+			w.last_seen, w.provider, w.model, w.samples, w.spark, w.providers, w.envs, w.span_name
 		FROM (
 			SELECT
 				fp AS fingerprint,
@@ -367,9 +395,10 @@ func (s *CHStore) ListIssues(ctx context.Context, tenantID string, q AggQuery) (
 				groupUniqArrayIf(5)(TraceId, cur) AS samples,
 				%s AS spark,
 				arraySort(groupUniqArrayIf(prov, cur AND prov != '')) AS providers,
-				arraySort(groupUniqArrayIf(Env, cur AND Env != '')) AS envs
+				arraySort(groupUniqArrayIf(Env, cur AND Env != '')) AS envs,
+				anyIf(SpanName, cur AND SpanName != '') AS span_name
 			FROM (
-				SELECT Timestamp, TraceId, Env,
+				SELECT Timestamp, TraceId, Env, SpanName,
 					%s AS fp, %s AS msg, %s AS sig, %s AS cat, %s AS prov, %s AS mdl,
 					%s AS cur
 				FROM %s
@@ -398,7 +427,7 @@ func (s *CHStore) ListIssues(ctx context.Context, tenantID string, q AggQuery) (
 		var spark []uint32
 		if err := rows.Scan(&a.Fingerprint, &a.Title, &a.Signature, &a.Category, &a.Count, &a.PreviousCount,
 			&a.FirstSeen, &a.LastSeen, &a.Provider, &a.Model, &a.SampleTraceIDs, &spark,
-			&a.Providers, &a.Environments); err != nil {
+			&a.Providers, &a.Environments, &a.Where); err != nil {
 			return nil, fmt.Errorf("issues list scan: %w", err)
 		}
 		a.Spark = make([]int32, len(spark))
@@ -710,13 +739,26 @@ func (s *CHStore) AffectedUsers(ctx context.Context, tenantID, fingerprint strin
 	return users, sessions, nil
 }
 
+// UsersQuery scopes a users read: the window and the same source options
+// and message search as the list read it counts users for.
+type UsersQuery struct {
+	From, To time.Time
+	Query    string
+	SDKOnly  bool
+}
+
 // GroupUsers counts exact distinct end users per group, and across all the
 // groups together, for the given fingerprints, in one read. A user counts
 // for a group when any span (or SDK observation) of one of the group's
 // failing traces in the window carries a user id: the same rule as
-// AffectedUsers. Both sides of the trace join are tenant-scoped, because SDK
-// trace ids are chosen by the caller and two tenants can share one.
-func (s *CHStore) GroupUsers(ctx context.Context, tenantID string, fingerprints []string, from, to time.Time) (map[string]int64, int64, error) {
+// AffectedUsers. The failing traces come from the same source as the list
+// (SDK-only and the message search included). Both sides of the trace join
+// are tenant-scoped, because SDK trace ids are chosen by the caller and two
+// tenants can share one.
+//
+// The user side is limited to the failing traces before the user id is
+// read, so the attribute map is only decoded for spans that can count.
+func (s *CHStore) GroupUsers(ctx context.Context, tenantID string, q UsersQuery, fingerprints []string) (map[string]int64, int64, error) {
 	out := make(map[string]int64, len(fingerprints))
 	if tenantID == "" {
 		return nil, 0, errNoTenant
@@ -725,37 +767,44 @@ func (s *CHStore) GroupUsers(ctx context.Context, tenantID string, fingerprints 
 		return out, 0, nil
 	}
 	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
-	src, srcArgs := issueSource(tenantID, from, to)
+	src, srcArgs := issueSourceOpts(tenantID, q.From, q.To, sourceOpts{dedupe: true, sdkOnly: q.SDKOnly})
+	failing := `SELECT DISTINCT fp, TraceId
+			FROM (SELECT ` + chFingerprint + ` AS fp, ` + chErrorMessage + ` AS msg, TraceId FROM ` + src + `)
+			WHERE fp IN (` + placeholders(len(fingerprints)) + `)`
+	failArgs := append([]interface{}{}, srcArgs...)
+	for _, fp := range fingerprints {
+		failArgs = append(failArgs, fp)
+	}
+	if q.Query != "" {
+		failing += ` AND positionCaseInsensitive(msg, ?) > 0`
+		failArgs = append(failArgs, q.Query)
+	}
 	sql := `
+		WITH f AS (` + failing + `)
 		SELECT f.fp AS fp, toInt64(uniqExact(t.u)) AS users
 		FROM (
 			SELECT TraceId, ` + userExpr + ` AS u
 			FROM otel_traces
-			WHERE ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ? AND u != ''
+			WHERE ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
+				AND TraceId IN (SELECT TraceId FROM f) AND u != ''
 			UNION ALL
 			SELECT TraceId, ` + userExpr + ` AS u
 			FROM (
 				SELECT TraceId, CAST(JSONExtractKeysAndValues(Metadata, 'String') AS Map(String, String)) AS SpanAttributes
 				FROM otel_custom_observations
 				WHERE TenantId = ? AND TenantId != '' AND StartTime >= ? AND StartTime < ?
+					AND TraceId IN (SELECT TraceId FROM f)
 			)
 			WHERE u != ''
 		) AS t
-		INNER JOIN (
-			SELECT DISTINCT fp, TraceId
-			FROM (SELECT ` + chFingerprint + ` AS fp, TraceId FROM ` + src + `)
-			WHERE fp IN (` + placeholders(len(fingerprints)) + `)
-		) AS f ON t.TraceId = f.TraceId
+		INNER JOIN f ON t.TraceId = f.TraceId
 		GROUP BY GROUPING SETS ((f.fp), ())`
 	// Spans are read an hour either side of the window so a trace that
 	// started before it still contributes its root.
-	lo, hi := from.Add(-time.Hour), to.Add(time.Hour)
-	args := append([]interface{}{}, tenantArgs...)
+	lo, hi := q.From.Add(-time.Hour), q.To.Add(time.Hour)
+	args := append([]interface{}{}, failArgs...)
+	args = append(args, tenantArgs...)
 	args = append(args, lo, hi, tenantID, lo, hi)
-	args = append(args, srcArgs...)
-	for _, fp := range fingerprints {
-		args = append(args, fp)
-	}
 	rows, err := s.conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("issues group-users query: %w", err)

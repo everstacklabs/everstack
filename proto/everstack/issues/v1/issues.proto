@@ -89,12 +89,16 @@ message Issue {
   // an issue that is not new.
   bool is_spiking = 19;
   // Exact distinct end users across the issue's failing traces in the
-  // window (the same rule as GetIssueResponse.users).
+  // window (the same rule as GetIssueResponse.users). 0 when the response
+  // says users_unavailable.
   int64 users = 20;
   // Every provider seen on the issue's events in the window, sorted. A list,
   // not the single provider field, because one issue can fail on several
   // providers and the provider filter matches any of them.
   repeated string providers = 21;
+  // A span name the issue failed in during the window (for an SDK-captured
+  // error, the observation name): where it happens when no provider says so.
+  string where = 22;
 }
 
 // Occurrence is a single failure instance belonging to an issue.
@@ -224,12 +228,25 @@ message ListIssuesResponse {
   // client cannot tell "no previous data" from "dropped to zero", and would
   // show every row of a long window as new or spiking.
   bool previous_window_complete = 8;
+  // Users were not read, so every users figure (Issue.users,
+  // summary.users_affected) is 0 and means "unknown", not "nobody". Set when
+  // the users read failed (the list is still returned, in events order for
+  // the users sort) and for sdk_only requests not sorted by users, which skip
+  // the read.
+  bool users_unavailable = 9;
+  // summary.users_affected counts only the returned page's issues, so it is
+  // a lower bound. Users are a scan over every span in the window, so they
+  // are read for every matching issue only under ISSUE_SORT_USERS (or when a
+  // full read for the same issues is cached, for up to a minute); other
+  // orders read the page's issues. Issue.users is exact either way.
+  bool users_affected_partial = 10;
 }
 
 message IssueSummary {
   int32 new = 1;
   int32 spiking = 2;
-  // Distinct end users across all failing traces of the matching groups.
+  // Distinct end users across all failing traces of the matching groups;
+  // see ListIssuesResponse.users_affected_partial and users_unavailable.
   int64 users_affected = 3;
 }
 

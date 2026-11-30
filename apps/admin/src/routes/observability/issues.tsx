@@ -94,10 +94,11 @@ function IssuesPage() {
     assignee: assigneeFilter(search.assignee, myEmail),
     onlyNew: search.signal === 'new',
     onlySpiking: search.signal === 'spiking',
-  })
+  }, { windowKey: `${search.range}|${search.from ?? ''}|${search.to ?? ''}` })
   const filtered = hasListFilters(search)
   const data = list.data
   const previousComplete = data?.previousWindowComplete ?? false
+  const usersUnavailable = data?.usersUnavailable ?? false
   const issues = data?.issues ?? EMPTY_ISSUES
   const truncated = data?.truncated ?? false
   const page = pageInfo(data?.total ?? 0, requestedPage)
@@ -143,11 +144,16 @@ function IssuesPage() {
         align: 'right',
         className: 'text-right',
         headerTooltip: 'Distinct end users (user id on the trace) in the traces this issue occurred in, in the selected window.',
-        render: (row) => (
-          <div className="text-right font-mono text-sm font-semibold text-white/85 light:text-black/85" title={`${Number(row.users).toLocaleString('en-US')} users`}>
-            {Number(row.users) > 0 ? formatCount(Number(row.users)) : <span className="font-normal text-white/30 light:text-black/30">0</span>}
-          </div>
-        ),
+        render: (row) =>
+          usersUnavailable ? (
+            <div className="text-right text-xs text-white/30 light:text-black/30" title="Users could not be counted for this window">
+              -
+            </div>
+          ) : (
+            <div className="text-right font-mono text-sm font-semibold text-white/85 light:text-black/85" title={`${Number(row.users).toLocaleString('en-US')} users`}>
+              {Number(row.users) > 0 ? formatCount(Number(row.users)) : <span className="font-normal text-white/30 light:text-black/30">0</span>}
+            </div>
+          ),
       },
       {
         id: 'count',
@@ -202,7 +208,7 @@ function IssuesPage() {
         render: (row) => <RelativeTime ms={timestampToMillis(row.lastSeen)} />,
       },
     ],
-    [from, to, previousComplete],
+    [from, to, previousComplete, usersUnavailable],
   )
 
   const view = listView({
@@ -390,6 +396,8 @@ function IssuesPage() {
           // Placeholder data only survives under the same filters (a page
           // change or a live tick), where the summary is the same or close.
           summary={data?.summary}
+          usersUnavailable={usersUnavailable}
+          usersPartial={data?.usersAffectedPartial ?? false}
           regressed={counts?.regressed}
           truncated={truncated}
           signal={search.signal}
@@ -447,6 +455,13 @@ function IssueCell({ row }: { row: Issue }) {
                 +{row.providers.length - 1}
               </span>
             )}
+          </span>
+        )}
+        {!row.provider && row.where && (
+          // Where it happens when no provider says so: the failing span, or
+          // the SDK observation's name.
+          <span className="min-w-0 truncate font-mono text-[11px] text-white/40 light:text-black/40" title={row.where}>
+            {row.where}
           </span>
         )}
         {row.assignee && (
