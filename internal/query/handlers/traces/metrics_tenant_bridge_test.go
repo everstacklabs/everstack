@@ -120,6 +120,19 @@ func TestMetricsBreakdown_ReadsUseSpanTenant(t *testing.T) {
 	}
 }
 
+func TestMetricsTable_ReadsUseSpanTenant(t *testing.T) {
+	c := &recordingConn{}
+	end := time.Now()
+	q := &MetricsTableQuery{StartTime: end.Add(-time.Hour), EndTime: end, GroupBy: "model", Metrics: []string{"request_count", "llm_p95_latency_ms"}, Kinds: []string{"gateway"}, Compare: true}
+	if _, err := NewMetricsTableHandler(c).Handle(tenantCtx("inst-1"), q); err != nil {
+		t.Fatal(err)
+	}
+	assertRawReadsUseBridge(t, c, "inst-1")
+	if _, err := NewMetricsTableHandler(&recordingConn{}).Handle(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // No tenant in the context must answer empty without touching ClickHouse:
 // an unscoped read would return every tenant's metrics.
 func TestMetricsHandlers_FailClosedWithoutTenant(t *testing.T) {

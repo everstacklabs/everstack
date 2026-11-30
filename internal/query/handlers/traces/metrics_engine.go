@@ -137,6 +137,17 @@ func resolveMetric(name string) (string, metricDef, bool) {
 	return name, metricDef{}, false
 }
 
+// canonicalMetric accepts only the catalog's own names, not the short aliases
+// the breakdown RPC takes, so anything stored or composed from metric names
+// holds exactly one spelling of each.
+func canonicalMetric(name string) (metricDef, error) {
+	canonical, def, ok := resolveMetric(name)
+	if !ok || canonical != name {
+		return metricDef{}, fmt.Errorf("unknown metric %q", name)
+	}
+	return def, nil
+}
+
 // dimensionColumns maps a public dimension name to the sample column it groups
 // by, per level. A dimension missing from a level is not valid for it.
 var dimensionColumns = map[metricLevel]map[string]string{
@@ -667,6 +678,8 @@ type metricBreakdownQuery struct {
 	// RestrictKeys, when set, returns exactly these groups (used to look up
 	// the previous window's value for the current window's top groups).
 	RestrictKeys []string
+	// Ascending ranks smallest first (for example the fastest models).
+	Ascending bool
 }
 
 // queryBreakdown returns the dimension's values ranked by the metric.
@@ -707,8 +720,12 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 		providerExpr = "topKIf(1)(provider, provider != '')[1]"
 	}
 
-	sql := fmt.Sprintf(`SELECT %s AS key, %s AS value, toUInt64(count()) AS samples, %s AS dominant_provider FROM (%s) %s GROUP BY key ORDER BY value DESC, key ASC LIMIT ?%s`,
-		col, def.Expr, providerExpr, inner, whereClause(conds), metricsQuerySettings)
+	direction := "DESC"
+	if q.Ascending {
+		direction = "ASC"
+	}
+	sql := fmt.Sprintf(`SELECT %s AS key, %s AS value, toUInt64(count()) AS samples, %s AS dominant_provider FROM (%s) %s GROUP BY key ORDER BY value %s, key ASC LIMIT ?%s`,
+		col, def.Expr, providerExpr, inner, whereClause(conds), direction, metricsQuerySettings)
 
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {

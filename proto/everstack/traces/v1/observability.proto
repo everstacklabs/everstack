@@ -258,6 +258,46 @@ message GetMetricsBreakdownResponse {
   int64 total_groups = 2;
 }
 
+// --- Metrics Table ---
+
+// GetMetricsTableRequest asks for several metrics side by side for the top
+// groups of one dimension, for example a model leaderboard.
+message GetMetricsTableRequest {
+  MetricsFilter filter = 1;
+  // A dimension every requested metric can be split by (see
+  // GetMetricsTimeSeriesRequest.group_by).
+  string group_by = 2;
+  // 1 to 10 distinct metric names accepted by GetMetricsTimeSeries.
+  repeated string metrics = 3;
+  // The metric groups are ranked by; one of metrics. Defaults to the first.
+  string sort_by = 4;
+  // Rank smallest first (for example the fastest models).
+  bool ascending = 5;
+  // Groups to return. Default 10, max 50.
+  int32 limit = 6;
+  // Also return each row's values from the previous, equally long window.
+  bool compare = 7;
+}
+
+message MetricsTableRow {
+  string key = 1;
+  // Metric name to value. A metric the group has no samples for is absent
+  // (an empty cell), which is different from a computed 0.
+  map<string, double> values = 2;
+  // Same, for the previous window, when compare was set.
+  map<string, double> previous_values = 3;
+  // Dominant provider, for group_by "model" and "provider_api_key_id".
+  string provider = 4;
+}
+
+message GetMetricsTableResponse {
+  // The requested metrics, in request order: the table's columns.
+  repeated string metrics = 1;
+  repeated MetricsTableRow rows = 2;
+  // Distinct groups in the window, before the limit.
+  int64 total_groups = 3;
+}
+
 // --- Sessions ---
 
 message ListTraceSessionsRequest {
