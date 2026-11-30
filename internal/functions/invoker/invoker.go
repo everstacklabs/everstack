@@ -219,7 +219,7 @@ func (i *Invoker) Lookup(ctx context.Context, req Request) (*functionsquery.Func
 		}
 		fn, err = i.lookup.GetFunctionByID(ctx, req.FunctionID, req.TenantID)
 	} else if strings.TrimSpace(req.FunctionName) != "" {
-		fn, err = i.lookup.GetFunctionByName(ctx, req.FunctionName, req.TenantID, req.Source == SourceTool)
+		fn, err = i.lookup.GetFunctionByName(ctx, req.FunctionName, req.TenantID)
 	} else {
 		return nil, ErrFunctionNotFound
 	}
@@ -235,10 +235,27 @@ func (i *Invoker) Lookup(ctx context.Context, req Request) (*functionsquery.Func
 	if req.FunctionName != "" && fn.Name != req.FunctionName {
 		return nil, ErrFunctionNotFound
 	}
+	// The row must be the request tenant's, whatever the lookup returned: a
+	// function is only ever run for the tenant that registered it.
+	if !sameTenant(fn.TenantID, req.TenantID) {
+		return nil, ErrFunctionNotFound
+	}
 	if !fn.Enabled {
 		return nil, ErrFunctionDisabled
 	}
 	return fn, nil
+}
+
+// sameTenant compares tenant ids the way the functions table does: the
+// column is a UUID, so a row comes back in canonical form whatever spelling
+// the request used. Ids that are not UUIDs compare as strings.
+func sameTenant(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ua, errA := uuid.Parse(strings.TrimSpace(a))
+	ub, errB := uuid.Parse(strings.TrimSpace(b))
+	return errA == nil && errB == nil && ua == ub
 }
 
 func (i *Invoker) ListEnabledFunctionNames(ctx context.Context, tenantID string, source Source) ([]string, error) {
@@ -248,7 +265,7 @@ func (i *Invoker) ListEnabledFunctionNames(ctx context.Context, tenantID string,
 	if !validSource(source) {
 		return nil, ErrInvalidSource
 	}
-	return i.lookup.ListEnabledFunctionNames(ctx, tenantID, source == SourceTool)
+	return i.lookup.ListEnabledFunctionNames(ctx, tenantID)
 }
 
 func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {

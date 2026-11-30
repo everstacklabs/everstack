@@ -23,8 +23,6 @@ type Handler struct {
 	parallelExecute bool
 }
 
-func SetSingleTenant(single bool) { functioninvoker.SetSingleTenant(single) }
-
 // Config holds handler configuration.
 type Config struct {
 	MaxIterations   int

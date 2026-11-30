@@ -26,11 +26,11 @@ func (l *workflowFunctionLookup) GetFunctionByID(_ context.Context, id, tenant s
 	return nil, sql.ErrNoRows
 }
 
-func (*workflowFunctionLookup) GetFunctionByName(context.Context, string, string, bool) (*functionsquery.FunctionReadModel, error) {
+func (*workflowFunctionLookup) GetFunctionByName(context.Context, string, string) (*functionsquery.FunctionReadModel, error) {
 	return nil, sql.ErrNoRows
 }
 
-func (*workflowFunctionLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]string, error) {
+func (*workflowFunctionLookup) ListEnabledFunctionNames(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 

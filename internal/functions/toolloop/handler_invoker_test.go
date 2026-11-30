@@ -40,11 +40,11 @@ func (*failingToolLoopLookup) GetFunctionByID(context.Context, string, string) (
 	return nil, errors.New("unexpected id lookup")
 }
 
-func (l *failingToolLoopLookup) GetFunctionByName(context.Context, string, string, bool) (*functionsquery.FunctionReadModel, error) {
+func (l *failingToolLoopLookup) GetFunctionByName(context.Context, string, string) (*functionsquery.FunctionReadModel, error) {
 	return nil, l.err
 }
 
-func (*failingToolLoopLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]string, error) {
+func (*failingToolLoopLookup) ListEnabledFunctionNames(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 

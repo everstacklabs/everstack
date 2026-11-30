@@ -41,7 +41,7 @@ func (l *tenantLookup) GetFunctionByID(context.Context, string, string) (*functi
 	return nil, sql.ErrNoRows
 }
 
-func (l *tenantLookup) GetFunctionByName(_ context.Context, name, tenant string, _ bool) (*functionsquery.FunctionReadModel, error) {
+func (l *tenantLookup) GetFunctionByName(_ context.Context, name, tenant string) (*functionsquery.FunctionReadModel, error) {
 	l.asked = append(l.asked, tenant)
 	if l.err != nil {
 		return nil, l.err
@@ -55,7 +55,7 @@ func (l *tenantLookup) GetFunctionByName(_ context.Context, name, tenant string,
 	return nil, sql.ErrNoRows
 }
 
-func (l *tenantLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]string, error) {
+func (l *tenantLookup) ListEnabledFunctionNames(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 

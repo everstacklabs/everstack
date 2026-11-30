@@ -22,14 +22,15 @@ import (
 )
 
 type fakeLookup struct {
-	mu            sync.Mutex
-	byID          map[string]*functionsquery.FunctionReadModel
-	byName        map[string]*functionsquery.FunctionReadModel
-	fallback      *functionsquery.FunctionReadModel
-	fallbackFlags []bool
-	byIDErr       error
-	byNameErr     error
-	byIDCalls     int
+	mu     sync.Mutex
+	byID   map[string]*functionsquery.FunctionReadModel
+	byName map[string]*functionsquery.FunctionReadModel
+	// widened, when set, is returned for any name the tenant does not have:
+	// what a lookup that ever left the request tenant would hand back.
+	widened   *functionsquery.FunctionReadModel
+	byIDErr   error
+	byNameErr error
+	byIDCalls int
 }
 
 func lookupKey(tenant, value string) string { return tenant + "\x00" + value }
@@ -47,18 +48,15 @@ func (f *fakeLookup) GetFunctionByID(_ context.Context, id, tenantID string) (*f
 	return nil, sql.ErrNoRows
 }
 
-func (f *fakeLookup) GetFunctionByName(_ context.Context, name, tenantID string, allowFallback bool) (*functionsquery.FunctionReadModel, error) {
-	f.mu.Lock()
-	f.fallbackFlags = append(f.fallbackFlags, allowFallback)
-	f.mu.Unlock()
+func (f *fakeLookup) GetFunctionByName(_ context.Context, name, tenantID string) (*functionsquery.FunctionReadModel, error) {
 	if f.byNameErr != nil {
 		return nil, f.byNameErr
 	}
 	if fn := f.byName[lookupKey(tenantID, name)]; fn != nil {
 		return fn, nil
 	}
-	if allowFallback && f.fallback != nil {
-		return f.fallback, nil
+	if f.widened != nil {
+		return f.widened, nil
 	}
 	return nil, sql.ErrNoRows
 }
@@ -70,7 +68,7 @@ func (match stringArgumentMatch) Match(value driver.Value) bool {
 	return ok && match(text)
 }
 
-func (f *fakeLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]string, error) {
+func (f *fakeLookup) ListEnabledFunctionNames(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 
@@ -340,19 +338,39 @@ func TestBuildFunctionConfigKeepsNetworkPolicy(t *testing.T) {
 	}
 }
 
-func TestSingleTenantFallbackOnlyAppliesToToolSource(t *testing.T) {
-	lookup := &fakeLookup{byName: map[string]*functionsquery.FunctionReadModel{}, fallback: testFunction("legacy", "legacy-tenant", "fn", true)}
+// A function is only ever resolved for the tenant that registered it, from
+// every source. A row under another tenant id (a function registered under an
+// older tenant id of the same self-hosted install included) is not found,
+// even if the lookup returned it.
+func TestLookupNeverResolvesAnotherTenantsFunction(t *testing.T) {
+	lookup := &fakeLookup{byName: map[string]*functionsquery.FunctionReadModel{}, widened: testFunction("legacy", "legacy-tenant", "fn", true)}
 	invoker := newTestInvoker(lookup, 1, nil)
-	if _, err := invoker.Lookup(context.Background(), Request{TenantID: "tenant-a", FunctionName: "fn", Source: SourceTool}); err != nil {
-		t.Fatal(err)
+	for _, source := range []Source{SourceTool, SourceAPI, SourceWorkflow, SourceAgent} {
+		if fn, err := invoker.Lookup(context.Background(), Request{TenantID: "tenant-a", FunctionName: "fn", Source: source}); !errors.Is(err, ErrFunctionNotFound) {
+			t.Fatalf("%s lookup = %v, %v; want not found", source, fn, err)
+		}
 	}
-	if _, err := invoker.Lookup(context.Background(), Request{TenantID: "tenant-a", FunctionName: "fn", Source: SourceAPI}); !errors.Is(err, ErrFunctionNotFound) {
-		t.Fatalf("API lookup error = %v", err)
-	}
-	lookup.mu.Lock()
-	defer lookup.mu.Unlock()
-	if len(lookup.fallbackFlags) != 2 || !lookup.fallbackFlags[0] || lookup.fallbackFlags[1] {
-		t.Fatalf("fallback flags = %v", lookup.fallbackFlags)
+}
+
+// The functions table stores tenant ids as UUIDs and returns them in
+// canonical form; a request spelling the same id differently is the same
+// tenant, and a different id never is.
+func TestSameTenantCanonicalizesUUIDs(t *testing.T) {
+	const id = "a1111111-1111-4111-8111-111111111111"
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{id, id, true},
+		{id, strings.ToUpper(id), true},
+		{id, "b1111111-1111-4111-8111-111111111111", false},
+		{"license-org", "license-org", true},
+		{"license-org", id, false},
+		{"", id, false},
+	} {
+		if got := sameTenant(tc.a, tc.b); got != tc.want {
+			t.Fatalf("sameTenant(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
 	}
 }
 

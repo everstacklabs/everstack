@@ -7,6 +7,7 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -87,5 +88,23 @@ func TestChatStreamNeverRunsTheToolLoop(t *testing.T) {
 	if r.provider.streamCalls != 1 || len(r.provider.requests) != 0 || r.backend.calls != 0 || n != 1 || finish != "tool_calls" {
 		t.Fatalf("stream calls=%d unary calls=%d executed=%d tool_calls=%d finish=%q",
 			r.provider.streamCalls, len(r.provider.requests), r.backend.calls, n, finish)
+	}
+}
+
+// A function registered under another tenant id (on a self-hosted install,
+// an older tenant id of the same deployment) is not the request tenant's: the
+// scoped lookup misses, the call is returned to the client and nothing runs.
+// That no name-only query is ever issued is proven at the lookup itself
+// (toolloop TestDBLookupNeverResolvesByNameAlone); that a row under another
+// tenant id is refused even if a lookup returned one, by the invoker and gate
+// tests (TestLookupNeverResolvesAnotherTenantsFunction,
+// TestOwnershipGateRefusesARowUnderAnotherTenant).
+func TestChatUnaryFunctionUnderAnotherTenantIDIsReturned(t *testing.T) {
+	const tenant = "a1111111-1111-4111-8111-111111111111"
+	r := runChatOwnership(t, false, tenant, []string{"owned"}, func(m sqlmock.Sqlmock) {
+		m.ExpectQuery(ownLookupQuery).WithArgs("owned", tenant).WillReturnError(sql.ErrNoRows)
+	})
+	if n, finish := r.toolCalls(); r.backend.calls != 0 || len(r.provider.requests) != 1 || n != 1 || finish != "tool_calls" {
+		t.Fatalf("executed=%d upstream=%d tool_calls=%d finish=%q", r.backend.calls, len(r.provider.requests), n, finish)
 	}
 }

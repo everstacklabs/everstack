@@ -3,6 +3,7 @@ package toolloop
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -22,7 +23,7 @@ func (l *ownershipLookup) GetFunctionByID(context.Context, string, string) (*fun
 	return nil, sql.ErrNoRows
 }
 
-func (l *ownershipLookup) GetFunctionByName(_ context.Context, name, tenant string, _ bool) (*functionsquery.FunctionReadModel, error) {
+func (l *ownershipLookup) GetFunctionByName(_ context.Context, name, tenant string) (*functionsquery.FunctionReadModel, error) {
 	l.tenants = append(l.tenants, tenant)
 	if fn := l.entries[name]; fn != nil {
 		return fn, nil
@@ -30,7 +31,7 @@ func (l *ownershipLookup) GetFunctionByName(_ context.Context, name, tenant stri
 	return nil, sql.ErrNoRows
 }
 
-func (l *ownershipLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]string, error) {
+func (l *ownershipLookup) ListEnabledFunctionNames(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 
@@ -90,15 +91,15 @@ func TestLiveDBFunctionLookupTenantFilter(t *testing.T) {
 	lookup := functioninvoker.NewDBFunctionLookup(sqlx.NewDb(rawDB, "sqlmock"))
 	const query = `SELECT .* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
 	mock.ExpectQuery(query).WithArgs("weather", "tenant-a").WillReturnRows(sqlmock.NewRows([]string{"id", "name", "tenant_id", "enabled"}).AddRow("fn-a", "weather", "tenant-a", true))
-	fn, err := lookup.GetFunctionByName(context.Background(), "weather", "tenant-a", false)
+	fn, err := lookup.GetFunctionByName(context.Background(), "weather", "tenant-a")
 	if err != nil || fn.TenantID != "tenant-a" {
 		t.Fatal(fn, err)
 	}
 	mock.ExpectQuery(query).WithArgs("weather", "tenant-b").WillReturnError(sql.ErrNoRows)
-	if _, err = lookup.GetFunctionByName(context.Background(), "weather", "tenant-b", false); err == nil {
+	if _, err = lookup.GetFunctionByName(context.Background(), "weather", "tenant-b"); err == nil {
 		t.Fatal("cross tenant lookup succeeded")
 	}
-	if _, err = lookup.GetFunctionByName(context.Background(), "weather", "", false); err == nil {
+	if _, err = lookup.GetFunctionByName(context.Background(), "weather", ""); err == nil {
 		t.Fatal("unscoped lookup succeeded")
 	}
 	if err = mock.ExpectationsWereMet(); err != nil {
@@ -106,7 +107,11 @@ func TestLiveDBFunctionLookupTenantFilter(t *testing.T) {
 	}
 }
 
-func TestSingleTenantLookupFindsLegacyOwnerButNeverGuesses(t *testing.T) {
+// The DB lookup has one scope on every deployment: the request tenant. A
+// function registered under another tenant id (on a self-hosted install, an
+// older tenant id of the same deployment) is not found by its name, and the
+// lookup never issues a query without the tenant.
+func TestDBLookupNeverResolvesByNameAlone(t *testing.T) {
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
@@ -114,26 +119,16 @@ func TestSingleTenantLookupFindsLegacyOwnerButNeverGuesses(t *testing.T) {
 	defer rawDB.Close()
 	lookup := functioninvoker.NewDBFunctionLookup(sqlx.NewDb(rawDB, "sqlmock"))
 	const scoped = `SELECT .* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
-	const byName = `SELECT .* FROM functions WHERE name = \$1 AND enabled = true LIMIT 2`
-	cols := []string{"id", "name", "tenant_id", "enabled"}
 
+	// Only the scoped query is expected. A further query (a name-only
+	// fallback) would get sqlmock's "unexpected query" error instead of the
+	// scoped query's ErrNoRows, so the error must be exactly ErrNoRows.
 	mock.ExpectQuery(scoped).WithArgs("weather", "request-tenant").WillReturnError(sql.ErrNoRows)
-	if _, err = lookup.GetFunctionByName(context.Background(), "weather", "request-tenant", false); err == nil {
-		t.Fatal("managed gateway resolved a function outside the request tenant")
+	if _, err = lookup.GetFunctionByName(context.Background(), "weather", "request-tenant"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("lookup error = %v, want the scoped query's ErrNoRows and nothing else", err)
 	}
-
-	SetSingleTenant(true)
-	defer SetSingleTenant(false)
-	mock.ExpectQuery(scoped).WithArgs("weather", "request-tenant").WillReturnError(sql.ErrNoRows)
-	fn, err := lookup.GetFunctionByName(context.Background(), "weather", "request-tenant", true)
-	if err != nil || fn.ID != "fn-old" {
-		t.Fatal(fn, err)
-	}
-
-	mock.ExpectQuery(scoped).WithArgs("weather", "request-tenant").WillReturnError(sql.ErrNoRows)
-	mock.ExpectQuery(byName).WithArgs("weather").WillReturnRows(sqlmock.NewRows(cols).AddRow("fn-1", "weather", "a", true).AddRow("fn-2", "weather", "b", true))
-	if _, err = lookup.GetFunctionByName(context.Background(), "weather", "request-tenant", true); err == nil {
-		t.Fatal("ambiguous name resolved")
+	if _, err = lookup.ListEnabledFunctionNames(context.Background(), ""); err == nil {
+		t.Fatal("listed functions without a tenant")
 	}
 	if err = mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
