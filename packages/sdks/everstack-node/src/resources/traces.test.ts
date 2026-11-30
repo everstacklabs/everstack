@@ -80,3 +80,11 @@ test("stack traces are cut to 16 KB at a line, keeping the start", () => {
   const small = new Error("x");
   assert.equal(stacktraceOf(small), small.stack);
 });
+
+test("one huge line keeps the budget instead of being dropped", () => {
+  const err = new Error("z".repeat(30000));
+  const st = stacktraceOf(err)!;
+  const n = new TextEncoder().encode(st).length;
+  assert.ok(n <= MAX_STACKTRACE_BYTES && n >= MAX_STACKTRACE_BYTES - 64, String(n));
+  assert.ok(st.startsWith("Error: zzz"));
+});

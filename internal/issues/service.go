@@ -672,8 +672,7 @@ func (s *Service) GetIssue(ctx context.Context, tenantID string, caller Caller, 
 	if ev, e := s.ch.LatestEvent(ctx, tenantID, fingerprint, from, to); e == nil && ev != nil {
 		// The stack trace moves out of the attributes, scrubbed, so the
 		// contexts panel never shows the raw one.
-		st := ev.Attributes[AttrStacktrace]
-		delete(ev.Attributes, AttrStacktrace)
+		st := TakeStacktrace(ev.Attributes)
 		if st == "" {
 			st, _ = s.ch.ExceptionEventStacktrace(ctx, tenantID, ev.TraceID, ev.SpanID, ev.Timestamp)
 		}

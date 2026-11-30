@@ -75,7 +75,8 @@ const maxDisplayLength = 120
 
 // SanitizeDisplay makes a client-sent display label safe to store and show:
 // control characters dropped, surrounding space trimmed, at most 120
-// characters.
+// characters, and the timeline's own labels ("You", "System", "A teammate")
+// refused.
 func SanitizeDisplay(raw string) string {
 	if !utf8.ValidString(raw) {
 		raw = strings.ToValidUTF8(raw, "")
@@ -90,6 +91,13 @@ func SanitizeDisplay(raw string) string {
 	out := strings.TrimSpace(b.String())
 	if utf8.RuneCountInString(out) > maxDisplayLength {
 		out = strings.TrimSpace(string([]rune(out)[:maxDisplayLength]))
+	}
+	// The labels the timeline itself uses are not names: stored, they would
+	// read as the viewer ("You") or as no user at all.
+	for _, reserved := range []string{displayYou, displayTeammate, displaySystem} {
+		if strings.EqualFold(out, reserved) {
+			return ""
+		}
 	}
 	return out
 }
@@ -380,6 +388,17 @@ const AttrStacktrace = "exception.stacktrace"
 // OTel exporters may send more. The tail is kept, where the failing frame is.
 const maxStacktrace = 32 * 1024
 
+// lineSnap is how far past the cut ScrubStacktrace looks for a line start.
+const lineSnap = 1024
+
+// TakeStacktrace removes the stack trace from an event's attributes and
+// returns it raw, so only the scrubbed copy reaches the client.
+func TakeStacktrace(attrs map[string]string) string {
+	st := attrs[AttrStacktrace]
+	delete(attrs, AttrStacktrace)
+	return st
+}
+
 func ScrubStacktrace(st string) string {
 	st = strings.TrimRight(st, "\n")
 	if st == "" {
@@ -388,7 +407,9 @@ func ScrubStacktrace(st string) string {
 	st = secretlog.Redact(st)
 	if len(st) > maxStacktrace {
 		cut := st[len(st)-maxStacktrace:]
-		if i := strings.IndexByte(cut, '\n'); i >= 0 && i < len(cut)-1 {
+		// Start at a line when one begins near the cut; a single huge line
+		// is cut mid-line rather than dropped whole.
+		if i := strings.IndexByte(cut, '\n'); i >= 0 && i < lineSnap && i < len(cut)-1 {
 			cut = cut[i+1:]
 		}
 		st = "...\n" + strings.ToValidUTF8(cut, "")

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { TimelineKind } from '@everstack/proto/everstack/issues/v1/issues_pb'
-import { commentLength, deletedCommentText, commentSendable, isDerived, isSendShortcut, timelineIcon, timelineText } from './timeline'
+import { cleanWriteError, commentLength, deletedCommentText, commentSendable, isDerived, isSendShortcut, timelineIcon, timelineText } from './timeline'
 
 const base = { kind: TimelineKind.STATUS, action: '', fromStatus: '', assignee: '', label: '', deleted: false }
 
@@ -44,5 +44,14 @@ describe('comment rules', () => {
     expect(isSendShortcut({ key: 'Enter', metaKey: false, ctrlKey: true })).toBe(true)
     expect(isSendShortcut({ key: 'Enter', metaKey: false, ctrlKey: false })).toBe(false)
     expect(isSendShortcut({ key: 'a', metaKey: true, ctrlKey: false })).toBe(false)
+  })
+})
+
+describe('cleanWriteError', () => {
+  it('drops the status code the gateway puts in front', () => {
+    expect(cleanWriteError('not_found: comment not found')).toBe('comment not found')
+    expect(cleanWriteError('failed_precondition: an issue can have at most 10 labels')).toBe('an issue can have at most 10 labels')
+    expect(cleanWriteError('label: must be lowercase')).toBe('label: must be lowercase')
+    expect(cleanWriteError('')).toBe('Something went wrong.')
   })
 })

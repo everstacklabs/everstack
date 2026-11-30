@@ -138,6 +138,13 @@ func TestScrubStacktrace(t *testing.T) {
 	}
 }
 
+func TestScrubStacktrace_HugeLine(t *testing.T) {
+	got := ScrubStacktrace(strings.Repeat("z", 50000) + "\nValueError: x")
+	if len(got) < maxStacktrace-16 || !strings.HasSuffix(got, "ValueError: x") {
+		t.Fatalf("huge line: len %d", len(got))
+	}
+}
+
 func TestValidateCommentBodyAndDisplay(t *testing.T) {
 	if got, err := ValidateCommentBody("a\r\nb\rc"); err != nil || got != "a\nb\nc" {
 		t.Fatalf("%q %v", got, err)

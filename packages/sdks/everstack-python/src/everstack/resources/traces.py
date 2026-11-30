@@ -952,6 +952,8 @@ def _issue_metadata(
 # The longest stack trace sent, in UTF-8 bytes.
 _MAX_STACKTRACE_BYTES = 16 * 1024
 _TRUNCATED_MARKER = "... (truncated)\n"
+# How far past the cut to look for a line start.
+_LINE_SNAP = 1024
 
 
 def _format_stacktrace(error: BaseException) -> str:
@@ -973,7 +975,9 @@ def _truncate_tail(text: str, limit: int) -> str:
     if len(data) <= limit:
         return text
     tail = data[-(limit - len(_TRUNCATED_MARKER.encode("utf-8"))):].decode("utf-8", errors="ignore")
-    newline = tail.find("\n")
+    # Start at a line when one begins near the cut; a single huge line (a
+    # long message) is cut mid-line rather than dropped whole.
+    newline = tail.find("\n", 0, _LINE_SNAP)
     if 0 <= newline < len(tail) - 1:
         tail = tail[newline + 1:]
     return _TRUNCATED_MARKER + tail

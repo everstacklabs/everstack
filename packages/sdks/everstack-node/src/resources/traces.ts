@@ -695,6 +695,8 @@ function issueMetadata(
 /** The longest stack trace sent, in UTF-8 bytes. */
 export const MAX_STACKTRACE_BYTES = 16 * 1024;
 const TRUNCATED_MARKER = "\n... (truncated)";
+/** How far before the cut to look for a line end. */
+const LINE_SNAP = 1024;
 
 /**
  * `error.stack`, at most 16 KB. A V8 stack starts with the message and the
@@ -715,8 +717,10 @@ export function stacktraceOf(error: unknown): string | undefined {
   let head = new TextDecoder("utf-8", { fatal: false })
     .decode(bytes.slice(0, budget))
     .replace(/\uFFFD$/, "");
+  // End at a line when one ends near the cut; a single huge line (a long
+  // message) is cut mid-line rather than dropped whole.
   const newline = head.lastIndexOf("\n");
-  if (newline > 0) head = head.slice(0, newline);
+  if (newline > 0 && head.length - newline <= LINE_SNAP) head = head.slice(0, newline);
   return head + TRUNCATED_MARKER;
 }
 

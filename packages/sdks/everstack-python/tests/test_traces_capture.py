@@ -74,8 +74,31 @@ def test_stacktrace_truncated_to_16kb_keeping_the_end() -> None:
     st = md["exception.stacktrace"]
     assert len(st.encode("utf-8")) <= _MAX_STACKTRACE_BYTES
     assert st.startswith("... (truncated)\n")
-    assert "y" * 100 not in st.split("\n")[1]
     assert st.endswith("KeyError: 'missing'")
+
+
+def test_truncation_starts_at_a_line_when_one_is_near() -> None:
+    lines = "\n".join(f"  frame {i:05d}" for i in range(3000))
+    try:
+        raise ValueError(lines)
+    except ValueError as e:
+        md = _issue_metadata(e, None, None, None)
+    assert md is not None
+    st = md["exception.stacktrace"]
+    assert len(st.encode("utf-8")) <= _MAX_STACKTRACE_BYTES
+    assert st.split("\n")[1].startswith("  frame ")
+    assert len(st.split("\n")[1]) == len("  frame 00000")
+
+
+def test_one_huge_line_keeps_the_budget() -> None:
+    try:
+        raise ValueError("z" * 30000)
+    except ValueError as e:
+        md = _issue_metadata(e, None, None, None)
+    assert md is not None
+    st = md["exception.stacktrace"]
+    assert _MAX_STACKTRACE_BYTES - 64 <= len(st.encode("utf-8")) <= _MAX_STACKTRACE_BYTES
+    assert st.endswith("z" * 100)
 
 
 def test_span_helper_records_traceback_without_mutating_metadata() -> None:

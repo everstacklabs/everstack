@@ -64,8 +64,9 @@ export function IssueLabelsEditor({ fingerprint, labels }: { fingerprint: string
     () => labelSuggestions(workspace.data?.labels ?? [], labels, text),
     [workspace.data, labels, text],
   )
-  // The typed label is offered first when it is new to the workspace.
-  const options = typed && !labels.includes(typed) && !suggestions.includes(typed) ? [typed, ...suggestions] : suggestions
+  // Existing labels come first, so Enter completes one; creating the typed
+  // label is the last option.
+  const options = typed && !labels.includes(typed) && !suggestions.includes(typed) ? [...suggestions, typed] : suggestions
   const counts = new Map((workspace.data?.labels ?? []).map((l) => [l.label, Number(l.count)]))
   const full = labels.length >= MAX_LABELS
   const invalid = text.trim() !== '' && !typed

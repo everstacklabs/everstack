@@ -99,3 +99,15 @@ export function deletedCommentText(author: string): string {
 export function isDerived(e: Pick<TimelineEntry, 'kind'>): boolean {
   return e.kind === TimelineKind.FIRST_SEEN || e.kind === TimelineKind.REGRESSED
 }
+
+const CODE_PREFIX =
+  /^(canceled|unknown|invalid_argument|deadline_exceeded|not_found|already_exists|permission_denied|resource_exhausted|failed_precondition|aborted|out_of_range|unimplemented|internal|unavailable|data_loss|unauthenticated):\s*/
+
+/**
+ * A refused write's message as the server wrote it: the gateway prefixes
+ * the status code ("not_found: comment not found"), which says nothing to
+ * the reader.
+ */
+export function cleanWriteError(message: string): string {
+  return message.replace(CODE_PREFIX, '').trim() || 'Something went wrong.'
+}
