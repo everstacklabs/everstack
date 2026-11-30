@@ -262,7 +262,11 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 				if content, ok := msg["content"].([]interface{}); ok {
 					for _, p := range content {
 						if part, ok := p.(map[string]interface{}); ok {
-							if t, ok := part["text"].(string); ok {
+							// Only a text part is the delta's text; any other
+							// part (a provider-native block, even one with
+							// readable text) goes out under provider_content.
+							typ, _ := part["type"].(string)
+							if t, ok := part["text"].(string); ok && (typ == "" || typ == "text" || typ == "output_text") {
 								text += t
 							}
 							if native, ok := providerContentValue(part); ok {

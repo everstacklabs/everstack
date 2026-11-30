@@ -1042,6 +1042,7 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 		Message struct {
 			ToolCalls []map[string]interface{} `json:"tool_calls"`
 			Content   []struct {
+				Type              string `json:"type"`
 				Text              string `json:"text"`
 				ProviderJSON      string `json:"provider_json"`
 				ProviderJSONCamel string `json:"providerJson"`
@@ -1114,7 +1115,12 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 				texts[i] = &strings.Builder{}
 			}
 			for _, part := range c.Message.Content {
-				texts[i].WriteString(part.Text)
+				// Only a text part is the message's text. Any other part
+				// (a provider-native thinking block, even one with readable
+				// text) goes out under provider_content only.
+				if chatTextPartType(part.Type) {
+					texts[i].WriteString(part.Text)
+				}
 				raw := part.ProviderJSON
 				if raw == "" {
 					raw = part.ProviderJSONCamel
@@ -1189,6 +1195,16 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return b, true
+}
+
+// chatTextPartType reports whether a proto content part type is text, the
+// only content an OpenAI chat client is given. An untyped part is text.
+func chatTextPartType(typ string) bool {
+	switch typ {
+	case "", "text", "output_text":
+		return true
+	}
+	return false
 }
 
 func decodeProviderJSON(raw string) (interface{}, bool) {
