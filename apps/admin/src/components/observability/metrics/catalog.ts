@@ -376,6 +376,10 @@ export function isMetricId(id: string): id is MetricId {
   return Object.prototype.hasOwnProperty.call(METRICS, id)
 }
 
+export function isDimensionId(id: string): id is DimensionId {
+  return Object.prototype.hasOwnProperty.call(DIMENSIONS, id)
+}
+
 export function supportsGroupBy(metric: MetricId, dim: DimensionId): boolean {
   return DIMENSIONS[dim].populations.includes(METRICS[metric].population)
 }

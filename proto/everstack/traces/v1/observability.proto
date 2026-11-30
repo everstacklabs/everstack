@@ -434,3 +434,113 @@ message GetOutcomeTimeSeriesRequest {
 message GetOutcomeTimeSeriesResponse {
   repeated MetricsTimeSeries series = 1;
 }
+
+// ============================================================================
+// Custom dashboards
+// ============================================================================
+
+// DashboardWidget is one tile on a custom dashboard. It is the same spec the
+// console's built-in Metrics tabs are made of. Metric and dimension names are
+// those GetMetricsTimeSeries accepts.
+message DashboardWidget {
+  // Unique within the dashboard; letters, digits, ".", "_" and "-".
+  string id = 1;
+  string title = 2;
+  // "kpi", "timeseries", "grouped", "topn", "stat" or "table".
+  string viz = 3;
+  // "full", "half", "third" or "quarter".
+  string size = 4;
+  // kpi, grouped and topn: exactly one metric. timeseries: one to four.
+  // table: one to ten columns, each valid for group_by.
+  repeated string metrics = 5;
+  // grouped, topn and table: the dimension to split by.
+  string group_by = 6;
+  // grouped, topn and table: how many groups to show; 0 for the default.
+  int32 limit = 7;
+  // timeseries: overlay the previous period when compare is on.
+  bool compare = 8;
+  // kpi: draw the headline larger.
+  bool large = 9;
+  // kpi: "" or "errors" (a click opens the bucket's errored traces).
+  // table: "", "filter" (a row filters the page) or "traces" (a row opens its
+  // traces).
+  string drill = 10;
+  // stat: the tiles to show, one to twelve.
+  repeated string stats = 11;
+  // table: the metric rows are first ranked by; one of metrics. Empty means
+  // the first metric.
+  string sort_by = 12;
+}
+
+message CustomDashboard {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  repeated DashboardWidget widgets = 4;
+  // Visible to everyone in the workspace when true. Only the creator can
+  // change a dashboard; a workspace admin can also unshare or delete a shared
+  // one, so a departed member's dashboards can be cleaned up.
+  bool shared = 5;
+  string created_by = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  // Whether the caller may change or delete this dashboard.
+  bool can_edit = 9;
+  // Version of the widget format; 1.
+  int32 layout_version = 10;
+  // Whether the caller may delete this dashboard (and, when it is shared,
+  // unshare it): the creator, or a workspace admin for a shared dashboard.
+  bool can_delete = 11;
+}
+
+message ListCustomDashboardsRequest {}
+
+message ListCustomDashboardsResponse {
+  repeated CustomDashboard dashboards = 1;
+  // Whether the caller's plan lets it create and change dashboards. The
+  // console shows or hides the editor from this, not from its own guess.
+  bool can_create = 2;
+}
+
+message GetCustomDashboardRequest {
+  string id = 1;
+}
+
+message GetCustomDashboardResponse {
+  CustomDashboard dashboard = 1;
+}
+
+message CreateCustomDashboardRequest {
+  string name = 1;
+  string description = 2;
+  repeated DashboardWidget widgets = 3;
+  bool shared = 4;
+}
+
+message CreateCustomDashboardResponse {
+  CustomDashboard dashboard = 1;
+}
+
+// DashboardWidgetList wraps the widget list so an update can tell "leave the
+// widgets alone" (unset) from "remove every widget" (set and empty).
+message DashboardWidgetList {
+  repeated DashboardWidget widgets = 1;
+}
+
+message UpdateCustomDashboardRequest {
+  string id = 1;
+  optional string name = 2;
+  optional string description = 3;
+  DashboardWidgetList widgets = 4;
+  optional bool shared = 5;
+}
+
+message UpdateCustomDashboardResponse {
+  CustomDashboard dashboard = 1;
+}
+
+message DeleteCustomDashboardRequest {
+  string id = 1;
+}
+
+message DeleteCustomDashboardResponse {}

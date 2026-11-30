@@ -154,6 +154,7 @@ export function getFeatureDescription(feature: PlanFeature): string {
     browser_headed: "Live browser viewport",
     memory_external: "External vector memory",
     advanced_analytics: "Advanced analytics",
+    custom_dashboards: "Custom dashboards",
     custom_integrations: "Custom integrations",
     sso: "SSO & SAML",
     audit_logs: "Audit logs",

@@ -14,6 +14,8 @@ import {
 import { useProviderKeyNames } from '@/hooks/observability/use-provider-key-names'
 import { MetricsBoard } from '@/components/observability/metrics/metrics-board'
 import { MetricsToolbar } from '@/components/observability/metrics/metrics-toolbar'
+import { DashboardsMenu } from '@/components/observability/metrics/dashboards-menu'
+import { CustomDashboardView } from '@/components/observability/metrics/custom-dashboard-view'
 import {
   type FilterDimension,
   type TraceLinkParams,
@@ -72,6 +74,8 @@ const metricsSearchSchema = z.object({
   provider: z.string().optional(),
   granularity: z.enum(GRANULARITIES).optional().catch(undefined),
   compare: z.string().optional().default('false'),
+  /** A custom dashboard id; when set it replaces the built-in tab. */
+  dashboard: z.string().optional(),
 })
 
 export const Route = createFileRoute('/observability/metrics')({
@@ -131,6 +135,10 @@ function MetricsDashboardPageContent() {
   const kind = search.kind ?? 'all'
   const activeTab = search.tab
   const compare = search.compare === 'true'
+  const dashboardId = search.dashboard || undefined
+  // Only for the upgrade link: whether dashboards can be created is the
+  // server's can_create, since this check unlocks everything on Cloud.
+  const dashboardsGate = useFeatureGate(FeatureKey.CUSTOM_DASHBOARDS)
   const [visibility, setVisibility] = useState<WidgetVisibility>(readVisibility)
 
   const updateSearch = useCallback(
@@ -140,6 +148,18 @@ function MetricsDashboardPageContent() {
         replace: true,
       })
     },
+    [navigate],
+  )
+
+  // Opening a dashboard adds a history entry so Back returns to where the
+  // user was. Leaving one after a delete or unshare replaces it, so Back does
+  // not land on a dashboard that is gone.
+  const openDashboard = useCallback(
+    (id: string) => navigate({ search: (prev) => ({ ...prev, dashboard: id }) }),
+    [navigate],
+  )
+  const leaveDashboard = useCallback(
+    () => navigate({ search: (prev) => ({ ...prev, dashboard: undefined }), replace: true }),
     [navigate],
   )
 
@@ -293,7 +313,7 @@ function MetricsDashboardPageContent() {
       })
       .filter(([, data]) => data !== undefined)
       .map(([key, data]) => ({ query: key, data }))
-    return { window: window_, granularity, filters, queries: entries }
+    return { window: window_, granularity, filters, dashboard: dashboardId, queries: entries }
   }
 
   const renderToolbar = (part: 'filters' | 'controls') => (
@@ -312,7 +332,7 @@ function MetricsDashboardPageContent() {
       providerOptions={withSelected(providerOptions.data, provider)}
       modelOptions={withSelected(modelOptions.data, model)}
       environmentOptions={withSelected(environmentOptions.data, environment)}
-      graphs={graphs}
+      graphs={dashboardId ? undefined : graphs}
       lastUpdatedAt={dashboard.dataUpdatedAt || undefined}
       getExportPayload={getExportPayload}
       onProviderChange={(value) =>
@@ -361,23 +381,36 @@ function MetricsDashboardPageContent() {
     <div className="flex flex-col h-full w-full overflow-hidden">
       <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-2">
         <div className="flex items-center justify-between gap-3">
-          <Tabs
-            value={activeTab}
-            onValueChange={(tab) => updateSearch({ tab: tab as MetricsTab })}
-            className="w-auto"
-          >
-            <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-              {TABS.map((tab) => (
-                <TabsTrigger
-                  key={tab}
-                  className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
-                  value={tab}
-                >
-                  {TAB_LABELS[tab]}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          <div className="flex items-center gap-2">
+            <Tabs
+              // No tab is selected while a dashboard is open, so clicking the
+              // tab that was last open still leaves the dashboard.
+              value={dashboardId ? '' : activeTab}
+              // Automatic activation selects a tab on focus, which would
+              // leave the dashboard when the user only tabs through.
+              activationMode={dashboardId ? 'manual' : 'automatic'}
+              onValueChange={(tab) => updateSearch({ tab: tab as MetricsTab, dashboard: undefined })}
+              className="w-auto"
+            >
+              <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
+                {TABS.map((tab) => (
+                  <TabsTrigger
+                    key={tab}
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
+                    value={tab}
+                  >
+                    {TAB_LABELS[tab]}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <DashboardsMenu
+              activeId={dashboardId}
+              activeTab={activeTab}
+              upgradeUrl={dashboardsGate.upgradeUrl}
+              onOpen={(id) => void openDashboard(id)}
+            />
+          </div>
           {renderToolbar('controls')}
         </div>
 
@@ -392,12 +425,17 @@ function MetricsDashboardPageContent() {
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <MetricsBoard
-          key={activeTab}
-          specs={specs}
-          visibility={visibility}
-          ctx={ctx}
-        />
+        {dashboardId ? (
+          <CustomDashboardView
+            key={dashboardId}
+            id={dashboardId}
+            ctx={ctx}
+            upgradeUrl={dashboardsGate.upgradeUrl}
+            onExit={leaveDashboard}
+          />
+        ) : (
+          <MetricsBoard key={activeTab} specs={specs} visibility={visibility} ctx={ctx} />
+        )}
       </div>
     </div>
   )
