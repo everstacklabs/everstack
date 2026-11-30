@@ -65,7 +65,7 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 		GroupBy: tsQuery.GroupBy,
 		Step:    step,
 		Limit:   limit,
-		Filters: metricsFilters{Models: tsQuery.Models, Providers: tsQuery.Providers, Environments: tsQuery.Environments},
+		Filters: metricsFilters{Models: tsQuery.Models, Providers: tsQuery.Providers, Environments: tsQuery.Environments, Kinds: tsQuery.Kinds},
 	}
 
 	window := metricsWindow{TenantID: tenantID, Start: tsQuery.StartTime, End: tsQuery.EndTime}

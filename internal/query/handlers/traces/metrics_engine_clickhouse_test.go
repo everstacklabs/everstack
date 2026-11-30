@@ -80,10 +80,11 @@ func TestMetricsEngine_ClickHouse(t *testing.T) {
 		// workflow, agent. The other tenant, the trace before the window and
 		// the trace exactly at the exclusive end are not counted.
 		eq(t, "requests", float64(d.TotalRequests), 6)
-		// Only the failed gateway call. The workflow has a failed node but
-		// its root finished Unset, and the fallback request succeeded.
-		eq(t, "errors", float64(d.TotalErrors), 1)
-		eq(t, "error rate", d.ErrorRate, 1.0/6)
+		// A request is errored when any span in it failed, the Traces list's
+		// rule: the failed gateway call, the fallback request (its first
+		// provider attempt failed) and the workflow with a failed node.
+		eq(t, "errors", float64(d.TotalErrors), 3)
+		eq(t, "error rate", d.ErrorRate, 3.0/6)
 		// Tokens are counted once per completion even though the gateway
 		// wrapper repeats them, and once per agent call even though the turn
 		// span repeats them.
@@ -115,6 +116,30 @@ func TestMetricsEngine_ClickHouse(t *testing.T) {
 		// Previous window holds exactly the one earlier trace.
 		eq(t, "previous requests", float64(cmp.Previous.TotalRequests), 1)
 		eq(t, "previous input tokens", float64(cmp.Previous.TotalInputTokens), 7)
+	})
+
+	t.Run("dashboard filtered by kind", func(t *testing.T) {
+		res, err := NewMetricsDashboardHandler(conn).Handle(tctx, &MetricsDashboardQuery{StartTime: start, EndTime: end, Kinds: []string{"gateway"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := res.(MetricsDashboardResult)
+		// Gateway requests A, B and C only: the agent run and the workflow
+		// no longer stretch the latency numbers.
+		eq(t, "requests", float64(d.TotalRequests), 3)
+		eq(t, "p50 latency ms", d.P50LatencyMs, 1000)
+		eq(t, "agent turns", float64(d.TotalAgentTurns), 0)
+		// LLM calls made inside those requests: A's, B's and C's two.
+		eq(t, "llm calls", float64(d.TotalLLMCalls), 4)
+		eq(t, "llm errors", float64(d.TotalLLMErrors), 2)
+
+		res, err = NewMetricsDashboardHandler(conn).Handle(tctx, &MetricsDashboardQuery{StartTime: start, EndTime: end, Kinds: []string{"agent", "llm"}, Providers: []string{"openai"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d = res.(MetricsDashboardResult)
+		eq(t, "agent+llm requests", float64(d.TotalRequests), 2)
+		eq(t, "agent+llm llm calls", float64(d.TotalLLMCalls), 2)
 	})
 
 	t.Run("dashboard filtered by model", func(t *testing.T) {
@@ -210,6 +235,33 @@ func TestMetricsEngine_ClickHouse(t *testing.T) {
 		if len(res.Current) != 1 || res.Current[0].MetricName != "openai" {
 			t.Fatalf("series = %+v, want only openai", res.Current)
 		}
+	})
+
+	t.Run("kind filter reaches grouped LLM-call series and breakdowns", func(t *testing.T) {
+		res := series(t, &MetricsTimeSeriesQuery{Metric: "llm_call_count", GroupBy: "provider", Granularity: "hour", Kinds: []string{"gateway"}, Limit: 1})
+		names := []string{}
+		total := 0.0
+		for _, s := range res.Current {
+			names = append(names, s.MetricName)
+			for _, v := range values(s) {
+				total += v
+			}
+		}
+		// Gateway calls: openai twice, anthropic and cohere once each.
+		eqStrings(t, "series order", names, []string{"openai", otherSeriesLabel})
+		eq(t, "gateway llm calls", total, 4)
+
+		q := NewMetricsBreakdownQuery(start, end, "llm_p95_latency_ms", "model", 10, true, nil, nil, nil)
+		q.Kinds = []string{"agent"}
+		b, err := NewMetricsBreakdownHandler(conn).Handle(tctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := b.(MetricsBreakdownResult).Rows
+		if len(rows) != 1 || rows[0].Key != "gpt-4o" {
+			t.Fatalf("agent llm latency by model = %+v, want only gpt-4o", rows)
+		}
+		eq(t, "agent llm p95", rows[0].Value, 900)
 	})
 
 	t.Run("compare returns the previous window with its own timestamps", func(t *testing.T) {
@@ -315,8 +367,9 @@ func seedMetricsFixture(t *testing.T, conn driver.Conn, t0 time.Time) {
 		{at: at(20), trace: "B", span: "B2", parent: "B1", name: "provider.openai.chat", durMs: 50, status: "Error", resource: env,
 			attrs: tenant("t1", map[string]string{"llm.request.model": "gpt-4o", "provider": "openai", "provider.api_key_id": "key-1", "error.type": "rate_limit", "http.status_code": "429"})},
 
-		// C: fallback. The first provider failed, the second answered; the
-		// request succeeded and belongs to the model that answered.
+		// C: fallback. The first provider failed, the second answered. The
+		// request belongs to the model that answered, and counts as errored
+		// because one of its spans failed.
 		{at: at(70), trace: "C", span: "C1", name: "gateway.chat.completion", durMs: 3000, status: "Ok", resource: env,
 			attrs: tenant("t1", nil)},
 		{at: at(70), trace: "C", span: "C2", parent: "C1", name: "provider.cohere.chat", durMs: 500, status: "Error", resource: env,
@@ -330,7 +383,7 @@ func seedMetricsFixture(t *testing.T, conn driver.Conn, t0 time.Time) {
 			resource: tenant("t1", env),
 			attrs:    map[string]string{"observation.type": "GENERATION", "gen_ai.request.model": "gpt-4o-mini", "gen_ai.system": "openai", "gen_ai.usage.input_tokens": "10", "gen_ai.usage.output_tokens": "20", "user.id": "u1", "session.id": "s1"}},
 
-		// E: workflow run with a failed node. The run itself did not fail.
+		// E: workflow run with a failed node under an Unset root.
 		{at: at(160), trace: "E", span: "E1", name: "workflow.run", durMs: 2000, status: "Unset", resource: env, attrs: tenant("t1", nil)},
 		{at: at(160), trace: "E", span: "E2", parent: "E1", name: "workflow.node.httpRequest", durMs: 400, status: "Error", resource: env, attrs: tenant("t1", nil)},
 

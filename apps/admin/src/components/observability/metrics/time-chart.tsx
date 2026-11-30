@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { Info, RotateCw } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
@@ -22,6 +22,8 @@ const {
   semantic,
   withAlpha,
 } = ui
+
+type ChartInstance = Parameters<NonNullable<Parameters<typeof EChart>[0]['onReady']>>[0]
 
 export type ChartMode = 'dark' | 'light'
 
@@ -117,14 +119,38 @@ export function TimeChart({
   option,
   height,
   onRetry,
-  onEvents,
+  stepMs,
+  onBucketClick,
 }: {
   state: WidgetState
   option: Record<string, unknown> | null
   height: number
   onRetry?: () => void
-  onEvents?: Parameters<typeof EChart>[0]['onEvents']
+  /** Bucket size of the drawn axis; needed to resolve a click to a bucket. */
+  stepMs?: number
+  /** Called with the start of the bucket nearest to a click in the plot area. */
+  onBucketClick?: (bucketStartMs: number) => void
 }) {
+  // The series draw no symbols, and ECharts only reports clicks on symbols,
+  // so a series click handler would fire on almost nothing. Listen on the
+  // canvas and convert the pixel to a time instead. The handler is attached
+  // once per chart instance, so it reads the latest props through a ref.
+  const clickRef = useRef({ stepMs, onBucketClick })
+  clickRef.current = { stepMs, onBucketClick }
+  const handleReady = useCallback((instance: ChartInstance) => {
+    instance.getZr().on('click', (event: { offsetX: number; offsetY: number }) => {
+      const { stepMs: step, onBucketClick: onClick } = clickRef.current
+      if (!onClick || !step) return
+      const point = [event.offsetX, event.offsetY]
+      if (!instance.containPixel({ gridIndex: 0 }, point)) return
+      const converted = instance.convertFromPixel({ gridIndex: 0 }, point) as unknown
+      const x = Array.isArray(converted) ? Number(converted[0]) : NaN
+      if (!Number.isFinite(x)) return
+      // Points sit on bucket starts, which are multiples of the step.
+      onClick(Math.round(x / step) * step)
+    })
+  }, [])
+
   if (state === 'loading') return <WidgetSkeleton height={height} />
   if (state === 'error') return <WidgetError height={height} onRetry={onRetry} />
   return (
@@ -135,7 +161,7 @@ export function TimeChart({
       notMerge
       empty={state === 'empty' || !option}
       emptyText="No data in this range"
-      onEvents={onEvents}
+      onReady={handleReady}
     />
   )
 }

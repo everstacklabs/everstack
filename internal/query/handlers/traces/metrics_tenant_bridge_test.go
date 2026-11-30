@@ -56,8 +56,14 @@ func assertRawReadsUseBridge(t *testing.T, c *recordingConn, tenant string) {
 				seen++
 			}
 		}
-		if seen != 2 {
-			t.Fatalf("raw span query %d binds the tenant %d times, want 2 (span + resource fallback)", i, seen)
+		// Each read of otel_traces binds the tenant twice (span attribute and
+		// resource fallback); a kind filter on LLM-call metrics adds a second,
+		// equally scoped read inside the same statement.
+		if reads := strings.Count(q, "FROM otel_traces"); seen != 2*reads {
+			t.Fatalf("raw span query %d binds the tenant %d times for %d otel_traces reads, want %d", i, seen, reads, 2*reads)
+		}
+		if strings.Count(q, bridgeClause) != strings.Count(q, "FROM otel_traces") {
+			t.Fatalf("raw span query %d has an otel_traces read that is not tenant-bridged:\n%s", i, q)
 		}
 	}
 	if raw == 0 {
@@ -73,7 +79,7 @@ func TestMetricsDashboard_ReadsUseSpanTenant(t *testing.T) {
 	c := &recordingConn{}
 	h := NewMetricsDashboardHandler(c)
 	end := time.Now()
-	q := &MetricsDashboardQuery{StartTime: end.Add(-time.Hour), EndTime: end, Models: []string{"m"}, Environments: []string{"production"}}
+	q := &MetricsDashboardQuery{StartTime: end.Add(-time.Hour), EndTime: end, Models: []string{"m"}, Environments: []string{"production"}, Kinds: []string{"gateway"}}
 	if _, err := h.Handle(tenantCtx("inst-1"), q); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +94,7 @@ func TestMetricsTimeSeries_ReadsUseSpanTenant(t *testing.T) {
 		c := &recordingConn{}
 		h := NewMetricsTimeSeriesHandler(c)
 		end := time.Now()
-		q := &MetricsTimeSeriesQuery{StartTime: end.Add(-time.Hour), EndTime: end, Metric: metric, Granularity: "hour", Providers: []string{"openai"}, Compare: true}
+		q := &MetricsTimeSeriesQuery{StartTime: end.Add(-time.Hour), EndTime: end, Metric: metric, Granularity: "hour", Providers: []string{"openai"}, Kinds: []string{"gateway", "agent"}, Compare: true}
 		if _, err := h.Handle(tenantCtx("inst-1"), q); err != nil {
 			t.Fatal(err)
 		}

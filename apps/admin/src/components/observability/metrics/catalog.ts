@@ -88,7 +88,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
     unit: 'count',
     lowerIsBetter: true,
     additive: true,
-    definition: `Requests that ended in an error. ${REQ}`,
+    definition: `Requests in which any step failed, the same rule the Traces list uses. ${REQ}`,
   },
   error_rate: {
     label: 'Error rate',
@@ -96,7 +96,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
     unit: 'percent',
     lowerIsBetter: true,
     additive: false,
-    definition: `Share of requests that ended in an error. ${REQ}`,
+    definition: `Share of requests in which any step failed. ${REQ}`,
   },
   avg_latency_ms: {
     label: 'Avg latency',
@@ -346,4 +346,17 @@ export function isMetricId(id: string): id is MetricId {
 
 export function supportsGroupBy(metric: MetricId, dim: DimensionId): boolean {
   return DIMENSIONS[dim].populations.includes(METRICS[metric].population)
+}
+
+/** Request kinds, in the order the kind filter lists them. */
+export const REQUEST_KINDS = ['gateway', 'agent', 'workflow', 'sandbox', 'llm', 'other'] as const
+export type RequestKind = (typeof REQUEST_KINDS)[number]
+
+export const REQUEST_KIND_LABELS: Record<RequestKind, string> = {
+  gateway: 'Gateway',
+  agent: 'Agent runs',
+  workflow: 'Workflows',
+  sandbox: 'Sandbox',
+  llm: 'SDK traces',
+  other: 'Other',
 }

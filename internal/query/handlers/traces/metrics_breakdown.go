@@ -38,7 +38,7 @@ func (h *MetricsBreakdownHandler) Handle(ctx context.Context, q query.Query) (in
 		Metric:  breakdownQuery.Metric,
 		GroupBy: breakdownQuery.GroupBy,
 		Limit:   breakdownQuery.Limit,
-		Filters: metricsFilters{Models: breakdownQuery.Models, Providers: breakdownQuery.Providers, Environments: breakdownQuery.Environments},
+		Filters: metricsFilters{Models: breakdownQuery.Models, Providers: breakdownQuery.Providers, Environments: breakdownQuery.Environments, Kinds: breakdownQuery.Kinds},
 	}
 	window := metricsWindow{TenantID: tenantID, Start: breakdownQuery.StartTime, End: breakdownQuery.EndTime}
 

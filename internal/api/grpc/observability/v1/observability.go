@@ -40,6 +40,7 @@ func (s *Server) GetMetricsDashboard(
 	}
 
 	dashQuery := traceshandler.NewMetricsDashboardQuery(startTime, endTime, models, providers, environments, req.Msg.GetCompare())
+	dashQuery.Kinds = filter.GetKinds()
 
 	result, err := sys.QueryBus.Execute(ctx, dashQuery)
 	if err != nil {
@@ -106,6 +107,7 @@ func (s *Server) GetMetricsTimeSeries(
 		req.Msg.GetCompare(),
 	)
 	tsQuery.Limit = int(req.Msg.GetLimit())
+	tsQuery.Kinds = filter.GetKinds()
 
 	result, err := sys.QueryBus.Execute(ctx, tsQuery)
 	if err != nil {
@@ -177,6 +179,7 @@ func (s *Server) GetMetricsBreakdown(
 		providers,
 		environments,
 	)
+	breakdownQuery.Kinds = filter.GetKinds()
 
 	result, err := sys.QueryBus.Execute(ctx, breakdownQuery)
 	if err != nil {

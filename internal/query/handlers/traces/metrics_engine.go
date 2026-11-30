@@ -19,8 +19,8 @@ import (
 // Two populations exist and are never mixed in one number:
 //
 //   - Requests: one row per trace. The per-trace rules (root-preferred
-//     duration and status, latest-successful-generation model and provider,
-//     generation-only token and cost sums) are the same fragments the Traces
+//     duration, any-span-failed status, latest-successful-generation model and
+//     provider, generation-only token and cost sums) are the ones the Traces
 //     list uses, so a number here reconciles with the list it links to.
 //   - LLM calls: one row per generation span, i.e. one upstream model call.
 //
@@ -187,12 +187,6 @@ func validateMetricQuery(metric, groupBy string) error {
 
 const environmentSQL = "ResourceAttributes['deployment.environment']"
 
-// rootOrAny reads a per-span boolean from the root span when the trace has
-// one, and from any span otherwise (an in-flight trace has no root yet).
-func rootOrAny(cond string) string {
-	return fmt.Sprintf("if(countIf(ParentSpanId = '') > 0, maxIf(%[1]s, ParentSpanId = ''), max(%[1]s))", cond)
-}
-
 // traceKindSQL classifies a trace by what ran in it. Order matters: a workflow
 // that calls an agent is a workflow, an agent that calls the gateway is an
 // agent run.
@@ -265,7 +259,7 @@ func requestSamplesSQL(w metricsWindow) (string, []interface{}) {
 		GROUP BY TraceId`,
 		traceKindSQL,
 		environmentSQL,
-		rootOrAny(isErr),
+		"max("+isErr+")",
 		latestSuccessfulGenExpr(modelFrag, providerFrag, modelFrag),
 		servedModelSQL,
 		latestSuccessfulGenExpr(providerFrag, providerFrag, modelFrag),
@@ -288,6 +282,7 @@ func llmCallSamplesSQL(w metricsWindow) (string, []interface{}) {
 	ttft := ttftSQL()
 	sql := fmt.Sprintf(`
 		SELECT
+			TraceId,
 			Timestamp AS ts,
 			%[1]s AS model,
 			%[2]s AS provider,
@@ -328,9 +323,14 @@ type metricsFilters struct {
 	Models       []string
 	Providers    []string
 	Environments []string
+	// Kinds restricts to requests of these kinds. An LLM call has no kind of
+	// its own, so on that level it means "calls made inside such a request".
+	Kinds []string
 }
 
-func (f metricsFilters) conditions() ([]string, []interface{}) {
+// conditions returns the WHERE conditions and args that apply the filters to
+// the given level's sample rows.
+func (f metricsFilters) conditions(level metricLevel, w metricsWindow) ([]string, []interface{}) {
 	var conds []string
 	var args []interface{}
 	add := func(col string, values []string) {
@@ -345,6 +345,18 @@ func (f metricsFilters) conditions() ([]string, []interface{}) {
 	add("model", f.Models)
 	add("provider", f.Providers)
 	add("environment", f.Environments)
+	if len(f.Kinds) > 0 {
+		if level == levelRequest {
+			add("kind", f.Kinds)
+		} else {
+			inner, innerArgs := requestSamplesSQL(w)
+			conds = append(conds, fmt.Sprintf("TraceId IN (SELECT TraceId FROM (%s) WHERE kind IN (%s))", inner, buildPlaceholders(len(f.Kinds))))
+			args = append(args, innerArgs...)
+			for _, k := range f.Kinds {
+				args = append(args, k)
+			}
+		}
+	}
 	return conds, args
 }
 
@@ -437,7 +449,7 @@ func queryTotals(ctx context.Context, conn clickhouse.Conn, level metricLevel, w
 	}
 
 	inner, args := samplesSQL(level, w)
-	conds, filterArgs := f.conditions()
+	conds, filterArgs := f.conditions(level, w)
 	args = append(args, filterArgs...)
 	sql := fmt.Sprintf("SELECT %s FROM (%s) %s%s", strings.Join(selects, ", "), inner, whereClause(conds), metricsQuerySettings)
 
@@ -482,7 +494,7 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 		return nil, fmt.Errorf("invalid metric: %s", q.Metric)
 	}
 
-	conds, filterArgs := q.Filters.conditions()
+	conds, filterArgs := q.Filters.conditions(def.Level, w)
 	if sample := metricSampleFilter[name]; sample != "" {
 		conds = append(conds, sample)
 	}
@@ -607,7 +619,7 @@ func queryTopGroups(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	if def.Summable {
 		rank = def.Expr
 	}
-	conds, filterArgs := f.conditions()
+	conds, filterArgs := f.conditions(def.Level, w)
 	conds = append(conds, col+" != ''")
 	if sample := metricSampleFilter[name]; sample != "" {
 		conds = append(conds, sample)
@@ -657,7 +669,7 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 		return result, fmt.Errorf("metric %s cannot be grouped by %s", q.Metric, q.GroupBy)
 	}
 
-	conds, filterArgs := q.Filters.conditions()
+	conds, filterArgs := q.Filters.conditions(def.Level, w)
 	conds = append(conds, col+" != ''")
 	if sample := metricSampleFilter[name]; sample != "" {
 		conds = append(conds, sample)

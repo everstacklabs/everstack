@@ -28,7 +28,8 @@ export function KpiChartCard({
   large = false,
   onRetryValue,
   onRetryChart,
-  onEvents,
+  stepMs,
+  onBucketClick,
 }: {
   title: string
   info?: string
@@ -41,7 +42,8 @@ export function KpiChartCard({
   large?: boolean
   onRetryValue?: () => void
   onRetryChart?: () => void
-  onEvents?: Parameters<typeof TimeChart>[0]['onEvents']
+  stepMs?: number
+  onBucketClick?: (bucketStartMs: number) => void
 }) {
   return (
     <Card className="h-full border-brand-main-700 bg-brand-main-950/80 rounded">
@@ -80,7 +82,8 @@ export function KpiChartCard({
             option={option}
             height={height}
             onRetry={onRetryChart}
-            onEvents={onEvents}
+            stepMs={stepMs}
+            onBucketClick={onBucketClick}
           />
         </div>
       </CardContent>

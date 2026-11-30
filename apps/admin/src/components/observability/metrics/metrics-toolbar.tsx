@@ -4,6 +4,7 @@ import { ui } from '@everstack/ui'
 import { Download, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import { Badge } from '@everstack/ui/components'
 import { GRANULARITY_LABELS, type Granularity } from './buckets'
+import { REQUEST_KINDS, REQUEST_KIND_LABELS } from './catalog'
 import { RANGE_PRESETS } from './time-window'
 
 const {
@@ -32,6 +33,7 @@ export function MetricsToolbar({
   provider,
   model,
   environment,
+  kind,
   granularity,
   granularityOptions,
   compare,
@@ -47,6 +49,7 @@ export function MetricsToolbar({
   onProviderChange,
   onModelChange,
   onEnvironmentChange,
+  onKindChange,
   onGranularityChange,
   onCompareChange,
   onTimeRangeChange,
@@ -57,6 +60,8 @@ export function MetricsToolbar({
   provider: string
   model: string
   environment: string
+  /** A request kind, or "all". */
+  kind: string
   granularity: Granularity
   granularityOptions: Granularity[]
   compare: boolean
@@ -73,6 +78,7 @@ export function MetricsToolbar({
   onProviderChange: (value: string) => void
   onModelChange: (value: string) => void
   onEnvironmentChange: (value: string) => void
+  onKindChange: (value: string) => void
   onGranularityChange: (value: string) => void
   onCompareChange: (value: boolean) => void
   onTimeRangeChange: (value: string) => void
@@ -136,6 +142,20 @@ export function MetricsToolbar({
             {environmentOptions.map((opt) => (
               <SelectItem key={opt} value={opt}>
                 {opt}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select value={kind} onValueChange={onKindChange}>
+          <SelectTrigger className="h-8 min-w-[132px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
+            <SelectValue placeholder="All kinds" />
+          </SelectTrigger>
+          <SelectContent className="border-brand-main-600 bg-brand-main-900">
+            <SelectItem value="all">All kinds</SelectItem>
+            {REQUEST_KINDS.map((k) => (
+              <SelectItem key={k} value={k}>
+                {REQUEST_KIND_LABELS[k]}
               </SelectItem>
             ))}
           </SelectContent>

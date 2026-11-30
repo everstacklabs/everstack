@@ -43,6 +43,8 @@ export type MetricsQueryFilters = {
   model?: string
   provider?: string
   environment?: string
+  /** Request kind (gateway, agent, workflow, ...); undefined means all. */
+  kind?: string
   compare: boolean
 }
 
@@ -64,6 +66,7 @@ function toFilter(opts: MetricsFilterOptions | MetricsQueryFilters): MetricsFilt
     models: opts.model ? [opts.model] : undefined,
     providers: opts.provider ? [opts.provider] : undefined,
     environments: opts.environment ? [opts.environment] : undefined,
+    kinds: 'kind' in opts && opts.kind ? [opts.kind] : undefined,
   }
 }
 
@@ -75,6 +78,7 @@ function keyFilters(f: MetricsQueryFilters, compare: boolean) {
     model: f.model ?? null,
     provider: f.provider ?? null,
     environment: f.environment ?? null,
+    kind: f.kind ?? null,
     compare,
   }
 }

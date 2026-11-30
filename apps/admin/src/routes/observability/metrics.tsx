@@ -40,6 +40,10 @@ import {
   type MetricsTab,
   type WidgetVisibility,
 } from '@/components/observability/metrics/widgets'
+import {
+  REQUEST_KINDS,
+  type RequestKind,
+} from '@/components/observability/metrics/catalog'
 import { ui } from '@everstack/ui'
 
 const { Tabs, TabsList, TabsTrigger } = ui
@@ -54,6 +58,7 @@ const metricsSearchSchema = z.object({
   from: z.string().optional(),
   to: z.string().optional(),
   env: z.string().optional(),
+  kind: z.enum(REQUEST_KINDS).optional(),
   model: z.string().optional(),
   provider: z.string().optional(),
   granularity: z.enum(GRANULARITIES).optional().catch(undefined),
@@ -107,6 +112,7 @@ function MetricsDashboardPageContent() {
   const model = search.model ?? 'all'
   const provider = search.provider ?? 'all'
   const environment = search.env ?? 'all'
+  const kind = search.kind ?? 'all'
   const activeTab = search.tab
   const compare = search.compare === 'true'
   const [visibility, setVisibility] = useState<WidgetVisibility>(readVisibility)
@@ -138,9 +144,10 @@ function MetricsDashboardPageContent() {
       model: model !== 'all' ? model : undefined,
       provider: provider !== 'all' ? provider : undefined,
       environment: environment !== 'all' ? environment : undefined,
+      kind: kind !== 'all' ? kind : undefined,
       compare,
     }),
-    [window_, model, provider, environment, compare],
+    [window_, model, provider, environment, kind, compare],
   )
 
   // Each option list ignores its own field, so picking a model does not
@@ -151,6 +158,7 @@ function MetricsDashboardPageContent() {
     model: filters.model,
     provider: filters.provider,
     environment: filters.environment,
+    kind: filters.kind,
   }
   const modelOptions = useDimensionValues({ ...base, model: undefined }, 'model')
   const providerOptions = useDimensionValues({ ...base, provider: undefined }, 'provider')
@@ -259,6 +267,7 @@ function MetricsDashboardPageContent() {
             provider={provider}
             model={model}
             environment={environment}
+            kind={kind}
             granularity={granularity}
             granularityOptions={granularityOptions}
             compare={compare}
@@ -279,6 +288,9 @@ function MetricsDashboardPageContent() {
             }
             onEnvironmentChange={(value) =>
               updateSearch({ env: value === 'all' ? undefined : value })
+            }
+            onKindChange={(value) =>
+              updateSearch({ kind: value === 'all' ? undefined : (value as RequestKind) })
             }
             onGranularityChange={(value) =>
               updateSearch({ granularity: value as (typeof GRANULARITIES)[number] })

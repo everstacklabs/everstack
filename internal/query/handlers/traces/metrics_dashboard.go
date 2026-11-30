@@ -92,7 +92,7 @@ var dashboardLLMCallColumns = map[string]string{
 }
 
 func (h *MetricsDashboardHandler) queryWindow(ctx context.Context, dashQuery *MetricsDashboardQuery, window metricsWindow) (MetricsDashboardResult, error) {
-	filters := metricsFilters{Models: dashQuery.Models, Providers: dashQuery.Providers, Environments: dashQuery.Environments}
+	filters := metricsFilters{Models: dashQuery.Models, Providers: dashQuery.Providers, Environments: dashQuery.Environments, Kinds: dashQuery.Kinds}
 
 	req, err := queryTotals(ctx, h.conn, levelRequest, window, filters, dashboardRequestColumns)
 	if err != nil {

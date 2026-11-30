@@ -20,6 +20,7 @@ type MetricsDashboardQuery struct {
 	Models       []string  `json:"models,omitempty"`
 	Providers    []string  `json:"providers,omitempty"`
 	Environments []string  `json:"environments,omitempty"`
+	Kinds        []string  `json:"kinds,omitempty"`
 	Compare      bool      `json:"compare,omitempty"`
 }
 
@@ -66,6 +67,7 @@ type MetricsTimeSeriesQuery struct {
 	Models       []string  `json:"models,omitempty"`
 	Providers    []string  `json:"providers,omitempty"`
 	Environments []string  `json:"environments,omitempty"`
+	Kinds        []string  `json:"kinds,omitempty"`
 	Compare      bool      `json:"compare,omitempty"`
 	// Limit caps the groups returned as their own series when GroupBy is set.
 	Limit int `json:"limit,omitempty"`
@@ -136,6 +138,7 @@ type MetricsBreakdownQuery struct {
 	Models       []string  `json:"models,omitempty"`
 	Providers    []string  `json:"providers,omitempty"`
 	Environments []string  `json:"environments,omitempty"`
+	Kinds        []string  `json:"kinds,omitempty"`
 }
 
 func NewMetricsBreakdownQuery(startTime, endTime time.Time, metric, groupBy string, limit int, compare bool, models, providers, environments []string) *MetricsBreakdownQuery {

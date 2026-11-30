@@ -138,21 +138,14 @@ function KpiWidgetView({ spec, ctx }: { spec: KpiWidget; ctx: WidgetContext }) {
   const option = useTimeChartOption(lines, model?.axis ?? null, def.unit, false)
 
   const stepMs = model?.axis.stepMs
-  const onEvents =
+  const onBucketClick =
     spec.drill === 'errors' && stepMs
-      ? {
-          click: (params: { value?: unknown; data?: unknown }) => {
-            if ((params.data as { originalTs?: number } | undefined)?.originalTs !== undefined) return
-            const v = (params.data as { value?: unknown[] } | undefined)?.value
-            const ts = Array.isArray(v) ? Number(v[0]) : NaN
-            if (!Number.isFinite(ts)) return
-            ctx.openTraces({
-              statusCode: 'ERROR',
-              from: new Date(ts).toISOString(),
-              to: new Date(ts + stepMs).toISOString(),
-            })
-          },
-        }
+      ? (bucketStart: number) =>
+          ctx.openTraces({
+            statusCode: 'ERROR',
+            from: new Date(bucketStart).toISOString(),
+            to: new Date(bucketStart + stepMs).toISOString(),
+          })
       : undefined
 
   return (
@@ -173,7 +166,8 @@ function KpiWidgetView({ spec, ctx }: { spec: KpiWidget; ctx: WidgetContext }) {
       height={spec.large ? 252 : 168}
       onRetryValue={() => void dash.refetch()}
       onRetryChart={() => void series.refetch()}
-      onEvents={onEvents}
+      stepMs={stepMs}
+      onBucketClick={onBucketClick}
     />
   )
 }
