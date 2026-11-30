@@ -51,6 +51,19 @@ func ownTurn(names ...string) (gw.ChatCompletionResponse, []gw.ChatResponseChunk
 		Usage:   gw.Usage{PromptTokens: 5, CompletionTokens: 2, TotalTokens: 7}}, chunks
 }
 
+// ownershipBody is a request offering the tools the scripted turns call, as
+// a client that declares its own tools sends one.
+func ownershipBody(stream bool) string {
+	tools := ""
+	for i, name := range []string{"owned", "shell", "apply_patch"} {
+		if i > 0 {
+			tools += ","
+		}
+		tools += `{"type":"function","function":{"name":"` + name + `","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}`
+	}
+	return fmt.Sprintf(`{"model":%q,"stream":%t,"input":[{"type":"message","role":"ROLE_USER","content":[{"type":"text","text":"hi"}]}],"tools":[%s]}`, streamModelName, stream, tools)
+}
+
 type ownershipRun struct {
 	h        *streamHarness
 	final    map[string]interface{}
@@ -103,7 +116,7 @@ func runOwnershipTurns(t *testing.T, stream bool, tenant string, turns [][]strin
 	if stream {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		run.events = drain(t, h.postStream(t, ctx))
+		run.events = drain(t, h.postStreamBody(t, ctx, ownershipBody(true)))
 		acc := &sdkAccumulator{t: t}
 		for _, ev := range run.events {
 			acc.apply(ev)
@@ -113,7 +126,7 @@ func runOwnershipTurns(t *testing.T, stream bool, tenant string, turns [][]strin
 		}
 		run.final = acc.final
 	} else {
-		run.final = h.postUnary(t, responsesBody(false))
+		run.final = h.postUnary(t, ownershipBody(false))
 	}
 	h.inflight.Wait()
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -195,8 +208,12 @@ func TestResponsesClientOwnedCallsAreReturnedNotExecuted(t *testing.T) {
 	calls := []string{"shell", "apply_patch"}
 	eachResponsesMode(t, func(t *testing.T, stream bool) {
 		r := runOwnership(t, stream, ownTenantA, calls, func(m sqlmock.Sqlmock) {
-			// The first call settles it: the second is never looked up.
-			m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+			// Unary: the first call settles it, the second is never looked
+			// up. Streamed: shell is not one of the tenant's functions, so
+			// the calls were shown as they streamed and are never looked up.
+			if !stream {
+				m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+			}
 		})
 		assertReturnedToClient(t, r, calls)
 		if stream {
@@ -258,8 +275,12 @@ func TestResponsesMixedCallsAreAllReturned(t *testing.T) {
 	calls := []string{"owned", "shell"}
 	eachResponsesMode(t, func(t *testing.T, stream bool) {
 		r := runOwnership(t, stream, ownTenantA, calls, func(m sqlmock.Sqlmock) {
-			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
-			m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+			// Streamed, shell made the turn the client's as it streamed:
+			// the calls were shown, so the gate is never consulted.
+			if !stream {
+				m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
+				m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+			}
 		})
 		assertReturnedToClient(t, r, calls)
 	})
@@ -310,7 +331,9 @@ func TestResponsesOwnedTurnThenClientTurn(t *testing.T) {
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // ownership
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // execution
 			m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
-			m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+			if !stream { // streamed, the shown shell call is never looked up
+				m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+			}
 		})
 		if r.backend.calls != 1 {
 			t.Fatalf("function runs = %d, want only the owned call", r.backend.calls)
@@ -350,7 +373,9 @@ func TestResponsesExecutedCallsStayInStoredHistory(t *testing.T) {
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
 			m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
-			m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+			if !stream { // streamed, the shown shell call is never looked up
+				m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
+			}
 		})
 		id, _ := r.final["id"].(string)
 		r.provider.mu.Lock()
@@ -396,7 +421,7 @@ func TestResponsesStreamWithheldWhenFunctionsCannotBeListed(t *testing.T) {
 	h.tenant.Store(&tenant)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	events := drain(t, h.postStream(t, ctx))
+	events := drain(t, h.postStreamBody(t, ctx, ownershipBody(true)))
 	acc := &sdkAccumulator{t: t}
 	var deltas []string
 	for _, ev := range events {
