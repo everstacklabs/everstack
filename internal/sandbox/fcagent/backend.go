@@ -891,21 +891,23 @@ func (b *FCAgentBackend) List(ctx context.Context) ([]*sandbox.Instance, error) 
 
 func configToProto(c sandbox.InstanceConfig) *fcpb.SandboxConfig {
 	return &fcpb.SandboxConfig{
-		Image:          c.Image,
-		CpuLimit:       c.CPULimit,
-		MemoryMb:       c.MemoryMB,
-		DiskMb:         c.DiskMB,
-		TimeoutSeconds: int32(c.TimeoutSeconds),
-		NetworkMode:    string(c.NetworkMode),
-		AllowedHosts:   c.AllowedHosts,
-		EnvVars:        c.EnvVars,
-		WorkDir:        c.WorkDir,
-		TenantId:       c.TenantID,
-		SessionId:      c.SessionID,
-		DnsServers:     c.DNSServers,
-		Name:           c.Name,
-		AgentId:        c.AgentID,
-		SshEnabled:     c.SSHEnabled,
+		OwnerRunId:              c.OwnerRunID,
+		ProvisioningOperationId: c.ProvisioningOperationID,
+		Image:                   c.Image,
+		CpuLimit:                c.CPULimit,
+		MemoryMb:                c.MemoryMB,
+		DiskMb:                  c.DiskMB,
+		TimeoutSeconds:          int32(c.TimeoutSeconds),
+		NetworkMode:             string(c.NetworkMode),
+		AllowedHosts:            c.AllowedHosts,
+		EnvVars:                 c.EnvVars,
+		WorkDir:                 c.WorkDir,
+		TenantId:                c.TenantID,
+		SessionId:               c.SessionID,
+		DnsServers:              c.DNSServers,
+		Name:                    c.Name,
+		AgentId:                 c.AgentID,
+		SshEnabled:              c.SSHEnabled,
 	}
 }
 
@@ -913,6 +915,10 @@ func instanceFromProto(p *fcpb.SandboxInstance, config sandbox.InstanceConfig) *
 	if p == nil {
 		return nil
 	}
+	if p.TenantId != "" {
+		config.TenantID = p.TenantId
+	}
+	config.OwnerRunID = p.OwnerRunId
 	return &sandbox.Instance{
 		ID:           p.Id,
 		ContainerID:  p.ContainerId,

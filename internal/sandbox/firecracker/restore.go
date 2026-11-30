@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -20,6 +19,9 @@ import (
 // + InstanceConfig because the restore path uses *less* of those — most
 // VM parameters come from the snapshot itself.
 type RestoreOpts struct {
+	// Manifest pins network and all disk/memory reads to one generation.
+	Manifest *snapshot.Manifest
+	Config   FirecrackerConfig
 	// SandboxID is the original sandbox ID; used to compute the
 	// snapshot prefix in object storage and to name the workdir.
 	SandboxID string
@@ -58,8 +60,13 @@ type RestoreOpts struct {
 // half-networked. Releasing opts.Network stays the caller's job, as it
 // owns the allocation.
 func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts) (vm *MicroVM, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	if store == nil {
 		return nil, errors.New("firecracker.RestoreSnapshot: nil store")
+	}
+	if err := validateVMID(opts.SandboxID); err != nil {
+		return nil, err
 	}
 	if opts.SandboxID == "" || opts.TenantID == "" {
 		return nil, errors.New("firecracker.RestoreSnapshot: SandboxID and TenantID required")
@@ -68,10 +75,17 @@ func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts
 		return nil, errors.New("firecracker.RestoreSnapshot: FCBinary and WorkDirRoot required")
 	}
 
-	manifest, err := store.GetManifest(ctx, opts.TenantID, opts.SandboxID)
-	if err != nil {
-		return nil, fmt.Errorf("firecracker.RestoreSnapshot: manifest: %w", err)
+	manifest := opts.Manifest
+	if manifest == nil {
+		manifest, err = store.GetManifest(ctx, opts.TenantID, opts.SandboxID)
+		if err != nil {
+			return nil, fmt.Errorf("firecracker.RestoreSnapshot: manifest: %w", err)
+		}
 	}
+	if err := snapshot.ValidateManifest(manifest, opts.TenantID, opts.SandboxID); err != nil {
+		return nil, fmt.Errorf("firecracker.RestoreSnapshot: manifest belongs to another tenant or is invalid: %w", err)
+	}
+	opts.Manifest = manifest
 	if manifest.Backend != "firecracker" {
 		return nil, fmt.Errorf("firecracker.RestoreSnapshot: manifest backend is %q, not firecracker", manifest.Backend)
 	}
@@ -136,7 +150,11 @@ func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts
 		CreatedAt:  time.Now().UTC(),
 		Network:    opts.Network,
 		workDir:    boot.workDir,
+		ScopeName:  boot.scopeName,
+		VCPUs:      manifest.VCPUs,
+		MemoryMB:   manifest.MemoryMB,
 	}
+	vm.Lifecycle.Init(LifecycleHealthy)
 	// TenantID is the one the caller scoped the snapshot lookup and the
 	// sandbox record read by, so tenant-scoped checks on the Instance
 	// (which copies Config) see the owning tenant, not "".
@@ -163,6 +181,7 @@ func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts
 
 // snapshotBoot is a firecracker process running a loaded snapshot.
 type snapshotBoot struct {
+	scopeName  string
 	process    *os.Process
 	socketPath string
 	vsockPath  string
@@ -189,10 +208,16 @@ var newGuestAgentClientFn = func(udsPath string) guestAgentClient {
 // spawns firecracker and loads the snapshot with the VM resumed.
 func bootFromSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts, overrides []NetworkOverride) (*snapshotBoot, error) {
 	vmWorkDir := filepath.Join(opts.WorkDirRoot, opts.SandboxID)
-	if err := os.MkdirAll(vmWorkDir, 0o750); err != nil {
+	if err := os.Mkdir(vmWorkDir, 0o700); err != nil {
 		return nil, fmt.Errorf("firecracker.RestoreSnapshot: workdir: %w", err)
 	}
 
+	keep := false
+	defer func() {
+		if !keep {
+			os.RemoveAll(vmWorkDir)
+		}
+	}()
 	// Download all three streams to the workdir. The rootfs becomes
 	// the VM's live disk; state + memory feed the load_snapshot call
 	// and can be unlinked after load (the kernel mmaps them through
@@ -221,18 +246,24 @@ func bootFromSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpt
 	_ = os.Remove(socketPath)
 	_ = os.Remove(vsockPath)
 
-	cmd := exec.Command(opts.FCBinary,
-		"--api-sock", socketPath,
-		"--level", "Warning",
-	)
-	cmd.Dir = vmWorkDir
-	if err := cmd.Start(); err != nil {
+	vcpus, memoryMB := opts.Manifest.VCPUs, opts.Manifest.MemoryMB
+	if vcpus <= 0 {
+		vcpus = opts.Config.VM.VCPUs
+	}
+	if memoryMB <= 0 {
+		memoryMB = opts.Config.VM.MemoryMB
+	}
+	if vcpus <= 0 || memoryMB <= 0 {
+		return nil, errors.New("firecracker.RestoreSnapshot: resource limits required")
+	}
+	launched, err := launchFirecracker(opts.Config, LaunchOptions{
+		SandboxID: opts.SandboxID, BinaryPath: opts.FCBinary, WorkDir: vmWorkDir,
+		APISocket: socketPath, VCPUs: vcpus, MemoryMB: memoryMB,
+	})
+	if err != nil {
 		return nil, fmt.Errorf("firecracker.RestoreSnapshot: spawn: %w", err)
 	}
-	killAndReap := func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	}
+	killAndReap := func() { launched.killAndReap(); os.RemoveAll(vmWorkDir) }
 	if err := waitForSocket(socketPath, 30*time.Second); err != nil {
 		killAndReap()
 		return nil, fmt.Errorf("firecracker.RestoreSnapshot: socket not ready: %w", err)
@@ -248,8 +279,10 @@ func bootFromSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpt
 		return nil, fmt.Errorf("firecracker.RestoreSnapshot: load: %w", err)
 	}
 
+	keep = true
 	return &snapshotBoot{
-		process:    cmd.Process,
+		process:    launched.Process,
+		scopeName:  launched.ScopeName,
 		socketPath: socketPath,
 		vsockPath:  vsockPath,
 		rootfsPath: rootfsPath,
@@ -313,18 +346,31 @@ func readdressRestoredGuest(ctx context.Context, vm *MicroVM) error {
 }
 
 func downloadKind(ctx context.Context, store snapshot.Store, opts RestoreOpts, kind snapshot.Kind, destPath string) error {
-	rc, err := store.GetStream(ctx, opts.TenantID, opts.SandboxID, kind)
+	rc, err := snapshot.OpenStream(ctx, store, opts.Manifest, kind)
 	if err != nil {
 		return fmt.Errorf("firecracker.RestoreSnapshot: get %s: %w", kind, err)
 	}
 	defer rc.Close()
-	f, err := os.Create(destPath)
+	f, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("firecracker.RestoreSnapshot: create %s: %w", destPath, err)
 	}
 	defer f.Close()
+	complete := false
+	defer func() {
+		if !complete {
+			os.Remove(destPath)
+		}
+	}()
 	if _, err := io.Copy(f, rc); err != nil {
 		return fmt.Errorf("firecracker.RestoreSnapshot: write %s: %w", destPath, err)
 	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	complete = true
 	return nil
 }
