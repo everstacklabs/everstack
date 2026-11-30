@@ -6,10 +6,12 @@ import {
   evaluationSelectContentClass,
   evaluationSelectTriggerClass,
 } from '@/components/evaluations/evaluation-form'
-import { DIMENSIONS, METRICS, type DimensionId, type MetricId } from './catalog'
-import { DEFAULT_TOPN_LIMIT, type WidgetSize, type WidgetSpec } from './widgets'
+import { DIMENSIONS, METRICS, supportsGroupBy, type DimensionId, type MetricId } from './catalog'
+import { DEFAULT_TABLE_LIMIT, DEFAULT_TOPN_LIMIT, type WidgetSize, type WidgetSpec } from './widgets'
 import {
   MAX_STAT_TILES,
+  MAX_TABLE_LIMIT,
+  MAX_TABLE_METRICS,
   MAX_TIMESERIES_METRICS,
   MAX_WIDGET_LIMIT,
   MAX_WIDGET_TITLE,
@@ -24,13 +26,16 @@ import {
   runeLength,
   setDraftGroupBy,
   setDraftMetric,
+  setDraftSortBy,
   setDraftTitle,
   setDraftViz,
   seriesMetricSelectable,
   statLabel,
   supportsErrorDrill,
+  tableMetricSelectable,
   toggleDraftSeriesMetric,
   toggleDraftStat,
+  toggleDraftTableMetric,
   type Viz,
   type WidgetDraft,
 } from './widget-rules'
@@ -61,7 +66,10 @@ const VIZ_HELP: Record<Viz, string> = {
   grouped: 'One metric over time, split by a dimension.',
   topn: 'One metric ranked by a dimension.',
   stat: 'A row of number tiles.',
+  table: 'Several metrics side by side for the top groups of a dimension.',
 }
+
+const ALL_DIMENSIONS = Object.keys(DIMENSIONS) as DimensionId[]
 
 export function WidgetEditorDialog({
   open,
@@ -240,24 +248,11 @@ export function WidgetEditorDialog({
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label="Groups" htmlFor="widget-limit">
-                  <Input
-                    id="widget-limit"
-                    type="number"
-                    min={0}
-                    max={MAX_WIDGET_LIMIT}
-                    step={1}
-                    value={draft.limit}
-                    onChange={(e) => {
-                      const n = Math.trunc(Number(e.target.value))
-                      update({
-                        ...draft,
-                        limit: Number.isFinite(n) ? Math.min(MAX_WIDGET_LIMIT, Math.max(0, n)) : 0,
-                      })
-                    }}
-                    className={evaluationInputClass}
-                  />
-                </Field>
+                <LimitInput
+                  value={draft.limit}
+                  max={MAX_WIDGET_LIMIT}
+                  onChange={(limit) => update({ ...draft, limit })}
+                />
               </div>
               <p className="-mt-2 text-xs text-white/40 light:text-black/40">
                 {draft.viz === 'topn'
@@ -285,6 +280,81 @@ export function WidgetEditorDialog({
             </Field>
           )}
 
+          {draft.viz === 'table' && (
+            <>
+              <Field label="Split by">
+                <Select
+                  value={draft.groupBy ?? ''}
+                  onValueChange={(v) => update(setDraftGroupBy(draft, v as DimensionId))}
+                >
+                  <SelectTrigger className={evaluationSelectTriggerClass}>
+                    <SelectValue placeholder="Pick a dimension" />
+                  </SelectTrigger>
+                  <SelectContent className={evaluationSelectContentClass}>
+                    {ALL_DIMENSIONS.map((d) => (
+                      <SelectItem key={d} value={d}>
+                        {DIMENSIONS[d].label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label={`Columns (${draft.metrics.length}/${MAX_TABLE_METRICS})`}>
+                {draft.groupBy ? (
+                  <CheckList>
+                    {metricsByPopulation((m) => supportsGroupBy(m, draft.groupBy!))
+                      .filter((group) => group.metrics.length > 0)
+                      .map((group) => (
+                        <CheckGroup key={group.population} label={POPULATION_LABELS[group.population]}>
+                          {group.metrics.map((m) => (
+                            <CheckRow
+                              key={m}
+                              label={METRICS[m].label}
+                              checked={draft.metrics.includes(m)}
+                              disabled={!tableMetricSelectable(draft, m)}
+                              onChange={() => update(toggleDraftTableMetric(draft, m))}
+                            />
+                          ))}
+                        </CheckGroup>
+                      ))}
+                  </CheckList>
+                ) : (
+                  <p className="text-xs text-white/40 light:text-black/40">
+                    Pick a dimension first; only metrics that split by it are listed.
+                  </p>
+                )}
+              </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Sort by">
+                  <Select
+                    value={draft.sortBy ?? draft.metrics[0] ?? ''}
+                    disabled={draft.metrics.length === 0}
+                    onValueChange={(v) => update(setDraftSortBy(draft, v as MetricId))}
+                  >
+                    <SelectTrigger className={evaluationSelectTriggerClass}>
+                      <SelectValue placeholder="Pick columns first" />
+                    </SelectTrigger>
+                    <SelectContent className={evaluationSelectContentClass}>
+                      {draft.metrics.map((m) => (
+                        <SelectItem key={m} value={m}>
+                          {METRICS[m].label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <LimitInput
+                  value={draft.limit}
+                  max={MAX_TABLE_LIMIT}
+                  onChange={(limit) => update({ ...draft, limit })}
+                />
+              </div>
+              <p className="-mt-2 text-xs text-white/40 light:text-black/40">
+                {`Up to ${MAX_TABLE_LIMIT} rows; 0 shows ${DEFAULT_TABLE_LIMIT}.`}
+              </p>
+            </>
+          )}
+
           {error && <p className="text-xs text-danger">{error}</p>}
 
           <DialogFooter>
@@ -307,6 +377,26 @@ function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; 
       </Label>
       {children}
     </div>
+  )
+}
+
+function LimitInput({ value, max, onChange }: { value: number; max: number; onChange: (limit: number) => void }) {
+  return (
+    <Field label="Groups" htmlFor="widget-limit">
+      <Input
+        id="widget-limit"
+        type="number"
+        min={0}
+        max={max}
+        step={1}
+        value={value}
+        onChange={(e) => {
+          const n = Math.trunc(Number(e.target.value))
+          onChange(Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : 0)
+        }}
+        className={evaluationInputClass}
+      />
+    </Field>
   )
 }
 

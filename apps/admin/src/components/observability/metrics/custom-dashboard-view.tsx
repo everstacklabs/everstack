@@ -11,10 +11,10 @@ import {
 import { ui } from '@everstack/ui'
 import { Badge, Button, Loader, toast } from '@everstack/ui/components'
 import { cleanErrorMessage } from '@/lib/feature-gate-error'
-import type { FeatureGateState } from '@/hooks/ee/use-feature-gate'
 import {
   isDashboardGone,
   useCustomDashboard,
+  useCustomDashboards,
   useDeleteCustomDashboard,
   useForgetCustomDashboard,
   useUpdateCustomDashboard,
@@ -30,7 +30,13 @@ import {
   widgetFromProto,
   type StoredWidget,
 } from './dashboard-widgets'
-import { ConfirmDialog, DashboardDetailsDialog, toastDashboardError } from './dashboard-dialogs'
+import {
+  ConfirmDialog,
+  DashboardDetailsDialog,
+  ENTERPRISE_NOTE,
+  openUpgrade,
+  toastDashboardError,
+} from './dashboard-dialogs'
 import { WidgetEditorDialog } from './widget-editor-dialog'
 import {
   MAX_DASHBOARD_WIDGETS,
@@ -54,18 +60,19 @@ const {
 
 /**
  * One custom dashboard: its header and actions, the widget grid, and the
- * editor. What the caller may do comes from the server's can_edit and
- * can_delete; the server enforces it again on every call.
+ * editor. What the caller may do comes from the server: can_edit and
+ * can_delete per dashboard, and the list's can_create for the plan. The
+ * server enforces all of it again on every call.
  */
 export function CustomDashboardView({
   id,
   ctx,
-  gate,
+  upgradeUrl,
   onExit,
 }: {
   id: string
   ctx: WidgetContext
-  gate: FeatureGateState
+  upgradeUrl: string
   /** Leaves the dashboard for the built-in tabs, replacing the history entry. */
   onExit: () => Promise<void> | void
 }) {
@@ -109,7 +116,7 @@ export function CustomDashboardView({
       />
     )
   }
-  return <DashboardBody key={q.data.id} dashboard={q.data} ctx={ctx} gate={gate} onExit={onExit} />
+  return <DashboardBody key={q.data.id} dashboard={q.data} ctx={ctx} upgradeUrl={upgradeUrl} onExit={onExit} />
 }
 
 function StateMessage({ heading, body, actions }: { heading: string; body: string; actions: React.ReactNode }) {
@@ -138,14 +145,17 @@ function serialize(items: readonly StoredWidget[]): string {
 function DashboardBody({
   dashboard,
   ctx,
-  gate,
+  upgradeUrl,
   onExit,
 }: {
   dashboard: CustomDashboard
   ctx: WidgetContext
-  gate: FeatureGateState
+  upgradeUrl: string
   onExit: () => Promise<void> | void
 }) {
+  // The detail can arrive before the list; until the list says, can_create
+  // is unknown and neither the edit actions nor the Enterprise note show.
+  const canCreate = useCustomDashboards().data?.canCreate
   const update = useUpdateCustomDashboard()
   const remove = useDeleteCustomDashboard()
   const forget = useForgetCustomDashboard()
@@ -160,7 +170,8 @@ function DashboardBody({
   const editing = draft !== null
   const items = draft?.items ?? stored
   const dirty = !!draft && serialize(draft.items) !== draft.seed
-  const canChange = dashboard.canEdit && !gate.isBlocked
+  const canChange = dashboard.canEdit && canCreate === true
+  const planBlocksOwner = dashboard.canEdit && canCreate === false
   const canUnshare = dashboard.shared && (dashboard.canEdit || dashboard.canDelete)
   const canDelete = dashboard.canEdit || dashboard.canDelete
 
@@ -241,7 +252,7 @@ function DashboardBody({
       stopEditing()
       toast.success('Dashboard saved')
     } catch (e) {
-      toastDashboardError(e, 'save the dashboard')
+      toastDashboardError(e, 'save the dashboard', upgradeUrl)
     }
   }
 
@@ -251,7 +262,7 @@ function DashboardBody({
       setPending(null)
       toast.success('Dashboard renamed')
     } catch (e) {
-      toastDashboardError(e, 'rename the dashboard')
+      if (toastDashboardError(e, 'rename the dashboard', upgradeUrl)) setPending(null)
     }
   }
 
@@ -269,7 +280,7 @@ function DashboardBody({
         forget(dashboard.id)
       }
     } catch (e) {
-      toastDashboardError(e, shared ? 'share the dashboard' : 'unshare the dashboard')
+      toastDashboardError(e, shared ? 'share the dashboard' : 'unshare the dashboard', upgradeUrl)
     }
   }
 
@@ -282,7 +293,7 @@ function DashboardBody({
       await onExit()
       forget(dashboard.id)
     } catch (e) {
-      toastDashboardError(e, 'delete the dashboard')
+      toastDashboardError(e, 'delete the dashboard', upgradeUrl)
     }
   }
 
@@ -305,6 +316,14 @@ function DashboardBody({
           {dashboard.description && (
             <p className="max-w-3xl whitespace-pre-line text-xs text-white/50 light:text-black/50">
               {dashboard.description}
+            </p>
+          )}
+          {planBlocksOwner && !editing && (
+            <p className="text-xs text-white/50 light:text-black/50">
+              {ENTERPRISE_NOTE}{' '}
+              <Button variant="link" className="h-auto p-0 text-xs" onClick={() => openUpgrade(upgradeUrl)}>
+                See plans
+              </Button>
             </p>
           )}
         </div>
@@ -409,7 +428,10 @@ function DashboardBody({
                 />
               )}
               {item.kind === 'ok' ? (
-                <MetricWidget spec={item.spec} ctx={ctx} />
+                // Keyed on the spec so an edited widget starts fresh: a table
+                // keeps its clicked sort in state, and a sort on a column the
+                // edit removed would be refused by the server.
+                <MetricWidget key={JSON.stringify(item.spec)} spec={item.spec} ctx={ctx} />
               ) : (
                 <UnavailableWidget title={item.raw.title} reason={item.reason} />
               )}

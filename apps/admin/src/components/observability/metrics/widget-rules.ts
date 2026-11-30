@@ -8,6 +8,8 @@
 import {
   DIMENSIONS,
   MAX_SERIES_LIMIT,
+  MAX_TABLE_LIMIT,
+  MAX_TABLE_METRICS,
   METRICS,
   supportsGroupBy,
   type DimensionId,
@@ -16,7 +18,7 @@ import {
 } from './catalog'
 import { statDef } from './stats'
 import type { WidgetStatId } from './dashboard-widgets'
-import type { WidgetSize, WidgetSpec } from './widgets'
+import type { RowDrill, WidgetSize, WidgetSpec } from './widgets'
 
 export const MAX_DASHBOARD_WIDGETS = 24
 export const MAX_DASHBOARDS_PER_USER = 50
@@ -26,6 +28,7 @@ export const MAX_WIDGET_TITLE = 80
 export const MAX_TIMESERIES_METRICS = 4
 export const MAX_STAT_TILES = 12
 export const MAX_WIDGET_LIMIT = MAX_SERIES_LIMIT
+export { MAX_TABLE_LIMIT, MAX_TABLE_METRICS }
 
 const WIDGET_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/
 
@@ -37,12 +40,14 @@ export const VIZ_OPTIONS: ReadonlyArray<{ value: Viz; label: string }> = [
   { value: 'grouped', label: 'Grouped over time' },
   { value: 'topn', label: 'Top list' },
   { value: 'stat', label: 'Stat tiles' },
+  { value: 'table', label: 'Table' },
 ]
 
 export const SIZE_OPTIONS: ReadonlyArray<{ value: WidgetSize; label: string }> = [
   { value: 'full', label: 'Full width' },
   { value: 'half', label: 'Half width' },
   { value: 'third', label: 'One third' },
+  { value: 'quarter', label: 'One quarter' },
 ]
 
 const ALL_METRICS = Object.keys(METRICS) as MetricId[]
@@ -79,6 +84,11 @@ export function metricsByPopulation(
   }))
 }
 
+/** The largest groups limit the server takes for a viz; 0 means its default. */
+export function maxLimitFor(viz: Viz): number {
+  return viz === 'table' ? MAX_TABLE_LIMIT : MAX_WIDGET_LIMIT
+}
+
 /** The metrics a viz can show at all. */
 export function metricAllowedForViz(viz: Viz, metric: MetricId): boolean {
   return viz === 'kpi' ? hasHeadline(metric) : viz !== 'stat'
@@ -93,6 +103,7 @@ export const STAT_OPTIONS: readonly WidgetStatId[] = [
   ...ALL_METRICS.filter(hasHeadline),
   'requests_per_min',
   'cost_per_1k_tokens',
+  'cache_share',
   'win_rate',
 ]
 
@@ -154,6 +165,27 @@ export function validateWidget(spec: WidgetSpec): string | null {
       }
       if (spec.stats.some((s) => !STAT_OPTIONS.includes(s))) return 'One of the stats cannot be a tile.'
       return null
+    case 'table': {
+      if (spec.metrics.length === 0 || spec.metrics.length > MAX_TABLE_METRICS) {
+        return `Pick 1 to ${MAX_TABLE_METRICS} columns.`
+      }
+      if (new Set(spec.metrics).size !== spec.metrics.length) return 'A column is listed twice.'
+      const dim = DIMENSIONS[spec.groupBy].label.toLowerCase()
+      const unsplittable = spec.metrics.find((m) => !supportsGroupBy(m, spec.groupBy))
+      if (unsplittable) return `${METRICS[unsplittable].label} cannot be split by ${dim}.`
+      if (spec.sortBy !== undefined && !spec.metrics.includes(spec.sortBy)) {
+        return 'Sort by one of the columns.'
+      }
+      if (spec.limit !== undefined && (spec.limit < 0 || spec.limit > MAX_TABLE_LIMIT || !Number.isInteger(spec.limit))) {
+        return `Groups must be a whole number from 0 to ${MAX_TABLE_LIMIT}.`
+      }
+      // The server takes either drill for any dimension; a row the dimension
+      // cannot drill on just does nothing when clicked.
+      if (spec.drill !== undefined && spec.drill !== 'filter' && spec.drill !== 'traces') {
+        return 'Row click must filter the page or open traces.'
+      }
+      return null
+    }
   }
 }
 
@@ -211,8 +243,13 @@ export type WidgetDraft = {
   limit: number
   compare: boolean
   large: boolean
+  /** KPI only: open errored traces on click. */
   drill: boolean
   stats: WidgetStatId[]
+  /** Table only: the initial ranking column; null ranks by the first. */
+  sortBy: MetricId | null
+  /** Table only: what a row click does; null follows the dimension's default. */
+  rowDrill: RowDrill | null
 }
 
 export function emptyDraft(id: string): WidgetDraft {
@@ -230,6 +267,8 @@ export function emptyDraft(id: string): WidgetDraft {
     large: false,
     drill: false,
     stats: [],
+    sortBy: null,
+    rowDrill: null,
   }
 }
 
@@ -251,6 +290,16 @@ export function draftFromSpec(spec: WidgetSpec): WidgetDraft {
       return { ...d, metric: spec.metric, metrics: [spec.metric], groupBy: spec.groupBy, limit: spec.limit ?? 0 }
     case 'stat':
       return { ...d, stats: [...spec.stats] }
+    case 'table':
+      return {
+        ...d,
+        metric: spec.metrics[0] ?? null,
+        metrics: [...spec.metrics],
+        groupBy: spec.groupBy,
+        limit: spec.limit ?? 0,
+        sortBy: spec.sortBy ?? null,
+        rowDrill: spec.drill ?? null,
+      }
   }
 }
 
@@ -269,6 +318,8 @@ export function suggestTitle(d: WidgetDraft): string {
         : METRICS[d.metric].label
     case 'stat':
       return d.stats.length > 0 ? 'Stats' : ''
+    case 'table':
+      return d.groupBy ? `${DIMENSIONS[d.groupBy].label}s` : ''
   }
 }
 
@@ -295,13 +346,46 @@ export function setDraftMetric(d: WidgetDraft, metric: MetricId): WidgetDraft {
   })
 }
 
+/**
+ * A table's columns must all split by its dimension, so changing it drops
+ * the columns that cannot (and the sort, if its column went), and the row
+ * click goes back to what the new dimension supports.
+ */
 export function setDraftGroupBy(d: WidgetDraft, groupBy: DimensionId): WidgetDraft {
-  return withTitle({ ...d, groupBy })
+  if (d.viz !== 'table') return withTitle({ ...d, groupBy })
+  const metrics = d.metrics.filter((m) => supportsGroupBy(m, groupBy))
+  return withTitle({
+    ...d,
+    groupBy,
+    metrics,
+    metric: metrics[0] ?? null,
+    sortBy: d.sortBy && metrics.includes(d.sortBy) ? d.sortBy : null,
+    rowDrill: d.groupBy === groupBy ? d.rowDrill : null,
+  })
 }
 
-/** Keeps the chosen metric where the new viz can show it. */
+/** Keeps the chosen metric (and a table's dimension) where the new viz can show it. */
 export function setDraftViz(d: WidgetDraft, viz: Viz): WidgetDraft {
-  const carried = d.viz === 'timeseries' ? (d.metrics[0] ?? null) : d.metric
+  const limit = Math.min(d.limit, maxLimitFor(viz))
+  if (viz === 'table') {
+    const carried = d.viz === 'timeseries' ? d.metrics : d.metric ? [d.metric] : []
+    const groupBy = d.groupBy
+    const metrics = (groupBy ? carried.filter((m) => supportsGroupBy(m, groupBy)) : carried).slice(
+      0,
+      MAX_TABLE_METRICS,
+    )
+    return withTitle({
+      ...d,
+      viz,
+      metric: metrics[0] ?? null,
+      metrics,
+      limit,
+      drill: false,
+      sortBy: null,
+      rowDrill: null,
+    })
+  }
+  const carried = d.viz === 'timeseries' || d.viz === 'table' ? (d.metrics[0] ?? null) : d.metric
   const metric = carried && metricAllowedForViz(viz, carried) ? carried : null
   const next: WidgetDraft = {
     ...d,
@@ -309,7 +393,10 @@ export function setDraftViz(d: WidgetDraft, viz: Viz): WidgetDraft {
     metric,
     metrics: viz === 'timeseries' && d.viz === 'timeseries' ? d.metrics : metric ? [metric] : [],
     groupBy: metric && d.groupBy && supportsGroupBy(metric, d.groupBy) ? d.groupBy : null,
+    limit,
     drill: d.drill && !!metric && supportsErrorDrill(metric),
+    sortBy: null,
+    rowDrill: null,
   }
   return withTitle(next)
 }
@@ -333,6 +420,33 @@ export function toggleDraftSeriesMetric(d: WidgetDraft, metric: MetricId): Widge
   if (!seriesMetricSelectable(d, metric)) return d
   const metrics = [...d.metrics, metric]
   return withTitle({ ...d, metrics, metric: metrics[0] ?? null })
+}
+
+/** Table columns: only metrics that split by the chosen dimension, at most ten. */
+export function tableMetricSelectable(d: WidgetDraft, metric: MetricId): boolean {
+  if (d.metrics.includes(metric)) return true
+  if (!d.groupBy || d.metrics.length >= MAX_TABLE_METRICS) return false
+  return supportsGroupBy(metric, d.groupBy)
+}
+
+/** Columns keep the order they were picked in; dropping the sort column clears the sort. */
+export function toggleDraftTableMetric(d: WidgetDraft, metric: MetricId): WidgetDraft {
+  if (d.metrics.includes(metric)) {
+    const metrics = d.metrics.filter((m) => m !== metric)
+    return withTitle({
+      ...d,
+      metrics,
+      metric: metrics[0] ?? null,
+      sortBy: d.sortBy === metric ? null : d.sortBy,
+    })
+  }
+  if (!tableMetricSelectable(d, metric)) return d
+  const metrics = [...d.metrics, metric]
+  return withTitle({ ...d, metrics, metric: metrics[0] ?? null })
+}
+
+export function setDraftSortBy(d: WidgetDraft, sortBy: MetricId | null): WidgetDraft {
+  return { ...d, sortBy: sortBy && d.metrics.includes(sortBy) ? sortBy : null }
 }
 
 export function toggleDraftStat(d: WidgetDraft, stat: WidgetStatId): WidgetDraft {
@@ -375,6 +489,19 @@ export function draftToSpec(d: WidgetDraft): { spec: WidgetSpec } | { error: str
     case 'stat':
       if (d.stats.length === 0) return { error: 'Pick at least one stat.' }
       spec = { ...base, viz: 'stat', stats: [...d.stats] }
+      break
+    case 'table':
+      if (!d.groupBy) return { error: 'Pick a dimension to split by.' }
+      if (d.metrics.length === 0) return { error: 'Pick at least one column.' }
+      spec = {
+        ...base,
+        viz: 'table',
+        groupBy: d.groupBy,
+        metrics: [...d.metrics],
+        ...(d.sortBy && d.metrics.includes(d.sortBy) ? { sortBy: d.sortBy } : {}),
+        ...(d.limit > 0 ? { limit: d.limit } : {}),
+        ...(d.rowDrill ? { drill: d.rowDrill } : {}),
+      }
       break
   }
   const err = validateWidget(spec)

@@ -312,6 +312,24 @@ func TestCustomDashboards_Postgres_AccessMatrix(t *testing.T) {
 		}
 	})
 
+	t.Run("can_create follows the feature gate", func(t *testing.T) {
+		resp, err := s.ListCustomDashboards(alice, connect.NewRequest(&tracespb.ListCustomDashboardsRequest{}))
+		if err != nil || !resp.Msg.GetCanCreate() {
+			t.Fatalf("ungated list: can_create=%v err=%v, want true", resp.Msg.GetCanCreate(), err)
+		}
+		s.SetDashboardGate(func(context.Context, string) error {
+			return connect.NewError(connect.CodeFailedPrecondition, errors.New("Custom dashboards requires a higher plan."))
+		})
+		t.Cleanup(func() { s.SetDashboardGate(nil) })
+		resp, err = s.ListCustomDashboards(alice, connect.NewRequest(&tracespb.ListCustomDashboardsRequest{}))
+		if err != nil || resp.Msg.GetCanCreate() {
+			t.Fatalf("gated list: can_create=%v err=%v, want false and the list still served", resp.Msg.GetCanCreate(), err)
+		}
+		if len(resp.Msg.GetDashboards()) == 0 {
+			t.Fatal("a gated caller must still see its dashboards")
+		}
+	})
+
 	t.Run("only signed-in people", func(t *testing.T) {
 		_, err := s.CreateCustomDashboard(key, connect.NewRequest(&tracespb.CreateCustomDashboardRequest{Name: "by key"}))
 		wantCode(t, "api key creates", err, connect.CodePermissionDenied)

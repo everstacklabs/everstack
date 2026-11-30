@@ -44,10 +44,6 @@ export function isStatId(id: string): id is StatId {
   return Object.prototype.hasOwnProperty.call(DERIVED, id) || isMetricId(id)
 }
 
-export function isStatId(id: string): id is StatId {
-  return Object.prototype.hasOwnProperty.call(DERIVED, id) || isMetricId(id)
-}
-
 export function statDef(id: StatId): StatDef {
   if (id in DERIVED) return DERIVED[id as DerivedStatId]
   const m = METRICS[id as MetricId]

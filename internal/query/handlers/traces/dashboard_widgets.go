@@ -44,9 +44,11 @@ var metricsWithoutHeadline = map[string]bool{
 
 // derivedStats are stat tiles the console computes from the headline message
 // (or, for win_rate, reads from the outcomes API) rather than catalog metrics.
+// Keep in step with DerivedStatId in the console's stats.ts.
 var derivedStats = map[string]bool{
 	"requests_per_min":   true,
 	"cost_per_1k_tokens": true,
+	"cache_share":        true,
 	"win_rate":           true,
 }
 

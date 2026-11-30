@@ -2,16 +2,16 @@
  * Converts between the client's WidgetSpec and the stored DashboardWidget.
  *
  * The client keeps `metric` for kpi, grouped and topn and `metrics` for
- * timeseries; the stored form always uses `metrics`. Reads are not validated
+ * timeseries and table; the stored form always uses `metrics`. Reads are not validated
  * by the server, so a stored widget can name a metric, dimension or stat this
  * console does not know (a later catalog rename, an older console). Such a
  * widget becomes "unavailable": it renders as a notice on its own and keeps
  * its stored form, so nothing is lost until someone removes it.
  */
 import type { DashboardWidgetInit } from '@/server/observability'
-import { isDimensionId, isMetricId, type MetricId } from './catalog'
+import { DIMENSIONS, isDimensionId, isMetricId, supportsGroupBy, type MetricId } from './catalog'
 import { isStatId } from './stats'
-import type { ExternalStatId, WidgetSize, WidgetSpec } from './widgets'
+import type { ExternalStatId, RowDrill, WidgetSize, WidgetSpec } from './widgets'
 
 export type WidgetStatId = Extract<WidgetSpec, { viz: 'stat' }>['stats'][number]
 
@@ -32,7 +32,7 @@ export function isWidgetStatId(id: string): id is WidgetStatId {
 }
 
 function toSize(size: string): WidgetSize | undefined {
-  return size === 'full' || size === 'half' || size === 'third' ? size : undefined
+  return size === 'full' || size === 'half' || size === 'third' || size === 'quarter' ? size : undefined
 }
 
 function plain(w: DashboardWidgetInit): DashboardWidgetInit {
@@ -48,6 +48,7 @@ function plain(w: DashboardWidgetInit): DashboardWidgetInit {
     large: w.large,
     drill: w.drill,
     stats: [...w.stats],
+    sortBy: w.sortBy,
   }
 }
 
@@ -124,6 +125,36 @@ export function widgetFromProto(w: DashboardWidgetInit): StoredWidget {
         spec: { ...base, viz: 'stat', stats: w.stats as WidgetStatId[] },
       }
     }
+    case 'table': {
+      if (w.metrics.length === 0) return unavailable('No metric is set')
+      const unknown = firstUnknown(w.metrics, isMetricId)
+      if (unknown !== undefined) return unavailable(`Unknown metric: ${unknown}`)
+      const groupBy = w.groupBy
+      if (!isDimensionId(groupBy)) {
+        return unavailable(groupBy ? `Unknown dimension: ${groupBy}` : 'No dimension is set')
+      }
+      const metrics = w.metrics as MetricId[]
+      const unsplittable = metrics.find((m) => !supportsGroupBy(m, groupBy))
+      if (unsplittable !== undefined) {
+        return unavailable(`Metric ${unsplittable} cannot be split by ${DIMENSIONS[groupBy].label.toLowerCase()}`)
+      }
+      // A sort or drill this console cannot honour falls back to the
+      // default rather than costing the user the whole table.
+      const sortBy = (metrics as string[]).includes(w.sortBy) ? (w.sortBy as MetricId) : undefined
+      const drill: RowDrill | undefined = w.drill === 'filter' || w.drill === 'traces' ? w.drill : undefined
+      return {
+        kind: 'ok',
+        spec: {
+          ...base,
+          viz: 'table',
+          groupBy,
+          metrics: [...new Set(metrics)],
+          ...(sortBy ? { sortBy } : {}),
+          ...(w.limit > 0 ? { limit: w.limit } : {}),
+          ...(drill ? { drill } : {}),
+        },
+      }
+    }
     default:
       return unavailable(`Unknown chart type: ${w.viz || 'none'}`)
   }
@@ -143,6 +174,7 @@ export function widgetToProto(spec: WidgetSpec): DashboardWidgetInit {
     large: false,
     drill: '',
     stats: [],
+    sortBy: '',
   }
   switch (spec.viz) {
     case 'kpi':
@@ -162,6 +194,13 @@ export function widgetToProto(spec: WidgetSpec): DashboardWidgetInit {
       break
     case 'stat':
       out.stats = [...spec.stats]
+      break
+    case 'table':
+      out.metrics = [...spec.metrics]
+      out.groupBy = spec.groupBy
+      out.limit = spec.limit ?? 0
+      out.drill = spec.drill ?? ''
+      out.sortBy = spec.sortBy ?? ''
       break
   }
   return out

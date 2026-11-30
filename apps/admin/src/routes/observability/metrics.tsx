@@ -136,6 +136,8 @@ function MetricsDashboardPageContent() {
   const activeTab = search.tab
   const compare = search.compare === 'true'
   const dashboardId = search.dashboard || undefined
+  // Only for the upgrade link: whether dashboards can be created is the
+  // server's can_create, since this check unlocks everything on Cloud.
   const dashboardsGate = useFeatureGate(FeatureKey.CUSTOM_DASHBOARDS)
   const [visibility, setVisibility] = useState<WidgetVisibility>(readVisibility)
 
@@ -405,7 +407,7 @@ function MetricsDashboardPageContent() {
             <DashboardsMenu
               activeId={dashboardId}
               activeTab={activeTab}
-              gate={dashboardsGate}
+              upgradeUrl={dashboardsGate.upgradeUrl}
               onOpen={(id) => void openDashboard(id)}
             />
           </div>
@@ -428,7 +430,7 @@ function MetricsDashboardPageContent() {
             key={dashboardId}
             id={dashboardId}
             ctx={ctx}
-            gate={dashboardsGate}
+            upgradeUrl={dashboardsGate.upgradeUrl}
             onExit={leaveDashboard}
           />
         ) : (

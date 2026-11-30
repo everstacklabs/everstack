@@ -6,6 +6,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query'
 import { Code, ConnectError } from '@everstack/client'
+import { isFeatureGateError } from '@/lib/feature-gate-error'
 import {
   createCustomDashboard,
   deleteCustomDashboard,
@@ -14,6 +15,7 @@ import {
   updateCustomDashboard,
   type CreateCustomDashboardParams,
   type CustomDashboard,
+  type CustomDashboardList,
   type UpdateCustomDashboardParams,
 } from '@/server/observability'
 
@@ -37,7 +39,8 @@ function retryUnlessGone(failureCount: number, err: Error): boolean {
   return !isDashboardGone(err) && failureCount < 2
 }
 
-export function useCustomDashboards(): UseQueryResult<CustomDashboard[], Error> {
+/** The caller's dashboards and whether its plan lets it create and change them. */
+export function useCustomDashboards(): UseQueryResult<CustomDashboardList, Error> {
   return useQuery({
     queryKey: listKey,
     queryFn: listCustomDashboards,
@@ -72,6 +75,7 @@ export function useCreateCustomDashboard(): UseMutationResult<
       if (dashboard) queryClient.setQueryData(detailKey(dashboard.id), dashboard)
       void queryClient.invalidateQueries({ queryKey: listKey })
     },
+    onError: (err) => refreshAfterGateRefusal(queryClient, err),
   })
 }
 
@@ -88,7 +92,16 @@ export function useUpdateCustomDashboard(): UseMutationResult<
       else void queryClient.invalidateQueries({ queryKey: detailKey(params.id) })
       void queryClient.invalidateQueries({ queryKey: listKey })
     },
+    onError: (err) => refreshAfterGateRefusal(queryClient, err),
   })
+}
+
+/**
+ * A plan refusal means can_create is stale (the plan changed since the list
+ * loaded); refetch it so the editor controls go away with the prompt.
+ */
+function refreshAfterGateRefusal(queryClient: ReturnType<typeof useQueryClient>, err: unknown) {
+  if (isFeatureGateError(err)) void queryClient.invalidateQueries({ queryKey: listKey })
 }
 
 export function useDeleteCustomDashboard(): UseMutationResult<void, Error, string> {

@@ -31,12 +31,29 @@ const {
   Textarea,
 } = ui
 
-/** Server errors name the widget ("widget 3: ..."); show them as they are. */
-export function toastDashboardError(err: unknown, action: string) {
+/** Opens the upgrade page the gate names; the same targets as FeatureGateBanner. */
+export function openUpgrade(url: string) {
+  if (url.startsWith('http')) window.open(url, '_blank', 'noopener,noreferrer')
+  else window.location.assign(url)
+}
+
+export const ENTERPRISE_NOTE = 'Custom dashboards are an Enterprise feature.'
+
+/**
+ * A plan refusal gets the upgrade prompt, not the raw message. Other server
+ * errors name the widget ("widget 3: ..."); show them as they are. Returns
+ * whether it was a plan refusal, so a dialog can close instead of inviting a
+ * retry that cannot succeed.
+ */
+export function toastDashboardError(err: unknown, action: string, upgradeUrl: string): boolean {
   if (isFeatureGateError(err)) {
-    return
+    toast.error(ENTERPRISE_NOTE, {
+      action: { label: 'See plans', onClick: () => openUpgrade(upgradeUrl) },
+    })
+    return true
   }
   toast.error(`Could not ${action}`, { description: cleanErrorMessage(err) })
+  return false
 }
 
 /** Name and description form, used to create, save a tab as, and rename. */

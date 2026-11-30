@@ -3,7 +3,9 @@ import { DIMENSIONS, METRICS, type DimensionId, type MetricId } from './catalog'
 import {
   MAX_DASHBOARD_WIDGETS,
   MAX_STAT_TILES,
+  SIZE_OPTIONS,
   STAT_OPTIONS,
+  VIZ_OPTIONS,
   cloneWidgets,
   dimensionsFor,
   draftFromSpec,
@@ -14,17 +16,20 @@ import {
   runeLength,
   setDraftGroupBy,
   setDraftMetric,
+  setDraftSortBy,
   setDraftTitle,
   setDraftViz,
   seriesMetricSelectable,
+  tableMetricSelectable,
   toggleDraftSeriesMetric,
   toggleDraftStat,
+  toggleDraftTableMetric,
   validateDashboardDescription,
   validateDashboardName,
   validateWidget,
   validateWidgetList,
 } from './widget-rules'
-import { TAB_WIDGETS, type WidgetSpec } from './widgets'
+import { TAB_WIDGETS, type TableWidget, type WidgetSpec } from './widgets'
 
 const kpi = (over: Partial<Extract<WidgetSpec, { viz: 'kpi' }>> = {}): WidgetSpec => ({
   id: 'k1',
@@ -97,15 +102,51 @@ describe('validateWidget', () => {
     expect(validateWidget(st(STAT_OPTIONS.slice(0, 13)))).toMatch(/1 to 12/)
     expect(validateWidget(st(['llm_avg_latency_ms']))).toMatch(/cannot be a tile/)
   })
+
+  it('mirrors the server table rules', () => {
+    const t = (over: Partial<TableWidget> = {}): WidgetSpec => ({
+      id: 't',
+      title: 'T',
+      viz: 'table',
+      groupBy: 'model',
+      metrics: ['request_count', 'total_cost', 'llm_p95_latency_ms'],
+      ...over,
+    })
+    expect(validateWidget(t())).toBeNull()
+    expect(validateWidget(t({ size: 'quarter', sortBy: 'total_cost', limit: 50, drill: 'filter' }))).toBeNull()
+    expect(validateWidget(t({ limit: 0, drill: 'traces' }))).toBeNull()
+    expect(validateWidget(t({ metrics: [] }))).toMatch(/1 to 10 columns/)
+    const eleven = (Object.keys(METRICS) as MetricId[]).filter((m) => METRICS[m].population === 'request').slice(0, 11)
+    expect(eleven).toHaveLength(11)
+    expect(validateWidget(t({ metrics: eleven.slice(0, 10) }))).toBeNull()
+    expect(validateWidget(t({ metrics: eleven }))).toMatch(/1 to 10 columns/)
+    expect(validateWidget(t({ metrics: ['request_count', 'request_count'] }))).toMatch(/twice/)
+    expect(validateWidget(t({ groupBy: 'kind', metrics: ['request_count', 'llm_call_count'] }))).toMatch(
+      /LLM calls cannot be split by kind/,
+    )
+    expect(validateWidget(t({ sortBy: 'error_rate' }))).toMatch(/Sort by one of the columns/)
+    expect(validateWidget(t({ limit: 51 }))).toMatch(/0 to 50/)
+    expect(validateWidget(t({ limit: -1 }))).toMatch(/0 to 50/)
+    expect(validateWidget(t({ drill: 'errors' as never }))).toMatch(/Row click/)
+    // The server takes a drill the dimension cannot honour; so does the client.
+    expect(validateWidget(t({ groupBy: 'error_type', metrics: ['llm_error_count'], drill: 'filter' }))).toBeNull()
+  })
+
+  it('offers the table viz and the quarter size', () => {
+    expect(VIZ_OPTIONS.map((o) => o.value)).toContain('table')
+    expect(SIZE_OPTIONS.map((o) => o.value)).toContain('quarter')
+    expect(validateWidget(kpi({ size: 'quarter' }))).toBeNull()
+  })
 })
 
 describe('stat options', () => {
-  it('are every headline metric plus the three derived tiles', () => {
+  it('are every headline metric plus the four derived tiles', () => {
     expect(STAT_OPTIONS).not.toContain('llm_avg_latency_ms')
     expect(STAT_OPTIONS).toContain('requests_per_min')
     expect(STAT_OPTIONS).toContain('cost_per_1k_tokens')
+    expect(STAT_OPTIONS).toContain('cache_share')
     expect(STAT_OPTIONS).toContain('win_rate')
-    expect(STAT_OPTIONS).toHaveLength(Object.keys(METRICS).length - 1 + 3)
+    expect(STAT_OPTIONS).toHaveLength(Object.keys(METRICS).length - 1 + 4)
   })
 })
 
@@ -234,6 +275,97 @@ describe('editor draft', () => {
     d = setDraftTitle(d, 'Spend')
     d = setDraftMetric(d, 'request_count')
     expect(d.title).toBe('Spend')
+  })
+
+  it('builds a table: dimension first, then valid columns, a sort among them and a limit', () => {
+    let d = setDraftViz(emptyDraft('x'), 'table')
+    expect(tableMetricSelectable(d, 'request_count')).toBe(false)
+    expect(draftToSpec(d)).toEqual({ error: 'Pick a dimension to split by.' })
+    d = setDraftGroupBy(d, 'provider')
+    expect(d.title).toBe('Providers')
+    expect(draftToSpec(d)).toEqual({ error: 'Pick at least one column.' })
+    for (const m of ['request_count', 'total_cost', 'llm_p95_latency_ms'] as const) d = toggleDraftTableMetric(d, m)
+    d = setDraftSortBy(d, 'total_cost')
+    d = setDraftSortBy(d, 'error_rate')
+    expect(d.sortBy).toBeNull()
+    d = setDraftSortBy(d, 'total_cost')
+    d = { ...d, limit: 20, size: 'half' }
+    expect(draftToSpec(d)).toEqual({
+      spec: {
+        id: 'x',
+        title: 'Providers',
+        viz: 'table',
+        size: 'half',
+        groupBy: 'provider',
+        metrics: ['request_count', 'total_cost', 'llm_p95_latency_ms'],
+        sortBy: 'total_cost',
+        limit: 20,
+      },
+    })
+  })
+
+  it('caps table columns at ten and only offers ones the dimension splits', () => {
+    let d = setDraftGroupBy(setDraftViz(emptyDraft('x'), 'table'), 'kind')
+    expect(tableMetricSelectable(d, 'llm_call_count')).toBe(false)
+    expect(toggleDraftTableMetric(d, 'llm_call_count')).toBe(d)
+    const request = (Object.keys(METRICS) as MetricId[]).filter((m) => METRICS[m].population === 'request')
+    for (const m of request) d = toggleDraftTableMetric(d, m)
+    expect(d.metrics).toEqual(request.slice(0, 10))
+    expect(tableMetricSelectable(d, request[10]!)).toBe(false)
+  })
+
+  it('drops columns, the sort and the row click that a new dimension cannot keep', () => {
+    let d = draftFromSpec({
+      id: 't',
+      title: 'Models',
+      viz: 'table',
+      groupBy: 'model',
+      metrics: ['request_count', 'llm_error_count', 'total_cost'],
+      sortBy: 'total_cost',
+      drill: 'traces',
+    })
+    d = setDraftGroupBy(d, 'error_type')
+    expect(d.metrics).toEqual(['llm_error_count'])
+    expect(d.sortBy).toBeNull()
+    expect(d.rowDrill).toBeNull()
+    expect(draftToSpec(d)).toEqual({
+      spec: { id: 't', title: 'Models', viz: 'table', size: 'full', groupBy: 'error_type', metrics: ['llm_error_count'] },
+    })
+
+    d = draftFromSpec({
+      id: 't',
+      title: 'Models',
+      viz: 'table',
+      groupBy: 'model',
+      metrics: ['request_count', 'llm_error_count'],
+      sortBy: 'llm_error_count',
+    })
+    d = setDraftGroupBy(d, 'provider')
+    expect(d.metrics).toEqual(['request_count', 'llm_error_count'])
+    expect(d.sortBy).toBe('llm_error_count')
+  })
+
+  it('clears the sort when its column is removed', () => {
+    let d = setDraftGroupBy(setDraftViz(emptyDraft('x'), 'table'), 'model')
+    d = toggleDraftTableMetric(d, 'request_count')
+    d = toggleDraftTableMetric(d, 'total_cost')
+    d = setDraftSortBy(d, 'total_cost')
+    d = toggleDraftTableMetric(d, 'total_cost')
+    expect(d.sortBy).toBeNull()
+  })
+
+  it('carries metrics into and out of a table and clamps the limit', () => {
+    let d = setDraftViz(emptyDraft('x'), 'topn')
+    d = setDraftMetric(d, 'total_cost')
+    d = setDraftGroupBy(d, 'trace_name')
+    d = setDraftViz(d, 'table')
+    expect(d.metrics).toEqual(['total_cost'])
+    expect(d.groupBy).toBe('trace_name')
+    d = { ...d, limit: 40 }
+    d = setDraftViz(d, 'grouped')
+    expect(d.metric).toBe('total_cost')
+    expect(d.groupBy).toBe('trace_name')
+    expect(d.limit).toBe(25)
   })
 
   it('round-trips every built-in widget through the draft', () => {

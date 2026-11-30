@@ -27,6 +27,7 @@ function stored(partial: Partial<DashboardWidgetInit>): DashboardWidgetInit {
     large: false,
     drill: '',
     stats: [],
+    sortBy: '',
     ...partial,
   }
 }
@@ -44,6 +45,31 @@ describe('widgetToProto', () => {
     )
     expect(widgetToProto({ id: 'd', title: 'D', viz: 'stat', stats: ['win_rate', 'requests_per_min'] })).toEqual(
       stored({ id: 'd', title: 'D', viz: 'stat', stats: ['win_rate', 'requests_per_min'], size: 'full' }),
+    )
+    expect(
+      widgetToProto({
+        id: 'e',
+        title: 'E',
+        viz: 'table',
+        groupBy: 'provider',
+        metrics: ['request_count', 'total_cost', 'llm_p95_latency_ms'],
+        sortBy: 'total_cost',
+        limit: 20,
+        drill: 'filter',
+        size: 'quarter',
+      }),
+    ).toEqual(
+      stored({
+        id: 'e',
+        title: 'E',
+        viz: 'table',
+        groupBy: 'provider',
+        metrics: ['request_count', 'total_cost', 'llm_p95_latency_ms'],
+        sortBy: 'total_cost',
+        limit: 20,
+        drill: 'filter',
+        size: 'quarter',
+      }),
     )
   })
 
@@ -80,6 +106,42 @@ describe('widgetFromProto', () => {
     }
   })
 
+  it('reads a table with its sort, limit, drill and quarter size', () => {
+    const raw = stored({
+      viz: 'table',
+      size: 'quarter',
+      groupBy: 'user',
+      metrics: ['request_count', 'total_cost'],
+      sortBy: 'total_cost',
+      limit: 6,
+      drill: 'traces',
+    })
+    expect(widgetFromProto(create(DashboardWidgetSchema, raw))).toEqual({
+      kind: 'ok',
+      spec: {
+        id: 'w1',
+        title: 'A widget',
+        viz: 'table',
+        size: 'quarter',
+        groupBy: 'user',
+        metrics: ['request_count', 'total_cost'],
+        sortBy: 'total_cost',
+        limit: 6,
+        drill: 'traces',
+      },
+    })
+  })
+
+  it('falls back to the default sort and drill when the stored ones cannot apply', () => {
+    const item = widgetFromProto(
+      stored({ viz: 'table', groupBy: 'model', metrics: ['request_count'], sortBy: 'total_cost', drill: 'errors' }),
+    )
+    expect(item).toEqual({
+      kind: 'ok',
+      spec: { id: 'w1', title: 'A widget', viz: 'table', size: 'third', groupBy: 'model', metrics: ['request_count'] },
+    })
+  })
+
   it('treats an empty or unknown size as full width', () => {
     expect(storedWidgetSize(widgetFromProto(stored({ metrics: ['request_count'], size: '' })))).toBe('full')
     expect(storedWidgetSize(widgetFromProto(stored({ metrics: ['request_count'], size: 'huge' })))).toBe('full')
@@ -100,6 +162,19 @@ describe('widgetFromProto', () => {
     ['a grouped widget with no dimension', stored({ viz: 'grouped', metrics: ['total_cost'] }), 'No dimension is set'],
     ['a stat widget with an unknown stat', stored({ viz: 'stat', stats: ['request_count', 'apdex'] }), 'Unknown stat: apdex'],
     ['a stat widget with no stats', stored({ viz: 'stat' }), 'No stat is set'],
+    ['a table with no metrics', stored({ viz: 'table', groupBy: 'model' }), 'No metric is set'],
+    [
+      'a table with an unknown metric',
+      stored({ viz: 'table', groupBy: 'model', metrics: ['request_count', 'apdex'] }),
+      'Unknown metric: apdex',
+    ],
+    ['a table with an unknown dimension', stored({ viz: 'table', groupBy: 'region', metrics: ['request_count'] }), 'Unknown dimension: region'],
+    ['a table with no dimension', stored({ viz: 'table', metrics: ['request_count'] }), 'No dimension is set'],
+    [
+      'a table with a metric its dimension cannot split',
+      stored({ viz: 'table', groupBy: 'error_type', metrics: ['llm_error_count', 'request_count'] }),
+      'Metric request_count cannot be split by error type',
+    ],
   ])('marks %s unavailable and keeps it as stored', (_, raw, reason) => {
     const item = widgetFromProto(raw)
     expect(item.kind).toBe('unavailable')

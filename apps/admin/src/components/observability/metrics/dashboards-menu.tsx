@@ -3,13 +3,12 @@ import { ChevronDown, LayoutDashboard, Plus, Copy } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Badge, Button, toast } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
-import type { FeatureGateState } from '@/hooks/ee/use-feature-gate'
 import {
   useCreateCustomDashboard,
   useCustomDashboards,
 } from '@/hooks/observability/use-custom-dashboards'
 import type { CustomDashboard } from '@/server/observability'
-import { DashboardDetailsDialog, toastDashboardError } from './dashboard-dialogs'
+import { DashboardDetailsDialog, ENTERPRISE_NOTE, openUpgrade, toastDashboardError } from './dashboard-dialogs'
 import { widgetToProto } from './dashboard-widgets'
 import { MAX_DASHBOARDS_PER_USER, cloneWidgets } from './widget-rules'
 import { TAB_LABELS, TAB_WIDGETS, type MetricsTab } from './widgets'
@@ -23,27 +22,23 @@ const {
   DropdownMenuTrigger,
 } = ui
 
-/** Opens the upgrade page the gate names; the same targets as FeatureGateBanner. */
-export function openUpgrade(url: string) {
-  if (url.startsWith('http')) window.open(url, '_blank', 'noopener,noreferrer')
-  else window.location.assign(url)
-}
-
 type CreateMode = { kind: 'blank' } | { kind: 'tab'; tab: MetricsTab }
 
 /**
  * The "Dashboards" dropdown beside the built-in tabs: the caller's own
- * dashboards, those shared by others, and the create actions.
+ * dashboards, those shared by others, and the create actions. Whether the
+ * create actions show is the server's can_create, not the console's edition
+ * check, which unlocks everything on Cloud while the server enforces the plan.
  */
 export function DashboardsMenu({
   activeId,
   activeTab,
-  gate,
+  upgradeUrl,
   onOpen,
 }: {
   activeId: string | undefined
   activeTab: MetricsTab
-  gate: FeatureGateState
+  upgradeUrl: string
   onOpen: (id: string) => void
 }) {
   const list = useCustomDashboards()
@@ -51,7 +46,7 @@ export function DashboardsMenu({
   const [createMode, setCreateMode] = useState<CreateMode | null>(null)
 
   const { own, others } = useMemo(() => {
-    const all = list.data ?? []
+    const all = list.data?.dashboards ?? []
     const byName = (a: CustomDashboard, b: CustomDashboard) => a.name.localeCompare(b.name)
     return {
       own: all.filter((d) => d.canEdit).sort(byName),
@@ -59,6 +54,9 @@ export function DashboardsMenu({
     }
   }, [list.data])
   const atCap = own.length >= MAX_DASHBOARDS_PER_USER
+  // Undefined until the list loads, so neither the create actions nor the
+  // Enterprise note flash in before the server has said which applies.
+  const canCreate = list.data?.canCreate
 
   const submitCreate = async (values: { name: string; description: string }) => {
     if (!createMode) return
@@ -70,7 +68,7 @@ export function DashboardsMenu({
       toast.success('Dashboard created')
       if (dashboard) onOpen(dashboard.id)
     } catch (err) {
-      toastDashboardError(err, 'create the dashboard')
+      if (toastDashboardError(err, 'create the dashboard', upgradeUrl)) setCreateMode(null)
     }
   }
 

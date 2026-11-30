@@ -341,11 +341,20 @@ export async function getOutcomeTimeSeries(params: OutcomeTimeSeriesParams) {
 /** A DashboardWidget as plain data, every field set. */
 export type DashboardWidgetInit = Omit<DashboardWidget, '$typeName' | '$unknown'>
 
-export async function listCustomDashboards(): Promise<CustomDashboard[]> {
+export type CustomDashboardList = {
+  dashboards: CustomDashboard[]
+  /**
+   * Whether the caller's plan lets it create and change dashboards. The
+   * server decides; the console's own edition check is wrong on Cloud.
+   */
+  canCreate: boolean
+}
+
+export async function listCustomDashboards(): Promise<CustomDashboardList> {
   const resp = await observabilityClient.listCustomDashboards(
     create(ListCustomDashboardsRequestSchema, {}),
   )
-  return resp.dashboards
+  return { dashboards: resp.dashboards, canCreate: resp.canCreate }
 }
 
 export async function getCustomDashboard(id: string): Promise<CustomDashboard | undefined> {
