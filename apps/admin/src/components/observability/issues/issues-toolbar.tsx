@@ -230,20 +230,24 @@ export function IssuesSortSelect({ value, onChange }: { value: SortKey; onChange
 const CATEGORY_OPTIONS = Object.keys(CATEGORY_KEYS) as CategoryKey[]
 
 /**
- * Category, provider, environment and assignee filters, as Metrics filter
- * chips: one value per dimension, and a set chip clears with its own button.
- * Environment and provider options come from the window's issues.
+ * Category, provider, environment, assignee and label filters, as Metrics
+ * filter chips: one value per dimension, and a set chip clears with its own
+ * button. Environment and provider options come from the window's issues;
+ * labels from the workspace.
  */
 export function IssuesFilters({
   search,
   environments,
   providers,
+  labels = [],
   canFilterMine,
   onChange,
 }: {
-  search: Pick<IssuesContext, 'category' | 'provider' | 'env' | 'assignee'>
+  search: Pick<IssuesContext, 'category' | 'provider' | 'env' | 'assignee' | 'label'>
   environments: readonly string[]
   providers: readonly string[]
+  /** The workspace's labels, most used first. */
+  labels?: readonly string[]
   /** "Assigned to me" needs the signed-in user's email. */
   canFilterMine: boolean
   onChange: (patch: Partial<IssuesContext>) => void
@@ -287,6 +291,14 @@ export function IssuesFilters({
         optionLabel={(v) => (v === ASSIGNEE_ME ? 'Assigned to me' : v === ASSIGNEE_UNASSIGNED ? 'Unassigned' : v)}
         onChange={(v) => onChange({ assignee: v === 'all' ? undefined : v })}
       />
+      {(labels.length > 0 || search.label) && (
+        <FilterSelect
+          value={search.label ?? 'all'}
+          allLabel="Any label"
+          options={withCurrent(labels, search.label)}
+          onChange={(v) => onChange({ label: v === 'all' ? undefined : v })}
+        />
+      )}
     </div>
   )
 }

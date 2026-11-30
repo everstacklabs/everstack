@@ -5,7 +5,8 @@ import relativeTime from 'dayjs/plugin/relativeTime'
 import { ui } from '@everstack/ui'
 import { ChevronLeft, ChevronRight, User } from 'lucide-react'
 import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
-import { useIssues, useUpdateIssueStatus } from '@/hooks/observability/use-issues'
+import { useIssueLabels, useIssues, useUpdateIssueStatus } from '@/hooks/observability/use-issues'
+import { RowLabels } from '@/components/observability/issues/issue-labels'
 import { useSession } from '@/hooks/auth/use-auth'
 import { IssueSignalBadge, IssueStatusBadge } from '@/components/observability/issue-status-badge'
 import { IssueSparkline } from '@/components/observability/issue-sparkline'
@@ -95,6 +96,7 @@ function IssuesPage() {
     assignee: assigneeFilter(search.assignee, myEmail),
     onlyNew: search.signal === 'new',
     onlySpiking: search.signal === 'spiking',
+    labels: search.label ? [search.label] : [],
   }, { windowKey: `${search.range}|${search.from ?? ''}|${search.to ?? ''}` })
   const filtered = hasListFilters(search)
   const data = list.data
@@ -110,6 +112,9 @@ function IssuesPage() {
   useEffect(() => {
     if (pastEnd) update({ page: page.page > 1 ? page.page : undefined })
   }, [pastEnd, page.page, update])
+
+  const labelsQuery = useIssueLabels()
+  const workspaceLabels = useMemo(() => (labelsQuery.data?.labels ?? []).map((l) => l.label), [labelsQuery.data])
 
   const triage = useUpdateIssueStatus()
   const setStatus = useCallback(
@@ -236,6 +241,7 @@ function IssuesPage() {
     search.env ?? '',
     search.assignee ?? '',
     search.signal ?? '',
+    search.label ?? '',
   ])
   const lastCounts = useRef<{ key: string; counts: NonNullable<typeof data>['statusCounts'] } | undefined>(undefined)
   if (data?.statusCounts && !list.isPlaceholderData) lastCounts.current = { key: countsKey, counts: data.statusCounts }
@@ -370,6 +376,7 @@ function IssuesPage() {
               search={search}
               environments={data?.environments ?? []}
               providers={data?.providers ?? []}
+              labels={workspaceLabels}
               canFilterMine={!!myEmail}
               onChange={filter}
             />
@@ -470,6 +477,7 @@ function IssueCell({ row }: { row: Issue }) {
             <span className="truncate">{row.assignee}</span>
           </span>
         )}
+        <RowLabels labels={row.labels ?? []} />
       </div>
     </div>
   )

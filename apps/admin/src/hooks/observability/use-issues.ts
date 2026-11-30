@@ -3,13 +3,22 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
 import { toast } from '@everstack/ui/components'
+import { ConnectError } from '@everstack/client'
 import {
   listIssues,
   getIssue,
   updateIssueStatus,
+  addIssueLabel,
+  removeIssueLabel,
+  listIssueLabels,
+  addIssueComment,
+  updateIssueComment,
+  deleteIssueComment,
+  type IssueLabelParams,
   type ListIssuesParams,
   type UpdateIssueStatusParams,
 } from '@/server/issues'
@@ -37,6 +46,7 @@ function listFilterKey(params: ListIssuesParams): string {
     params.onlyNew ?? false,
     params.onlySpiking ?? false,
     params.sdkOnly ?? false,
+    params.labels ?? [],
   ])
 }
 
@@ -122,10 +132,20 @@ export function useCachedIssue(fingerprint: string): GetIssueResponse | undefine
   return useSyncExternalStore(subscribe, read, read)
 }
 
+/**
+ * The signed-in user's email (or name) from the cached session, stored with
+ * what they write so teammates can read who did it. Read from the cache at
+ * write time rather than through useSession, which polls.
+ */
+export function sessionDisplay(qc: QueryClient): string {
+  const data = qc.getQueryData(['auth', 'session']) as { user?: { user?: { email?: string; name?: string } } } | undefined
+  return data?.user?.user?.email || data?.user?.user?.name || ''
+}
+
 export function useUpdateIssueStatus() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (vars: UpdateIssueStatusParams) => updateIssueStatus(vars),
+    mutationFn: (vars: UpdateIssueStatusParams) => updateIssueStatus({ actorDisplay: sessionDisplay(qc), ...vars }),
     onSuccess: () => {
       // The response is computed over a fixed 7 day window, not the page's,
       // so refetch rather than write it into the cache. Returning the promise
@@ -137,4 +157,70 @@ export function useUpdateIssueStatus() {
       toast.error(`Could not update the issue: ${err.message}`)
     },
   })
+}
+
+/** The server's own message for a refused write, without the code prefix. */
+export function writeErrorMessage(err: unknown): string {
+  if (err instanceof ConnectError) return err.rawMessage
+  return err instanceof Error ? err.message : String(err)
+}
+
+const LABELS_KEY = [...ISSUES_KEY, 'labels'] as const
+
+/** The workspace's labels by use, for autocomplete and the label filter. */
+export function useIssueLabels(options: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: LABELS_KEY,
+    queryFn: () => listIssueLabels(),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    enabled: options.enabled,
+  })
+}
+
+/**
+ * Label add and remove. Each refetches the issue (and lists), since labels
+ * show on rows and filter them, and the timeline gains an entry.
+ */
+export function useIssueLabelMutation(kind: 'add' | 'remove') {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (vars: IssueLabelParams): Promise<string[]> => {
+      const withActor = { actorDisplay: sessionDisplay(qc), ...vars }
+      return (kind === 'add' ? await addIssueLabel(withActor) : await removeIssueLabel(withActor)).labels
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ISSUES_KEY }),
+    onError: (err: Error) => {
+      toast.error(`Could not ${kind === 'add' ? 'add' : 'remove'} the label: ${writeErrorMessage(err)}`)
+    },
+  })
+}
+
+/** Comment writes refetch the issue so the timeline shows the change. */
+function useCommentMutation<V>(fn: (vars: V) => Promise<unknown>, verb: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...ISSUES_KEY, 'detail'] }),
+    onError: (err: Error) => {
+      toast.error(`Could not ${verb} the comment: ${writeErrorMessage(err)}`)
+    },
+  })
+}
+
+export function useAddIssueComment() {
+  const qc = useQueryClient()
+  return useCommentMutation(
+    (vars: { fingerprint: string; body: string }) => addIssueComment({ ...vars, authorDisplay: sessionDisplay(qc) }),
+    'post',
+  )
+}
+
+export function useUpdateIssueComment() {
+  return useCommentMutation(updateIssueComment, 'save')
+}
+
+export function useDeleteIssueComment() {
+  return useCommentMutation(deleteIssueComment, 'delete')
 }
