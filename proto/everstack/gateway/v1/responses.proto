@@ -39,6 +39,8 @@ message ResponseInput {
 
   // For function_call type: the call's arguments, as a JSON string
   string arguments = 8;
+  // Provider metadata to replay with this function call (for example a Google thought signature).
+  google.protobuf.Struct extra_content = 9;
 }
 
 // Built-in tool configuration
@@ -277,6 +279,8 @@ message ResponseOutputItem {
 
   // For file search items
   FileSearchResults file_search_results = 11;
+  // Provider metadata to replay with this function call (for example a Google thought signature).
+  google.protobuf.Struct extra_content = 12;
 }
 
 message WebSearchResults {

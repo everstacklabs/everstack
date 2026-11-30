@@ -2,6 +2,7 @@ package geminiwire
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -13,6 +14,7 @@ type Content struct {
 }
 
 type Part struct {
+	ThoughtSignature string            `json:"thoughtSignature,omitempty"`
 	Text             *string           `json:"text,omitempty"`
 	InlineData       *Blob             `json:"inlineData,omitempty"`
 	FileData         *FileData         `json:"fileData,omitempty"`
@@ -23,6 +25,20 @@ type Part struct {
 type FunctionCall struct {
 	Name string         `json:"name"`
 	Args map[string]any `json:"args,omitempty"`
+}
+
+// GatewayCall retains the signature on its original tool call across a replay.
+func (f FunctionCall) GatewayCall(index int, signature string) gw.ToolCall {
+	args := "{}"
+	if f.Args != nil {
+		encoded, _ := json.Marshal(f.Args)
+		args = string(encoded)
+	}
+	call := gw.ToolCall{ID: fmt.Sprintf("call_%d", index), Type: "function", Function: gw.ToolCallFunction{Name: f.Name, Arguments: args}}
+	if signature != "" {
+		call.ExtraContent = map[string]any{"google": map[string]any{"thought_signature": signature}}
+	}
+	return call
 }
 
 type functionResponse struct {
@@ -91,7 +107,9 @@ func Messages(msgs []gw.Message, dialect Dialect) ([]Content, *Content, error) {
 					return nil, nil, InvalidRequest("function arguments must be a JSON object")
 				}
 			}
-			turn.Parts = append(turn.Parts, Part{FunctionCall: &FunctionCall{Name: call.Function.Name, Args: args}})
+			google, _ := call.ExtraContent["google"].(map[string]any)
+			signature, _ := google["thought_signature"].(string)
+			turn.Parts = append(turn.Parts, Part{ThoughtSignature: signature, FunctionCall: &FunctionCall{Name: call.Function.Name, Args: args}})
 		}
 		if len(turn.Parts) == 0 {
 			empty := ""

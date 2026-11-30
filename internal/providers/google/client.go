@@ -73,8 +73,9 @@ type geminiChatResp struct {
 		FinishReason string `json:"finishReason"`
 		Content      struct {
 			Parts []struct {
-				Text         string                   `json:"text,omitempty"`
-				FunctionCall *geminiwire.FunctionCall `json:"functionCall,omitempty"`
+				Text             string                   `json:"text,omitempty"`
+				ThoughtSignature string                   `json:"thoughtSignature,omitempty"`
+				FunctionCall     *geminiwire.FunctionCall `json:"functionCall,omitempty"`
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
@@ -195,21 +196,15 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 				content += part.Text
 			}
 			if part.FunctionCall != nil {
-				argsJSON, _ := json.Marshal(part.FunctionCall.Args)
-				toolCalls = append(toolCalls, gw.ToolCall{
-					ID:   fmt.Sprintf("call_%d", i),
-					Type: "function",
-					Function: gw.ToolCallFunction{
-						Name:      part.FunctionCall.Name,
-						Arguments: string(argsJSON),
-					},
-				})
+				toolCalls = append(toolCalls, part.FunctionCall.GatewayCall(i, part.ThoughtSignature))
 			}
 		}
 	}
 
-	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(content))
-	msg.ToolCalls = toolCalls
+	msg := gw.Message{Role: gw.RoleAssistant, ToolCalls: toolCalls}
+	if content != "" || len(toolCalls) == 0 {
+		msg.Content = []gw.ContentPart{gw.Text(content)}
+	}
 
 	finish := geminiResp.finishReason()
 	if len(toolCalls) > 0 && (finish == "" || finish == "stop") {
@@ -299,19 +294,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					}
 					// Function call
 					if part.FunctionCall != nil {
-						argsJSON, _ := json.Marshal(part.FunctionCall.Args)
-						if string(argsJSON) == "null" {
-							argsJSON = []byte("{}")
-						}
-						msg := gw.NewMessage(gw.RoleAssistant, gw.Text(""))
-						msg.ToolCalls = []gw.ToolCall{{
-							ID:   fmt.Sprintf("call_%d", nextToolID),
-							Type: "function",
-							Function: gw.ToolCallFunction{
-								Name:      part.FunctionCall.Name,
-								Arguments: string(argsJSON),
-							},
-						}}
+						msg := gw.Message{Role: gw.RoleAssistant, ToolCalls: []gw.ToolCall{part.FunctionCall.GatewayCall(nextToolID, part.ThoughtSignature)}}
 						nextToolID++
 						chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
 							Index: 0,

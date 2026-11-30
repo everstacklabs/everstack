@@ -55,8 +55,9 @@ type vertexResponse struct {
 		FinishReason string `json:"finishReason"`
 		Content      struct {
 			Parts []struct {
-				Text         string                   `json:"text,omitempty"`
-				FunctionCall *geminiwire.FunctionCall `json:"functionCall,omitempty"`
+				Text             string                   `json:"text,omitempty"`
+				ThoughtSignature string                   `json:"thoughtSignature,omitempty"`
+				FunctionCall     *geminiwire.FunctionCall `json:"functionCall,omitempty"`
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
@@ -427,8 +428,7 @@ func chunkFromVertex(resp vertexResponse, model string, nextToolID int) gw.ChatR
 				content += part.Text
 			}
 			if part.FunctionCall != nil {
-				argsJSON, _ := json.Marshal(part.FunctionCall.Args)
-				toolCalls = append(toolCalls, gw.ToolCall{ID: fmt.Sprintf("call_%d", nextToolID), Type: "function", Function: gw.ToolCallFunction{Name: part.FunctionCall.Name, Arguments: string(argsJSON)}})
+				toolCalls = append(toolCalls, part.FunctionCall.GatewayCall(nextToolID, part.ThoughtSignature))
 				nextToolID++
 			}
 		}

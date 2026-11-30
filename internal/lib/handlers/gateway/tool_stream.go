@@ -28,6 +28,7 @@ type toolChoiceState struct {
 	finish   string
 }
 type streamToolCall struct {
+	extraContent    map[string]any
 	id              string
 	name, arguments strings.Builder
 }
@@ -82,6 +83,9 @@ func (s *ToolStream) Push(chunk ChatResponseChunk) (ChatResponseChunk, error) {
 			if tc.ID != "" {
 				call.id = tc.ID
 			}
+			if tc.ExtraContent != nil {
+				call.extraContent = tc.ExtraContent
+			}
 			call.name.WriteString(tc.Function.Name)
 			call.arguments.WriteString(tc.Function.Arguments)
 		}
@@ -131,7 +135,7 @@ func (s *ToolStream) Commit() (ChatResponseChunk, error) {
 			if state.finish == "" && !json.Valid([]byte(args)) {
 				continue
 			}
-			d.Delta.ToolCalls = append(d.Delta.ToolCalls, ToolCall{ID: call.id, Type: "function", Function: ToolCallFunction{Name: call.name.String(), Arguments: args}})
+			d.Delta.ToolCalls = append(d.Delta.ToolCalls, ToolCall{ID: call.id, ExtraContent: call.extraContent, Type: "function", Function: ToolCallFunction{Name: call.name.String(), Arguments: args}})
 		}
 		if d.FinishReason == "" {
 			d.FinishReason = "stop"

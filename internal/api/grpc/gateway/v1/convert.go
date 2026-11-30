@@ -105,8 +105,9 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 		// Convert tool calls if present
 		for _, tc := range m.GetToolCalls() {
 			msg.ToolCalls = append(msg.ToolCalls, gw.ToolCall{
-				ID:   tc.GetId(),
-				Type: tc.GetType(),
+				ID:           tc.GetId(),
+				ExtraContent: protoStructToMap(tc.GetExtraContent()),
+				Type:         tc.GetType(),
 				Function: gw.ToolCallFunction{
 					Name:      tc.GetFunction().GetName(),
 					Arguments: tc.GetFunction().GetArguments(),
@@ -139,6 +140,15 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 
 	out.ToolChoice = toolChoiceFromProto(in.GetToolChoice())
 	return out
+}
+
+func extraContentToProto(extra map[string]any) *structpb.Struct {
+	if len(extra) == 0 {
+		return nil
+	}
+	// Values originate in a JSON provider response or a protobuf Struct.
+	value, _ := structpb.NewStruct(extra)
+	return value
 }
 
 func toolChoiceFromProto(tc *gatewaypb.ToolChoice) any {
@@ -349,8 +359,9 @@ func toProtoMessage(m gw.Message) *gatewaypb.Message {
 	// Convert tool calls if present
 	for _, tc := range m.ToolCalls {
 		pm.ToolCalls = append(pm.ToolCalls, &gatewaypb.ToolCall{
-			Id:   tc.ID,
-			Type: tc.Type,
+			Id:           tc.ID,
+			ExtraContent: extraContentToProto(tc.ExtraContent),
+			Type:         tc.Type,
 			Function: &gatewaypb.ToolCallFunction{
 				Name:      tc.Function.Name,
 				Arguments: tc.Function.Arguments,

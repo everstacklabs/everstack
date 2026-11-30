@@ -13,12 +13,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
+
+func responseCallExtra() map[string]any {
+	return map[string]any{"google": map[string]any{"thought_signature": "opaque"}}
+}
 
 const toolResultOutput = `{"temp_c":21,"sky":"sunny"}`
 
@@ -129,7 +134,9 @@ func assertToolResultConversation(t *testing.T, msgs []gw.Message) {
 // the output back chained with previous_response_id, and the model gets the
 // whole exchange, the original question included.
 func TestResponsesFallbackUnaryToolResultRoundTrip(t *testing.T) {
-	p := &scriptedStream{unary: []gw.ChatCompletionResponse{toolCallTurn(), sunnyTurn()}}
+	turn := toolCallTurn()
+	turn.Choices[0].Message.ToolCalls[0].ExtraContent = responseCallExtra()
+	p := &scriptedStream{unary: []gw.ChatCompletionResponse{turn, sunnyTurn()}}
 	h := newStreamHarness(t, p)
 
 	first := h.postUnary(t, responsesBody(false))
@@ -137,7 +144,7 @@ func TestResponsesFallbackUnaryToolResultRoundTrip(t *testing.T) {
 		t.Fatalf("first response status = %v: %v", first["status"], first)
 	}
 	fc := functionCallOf(first)
-	if fc == nil || fc["call_id"] != "call_1" {
+	if fc == nil || fc["call_id"] != "call_1" || !reflect.DeepEqual(fc["extra_content"], responseCallExtra()) {
 		t.Fatalf("first response function_call = %v", fc)
 	}
 	id, _ := first["id"].(string)
@@ -156,13 +163,18 @@ func TestResponsesFallbackUnaryToolResultRoundTrip(t *testing.T) {
 		t.Fatalf("provider calls = %d, want 2", len(p.requests))
 	}
 	assertToolResultConversation(t, p.requests[1].Messages)
+	if !reflect.DeepEqual(p.requests[1].Messages[1].ToolCalls[0].ExtraContent, responseCallExtra()) {
+		t.Fatal("stored replay lost the tool signature")
+	}
 }
 
 // Streaming: the same round trip with stream:true on both requests.
 func TestResponsesFallbackStreamToolResultRoundTrip(t *testing.T) {
+	firstChunk := toolChunk("call_1", "get_weather", "")
+	firstChunk.Choices[0].Delta.ToolCalls[0].ExtraContent = responseCallExtra()
 	p := &scriptedStream{
 		turns: [][]gw.ChatResponseChunk{
-			{toolChunk("call_1", "get_weather", ""), toolChunk("", "", `{"city":`), toolChunk("", "", `"Paris"}`), finishChunk("stop", 5, 2)},
+			{firstChunk, toolChunk("", "", `{"city":`), toolChunk("", "", `"Paris"}`), finishChunk("stop", 5, 2)},
 			{textChunk("Sunny, "), textChunk("21C"), finishChunk("stop", 9, 3)},
 		},
 	}
@@ -184,7 +196,7 @@ func TestResponsesFallbackStreamToolResultRoundTrip(t *testing.T) {
 	}
 
 	first := run(responsesBody(true))
-	if fc := functionCallOf(first); fc == nil || fc["call_id"] != "call_1" {
+	if fc := functionCallOf(first); fc == nil || fc["call_id"] != "call_1" || !reflect.DeepEqual(fc["extra_content"], responseCallExtra()) {
 		t.Fatalf("first response function_call = %v", fc)
 	}
 	id, _ := first["id"].(string)
@@ -200,6 +212,9 @@ func TestResponsesFallbackStreamToolResultRoundTrip(t *testing.T) {
 		t.Fatalf("provider calls = %d, want 2", len(p.requests))
 	}
 	assertToolResultConversation(t, p.requests[1].Messages)
+	if !reflect.DeepEqual(p.requests[1].Messages[1].ToolCalls[0].ExtraContent, responseCallExtra()) {
+		t.Fatal("stored replay lost the tool signature")
+	}
 }
 
 // A client that keeps its own history replays the whole exchange as input
@@ -213,7 +228,7 @@ func TestResponsesFallbackInputReplayOfToolExchange(t *testing.T) {
 
 	body := fmt.Sprintf(`{"model":%q,"stream":false,"input":[`+
 		`{"type":"message","role":"ROLE_USER","content":[{"type":"text","text":"hi"}]},`+
-		`{"type":"function_call","id":"fc_1","status":"completed","call_id":"call_1","name":"get_weather","arguments":"{\"city\":\"Paris\"}"},`+
+		`{"type":"function_call","id":"fc_1","status":"completed","extra_content":{"google":{"thought_signature":"opaque"}},"call_id":"call_1","name":"get_weather","arguments":"{\"city\":\"Paris\"}"},`+
 		`{"type":"function_call_output","call_id":"call_1","output":%q}]}`, streamModelName, toolResultOutput)
 	resp := h.postUnary(t, body)
 	if resp["status"] != "completed" {
@@ -223,6 +238,9 @@ func TestResponsesFallbackInputReplayOfToolExchange(t *testing.T) {
 		t.Fatalf("provider calls = %d, want 1", len(p.requests))
 	}
 	assertToolResultConversation(t, p.requests[0].Messages)
+	if !reflect.DeepEqual(p.requests[0].Messages[1].ToolCalls[0].ExtraContent, responseCallExtra()) {
+		t.Fatal("input replay lost the tool signature")
+	}
 }
 
 // Consecutive function_call items are one assistant turn with parallel tool
