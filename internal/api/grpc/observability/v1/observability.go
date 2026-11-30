@@ -96,7 +96,7 @@ func (s *Server) GetMetricsTimeSeries(
 		metric = "request_count"
 	}
 
-	granularity := normalizeGranularity(req.Msg.GetGranularity())
+	granularity := normalizeMetricsGranularity(req.Msg.GetGranularity())
 
 	tsQuery := traceshandler.NewMetricsTimeSeriesQuery(
 		startTime, endTime,
@@ -690,14 +690,24 @@ func (s *Server) getSystem(ctx context.Context) (*cqrs.System, error) {
 	return sys, err
 }
 
+// normalizeMetricsGranularity maps the granularity spellings the metrics time
+// series accepts onto the engine's bucket names. It knows 15 minute buckets,
+// which the outcome time series (normalizeGranularity) does not.
+func normalizeMetricsGranularity(g string) string {
+	switch g {
+	case "15m", "30m", "15minute":
+		return "15minute"
+	default:
+		return normalizeGranularity(g)
+	}
+}
+
 func normalizeGranularity(g string) string {
 	switch g {
 	case "1m", "minute":
 		return "minute"
-	case "5m", "10m", "5minute":
+	case "5m", "10m", "15m", "30m", "5minute":
 		return "5minute"
-	case "15m", "30m", "15minute":
-		return "15minute"
 	case "6h", "12h", "6hour":
 		return "6hour"
 	case "1d", "7d", "30d", "day":

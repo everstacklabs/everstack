@@ -187,11 +187,13 @@ function MetricsDashboardPageContent() {
           from: filters.startTime,
           to: filters.endTime,
           environment: filters.environment,
+          model: filters.model,
+          provider: filters.provider,
           ...params,
         },
       })
     },
-    [navigateAny, filters.startTime, filters.endTime, filters.environment],
+    [navigateAny, filters.startTime, filters.endTime, filters.environment, filters.model, filters.provider],
   )
 
   const ctx: WidgetContext = useMemo(

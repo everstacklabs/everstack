@@ -298,6 +298,26 @@ func TestMetricsEngine_ClickHouse(t *testing.T) {
 		eqMap(t, "requests by kind", got, want)
 	})
 
+	t.Run("a real group called other is not returned twice", func(t *testing.T) {
+		// Kinds here are gateway (3), then agent, llm and workflow (1 each).
+		// With room for every kind there is nothing to roll up.
+		all := series(t, &MetricsTimeSeriesQuery{Metric: "request_count", GroupBy: "kind", Granularity: "hour", Limit: 10})
+		seen := map[string]int{}
+		total := 0.0
+		for _, s := range all.Current {
+			seen[s.MetricName]++
+			for _, v := range values(s) {
+				total += v
+			}
+		}
+		for name, n := range seen {
+			if n != 1 {
+				t.Fatalf("series %q returned %d times", name, n)
+			}
+		}
+		eq(t, "requests across kinds", total, 6)
+	})
+
 	t.Run("breakdown by model attributes the fallback to the model that answered", func(t *testing.T) {
 		res := breakdown(t, "tokens", "model", false)
 		eqMap(t, "tokens by model", rowMap(res), map[string]float64{"claude-sonnet": 600, "gpt-4o": 150 + 70, "gpt-4o-mini": 30})

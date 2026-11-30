@@ -114,3 +114,31 @@ func TestSamplesSQL_PlaceholdersMatchArgs(t *testing.T) {
 		}
 	}
 }
+
+// The bucket list is built in memory for every series, so the window a caller
+// may ask for has to be bounded: ClickHouse retention bounds the scan, nothing
+// else bounds the response.
+func TestMetricsQueries_RejectOversizedWindow(t *testing.T) {
+	end := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	huge := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	year := end.Add(-365 * 24 * time.Hour)
+
+	if err := (&MetricsDashboardQuery{StartTime: huge, EndTime: end}).Validate(); err == nil {
+		t.Fatal("dashboard accepted a window of two thousand years")
+	}
+	if err := (&MetricsTimeSeriesQuery{StartTime: huge, EndTime: end, Metric: "request_count"}).Validate(); err == nil {
+		t.Fatal("time series accepted a window of two thousand years")
+	}
+	if err := (&MetricsBreakdownQuery{StartTime: huge, EndTime: end, Metric: "requests", GroupBy: "model", Limit: 5}).Validate(); err == nil {
+		t.Fatal("breakdown accepted a window of two thousand years")
+	}
+	if err := (&MetricsTimeSeriesQuery{StartTime: year, EndTime: end, Metric: "request_count", Granularity: "minute"}).Validate(); err != nil {
+		t.Fatalf("a one year window should be accepted: %v", err)
+	}
+	// Whatever granularity is asked for, the largest accepted window still
+	// fits the bucket cap once coarsened.
+	step := resolveBucketStep("minute", maxMetricsWindow)
+	if n := len(step.bucketStarts(end.Add(-maxMetricsWindow), end)); n > maxBuckets {
+		t.Fatalf("largest window yields %d buckets at %s, above the cap of %d", n, step.Name, maxBuckets)
+	}
+}

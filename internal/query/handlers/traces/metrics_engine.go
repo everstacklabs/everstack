@@ -585,7 +585,19 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 	if labelExpr == "" {
 		order = []string{name}
 	} else if _, hasOther := byLabel[otherSeriesLabel]; hasOther && def.Summable {
-		order = append(order, otherSeriesLabel)
+		// A dimension can have a real value called "other" (the trace kind
+		// does). It then shares the series with the roll-up; listing the
+		// label a second time would return, and stack, the same series twice.
+		listed := false
+		for _, label := range order {
+			if label == otherSeriesLabel {
+				listed = true
+				break
+			}
+		}
+		if !listed {
+			order = append(order, otherSeriesLabel)
+		}
 	}
 
 	starts := q.Step.bucketStarts(w.Start, w.End)

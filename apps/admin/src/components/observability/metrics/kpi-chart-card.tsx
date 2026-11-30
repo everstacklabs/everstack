@@ -29,6 +29,7 @@ export function KpiChartCard({
   onRetryValue,
   onRetryChart,
   stepMs,
+  bucketRange,
   onBucketClick,
 }: {
   title: string
@@ -43,6 +44,7 @@ export function KpiChartCard({
   onRetryValue?: () => void
   onRetryChart?: () => void
   stepMs?: number
+  bucketRange?: { first: number; last: number }
   onBucketClick?: (bucketStartMs: number) => void
 }) {
   return (
@@ -83,6 +85,7 @@ export function KpiChartCard({
             height={height}
             onRetry={onRetryChart}
             stepMs={stepMs}
+            bucketRange={bucketRange}
             onBucketClick={onBucketClick}
           />
         </div>

@@ -8,6 +8,25 @@ import (
 	"github.com/google/uuid"
 )
 
+// maxMetricsWindow bounds the window a metrics query may ask for. Raw spans are
+// kept 30 days, so nothing beyond that has data; the cap exists because the
+// number of time buckets, and with it the response held in memory, grows with
+// the window. A year of daily buckets is the largest series this allows.
+const maxMetricsWindow = 366 * 24 * time.Hour
+
+func validateMetricsWindow(start, end time.Time) error {
+	if start.IsZero() || end.IsZero() {
+		return fmt.Errorf("start_time and end_time are required")
+	}
+	if start.After(end) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	if end.Sub(start) > maxMetricsWindow {
+		return fmt.Errorf("time range cannot exceed %d days", int(maxMetricsWindow.Hours()/24))
+	}
+	return nil
+}
+
 // ============================================================================
 // Metrics Dashboard Query
 // ============================================================================
@@ -43,11 +62,8 @@ func NewMetricsDashboardQuery(startTime, endTime time.Time, models, providers, e
 func (q MetricsDashboardQuery) QueryType() string { return "GetMetricsDashboard" }
 
 func (q MetricsDashboardQuery) Validate() error {
-	if q.StartTime.IsZero() || q.EndTime.IsZero() {
-		return fmt.Errorf("start_time and end_time are required")
-	}
-	if q.StartTime.After(q.EndTime) {
-		return fmt.Errorf("start_time cannot be after end_time")
+	if err := validateMetricsWindow(q.StartTime, q.EndTime); err != nil {
+		return err
 	}
 	return nil
 }
@@ -95,11 +111,8 @@ func NewMetricsTimeSeriesQuery(startTime, endTime time.Time, metric, groupBy, gr
 func (q MetricsTimeSeriesQuery) QueryType() string { return "GetMetricsTimeSeries" }
 
 func (q MetricsTimeSeriesQuery) Validate() error {
-	if q.StartTime.IsZero() || q.EndTime.IsZero() {
-		return fmt.Errorf("start_time and end_time are required")
-	}
-	if q.StartTime.After(q.EndTime) {
-		return fmt.Errorf("start_time cannot be after end_time")
+	if err := validateMetricsWindow(q.StartTime, q.EndTime); err != nil {
+		return err
 	}
 	if err := validateMetricQuery(q.Metric, q.GroupBy); err != nil {
 		return err
@@ -169,11 +182,8 @@ func NewMetricsBreakdownQuery(startTime, endTime time.Time, metric, groupBy stri
 func (q MetricsBreakdownQuery) QueryType() string { return "GetMetricsBreakdown" }
 
 func (q MetricsBreakdownQuery) Validate() error {
-	if q.StartTime.IsZero() || q.EndTime.IsZero() {
-		return fmt.Errorf("start_time and end_time are required")
-	}
-	if q.StartTime.After(q.EndTime) {
-		return fmt.Errorf("start_time cannot be after end_time")
+	if err := validateMetricsWindow(q.StartTime, q.EndTime); err != nil {
+		return err
 	}
 	if q.GroupBy == "" {
 		return fmt.Errorf("breakdown group_by is required")

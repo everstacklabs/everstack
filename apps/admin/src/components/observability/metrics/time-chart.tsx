@@ -120,6 +120,7 @@ export function TimeChart({
   height,
   onRetry,
   stepMs,
+  bucketRange,
   onBucketClick,
 }: {
   state: WidgetState
@@ -128,6 +129,8 @@ export function TimeChart({
   onRetry?: () => void
   /** Bucket size of the drawn axis; needed to resolve a click to a bucket. */
   stepMs?: number
+  /** First and last bucket start drawn; a click never resolves outside them. */
+  bucketRange?: { first: number; last: number }
   /** Called with the start of the bucket nearest to a click in the plot area. */
   onBucketClick?: (bucketStartMs: number) => void
 }) {
@@ -135,19 +138,21 @@ export function TimeChart({
   // so a series click handler would fire on almost nothing. Listen on the
   // canvas and convert the pixel to a time instead. The handler is attached
   // once per chart instance, so it reads the latest props through a ref.
-  const clickRef = useRef({ stepMs, onBucketClick })
-  clickRef.current = { stepMs, onBucketClick }
+  const clickRef = useRef({ stepMs, bucketRange, onBucketClick })
+  clickRef.current = { stepMs, bucketRange, onBucketClick }
   const handleReady = useCallback((instance: ChartInstance) => {
     instance.getZr().on('click', (event: { offsetX: number; offsetY: number }) => {
-      const { stepMs: step, onBucketClick: onClick } = clickRef.current
+      const { stepMs: step, bucketRange: range, onBucketClick: onClick } = clickRef.current
       if (!onClick || !step) return
       const point = [event.offsetX, event.offsetY]
       if (!instance.containPixel({ gridIndex: 0 }, point)) return
       const converted = instance.convertFromPixel({ gridIndex: 0 }, point) as unknown
       const x = Array.isArray(converted) ? Number(converted[0]) : NaN
       if (!Number.isFinite(x)) return
-      // Points sit on bucket starts, which are multiples of the step.
-      onClick(Math.round(x / step) * step)
+      // Points sit on bucket starts, which are multiples of the step. The
+      // plot area extends past the last point to the window end, so clamp.
+      const nearest = Math.round(x / step) * step
+      onClick(range ? Math.min(Math.max(nearest, range.first), range.last) : nearest)
     })
   }, [])
 
