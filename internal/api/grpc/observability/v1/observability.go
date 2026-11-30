@@ -105,6 +105,7 @@ func (s *Server) GetMetricsTimeSeries(
 		models, providers, environments,
 		req.Msg.GetCompare(),
 	)
+	tsQuery.Limit = int(req.Msg.GetLimit())
 
 	result, err := sys.QueryBus.Execute(ctx, tsQuery)
 	if err != nil {
@@ -117,15 +118,17 @@ func (s *Server) GetMetricsTimeSeries(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
 	}
 
-	resp := &tracespb.GetMetricsTimeSeriesResponse{}
-	switch seriesData := response.Data.(type) {
-	case []traceshandler.MetricsTimeSeriesResult:
-		resp.Series = metricsTimeSeriesToProto(seriesData)
-	case traceshandler.MetricsTimeSeriesCompareResult:
-		resp.Series = metricsTimeSeriesToProto(seriesData.Current)
-		resp.PreviousSeries = metricsTimeSeriesToProto(seriesData.Previous)
-	default:
+	seriesData, ok := response.Data.(traceshandler.MetricsTimeSeriesCompareResult)
+	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+	resp := &tracespb.GetMetricsTimeSeriesResponse{
+		Series:      metricsTimeSeriesToProto(seriesData.Current),
+		Granularity: seriesData.Granularity,
+		ZeroFilled:  seriesData.ZeroFilled,
+	}
+	if seriesData.Compared {
+		resp.PreviousSeries = metricsTimeSeriesToProto(seriesData.Previous)
 	}
 
 	return connect.NewResponse(resp), nil
@@ -246,6 +249,18 @@ func metricsDashboardToProto(dashboard traceshandler.MetricsDashboardResult) *tr
 		TotalErrors:       int64(dashboard.TotalErrors),
 		TtftP50Ms:         dashboard.TtftP50Ms,
 		TtftP95Ms:         dashboard.TtftP95Ms,
+
+		TotalLlmCalls:        int64(dashboard.TotalLLMCalls),
+		TotalLlmErrors:       int64(dashboard.TotalLLMErrors),
+		LlmErrorRate:         dashboard.LLMErrorRate,
+		LlmP50LatencyMs:      dashboard.LLMP50LatencyMs,
+		LlmP95LatencyMs:      dashboard.LLMP95LatencyMs,
+		TtftSamples:          int64(dashboard.TtftSamples),
+		OutputTokensPerSec:   dashboard.OutputTokensPerSec,
+		TotalCachedTokens:    dashboard.TotalCachedTokens,
+		TotalReasoningTokens: dashboard.TotalReasoningTokens,
+		ActiveUsers:          int64(dashboard.ActiveUsers),
+		ActiveSessions:       int64(dashboard.ActiveSessions),
 	}
 }
 
@@ -260,6 +275,15 @@ func metricsDeltasToProto(current, previous traceshandler.MetricsDashboardResult
 		P95Latency: pct(current.P95LatencyMs, previous.P95LatencyMs),
 		TtftP50:    pct(current.TtftP50Ms, previous.TtftP50Ms),
 		TtftP95:    pct(current.TtftP95Ms, previous.TtftP95Ms),
+
+		P50Latency:         pct(current.P50LatencyMs, previous.P50LatencyMs),
+		P99Latency:         pct(current.P99LatencyMs, previous.P99LatencyMs),
+		LlmCalls:           pct(float64(current.TotalLLMCalls), float64(previous.TotalLLMCalls)),
+		LlmErrorRate:       pct(current.LLMErrorRate, previous.LLMErrorRate),
+		LlmP95Latency:      pct(current.LLMP95LatencyMs, previous.LLMP95LatencyMs),
+		OutputTokensPerSec: pct(current.OutputTokensPerSec, previous.OutputTokensPerSec),
+		ActiveUsers:        pct(float64(current.ActiveUsers), float64(previous.ActiveUsers)),
+		AgentTurns:         pct(float64(current.TotalAgentTurns), float64(previous.TotalAgentTurns)),
 	}
 }
 
@@ -667,8 +691,10 @@ func normalizeGranularity(g string) string {
 	switch g {
 	case "1m", "minute":
 		return "minute"
-	case "5m", "10m", "15m", "30m", "5minute":
+	case "5m", "10m", "5minute":
 		return "5minute"
+	case "15m", "30m", "15minute":
+		return "15minute"
 	case "6h", "12h", "6hour":
 		return "6hour"
 	case "1d", "7d", "30d", "day":
