@@ -45,11 +45,25 @@ func (p *Provider) Name() string {
 
 // Wire types for Cohere API v2
 type cohereMessage struct {
-	Role       string           `json:"role"`
-	Content    string           `json:"content,omitempty"`
+	Role string `json:"role"`
+	// Content is a string for text-only messages, or a list of
+	// cohereContentPart when the message carries images.
+	Content    interface{}      `json:"content,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`
 	ToolCalls  []cohereToolCall `json:"tool_calls,omitempty"`
 	ToolPlan   string           `json:"tool_plan,omitempty"`
+}
+
+// cohereContentPart is a v2 chat content block: text or image_url
+// (https://docs.cohere.com/reference/chat, https://docs.cohere.com/v2/docs/image-inputs).
+type cohereContentPart struct {
+	Type     string          `json:"type"`
+	Text     string          `json:"text,omitempty"`
+	ImageURL *cohereImageURL `json:"image_url,omitempty"`
+}
+
+type cohereImageURL struct {
+	URL string `json:"url"`
 }
 
 type cohereToolCall struct {
@@ -160,10 +174,9 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "cohere", req.Model)
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		errorMsg := "cohere error: " + string(bodyBytes)
-		return gw.ChatCompletionResponse{}, fmt.Errorf("%s", errorMsg)
+		return gw.ChatCompletionResponse{}, upstreamError(resp.StatusCode, bodyBytes)
 	}
 
 	var cohereResp cohereChatResp
@@ -270,10 +283,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "cohere", req.Model)
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		errorMsg := "cohere stream error: " + string(bodyBytes)
-		return fmt.Errorf("%s", errorMsg)
+		return upstreamError(resp.StatusCode, bodyBytes)
 	}
 
 	// Parse SSE stream
@@ -488,7 +500,7 @@ func convertMessages(msgs []gw.Message) []cohereMessage {
 			cm.Content = textContent
 		case gw.RoleUser:
 			cm.Role = "user"
-			cm.Content = textContent
+			cm.Content = userContent(m.Content, textContent)
 		case gw.RoleAssistant:
 			cm.Role = "assistant"
 			cm.Content = textContent
@@ -514,6 +526,33 @@ func convertMessages(msgs []gw.Message) []cohereMessage {
 		out = append(out, cm)
 	}
 	return out
+}
+
+// userContent keeps text-only user messages as a plain string and switches
+// to content blocks when the message has images. Cohere fetches http(s)
+// image URLs itself and accepts base64 data URLs; the gateway never
+// fetches them.
+func userContent(parts []gw.ContentPart, text string) interface{} {
+	hasImage := false
+	for _, c := range parts {
+		if c.Type == "image_url" && c.ImageURL != nil {
+			hasImage = true
+			break
+		}
+	}
+	if !hasImage {
+		return text
+	}
+	blocks := make([]cohereContentPart, 0, len(parts))
+	for _, c := range parts {
+		switch {
+		case c.Type == "text" && c.Text != nil:
+			blocks = append(blocks, cohereContentPart{Type: "text", Text: *c.Text})
+		case c.Type == "image_url" && c.ImageURL != nil:
+			blocks = append(blocks, cohereContentPart{Type: "image_url", ImageURL: &cohereImageURL{URL: *c.ImageURL}})
+		}
+	}
+	return blocks
 }
 
 // convertTools transforms gateway tool definitions to Cohere v2 format.
@@ -613,6 +652,11 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 		return gw.EmbeddingsResponse{}, err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return gw.EmbeddingsResponse{}, upstreamError(resp.StatusCode, bodyBytes)
+	}
 
 	var cohereResp struct {
 		Embeddings [][]float64 `json:"embeddings"`
