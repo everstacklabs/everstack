@@ -1,5 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ui } from '@everstack/ui'
+import { IssueSort, IssueStatus } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import { useIssues } from '@/hooks/observability/use-issues'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { nodeSnippets, otelSnippets, pythonSnippets, type Snippet } from './issue-connect-snippets'
 import { Button, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 
@@ -18,102 +22,8 @@ const {
 } = ui
 
 // Issues are auto-detected from error spans, not created by hand. This sheet
-// documents the three ways an error reaches the Issues feed: gateway-proxied
-// calls (automatic), the SDK capture helpers, and raw OpenTelemetry. The code
-// matches the real SDK surface (capture_exception / span() auto-capture).
-
-type Snippet = { label: string; lang: string; code: string }
-
-const PYTHON_SNIPPETS: Snippet[] = [
-  {
-    label: 'Install',
-    lang: 'bash',
-    code: 'pip install everstack',
-  },
-  {
-    label: 'Capture an exception',
-    lang: 'python',
-    code: `from everstack import Everstack
-
-client = Everstack(api_key="sk-...")
-
-try:
-    resp = openai.chat.completions.create(...)
-except Exception as e:
-    # Grouped by error signature into a single Issue
-    client.capture_exception(e, provider="openai", model="gpt-4o")
-    raise`,
-  },
-  {
-    label: 'Auto-capture in a span',
-    lang: 'python',
-    code: `# Any exception raised inside the span is reported automatically.
-with client.traces.span(trace_id="req-123", name="generate"):
-    resp = openai.chat.completions.create(...)`,
-  },
-]
-
-const NODE_SNIPPETS: Snippet[] = [
-  {
-    label: 'Install',
-    lang: 'bash',
-    code: 'npm install @everstack/node',
-  },
-  {
-    label: 'Capture an exception',
-    lang: 'typescript',
-    code: `import { Everstack } from "@everstack/node";
-
-const client = new Everstack({ apiKey: "sk-..." });
-
-try {
-  await openai.chat.completions.create(...);
-} catch (err) {
-  // Grouped by error signature into a single Issue
-  client.captureException(err, { provider: "openai", model: "gpt-4o" });
-  throw err;
-}`,
-  },
-  {
-    label: 'Auto-capture in a span',
-    lang: 'typescript',
-    code: `// Any error thrown inside the span is reported automatically.
-await client.traces.withSpan(
-  { traceId: "req-123", name: "generate" },
-  async () => {
-    await openai.chat.completions.create(...);
-  },
-);`,
-  },
-]
-
-const OTEL_SNIPPETS: Snippet[] = [
-  {
-    label: 'OpenTelemetry endpoint',
-    lang: 'bash',
-    code: `# Point any OpenTelemetry exporter at the public OTLP endpoint.
-# Error spans (StatusCode=Error) become Issues automatically.
-OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://gateway.everstack.ai/api/public/otel/v1/traces
-OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Bearer%20sk-...`,
-  },
-  {
-    label: 'Send a span with curl',
-    lang: 'bash',
-    code: `curl https://gateway.everstack.ai/api/public/otel/v1/traces \\
-  -H "Authorization: Bearer sk-..." \\
-  -H "Content-Type: application/json" \\
-  -d '{"resourceSpans":[{"scopeSpans":[{"spans":[{
-        "name":"openai.chat",
-        "traceId":"00000000000000000000000000000001",
-        "spanId":"051581bf3cb55c13",
-        "status":{"code":2,"message":"rate limit exceeded"},
-        "attributes":[
-          {"key":"llm.provider","value":{"stringValue":"openai"}},
-          {"key":"llm.model","value":{"stringValue":"gpt-4o"}}
-        ]
-  }]}]}]}'`,
-  },
-]
+// documents the ways an error reaches the Issues feed and checks that the
+// first SDK error arrived. The snippets live in issue-connect-snippets.ts.
 
 function CodeBlock({ code }: { code: string }) {
   const [copied, setCopied] = useState(false)
@@ -136,7 +46,7 @@ function CodeBlock({ code }: { code: string }) {
         type="button"
         onClick={copy}
         aria-label="Copy code"
-        className="absolute right-2 top-2 rounded border border-brand-main-700 bg-brand-main-800 p-1.5 text-white/50 opacity-0 transition hover:text-white/90 light:text-black/50 light:hover:text-black/90 group-hover:opacity-100"
+        className="absolute right-2 top-2 rounded border border-brand-main-700 bg-brand-main-800 p-1.5 text-white/50 opacity-0 transition hover:text-white/90 light:text-black/50 light:hover:text-black/90 group-hover:opacity-100 focus-visible:opacity-100"
       >
         <Iconify.Icon icon={copied ? 'lucide:check' : 'lucide:copy'} className="size-3.5" />
       </button>
@@ -157,8 +67,60 @@ function SnippetList({ snippets }: { snippets: Snippet[] }) {
   )
 }
 
+/** How often the sheet checks for the first SDK error while it is open. */
+const VERIFY_POLL_MS = 5_000
+const HOUR_MS = 60 * 60 * 1000
+
+/**
+ * The verify step: SDK-captured errors in the last hour, re-read while the
+ * sheet is open, so wiring up the snippet shows up here without a reload.
+ */
+function VerifyStatus({ open }: { open: boolean }) {
+  // The window is re-resolved on each poll so it keeps ending at "now".
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!open) return
+    const id = window.setInterval(() => setNow(Date.now()), VERIFY_POLL_MS)
+    return () => window.clearInterval(id)
+  }, [open])
+  const to = useMemo(() => new Date(now), [now])
+  const from = useMemo(() => new Date(now - HOUR_MS), [now])
+  const check = useIssues(
+    { from, to, statusFilter: IssueStatus.UNSPECIFIED, sdkOnly: true, limit: 100, sort: IssueSort.RECENT },
+    { enabled: open },
+  )
+  const received = (check.data?.issues ?? []).reduce((n, i) => n + Number(i.count), 0)
+  const truncated = (check.data?.total ?? 0) > (check.data?.issues.length ?? 0)
+
+  let icon = 'lucide:loader-circle'
+  let tone = 'text-white/55 light:text-black/55'
+  let text = 'Waiting for your first error...'
+  let sub = 'Run your code with one of the snippets below. This checks every few seconds.'
+  if (check.isError && !check.data) {
+    icon = 'lucide:circle-alert'
+    tone = 'text-danger'
+    text = 'Could not check for errors'
+    sub = check.error?.message ?? 'Try again in a moment.'
+  } else if (received > 0) {
+    icon = 'lucide:circle-check'
+    tone = 'text-success'
+    text = `Received ${received.toLocaleString('en-US')}${truncated ? '+' : ''} ${received === 1 ? 'error' : 'errors'} from your code in the last hour`
+    sub = 'They are grouped into issues on this page.'
+  }
+  return (
+    <div className="flex items-start gap-2.5 rounded border border-brand-main-700 bg-brand-main-800/40 px-3 py-2.5" role="status" aria-live="polite">
+      <Iconify.Icon icon={icon} className={`mt-0.5 size-4 shrink-0 ${tone} ${received === 0 && !check.isError ? 'animate-spin' : ''}`} />
+      <div className="min-w-0">
+        <div className={`text-xs font-medium ${tone}`}>{text}</div>
+        <div className="mt-0.5 text-[11px] text-white/45 light:text-black/45">{sub}</div>
+      </div>
+    </div>
+  )
+}
+
 export function IssueConnectSheet({ variant = 'cta' }: { variant?: 'topbar' | 'cta' }) {
   const [open, setOpen] = useState(false)
+  const baseUrl = getApiBaseUrl()
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
@@ -175,16 +137,19 @@ export function IssueConnectSheet({ variant = 'cta' }: { variant?: 'topbar' | 'c
         )}
       </SheetTrigger>
       <SheetContent side="right" className="flex w-full flex-col gap-0 sm:min-w-[560px]">
-        <SheetHeader>
+        {/* The header row holds the title alone: it lays its children out in
+            a row beside the close button, which squeezed the title into a
+            one-word column next to the description. */}
+        <SheetHeader className="min-w-0 flex-1 py-2.5">
           <SheetTitle>Send errors from your code</SheetTitle>
-          <SheetDescription className="mt-1 text-xs leading-relaxed text-white/55 light:text-black/55">
-            Issues are detected automatically, not created by hand. Any failed LLM call you proxy through
-            the Everstack gateway already shows up here. To report errors from code that does not go
-            through the gateway, use the SDK helpers below. Everstack groups recurring failures by their
-            error signature, so one incident becomes a single tracked Issue.
-          </SheetDescription>
         </SheetHeader>
-        <SheetBody className="flex-1 overflow-y-auto">
+        <SheetBody className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          <SheetDescription className="text-xs leading-relaxed text-white/60 light:text-black/60">
+            Failed LLM calls you proxy through the Everstack gateway already show up here. For code that does not go
+            through the gateway, report errors with the SDK. Recurring failures with the same error signature become
+            one tracked issue.
+          </SheetDescription>
+          <VerifyStatus open={open} />
           <Tabs defaultValue="python" className="w-full">
             <TabsList className="mb-4 grid w-full grid-cols-3">
               <TabsTrigger value="python">Python</TabsTrigger>
@@ -192,13 +157,13 @@ export function IssueConnectSheet({ variant = 'cta' }: { variant?: 'topbar' | 'c
               <TabsTrigger value="otel">OpenTelemetry</TabsTrigger>
             </TabsList>
             <TabsContent value="python">
-              <SnippetList snippets={PYTHON_SNIPPETS} />
+              <SnippetList snippets={pythonSnippets(baseUrl)} />
             </TabsContent>
             <TabsContent value="node">
-              <SnippetList snippets={NODE_SNIPPETS} />
+              <SnippetList snippets={nodeSnippets(baseUrl)} />
             </TabsContent>
             <TabsContent value="otel">
-              <SnippetList snippets={OTEL_SNIPPETS} />
+              <SnippetList snippets={otelSnippets(baseUrl)} />
             </TabsContent>
           </Tabs>
         </SheetBody>

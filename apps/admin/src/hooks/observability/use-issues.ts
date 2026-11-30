@@ -20,28 +20,51 @@ export const ISSUES_KEY = ['issues'] as const
 // A live window gives a new query key every step. Keeping the previous
 // rows while the next window loads stops the list from flashing back to a
 // skeleton on each step.
-export function useIssues(params: ListIssuesParams): UseQueryResult<ListIssuesResponse, Error> {
+/**
+ * Everything but the window and the page: placeholder rows are only kept
+ * while these stay the same, since under another status, search, sort or
+ * filter the previous rows would be wrong.
+ */
+function listFilterKey(params: ListIssuesParams): string {
+  return JSON.stringify([
+    params.statusFilter ?? 0,
+    params.query ?? '',
+    params.sort ?? 0,
+    params.categories ?? [],
+    params.providers ?? [],
+    params.environments ?? [],
+    params.assignee ?? '',
+    params.onlyNew ?? false,
+    params.onlySpiking ?? false,
+    params.sdkOnly ?? false,
+  ])
+}
+
+// A live window gives a new query key every step. Keeping the previous
+// rows while the next window loads stops the list from flashing back to a
+// skeleton on each step.
+export function useIssues(
+  params: ListIssuesParams,
+  options: { enabled?: boolean; refetchInterval?: number } = {},
+): UseQueryResult<ListIssuesResponse, Error> {
+  const filterKey = listFilterKey(params)
   return useQuery({
     queryKey: [
       ...ISSUES_KEY,
       'list',
       params.from?.toISOString(),
       params.to?.toISOString(),
-      params.statusFilter ?? 0,
-      params.query ?? '',
+      filterKey,
       params.limit ?? 100,
       params.offset ?? 0,
     ],
     queryFn: () => listIssues(params),
-    // Previous rows stay up only while the same status and search load for
-    // a new window or page; under another tab or search they would be wrong.
-    placeholderData: (prev, prevQuery) =>
-      prevQuery?.queryKey[4] === (params.statusFilter ?? 0) && prevQuery?.queryKey[5] === (params.query ?? '')
-        ? prev
-        : undefined,
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[4] === filterKey ? prev : undefined),
     refetchOnWindowFocus: false,
     staleTime: 30_000,
     retry: 1,
+    enabled: options.enabled,
+    refetchInterval: options.refetchInterval,
   })
 }
 

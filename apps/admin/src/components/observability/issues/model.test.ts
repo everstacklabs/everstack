@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { IssueStatus } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import {
+  assigneeFilter,
+  changeLabel,
+  changeVsPrevious,
+  hasListFilters,
+  issueSignals,
   contextSearch,
   detailView,
   formatTotal,
@@ -57,6 +62,12 @@ describe('listView', () => {
     expect(listView({ isPending: false, isError: false, data: { issues: [], statusCounts: zero } })).toBe('no-issues')
     expect(listView({ isPending: false, isError: false, data: { issues: [], statusCounts: counts } })).toBe('no-matches')
     expect(listView({ isPending: false, isError: false, data: { issues: [], statusCounts: zero }, query: 'nope' })).toBe('no-matches')
+  })
+
+  it('treats empty counts under a filter as no matches, not an empty window', () => {
+    // Status counts apply the filters, so they can be all zero while the
+    // window has issues.
+    expect(listView({ isPending: false, isError: false, data: { issues: [], statusCounts: zero }, filtered: true })).toBe('no-matches')
   })
 
   it('does not show an empty state for the previous filters while new ones load', () => {
@@ -120,13 +131,77 @@ describe('issuesContextSchema', () => {
   })
 
   it('carries only the params that mean something', () => {
-    expect(contextSearch({ range: '7d', from: 'a', to: 'b', status: 'regressed', q: '', page: 1 })).toEqual({
+    expect(
+      contextSearch({ range: '7d', from: 'a', to: 'b', status: 'regressed', q: '', page: 1, sort: 'users', provider: '', env: 'prod' }),
+    ).toEqual({
       range: '7d',
       from: undefined,
       to: undefined,
       status: 'regressed',
       q: undefined,
       page: undefined,
+      sort: 'users',
+      category: undefined,
+      provider: undefined,
+      env: 'prod',
+      assignee: undefined,
+      signal: undefined,
     })
+  })
+
+  it('defaults to the users order and drops unknown filter values', () => {
+    const parsed = issuesContextSchema.parse({ sort: 'loudest', category: 'nope', signal: 'quiet' })
+    expect(parsed.sort).toBe('users')
+    expect(parsed.category).toBeUndefined()
+    expect(parsed.signal).toBeUndefined()
+    expect(issuesContextSchema.parse({ category: 'rate_limit', signal: 'spiking' })).toMatchObject({
+      category: 'rate_limit',
+      signal: 'spiking',
+    })
+  })
+})
+
+describe('hasListFilters', () => {
+  it('counts search, dimensions and signal toggles, not the status tab', () => {
+    expect(hasListFilters({})).toBe(false)
+    expect(hasListFilters({ q: 'x' })).toBe(true)
+    expect(hasListFilters({ provider: 'openai' })).toBe(true)
+    expect(hasListFilters({ signal: 'new' })).toBe(true)
+  })
+})
+
+describe('assigneeFilter', () => {
+  it('resolves "me" in the console, since the server has no email for the caller', () => {
+    expect(assigneeFilter('me', 'a@example.com')).toBe('a@example.com')
+    expect(assigneeFilter('me', undefined)).toBe('')
+    expect(assigneeFilter('unassigned', 'a@example.com')).toBe('unassigned')
+    expect(assigneeFilter('b@example.com', undefined)).toBe('b@example.com')
+    expect(assigneeFilter(undefined, 'a@example.com')).toBe('')
+  })
+})
+
+describe('changeVsPrevious', () => {
+  it('compares against the previous window', () => {
+    expect(changeLabel(changeVsPrevious(34n, 10n, true, false))).toBe('+240%')
+    expect(changeLabel(changeVsPrevious(13, 20, true, false))).toBe('-35%')
+    expect(changeLabel(changeVsPrevious(5, 5, true, false))).toBe('no change')
+    expect(changeLabel(changeVsPrevious(320, 10, true, false))).toBe('32x')
+    expect(changeLabel(changeVsPrevious(12, 0, true, false))).toBe('up from 0')
+  })
+
+  it('shows nothing without a full previous window, or for a new issue', () => {
+    // The 30-day window: the previous one is older than retention, so 0
+    // previous events would otherwise read as "up from 0" on every row.
+    expect(changeVsPrevious(12, 0, false, false)).toEqual({ kind: 'none' })
+    expect(changeVsPrevious(12, 0, true, true)).toEqual({ kind: 'none' })
+    expect(changeVsPrevious(0, 0, true, false)).toEqual({ kind: 'none' })
+  })
+})
+
+describe('issueSignals', () => {
+  it('orders the badges as the summary strip does', () => {
+    expect(issueSignals({ isNew: true, isSpiking: true, status: IssueStatus.UNRESOLVED })).toEqual(['new', 'spiking'])
+    expect(issueSignals({ isNew: false, isSpiking: true, status: IssueStatus.REGRESSED })).toEqual(['regressed', 'spiking'])
+    expect(issueSignals({ isNew: false, isSpiking: false, status: IssueStatus.RESOLVED })).toEqual([])
   })
 })

@@ -6,7 +6,8 @@ import { ui } from '@everstack/ui'
 import { ChevronLeft, ChevronRight, User } from 'lucide-react'
 import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
 import { useIssues, useUpdateIssueStatus } from '@/hooks/observability/use-issues'
-import { IssueCategoryBadge, IssueStatusBadge } from '@/components/observability/issue-status-badge'
+import { useSession } from '@/hooks/auth/use-auth'
+import { IssueSignalBadge, IssueStatusBadge } from '@/components/observability/issue-status-badge'
 import { IssueSparkline } from '@/components/observability/issue-sparkline'
 import { IssueConnectSheet } from '@/components/observability/issue-connect-sheet'
 import { ProviderDisplay } from '@/components/providers/provider-icon'
@@ -14,18 +15,29 @@ import { formatCount } from '@/components/observability/metrics/format'
 import { timestampToMillis } from '@/components/observability/metrics/buckets'
 import { RANGE_PRESETS } from '@/components/observability/metrics/time-window'
 import {
+  IssuesFilters,
   IssuesRangeControls,
   IssuesSearchInput,
+  IssuesSortSelect,
   IssuesStatusTabs,
+  IssuesSummaryStrip,
 } from '@/components/observability/issues/issues-toolbar'
 import { IssuesErrorState, IssuesListSkeleton, IssuesPageState } from '@/components/observability/issues/issue-states'
 import { useIssuesWindow } from '@/components/observability/issues/use-issues-window'
 import {
+  CATEGORY_KEYS,
+  CLEARED_FILTERS,
   PAGE_SIZE,
+  SORT_TO_PROTO,
   STATUS_TAB_FILTER,
   STATUS_TAB_LABELS,
+  assigneeFilter,
+  changeLabel,
+  changeVsPrevious,
   contextSearch,
   formatTotal,
+  hasListFilters,
+  issueSignals,
   issuesContextSchema,
   listView,
   pageInfo,
@@ -64,6 +76,9 @@ function IssuesPage() {
   // A new filter starts from the first page.
   const filter = useCallback((patch: Partial<IssuesContext>) => update({ ...patch, page: undefined }), [update])
 
+  const session = useSession()
+  const myEmail = (session.data as { user?: { user?: { email?: string } } } | undefined)?.user?.user?.email
+
   const requestedPage = search.page ?? 1
   const list = useIssues({
     from,
@@ -72,8 +87,17 @@ function IssuesPage() {
     query: search.q,
     limit: PAGE_SIZE,
     offset: (requestedPage - 1) * PAGE_SIZE,
+    sort: SORT_TO_PROTO[search.sort],
+    categories: search.category ? [CATEGORY_KEYS[search.category]] : [],
+    providers: search.provider ? [search.provider] : [],
+    environments: search.env ? [search.env] : [],
+    assignee: assigneeFilter(search.assignee, myEmail),
+    onlyNew: search.signal === 'new',
+    onlySpiking: search.signal === 'spiking',
   })
+  const filtered = hasListFilters(search)
   const data = list.data
+  const previousComplete = data?.previousWindowComplete ?? false
   const issues = data?.issues ?? EMPTY_ISSUES
   const truncated = data?.truncated ?? false
   const page = pageInfo(data?.total ?? 0, requestedPage)
@@ -112,20 +136,28 @@ function IssuesPage() {
         render: (row) => <IssueCell row={row} />,
       },
       {
-        id: 'last',
-        header: 'Last seen',
-        width: 110,
-        maxWidth: 120,
-        headerTooltip: 'The latest event in the selected window.',
-        render: (row) => <RelativeTime ms={timestampToMillis(row.lastSeen)} />,
+        id: 'users',
+        header: 'Users',
+        width: 80,
+        maxWidth: 90,
+        align: 'right',
+        className: 'text-right',
+        headerTooltip: 'Distinct end users (user id on the trace) in the traces this issue occurred in, in the selected window.',
+        render: (row) => (
+          <div className="text-right font-mono text-sm font-semibold text-white/85 light:text-black/85" title={`${Number(row.users).toLocaleString('en-US')} users`}>
+            {Number(row.users) > 0 ? formatCount(Number(row.users)) : <span className="font-normal text-white/30 light:text-black/30">0</span>}
+          </div>
+        ),
       },
       {
-        id: 'first',
-        header: 'First seen',
+        id: 'count',
+        header: 'Events',
         width: 110,
         maxWidth: 120,
-        headerTooltip: 'The earliest event kept (30 days of retention), not just this window.',
-        render: (row) => <RelativeTime ms={timestampToMillis(row.firstSeen)} muted />,
+        align: 'right',
+        className: 'text-right',
+        headerTooltip: 'Events in the selected window, and the change against the previous window of the same length.',
+        render: (row) => <EventsCell row={row} previousComplete={previousComplete} />,
       },
       {
         id: 'trend',
@@ -149,31 +181,28 @@ function IssuesPage() {
                 to={to}
                 width={168}
                 height={32}
-                className={row.status === IssueStatus.REGRESSED ? 'text-warning/70' : 'text-white/30 light:text-black/30'}
+                className={
+                  row.isSpiking
+                    ? 'text-danger/70'
+                    : row.status === IssueStatus.REGRESSED
+                      ? 'text-warning/70'
+                      : 'text-white/30 light:text-black/30'
+                }
               />
             </div>
           )
         },
       },
       {
-        id: 'count',
-        header: 'Events',
-        width: 90,
-        maxWidth: 90,
-        align: 'right',
-        className: 'text-right',
-        headerTooltip: 'Events in the selected window.',
-        render: (row) => (
-          <div
-            className="text-right font-mono text-sm font-semibold text-white/85 light:text-black/85"
-            title={`${Number(row.count).toLocaleString('en-US')} events`}
-          >
-            {formatCount(Number(row.count))}
-          </div>
-        ),
+        id: 'last',
+        header: 'Last seen',
+        width: 110,
+        maxWidth: 120,
+        headerTooltip: 'The latest event in the selected window.',
+        render: (row) => <RelativeTime ms={timestampToMillis(row.lastSeen)} />,
       },
     ],
-    [from, to],
+    [from, to, previousComplete],
   )
 
   const view = listView({
@@ -182,6 +211,7 @@ function IssuesPage() {
     isPlaceholderData: list.isPlaceholderData,
     data,
     query: search.q,
+    filtered,
   })
   // Counts ignore the status filter, so switching tabs keeps the last ones
   // on the tabs while the new tab loads instead of blanking them. They do
@@ -189,7 +219,17 @@ function IssuesPage() {
   // same search and window.
   // Keyed by the URL's range, not the resolved window, which advances every
   // minute while live.
-  const countsKey = `${search.q ?? ''}|${search.range ?? ''}|${search.from ?? ''}|${search.to ?? ''}`
+  const countsKey = JSON.stringify([
+    search.q ?? '',
+    search.range ?? '',
+    search.from ?? '',
+    search.to ?? '',
+    search.category ?? '',
+    search.provider ?? '',
+    search.env ?? '',
+    search.assignee ?? '',
+    search.signal ?? '',
+  ])
   const lastCounts = useRef<{ key: string; counts: NonNullable<typeof data>['statusCounts'] } | undefined>(undefined)
   if (data?.statusCounts && !list.isPlaceholderData) lastCounts.current = { key: countsKey, counts: data.statusCounts }
   const counts =
@@ -219,14 +259,16 @@ function IssuesPage() {
     if (view === 'no-matches') {
       const inWindow = statusTabCount(counts, 'all')
       const statusName = STATUS_TAB_LABELS[search.status].toLowerCase()
-      const message = search.q
-        ? `No ${search.status === 'all' ? '' : `${statusName} `}issue in this window matches "${search.q}".`
+      const message = filtered
+        ? search.q
+          ? `No ${search.status === 'all' ? '' : `${statusName} `}issue in this window matches "${search.q}" and the filters.`
+          : `No ${search.status === 'all' ? '' : `${statusName} `}issue in this window matches these filters.`
         : `There are no ${statusName} issues in this window, out of ${formatTotal(inWindow, truncated)} in total.`
       return (
         <IssuesPageState icon="lucide:filter-x" title="No issues match these filters" body={message}>
-          {search.q ? (
-            <Button variant="outline" size="sm" className="h-8" onClick={() => filter({ q: undefined })}>
-              Clear search
+          {filtered ? (
+            <Button variant="outline" size="sm" className="h-8" onClick={() => filter(CLEARED_FILTERS)}>
+              Clear filters
             </Button>
           ) : (
             <Button variant="outline" size="sm" className="h-8" onClick={() => filter({ status: 'all' })}>
@@ -314,8 +356,26 @@ function IssuesPage() {
             onRefresh={refresh}
           />
         </div>
-        <div className="flex items-center justify-between gap-3">
-          <IssuesSearchInput value={search.q ?? ''} onChange={(q) => filter({ q: q || undefined })} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <IssuesSearchInput value={search.q ?? ''} onChange={(q) => filter({ q: q || undefined })} />
+            <IssuesFilters
+              search={search}
+              environments={data?.environments ?? []}
+              providers={data?.providers ?? []}
+              canFilterMine={!!myEmail}
+              onChange={filter}
+            />
+            {filtered && (
+              <button
+                type="button"
+                onClick={() => filter(CLEARED_FILTERS)}
+                className="text-xs text-white/45 underline-offset-2 hover:text-white/80 hover:underline light:text-black/45 light:hover:text-black/80"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
           <div className="flex shrink-0 items-center gap-3 text-xs text-white/35 light:text-black/35">
             {truncated && (
               <span title="The window has more issue groups than one read counts, so totals are lower bounds.">
@@ -323,9 +383,20 @@ function IssuesPage() {
               </span>
             )}
             {!win.relative && <span>Fixed window</span>}
-            {list.dataUpdatedAt > 0 && <span>Updated {new Date(list.dataUpdatedAt).toLocaleTimeString()}</span>}
+            <IssuesSortSelect value={search.sort} onChange={(sort) => filter({ sort })} />
           </div>
         </div>
+        <IssuesSummaryStrip
+          summary={!list.isPlaceholderData ? data?.summary : undefined}
+          regressed={!list.isPlaceholderData ? data?.statusCounts?.regressed : undefined}
+          truncated={truncated}
+          signal={search.signal}
+          status={search.status}
+          previousComplete={previousComplete}
+          onSignal={(signal) => filter({ signal })}
+          onStatus={(status) => filter({ status })}
+          onSort={(sort) => filter({ sort })}
+        />
       </div>
       <div className="min-h-0 flex-1 overflow-hidden">{body}</div>
     </div>
@@ -345,21 +416,35 @@ function RelativeTime({ ms, muted }: { ms: number | null; muted?: boolean }) {
 }
 
 function IssueCell({ row }: { row: Issue }) {
+  const signals = issueSignals(row)
+  const firstSeen = timestampToMillis(row.firstSeen)
   return (
     <div className="min-w-0 py-0.5 leading-tight">
       <div className="truncate text-sm font-semibold text-white/90 light:text-black/90" title={row.title || row.signature}>
         {row.title || row.signature || '(no message)'}
       </div>
       <div className="mt-1.5 flex min-w-0 items-center gap-2">
-        {/* Unresolved is the default state; only a change from it is flagged. */}
-        {row.status !== IssueStatus.UNRESOLVED && <IssueStatusBadge status={row.status} />}
-        <IssueCategoryBadge category={row.category} />
+        {signals.map((sig) => (
+          <IssueSignalBadge
+            key={sig}
+            signal={sig}
+            // First seen is only news for a new issue.
+            detail={sig === 'new' && firstSeen ? dayjs(firstSeen).fromNow() : undefined}
+          />
+        ))}
+        {/* Unresolved is the default state and regressed has its signal; only other changes are flagged. */}
+        {row.status !== IssueStatus.UNRESOLVED && row.status !== IssueStatus.REGRESSED && <IssueStatusBadge status={row.status} />}
         {row.provider && (
           <span className="flex min-w-0 items-center gap-1 text-[11px] text-white/45 light:text-black/45">
             <span className="inline-flex shrink-0 items-center [&_img]:!size-3 [&_svg]:!size-3">
               <ProviderDisplay providerName={row.provider} isActive size="sm" />
             </span>
             <span className="truncate">{[row.provider, row.model].filter(Boolean).join(' · ')}</span>
+            {row.providers.length > 1 && (
+              <span className="shrink-0 text-white/30 light:text-black/30" title={row.providers.join(', ')}>
+                +{row.providers.length - 1}
+              </span>
+            )}
           </span>
         )}
         {row.assignee && (
@@ -369,6 +454,23 @@ function IssueCell({ row }: { row: Issue }) {
           </span>
         )}
       </div>
+    </div>
+  )
+}
+
+function EventsCell({ row, previousComplete }: { row: Issue; previousComplete: boolean }) {
+  const change = changeVsPrevious(row.count, row.previousCount, previousComplete, row.isNew)
+  const label = changeLabel(change)
+  const tone =
+    change.kind === 'up' || change.kind === 'from-zero'
+      ? row.isSpiking
+        ? 'text-danger'
+        : 'text-white/55 light:text-black/55'
+      : 'text-white/35 light:text-black/35'
+  return (
+    <div className="text-right leading-tight" title={`${Number(row.count).toLocaleString('en-US')} events${previousComplete && !row.isNew ? `, ${Number(row.previousCount).toLocaleString('en-US')} in the previous window` : ''}`}>
+      <div className="font-mono text-sm font-semibold text-white/85 light:text-black/85">{formatCount(Number(row.count))}</div>
+      {label && <div className={`mt-0.5 font-mono text-[10px] ${tone}`}>{label}</div>}
     </div>
   )
 }
