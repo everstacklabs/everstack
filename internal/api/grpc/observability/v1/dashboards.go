@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"connectrpc.com/connect"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 )
@@ -86,6 +88,28 @@ func (s *Server) gate(ctx context.Context, procedure string) error {
 		return nil
 	}
 	return s.dashboardGate(ctx, procedure)
+}
+
+// dashboardInternal logs a storage failure and returns a generic error, so
+// driver text never reaches the client.
+func dashboardInternal(op string, err error) error {
+	logger.WithError(err).Error("custom dashboards: " + op)
+	return connect.NewError(connect.CodeInternal, errors.New("the dashboard could not be saved or read; try again"))
+}
+
+// hasControlChars reports characters a name or title must not hold. Postgres
+// rejects NUL outright, and the rest have no business in a label; newlines
+// and tabs are allowed where allowMultiline is set (descriptions).
+func hasControlChars(s string, allowMultiline bool) bool {
+	for _, r := range s {
+		if allowMultiline && (r == '\n' || r == '\t' || r == '\r') {
+			continue
+		}
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) dashboardsDB() error {
@@ -177,6 +201,9 @@ func validateDashboardName(name string) (string, error) {
 	if n := utf8.RuneCountInString(name); n == 0 || n > maxDashboardNameRunes {
 		return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("name must be 1 to %d characters", maxDashboardNameRunes))
 	}
+	if hasControlChars(name, false) {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("name cannot contain control characters"))
+	}
 	return name, nil
 }
 
@@ -184,6 +211,9 @@ func validateDashboardDescription(desc string) (string, error) {
 	desc = strings.TrimSpace(desc)
 	if utf8.RuneCountInString(desc) > maxDashboardDescRunes {
 		return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("description can be at most %d characters", maxDashboardDescRunes))
+	}
+	if hasControlChars(desc, true) {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("description cannot contain control characters"))
 	}
 	return desc, nil
 }
@@ -234,14 +264,14 @@ func (s *Server) ListCustomDashboards(
 		 LIMIT $3`,
 		caller.tenantID, caller.userID, maxDashboardsListed,
 	); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("list dashboards: %w", err))
+		return nil, dashboardInternal("list dashboards", err)
 	}
 
 	out := make([]*tracespb.CustomDashboard, 0, len(rows))
 	for i := range rows {
 		d, err := rows[i].toProto(caller)
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
+			return nil, dashboardInternal("read dashboard", err)
 		}
 		out = append(out, d)
 	}
@@ -283,11 +313,11 @@ func (s *Server) fetchVisibleDashboard(ctx context.Context, caller dashboardCall
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("dashboard not found"))
 	}
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get dashboard: %w", err))
+		return nil, dashboardInternal("get dashboard", err)
 	}
 	d, err := row.toProto(caller)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, dashboardInternal("read dashboard", err)
 	}
 	return d, nil
 }
@@ -317,7 +347,7 @@ func (s *Server) CreateCustomDashboard(
 	}
 	widgets, err := encodeWidgets(req.Msg.GetWidgets())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("encode widgets: %w", err))
+		return nil, dashboardInternal("encode widgets", err)
 	}
 	if err := s.dashboardsDB(); err != nil {
 		return nil, err
@@ -330,7 +360,7 @@ func (s *Server) CreateCustomDashboard(
 		`SELECT count(*) FROM custom_dashboards WHERE tenant_id = $1 AND created_by = $2`,
 		caller.tenantID, caller.userID,
 	); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("count dashboards: %w", err))
+		return nil, dashboardInternal("count dashboards", err)
 	}
 	if owned >= maxDashboardsPerUser {
 		return nil, connect.NewError(connect.CodeResourceExhausted, fmt.Errorf("you can have at most %d dashboards; delete one to create another", maxDashboardsPerUser))
@@ -344,11 +374,11 @@ func (s *Server) CreateCustomDashboard(
 		 RETURNING `+customDashboardColumns,
 		id, caller.tenantID, name, desc, widgets, dashboardLayoutVersion, req.Msg.GetShared(), caller.userID,
 	); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("insert dashboard: %w", err))
+		return nil, dashboardInternal("insert dashboard", err)
 	}
 	d, err := row.toProto(caller)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, dashboardInternal("read dashboard", err)
 	}
 	return connect.NewResponse(&tracespb.CreateCustomDashboardResponse{Dashboard: d}), nil
 }
@@ -416,7 +446,7 @@ func (s *Server) UpdateCustomDashboard(
 		}
 		widgets, err := encodeWidgets(req.Msg.GetWidgets().GetWidgets())
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("encode widgets: %w", err))
+			return nil, dashboardInternal("encode widgets", err)
 		}
 		set("widgets", widgets)
 		set("layout_version", dashboardLayoutVersion)
@@ -439,11 +469,11 @@ func (s *Server) UpdateCustomDashboard(
 		return nil, s.notOwnedError(ctx, caller, id)
 	}
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("update dashboard: %w", err))
+		return nil, dashboardInternal("update dashboard", err)
 	}
 	d, err := row.toProto(caller)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, dashboardInternal("read dashboard", err)
 	}
 	return connect.NewResponse(&tracespb.UpdateCustomDashboardResponse{Dashboard: d}), nil
 }
@@ -472,7 +502,7 @@ func (s *Server) DeleteCustomDashboard(
 		caller.tenantID, caller.userID, id, caller.admin,
 	)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("delete dashboard: %w", err))
+		return nil, dashboardInternal("delete dashboard", err)
 	}
 	if n, err := res.RowsAffected(); err == nil && n == 0 {
 		return nil, s.notOwnedError(ctx, caller, id)

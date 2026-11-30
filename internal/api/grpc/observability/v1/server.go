@@ -25,6 +25,8 @@ type Server struct {
 	dashboardGate func(ctx context.Context, procedure string) error
 }
 
+const maxObservabilityRequestBytes = 1 << 20
+
 // SetDB sets the Postgres handle custom dashboards are stored in.
 func (s *Server) SetDB(db *sqlx.DB) { s.db = db }
 
@@ -43,7 +45,10 @@ func CreateServerWithContext(ctx context.Context) *Server {
 
 // RegisterConnectServer registers the Connect RPC handler
 func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
-	return tracesconnect.NewObservabilityServiceHandler(s, opts...)
+	// Every request on this service is a small query or a dashboard of at most
+	// 24 short widgets; cap the body so one request cannot pin memory.
+	all := append([]connect.HandlerOption{connect.WithReadMaxBytes(maxObservabilityRequestBytes)}, opts...)
+	return tracesconnect.NewObservabilityServiceHandler(s, all...)
 }
 
 // FileDescriptor returns the file descriptor for this service

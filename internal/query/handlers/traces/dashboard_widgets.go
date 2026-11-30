@@ -3,6 +3,7 @@ package traces
 import (
 	"fmt"
 	"regexp"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -84,6 +85,16 @@ func ValidateDashboardWidget(w DashboardWidgetSpec) error {
 	}
 	if n := utf8.RuneCountInString(w.Title); n == 0 || n > maxWidgetTitleRunes {
 		return fmt.Errorf("title must be 1 to %d characters", maxWidgetTitleRunes)
+	}
+	for _, r := range w.Title {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("title cannot contain control characters")
+		}
+	}
+	// drill only means something on a KPI; anywhere else it is free text that
+	// would be stored and served to every viewer.
+	if w.Viz != "kpi" && w.Drill != "" {
+		return fmt.Errorf("drill is only allowed on a kpi widget")
 	}
 	switch w.Size {
 	case "", "full", "half", "third":

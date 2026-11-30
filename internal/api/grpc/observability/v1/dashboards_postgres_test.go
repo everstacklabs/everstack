@@ -331,6 +331,8 @@ func TestCustomDashboards_Postgres_AccessMatrix(t *testing.T) {
 			{Name: "ok", Widgets: []*tracespb.DashboardWidget{{Id: "a", Title: "t", Viz: "kpi", Metrics: []string{"made_up"}}}},
 			{Name: "ok", Widgets: []*tracespb.DashboardWidget{{Id: "a", Title: "t", Viz: "grouped", Metrics: []string{"request_count"}, GroupBy: "error_type"}}},
 			{Name: "ok", Widgets: []*tracespb.DashboardWidget{sampleWidgets()[0], sampleWidgets()[0]}},
+			{Name: "nul\x00name"},
+			{Name: "ok", Widgets: []*tracespb.DashboardWidget{{Id: "a", Title: "t", Viz: "stat", Stats: []string{"request_count"}, Drill: "anything"}}},
 		}
 		for i, req := range bad {
 			_, err := s.CreateCustomDashboard(alice, connect.NewRequest(req))

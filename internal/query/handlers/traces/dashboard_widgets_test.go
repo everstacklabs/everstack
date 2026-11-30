@@ -84,6 +84,8 @@ func TestValidateDashboardWidget(t *testing.T) {
 		"stat unknown":            {ID: "a", Title: "t", Viz: "stat", Stats: []string{"nope"}},
 		"stat without headline":   {ID: "a", Title: "t", Viz: "stat", Stats: []string{"llm_avg_latency_ms"}},
 		"stat with metrics":       {ID: "a", Title: "t", Viz: "stat", Metrics: []string{"request_count"}, Stats: []string{"request_count"}},
+		"drill outside kpi":       {ID: "a", Title: "t", Viz: "stat", Stats: []string{"request_count"}, Drill: strings.Repeat("x", 1<<20)},
+		"control char in title":   {ID: "a", Title: "a\x00b", Viz: "kpi", Metrics: []string{"request_count"}},
 	}
 	for name, w := range bad {
 		if err := ValidateDashboardWidget(w); err == nil {
@@ -92,7 +94,7 @@ func TestValidateDashboardWidget(t *testing.T) {
 	}
 	many := make([]DashboardWidgetSpec, MaxDashboardWidgets+1)
 	for i := range many {
-		many[i] = DashboardWidgetSpec{ID: string(rune('a' + i%26)) + string(rune('a'+i/26)), Title: "t", Viz: "kpi", Metrics: []string{"request_count"}}
+		many[i] = DashboardWidgetSpec{ID: string(rune('a'+i%26)) + string(rune('a'+i/26)), Title: "t", Viz: "kpi", Metrics: []string{"request_count"}}
 	}
 	if err := ValidateDashboardWidgets(many); err == nil {
 		t.Fatal("too many widgets accepted")
