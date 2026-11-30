@@ -135,12 +135,56 @@ func convertMessages(msgs []gw.Message) []mMessage {
 	return out
 }
 
+// mistralChunkTypes are the content chunk types Mistral's chat API accepts
+// (ContentChunk in mistralai/client-python, src/mistralai/client/models/
+// contentchunk.py at 033ba62).
+var mistralChunkTypes = map[string]bool{
+	"text": true, "image_url": true, "document_url": true, "reference": true, "file": true,
+	"thinking": true, "input_audio": true, "resource": true, "resource_link": true,
+}
+
+// mistralNativeChunk returns a part's provider-native JSON when it is a chunk
+// Mistral accepts. A part can carry another provider's native data (an
+// Anthropic thinking or redacted_thinking block, the OpenAI Responses output
+// sequence) after a fallback or a client replay; forwarding it would make
+// Mistral refuse the request. Those are dropped, with only their type logged.
+// An Anthropic thinking block shares Mistral's "thinking" type name, so a
+// thinking chunk is forwarded only in Mistral's shape, whose thinking field is
+// a list of chunks (Anthropic's is a string).
+func mistralNativeChunk(part gw.ContentPart) (json.RawMessage, bool) {
+	if part.ProviderJSON == nil || !json.Valid(*part.ProviderJSON) {
+		return nil, false
+	}
+	var header struct {
+		Type     string          `json:"type"`
+		Thinking json.RawMessage `json:"thinking"`
+	}
+	ok := json.Unmarshal(*part.ProviderJSON, &header) == nil && mistralChunkTypes[header.Type]
+	if ok && header.Type == "thinking" {
+		trimmed := bytes.TrimSpace(header.Thinking)
+		ok = len(trimmed) > 0 && trimmed[0] == '['
+	}
+	if !ok {
+		logger.WithFields("part_type", part.Type).Debug("mistral: dropping a provider-native content part Mistral does not accept")
+		return nil, false
+	}
+	return append(json.RawMessage(nil), (*part.ProviderJSON)...), true
+}
+
 func mistralOutboundContent(parts []gw.ContentPart) json.RawMessage {
+	// A part Mistral does not accept never forces the chunk form; a text
+	// part among them still goes out as text.
 	hasNativeChunks := false
 	for _, part := range parts {
-		if (part.ProviderJSON != nil && json.Valid(*part.ProviderJSON)) || (part.Type == "image_url" && part.ImageURL != nil) {
+		if part.Type == "image_url" && part.ImageURL != nil {
 			hasNativeChunks = true
 			break
+		}
+		if part.ProviderJSON != nil && json.Valid(*part.ProviderJSON) {
+			if _, ok := mistralNativeChunk(part); ok {
+				hasNativeChunks = true
+				break
+			}
 		}
 	}
 
@@ -157,8 +201,8 @@ func mistralOutboundContent(parts []gw.ContentPart) json.RawMessage {
 
 	chunks := make([]json.RawMessage, 0, len(parts))
 	for _, part := range parts {
-		if part.ProviderJSON != nil && json.Valid(*part.ProviderJSON) {
-			chunks = append(chunks, append(json.RawMessage(nil), (*part.ProviderJSON)...))
+		if native, ok := mistralNativeChunk(part); ok {
+			chunks = append(chunks, native)
 			continue
 		}
 		if part.Type == "text" && part.Text != nil {
