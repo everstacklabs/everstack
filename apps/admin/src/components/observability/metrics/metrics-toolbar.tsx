@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { ui } from '@everstack/ui'
 import { Download, RefreshCw, SlidersHorizontal } from 'lucide-react'
-import type { BoardGraphKey } from './metrics-board'
-import { BOARD_GRAPHS } from './metrics-board'
 import { Badge } from '@everstack/ui/components'
+import { GRANULARITY_LABELS, type Granularity } from './buckets'
+import { REQUEST_KINDS, REQUEST_KIND_LABELS } from './catalog'
+import { RANGE_PRESETS } from './time-window'
 
 const {
   Button,
@@ -26,7 +26,6 @@ const {
   SelectTrigger,
   SelectValue,
   Switch,
-  Tooltip,
   TooltipProvider,
 } = ui
 
@@ -34,7 +33,9 @@ export function MetricsToolbar({
   provider,
   model,
   environment,
+  kind,
   granularity,
+  granularityOptions,
   compare,
   timeRange,
   from,
@@ -42,22 +43,27 @@ export function MetricsToolbar({
   providerOptions,
   modelOptions,
   environmentOptions,
-  visibleGraphs,
+  graphs,
   lastUpdatedAt,
-  exportPayload,
+  getExportPayload,
   onProviderChange,
   onModelChange,
   onEnvironmentChange,
+  onKindChange,
   onGranularityChange,
   onCompareChange,
   onTimeRangeChange,
   onCustomRangeChange,
   onGraphToggle,
+  onRefresh,
 }: {
   provider: string
   model: string
   environment: string
-  granularity: string
+  /** A request kind, or "all". */
+  kind: string
+  granularity: Granularity
+  granularityOptions: Granularity[]
   compare: boolean
   timeRange: string
   from?: string
@@ -65,19 +71,21 @@ export function MetricsToolbar({
   providerOptions: string[]
   modelOptions: string[]
   environmentOptions: string[]
-  visibleGraphs: Record<BoardGraphKey, boolean>
+  /** The current tab's widgets, in order, with their visibility. */
+  graphs: Array<{ id: string; label: string; visible: boolean }>
   lastUpdatedAt?: number
-  exportPayload: unknown
+  getExportPayload: () => unknown
   onProviderChange: (value: string) => void
   onModelChange: (value: string) => void
   onEnvironmentChange: (value: string) => void
+  onKindChange: (value: string) => void
   onGranularityChange: (value: string) => void
   onCompareChange: (value: boolean) => void
   onTimeRangeChange: (value: string) => void
   onCustomRangeChange: (range: { start: Date; end: Date }) => void
-  onGraphToggle: (key: BoardGraphKey, value: boolean) => void
+  onGraphToggle: (id: string, value: boolean) => void
+  onRefresh: () => void
 }) {
-  const queryClient = useQueryClient()
   const [rangeOpen, setRangeOpen] = useState(false)
   const customRange =
     from && to ? { start: new Date(from), end: new Date(to) } : null
@@ -86,8 +94,8 @@ export function MetricsToolbar({
     return `${dayjs(customRange.start).format('MMM D, HH:mm')} - ${dayjs(customRange.end).format('MMM D, HH:mm')}`
   }
   const graphsCount = useMemo(
-    () => Object.values(visibleGraphs).filter(Boolean).length,
-    [visibleGraphs],
+    () => graphs.filter((g) => g.visible).length,
+    [graphs],
   )
   const lastUpdated = lastUpdatedAt
     ? new Date(lastUpdatedAt).toLocaleTimeString()
@@ -97,8 +105,15 @@ export function MetricsToolbar({
     const name = `metrics-board-${new Date().toISOString().replace(/[:.]/g, '-')}`
     let content = ''
     let mime = ''
+    const exportPayload = getExportPayload()
     if (format === 'json') {
-      content = JSON.stringify(exportPayload, null, 2)
+      // int64 proto fields are bigint, which JSON.stringify rejects.
+      content = JSON.stringify(
+        exportPayload,
+        (_key, value: unknown) =>
+          typeof value === 'bigint' ? value.toString() : value,
+        2,
+      )
       mime = 'application/json'
     } else {
       content = toCsv(exportPayload)
@@ -127,6 +142,20 @@ export function MetricsToolbar({
             {environmentOptions.map((opt) => (
               <SelectItem key={opt} value={opt}>
                 {opt}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select value={kind} onValueChange={onKindChange}>
+          <SelectTrigger className="h-8 min-w-[132px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
+            <SelectValue placeholder="All kinds" />
+          </SelectTrigger>
+          <SelectContent className="border-brand-main-600 bg-brand-main-900">
+            <SelectItem value="all">All kinds</SelectItem>
+            {REQUEST_KINDS.map((k) => (
+              <SelectItem key={k} value={k}>
+                {REQUEST_KIND_LABELS[k]}
               </SelectItem>
             ))}
           </SelectContent>
@@ -165,16 +194,11 @@ export function MetricsToolbar({
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="border-brand-main-600 bg-brand-main-900">
-            <SelectItem value="hour">Hourly</SelectItem>
-            <SelectItem value="6hour">6 hours</SelectItem>
-            <SelectItem value="day">Daily</SelectItem>
-            <Tooltip content="Metrics are pre-aggregated hourly">
-              <div>
-                <SelectItem value="minute" disabled>
-                  By minute
-                </SelectItem>
-              </div>
-            </Tooltip>
+            {granularityOptions.map((g) => (
+              <SelectItem key={g} value={g}>
+                {GRANULARITY_LABELS[g]}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
 
@@ -198,15 +222,11 @@ export function MetricsToolbar({
               </SelectTrigger>
             )}
             <SelectContent className="border-brand-main-600 bg-brand-main-900">
-              <SelectItem value="15m">15m</SelectItem>
-              <SelectItem value="6h">6h</SelectItem>
-              <SelectItem value="12h">12h</SelectItem>
-              <SelectItem value="24h">24h</SelectItem>
-              <SelectItem value="3d">3d</SelectItem>
-              <SelectItem value="7d">7d</SelectItem>
-              <SelectItem value="14d">14d</SelectItem>
-              <SelectItem value="30d">30d</SelectItem>
-              <SelectItem value="90d">90d</SelectItem>
+              {RANGE_PRESETS.map((p) => (
+                <SelectItem key={p.key} value={p.key}>
+                  {p.label}
+                </SelectItem>
+              ))}
               <SelectItem
                 value="custom"
                 onPointerDown={() => {
@@ -251,12 +271,12 @@ export function MetricsToolbar({
           >
             <DropdownMenuLabel>Visible graphs</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            {BOARD_GRAPHS.map((graph) => (
+            {graphs.map((graph) => (
               <DropdownMenuCheckboxItem
-                key={graph.key}
-                checked={visibleGraphs[graph.key]}
+                key={graph.id}
+                checked={graph.visible}
                 onCheckedChange={(checked) =>
-                  onGraphToggle(graph.key, Boolean(checked))
+                  onGraphToggle(graph.id, Boolean(checked))
                 }
               >
                 {graph.label}
@@ -287,14 +307,7 @@ export function MetricsToolbar({
         <Button
           variant="outline"
           className="h-8 w-8"
-          onClick={() =>
-            queryClient.invalidateQueries({
-              predicate: (query) =>
-                Array.isArray(query.queryKey) &&
-                typeof query.queryKey[0] === 'string' &&
-                query.queryKey[0].startsWith('metrics-'),
-            })
-          }
+          onClick={onRefresh}
           title={`Last updated ${lastUpdated}`}
         >
           <RefreshCw className="size-3.5" />

@@ -61,6 +61,8 @@ export type MetricsFilter = {
   models?: string[]
   providers?: string[]
   environments?: string[]
+  /** Request kinds (gateway, agent, workflow, sandbox, llm, other); empty means all. */
+  kinds?: string[]
 }
 
 export async function getMetricsDashboard(
@@ -78,6 +80,7 @@ export async function getMetricsDashboard(
         models: filter.models ?? [],
         providers: filter.providers ?? [],
         environments: filter.environments ?? [],
+        kinds: filter.kinds ?? [],
       },
       compare,
     },
@@ -93,6 +96,8 @@ export type TimeSeriesParams = {
   groupBy?: string
   granularity?: string
   compare?: boolean
+  /** Groups returned as their own series when grouped (server default 8, max 25). */
+  limit?: number
 }
 
 export async function getMetricsTimeSeries(
@@ -111,11 +116,13 @@ export async function getMetricsTimeSeries(
         models: params.filter.models ?? [],
         providers: params.filter.providers ?? [],
         environments: params.filter.environments ?? [],
+        kinds: params.filter.kinds ?? [],
       },
       metric: params.metric ?? 'request_count',
       groupBy: params.groupBy ?? '',
       granularity: params.granularity ?? 'hour',
       compare: params.compare ?? false,
+      limit: params.limit ?? 0,
     },
   )
   return observabilityClient.getMetricsTimeSeries(req)
@@ -145,6 +152,7 @@ export async function getMetricsBreakdown(
       models: params.filter.models ?? [],
       providers: params.filter.providers ?? [],
       environments: params.filter.environments ?? [],
+      kinds: params.filter.kinds ?? [],
     },
     metric: params.metric,
     groupBy: params.groupBy,
