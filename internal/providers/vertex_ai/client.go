@@ -32,29 +32,6 @@ type Provider struct {
 	tokenSource oauth2.TokenSource
 }
 
-type vertexPart struct {
-	Text         string                  `json:"text,omitempty"`
-	InlineData   *geminiwire.Blob        `json:"inlineData,omitempty"`
-	FileData     *geminiwire.FileData    `json:"fileData,omitempty"`
-	FunctionCall *vertexFunctionCall     `json:"functionCall,omitempty"`
-	FunctionResp *vertexFunctionResponse `json:"functionResponse,omitempty"`
-}
-
-type vertexFunctionCall struct {
-	Name string                 `json:"name"`
-	Args map[string]interface{} `json:"args,omitempty"`
-}
-
-type vertexFunctionResponse struct {
-	Name     string                 `json:"name"`
-	Response map[string]interface{} `json:"response"`
-}
-
-type vertexContent struct {
-	Role  string       `json:"role,omitempty"`
-	Parts []vertexPart `json:"parts"`
-}
-
 type vertexToolDecl struct {
 	FunctionDeclarations []vertexFuncDecl `json:"functionDeclarations,omitempty"`
 }
@@ -66,8 +43,8 @@ type vertexFuncDecl struct {
 }
 
 type vertexRequest struct {
-	SystemInstruction *vertexContent         `json:"systemInstruction,omitempty"`
-	Contents          []vertexContent        `json:"contents"`
+	SystemInstruction *geminiwire.Content    `json:"systemInstruction,omitempty"`
+	Contents          []geminiwire.Content   `json:"contents"`
 	Tools             []vertexToolDecl       `json:"tools,omitempty"`
 	ToolConfig        map[string]interface{} `json:"toolConfig,omitempty"`
 	GenerationConfig  map[string]interface{} `json:"generationConfig,omitempty"`
@@ -78,8 +55,8 @@ type vertexResponse struct {
 		FinishReason string `json:"finishReason"`
 		Content      struct {
 			Parts []struct {
-				Text         string              `json:"text,omitempty"`
-				FunctionCall *vertexFunctionCall `json:"functionCall,omitempty"`
+				Text         string                   `json:"text,omitempty"`
+				FunctionCall *geminiwire.FunctionCall `json:"functionCall,omitempty"`
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
@@ -339,7 +316,7 @@ func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]by
 	if len(req.Sampling.Stop) > 0 {
 		genConfig["stopSequences"] = req.Sampling.Stop
 	}
-	contents, system, err := convertMessages(req.Messages)
+	contents, system, err := geminiwire.Messages(req.Messages, geminiwire.Vertex)
 	if err != nil {
 		return nil, "", err
 	}
@@ -353,71 +330,6 @@ func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]by
 	body, _ := json.Marshal(vr)
 	endpoint, err := buildEndpoint(p.cfg.BaseURL, req.Model, stream)
 	return body, endpoint, err
-}
-
-// convertMessages builds contents and systemInstruction. Every system
-// message, wherever it appears, goes to systemInstruction in order (they
-// were dropped before).
-func convertMessages(msgs []gw.Message) ([]vertexContent, *vertexContent, error) {
-	out := make([]vertexContent, 0, len(msgs))
-	var system *vertexContent
-	for i, m := range msgs {
-		if m.Role == gw.RoleSystem {
-			texts, err := geminiwire.SystemText(m)
-			if err != nil {
-				return nil, nil, err
-			}
-			for _, t := range texts {
-				if system == nil {
-					system = &vertexContent{}
-				}
-				system.Parts = append(system.Parts, vertexPart{Text: t})
-			}
-			continue
-		}
-		role := convertRole(string(m.Role))
-		if m.ToolCallID != "" {
-			// functionResponse.name must match FunctionCall.name.
-			name, err := geminiwire.ToolResultName(msgs, i)
-			if err != nil {
-				return nil, nil, err
-			}
-			respData := geminiwire.ToolResultResponse(textFromParts(m.Content))
-			out = append(out, vertexContent{Role: "function", Parts: []vertexPart{{FunctionResp: &vertexFunctionResponse{Name: name, Response: respData}}}})
-			continue
-		}
-		if len(m.ToolCalls) > 0 {
-			var parts []vertexPart
-			if text := textFromParts(m.Content); text != "" {
-				parts = append(parts, vertexPart{Text: text})
-			}
-			for _, tc := range m.ToolCalls {
-				var args map[string]interface{}
-				_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
-				parts = append(parts, vertexPart{FunctionCall: &vertexFunctionCall{Name: tc.Function.Name, Args: args}})
-			}
-			out = append(out, vertexContent{Role: role, Parts: parts})
-			continue
-		}
-		var parts []vertexPart
-		for _, c := range m.Content {
-			switch {
-			case c.Type == "image_url" && c.ImageURL != nil:
-				blob, file, err := geminiwire.Image(*c.ImageURL, geminiwire.Vertex)
-				if err != nil {
-					return nil, nil, err
-				}
-				parts = append(parts, vertexPart{InlineData: blob, FileData: file})
-			case c.Text != nil:
-				parts = append(parts, vertexPart{Text: *c.Text})
-			}
-		}
-		if len(parts) == 0 {
-			parts = []vertexPart{{Text: ""}}
-		}
-		out = append(out, vertexContent{Role: role, Parts: parts})
-	}
-	return out, system, nil
 }
 
 func convertTools(tools []gw.ToolDefinition) []vertexToolDecl {
@@ -531,21 +443,4 @@ func chunkFromVertex(resp vertexResponse, model string, nextToolID int) gw.ChatR
 		chunk.Usage = &usage
 	}
 	return chunk
-}
-
-func convertRole(role string) string {
-	if role == string(gw.RoleAssistant) {
-		return "model"
-	}
-	return "user"
-}
-
-func textFromParts(parts []gw.ContentPart) string {
-	var b strings.Builder
-	for _, part := range parts {
-		if part.Text != nil {
-			b.WriteString(*part.Text)
-		}
-	}
-	return b.String()
 }

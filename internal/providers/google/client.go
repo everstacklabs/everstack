@@ -50,29 +50,6 @@ func (p *Provider) Name() string {
 
 // --- Wire types for Google Gemini API ---
 
-type geminiPart struct {
-	Text         string                  `json:"text,omitempty"`
-	InlineData   *geminiwire.Blob        `json:"inlineData,omitempty"`
-	FileData     *geminiwire.FileData    `json:"fileData,omitempty"`
-	FunctionCall *geminiFunctionCall     `json:"functionCall,omitempty"`
-	FunctionResp *geminiFunctionResponse `json:"functionResponse,omitempty"`
-}
-
-type geminiFunctionCall struct {
-	Name string                 `json:"name"`
-	Args map[string]interface{} `json:"args,omitempty"`
-}
-
-type geminiFunctionResponse struct {
-	Name     string                 `json:"name"`
-	Response map[string]interface{} `json:"response"`
-}
-
-type geminiContent struct {
-	Role  string       `json:"role,omitempty"`
-	Parts []geminiPart `json:"parts"`
-}
-
 type geminiToolDecl struct {
 	FunctionDeclarations []geminiFuncDecl `json:"functionDeclarations,omitempty"`
 }
@@ -84,9 +61,9 @@ type geminiFuncDecl struct {
 }
 
 type geminiChatReq struct {
-	SystemInstruction *geminiContent         `json:"systemInstruction,omitempty"`
+	SystemInstruction *geminiwire.Content    `json:"systemInstruction,omitempty"`
 	ToolConfig        map[string]interface{} `json:"toolConfig,omitempty"`
-	Contents          []geminiContent        `json:"contents"`
+	Contents          []geminiwire.Content   `json:"contents"`
 	Tools             []geminiToolDecl       `json:"tools,omitempty"`
 	GenerationConfig  map[string]interface{} `json:"generationConfig,omitempty"`
 }
@@ -96,8 +73,8 @@ type geminiChatResp struct {
 		FinishReason string `json:"finishReason"`
 		Content      struct {
 			Parts []struct {
-				Text         string              `json:"text,omitempty"`
-				FunctionCall *geminiFunctionCall `json:"functionCall,omitempty"`
+				Text         string                   `json:"text,omitempty"`
+				FunctionCall *geminiwire.FunctionCall `json:"functionCall,omitempty"`
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
@@ -119,101 +96,6 @@ func (r geminiChatResp) finishReason() string {
 }
 
 // --- Conversion helpers ---
-
-// convertMessages builds contents and systemInstruction. Every system
-// message, wherever it appears, goes to systemInstruction in order: the
-// field is the API's only place for system text.
-func convertMessages(msgs []gw.Message) ([]geminiContent, *geminiContent, error) {
-	out := make([]geminiContent, 0, len(msgs))
-	var system *geminiContent
-	for i, m := range msgs {
-		if m.Role == gw.RoleSystem {
-			texts, err := geminiwire.SystemText(m)
-			if err != nil {
-				return nil, nil, err
-			}
-			for _, t := range texts {
-				if system == nil {
-					system = &geminiContent{}
-				}
-				system.Parts = append(system.Parts, geminiPart{Text: t})
-			}
-			continue
-		}
-		role := convertRole(string(m.Role))
-
-		// Tool response messages. functionResponse.name must be the
-		// declared function name, resolved from the call this answers.
-		if m.ToolCallID != "" {
-			name, err := geminiwire.ToolResultName(msgs, i)
-			if err != nil {
-				return nil, nil, err
-			}
-			var textContent string
-			for _, c := range m.Content {
-				if c.Type == "text" && c.Text != nil {
-					textContent = *c.Text
-					break
-				}
-			}
-			out = append(out, geminiContent{
-				Role: "function",
-				Parts: []geminiPart{{
-					FunctionResp: &geminiFunctionResponse{
-						Name:     name,
-						Response: geminiwire.ToolResultResponse(textContent),
-					},
-				}},
-			})
-			continue
-		}
-
-		// Assistant message with tool calls
-		if len(m.ToolCalls) > 0 {
-			var parts []geminiPart
-			// Add text part if present
-			for _, c := range m.Content {
-				if c.Type == "text" && c.Text != nil && *c.Text != "" {
-					parts = append(parts, geminiPart{Text: *c.Text})
-					break
-				}
-			}
-			// Add function call parts
-			for _, tc := range m.ToolCalls {
-				var args map[string]interface{}
-				_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
-				parts = append(parts, geminiPart{
-					FunctionCall: &geminiFunctionCall{
-						Name: tc.Function.Name,
-						Args: args,
-					},
-				})
-			}
-			out = append(out, geminiContent{Role: role, Parts: parts})
-			continue
-		}
-
-		// Regular message: text and image parts in order.
-		var parts []geminiPart
-		for _, c := range m.Content {
-			switch {
-			case c.Type == "text" && c.Text != nil:
-				parts = append(parts, geminiPart{Text: *c.Text})
-			case c.Type == "image_url" && c.ImageURL != nil:
-				blob, file, err := geminiwire.Image(*c.ImageURL, geminiwire.GeminiAPI)
-				if err != nil {
-					return nil, nil, err
-				}
-				parts = append(parts, geminiPart{InlineData: blob, FileData: file})
-			}
-		}
-		if len(parts) == 0 {
-			parts = []geminiPart{{Text: ""}}
-		}
-		out = append(out, geminiContent{Role: role, Parts: parts})
-	}
-	return out, system, nil
-}
 
 func convertTools(tools []gw.ToolDefinition) []geminiToolDecl {
 	if len(tools) == 0 {
@@ -246,7 +128,7 @@ func buildRequestBody(req gw.ChatCompletionRequest) ([]byte, error) {
 	applySamplingWindow(genConfig, req.Sampling)
 	applyThinkingConfig(genConfig, req.Sampling)
 
-	contents, system, err := convertMessages(req.Messages)
+	contents, system, err := geminiwire.Messages(req.Messages, geminiwire.GeminiAPI)
 	if err != nil {
 		return nil, err
 	}
@@ -565,18 +447,6 @@ func (p *Provider) SupportsModel(model string) bool {
 		}
 	}
 	return false
-}
-
-// convertRole converts OpenAI-style roles to Gemini roles
-func convertRole(role string) string {
-	switch role {
-	case "system", "user":
-		return "user"
-	case "assistant":
-		return "model"
-	default:
-		return "user"
-	}
 }
 
 // Gemini selects functions through toolConfig rather than OpenAI tool_choice.

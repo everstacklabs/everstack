@@ -277,3 +277,36 @@ func TestStreamParallelToolCalls(t *testing.T) {
 		t.Fatalf("ids=%v finish reasons=%v error=%v", ids, finishes, err)
 	}
 }
+
+func TestParallelToolResultsReturnInCallOrder(t *testing.T) {
+	var wire map[string]any
+	srv := fakeGemini(t, 200, okUnary, &wire)
+	p := NewProvider(Config{BaseURL: srv.URL, APIKey: "k"})
+	_, err := p.Chat(context.Background(), gw.ChatCompletionRequest{Model: "gemini", Messages: []gw.Message{
+		gw.NewMessage(gw.RoleUser, gw.Text("weather")),
+		{Role: gw.RoleAssistant, ToolCalls: []gw.ToolCall{
+			{ID: "a", Function: gw.ToolCallFunction{Name: "weather", Arguments: "{}"}},
+			{ID: "b", Function: gw.ToolCallFunction{Name: "weather", Arguments: "{}"}},
+		}},
+		{Role: gw.RoleTool, ToolCallID: "b", Content: []gw.ContentPart{gw.Text("rain")}},
+		{Role: gw.RoleTool, ToolCallID: "a", Content: []gw.ContentPart{gw.Text("su"), gw.Text("n")}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := wire["contents"].([]any)
+	if len(contents) != 3 {
+		t.Fatalf("sent %d turns, want 3", len(contents))
+	}
+	turn := contents[2].(map[string]any)
+	parts := turn["parts"].([]any)
+	if turn["role"] != "user" || len(parts) != 2 {
+		t.Fatalf("result turn = %#v", turn)
+	}
+	for i, want := range []string{"sun", "rain"} {
+		response := parts[i].(map[string]any)["functionResponse"].(map[string]any)
+		if response["name"] != "weather" || response["response"].(map[string]any)["result"] != want {
+			t.Fatalf("result %d = %#v", i, response)
+		}
+	}
+}

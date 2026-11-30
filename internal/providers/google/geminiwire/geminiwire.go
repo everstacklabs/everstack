@@ -19,6 +19,7 @@ import (
 
 	"connectrpc.com/connect"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 )
 
 // Blob is Part.inlineData: base64 bytes with their MIME type.
@@ -120,29 +121,6 @@ func SystemText(m gw.Message) ([]string, error) {
 	return out, nil
 }
 
-// ToolResultName returns the declared function name for the tool result at
-// msgs[i]. FunctionResponse.name must be the function's name, and the
-// gateway's tool call ids for Gemini are synthetic (call_0, call_1, ...)
-// and repeat across turns, so the match is made against the nearest
-// preceding assistant turn that made tool calls, never the whole history.
-func ToolResultName(msgs []gw.Message, i int) (string, error) {
-	id := msgs[i].ToolCallID
-	for j := i - 1; j >= 0; j-- {
-		if msgs[j].Role != gw.RoleAssistant || len(msgs[j].ToolCalls) == 0 {
-			continue
-		}
-		for _, tc := range msgs[j].ToolCalls {
-			if tc.ID == id && tc.Function.Name != "" {
-				return tc.Function.Name, nil
-			}
-		}
-		break
-	}
-	// The id is caller-chosen and not echoed: retrypolicy still matches
-	// substrings such as "401" when classifying untyped errors.
-	return "", InvalidRequest("a tool result's tool_call_id does not match any tool call in the preceding assistant message")
-}
-
 // ToolResultResponse decodes a tool result as the functionResponse.response
 // object; non-object output is wrapped as {"result": ...}.
 func ToolResultResponse(text string) map[string]interface{} {
@@ -213,16 +191,27 @@ type PromptFeedback struct {
 // UpstreamError decodes a Google error body
 // ({"error":{"code":..,"message":..,"status":..}}) into a typed upstream
 // error carrying the HTTP status. The status string goes in Type.
-func UpstreamError(provider string, statusCode int, body []byte) *gw.UpstreamError {
+func UpstreamError(provider string, statusCode int, body []byte) error {
 	e := gw.NewUpstreamError(provider, statusCode, body)
-	if e.Type == "" {
-		var envelope struct {
-			Error struct {
-				Status string `json:"status"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(body, &envelope) == nil {
+	var envelope struct {
+		Error struct {
+			Status  string `json:"status"`
+			Details []struct {
+				Type   string `json:"@type"`
+				Reason string `json:"reason"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &envelope) == nil {
+		if e.Type == "" {
 			e.Type = envelope.Error.Status
+		}
+		if statusCode == 400 {
+			for _, detail := range envelope.Error.Details {
+				if detail.Type == "type.googleapis.com/google.rpc.ErrorInfo" && detail.Reason == "API_KEY_INVALID" {
+					return mferrors.ThrowUnauthenticated(e, detail.Reason, "Google rejected the configured API key")
+				}
+			}
 		}
 	}
 	return e
