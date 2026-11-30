@@ -37,6 +37,14 @@ func signedIn(tenant string) context.Context {
 func TestManagedFeature_ReadsThePlan(t *testing.T) {
 	SetManagedGateway(true)
 	t.Cleanup(func() { SetManagedGateway(false); SetPlanTierResolver(nil) })
+	if IsDev() {
+		// Development builds intentionally defer to the local license check.
+		enabled, applies, err := ManagedFeature(signedIn("t-free"), "custom_dashboards")
+		if enabled || applies || err != nil {
+			t.Fatalf("dev build: enabled=%v applies=%v err=%v", enabled, applies, err)
+		}
+		return
+	}
 	SetPlanTierResolver(fakeOrgResolver{
 		scopes: map[string]OrgScope{
 			"t-free":       {OrganizationID: "o1", Tier: "free"},

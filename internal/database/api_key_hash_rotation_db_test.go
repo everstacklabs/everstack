@@ -45,7 +45,7 @@ func hashRotationDB(t *testing.T) *sqlx.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close(); admin.Exec("DROP SCHEMA " + schema + " CASCADE"); admin.Close() })
-	_, err = db.Exec(`CREATE TABLE api_keys (id uuid PRIMARY KEY,name text DEFAULT '',hash text UNIQUE NOT NULL,type text DEFAULT '',sensitive_id text DEFAULT '',user_id text,org_id text,instance_id text,created_at timestamptz,updated_at timestamptz,revoked boolean,revoked_at timestamptz,surfaces text[],rate_limit_rpm integer);
+	_, err = db.Exec(`CREATE TABLE api_keys (id uuid PRIMARY KEY,name text DEFAULT '',hash text UNIQUE NOT NULL,type text DEFAULT '',sensitive_id text DEFAULT '',user_id text,org_id text,instance_id text,last_used_at timestamptz,created_at timestamptz,updated_at timestamptz,revoked boolean,revoked_at timestamptz,surfaces text[],rate_limit_rpm integer);
         CREATE TABLE agent_deployment_keys (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id text,deployment_id text,key_hash text UNIQUE,key_prefix text DEFAULT '',name text DEFAULT '',expires_at timestamptz,is_active boolean DEFAULT true,last_used_at timestamptz,created_at timestamptz DEFAULT now());`)
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +55,13 @@ func hashRotationDB(t *testing.T) *sqlx.DB {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(string(migration)); err != nil {
+		t.Fatal(err)
+	}
+	policyMigration, err := os.ReadFile("migrations/sql/postgres/api_key_policy_revision_20261130153000/up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(string(policyMigration)); err != nil {
 		t.Fatal(err)
 	}
 	return db

@@ -118,6 +118,11 @@ func (s *Server) bootstrapFromConfig() {
 		summarizerResolve := factory.SummarizerResolver(s.makeCompactSummarizerResolver())
 
 		for prov, in := range aggregated {
+			// Self-hosted YAML providers need the same key budgets as DB providers.
+			// Managed bootstrap retains its existing tenant-specific billing path.
+			if !s.isSharedMode() {
+				in.BillingMeter, in.BillingProvenance = s.providerSpendConfig(nil)
+			}
 			in.StickyKey = stickyKey                 // Set sticky key for each provider
 			in.CatalogCache = catalogCache           // Pass catalog for cost calculation
 			in.CompactConfig = compactCfg            // Same compact policy for every provider
@@ -375,6 +380,11 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 			agg = &factory.AggregatedInput{Provider: provider}
 			aggregated[provider] = agg
 		}
+
+		// Billing provenance from ownership of the configuration, never from
+		// a key row's label (and independent of whether any key rows exist,
+		// so the legacy api_key_encrypted path is classified the same way).
+		agg.BillingMeter, agg.BillingProvenance = s.providerSpendConfig(config)
 
 		// Set custom base URL if provided
 		if config.CustomBaseURL != nil && *config.CustomBaseURL != "" {

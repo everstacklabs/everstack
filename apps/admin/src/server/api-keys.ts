@@ -35,7 +35,7 @@ const transport = createServerTransport(undefined, {
     baseUrl: `${baseUrl}${connectBase}`,
     interceptors: [],
 })
-const apiKeysClient = createClientFor(ApiKeyService)(transport)
+export const apiKeysClient = createClientFor(ApiKeyService)(transport)
 
 export type CreateApiKeyParams = {
     name: string

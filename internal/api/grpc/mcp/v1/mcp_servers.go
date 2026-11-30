@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/lib/apikey"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/mcp"
 	mcppb "github.com/everstacklabs/everstack/pkg/grpc/everstack/mcp/v1"
@@ -106,7 +108,7 @@ func (s *Server) RegisterMcpServer(ctx context.Context, req *connect.Request[mcp
 	}
 
 	return connect.NewResponse(&mcppb.RegisterMcpServerResponse{
-		Server: server,
+		Server: serverForKeyPolicy(ctx, server),
 		Tools:  protoTools,
 	}), nil
 }
@@ -124,7 +126,7 @@ func (s *Server) GetMcpServer(ctx context.Context, req *connect.Request[mcppb.Ge
 		return nil, err
 	}
 
-	return connect.NewResponse(&mcppb.GetMcpServerResponse{Server: server}), nil
+	return connect.NewResponse(&mcppb.GetMcpServerResponse{Server: serverForKeyPolicy(ctx, server)}), nil
 }
 
 // ─── ListMcpServers ─────────────────────────────────────────────────
@@ -162,7 +164,7 @@ func (s *Server) ListMcpServers(ctx context.Context, req *connect.Request[mcppb.
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scan server row: %w", err))
 		}
-		servers = append(servers, srv)
+		servers = append(servers, serverForKeyPolicy(ctx, srv))
 	}
 
 	return connect.NewResponse(&mcppb.ListMcpServersResponse{Servers: servers}), nil
@@ -267,7 +269,7 @@ func (s *Server) UpdateMcpServer(ctx context.Context, req *connect.Request[mcppb
 		return nil, err
 	}
 
-	return connect.NewResponse(&mcppb.UpdateMcpServerResponse{Server: server}), nil
+	return connect.NewResponse(&mcppb.UpdateMcpServerResponse{Server: serverForKeyPolicy(ctx, server)}), nil
 }
 
 // dropFromRegistry closes this process's live connection to a tenant's server.
@@ -691,4 +693,18 @@ func buildServerConfig(id, tenantID string, name, url, transportType, authType, 
 	}
 
 	return cfg
+}
+
+// A resource read grant must not disclose credentials that can be used to call
+// tools outside this key policy. URLs and stdio arguments may themselves embed
+// secrets, so omit the entire connection configuration for scoped API keys.
+// Dashboard editors and legacy All keys retain the existing response contract.
+func serverForKeyPolicy(ctx context.Context, server *mcppb.McpServer) *mcppb.McpServer {
+	if server != nil && apikey.IsPermissionPolicy(contextkeys.GetAPIKeySurfaces(ctx)) {
+		server.AuthConfig = nil
+		server.Headers = nil
+		server.StdioConfig = nil
+		server.Url = ""
+	}
+	return server
 }
