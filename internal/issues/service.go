@@ -42,6 +42,8 @@ type Issue struct {
 	Environments []string
 	// Where is a span (or SDK observation) name the issue failed in.
 	Where string
+	// Labels are the workspace labels on the issue, sorted.
+	Labels []string
 }
 
 // IssueDetail bundles an issue with its occurrences and trend.
@@ -54,7 +56,15 @@ type IssueDetail struct {
 	Tags        []TagDistribution
 	Users       int64
 	Sessions    int64
-	Activity    []IssueActivity
+	// Activity is the legacy triage history: status changes and assignments,
+	// newest first, at most 50.
+	Activity []IssueActivity
+	// Timeline merges activity, comments and derived events, newest first,
+	// at most MaxTimeline; TimelineHasMore says entries were left out.
+	Timeline        []TimelineEntry
+	TimelineHasMore bool
+	// Stacktrace is the latest event's stack trace, scrubbed.
+	Stacktrace string
 	// Interval is the trend bucket size used: minute, hour or day.
 	Interval string
 	// PreviousWindowComplete: see ListResult.
@@ -127,6 +137,9 @@ type ListParams struct {
 	OnlySpiking bool
 	// SDKOnly: see AggQuery.SDKOnly.
 	SDKOnly bool
+	// Labels match any of their values (normalized lowercase); empty matches
+	// everything.
+	Labels []string
 }
 
 // AssigneeUnassigned is the assignee filter value for issues with nobody
@@ -223,6 +236,7 @@ func mergeIssue(a IssueAgg, st *IssueState) Issue {
 		Providers:      a.Providers,
 		Environments:   a.Environments,
 		Where:          a.Where,
+		Labels:         a.Labels,
 	}
 }
 
@@ -274,6 +288,13 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 	states, err := s.pg.GetStates(ctx, tenantID, fps)
 	if err != nil {
 		return nil, err
+	}
+	labels, err := s.pg.GetLabels(ctx, tenantID, fps)
+	if err != nil {
+		return nil, err
+	}
+	for i := range aggs {
+		aggs[i].Labels = labels[aggs[i].Fingerprint]
 	}
 	// Users are a second scan over every span in the window. They are read
 	// for every summarised group whatever the sort (counting just a page
@@ -369,8 +390,8 @@ func sortIssues(issues []Issue, by string) {
 	sort.SliceStable(issues, func(i, j int) bool { return cmp(issues[i], issues[j]) < 0 })
 }
 
-// matchesDimensions applies the category, provider, environment and assignee
-// filters.
+// matchesDimensions applies the category, provider, environment, label and
+// assignee filters.
 func matchesDimensions(iss Issue, p ListParams) bool {
 	if len(p.Categories) > 0 && !containsFold(p.Categories, iss.Category) {
 		return false
@@ -379,6 +400,9 @@ func matchesDimensions(iss Issue, p ListParams) bool {
 		return false
 	}
 	if len(p.Environments) > 0 && !anyFold(p.Environments, iss.Environments) {
+		return false
+	}
+	if len(p.Labels) > 0 && !anyFold(p.Labels, iss.Labels) {
 		return false
 	}
 	switch p.Assignee {
@@ -598,7 +622,7 @@ func zeroFillTrend(points []TrendPoint, from, to time.Time, interval string) []T
 }
 
 // GetIssue returns one issue with occurrences and trend.
-func (s *Service) GetIssue(ctx context.Context, tenantID, fingerprint string, from, to time.Time, interval string) (*IssueDetail, error) {
+func (s *Service) GetIssue(ctx context.Context, tenantID string, caller Caller, fingerprint string, from, to time.Time, interval string) (*IssueDetail, error) {
 	retention := s.retentionStart()
 	agg, err := s.ch.GetIssue(ctx, tenantID, fingerprint, from, to, retention)
 	if err != nil {
@@ -634,6 +658,11 @@ func (s *Service) GetIssue(ctx context.Context, tenantID, fingerprint string, fr
 	if agg != nil {
 		windowSignals(&iss, from, to, retention)
 	}
+	if labels, err := s.pg.GetLabels(ctx, tenantID, []string{fingerprint}); err == nil {
+		iss.Labels = labels[fingerprint]
+	} else {
+		return nil, err
+	}
 	detail := &IssueDetail{Issue: iss, Occurrences: occ, Trend: trend, Interval: interval,
 		PreviousWindowComplete: PreviousWindowComplete(from, to, retention)}
 
@@ -641,6 +670,14 @@ func (s *Service) GetIssue(ctx context.Context, tenantID, fingerprint string, fr
 	// tags / users panels; a failure in any one shouldn't sink the whole
 	// detail, so they degrade gracefully rather than erroring the request.
 	if ev, e := s.ch.LatestEvent(ctx, tenantID, fingerprint, from, to); e == nil && ev != nil {
+		// The stack trace moves out of the attributes, scrubbed, so the
+		// contexts panel never shows the raw one.
+		st := ev.Attributes[AttrStacktrace]
+		delete(ev.Attributes, AttrStacktrace)
+		if st == "" {
+			st, _ = s.ch.ExceptionEventStacktrace(ctx, tenantID, ev.TraceID, ev.SpanID, ev.Timestamp)
+		}
+		detail.Stacktrace = ScrubStacktrace(st)
 		detail.LatestEvent = ev
 		if crumbs, e2 := s.ch.Breadcrumbs(ctx, tenantID, ev.TraceID); e2 == nil {
 			detail.Breadcrumbs = crumbs
@@ -653,16 +690,14 @@ func (s *Service) GetIssue(ctx context.Context, tenantID, fingerprint string, fr
 		detail.Users, detail.Sessions = users, sessions
 		detail.Issue.Users = users
 	}
-	if acts, e := s.pg.ListActivity(ctx, tenantID, fingerprint, 50); e == nil {
-		detail.Activity = acts
-	}
+	detail.Timeline, detail.Activity, detail.TimelineHasMore = s.timeline(ctx, tenantID, fingerprint, detail.Issue, to, caller)
 
 	return detail, nil
 }
 
 // UpdateStatus persists a triage change and returns the issue as currently seen
 // over the last 7 days (so the UI reflects fresh counts after the change).
-func (s *Service) UpdateStatus(ctx context.Context, tenantID, actor string, st *IssueState) (*Issue, error) {
+func (s *Service) UpdateStatus(ctx context.Context, tenantID string, caller Caller, st *IssueState) (*Issue, error) {
 	st.TenantID = tenantID
 
 	// Capture the prior state so we can record what actually changed. A read
@@ -687,30 +722,26 @@ func (s *Service) UpdateStatus(ctx context.Context, tenantID, actor string, st *
 	}
 
 	// Triage history: log a status transition and/or an (un)assignment.
-	if actor == "" {
-		actor = "system"
-	}
+	actor := activityActor(caller)
 	// Log a transition, and also a resolve of an already resolved issue: that
 	// is resolving a regression again, which moves resolved_at.
 	if st.Status != fromStatus || (statusSent && st.Status == StatusResolved) {
-		action := st.Status
+		a := actor
+		a.Action, a.FromStatus, a.ToStatus = st.Status, fromStatus, st.Status
 		if st.Status == StatusUnresolved {
-			action = "reopened"
+			a.Action = ActionReopened
 		}
-		_ = s.pg.InsertActivity(ctx, tenantID, st.Fingerprint, IssueActivity{
-			Actor: actor, Action: action, FromStatus: fromStatus, ToStatus: st.Status,
-		})
+		_ = s.pg.InsertActivity(ctx, tenantID, st.Fingerprint, a)
 	}
 	if !sameStr(prevAssignee, st.Assignee) {
-		action, note := "assigned", ""
+		a := actor
+		a.Action = ActionAssigned
 		if st.Assignee == nil || *st.Assignee == "" {
-			action = "unassigned"
+			a.Action = ActionUnassigned
 		} else {
-			note = *st.Assignee
+			a.Note = *st.Assignee
 		}
-		_ = s.pg.InsertActivity(ctx, tenantID, st.Fingerprint, IssueActivity{
-			Actor: actor, Action: action, Note: note,
-		})
+		_ = s.pg.InsertActivity(ctx, tenantID, st.Fingerprint, a)
 	}
 	to := time.Now().UTC()
 	from := to.AddDate(0, 0, -7)
@@ -732,6 +763,9 @@ func (s *Service) UpdateStatus(ctx context.Context, tenantID, actor string, st *
 		status, assignee, resolvedAt, snooze := deriveStatus(stored, time.Time{})
 		iss = Issue{Fingerprint: st.Fingerprint, Title: st.Title, Signature: st.Signature,
 			Status: status, Assignee: assignee, ResolvedAt: resolvedAt, SnoozeUntil: snooze}
+	}
+	if labels, err := s.pg.GetLabels(ctx, tenantID, []string{st.Fingerprint}); err == nil {
+		iss.Labels = labels[st.Fingerprint]
 	}
 	return &iss, nil
 }
