@@ -589,6 +589,13 @@ func (s *Server) GetOutcomeDashboard(
 			SandboxSuccessRate:   dashboard.SandboxSuccessRate,
 			TotalEvaluations:     int64(dashboard.TotalEvaluations),
 			UniqueSessions:       int64(dashboard.UniqueSessions),
+
+			TaskCompletionSamples:      int64(dashboard.TaskCompletionSamples),
+			ToolSuccessSamples:         int64(dashboard.ToolSuccessSamples),
+			PolicyComplianceSamples:    int64(dashboard.PolicyComplianceSamples),
+			LoopHealthSamples:          int64(dashboard.LoopHealthSamples),
+			IterationEfficiencySamples: int64(dashboard.IterationEfficiencySamples),
+			SandboxSuccessSamples:      int64(dashboard.SandboxSuccessSamples),
 		},
 		Scores:            pbScores,
 		VerdictRates:      toProtoVerdictRates(dashboard.VerdictRates),

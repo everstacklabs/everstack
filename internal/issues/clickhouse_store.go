@@ -80,15 +80,25 @@ type TrendPoint struct {
 var errorStatusClause = otelstatus.IsError(otelstatus.Column)
 
 // issueSource is the unioned, tenant- and time-scoped set of error events that
-// feed the issue aggregation. It has two branches:
+// feed the issue aggregation. The window is half-open, [from, to), like every
+// other observability read.
 //
-//   1. Native OTEL error spans in otel_traces (gateway-proxied LLM failures,
-//      or any customer OTLP export).
-//   2. ERROR-level custom observations in otel_custom_observations — the spans
-//      our SDKs record via traces.span()/withSpan() (auto-captured on a thrown
-//      exception) and client.capture_exception(). This is what lets a customer
-//      "create" an issue straight from their app code without proxying through
-//      the gateway.
+// One failure usually marks a chain of spans as failed: the provider call,
+// then the gateway, agent or workflow span wrapping it. A failed span whose
+// failed child says the same thing (the same message, or the parent has none)
+// is that failure propagating, not a second one, so it is not an occurrence:
+// one failure counts once, under the span where it happened. A wrapper with a
+// message of its own ("workflow aborted after 3 retries") still counts as its
+// own issue. In prod data on 2026-11-30 every failed parent/child pair carried
+// the same message, so this only removed double counting. It has two branches:
+//
+//  1. Native OTEL error spans in otel_traces (gateway-proxied LLM failures,
+//     or any customer OTLP export).
+//  2. ERROR-level custom observations in otel_custom_observations — the spans
+//     our SDKs record via traces.span()/withSpan() (auto-captured on a thrown
+//     exception) and client.capture_exception(). This is what lets a customer
+//     "create" an issue straight from their app code without proxying through
+//     the gateway.
 //
 // Both branches project the SAME column set so the outer aggregation treats
 // them uniformly. For branch 2 we synthesize a SpanAttributes map from the
@@ -105,7 +115,15 @@ func issueSource(tenantID string, from, to time.Time) (string, []interface{}) {
 			toString(StatusCode) AS StatusCode, StatusMessage,
 			toInt64(Duration) AS Duration, SpanAttributes
 		FROM otel_traces
-		WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp <= ?`
+		WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
+			AND (TraceId, SpanId, StatusMessage) NOT IN (
+				SELECT TraceId, ParentSpanId, StatusMessage FROM otel_traces
+				WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
+					AND ParentSpanId != '')
+			AND NOT (StatusMessage = '' AND (TraceId, SpanId) IN (
+				SELECT TraceId, ParentSpanId FROM otel_traces
+				WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
+					AND ParentSpanId != ''))`
 
 	b2 := `SELECT
 			StartTime AS Timestamp, TraceId, ObservationId AS SpanId,
@@ -117,16 +135,30 @@ func issueSource(tenantID string, from, to time.Time) (string, []interface{}) {
 				map('llm.model', Model)
 			) AS SpanAttributes
 		FROM otel_custom_observations
-		WHERE Level = 'ERROR' AND TenantId = ? AND StartTime >= ? AND StartTime <= ?`
+		WHERE Level = 'ERROR' AND TenantId = ? AND StartTime >= ? AND StartTime < ?`
 
 	src := "(" + b1 + " UNION ALL " + b2 + ")"
-	args := make([]interface{}, 0, len(tenantArgs)+5)
+	args := make([]interface{}, 0, 3*len(tenantArgs)+9)
 	args = append(args, tenantArgs...) // branch 1 tenant
 	args = append(args, from, to)      // branch 1 window
-	args = append(args, tenantID)      // branch 2 tenant
-	args = append(args, from, to)      // branch 2 window
+	for i := 0; i < 2; i++ {           // branch 1 failed-children subqueries
+		args = append(args, tenantArgs...)
+		args = append(args, from, to)
+	}
+	args = append(args, tenantID) // branch 2 tenant
+	args = append(args, from, to) // branch 2 window
 	return src, args
 }
+
+// MaxListGroups caps how many issue groups one list read aggregates. Status
+// lives in Postgres, so the service filters and paginates over these groups;
+// a tenant with more distinct failures in the window sees the top ones by
+// count and the response says the total is a lower bound.
+const MaxListGroups = 2000
+
+// firstSeenLookback is how far back FirstSeen looks for an issue's earliest
+// occurrence: the raw span retention.
+const firstSeenLookback = 30 * 24 * time.Hour
 
 // ListIssues returns issue groups ranked by occurrence count for a window.
 func (s *CHStore) ListIssues(ctx context.Context, tenantID string, from, to time.Time, queryText string, limit, offset int) ([]IssueAgg, error) {
@@ -136,7 +168,7 @@ func (s *CHStore) ListIssues(ctx context.Context, tenantID string, from, to time
 		where = "positionCaseInsensitive(" + chErrorMessage + ", ?) > 0"
 		args = append(args, queryText)
 	}
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 || limit > MaxListGroups {
 		limit = 100
 	}
 	sql := fmt.Sprintf(`
@@ -323,9 +355,14 @@ type TagDistribution struct {
 	Values []TagValue
 }
 
-// distTagKeys are the attributes we surface as distributions on an issue.
-var distTagKeys = []string{
-	"llm.provider", "llm.model", "http.status_code", "error.type", "http.method",
+// distTags are the attributes surfaced as distributions on an issue: a
+// display key and the expression that reads it across attribute spellings.
+var distTags = []struct{ Key, Expr string }{
+	{"llm.provider", chProvider},
+	{"llm.model", chModel},
+	{"http.status_code", chHTTPStatus},
+	{"error.type", chErrorType},
+	{"http.method", `coalesce(nullIf(SpanAttributes['http.method'], ''), nullIf(SpanAttributes['http.request.method'], ''), '')`},
 }
 
 // LatestEvent returns the most recent error occurrence for an issue with its
@@ -380,7 +417,8 @@ func (s *CHStore) Breadcrumbs(ctx context.Context, tenantID, traceID string) ([]
 	var out []SpanCrumb
 	for rows.Next() {
 		var c SpanCrumb
-		var durNs uint64
+		// Duration is Int64 in otel_traces; scanning it as uint64 fails.
+		var durNs int64
 		if err := rows.Scan(&c.SpanID, &c.ParentSpanID, &c.Name, &c.StatusCode, &c.StatusMessage, &c.Timestamp, &durNs); err != nil {
 			return nil, fmt.Errorf("issues breadcrumbs scan: %w", err)
 		}
@@ -394,19 +432,18 @@ func (s *CHStore) Breadcrumbs(ctx context.Context, tenantID, traceID string) ([]
 // across an issue's events.
 func (s *CHStore) TagDistributions(ctx context.Context, tenantID, fingerprint string, from, to time.Time) ([]TagDistribution, error) {
 	var out []TagDistribution
-	for _, key := range distTagKeys {
+	for _, tag := range distTags {
+		key := tag.Key
 		src, srcArgs := issueSource(tenantID, from, to)
 		sql := `
-			SELECT SpanAttributes[?] AS v, toInt64(count()) AS c
-			FROM ` + src + `
-			WHERE ` + chFingerprint + ` = ? AND SpanAttributes[?] != ''
+			SELECT v, toInt64(count()) AS c
+			FROM (SELECT ` + tag.Expr + ` AS v, ` + chFingerprint + ` AS fp FROM ` + src + `)
+			WHERE fp = ? AND v != ''
 			GROUP BY v
 			ORDER BY c DESC
 			LIMIT 8`
-		// Arg order follows the SQL text: the SELECT SpanAttributes[?] key,
-		// then the union source args, then the outer WHERE (fingerprint, key).
-		qargs := append([]interface{}{key}, srcArgs...)
-		qargs = append(qargs, fingerprint, key)
+		qargs := append([]interface{}{}, srcArgs...)
+		qargs = append(qargs, fingerprint)
 
 		rows, err := s.conn.Query(ctx, sql, qargs...)
 		if err != nil {
@@ -431,18 +468,85 @@ func (s *CHStore) TagDistributions(ctx context.Context, tenantID, fingerprint st
 	return out, nil
 }
 
-// DistinctUsers counts distinct agent sessions affected by an issue (our
-// "users affected" proxy).
-func (s *CHStore) DistinctUsers(ctx context.Context, tenantID, fingerprint string, from, to time.Time) (int64, error) {
-	src, args := issueSource(tenantID, from, to)
-	args = append(args, fingerprint)
-	sql := `
-		SELECT toInt64(uniqExactIf(SpanAttributes['agent.session.id'], SpanAttributes['agent.session.id'] != ''))
-		FROM ` + src + `
-		WHERE ` + chFingerprint + ` = ?`
-	var n int64
-	if err := s.conn.QueryRow(ctx, sql, args...).Scan(&n); err != nil {
-		return 0, fmt.Errorf("issues distinct-users query: %w", err)
+// FirstSeen returns, per fingerprint, the earliest occurrence within the raw
+// span retention that ends at `to`. The list window decides which issues are
+// shown and how often they happened; first seen and age must not be clipped
+// to it, or every issue would look as old as the window.
+func (s *CHStore) FirstSeen(ctx context.Context, tenantID string, fingerprints []string, to time.Time) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(fingerprints))
+	if len(fingerprints) == 0 {
+		return out, nil
 	}
-	return n, nil
+	src, args := issueSource(tenantID, to.Add(-firstSeenLookback), to)
+	sql := fmt.Sprintf(`
+		SELECT fingerprint, min(Timestamp)
+		FROM (SELECT %s AS fingerprint, Timestamp FROM %s)
+		WHERE fingerprint IN (%s)
+		GROUP BY fingerprint`, chFingerprint, src, placeholders(len(fingerprints)))
+	for _, fp := range fingerprints {
+		args = append(args, fp)
+	}
+	rows, err := s.conn.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, fmt.Errorf("issues first-seen query: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var fp string
+		var ts time.Time
+		if err := rows.Scan(&fp, &ts); err != nil {
+			return nil, fmt.Errorf("issues first-seen scan: %w", err)
+		}
+		out[fp] = ts
+	}
+	return out, rows.Err()
+}
+
+func placeholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
+}
+
+// userExpr and sessionExpr read the end-user and session ids a span carries,
+// across the attribute spellings the Traces list understands (semconv.go).
+const userExpr = `coalesce(nullIf(SpanAttributes['trace.user_id'], ''), nullIf(SpanAttributes['user.id'], ''), nullIf(SpanAttributes['user_id'], ''), '')`
+const sessionExpr = `coalesce(nullIf(SpanAttributes['trace.session_id'], ''), nullIf(SpanAttributes['gen_ai.conversation.id'], ''), nullIf(SpanAttributes['session.id'], ''), nullIf(SpanAttributes['session_id'], ''), nullIf(SpanAttributes['agent.session.id'], ''), '')`
+
+// AffectedUsers counts the distinct end users and sessions in the traces an
+// issue occurred in. User and session ids usually sit on the root span, not
+// on the span that failed, so this reads every span of the failing traces.
+// Spans are read an hour either side of the window so a trace that started
+// before it still contributes its root.
+func (s *CHStore) AffectedUsers(ctx context.Context, tenantID, fingerprint string, from, to time.Time) (users, sessions int64, err error) {
+	src, srcArgs := issueSource(tenantID, from, to)
+	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+	sql := `
+		SELECT
+			toInt64(uniqExactIf(u, u != '')),
+			toInt64(uniqExactIf(sid, sid != ''))
+		FROM (
+			SELECT ` + userExpr + ` AS u, ` + sessionExpr + ` AS sid
+			FROM otel_traces
+			WHERE ` + tenantClause + `
+				AND Timestamp >= ? AND Timestamp < ?
+				AND TraceId IN (SELECT TraceId FROM ` + src + ` WHERE ` + chFingerprint + ` = ?)
+			UNION ALL
+			SELECT ` + userExpr + ` AS u, ` + sessionExpr + ` AS sid
+			FROM ` + src + `
+			WHERE ` + chFingerprint + ` = ?
+		)`
+	// The second branch covers SDK-captured errors, whose trace may exist only
+	// in otel_custom_observations (their metadata is the attribute map).
+	args := append([]interface{}{}, tenantArgs...)
+	args = append(args, from.Add(-time.Hour), to.Add(time.Hour))
+	args = append(args, srcArgs...)
+	args = append(args, fingerprint)
+	args = append(args, srcArgs...)
+	args = append(args, fingerprint)
+	if err := s.conn.QueryRow(ctx, sql, args...).Scan(&users, &sessions); err != nil {
+		return 0, 0, fmt.Errorf("issues affected-users query: %w", err)
+	}
+	return users, sessions, nil
 }

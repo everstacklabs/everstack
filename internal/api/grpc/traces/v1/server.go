@@ -2536,6 +2536,9 @@ func (s *Server) DeleteScore(
 	}
 
 	if err := s.scoreRecorder.Delete(ctx, scoreID, traceID); err != nil {
+		if errors.Is(err, scores.ErrScoreNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
 		logger.WithFields("score_id", scoreID, "trace_id", traceID, "error", err.Error()).Error("failed to delete score")
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete score: %w", err))
 	}

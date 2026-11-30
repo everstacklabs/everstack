@@ -19,13 +19,29 @@ import (
 // in SQL, so they always agree with each other.
 
 // chErrorMessage is the raw error text for an error span: the span status
-// message, falling back to common exception/error attributes.
-const chErrorMessage = `coalesce(nullIf(StatusMessage, ''), nullIf(SpanAttributes['exception.message'], ''), nullIf(SpanAttributes['error.message'], ''), 'unknown error')`
+// message, falling back to common exception/error attributes. A span that
+// failed without any message is named after what failed instead of being
+// lumped into one "unknown error" group: "<span>: <error type> (HTTP <code>)",
+// "<span> failed (HTTP <code>)" or "<span> failed". Spans that do carry a
+// message keep the exact text they always had, so their fingerprints (and the
+// triage state keyed by them) do not change.
+const chErrorMessage = `coalesce(nullIf(StatusMessage, ''), nullIf(SpanAttributes['exception.message'], ''), nullIf(SpanAttributes['error.message'], ''), ` + chFallbackTitle + `)`
+
+// chErrorType and chHTTPStatus read the error class and HTTP status a span
+// recorded, across the OTel attribute spellings we ingest.
+const chErrorType = `coalesce(nullIf(SpanAttributes['error.type'], ''), nullIf(SpanAttributes['exception.type'], ''), '')`
+const chHTTPStatus = `coalesce(nullIf(SpanAttributes['http.status_code'], ''), nullIf(SpanAttributes['http.response.status_code'], ''), '')`
+
+const chFallbackTitle = `concat(if(SpanName = '', 'span', SpanName), ` +
+	`if(` + chErrorType + ` != '', concat(': ', ` + chErrorType + `), ' failed'), ` +
+	`if(` + chHTTPStatus + ` != '', concat(' (HTTP ', ` + chHTTPStatus + `, ')'), ''))`
 
 // chProvider / chModel resolve the LLM provider and model across the naming
-// conventions we ingest (Everstack-native, OTel gen_ai, OpenInference).
-const chProvider = `coalesce(nullIf(SpanAttributes['llm.provider'], ''), nullIf(SpanAttributes['gen_ai.system'], ''), '')`
-const chModel = `coalesce(nullIf(SpanAttributes['llm.model'], ''), nullIf(SpanAttributes['gen_ai.response.model'], ''), nullIf(SpanAttributes['gen_ai.request.model'], ''), '')`
+// conventions we ingest (Everstack-native, OTel gen_ai, OpenInference, the
+// gateway's provider spans). Same alias lists as the Traces list
+// (internal/query/handlers/traces/semconv.go).
+const chProvider = `coalesce(nullIf(SpanAttributes['llm.provider'], ''), nullIf(SpanAttributes['gen_ai.provider.name'], ''), nullIf(SpanAttributes['gen_ai.system'], ''), nullIf(SpanAttributes['provider'], ''), nullIf(SpanAttributes['model.provider'], ''), '')`
+const chModel = `coalesce(nullIf(SpanAttributes['llm.model'], ''), nullIf(SpanAttributes['gen_ai.response.model'], ''), nullIf(SpanAttributes['gen_ai.request.model'], ''), nullIf(SpanAttributes['llm.model_name'], ''), nullIf(SpanAttributes['llm.request.model'], ''), nullIf(SpanAttributes['model'], ''), '')`
 
 // chSignature mirrors NormalizeSignature: strip uuids, hex, numbers, paths and
 // quoted strings, collapse whitespace, lowercase. Order matters (uuid before
@@ -45,15 +61,19 @@ const chFingerprint = `lower(hex(cityHash64(` + chSignature + `)))`
 
 // chCategory is an LLM-aware classification of the failure, as a lowercase
 // string matching the IssueCategory enum suffixes.
+//
+// The error type and HTTP status are read alongside the message, so a span
+// whose title is the fallback ("provider.openai.chat: upstream_5xx") is
+// classified as well as one with a message.
 const chCategory = `multiIf(` +
-	`positionCaseInsensitive(` + chErrorMessage + `, 'rate limit') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '429') > 0 OR SpanAttributes['error.type'] = 'rate_limit', 'rate_limit', ` +
+	`positionCaseInsensitive(` + chErrorMessage + `, 'rate limit') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'rate_limit') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '429') > 0 OR ` + chHTTPStatus + ` = '429' OR SpanAttributes['error.type'] = 'rate_limit', 'rate_limit', ` +
 	`positionCaseInsensitive(` + chErrorMessage + `, 'context length') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'context_length') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'maximum context') > 0, 'context_length', ` +
 	`positionCaseInsensitive(` + chErrorMessage + `, 'guardrail') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'content filter') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'moderation') > 0, 'guardrail_block', ` +
-	`positionCaseInsensitive(` + chErrorMessage + `, 'timeout') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'deadline') > 0, 'timeout', ` +
-	`positionCaseInsensitive(` + chErrorMessage + `, 'unauthorized') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '401') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '403') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'api key') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'api-key') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'authentication') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'invalid key') > 0, 'auth', ` +
+	`positionCaseInsensitive(` + chErrorMessage + `, 'timeout') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'timed out') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'deadline') > 0 OR ` + chHTTPStatus + ` IN ('408', '504'), 'timeout', ` +
+	`positionCaseInsensitive(` + chErrorMessage + `, 'unauthorized') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '401') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '403') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'api key') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'api-key') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'authentication') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'invalid key') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'auth_error') > 0 OR ` + chHTTPStatus + ` IN ('401', '403'), 'auth', ` +
 	`positionCaseInsensitive(` + chErrorMessage + `, 'tool') > 0, 'tool_error', ` +
 	`positionCaseInsensitive(` + chErrorMessage + `, 'parse') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'json') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'unmarshal') > 0, 'parse_error', ` +
-	`positionCaseInsensitive(` + chErrorMessage + `, '500') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '502') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '503') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'internal server') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'overloaded') > 0, 'provider_5xx', ` +
+	`positionCaseInsensitive(` + chErrorMessage + `, '500') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '502') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '503') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'internal server') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'overloaded') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '5xx') > 0 OR (startsWith(` + chHTTPStatus + `, '5') AND (SpanName LIKE 'provider.%' OR ` + chProvider + ` != '')), 'provider_5xx', ` +
 	`'other')`
 
 // ─── Go mirror (for tests + host-side use) ───────────────────────────
@@ -93,22 +113,22 @@ func Classify(msg string) string {
 	m := strings.ToLower(msg)
 	contains := func(needle string) bool { return strings.Contains(m, needle) }
 	switch {
-	case contains("rate limit") || contains("429"):
+	case contains("rate limit") || contains("rate_limit") || contains("429"):
 		return "rate_limit"
 	case contains("context length") || contains("context_length") || contains("maximum context"):
 		return "context_length"
 	case contains("guardrail") || contains("content filter") || contains("moderation"):
 		return "guardrail_block"
-	case contains("timeout") || contains("deadline"):
+	case contains("timeout") || contains("timed out") || contains("deadline"):
 		return "timeout"
 	case contains("unauthorized") || contains("401") || contains("403") || contains("api key") ||
-		contains("api-key") || contains("authentication") || contains("invalid key"):
+		contains("api-key") || contains("authentication") || contains("invalid key") || contains("auth_error"):
 		return "auth"
 	case contains("tool"):
 		return "tool_error"
 	case contains("parse") || contains("json") || contains("unmarshal"):
 		return "parse_error"
-	case contains("500") || contains("502") || contains("503") || contains("internal server") || contains("overloaded"):
+	case contains("500") || contains("502") || contains("503") || contains("internal server") || contains("overloaded") || contains("5xx"):
 		return "provider_5xx"
 	default:
 		return "other"
