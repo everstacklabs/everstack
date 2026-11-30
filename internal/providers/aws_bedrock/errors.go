@@ -9,6 +9,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/smithy-go"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 )
 
 // upstreamError is a Bedrock failure as a typed gateway upstream error. It
@@ -67,7 +68,12 @@ func typedError(provider string, err error) error {
 	if up.Message == "" {
 		up.Message = http.StatusText(status)
 	}
-	return &upstreamError{UpstreamError: up, cause: err}
+	wrapped := &upstreamError{UpstreamError: up, cause: err}
+	switch up.Code {
+	case "ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId", "UnrecognizedClientException":
+		return mferrors.ThrowUnauthenticated(wrapped, up.Code, "Bedrock rejected the configured credential")
+	}
+	return wrapped
 }
 
 // invalidRequest reports a request the adapter cannot translate for

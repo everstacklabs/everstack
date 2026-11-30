@@ -30,12 +30,26 @@ func NewProvider(cfg Config) (*Provider, error) {
 		return &Provider{cfg: cfg, client: cfg.Client}, nil
 	}
 
-	awsCfg, err := awsconfig.LoadDefaultConfig(context.Background(), awsconfig.WithRegion(cfg.Region))
-	if err != nil {
-		return nil, fmt.Errorf("load aws config: %w", err)
+	var awsCfg aws.Config
+	var explicit func(*bedrockruntime.Options)
+	var err error
+	if cfg.Credential == "" {
+		awsCfg, err = awsconfig.LoadDefaultConfig(context.Background(), awsconfig.WithRegion(cfg.Region))
+		if err != nil {
+			return nil, fmt.Errorf("load aws config: %w", err)
+		}
+	} else {
+		awsCfg.Region = cfg.Region
+		explicit, err = credentialOptions(strings.TrimSpace(cfg.Credential), awsCfg)
+		if err != nil {
+			return nil, err
+		}
 	}
-
 	client := bedrockruntime.NewFromConfig(awsCfg, func(o *bedrockruntime.Options) {
+		// Apply after the SDK's environment bearer-token resolution.
+		if explicit != nil {
+			explicit(o)
+		}
 		if strings.TrimSpace(cfg.BaseURL) != "" {
 			o.BaseEndpoint = aws.String(strings.TrimRight(cfg.BaseURL, "/"))
 		}
