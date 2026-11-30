@@ -218,12 +218,16 @@ func (p *Provider) buildConverseInput(req gw.ChatCompletionRequest) (*bedrockrun
 	if err != nil {
 		return nil, err
 	}
+	tools, err := toolConfig(req.Tools, req.ToolChoice, messages)
+	if err != nil {
+		return nil, err
+	}
 	return &bedrockruntime.ConverseInput{
 		ModelId:         aws.String(req.Model),
 		Messages:        messages,
 		System:          system,
 		InferenceConfig: inferenceConfig(req.Sampling),
-		ToolConfig:      toolConfig(req.Tools, req.ToolChoice, messages),
+		ToolConfig:      tools,
 		RequestMetadata: stringMap(req.Metadata),
 	}, nil
 }
@@ -233,12 +237,16 @@ func (p *Provider) buildConverseStreamInput(req gw.ChatCompletionRequest) (*bedr
 	if err != nil {
 		return nil, err
 	}
+	tools, err := toolConfig(req.Tools, req.ToolChoice, messages)
+	if err != nil {
+		return nil, err
+	}
 	return &bedrockruntime.ConverseStreamInput{
 		ModelId:         aws.String(req.Model),
 		Messages:        messages,
 		System:          system,
 		InferenceConfig: inferenceConfig(req.Sampling),
-		ToolConfig:      toolConfig(req.Tools, req.ToolChoice, messages),
+		ToolConfig:      tools,
 		RequestMetadata: stringMap(req.Metadata),
 	}, nil
 }
@@ -374,12 +382,17 @@ func inferenceConfig(s gw.SamplingParams) *bedrocktypes.InferenceConfiguration {
 // toolConfig builds the Converse toolConfig, with tool_choice mapped to
 // auto, any or tool. Converse has no "none" choice
 // (https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ToolChoice.html),
-// so "none" omits the tools; when the history already holds toolUse or
-// toolResult blocks the tools stay declared (with no choice) so that
-// history remains valid.
-func toolConfig(tools []gw.ToolDefinition, choice interface{}, history []bedrocktypes.Message) *bedrocktypes.ToolConfiguration {
+// so "none" omits the tools. A history requiring tool declarations
+// cannot be combined with that choice.
+func toolConfig(tools []gw.ToolDefinition, choice interface{}, history []bedrocktypes.Message) (*bedrocktypes.ToolConfiguration, error) {
+	if choice == "none" {
+		if hasToolBlocks(history) {
+			return nil, invalidRequest("Bedrock cannot disable tool calls while replaying tool history")
+		}
+		return nil, nil
+	}
 	if len(tools) == 0 {
-		return nil
+		return nil, nil
 	}
 	var toolChoice bedrocktypes.ToolChoice
 	switch c := choice.(type) {
@@ -389,10 +402,6 @@ func toolConfig(tools []gw.ToolDefinition, choice interface{}, history []bedrock
 			toolChoice = &bedrocktypes.ToolChoiceMemberAuto{}
 		case "required":
 			toolChoice = &bedrocktypes.ToolChoiceMemberAny{}
-		case "none":
-			if !hasToolBlocks(history) {
-				return nil
-			}
 		}
 	case map[string]interface{}:
 		if fn, ok := c["function"].(map[string]interface{}); ok {
@@ -410,7 +419,7 @@ func toolConfig(tools []gw.ToolDefinition, choice interface{}, history []bedrock
 		}})
 	}
 	out.ToolChoice = toolChoice
-	return out
+	return out, nil
 }
 
 func hasToolBlocks(messages []bedrocktypes.Message) bool {

@@ -79,3 +79,26 @@ func TestCohereSendsImageParts(t *testing.T) {
 		}
 	}
 }
+
+func TestCohereEmbedFloatResponse(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{`{"embeddings":{"float":[[0.25,0.5]]}}`, true},
+		{`{"embeddings":[[0.25,0.5]]}`, true},
+		{`{}`, false}, {`{"embeddings":{"float":[[]]}}`, false},
+	} {
+		p := fakeCohere(t, 200, tc.body, nil)
+		resp, err := p.Embed(context.Background(), gw.EmbeddingsRequest{Model: "embed-v4.0", Input: "hello"})
+		if !tc.valid {
+			if err == nil {
+				t.Errorf("accepted empty vector: %s", tc.body)
+			}
+			continue
+		}
+		if err != nil || len(resp.Embedding) != 2 || resp.Embedding[0] != 0.25 || resp.Embedding[1] != 0.5 {
+			t.Errorf("%s: embedding=%v err=%v", tc.body, resp.Embedding, err)
+		}
+	}
+}

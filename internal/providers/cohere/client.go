@@ -637,13 +637,17 @@ func firstNonEmpty(vals ...string) string {
 // Embed generates embeddings using Cohere
 func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
 	cohereReq := map[string]interface{}{
-		"texts":      []string{req.Input},
-		"model":      req.Model,
-		"input_type": "search_document",
+		"texts":           []string{req.Input},
+		"model":           req.Model,
+		"input_type":      "search_document",
+		"embedding_types": []string{"float"},
 	}
 
 	body, _ := json.Marshal(cohereReq)
-	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/v2/embed", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/v2/embed", bytes.NewReader(body))
+	if err != nil {
+		return gw.EmbeddingsResponse{}, err
+	}
 	httpReq.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
 	httpReq.Header.Set("Content-Type", "application/json")
 
@@ -659,17 +663,28 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	}
 
 	var cohereResp struct {
-		Embeddings [][]float64 `json:"embeddings"`
+		Embeddings json.RawMessage `json:"embeddings"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&cohereResp); err != nil {
 		return gw.EmbeddingsResponse{}, err
 	}
-
-	if len(cohereResp.Embeddings) > 0 {
-		return gw.EmbeddingsResponse{Embedding: cohereResp.Embeddings[0]}, nil
+	var typed struct {
+		Float [][]float64 `json:"float"`
 	}
-
-	return gw.EmbeddingsResponse{Embedding: []float64{}}, nil
+	raw := cohereResp.Embeddings
+	if len(raw) > 0 && raw[0] == '[' {
+		// Preserve compatibility with endpoints returning the legacy array.
+		err = json.Unmarshal(raw, &typed.Float)
+	} else if len(raw) > 0 {
+		err = json.Unmarshal(raw, &typed)
+	}
+	if err != nil {
+		return gw.EmbeddingsResponse{}, err
+	}
+	if len(typed.Float) != 1 || len(typed.Float[0]) == 0 {
+		return gw.EmbeddingsResponse{}, fmt.Errorf("cohere embed expected one nonempty float vector")
+	}
+	return gw.EmbeddingsResponse{Embedding: typed.Float[0]}, nil
 }
 
 // SupportsModel checks if a model is supported

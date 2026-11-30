@@ -156,3 +156,18 @@ func TestBedrockErrorsAreTyped(t *testing.T) {
 		}
 	}
 }
+
+func TestNoneWithToolHistory(t *testing.T) {
+	p := &Provider{}
+	req := gw.ChatCompletionRequest{Tools: weatherTool, ToolChoice: "none", Messages: []gw.Message{
+		{Role: gw.RoleAssistant, ToolCalls: []gw.ToolCall{{ID: "call", Function: gw.ToolCallFunction{Name: "get_weather", Arguments: "{}"}}}},
+		{Role: gw.RoleTool, ToolCallID: "call", Content: []gw.ContentPart{gw.Text("sun")}},
+	}}
+	_, unary := p.buildConverseInput(req)
+	_, stream := p.buildConverseStreamInput(req)
+	for _, err := range []error{unary, stream} {
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("expected unsupported choice, got %v", err)
+		}
+	}
+}

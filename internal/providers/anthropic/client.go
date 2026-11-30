@@ -3,6 +3,7 @@ package anthropic
 import (
 	"bufio"
 	"bytes"
+	"connectrpc.com/connect"
 	"context"
 	"encoding/json"
 	"errors"
@@ -313,7 +314,7 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 		if m.Role == gw.RoleSystem {
 			for _, c := range m.Content {
 				if c.Type != "text" {
-					return messagesReq{}, fmt.Errorf("anthropic system messages accept text only, got %q content", c.Type)
+					return messagesReq{}, connect.NewError(connect.CodeInvalidArgument, errors.New("anthropic system messages accept text only"))
 				}
 				if c.Text != nil && *c.Text != "" {
 					out.System = append(out.System, claudeContent{Type: "text", Text: *c.Text})
@@ -621,6 +622,13 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 
 	return gw.NewChatResponse(out.ID, req.Model, []gw.Choice{choice}, usage), nil
+}
+
+var streamErrorStatus = map[string]int{
+	"invalid_request_error": 400, "authentication_error": 401, "billing_error": 402,
+	"permission_error": 403, "not_found_error": 404, "conflict_error": 409,
+	"request_too_large": 413, "rate_limit_error": 429, "api_error": 500,
+	"timeout_error": 504, "overloaded_error": 529,
 }
 
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
@@ -935,12 +943,16 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 			case "message_stop":
 				return nil
 			case "error":
-				if errObj, ok := m["error"].(map[string]any); ok {
-					if msg, ok := errObj["message"].(string); ok {
-						return fmt.Errorf("anthropic stream error: %s", msg)
-					}
+				detail, _ := m["error"].(map[string]any)
+				kind, _ := detail["type"].(string)
+				// Anthropic can deliver an error event after the HTTP 200 headers.
+				if status, ok := streamErrorStatus[kind]; ok {
+					return gw.NewUpstreamError(p.Name(), status, []byte(payload))
 				}
-				return fmt.Errorf("anthropic stream error")
+				if message, ok := detail["message"].(string); ok {
+					return fmt.Errorf("anthropic stream error: %s", message)
+				}
+				return errors.New("anthropic stream error")
 			}
 		}
 		if err != nil {

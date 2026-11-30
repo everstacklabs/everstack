@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"connectrpc.com/connect"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -75,8 +76,8 @@ func TestToClaudeRejectsNonTextSystemContent(t *testing.T) {
 		gw.NewMessage(gw.RoleSystem, gw.ImageURL("data:image/png;base64,aW1hZ2U=")),
 		gw.NewMessage(gw.RoleUser, gw.Text("hi")),
 	}})
-	if err == nil {
-		t.Fatal("expected an error for an image in a system message")
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("expected invalid argument for a system image, got %v", err)
 	}
 }
 
@@ -176,5 +177,19 @@ func TestClaudeUpstreamErrorsAreTyped(t *testing.T) {
 				t.Fatalf("status %d stream=%v: got %+v", status, stream, up)
 			}
 		}
+	}
+}
+
+func TestStreamErrorBeforeFirstOutput(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("event: error\ndata: " + `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}` + "\n\n"))
+	}))
+	defer srv.Close()
+	p := NewProvider(Config{BaseURL: srv.URL, APIKey: "k"})
+	err := p.ChatStream(context.Background(), gw.ChatCompletionRequest{Model: "claude", Messages: []gw.Message{gw.NewMessage(gw.RoleUser, gw.Text("hi"))}}, func(gw.ChatResponseChunk) error { t.Fatal("unexpected output"); return nil })
+	up, ok := gw.AsUpstreamError(err)
+	if !ok || up.StatusCode != 529 || up.Type != "overloaded_error" || up.Message != "busy" {
+		t.Fatalf("unexpected stream error: %v", err)
 	}
 }
