@@ -271,7 +271,8 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) (context.Context, error) {
 	// A forwarded identity is signed by this process, never copied from a client.
 	if identity, ok := internalauth.GatewayKeyIdentity(hdr); ok {
-		if !contextkeys.HostScopeAdmitsTenant(ctx, identity.TenantID) || tenantlive.Deleted(identity.TenantID) {
+		if !contextkeys.HostScopeAdmitsTenant(ctx, identity.TenantID) || tenantlive.Deleted(identity.TenantID) ||
+			tenantlive.Moderated(identity.TenantID, identity.KeyID, "") {
 			return ctx, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 		}
 		ctx = contextkeys.WithAuthenticatedAPIKeyID(ctx, identity.TenantID, identity.Hash, identity.KeyID)
@@ -391,9 +392,10 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 			correlationID,
 		)
 	}
-	// A key of a deleted managed instance stops working, even while its
-	// positive answer is still cached (tenantlive, managed gateways only).
-	if valid && tenantlive.Deleted(orgID) {
+	// A key of a deleted managed instance, a suspended organisation or a
+	// banned user stops working, even while its positive answer is still
+	// cached (tenantlive, managed gateways only).
+	if valid && (tenantlive.Deleted(orgID) || tenantlive.Moderated(orgID, keyID, "")) {
 		valid = false
 	}
 	// A valid key on another tenant's hostname is answered exactly like an

@@ -312,9 +312,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Cache fast-path
 		cacheStart := time.Now()
 		if orgID, keyID, surfaces, rpm, valid, hit := i.lookupCache(hash); hit {
-			// A key of a deleted managed instance stops working even while
-			// its positive answer is cached (managed gateways only).
-			if valid && tenantlive.Deleted(orgID) {
+			// A key of a deleted managed instance, a suspended organisation
+			// or a banned user stops working even while its positive answer
+			// is cached (managed gateways only).
+			if valid && (tenantlive.Deleted(orgID) || tenantlive.Moderated(orgID, keyID, "")) {
 				valid = false
 			}
 			// A valid key on another tenant's hostname is answered exactly
@@ -381,7 +382,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
-		var resolvedOrgID, resolvedKeyID string
+		var resolvedOrgID, resolvedKeyID, resolvedUserID string
 		var surfaces []string
 		var rpm *int
 		if qr, ok := resp.(*query.Response); ok {
@@ -392,6 +393,9 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			}
 			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
 				resolvedKeyID = rm.ID
+				if rm.UserID != nil {
+					resolvedUserID = *rm.UserID
+				}
 				surfaces = rm.Surfaces
 				rpm = rm.RateLimitRPM
 				if rm.InstanceID != nil && *rm.InstanceID != "" {
@@ -406,6 +410,13 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			}
 			if tenantlive.Deleted(resolvedOrgID) {
 				i.rememberCache(hash, false, "", "", nil)
+				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
+				return
+			}
+			// A suspended organisation's or a banned user's key. Not cached
+			// as invalid, so lifting the ban or suspension applies at once;
+			// the revoke sweep makes the refusal permanent within a minute.
+			if tenantlive.Moderated(resolvedOrgID, resolvedKeyID, resolvedUserID) {
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
