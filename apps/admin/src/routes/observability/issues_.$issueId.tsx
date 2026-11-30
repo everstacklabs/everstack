@@ -329,7 +329,15 @@ function activityText(a: IssueActivity): string {
   }
 }
 
-function Activity({ activity }: { activity: IssueActivity[] }) {
+// actorLabel names who made a triage change. The server records the user id;
+// the console only knows its own, so others read as "A teammate".
+function actorLabel(actor: string, myUserId: string | undefined): string {
+  if (!actor || actor === 'system') return 'System'
+  if (myUserId && actor === myUserId) return 'You'
+  return 'A teammate'
+}
+
+function Activity({ activity, myUserId }: { activity: IssueActivity[]; myUserId: string | undefined }) {
   if (activity.length === 0) return <div className="text-[11px] text-white/35 light:text-black/35">No triage activity yet.</div>
   return (
     <div className="space-y-2.5">
@@ -339,7 +347,7 @@ function Activity({ activity }: { activity: IssueActivity[] }) {
           <div key={i} className="flex items-start gap-2 text-[11px]">
             <Iconify.Icon icon={ACTIVITY_ICON[a.action] ?? 'lucide:dot'} className="mt-0.5 size-3 shrink-0 text-white/40 light:text-black/40" />
             <div className="min-w-0">
-              <span className="text-white/75 light:text-black/75">{!a.actor || a.actor === 'system' ? 'System' : a.actor}</span>{' '}
+              <span className="text-white/75 light:text-black/75">{actorLabel(a.actor, myUserId)}</span>{' '}
               <span className="text-white/50 light:text-black/50">{activityText(a)}</span>
               <div className="text-[10px] text-white/30 light:text-black/30" title={absolute(ms)}>
                 {relative(ms)}
@@ -389,7 +397,9 @@ function IssueDetailPage() {
   const navigateAny = useNavigate()
   const update = useUpdateIssueStatus()
   const session = useSession()
-  const me = (session.data as { user?: { user?: { email?: string } } } | undefined)?.user?.user?.email
+  const sessionUser = (session.data as { user?: { user?: { id?: string; email?: string } } } | undefined)?.user?.user
+  const me = sessionUser?.email
+  const myUserId = sessionUser?.id
   const { window: win, from, to, refresh } = useIssuesWindow(search.range, search.from, search.to)
 
   const detail = useIssue(issueId, { from, to })

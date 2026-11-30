@@ -221,7 +221,9 @@ func (s *Server) UpdateIssueStatus(ctx context.Context, req *connect.Request[iss
 		t := req.Msg.GetSnoozeUntil().AsTime()
 		st.SnoozeUntil = &t
 	}
-	iss, err := s.svc.UpdateStatus(ctx, tenantID, contextkeys.GetUserID(ctx), st)
+	// The actor is the signed-in user (console session or Cloud user), so the
+	// activity log names who triaged; "system" only when there is none.
+	iss, err := s.svc.UpdateStatus(ctx, tenantID, contextkeys.GetAuthenticatedUserID(ctx), st)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
