@@ -1359,6 +1359,14 @@ func appendResponseInputMessages(msgs []gw.Message, inputs []gw.ResponseInput) [
 			msgs = appendFunctionCall(msgs, input.CallID, input.Name, input.Arguments, input.ExtraContent)
 		case "function_call_output":
 			msgs = appendFunctionCallOutput(msgs, input.CallID, input.Output)
+		default:
+			// A reasoning item (Codex replays them every turn) carries
+			// state minted by the upstream that produced it, which this
+			// gateway never hands out, so it is not carried to the model.
+			// Neither is any other item the chat representation cannot
+			// hold. Accepted and dropped; only the type is logged.
+			logger.WithFields("item_type", input.Type).
+				Debug("responses: input item not carried to the model")
 		}
 	}
 	return msgs
@@ -1686,6 +1694,13 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	}
 	for _, typ := range hosted {
 		req.BuiltinTools = append(req.BuiltinTools, gw.BuiltInToolConfig{Type: typ})
+	}
+	if len(hosted) > 0 {
+		// The chat-backed loop offers the model function tools only. A
+		// custom (freeform) or namespace tool, or a hosted one, is accepted
+		// and kept by type, but the model is not offered it.
+		logger.WithFields("tool_types", hosted).
+			Info("responses: tools that are not functions are not offered to the model")
 	}
 
 	req.ToolChoice = responseToolChoice(msg.GetToolChoice())

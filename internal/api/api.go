@@ -1657,6 +1657,9 @@ func normalizeResponsesInputItem(item map[string]interface{}) bool {
 	if !hasType && !hasRole {
 		return false
 	}
+	if hasType && (typ == "function_call_output" || typ == "custom_tool_call_output") {
+		return normalizeResponsesToolOutput(item)
+	}
 	if hasType && typ != "message" {
 		return false
 	}
@@ -1694,6 +1697,49 @@ func normalizeResponsesInputItem(item map[string]interface{}) bool {
 		}
 	}
 	return changed
+}
+
+// normalizeResponsesToolOutput rewrites a tool output item whose output is
+// an array of content parts into the string the proto field holds, and
+// reports whether it changed anything. The Responses API and the Codex CLI
+// (FunctionCallOutputPayload) send output either as a string or as an array
+// of input_text, input_image and input_file parts; the chat-backed loop hands
+// a tool result to the model as text, so the text parts are joined with a
+// newline. A part that is not text cannot be carried there: it becomes a
+// short marker naming its type, so the model knows something was left out,
+// and only the count and types are logged, never the content.
+func normalizeResponsesToolOutput(item map[string]interface{}) bool {
+	parts, ok := item["output"].([]interface{})
+	if !ok {
+		return false
+	}
+	texts := make([]string, 0, len(parts))
+	omitted := map[string]int{}
+	for _, raw := range parts {
+		part, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		typ, _ := part["type"].(string)
+		switch typ {
+		case "input_text", "output_text", "text":
+			if text, ok := part["text"].(string); ok {
+				texts = append(texts, text)
+			}
+		default:
+			if typ == "" {
+				typ = "unknown"
+			}
+			omitted[typ]++
+			texts = append(texts, "["+typ+" omitted: the gateway passes tool output to the model as text]")
+		}
+	}
+	if len(omitted) > 0 {
+		logger.WithFields("item_type", item["type"], "omitted_parts", omitted).
+			Info("responses: tool output parts that are not text were replaced by a marker")
+	}
+	item["output"] = strings.Join(texts, "\n")
+	return true
 }
 
 func mapRoleToProtoEnum(role string) string {
