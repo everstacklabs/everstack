@@ -1,22 +1,31 @@
+import { useCallback, useSyncExternalStore } from 'react'
 import {
-  useQuery,
+  keepPreviousData,
   useMutation,
+  useQuery,
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
-import { listIssues, getIssue, updateIssueStatus, type ListIssuesParams } from '@/server/issues'
-import type {
-  ListIssuesResponse,
-  GetIssueResponse,
-  IssueStatus,
-} from '@everstack/proto/everstack/issues/v1/issues_pb'
+import { toast } from '@everstack/ui/components'
+import {
+  listIssues,
+  getIssue,
+  updateIssueStatus,
+  type ListIssuesParams,
+  type UpdateIssueStatusParams,
+} from '@/server/issues'
+import type { ListIssuesResponse, GetIssueResponse } from '@everstack/proto/everstack/issues/v1/issues_pb'
 
-const ISSUES_KEY = ['issues']
+export const ISSUES_KEY = ['issues'] as const
 
+// A live window gives a new query key every step. Keeping the previous
+// data while the next window loads stops the rows and charts from flashing
+// back to a skeleton on each step.
 export function useIssues(params: ListIssuesParams): UseQueryResult<ListIssuesResponse, Error> {
   return useQuery({
     queryKey: [
       ...ISSUES_KEY,
+      'list',
       params.from?.toISOString(),
       params.to?.toISOString(),
       params.statusFilter ?? 0,
@@ -25,43 +34,65 @@ export function useIssues(params: ListIssuesParams): UseQueryResult<ListIssuesRe
       params.offset ?? 0,
     ],
     queryFn: () => listIssues(params),
+    placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
+    retry: 1,
   })
 }
 
+const detailKey = (fingerprint: string) => [...ISSUES_KEY, 'detail', fingerprint] as const
+
 export function useIssue(
   fingerprint: string,
-  params: { from?: Date; to?: Date; interval?: string } = {},
+  params: { from?: Date; to?: Date } = {},
 ): UseQueryResult<GetIssueResponse, Error> {
   return useQuery({
-    queryKey: [
-      ...ISSUES_KEY,
-      'detail',
-      fingerprint,
-      params.from?.toISOString(),
-      params.to?.toISOString(),
-      params.interval ?? '',
-    ],
-    queryFn: () => getIssue(fingerprint, params),
+    queryKey: [...detailKey(fingerprint), params.from?.toISOString(), params.to?.toISOString()],
+    // The interval is left to the server, which picks it from the window and
+    // says which one it used.
+    queryFn: () => getIssue(fingerprint, { from: params.from, to: params.to }),
     enabled: !!fingerprint,
+    // Only keep the previous window for the same issue.
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey[2] === fingerprint ? prev : undefined,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
+    retry: 1,
   })
+}
+
+/**
+ * The newest loaded detail for an issue, whatever window it was loaded for.
+ * The topbar reads this instead of resolving a window of its own: the page
+ * owns the clock, and two clocks drift apart and split the cache.
+ */
+export function useCachedIssue(fingerprint: string): GetIssueResponse | undefined {
+  const qc = useQueryClient()
+  const cache = qc.getQueryCache()
+  const subscribe = useCallback((onChange: () => void) => cache.subscribe(onChange), [cache])
+  const read = useCallback(() => {
+    let best: { at: number; data: GetIssueResponse } | undefined
+    for (const q of cache.findAll({ queryKey: detailKey(fingerprint) })) {
+      const data = q.state.data as GetIssueResponse | undefined
+      if (data && (!best || q.state.dataUpdatedAt > best.at)) best = { at: q.state.dataUpdatedAt, data }
+    }
+    return best?.data
+  }, [cache, fingerprint])
+  return useSyncExternalStore(subscribe, read, read)
 }
 
 export function useUpdateIssueStatus() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (vars: {
-      fingerprint: string
-      status: IssueStatus
-      signature?: string
-      title?: string
-      assignee?: string
-    }) => updateIssueStatus(vars),
+    mutationFn: (vars: UpdateIssueStatusParams) => updateIssueStatus(vars),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ISSUES_KEY })
+      // The response is computed over a fixed 7 day window, not the page's,
+      // so refetch rather than write it into the cache.
+      void qc.invalidateQueries({ queryKey: ISSUES_KEY })
+    },
+    onError: (err: Error) => {
+      toast.error(`Could not update the issue: ${err.message}`)
     },
   })
 }
