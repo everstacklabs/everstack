@@ -1,12 +1,21 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createClientFor, createConnectTransport } from "@everstack/client";
+import {
+  create,
+  createClientFor,
+  createConnectTransport,
+} from "@everstack/client";
 import { ApiKeyService } from "@everstack/proto/everstack/api_key/v1/api_key_service_pb";
 import {
   ApiKeyType,
   type ApiKey,
+  type ApiKeyLocalSpendWindow,
 } from "@everstack/proto/everstack/api_key/v1/api_key_pb";
 import {
+  SpendTotalsSchema,
+  SpendLimitSchema,
+  SetSpendLimitResponseSchema,
+  DeleteSpendLimitResponseSchema,
   SpendBasis,
   SpendLimitType,
   SpendLimitPeriod,
@@ -157,10 +166,107 @@ export function ApiKeysPage({
       setBusy(false);
     }
   }
+  const selectedKey =
+    editing && editing !== "new"
+      ? (keys.data?.apiKeys.find((key) => key.id === editing.id) ?? editing)
+      : null;
+  const showSpend = Boolean(
+    billing || keys.data?.apiKeys.some((key) => key.localSpend),
+  );
   const rows = (keys.data?.apiKeys ?? []).filter((key) =>
     `${key.name} ${key.sensitiveId}`
       .toLowerCase()
       .includes(search.toLowerCase()),
+  );
+}
+
+function LocalKeySpend({
+  apiKey,
+  client,
+  canManage,
+}: {
+  apiKey: ApiKey;
+  client: ApiKeysClient;
+  canManage: boolean;
+}) {
+  const cache = useQueryClient();
+  const local = apiKey.localSpend!;
+  const invalidate = () => cache.invalidateQueries({ queryKey: ["api-keys"] });
+  const limits = [
+    [SpendLimitPeriod.DAILY, local.limits?.dailyMicros],
+    [SpendLimitPeriod.MONTHLY, local.limits?.monthlyMicros],
+  ] as const;
+  const totals = (window?: ApiKeyLocalSpendWindow) =>
+    create(SpendTotalsSchema, {
+      spentMicros: window?.spentMicros,
+      byokEstimatedMicros: window?.spentMicros,
+      inputTokens: window?.inputTokens,
+      outputTokens: window?.outputTokens,
+      attempts: window?.attempts,
+      unpricedAttempts: window?.unpricedAttempts,
+      resetsAt: window?.resetsAt,
+      estimated: true,
+    });
+  const actions: Pick<BillingClient, "setSpendLimit" | "deleteSpendLimit"> = {
+    setSpendLimit: async (request) => {
+      if (
+        request.period !== SpendLimitPeriod.DAILY &&
+        request.period !== SpendLimitPeriod.MONTHLY
+      )
+        throw new Error("Choose a daily or monthly window.");
+      const micros = BigInt(
+        Math.round(Number(request.limitAmount) * 1_000_000),
+      );
+      await client.updateApiKey({
+        id: apiKey.id,
+        localSpendLimits:
+          request.period === SpendLimitPeriod.DAILY
+            ? { dailyMicros: micros }
+            : { monthlyMicros: micros },
+      });
+      await invalidate();
+      return create(SetSpendLimitResponseSchema);
+    },
+    deleteSpendLimit: async (request) => {
+      if (request.id !== "daily" && request.id !== "monthly")
+        throw new Error("Unknown spend window.");
+      await client.updateApiKey({
+        id: apiKey.id,
+        localSpendLimits:
+          request.id === "daily" ? { dailyMicros: 0n } : { monthlyMicros: 0n },
+      });
+      await invalidate();
+      return create(DeleteSpendLimitResponseSchema);
+    },
+  };
+  return (
+    <KeySpend
+      apiKey={apiKey}
+      billing={actions}
+      organizationId={apiKey.orgId ?? "self-hosted"}
+      canManage={canManage}
+      available={local.available}
+      loaded={local.available}
+      source="local"
+      pendingToday={local.today?.pendingMicros}
+      pendingMonth={local.month?.pendingMicros}
+      today={totals(local.today)}
+      month={totals(local.month)}
+      limits={limits
+        .filter(([, amount]) => amount && amount > 0n)
+        .map(([period, amount]) =>
+          create(SpendLimitSchema, {
+            id: period === SpendLimitPeriod.DAILY ? "daily" : "monthly",
+            apiKeyId: apiKey.id,
+            period,
+            limitAmount: Number(amount) / 1_000_000,
+            enabled: true,
+            basis: SpendBasis.ALL_INFERENCE,
+            limitType: SpendLimitType.ESTIMATED_COST,
+            actionOnExceed: SpendLimitAction.BLOCK,
+          }),
+        )}
+    />
   );
 }
 
@@ -174,8 +280,15 @@ function KeySpend({
   today,
   month,
   limits,
+  source = "cloud",
+  pendingToday = 0n,
+  pendingMonth = 0n,
 }: {
   apiKey: ApiKey;
+  billing: Pick<BillingClient, "setSpendLimit" | "deleteSpendLimit">;
+  source?: "cloud" | "local";
+  pendingToday?: bigint;
+  pendingMonth?: bigint;
   organizationId: string;
   canManage: boolean;
   available: boolean;

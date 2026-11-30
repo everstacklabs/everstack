@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { create } from '@everstack/client'
 import {
   ApiKeySchema,
+  ApiKeyLocalSpendSchema,
   ApiKeyPermissionMode,
 } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
 import { ApiKeysPage } from '@everstack/admin-core'
@@ -30,6 +31,37 @@ const existing = create(ApiKeySchema, {
   requestsMonth: 7n,
   permissions: { mode: ApiKeyPermissionMode.READ_ONLY },
 })
+function setup(
+  canManage = true,
+  billing?: ReturnType<typeof billingFixture>,
+  key = existing,
+) {
+  const client = {
+    listApiKeys: vi.fn().mockResolvedValue({ apiKeys: [key] }),
+    createApiKey: vi.fn().mockResolvedValue({
+      apiKey: create(ApiKeySchema, {
+        ...existing,
+        hash: 'one-time-test-secret',
+      }),
+    }),
+    updateApiKey: vi.fn().mockResolvedValue({ apiKey: existing }),
+    deleteApiKey: vi.fn().mockResolvedValue({ success: true }),
+  }
+  const cache = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={cache}>
+      <ApiKeysPage
+        client={client as never}
+        canManage={canManage}
+        billing={billing as never}
+        organizationId={billing ? 'org-a' : undefined}
+      />
+    </QueryClientProvider>,
+  )
+  return client
+}
 afterEach(cleanup)
 describe('API key controls', () => {
   it('edits explicit permissions and never enables writes for Read Only', async () => {
@@ -85,6 +117,89 @@ describe('API key controls', () => {
       screen.queryByRole('button', { name: 'Save permissions' }),
     ).toBeNull()
     expect(screen.queryByRole('button', { name: 'Revoke key' })).toBeNull()
+    expect(client.updateApiKey).not.toHaveBeenCalled()
+  })
+})
+
+describe('Self-hosted key spend controls', () => {
+  const key = create(ApiKeySchema, {
+    ...existing,
+    localSpend: create(ApiKeyLocalSpendSchema, {
+      available: true,
+      limits: { dailyMicros: 10_000_000n, monthlyMicros: 20_000_000n },
+      today: { spentMicros: 4_000_000n, pendingMicros: 6_000_000n },
+      month: {
+        spentMicros: 4_000_000n,
+        pendingMicros: 6_000_000n,
+        inputTokens: 100n,
+        outputTokens: 50n,
+        attempts: 3n,
+      },
+    }),
+  })
+  it('includes pending estimates in exhaustion and updates only the selected local window', async () => {
+    const client = setup(true, undefined, key)
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(
+      await screen.findByText('Exhausted. New inference requests are blocked.'),
+    ).toBeTruthy()
+    expect(screen.getByText(/Pending estimates:/)).toBeTruthy()
+    expect(screen.getByText(/100 input tokens/)).toBeTruthy()
+    expect(screen.queryByText(/requires the Build plan/)).toBeNull()
+    fireEvent.change(
+    )
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'USD spend limit' }),
+      { target: { value: '15.25' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Update limit' }))
+    await waitFor(() =>
+      expect(client.updateApiKey).toHaveBeenCalledWith({
+        id: 'key-a',
+        localSpendLimits: { dailyMicros: 15_250_000n },
+      }),
+    )
+  })
+  it('removes one window without resetting usage or the other cap', async () => {
+    const client = setup(true, undefined, key)
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]!)
+    await waitFor(() =>
+      expect(client.updateApiKey).toHaveBeenCalledWith({
+        id: 'key-a',
+        localSpendLimits: { dailyMicros: 0n },
+      }),
+    )
+  })
+  it('keeps metadata usable when the local spend store is unavailable', async () => {
+    setup(
+      true,
+      undefined,
+      create(ApiKeySchema, {
+        ...existing,
+        localSpend: create(ApiKeyLocalSpendSchema, { available: false }),
+      }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(
+      await screen.findByText('Spending information is unavailable.'),
+    ).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: 'Save permissions' }),
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole('spinbutton', { name: 'USD spend limit' }),
+    ).toBeNull()
+    expect(screen.queryByText('$0.00')).toBeNull()
+  })
+  it('keeps local usage visible to members without mutation controls', async () => {
+    const client = setup(false, undefined, key)
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(await screen.findByText(/100 input tokens/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
+    expect(
+      screen.queryByRole('spinbutton', { name: 'USD spend limit' }),
+    ).toBeNull()
     expect(client.updateApiKey).not.toHaveBeenCalled()
   })
 })

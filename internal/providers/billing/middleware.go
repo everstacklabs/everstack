@@ -17,6 +17,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 )
 
+// Sink is what the middleware settles and counts through. Cloud uses Meter;
+// self-hosted gateways use LocalKeyMeter. Tests can provide a fake.
 type Sink interface {
 	Active() bool
 	Markup() float64
@@ -59,7 +61,11 @@ type enforcingSpendBudget interface {
 type Config struct {
 	// Meter is the wallet sink. Nil or inactive means the provider is not
 	// wrapped.
-	Meter      Sink
+	Meter Sink
+	// Provenance is billingmeter.ProvenancePlatform, ProvenanceBYOK or
+	// ProvenanceTrial. Only platform debits a wallet; trial uses the model
+	// trial gate. BYOK is estimated and attributed without a wallet debit.
+	// Empty disables metering.
 	Provenance string
 	// KeyID is the served provider_api_keys row, for attribution.
 	KeyID string
@@ -269,11 +275,19 @@ func endOf(ctx context.Context, err error) attemptEnd {
 	return attemptEnd{succeeded: err == nil, clientGone: err != nil && errors.Is(ctx.Err(), context.Canceled)}
 }
 
+// failed records an attempt that ended in error having generated nothing
+// billable. Cloud records tagged attempts (an attempt kind or a race leg).
+// Durable local accounting also records untagged completed failures so their
+// reservations are not stranded. An already-dead request leaves no record.
 func (m *Middleware) failed(ctx context.Context, a *attempt, end attemptEnd) {
 	if a == nil || a.deadAtDispatch {
 		return
 	}
 	_, _, isLeg := billingmeter.RaceLegFrom(ctx)
+	all, _ := m.cfg.Meter.(interface{ RecordFailedAttempts() bool })
+	if !isLeg && billingmeter.AttemptKindFrom(ctx) == billingmeter.KindUnset && (all == nil || !all.RecordFailedAttempts()) {
+		return
+	}
 }
 
 // Chat meters one unary chat attempt.
