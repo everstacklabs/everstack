@@ -451,18 +451,18 @@ function IssueCell({ row }: { row: Issue }) {
             </span>
             <span className="truncate">{[row.provider, row.model].filter(Boolean).join(' · ')}</span>
             {row.providers.length > 1 && (
-              <span className="shrink-0 text-white/30 light:text-black/30" title={row.providers.join(', ')}>
-                +{row.providers.length - 1}
-              </span>
+              <Tooltip content={row.providers.join(', ')} side="bottom">
+                <span className="shrink-0 text-white/30 light:text-black/30">+{row.providers.length - 1}</span>
+              </Tooltip>
             )}
           </span>
         )}
         {!row.provider && whereLine(row.title || row.signature, row.where) && (
           // Where it happens when no provider says so: the failing span, or
           // the SDK observation's name.
-          <span className="min-w-0 truncate font-mono text-[11px] text-white/40 light:text-black/40" title={row.where}>
-            {row.where}
-          </span>
+          <Tooltip content={row.where} side="bottom" align="start">
+            <span className="min-w-0 truncate font-mono text-[11px] text-white/40 light:text-black/40">{row.where}</span>
+          </Tooltip>
         )}
         {row.assignee && (
           <Tooltip content={`Assigned to ${row.assignee}`} side="bottom">
