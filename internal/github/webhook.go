@@ -292,6 +292,40 @@ func (h *WebhookHandler) handleInstallation(ctx context.Context, w http.Response
 			h.app.InvalidateToken(inst.ID)
 		}
 
+	case "new_permissions_accepted":
+		// The installation approved permissions its App added. Only the
+		// stored permissions change, matched by installation id and the
+		// signing App's id: tenant and status stay as they are.
+		signingAppID := appID
+		if signingAppID <= 0 && h.app != nil {
+			signingAppID = h.app.appID
+		}
+		if signingAppID <= 0 || (inst.AppID > 0 && inst.AppID != signingAppID) {
+			logger.WithFields("installation_id", inst.ID).
+				Warn("github: new_permissions_accepted for another App, ignored")
+			break
+		}
+		if len(inst.Permissions) == 0 || string(inst.Permissions) == "null" {
+			break
+		}
+		updated, err := h.store.UpdateInstallationPermissions(ctx, inst.ID, signingAppID, inst.Permissions)
+		if err != nil {
+			logger.WithFields("installation_id", inst.ID, "error", err.Error()).
+				Error("github: failed to update installation permissions")
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		if !updated {
+			logger.WithFields("installation_id", inst.ID).
+				Debug("github: new_permissions_accepted for an unknown installation")
+		}
+		// A cached token keeps the old permissions; mint a new one next.
+		if appClient != nil {
+			appClient.InvalidateToken(inst.ID)
+		} else if h.app != nil {
+			h.app.InvalidateToken(inst.ID)
+		}
+
 	case "unsuspend":
 		if err := h.store.UnsuspendInstallation(ctx, inst.ID); err != nil {
 			logger.WithFields("installation_id", inst.ID, "error", err.Error()).
