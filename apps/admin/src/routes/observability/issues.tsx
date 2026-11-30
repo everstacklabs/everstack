@@ -37,7 +37,7 @@ import { IssueStatus, type Issue } from '@everstack/proto/everstack/issues/v1/is
 
 dayjs.extend(relativeTime)
 
-const { Button } = ui
+const { Button, Tooltip } = ui
 
 export const Route = createFileRoute('/observability/issues')({
   component: IssuesPage,
@@ -347,9 +347,9 @@ function RelativeTime({ ms, muted }: { ms: number | null; muted?: boolean }) {
 function IssueCell({ row }: { row: Issue }) {
   return (
     <div className="min-w-0 py-0.5 leading-tight">
-      <div className="truncate text-sm font-semibold text-white/90 light:text-black/90" title={row.title || row.signature}>
-        {row.title || row.signature || '(no message)'}
-      </div>
+      <Tooltip content={row.title || row.signature} disabled={!(row.title || row.signature)} side="bottom" align="start">
+        <div className="truncate text-sm font-semibold text-white/90 light:text-black/90">{row.title || row.signature || '(no message)'}</div>
+      </Tooltip>
       <div className="mt-1.5 flex min-w-0 items-center gap-2">
         {/* Unresolved is the default state; only a change from it is flagged. */}
         {row.status !== IssueStatus.UNRESOLVED && <IssueStatusBadge status={row.status} />}
@@ -363,10 +363,12 @@ function IssueCell({ row }: { row: Issue }) {
           </span>
         )}
         {row.assignee && (
-          <span className="flex min-w-0 items-center gap-1 text-[11px] text-white/45 light:text-black/45" title={`Assigned to ${row.assignee}`}>
-            <User className="size-3 shrink-0" />
-            <span className="truncate">{row.assignee}</span>
-          </span>
+          <Tooltip content={`Assigned to ${row.assignee}`} side="bottom">
+            <span className="flex min-w-0 items-center gap-1 text-[11px] text-white/45 light:text-black/45">
+              <User className="size-3 shrink-0" />
+              <span className="truncate">{row.assignee}</span>
+            </span>
+          </Tooltip>
         )}
       </div>
     </div>
