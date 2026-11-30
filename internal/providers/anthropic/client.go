@@ -25,12 +25,13 @@ import (
 )
 
 type Provider struct {
-	baseURL string
-	apiKey  string
-	version string
-	client  *http.Client
-	models  map[string]struct{}
-	name    string
+	vertexEndpoint string
+	baseURL        string
+	apiKey         string
+	version        string
+	client         *http.Client
+	models         map[string]struct{}
+	name           string
 
 	// unaryClient serves non-streaming calls. It omits the shared transport's
 	// ResponseHeaderTimeout, which would otherwise cap total generation time,
@@ -141,19 +142,20 @@ type claudeTool struct {
 }
 
 type messagesReq struct {
-	StopSequences []string              `json:"stop_sequences,omitempty"`
-	Model         string                `json:"model"`
-	System        []claudeContent       `json:"system,omitempty"`
-	Messages      []msg                 `json:"messages"`
-	Tools         []claudeTool          `json:"tools,omitempty"`
-	ToolChoice    interface{}           `json:"tool_choice,omitempty"`
-	Stream        bool                  `json:"stream,omitempty"`
-	MaxTokens     int                   `json:"max_tokens,omitempty"`
-	Temperature   *float64              `json:"temperature,omitempty"`
-	TopP          *float64              `json:"top_p,omitempty"`
-	TopK          *int                  `json:"top_k,omitempty"`
-	OutputConfig  *claudeOutputConfig   `json:"output_config,omitempty"`
-	Thinking      *claudeThinkingConfig `json:"thinking,omitempty"`
+	StopSequences    []string              `json:"stop_sequences,omitempty"`
+	Model            string                `json:"model,omitempty"`
+	AnthropicVersion string                `json:"anthropic_version,omitempty"`
+	System           []claudeContent       `json:"system,omitempty"`
+	Messages         []msg                 `json:"messages"`
+	Tools            []claudeTool          `json:"tools,omitempty"`
+	ToolChoice       interface{}           `json:"tool_choice,omitempty"`
+	Stream           bool                  `json:"stream,omitempty"`
+	MaxTokens        int                   `json:"max_tokens,omitempty"`
+	Temperature      *float64              `json:"temperature,omitempty"`
+	TopP             *float64              `json:"top_p,omitempty"`
+	TopK             *int                  `json:"top_k,omitempty"`
+	OutputConfig     *claudeOutputConfig   `json:"output_config,omitempty"`
+	Thinking         *claudeThinkingConfig `json:"thinking,omitempty"`
 }
 
 type claudeOutputConfig struct {
@@ -204,7 +206,30 @@ type messagesResp struct {
 	Usage      usageBlock     `json:"usage"`
 }
 
+// NewVertexMessages uses the same Messages codecs for a Vertex publisher endpoint.
+func NewVertexMessages(endpoint, token string, client *http.Client) gw.ChatProvider {
+	return &Provider{vertexEndpoint: endpoint, apiKey: token, name: "vertex-ai", client: client, unaryClient: client}
+}
+
+func (p *Provider) newMessagesRequest(ctx context.Context, body []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if p.vertexEndpoint != "" {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	} else {
+		req.Header.Set("x-api-key", p.apiKey)
+		req.Header.Set("anthropic-version", p.version)
+	}
+	return req, nil
+}
+
 func (p *Provider) messagesURL() string {
+	if p.vertexEndpoint != "" {
+		return p.vertexEndpoint
+	}
 	b := strings.TrimRight(p.baseURL, "/")
 	return b + "/v1/messages"
 }
@@ -214,6 +239,10 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 		return messagesReq{}, errors.New("anthropic api key not provided")
 	}
 	out := messagesReq{Model: req.Model, Stream: req.Stream, StopSequences: req.Sampling.Stop}
+	if p.vertexEndpoint != "" {
+		out.Model = ""
+		out.AnthropicVersion = "vertex-2023-10-16"
+	}
 	switch {
 	case req.Sampling.MaxTokens > 0:
 		out.MaxTokens = req.Sampling.MaxTokens
@@ -527,10 +556,10 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	// Apply a per-request timeout for the unary call
 	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
-	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(b))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-api-key", p.apiKey)
-	httpReq.Header.Set("anthropic-version", p.version)
+	httpReq, err := p.newMessagesRequest(ctx, b)
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
 
 	// Observability: log outgoing provider request
 	cid := correlation.GetCorrelationID(ctx)
@@ -639,10 +668,10 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 	wire.Stream = true
 	b, _ := json.Marshal(wire)
-	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(b))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-api-key", p.apiKey)
-	httpReq.Header.Set("anthropic-version", p.version)
+	httpReq, err := p.newMessagesRequest(ctx, b)
+	if err != nil {
+		return err
+	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return err

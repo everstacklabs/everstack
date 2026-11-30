@@ -8,16 +8,20 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/anthropic"
 	"github.com/everstacklabs/everstack/internal/providers/google"
 	"github.com/everstacklabs/everstack/internal/providers/google/geminiusage"
 	"github.com/everstacklabs/everstack/internal/providers/google/geminiwire"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/everstacklabs/everstack/internal/providers/openai"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"golang.org/x/oauth2"
@@ -29,6 +33,7 @@ const vertexScope = "https://www.googleapis.com/auth/cloud-platform"
 type Provider struct {
 	cfg         Config
 	client      *http.Client
+	unaryClient *http.Client
 	tokenSource oauth2.TokenSource
 }
 
@@ -78,15 +83,21 @@ func (r vertexResponse) finishReason() string {
 }
 
 func NewProvider(cfg Config) (*Provider, error) {
-	cli := cfg.HTTPClient
-	if cli == nil {
-		cli = clientx.Default()
+	cli := clientx.Default()
+	if cfg.HTTPClient != nil {
+		c := *cfg.HTTPClient
+		cli = &c
 	}
 	if cli.Transport == nil {
 		cli.Transport = http.DefaultTransport
 	}
 	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "vertex-ai")
 
+	unary := cli
+	if cfg.HTTPClient == nil {
+		unary = clientx.Unary()
+		unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, "vertex-ai")
+	}
 	ts := cfg.TokenSource
 	if ts == nil {
 		var err error
@@ -96,14 +107,15 @@ func NewProvider(cfg Config) (*Provider, error) {
 		}
 	}
 
-	return &Provider{cfg: cfg, client: cli, tokenSource: ts}, nil
+	return &Provider{cfg: cfg, client: cli, unaryClient: unary, tokenSource: ts}, nil
 }
 
 func (p *Provider) Name() string { return "vertex-ai" }
 
 func (p *Provider) SupportsModel(model string) bool {
 	if len(p.cfg.SupportedModels) == 0 {
-		return strings.Contains(strings.ToLower(model), "gemini") || strings.Contains(strings.ToLower(model), "claude") || strings.Contains(strings.ToLower(model), "llama") || strings.Contains(strings.ToLower(model), "mistral")
+		name := strings.ToLower(model)
+		return strings.Contains(name, "gemini") || strings.Contains(name, "claude") || strings.Contains(name, "llama") || strings.Contains(name, "mistral") || strings.Contains(name, "codestral")
 	}
 	model = strings.ToLower(model)
 	for _, m := range p.cfg.SupportedModels {
@@ -115,7 +127,20 @@ func (p *Provider) SupportsModel(model string) bool {
 }
 
 func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	body, endpoint, err := p.buildRequest(req, false)
+	partner, model, err := p.partnerProvider(req.Model, false)
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	if partner != nil {
+		requested := req.Model
+		req.Model = model
+		resp, err := partner.Chat(ctx, req)
+		if err == nil {
+			resp.Model = requested
+		}
+		return resp, err
+	}
+	body, endpoint, err := p.buildGeminiRequest(req, false)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -148,7 +173,19 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 }
 
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	body, endpoint, err := p.buildRequest(req, true)
+	partner, model, err := p.partnerProvider(req.Model, true)
+	if err != nil {
+		return err
+	}
+	if partner != nil {
+		requested := req.Model
+		req.Model = model
+		return partner.ChatStream(ctx, req, func(chunk gw.ChatResponseChunk) error {
+			chunk.Model = requested
+			return onChunk(chunk)
+		})
+	}
+	body, endpoint, err := p.buildGeminiRequest(req, true)
 	if err != nil {
 		return err
 	}
@@ -292,7 +329,7 @@ func (p *Provider) setHeaders(ctx context.Context, h http.Header) error {
 	return nil
 }
 
-func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]byte, string, error) {
+func (p *Provider) buildGeminiRequest(req gw.ChatCompletionRequest, stream bool) ([]byte, string, error) {
 	genConfig := make(map[string]interface{})
 	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		genConfig["temperature"] = req.Sampling.Temperature
@@ -346,14 +383,68 @@ func convertTools(tools []gw.ToolDefinition) []vertexToolDecl {
 
 func buildEndpoint(baseURL string, model string, stream bool) (string, error) {
 	root := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if root == "" || strings.Contains(root, "{project}") || strings.Contains(root, "{location}") {
-		return "", fmt.Errorf("vertex-ai base_url must be a concrete Vertex AI project/location root, got %q", baseURL)
+	u, err := url.Parse(root)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(root, "{}") {
+		return "", fmt.Errorf("vertex-ai base_url must be a concrete Vertex AI project/location root")
 	}
-	modelPath := resolveModelPath(model)
+	if scope, _, full := strings.Cut(model, "/publishers/"); full && !strings.HasSuffix(u.Path, "/"+scope) {
+		return "", geminiwire.InvalidRequest("Vertex model resource must belong to the configured project and location")
+	}
+	path := resolveModelPath(model)
+	parts := strings.Split(path, "/")
+	if len(parts) != 4 || parts[0] != "publishers" || parts[2] != "models" || !modelID.MatchString(parts[3]) {
+		return "", geminiwire.InvalidRequest("invalid Vertex publisher model ID")
+	}
+	switch parts[1] {
+	case "google":
+		if stream {
+			return root + "/" + path + ":streamGenerateContent?alt=sse", nil
+		}
+		return root + "/" + path + ":generateContent", nil
+	case "anthropic", "mistralai":
+		if parts[1] == "anthropic" {
+			path = strings.TrimSuffix(path, "@default")
+		}
+		if stream {
+			return root + "/" + path + ":streamRawPredict", nil
+		}
+		return root + "/" + path + ":rawPredict", nil
+	case "meta":
+		u.Path = strings.Replace(u.Path, "/v1/projects/", "/v1beta1/projects/", 1) + "/endpoints/openapi/chat/completions"
+		return u.String(), nil
+	default:
+		return "", geminiwire.InvalidRequest("unsupported Vertex model publisher")
+	}
+}
+
+var modelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$`)
+
+// partnerProvider selects the publisher's request and response protocol.
+func (p *Provider) partnerProvider(model string, stream bool) (gw.ChatProvider, string, error) {
+	if isGooglePublisher(model) {
+		return nil, model, nil
+	}
+	endpoint, err := buildEndpoint(p.cfg.BaseURL, model, stream)
+	if err != nil {
+		return nil, "", err
+	}
+	token, err := p.tokenSource.Token()
+	if err != nil {
+		return nil, "", fmt.Errorf("vertex token: %w", err)
+	}
+	path := strings.Split(resolveModelPath(model), "/")
+	client := p.unaryClient
 	if stream {
-		return root + "/" + modelPath + ":streamGenerateContent?alt=sse", nil
+		client = p.client
 	}
-	return root + "/" + modelPath + ":generateContent", nil
+	id := path[3]
+	switch path[1] {
+	case "anthropic":
+		return anthropic.NewVertexMessages(endpoint, token.AccessToken, client), id, nil
+	case "meta":
+		id = "meta/" + id
+	}
+	return openai.NewHostedChat(p.Name(), endpoint, token.AccessToken, client), id, nil
 }
 
 // isGooglePublisher reports whether a model id resolves to a Google
@@ -382,8 +473,11 @@ func resolveModelPath(model string) string {
 	if strings.HasPrefix(model, "publishers/") {
 		return model
 	}
-	if strings.Contains(model, "/models/") {
-		return model
+	if _, path, ok := strings.Cut(model, "/publishers/"); ok {
+		return "publishers/" + path
+	}
+	if pub, id, ok := strings.Cut(model, "/"); ok {
+		return "publishers/" + pub + "/models/" + id
 	}
 	publisher := "google"
 	lower := strings.ToLower(model)
