@@ -282,7 +282,7 @@ function IssuesPage() {
       <div className="flex h-full flex-col">
         <div className="min-h-0 flex-1">
           <ResponsiveTable
-            tableId="observability-issues"
+            tableId="observability-issues-v2"
             columns={columns}
             data={issues}
             isFetching={list.isFetching}
@@ -387,8 +387,10 @@ function IssuesPage() {
           </div>
         </div>
         <IssuesSummaryStrip
-          summary={!list.isPlaceholderData ? data?.summary : undefined}
-          regressed={!list.isPlaceholderData ? data?.statusCounts?.regressed : undefined}
+          // Placeholder data only survives under the same filters (a page
+          // change or a live tick), where the summary is the same or close.
+          summary={data?.summary}
+          regressed={counts?.regressed}
           truncated={truncated}
           signal={search.signal}
           status={search.status}

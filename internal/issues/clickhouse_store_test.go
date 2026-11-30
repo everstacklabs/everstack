@@ -154,6 +154,13 @@ func TestCHStore_ClickHouse(t *testing.T) {
 		VALUES ('t1', 'o1', 'tsdk', '', 'checkout', toDateTime64('2026-11-20 13:00:00', 9, 'UTC'), 0, 'ERROR', 'card declined', '', '{"user.id":"u9"}')`); err != nil {
 		t.Fatal(err)
 	}
+	// t2 reuses the SDK trace id with a user of its own, on a non-error
+	// observation: t1's user counts must not see it on the SDK side either.
+	if err := conn.Exec(ctx, `INSERT INTO otel_custom_observations
+		(TenantId, ObservationId, TraceId, ParentObservationId, Name, StartTime, Duration, Level, StatusMessage, Model, Metadata)
+		VALUES ('t2', 'o2', 'tsdk', '', 'checkout', toDateTime64('2026-11-20 13:00:00', 9, 'UTC'), 0, 'DEFAULT', '', '', '{"user.id":"u-other-sdk"}')`); err != nil {
+		t.Fatal(err)
+	}
 
 	store := NewCHStore(conn)
 	from, to := t0, t0.Add(6*time.Hour)
