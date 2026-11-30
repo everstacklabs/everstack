@@ -80,8 +80,11 @@ func checkQualificationGuest(t *testing.T, b *FirecrackerBackend, id string, rec
 	}
 	boot := qualificationExec(t, b, id, "cat", "/proc/sys/kernel/random/boot_id")
 	machine := qualificationExec(t, b, id, "cat", "/etc/machine-id")
-	if boot == "" || machine == "" || boot == receipt.GuestBoot || machine == receipt.MachineID {
-		t.Fatal("child guest identity was not refreshed")
+	if boot == "" || boot == receipt.GuestBoot {
+		t.Fatal("child kernel boot ID was empty or inherited")
+	}
+	if machine == "" || machine == receipt.MachineID {
+		t.Fatal("child machine ID was empty or inherited")
 	}
 	qualificationExec(t, b, id, "sh", "-ec", "test -z \"$(ls /sys/class/net | grep -vx lo)\"")
 }

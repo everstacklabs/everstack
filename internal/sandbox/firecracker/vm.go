@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -275,8 +274,12 @@ func createVMFromRootfs(parentCtx context.Context, cfg FirecrackerConfig, id str
 	// virtio-rng device below provides ongoing entropy; this flag fixes the
 	// initial-seed blockage on every modern x86 host (RDRAND present).
 	bootArgs := "console=ttyS0 reboot=k panic=1 pci=off random.trust_cpu=on"
+	var childMachineID string
 	if frozenRootfs != "" {
-		bootArgs += " systemd.machine_id=" + strings.ReplaceAll(uuid.NewString(), "-", "")
+		childMachineID = strings.ReplaceAll(uuid.NewString(), "-", "")
+		// An imported rootfs can still contain /.dockerenv. Tell systemd PID 1
+		// that it booted a VM so it reads the machine ID from /proc/cmdline.
+		bootArgs += " container= systemd.machine_id=" + childMachineID
 	}
 	if err := apiClient.put(ctx, "/boot-source", map[string]interface{}{
 		"kernel_image_path": cfg.KernelPath,
@@ -394,19 +397,9 @@ func createVMFromRootfs(parentCtx context.Context, cfg FirecrackerConfig, id str
 	}
 
 	if frozenRootfs != "" {
-		if err := vsockClient.SetAgentToken(ctx, agentToken); err != nil {
+		if err := initializeForkIdentity(ctx, vsockClient, agentToken, childMachineID); err != nil {
 			killAndReap()
-			return nil, fmt.Errorf("rotate fork guest authority: %w", err)
-		}
-		// Quarantine is enforced before boot. Remove inherited host keys and seed
-		// state before exposing the child to any user operation.
-		result, err := vsockClient.Exec(ctx, ExecCommand{Command: []string{"sh", "-c", `set -eu
-rm -f /var/lib/systemd/random-seed /etc/ssh/ssh_host_*
-if command -v pkill >/dev/null 2>&1; then pkill -x sshd || true; fi
-`}, TimeoutMS: 10000})
-		if err != nil || result == nil || result.ExitCode != 0 {
-			killAndReap()
-			return nil, errors.New("reset fork guest identity failed")
+			return nil, err
 		}
 	}
 

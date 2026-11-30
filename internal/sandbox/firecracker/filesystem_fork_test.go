@@ -115,3 +115,24 @@ func TestStatusReportsRecoverySourceIdentity(t *testing.T) {
 		t.Fatal("status must report the source identity without injected environment")
 	}
 }
+
+func TestForkIdentityRequiresAssignedMachineID(t *testing.T) {
+	const assigned = "83e74e808c8b4d748fedd7a9ce02f85e"
+	for _, tc := range []struct {
+		name     string
+		reported string
+		wantErr  bool
+	}{
+		{"assigned", assigned + "\n", false},
+		{"inherited", "61418752cac843fd8adfb6a591915718\n", true},
+		{"missing", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guest := &fakeGuest{execResult: &sandbox.ExecResult{Stdout: tc.reported}}
+			err := initializeForkIdentity(t.Context(), guest, "child-token", assigned)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("initializeForkIdentity returned %v", err)
+			}
+		})
+	}
+}

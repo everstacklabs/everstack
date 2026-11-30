@@ -13,6 +13,26 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
+// The child stays quarantined until the guest reports the identity assigned at boot.
+func initializeForkIdentity(ctx context.Context, guest guestAgentClient, token, machineID string) error {
+	if err := guest.SetAgentToken(ctx, token); err != nil {
+		return fmt.Errorf("rotate fork guest authority: %w", err)
+	}
+	result, err := guest.Exec(ctx, ExecCommand{Command: []string{"sh", "-ec", `rm -f /var/lib/systemd/random-seed /etc/ssh/ssh_host_*
+if command -v pkill >/dev/null 2>&1; then pkill -x sshd || true; fi
+cat /etc/machine-id`}, TimeoutMS: 10000})
+	if err != nil {
+		return fmt.Errorf("initialize fork guest identity: %w", err)
+	}
+	if result == nil || result.TimedOut || result.ExitCode != 0 {
+		return errors.New("reset fork guest identity failed")
+	}
+	if machineID == "" || strings.TrimSpace(result.Stdout) != machineID {
+		return errors.New("fork guest machine ID differs from assigned identity")
+	}
+	return nil
+}
+
 func validateVMID(id string) error {
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00\r\n") || strings.TrimSpace(id) != id {
 		return errors.New("invalid sandbox ID")
