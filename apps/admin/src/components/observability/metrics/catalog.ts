@@ -50,6 +50,8 @@ export type MetricId =
 
 export type MetricDef = {
   label: string
+  /** Table column header; the full label and definition sit in its tooltip. */
+  column: string
   population: Population
   unit: Unit
   /** true: a rise is bad. false: a rise is good. null: neither. */
@@ -76,6 +78,7 @@ const LLM = POPULATION_DEFINITION.llm_call
 export const METRICS: Record<MetricId, MetricDef> = {
   request_count: {
     label: 'Requests',
+    column: 'Requests',
     population: 'request',
     unit: 'count',
     lowerIsBetter: null,
@@ -84,6 +87,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   error_count: {
     label: 'Errors',
+    column: 'Errors',
     population: 'request',
     unit: 'count',
     lowerIsBetter: true,
@@ -92,6 +96,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   error_rate: {
     label: 'Error rate',
+    column: 'Error rate',
     population: 'request',
     unit: 'percent',
     lowerIsBetter: true,
@@ -100,6 +105,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   avg_latency_ms: {
     label: 'Avg latency',
+    column: 'Avg',
     population: 'request',
     unit: 'ms',
     lowerIsBetter: true,
@@ -108,6 +114,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   p50_latency_ms: {
     label: 'P50 latency',
+    column: 'P50',
     population: 'request',
     unit: 'ms',
     lowerIsBetter: true,
@@ -116,6 +123,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   p95_latency_ms: {
     label: 'P95 latency',
+    column: 'P95',
     population: 'request',
     unit: 'ms',
     lowerIsBetter: true,
@@ -124,6 +132,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   p99_latency_ms: {
     label: 'P99 latency',
+    column: 'P99',
     population: 'request',
     unit: 'ms',
     lowerIsBetter: true,
@@ -132,6 +141,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   total_cost: {
     label: 'Cost',
+    column: 'Cost',
     population: 'request',
     unit: 'usd',
     lowerIsBetter: true,
@@ -140,6 +150,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   cost_per_request: {
     label: 'Cost per request',
+    column: 'Cost/req',
     population: 'request',
     unit: 'usd',
     lowerIsBetter: true,
@@ -148,6 +159,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   total_tokens: {
     label: 'Tokens',
+    column: 'Tokens',
     population: 'request',
     unit: 'tokens',
     lowerIsBetter: null,
@@ -156,6 +168,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   input_tokens: {
     label: 'Input tokens',
+    column: 'Input',
     population: 'request',
     unit: 'tokens',
     lowerIsBetter: null,
@@ -164,6 +177,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   output_tokens: {
     label: 'Output tokens',
+    column: 'Output',
     population: 'request',
     unit: 'tokens',
     lowerIsBetter: null,
@@ -172,6 +186,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   cached_tokens: {
     label: 'Cached tokens',
+    column: 'Cached',
     population: 'request',
     unit: 'tokens',
     lowerIsBetter: null,
@@ -180,6 +195,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   reasoning_tokens: {
     label: 'Reasoning tokens',
+    column: 'Reasoning',
     population: 'request',
     unit: 'tokens',
     lowerIsBetter: null,
@@ -188,6 +204,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   tokens_per_request: {
     label: 'Tokens per request',
+    column: 'Tokens/req',
     population: 'request',
     unit: 'tokens',
     lowerIsBetter: null,
@@ -196,6 +213,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   active_users: {
     label: 'Active users',
+    column: 'Users',
     population: 'request',
     unit: 'count',
     lowerIsBetter: false,
@@ -204,6 +222,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   active_sessions: {
     label: 'Active sessions',
+    column: 'Sessions',
     population: 'request',
     unit: 'count',
     lowerIsBetter: false,
@@ -212,6 +231,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   agent_turn_count: {
     label: 'Agent turns',
+    column: 'Turns',
     population: 'request',
     unit: 'count',
     lowerIsBetter: null,
@@ -220,6 +240,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   avg_agent_turn_ms: {
     label: 'Avg turn time',
+    column: 'Avg turn',
     population: 'request',
     unit: 'ms',
     lowerIsBetter: true,
@@ -228,6 +249,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   llm_call_count: {
     label: 'LLM calls',
+    column: 'LLM calls',
     population: 'llm_call',
     unit: 'count',
     lowerIsBetter: null,
@@ -236,6 +258,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   llm_error_count: {
     label: 'LLM errors',
+    column: 'LLM errors',
     population: 'llm_call',
     unit: 'count',
     lowerIsBetter: true,
@@ -244,6 +267,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   llm_error_rate: {
     label: 'LLM error rate',
+    column: 'LLM error rate',
     population: 'llm_call',
     unit: 'percent',
     lowerIsBetter: true,
@@ -252,6 +276,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   llm_avg_latency_ms: {
     label: 'LLM avg latency',
+    column: 'LLM avg',
     population: 'llm_call',
     unit: 'ms',
     lowerIsBetter: true,
@@ -260,6 +285,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   llm_p50_latency_ms: {
     label: 'LLM P50 latency',
+    column: 'LLM P50',
     population: 'llm_call',
     unit: 'ms',
     lowerIsBetter: true,
@@ -268,6 +294,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   llm_p95_latency_ms: {
     label: 'LLM P95 latency',
+    column: 'LLM P95',
     population: 'llm_call',
     unit: 'ms',
     lowerIsBetter: true,
@@ -276,6 +303,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   ttft_p50: {
     label: 'TTFT P50',
+    column: 'TTFT P50',
     population: 'llm_call',
     unit: 'ms',
     lowerIsBetter: true,
@@ -284,6 +312,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   ttft_p95: {
     label: 'TTFT P95',
+    column: 'TTFT P95',
     population: 'llm_call',
     unit: 'ms',
     lowerIsBetter: true,
@@ -292,6 +321,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
   },
   output_tokens_per_sec: {
     label: 'Output tokens/sec',
+    column: 'Tokens/s',
     population: 'llm_call',
     unit: 'tokens_per_sec',
     lowerIsBetter: false,
@@ -333,9 +363,11 @@ export const DIMENSIONS: Record<DimensionId, DimensionDef> = {
   status_code: { label: 'Status code', populations: ['llm_call'] },
 }
 
-/** Server-side caps from GetMetricsTimeSeriesRequest / GetMetricsBreakdownRequest. */
+/** Server-side caps from GetMetricsTimeSeriesRequest / GetMetricsBreakdownRequest / GetMetricsTableRequest. */
 export const MAX_SERIES_LIMIT = 25
 export const MAX_BREAKDOWN_LIMIT = 50
+export const MAX_TABLE_LIMIT = 50
+export const MAX_TABLE_METRICS = 10
 
 /** The series the server uses for groups beyond the limit (additive metrics). */
 export const OTHER_SERIES = 'other'

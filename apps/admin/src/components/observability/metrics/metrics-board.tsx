@@ -11,9 +11,10 @@ import {
 const { TooltipProvider } = ui
 
 const SIZE_CLASS: Record<WidgetSize, string> = {
-  full: 'md:col-span-6',
-  half: 'md:col-span-3',
-  third: 'md:col-span-3 xl:col-span-2',
+  full: 'md:col-span-12',
+  half: 'md:col-span-6',
+  third: 'md:col-span-6 xl:col-span-4',
+  quarter: 'md:col-span-6 xl:col-span-3',
 }
 
 /**
@@ -32,7 +33,7 @@ export function MetricsBoard({
   const shown = specs.filter((s) => isWidgetVisible(visibility, s.id))
   return (
     <TooltipProvider>
-      <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-6">
+      <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-12">
         {shown.map((spec) => (
           <div key={spec.id} className={cn('min-w-0', SIZE_CLASS[spec.size ?? 'full'])}>
             <MetricWidget spec={spec} ctx={ctx} />

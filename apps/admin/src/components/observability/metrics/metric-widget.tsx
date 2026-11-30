@@ -1,24 +1,25 @@
-import { useMemo, useRef, type ReactNode } from 'react'
-import {
-  Activity,
-  AlertTriangle,
-  Clock,
-  Coins,
-  DollarSign,
-  Hash,
-  Trophy,
-  Zap,
-} from 'lucide-react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
+import { cn } from '@everstack/utils/functions/cn'
 import {
   useMetricSeries,
   useMetricSeriesList,
   useMetricsBreakdown,
   useMetricsDashboard,
+  useMetricsTable,
   type MetricsQueryFilters,
 } from '@/hooks/observability/use-metrics'
 import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
-import { DIMENSIONS, METRICS, type DimensionId, type MetricId, type Unit } from './catalog'
+import { formatProviderName } from '../../providers/provider-icon'
+import {
+  DIMENSIONS,
+  METRICS,
+  OTHER_SERIES,
+  REQUEST_KIND_LABELS,
+  type DimensionId,
+  type MetricId,
+  type RequestKind,
+} from './catalog'
 import type { Granularity } from './buckets'
 import { deltaBadge } from './delta'
 import { formatByUnit, formatMaybe, formatPerMinute } from './format'
@@ -37,13 +38,19 @@ import {
   type DrawnLine,
 } from './time-chart'
 import { TopNCard } from './top-n-card'
+import { MetricsTableCard } from './metrics-table-card'
+import { nextSort, type TableSort } from './table-model'
 import { windowMs } from './time-window'
 import {
+  DEFAULT_TABLE_LIMIT,
   DEFAULT_TOPN_LIMIT,
+  rowDrill,
   widgetInfo,
   type GroupedWidget,
   type KpiWidget,
+  type RowDrill,
   type StatWidget,
+  type TableWidget,
   type TimeseriesWidget,
   type TopNWidget,
   type WidgetSpec,
@@ -55,12 +62,18 @@ export type TraceLinkParams = Partial<
   Record<'statusCode' | 'query' | 'sessionId' | 'userId' | 'metadata' | 'environment' | 'from' | 'to', string>
 >
 
+/** Dimensions that are also page filters. */
+export type FilterDimension = 'model' | 'provider' | 'environment' | 'kind'
+
 /** What every widget needs from the page; specs stay plain data. */
 export type WidgetContext = {
   filters: MetricsQueryFilters
   granularity: Granularity
   providerKeyNames: Record<string, { name: string; provider: string }>
   openTraces: (params: TraceLinkParams) => void
+  setFilter: (dim: FilterDimension, value: string) => void
+  /** The page clock; chart buckets ending after it are still filling. */
+  nowMs: number
 }
 
 export function MetricWidget({ spec, ctx }: { spec: WidgetSpec; ctx: WidgetContext }) {
@@ -75,6 +88,8 @@ export function MetricWidget({ spec, ctx }: { spec: WidgetSpec; ctx: WidgetConte
       return <TopNWidgetView spec={spec} ctx={ctx} />
     case 'stat':
       return <StatWidgetView spec={spec} ctx={ctx} />
+    case 'table':
+      return <TableWidgetView spec={spec} ctx={ctx} />
   }
 }
 
@@ -87,12 +102,12 @@ function kpiColor(metric: MetricId, mode: ChartMode): string {
 }
 
 /**
- * Deltas only from a response that was asked for the previous period. Right
- * after Compare is switched on, the placeholder is the compare-off response,
- * which has no previous message and would mark everything "new".
+ * The dashboard is always asked for the previous period, so headline values
+ * always carry a delta. A placeholder without a previous message (a response
+ * still loading for new filters) would mark everything "new"; skip it.
  */
-function showDelta(ctx: WidgetContext, isPlaceholder: boolean, hasPrevious: boolean): boolean {
-  return ctx.filters.compare && (hasPrevious || !isPlaceholder)
+function showDelta(isPlaceholder: boolean, hasPrevious: boolean): boolean {
+  return hasPrevious || !isPlaceholder
 }
 
 function minutesOf(w: { start: string; end: string } | undefined): number {
@@ -115,7 +130,7 @@ function KpiWidgetView({ spec, ctx }: { spec: KpiWidget; ctx: WidgetContext }) {
   const previous = d?.response.previous
     ? readStat(spec.metric, d.response.previous, minutes)
     : undefined
-  const badge = showDelta(ctx, dash.isPlaceholderData, !!d?.response.previous)
+  const badge = showDelta(dash.isPlaceholderData, !!d?.response.previous)
     ? deltaBadge(value, previous, def.lowerIsBetter)
     : null
 
@@ -135,7 +150,7 @@ function KpiWidgetView({ spec, ctx }: { spec: KpiWidget; ctx: WidgetContext }) {
       color: l.previous ? lineColor(l, i, mode) : color,
     }))
   }, [model, spec.metric, mode])
-  const option = useTimeChartOption(lines, model?.axis ?? null, def.unit, false)
+  const option = useTimeChartOption(lines, model?.axis ?? null, def.unit, false, ctx.nowMs, !spec.large)
 
   const stepMs = model?.axis.stepMs
   const starts = model?.axis.starts
@@ -168,7 +183,7 @@ function KpiWidgetView({ spec, ctx }: { spec: KpiWidget; ctx: WidgetContext }) {
       })}
       option={option}
       large={spec.large}
-      height={spec.large ? 252 : 168}
+      height={spec.large ? 252 : 152}
       onRetryValue={() => void dash.refetch()}
       onRetryChart={() => void series.refetch()}
       stepMs={stepMs}
@@ -225,6 +240,7 @@ function TimeseriesWidgetView({ spec, ctx }: { spec: TimeseriesWidget; ctx: Widg
       unit={unit}
       lines={lines ?? []}
       axis={axis}
+      nowMs={ctx.nowMs}
       state={
         anyError
           ? 'error'
@@ -293,7 +309,7 @@ function GroupedWidgetView({ spec, ctx }: { spec: GroupedWidget; ctx: WidgetCont
       model
         ? model.lines.map((l: ChartLine, i) => ({
             ...l,
-            name: groupLabel(spec.groupBy, l.key, keyNames),
+            name: l.key === OTHER_SERIES ? 'Other' : groupLabelFor(spec.groupBy, l.key, keyNames),
             color: lineColor(l, i, mode),
           }))
         : null,
@@ -308,6 +324,7 @@ function GroupedWidgetView({ spec, ctx }: { spec: GroupedWidget; ctx: WidgetCont
       stacked={def.additive}
       lines={lines ?? []}
       axis={model?.axis ?? null}
+      nowMs={ctx.nowMs}
       state={widgetState({
         isPending: q.isPending,
         isError: q.isError,
@@ -319,10 +336,16 @@ function GroupedWidgetView({ spec, ctx }: { spec: GroupedWidget; ctx: WidgetCont
   )
 }
 
-function traceLink(spec: TopNWidget, key: string): TraceLinkParams | null {
-  const errors = spec.metric === 'error_count' ? { statusCode: 'ERROR' } : {}
-  switch (spec.groupBy) {
-    case 'model':
+function groupLabelFor(dim: DimensionId, key: string, keyNames: WidgetContext['providerKeyNames']): string {
+  if (dim === 'kind') return REQUEST_KIND_LABELS[key as RequestKind] ?? key
+  if (dim === 'provider') return formatProviderName(key)
+  return groupLabel(dim, key, keyNames)
+}
+
+/** Traces-page filters for one group, plus errors-only when the metric counts errors. */
+function traceLink(dim: DimensionId, metric: MetricId, key: string): TraceLinkParams | null {
+  const errors = metric === 'error_count' ? { statusCode: 'ERROR' } : {}
+  switch (dim) {
     case 'trace_name':
       return { query: key, ...errors }
     case 'session':
@@ -338,12 +361,47 @@ function traceLink(spec: TopNWidget, key: string): TraceLinkParams | null {
   }
 }
 
+/** The click handler for rows of a dimension, or undefined when rows do nothing. */
+function rowClick(
+  ctx: WidgetContext,
+  dim: DimensionId,
+  drill: RowDrill | null,
+  metric: MetricId,
+): ((key: string) => void) | undefined {
+  if (drill === 'filter') {
+    if (dim === 'model' || dim === 'provider' || dim === 'environment' || dim === 'kind') {
+      return (key) => ctx.setFilter(dim, key)
+    }
+    return undefined
+  }
+  if (drill === 'traces' && traceLink(dim, metric, '') !== null) {
+    return (key) => {
+      const params = traceLink(dim, metric, key)
+      if (params) ctx.openTraces(params)
+    }
+  }
+  return undefined
+}
+
+/** Hover text for a clickable row; literal per dimension. */
+const DRILL_HINT: Partial<Record<DimensionId, Partial<Record<RowDrill, string>>>> = {
+  model: { filter: 'Filter the page to this model' },
+  provider: { filter: 'Filter the page to this provider' },
+  environment: { filter: 'Filter the page to this environment', traces: 'Open traces in this environment' },
+  kind: { filter: 'Filter the page to this kind' },
+  user: { traces: 'Open traces for this user' },
+  session: { traces: 'Open traces for this session' },
+  trace_name: { traces: 'Open traces with this name' },
+  provider_api_key_id: { traces: 'Open traces that used this key' },
+}
+
 function TopNWidgetView({ spec, ctx }: { spec: TopNWidget; ctx: WidgetContext }) {
   const def = METRICS[spec.metric]
   const q = useMetricsBreakdown(ctx.filters, spec.metric, spec.groupBy, spec.limit ?? DEFAULT_TOPN_LIMIT)
   const rows = q.data?.rows ?? []
-  const linkable = traceLink(spec, '') !== null
-  const isKeys = spec.groupBy === 'provider_api_key_id'
+  const drill = rowDrill(spec)
+  const onRowClick = rowClick(ctx, spec.groupBy, drill, spec.metric)
+  const keyNames = ctx.providerKeyNames
 
   return (
     <TopNCard
@@ -362,45 +420,133 @@ function TopNWidgetView({ spec, ctx }: { spec: TopNWidget; ctx: WidgetContext })
       compare={ctx.filters.compare && !q.isPlaceholderData}
       lowerIsBetter={def.lowerIsBetter}
       valueFormatter={(v) => formatByUnit(def.unit, v)}
-      labelFormatter={isKeys ? (key) => ctx.providerKeyNames[key]?.name ?? key : undefined}
-      onRowClick={
-        linkable
-          ? (key) => {
-              const params = traceLink(spec, key)
-              if (params) ctx.openTraces(params)
-            }
-          : undefined
-      }
+      labelFormatter={(key) => groupLabelFor(spec.groupBy, key, keyNames)}
+      onRowClick={onRowClick}
+      drillHint={drill ? DRILL_HINT[spec.groupBy]?.[drill] : undefined}
       onRetry={() => void q.refetch()}
     />
   )
 }
 
-const UNIT_ICON: Record<Unit, ReactNode> = {
-  count: <Activity className="h-4 w-4" />,
-  ms: <Clock className="h-4 w-4" />,
-  usd: <DollarSign className="h-4 w-4" />,
-  percent: <AlertTriangle className="h-4 w-4" />,
-  tokens: <Hash className="h-4 w-4" />,
-  tokens_per_sec: <Zap className="h-4 w-4" />,
+function TableWidgetView({ spec, ctx }: { spec: TableWidget; ctx: WidgetContext }) {
+  const [sort, setSort] = useState<TableSort>({
+    by: spec.sortBy ?? spec.metrics[0]!,
+    ascending: false,
+  })
+  const limit = spec.limit ?? DEFAULT_TABLE_LIMIT
+  const q = useMetricsTable(ctx.filters, {
+    groupBy: spec.groupBy,
+    metrics: spec.metrics,
+    sortBy: sort.by,
+    ascending: sort.ascending,
+    limit,
+  })
+  const rows = q.data?.rows ?? []
+  const drill = rowDrill(spec)
+  const keyNames = ctx.providerKeyNames
+  const firstMetric = spec.metrics[0]!
+
+  return (
+    <MetricsTableCard
+      title={spec.title}
+      info={widgetInfo(spec)}
+      state={widgetState({
+        isPending: q.isPending,
+        isError: q.isError,
+        hasData: !!q.data,
+        isEmpty: rows.length === 0,
+      })}
+      keyLabel={DIMENSIONS[spec.groupBy].label}
+      metrics={spec.metrics}
+      rows={rows}
+      totalGroups={q.data ? Number(q.data.totalGroups) : undefined}
+      sort={sort}
+      onSort={(m) => setSort((prev) => nextSort(prev, m))}
+      compare={ctx.filters.compare}
+      expectedRows={limit}
+      updating={q.isPlaceholderData && q.isFetching}
+      rowLabel={(key) => groupLabelFor(spec.groupBy, key, keyNames)}
+      rowProvider={(row) =>
+        spec.groupBy === 'provider' ? row.key : row.provider || undefined
+      }
+      drillHint={drill ? DRILL_HINT[spec.groupBy]?.[drill] : undefined}
+      drillKind={drill ?? undefined}
+      onRowClick={rowClick(ctx, spec.groupBy, drill, firstMetric)}
+      onRetry={() => void q.refetch()}
+    />
+  )
+}
+
+/**
+ * Tiles sit four to a row on a 12-column grid; a short last row spreads its
+ * tiles across the full width instead of leaving a hole.
+ */
+const STAT_SPAN: Record<number, string> = {
+  1: 'md:col-span-12',
+  2: 'md:col-span-6',
+  3: 'md:col-span-4',
+  4: 'md:col-span-3',
+}
+
+function statSpan(index: number, count: number): string {
+  const lastRow = count % 4
+  const inLastRow = lastRow > 0 && index >= count - lastRow
+  return STAT_SPAN[inLastRow ? lastRow : 4]!
 }
 
 function StatWidgetView({ spec, ctx }: { spec: StatWidget; ctx: WidgetContext }) {
+  return spec.stats.includes('win_rate') ? (
+    <StatRowWithWinRate spec={spec} ctx={ctx} />
+  ) : (
+    <StatRow stats={spec.stats} ctx={ctx} />
+  )
+}
+
+/** Only rows that show win rate ask the outcomes API. */
+function StatRowWithWinRate({ spec, ctx }: { spec: StatWidget; ctx: WidgetContext }) {
+  const outcomes = useOutcomeDashboard({
+    startTime: ctx.filters.startTime,
+    endTime: ctx.filters.endTime,
+  })
+  const rates = outcomes.data?.verdictRates
+  const judged = rates ? Number(rates.sampleSize) : 0
+  // Most tenants judge no outcomes; a permanent "No data" tile is noise.
+  const stats = spec.stats.filter((id) => id !== 'win_rate' || judged > 0)
   return (
-    <div
-      className={
-        spec.stats.length > 8
-          ? 'grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6'
-          : 'grid grid-cols-2 gap-2 md:grid-cols-4'
+    <StatRow
+      stats={stats}
+      ctx={ctx}
+      winRate={
+        <StatTile
+          label="Win rate"
+          info={WIN_RATE_INFO}
+          state="ready"
+          value={formatMaybe('percent', rates?.winRate)}
+          sub={`${judged} judged`}
+          badge={null}
+          onRetry={() => void outcomes.refetch()}
+        />
       }
-    >
-      {spec.stats.map((id) =>
-        id === 'win_rate' ? (
-          <WinRateTile key={id} ctx={ctx} />
-        ) : (
-          <DashboardStatTile key={id} id={id} ctx={ctx} />
-        ),
-      )}
+    />
+  )
+}
+
+function StatRow({
+  stats,
+  ctx,
+  winRate,
+}: {
+  stats: StatWidget['stats']
+  ctx: WidgetContext
+  winRate?: ReactNode
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2 md:grid-cols-12">
+      {stats.map((id, i) => (
+        <div key={id} className={cn('min-w-0', statSpan(i, stats.length))}>
+          {id === 'win_rate' ? winRate : <DashboardStatTile id={id} ctx={ctx} />}
+        </div>
+      ))}
     </div>
   )
 }
@@ -418,13 +564,12 @@ function DashboardStatTile({ id, ctx }: { id: StatId; ctx: WidgetContext }) {
       : formatMaybe(def.unit, value)
   return (
     <StatTile
-      icon={id === 'cost_per_1k_tokens' || id === 'cost_per_request' ? <Coins className="h-4 w-4" /> : UNIT_ICON[def.unit]}
       label={def.label}
       info={def.definition}
       state={d ? 'ready' : dash.isError ? 'error' : 'loading'}
       value={text}
       badge={
-        showDelta(ctx, dash.isPlaceholderData, !!d?.response.previous)
+        showDelta(dash.isPlaceholderData, !!d?.response.previous)
           ? deltaBadge(value, previous, def.lowerIsBetter)
           : null
       }
@@ -436,67 +581,43 @@ function DashboardStatTile({ id, ctx }: { id: StatId; ctx: WidgetContext }) {
 const WIN_RATE_INFO =
   'Share of judged agent outcomes rated a win in the window. Not affected by the model, provider and environment filters.'
 
-function WinRateTile({ ctx }: { ctx: WidgetContext }) {
-  const q = useOutcomeDashboard({
-    startTime: ctx.filters.startTime,
-    endTime: ctx.filters.endTime,
-  })
-  const rates = q.data?.verdictRates
-  const n = rates ? Number(rates.sampleSize) : 0
-  return (
-    <StatTile
-      icon={<Trophy className="h-4 w-4" />}
-      label={n > 0 ? `Win rate (n=${n})` : 'Win rate'}
-      info={WIN_RATE_INFO}
-      state={q.data ? 'ready' : q.isError ? 'error' : 'loading'}
-      value={rates && n > 0 ? formatMaybe('percent', rates.winRate) : 'No data'}
-      badge={null}
-      onRetry={() => void q.refetch()}
-    />
-  )
-}
-
 function StatTile({
-  icon,
   label,
   info,
   state,
   value,
+  sub,
   badge,
   onRetry,
 }: {
-  icon: ReactNode
   label: string
   info: string
   state: 'loading' | 'error' | 'ready'
   value: string
+  sub?: string
   badge: ReturnType<typeof deltaBadge>
   onRetry: () => void
 }) {
   return (
-    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-      <CardContent>
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="p-2.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-            <div className="text-brand-secondary-300">{icon}</div>
-          </div>
-          <div className="min-w-0 flex-1">
-            <WidgetTitle title={label} info={info} />
-            <div className="mt-0.5 flex items-center gap-2">
-              {state === 'loading' ? (
-                <div className="h-4 w-12 bg-brand-main-800/60 rounded animate-pulse" />
-              ) : state === 'error' ? (
-                <WidgetError compact onRetry={onRetry} />
-              ) : (
-                <>
-                  <span className="text-sm font-semibold text-white light:text-brand-main-50">
-                    {value}
-                  </span>
-                  <DeltaPill badge={badge} />
-                </>
+    <Card className="h-full border-brand-main-700 bg-brand-main-950/80 rounded">
+      <CardContent className="px-3">
+        <WidgetTitle title={label} info={info} />
+        <div className="mt-1 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
+          {state === 'loading' ? (
+            <div className="h-5 w-16 bg-brand-main-800/60 rounded animate-pulse" />
+          ) : state === 'error' ? (
+            <WidgetError compact onRetry={onRetry} />
+          ) : (
+            <>
+              <span className="font-mono text-lg font-semibold text-white light:text-brand-main-50">
+                {value}
+              </span>
+              <DeltaPill badge={badge} />
+              {sub && (
+                <span className="text-[10px] text-white/35 light:text-black/35">{sub}</span>
               )}
-            </div>
-          </div>
+            </>
+          )}
         </div>
       </CardContent>
     </Card>

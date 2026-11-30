@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readStat } from './stats'
+import { cacheShare, readStat, statDef } from './stats'
 import { floorToMinute, resolveWindow, windowMs } from './time-window'
 
 type D = NonNullable<Parameters<typeof readStat>[1]>
@@ -80,5 +80,19 @@ describe('resolveWindow', () => {
     const w = resolveWindow('custom', 'nope', undefined, now)
     expect(windowMs(w)).toBe(86_400_000)
     expect(Date.parse(w.end)).toBe(floorToMinute(now))
+  })
+})
+
+describe('prompt cache share', () => {
+  it('is cached over input tokens', () => {
+    expect(cacheShare({ totalCachedTokens: 25n, totalInputTokens: 100n })).toBe(0.25)
+  })
+  it('has no value when no input was sent', () => {
+    expect(cacheShare({ totalCachedTokens: 0n, totalInputTokens: 0n })).toBeNull()
+  })
+  it('reads through readStat with a percent unit', () => {
+    expect(statDef('cache_share').unit).toBe('percent')
+    expect(readStat('cache_share', dashboard({ totalCachedTokens: 30n, totalInputTokens: 120n }), 60)).toBe(0.25)
+    expect(readStat('cache_share', dashboard({ totalInputTokens: 0n }), 60)).toBeNull()
   })
 })

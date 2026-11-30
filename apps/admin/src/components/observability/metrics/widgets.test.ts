@@ -12,7 +12,10 @@ import {
   TAB_WIDGETS,
   isWidgetVisible,
   parseWidgetVisibility,
+  rowDrill,
+  validateWidgetSpec,
   widgetInfo,
+  type TableWidget,
   type WidgetSpec,
 } from './widgets'
 
@@ -33,6 +36,24 @@ describe('tab widget specs', () => {
       if (s.viz === 'grouped' || s.viz === 'topn') {
         expect(isMetricId(s.metric), s.id).toBe(true)
         expect(supportsGroupBy(s.metric, s.groupBy), `${s.id}: ${s.metric} by ${s.groupBy}`).toBe(true)
+      }
+      if (s.viz === 'table') {
+        for (const m of s.metrics) {
+          expect(supportsGroupBy(m, s.groupBy), `${s.id}: ${m} by ${s.groupBy}`).toBe(true)
+        }
+      }
+    }
+  })
+
+  it('all pass validation', () => {
+    for (const s of allSpecs) expect(validateWidgetSpec(s), s.id).toEqual([])
+  })
+
+  it('never draw a grouped chart of a non-additive metric with more than six lines', () => {
+    for (const s of allSpecs) {
+      if (s.viz === 'grouped' && !METRICS[s.metric].additive) {
+        expect(s.limit, s.id).toBeDefined()
+        expect(s.limit!, s.id).toBeLessThanOrEqual(6)
       }
     }
   })
@@ -73,6 +94,66 @@ describe('tab widget specs', () => {
       if (s.viz === 'stat') continue
       expect(widgetInfo(s), s.id).toMatch(/Counts (requests|LLM calls)/)
     }
+  })
+
+  it('name every population a table mixes', () => {
+    const models = allSpecs.find((s) => s.id === 'overview.models')!
+    expect(widgetInfo(models)).toContain('Counts requests')
+    expect(widgetInfo(models)).toContain('Counts LLM calls')
+  })
+})
+
+describe('table spec validation', () => {
+  const base: TableWidget = {
+    id: 't',
+    title: 'T',
+    viz: 'table',
+    groupBy: 'model',
+    metrics: ['request_count', 'llm_p95_latency_ms'],
+  }
+
+  it('accepts metrics that are all valid for the dimension', () => {
+    expect(validateWidgetSpec(base)).toEqual([])
+  })
+
+  it('refuses an LLM-call metric split by a request-only dimension', () => {
+    expect(validateWidgetSpec({ ...base, groupBy: 'kind' })).toEqual([
+      'llm_p95_latency_ms cannot be split by kind',
+    ])
+  })
+
+  it('refuses a request metric split by an LLM-only dimension', () => {
+    expect(validateWidgetSpec({ ...base, groupBy: 'error_type', metrics: ['error_rate'] })).toEqual([
+      'error_rate cannot be split by error_type',
+    ])
+  })
+
+  it('refuses no metrics, too many, repeats and unknown ones', () => {
+    expect(validateWidgetSpec({ ...base, metrics: [] })).toContain('a table needs 1 to 10 metrics')
+    const eleven = Object.keys(METRICS).filter((m) => supportsGroupBy(m as never, 'model')).slice(0, 11)
+    expect(validateWidgetSpec({ ...base, metrics: eleven as never })).toContain('a table needs 1 to 10 metrics')
+    expect(validateWidgetSpec({ ...base, metrics: ['total_cost', 'total_cost'] })).toContain('metrics repeat')
+    expect(validateWidgetSpec({ ...base, metrics: ['nope' as never] })).toContain('unknown metric nope')
+  })
+
+  it('refuses a sort column that is not shown and a limit over the cap', () => {
+    expect(validateWidgetSpec({ ...base, sortBy: 'total_cost' })).toContain('sortBy total_cost is not a column')
+    expect(validateWidgetSpec({ ...base, limit: 51 })).toContain('limit must be 1 to 50')
+  })
+
+  it('refuses a drill the dimension cannot do', () => {
+    expect(validateWidgetSpec({ ...base, groupBy: 'user', metrics: ['request_count'], drill: 'filter' })).toEqual([
+      'rows of user cannot drill to filter',
+    ])
+  })
+
+  it('derives the drill from the dimension', () => {
+    expect(rowDrill({ groupBy: 'model' })).toBe('filter')
+    expect(rowDrill({ groupBy: 'kind' })).toBe('filter')
+    expect(rowDrill({ groupBy: 'trace_name' })).toBe('traces')
+    expect(rowDrill({ groupBy: 'user' })).toBe('traces')
+    expect(rowDrill({ groupBy: 'error_type' })).toBeNull()
+    expect(rowDrill({ groupBy: 'environment', drill: 'traces' })).toBe('traces')
   })
 })
 

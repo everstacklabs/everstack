@@ -16,6 +16,7 @@ import type {
   GetTraceUserRequest,
   GetTraceUserResponse,
   GetMetricsBreakdownResponse,
+  GetMetricsTableResponse,
   MetricsDashboard,
   MetricsTimeSeries,
   TraceSession,
@@ -25,6 +26,7 @@ import {
   GetMetricsDashboardRequestSchema,
   GetMetricsTimeSeriesRequestSchema,
   GetMetricsBreakdownRequestSchema,
+  GetMetricsTableRequestSchema,
   ListTraceSessionsRequestSchema,
   GetTraceSessionRequestSchema,
   ListTraceUsersRequestSchema,
@@ -160,6 +162,45 @@ export async function getMetricsBreakdown(
     compare: params.compare ?? false,
   })
   return observabilityClient.getMetricsBreakdown(req)
+}
+
+// ─── Metrics Table ─────────────────────────────────────────────────
+
+export type MetricsTableParams = {
+  filter: MetricsFilter
+  groupBy: string
+  /** 1 to 10 metrics, each valid for groupBy. */
+  metrics: string[]
+  sortBy?: string
+  ascending?: boolean
+  limit?: number
+  compare?: boolean
+}
+
+export async function getMetricsTable(
+  params: MetricsTableParams,
+): Promise<GetMetricsTableResponse> {
+  const req = create(GetMetricsTableRequestSchema, {
+    filter: {
+      startTime: params.filter.startTime
+        ? timestampFromDate(params.filter.startTime)
+        : undefined,
+      endTime: params.filter.endTime
+        ? timestampFromDate(params.filter.endTime)
+        : undefined,
+      models: params.filter.models ?? [],
+      providers: params.filter.providers ?? [],
+      environments: params.filter.environments ?? [],
+      kinds: params.filter.kinds ?? [],
+    },
+    groupBy: params.groupBy,
+    metrics: params.metrics,
+    sortBy: params.sortBy ?? '',
+    ascending: params.ascending ?? false,
+    limit: params.limit ?? 10,
+    compare: params.compare ?? false,
+  })
+  return observabilityClient.getMetricsTable(req)
 }
 
 // ─── Sessions ───────────────────────────────────────────────────────

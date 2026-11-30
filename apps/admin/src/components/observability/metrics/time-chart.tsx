@@ -3,102 +3,15 @@ import { Info, RotateCw } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import type { Unit } from './catalog'
-import { OTHER_SERIES } from './catalog'
-import { bucketAxisTicks, formatBucketHeader, isolatedIndices } from './buckets'
-import { formatAxisByUnit, formatByUnit } from './format'
-import type { ChartAxis, ChartLine } from './series-model'
+import { buildTimeChartOption, type DrawnLine } from './chart-option'
+import type { ChartAxis } from './series-model'
 import { DELTA_TONE_CLASS, type DeltaBadge } from './delta'
 
-const {
-  Badge,
-  Button,
-  EChart,
-  Tooltip,
-  brandTooltip,
-  bucketAxis,
-  valueAxis,
-  baseGrid,
-  brandPalette,
-  semantic,
-  withAlpha,
-} = ui
+const { Badge, Button, EChart, Tooltip } = ui
 
 type ChartInstance = Parameters<NonNullable<Parameters<typeof EChart>[0]['onReady']>>[0]
 
-export type ChartMode = 'dark' | 'light'
-
-/** Colour per line: palette by server order (volume), "other" and previous neutral. */
-export function lineColor(line: ChartLine, index: number, mode: ChartMode): string {
-  if (line.previous || line.key === OTHER_SERIES) return semantic(mode).neutral
-  const palette = brandPalette(mode)
-  return palette[index % palette.length]!
-}
-
-export type DrawnLine = ChartLine & { name: string; color: string }
-
-/** Builds an ECharts option for lines on a pinned bucket axis. */
-export function buildTimeChartOption({
-  lines,
-  axis,
-  unit,
-  stacked = false,
-}: {
-  lines: DrawnLine[]
-  axis: ChartAxis
-  unit: Unit
-  stacked?: boolean
-}): Record<string, unknown> {
-  const ticks = bucketAxisTicks(axis.starts, axis.stepMs, axis.windowMs).map((t) => ({
-    ...t,
-    index: 0,
-  }))
-  return {
-    grid: baseGrid({ left: 0, right: 8, top: 8, bottom: 0 }),
-    tooltip: brandTooltip({
-      headerFormatter: (v) => formatBucketHeader(Number(v), axis.stepMs),
-      nullText: 'No data',
-      valueFormatter: (val, _name, param) => {
-        const original = (param.data as { originalTs?: number } | undefined)?.originalTs
-        const text = formatByUnit(unit, val)
-        return original === undefined
-          ? text
-          : `${text} (${formatBucketHeader(original, axis.stepMs)})`
-      },
-    }),
-    xAxis: bucketAxis(axis.starts, axis.stepMs, ticks, { min: axis.min, max: axis.max }),
-    yAxis: valueAxis((v) => formatAxisByUnit(unit, v), { min: 0 }),
-    series: lines.map((line) => {
-      const values = line.points.map((p) => p.value)
-      const isolated = isolatedIndices(values)
-      return {
-        name: line.name,
-        type: 'line',
-        // Gaps are real: a bucket with no samples is not zero and not "the
-        // same as its neighbours", so never bridge it.
-        connectNulls: false,
-        symbol: 'circle',
-        showSymbol: isolated.size > 0,
-        showAllSymbol: true,
-        symbolSize: (_v: unknown, p: { dataIndex: number }) =>
-          isolated.has(p.dataIndex) ? 5 : 0,
-        data: line.points.map((p, i) => ({
-          value: [p.timestamp, p.value],
-          ...(line.originalTimestamps ? { originalTs: line.originalTimestamps[i] } : {}),
-        })),
-        lineStyle: {
-          width: line.previous ? 1.5 : 1.75,
-          color: line.color,
-          type: line.previous ? 'dashed' : 'solid',
-        },
-        itemStyle: { color: line.color },
-        z: line.previous ? 1 : 2,
-        ...(stacked && !line.previous
-          ? { stack: 'total', areaStyle: { color: withAlpha(line.color, 0.22) } }
-          : {}),
-      }
-    }),
-  }
-}
+export { buildTimeChartOption, lineColor, type ChartMode, type DrawnLine } from './chart-option'
 
 export type WidgetState = 'loading' | 'error' | 'empty' | 'ready'
 
@@ -291,11 +204,14 @@ export function useTimeChartOption(
   axis: ChartAxis | null,
   unit: Unit,
   stacked: boolean,
+  nowMs: number | undefined,
+  compact = false,
 ) {
   // Theme colours live in the lines (rebuilt on theme change) and the
   // tooltip reads its panel colours at hover time.
   return useMemo(
-    () => (lines && axis ? buildTimeChartOption({ lines, axis, unit, stacked }) : null),
-    [lines, axis, unit, stacked],
+    () =>
+      lines && axis ? buildTimeChartOption({ lines, axis, unit, stacked, nowMs, compact }) : null,
+    [lines, axis, unit, stacked, nowMs, compact],
   )
 }

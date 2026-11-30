@@ -4,9 +4,9 @@
  * with each other and with the Traces list.
  */
 import type { MetricsDashboard } from '@everstack/proto/everstack/traces/v1/observability_pb'
-import { METRICS, type MetricId, type Unit } from './catalog'
+import { METRICS, isMetricId, type MetricId, type Unit } from './catalog'
 
-export type DerivedStatId = 'requests_per_min' | 'cost_per_1k_tokens'
+export type DerivedStatId = 'requests_per_min' | 'cost_per_1k_tokens' | 'cache_share'
 export type StatId = MetricId | DerivedStatId
 
 export type StatDef = {
@@ -31,6 +31,17 @@ const DERIVED: Record<DerivedStatId, StatDef> = {
     definition:
       'Estimated spend divided by thousands of input plus output tokens. Counts requests: one per trace.',
   },
+  cache_share: {
+    label: 'Prompt cache share',
+    unit: 'percent',
+    lowerIsBetter: false,
+    definition:
+      "Share of input tokens served from the provider's prompt cache: cached tokens divided by input tokens. Counts requests: one per trace.",
+  },
+}
+
+export function isStatId(id: string): id is StatId {
+  return Object.prototype.hasOwnProperty.call(DERIVED, id) || isMetricId(id)
 }
 
 export function statDef(id: StatId): StatDef {
@@ -145,7 +156,16 @@ export function readStat(
       return windowMinutes > 0 ? requests / windowMinutes : null
     case 'cost_per_1k_tokens':
       return tokens > 0 ? d.totalCost / (tokens / 1000) : null
+    case 'cache_share':
+      return cacheShare(d)
     case 'llm_avg_latency_ms':
       return undefined
   }
+}
+
+/** Cached over input tokens; null when nothing was sent, since 0% would claim a cache miss. */
+export function cacheShare(d: Pick<Dashboard, 'totalCachedTokens' | 'totalInputTokens'>): number | null {
+  const input = Number(d.totalInputTokens)
+  if (!(input > 0)) return null
+  return Number(d.totalCachedTokens) / input
 }

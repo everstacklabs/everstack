@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  bucketAxisTicks,
   GRANULARITIES,
   MAX_BUCKETS,
   allowedGranularities,
@@ -7,6 +8,7 @@ import {
   coarsenGranularity,
   defaultGranularity,
   fillSeries,
+  partialBucketIndex,
   formatBucketHeader,
   formatBucketTick,
   granularityMs,
@@ -160,6 +162,40 @@ describe('bucket labels', () => {
     expect(formatBucketHeader(t, 6 * HOUR, LA)).toBe('Nov 28, 22:00')
     expect(formatBucketHeader(t, 6 * HOUR, KOLKATA)).toBe('Nov 29, 11:30')
     expect(formatBucketTick(t, HOUR, DAY, LA)).toBe('22:00')
-    expect(formatBucketTick(t, HOUR, 3 * DAY, LA)).toBe('Nov 28 22:00')
+    expect(formatBucketTick(t, HOUR, 36 * HOUR, LA)).toBe('Nov 28 22:00')
+    expect(formatBucketTick(t, HOUR, 3 * DAY, LA)).toBe('Nov 28')
+  })
+})
+
+describe('partialBucketIndex', () => {
+  const H = 3_600_000
+  const starts = [0, H, 2 * H]
+  it('marks a bucket partial when start + step is after now', () => {
+    expect(partialBucketIndex(starts, H, 2 * H + 1)).toBe(2)
+    expect(partialBucketIndex(starts, H, 3 * H)).toBe(-1)
+    expect(partialBucketIndex(starts, H, 3 * H + 5)).toBe(-1)
+  })
+  it('can mark more than one bucket when now is earlier', () => {
+    expect(partialBucketIndex(starts, H, H + 1)).toBe(1)
+    expect(partialBucketIndex(starts, H, 10)).toBe(0)
+  })
+  it('handles empty axes and a zero step', () => {
+    expect(partialBucketIndex([], H, 0)).toBe(-1)
+    expect(partialBucketIndex(starts, 0, 0)).toBe(-1)
+  })
+})
+
+describe('bucketAxisTicks over several days', () => {
+  it('puts day ticks on the first bucket of each local day', () => {
+    const start = Date.parse('2026-11-23T11:30:00Z')
+    const starts = Array.from({ length: 7 * 24 }, (_, i) => start + i * HOUR)
+    const ticks = bucketAxisTicks(starts, HOUR, 7 * DAY, 8, 'Asia/Kolkata')
+    expect(ticks.length).toBeGreaterThan(3)
+    for (const t of ticks) {
+      // Kolkata midnight is 18:30 UTC, so the first bucket of a local day
+      // starts at 18:30Z.
+      expect(new Date(t.value).toISOString().slice(11, 16)).toBe('18:30')
+      expect(t.label).toMatch(/^Nov \d+$/)
+    }
   })
 })
