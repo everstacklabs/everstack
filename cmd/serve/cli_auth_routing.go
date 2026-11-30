@@ -2,7 +2,9 @@ package serve
 
 import (
 	"net/http"
+	"strings"
 
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/gorilla/mux"
 )
 
@@ -25,10 +27,15 @@ func managedCLIAuthRouting(managed bool, issuer http.Handler) mux.MiddlewareFunc
 				http.Error(w, "CLI authorization service unavailable", http.StatusServiceUnavailable)
 				return
 			}
+			if strings.TrimSpace(r.Host) == "" {
+				http.Error(w, "CLI authorization requires an instance host", http.StatusBadRequest)
+				return
+			}
 			// The cloud issuer resolves the instance from X-Forwarded-Host.
 			// Bind it to the actual request host, never a caller's override.
 			forwarded := r.Clone(r.Context())
 			forwarded.Header.Set("X-Forwarded-Host", r.Host)
+			forwarded.Header.Set(deviceauth.ManagedInstanceHostHeader, r.Host)
 			forwarded.Header.Del("Forwarded")
 			proto := "http"
 			if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {

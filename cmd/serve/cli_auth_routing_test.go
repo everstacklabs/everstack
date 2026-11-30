@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/gorilla/mux"
 )
 
@@ -30,6 +31,9 @@ func TestManagedCLIAuthUsesCloudIssuerBeforeBuiltinRoutes(t *testing.T) {
 				}
 				if r.Header.Get("Forwarded") != "" {
 					t.Error("caller Forwarded header reached issuer")
+				}
+				if r.Header.Get(deviceauth.ManagedInstanceHostHeader) != "tenant.example.test" {
+					t.Error("managed device exchange lost its instance selector")
 				}
 				if r.URL.Path != path || r.URL.RawQuery != "state=test-state" {
 					t.Error("authorization path or state changed")
@@ -57,6 +61,7 @@ func TestManagedCLIAuthUsesCloudIssuerBeforeBuiltinRoutes(t *testing.T) {
 			req.Header.Set("X-Forwarded-Host", "foreign.example.test")
 			req.Header.Set("X-Forwarded-Proto", "http")
 			req.Header.Set("Forwarded", "host=foreign.example.test;proto=http")
+			req.Header.Set(deviceauth.ManagedInstanceHostHeader, "foreign.example.test")
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusAccepted || rec.Header().Get("X-Test-Principal") != "platform-user" || cloudCalls != 1 {
@@ -128,4 +133,15 @@ func TestManagedCLIAuthPreservesIngressTLSOrigin(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://tenant.example.test/oauth/token", nil)
 	req.Header.Set("X-Forwarded-Proto", "https")
 	managedCLIAuthRouting(true, issuer)(http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), req)
+}
+
+func TestManagedCLIAuthRequiresInstanceHost(t *testing.T) {
+	issuer := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("hostless request reached issuer") })
+	req := httptest.NewRequest(http.MethodPost, "/oauth/token", nil)
+	req.Host = ""
+	rec := httptest.NewRecorder()
+	managedCLIAuthRouting(true, issuer)(http.NotFoundHandler()).ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d, want hostless request denied", rec.Code)
+	}
 }
