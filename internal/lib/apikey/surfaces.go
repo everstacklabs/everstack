@@ -23,6 +23,9 @@ func Allowed(surfaces []string, s Surface) bool {
 	if surfaces == nil {
 		return true
 	}
+	if IsPermissionPolicy(surfaces) {
+		return Permits(surfaces, string(s)+".write")
+	}
 	if !ValidSurface(s) {
 		return false
 	}

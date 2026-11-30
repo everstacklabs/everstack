@@ -27,6 +27,10 @@ service OrganizationService {
   rpc GetOrganizationIdentitySettings(GetOrganizationIdentitySettingsRequest) returns (GetOrganizationIdentitySettingsResponse);
   rpc UpdateOrganizationIdentityPolicy(UpdateOrganizationIdentityPolicyRequest) returns (UpdateOrganizationIdentityPolicyResponse);
   
+  rpc SaveOrganizationIdentityConnection(SaveOrganizationIdentityConnectionRequest) returns (SaveOrganizationIdentityConnectionResponse);
+  rpc VerifyOrganizationIdentityConnection(VerifyOrganizationIdentityConnectionRequest) returns (VerifyOrganizationIdentityConnectionResponse);
+  rpc DeleteOrganizationIdentityConnection(DeleteOrganizationIdentityConnectionRequest) returns (DeleteOrganizationIdentityConnectionResponse);
+
   // UpdateOrganization updates an organization's settings
   rpc UpdateOrganization(UpdateOrganizationRequest) returns (UpdateOrganizationResponse);
   
