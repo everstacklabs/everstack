@@ -62,6 +62,7 @@ func TestManagedCLIAuthUsesCloudIssuerBeforeBuiltinRoutes(t *testing.T) {
 			req.Header.Set("X-Forwarded-Proto", "http")
 			req.Header.Set("Forwarded", "host=foreign.example.test;proto=http")
 			req.Header.Set(deviceauth.ManagedInstanceHostHeader, "foreign.example.test")
+			req.Header.Set("Connection", "x-forwarded-host, X-Forwarded-Proto, "+deviceauth.ManagedInstanceHostHeader)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusAccepted || rec.Header().Get("X-Test-Principal") != "platform-user" || cloudCalls != 1 {

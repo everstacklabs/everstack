@@ -34,6 +34,15 @@ func managedCLIAuthRouting(managed bool, issuer http.Handler) mux.MiddlewareFunc
 			// The cloud issuer resolves the instance from X-Forwarded-Host.
 			// Bind it to the actual request host, never a caller's override.
 			forwarded := r.Clone(r.Context())
+			// Remove caller-nominated hop headers before setting the protected
+			// origin. ReverseProxy otherwise removes them after its Director,
+			// letting Connection erase the managed selector on creation.
+			for _, connection := range forwarded.Header.Values("Connection") {
+				for _, name := range strings.Split(connection, ",") {
+					forwarded.Header.Del(strings.TrimSpace(name))
+				}
+			}
+			forwarded.Header.Del("Connection")
 			forwarded.Header.Set("X-Forwarded-Host", r.Host)
 			forwarded.Header.Set(deviceauth.ManagedInstanceHostHeader, r.Host)
 			forwarded.Header.Del("Forwarded")
