@@ -261,6 +261,22 @@ func (b *FirecrackerBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
 	b.mu.Lock()
 
+	// A gateway may have lost the original create response. The allocation ID
+	// and tenant survive agent restarts in the VM state file.
+	if vm := b.vms[id]; vm != nil && (config.AllocationID != "" || vm.Config.AllocationID != "") {
+		defer b.mu.Unlock()
+		if config.AllocationID != vm.Config.AllocationID || config.TenantID != vm.Config.TenantID || config.SessionID != vm.Config.SessionID {
+			return nil, fmt.Errorf("sandbox id already allocated")
+		}
+		if err := writeVMState(vm); err != nil {
+			return nil, fmt.Errorf("persist assigned VM before acknowledging replay: %w", err)
+		}
+		return &sandbox.Instance{
+			ID: id, ContainerID: "fc-" + vm.ID, Status: vm.Status, Config: vm.Config,
+			CreatedAt: vm.CreatedAt, ExpiresAt: vm.ExpiresAt, Backend: "firecracker",
+		}, nil
+	}
+
 	// Try to acquire a warm VM from the pool
 	vm, err := b.pool.Acquire(ctx, id, config)
 	if err != nil {
@@ -291,8 +307,9 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 	// no record of them and shell/exec/logs all fail with "VM not found."
 	// Best-effort: log the error but don't fail Create — the VM is alive
 	// and the user can still use it for this agent's lifetime.
-	if err := writeVMState(vm); err != nil {
-		logger.WithFields("sandbox_id", id, "error", err.Error()).
+	stateErr := writeVMState(vm)
+	if stateErr != nil {
+		logger.WithFields("sandbox_id", id, "error", stateErr.Error()).
 			Warn("firecracker_sandbox: failed to persist VM state; agent restart will lose this VM")
 	}
 
@@ -320,6 +337,9 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 		}
 	}
 
+	if config.AllocationID != "" && stateErr != nil {
+		return nil, fmt.Errorf("persist assigned VM before acknowledging create: %w", stateErr)
+	}
 	return &sandbox.Instance{
 		ID:          id,
 		ContainerID: fmt.Sprintf("fc-%s", vm.ID),

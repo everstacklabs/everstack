@@ -1896,6 +1896,9 @@ func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID st
 	if err := ValidateUserSandboxIdentity(config.SessionID, config.Name); err != nil {
 		return nil, err
 	}
+	if config.MachineClass != "" && !m.SupportsMachineClass(config.MachineClass) {
+		return nil, fmt.Errorf("%w: machine class %s", ErrUnsupportedBackend, config.MachineClass)
+	}
 	return m.backend.Create(ctx, sandboxID, config)
 }
 

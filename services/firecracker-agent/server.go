@@ -116,6 +116,25 @@ func (s *AgentServer) CreateSandbox(ctx context.Context, req *fcpb.CreateSandbox
 	return s.instanceToProto(inst), nil
 }
 
+func (s *AgentServer) CreateAssignedSandbox(ctx context.Context, req *fcpb.CreateAssignedSandboxRequest) (*fcpb.SandboxInstance, error) {
+	if s.nodeName == "unknown" || req.GetExpectedNode() == "" || req.GetExpectedNode() != s.nodeName {
+		return nil, status.Error(codes.FailedPrecondition, "runner assignment does not match this node")
+	}
+	if req.GetId() == "" || req.GetAllocationId() == "" || req.GetConfig().GetTenantId() == "" || req.GetConfig().GetSessionId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "missing sandbox allocation identity")
+	}
+	cfg := configFromProto(req.Config)
+	if err := sandbox.ValidateUserSandboxIdentity(cfg.SessionID, cfg.Name); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	cfg.AllocationID = req.AllocationId
+	inst, err := s.backend.Create(ctx, req.Id, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return s.instanceToProto(inst), nil
+}
+
 func (s *AgentServer) Exec(ctx context.Context, req *fcpb.ExecRequest) (*fcpb.ExecResult, error) {
 	if req == nil {
 		return nil, fmt.Errorf("exec: request is nil")
@@ -257,9 +276,10 @@ func (s *AgentServer) ListSandboxes(ctx context.Context, _ *fcpb.Empty) (*fcpb.L
 
 func (s *AgentServer) NodeInfo(_ context.Context, _ *fcpb.Empty) (*fcpb.NodeInfoResponse, error) {
 	return &fcpb.NodeInfoResponse{
-		NodeName:      s.nodeName,
-		Backend:       s.backend.Name(),
-		TimestampUnix: time.Now().Unix(),
+		NodeName:       s.nodeName,
+		AssignedCreate: s.nodeName != "" && s.nodeName != "unknown",
+		Backend:        s.backend.Name(),
+		TimestampUnix:  time.Now().Unix(),
 	}, nil
 }
 

@@ -81,7 +81,7 @@ func TestApplyTransitionMaintainsLifecycleTimestamps(t *testing.T) {
 			"leader-1",
 			sql.NullTime{},
 			"",
-			false,
+			false, next.CreateRunner,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}).AddRow(next.LifecycleState))
 	mock.ExpectCommit()
@@ -114,7 +114,7 @@ func TestApplyTransitionWritesNoticeToErrorReason(t *testing.T) {
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			"saved workspace is missing", false,
+			"saved workspace is missing", false, next.CreateRunner,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}).AddRow("error"))
 	mock.ExpectCommit()

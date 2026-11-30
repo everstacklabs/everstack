@@ -13,6 +13,38 @@ import (
 // maximum profile. Self-hosted runtimes do not enable this policy.
 var ErrUnsupportedSandboxSize = errors.New("unsupported managed sandbox size")
 
+// LinuxCPUClass describes a hardware-isolated Linux guest. Container-only
+// deployments continue accepting creates without an explicit class.
+const LinuxCPUClass = "linux-cpu"
+
+func (m *SandboxManager) SupportsMachineClass(class string) bool {
+	if m.Backend() == nil || class != LinuxCPUClass {
+		return false
+	}
+	switch m.BackendName() {
+	case "firecracker", "firecracker-agent":
+		return true
+	}
+	return false
+}
+
+// MachineSizes reports the same plan policy used for new managed allocations.
+// Self-hosted gateways can use custom sizes instead.
+func (m *SandboxManager) MachineSizes(tenantID string) (sizes []MachineProfile, custom bool) {
+	if !m.managedMachineProfiles.Load() {
+		return nil, true
+	}
+	_, limit := managedMemoryCap(m.resolveTenantTier(tenantID))
+	for _, size := range ManagedMachineProfiles {
+		cfg := SandboxConfig{CPULimit: size.CPU, MemoryMB: size.MemoryMB, DiskMB: size.DiskMB}
+		fitted := m.ClampToGlobalLimitsForTenant(cfg, tenantID)
+		if size.MemoryMB <= limit && fitted.CPULimit == size.CPU && fitted.MemoryMB == size.MemoryMB && fitted.DiskMB == size.DiskMB {
+			sizes = append(sizes, size)
+		}
+	}
+	return sizes, false
+}
+
 // MachineProfile is a priced managed-compute resource tuple. Keep this list in
 // lockstep with pkg/plans/plans.json sandbox_compute_pricing.
 type MachineProfile struct {

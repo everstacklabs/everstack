@@ -271,3 +271,26 @@ func TestTrooperProvisionSizingSequence(t *testing.T) {
 		})
 	}
 }
+
+func TestMachineCatalogOnlyOffersAdmissibleSizes(t *testing.T) {
+	m := &SandboxManager{globalConfig: GlobalSandboxConfig{MaxCPU: 2}}
+	m.SetManagedMachineProfilesRequired(true)
+	m.SetTenantTierResolver(func(tenant string) string { return tenant })
+	for tier, want := range map[string]int{"free": 1, "pro": 3, "enterprise": 3} {
+		sizes, custom := m.MachineSizes(tier)
+		if len(sizes) != want || custom {
+			t.Fatalf("%s got %v custom=%t", tier, sizes, custom)
+		}
+		for _, size := range sizes {
+			cfg := m.ClampToGlobalLimitsForTenant(machineConfig(size.ID), tier)
+			got, ok := MatchManagedMachineProfile(cfg)
+			if !ok || got.ID != size.ID || m.ValidateSandboxMachineProfile(cfg, tier) != nil {
+				t.Fatalf("unavailable size %s", size.ID)
+			}
+		}
+	}
+	m.SetManagedMachineProfilesRequired(false)
+	if sizes, custom := m.MachineSizes("free"); len(sizes) != 0 || !custom {
+		t.Fatal("self-hosted custom sizes missing")
+	}
+}

@@ -857,6 +857,10 @@ message CreateSandboxRequest {
   // auto_delete_interval uses optional so 0 (ephemeral) is
   // distinguishable from absent (never).
   optional int32 auto_delete_interval = 42;
+  // Optional class from ListSandboxMachines. Omission uses the configured backend.
+  string machine_class = 43;
+  // UUID for retrying a create on a reconciled gateway. Omit session_id when set.
+  string request_id = 44;
 }
 
 // StorageMount configures a FUSE-based external storage mount inside a sandbox.
@@ -1021,6 +1025,28 @@ message SandboxTemplate {
   map<string, string> env_vars = 13;
   string work_dir = 14;
   repeated string tags = 15;
+}
+
+message ListSandboxMachinesRequest {}
+
+message SandboxMachineSize {
+  string id = 1;
+  double cpu_limit = 2;
+  int64 memory_mb = 3;
+  int64 disk_mb = 4;
+}
+
+message SandboxMachineClass {
+  string id = 1;
+  string guest_os = 2;
+  repeated SandboxMachineSize sizes = 3;
+  repeated string capabilities = 4;
+  bool custom_sizes = 5;
+}
+
+message ListSandboxMachinesResponse {
+  // Supported classes on this gateway. This inventory does not reserve capacity.
+  repeated SandboxMachineClass machines = 1;
 }
 
 message ListSandboxTemplatesRequest {}

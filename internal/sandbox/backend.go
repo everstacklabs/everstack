@@ -22,6 +22,9 @@ var ErrSandboxNotRunning = errors.New("sandbox is not running")
 // sandbox as gone.
 var ErrSandboxRouteMissing = errors.New("sandbox route is missing")
 
+// ErrCreateOutcomeUnknown keeps a reconciled create on its assigned runner across retries.
+var ErrCreateOutcomeUnknown = errors.New("sandbox create awaiting runner confirmation")
+
 // ErrAllowlistedNetworkUnavailable is safe to return to a function owner when
 // whitelist enforcement cannot be provided by the configured sandbox backend.
 var ErrAllowlistedNetworkUnavailable = errors.New("Allowlisted network access is not available on this gateway: no egress controller is configured.")
@@ -133,6 +136,10 @@ type RouteSeeder interface {
 
 // InstanceConfig defines the resource limits and settings for a sandbox.
 type InstanceConfig struct {
+	MachineClass string `json:"machine_class,omitempty"`
+	// AllocationID identifies a reconciled create at its assigned runner.
+	AllocationID   string            `json:"allocation_id,omitempty"`
+	CreateRunner   string            `json:"-"`
 	Image          string            `json:"image"`
 	CPULimit       float64           `json:"cpu_limit"`
 	MemoryMB       int64             `json:"memory_mb"`
@@ -209,6 +216,8 @@ type BrowserSidecarConfig struct {
 
 // Instance represents a running sandbox environment.
 type Instance struct {
+	// RunnerNode is the remote host identity returned with this allocation.
+	RunnerNode  string         `json:"-"`
 	ID          string         `json:"id"`
 	ContainerID string         `json:"container_id"`
 	Status      Status         `json:"status"`

@@ -32,6 +32,9 @@ import (
 // created_at, etc.) are read-only here — they're set at insert time
 // and never re-written by the reconciler.
 type Row struct {
+	CreateRunner      string         `db:"create_runner"`
+	CreateFingerprint string         `db:"create_fingerprint"`
+	Incarnation       string         `db:"workspace_incarnation"`
 	ID                string         `db:"id"`
 	TenantID          string         `db:"tenant_id"`
 	SessionID         string         `db:"session_id"`
@@ -117,19 +120,22 @@ var ErrNotFound = errors.New("sandbox row not found")
 // should generate a fresh id rather than silently reuse the dead row.
 var ErrTerminalRow = errors.New("sandbox row exists in terminal state")
 
+// ErrIdentityConflict hides the owner of an incompatible create request.
+var ErrIdentityConflict = errors.New("sandbox identity unavailable")
+
 const insertPendingQuery = `
 	INSERT INTO sandbox_instances (
 		id, session_id, tenant_id, backend, image, status, config,
 		lifecycle_state, desired_state, name, created_at, updated_at,
 		reconcile_after, reconcile_attempts, persistent, short_code, labels,
 		auto_archive_after_days, auto_delete_after_days,
-		auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
+		auto_stop_minutes, auto_archive_minutes, auto_delete_minutes, create_fingerprint
 	) VALUES (
 		$1, $2, $3, $4, $5, $6, $7,
 		$8, $9, $10, NOW(), NOW(),
 		NOW(), 0, $11, $12, $13,
 		$14, $15,
-		$16, $17, $18
+		$16, $17, $18, $19
 	)
 	ON CONFLICT (id) DO NOTHING
 	RETURNING id`
@@ -167,7 +173,7 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 			row.Status, row.Config, row.LifecycleState, row.DesiredState,
 			row.Name, row.Persistent, row.ShortCode, row.Labels,
 			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
-			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes,
+			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes, row.CreateFingerprint,
 		).Scan(&insertedID)
 		if !isShortCodeCollision(err) {
 			break
@@ -189,6 +195,9 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 	existing, err := r.GetByID(ctx, row.ID)
 	if err != nil {
 		return Row{}, err
+	}
+	if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint {
+		return Row{}, ErrIdentityConflict
 	}
 	if !freshlyInserted && IsTerminal(existing.LifecycleState) {
 		// Caller should generate a fresh id rather than silently
@@ -248,6 +257,10 @@ func (r *Repository) InsertPendingWithLimit(
 		err = tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, row.ID)
 		switch {
 		case err == nil:
+			if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint {
+				rollback()
+				return Row{}, ErrIdentityConflict
+			}
 			if IsTerminal(existing.LifecycleState) {
 				rollback()
 				return existing, ErrTerminalRow
@@ -278,7 +291,7 @@ func (r *Repository) InsertPendingWithLimit(
 			row.Status, row.Config, row.LifecycleState, row.DesiredState,
 			row.Name, row.Persistent, row.ShortCode, row.Labels,
 			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
-			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes,
+			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes, row.CreateFingerprint,
 		).Scan(&insertedID)
 		if isShortCodeCollision(err) {
 			rollback()
@@ -549,6 +562,7 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    desired_state       = nxt.eff,
 		    container_id        = $5,
 		    agent_target        = $6,
+		    create_runner       = CASE WHEN si.create_runner = '' OR si.lifecycle_state = 'reviving' THEN $15 ELSE si.create_runner END,
 		    error               = $7,
 		    reconcile_after     = CASE WHEN nxt.state <> $2::text THEN NOW() ELSE $8 END,
 		    workspace_snapshot_ref = $9,
@@ -682,7 +696,10 @@ func (r *Repository) RecordFailure(
 	maxAttempts int,
 ) error {
 	nextAttempt := row.ReconcileAttempts + 1
-	terminal := nextAttempt >= maxAttempts
+	// An unacknowledged assigned create can already own a live VM.
+	// Keep retrying its fenced operation. Generic recovery would run revive
+	// on another node and could duplicate both the allocation and its cost.
+	terminal := nextAttempt >= maxAttempts && !errors.Is(cause, runtimesandbox.ErrCreateOutcomeUnknown)
 
 	const q = `
 		UPDATE sandbox_instances
@@ -828,7 +845,7 @@ func (r *Repository) UpdateAutoIntervals(ctx context.Context, id string, stop, a
 // MarkError flips a row into the recoverable error state with a reason.
 // Used by the health sweeper when the backend reports the VM gone for
 // a row the DB believes is running. desired_state is preserved.
-func (r *Repository) MarkError(ctx context.Context, id, reason string) error {
+func (r *Repository) MarkError(ctx context.Context, id, reason, runID string) error {
 	const q = `
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'error',
@@ -839,8 +856,8 @@ func (r *Repository) MarkError(ctx context.Context, id, reason string) error {
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
 		    updated_at      = NOW()
-		WHERE id = $1 AND lifecycle_state = 'running'`
-	res, err := r.db.ExecContext(ctx, q, id, reason)
+		WHERE id = $1 AND lifecycle_state = 'running' AND desired_state='running' AND workspace_run_id=$3`
+	res, err := r.db.ExecContext(ctx, q, id, reason, runID)
 	if err != nil {
 		return fmt.Errorf("MarkError: %w", err)
 	}

@@ -28,6 +28,7 @@ func New() *cobra.Command {
 	cmd.PersistentFlags().DurationVar(&requestTimeout, "timeout", 30*time.Second, "request timeout")
 	cmd.PersistentFlags().BoolVar(&outputJSON, "json", false, "output JSON")
 
+	cmd.AddCommand(newMachinesCmd())
 	cmd.AddCommand(newCreateCmd())
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newGetCmd())

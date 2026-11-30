@@ -36,6 +36,16 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 )
 
+func (m *SandboxManager) SelectCreateRunner(ctx context.Context) (string, error) {
+	backend, ok := m.backend.(interface {
+		SelectCreateRunner(context.Context) (string, error)
+	})
+	if !ok {
+		return "", ErrUnsupportedBackend
+	}
+	return backend.SelectCreateRunner(ctx)
+}
+
 // ExecuteCreate provisions the backend resource for a pending sandbox
 // and registers it in the manager's routing caches. The reconciler owns
 // the row; this owns the VM.
@@ -46,6 +56,9 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	}
 	if err := m.validateInstanceMachineProfile(cfg); err != nil {
 		return nil, err
+	}
+	if cfg.CreateRunner != "" && m.BackendName() != "firecracker-agent" {
+		return nil, fmt.Errorf("%w: configured backend cannot contact assigned runner", ErrCreateOutcomeUnknown)
 	}
 	inst, err := m.createBackendInstance(ctx, sandboxID, cfg)
 	if err != nil {
@@ -586,4 +599,11 @@ func (m *SandboxManager) registerInstanceInMemory(inst *Instance, sessionID stri
 	if inst.Persistent && inst.AgentID != "" {
 		m.troopers[inst.AgentID] = inst
 	}
+}
+
+func (m *SandboxManager) RemoteSandboxMissing(ctx context.Context, id, owner, node string) bool {
+	b, ok := m.Backend().(interface {
+		RemoteSandboxMissing(context.Context, string, string, string) bool
+	})
+	return ok && b.RemoteSandboxMissing(ctx, id, owner, node)
 }

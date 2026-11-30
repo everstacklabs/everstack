@@ -15,6 +15,8 @@ option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/firec
 service FirecrackerAgent {
   // CreateSandbox provisions a new Firecracker microVM.
   rpc CreateSandbox(CreateSandboxRequest) returns (SandboxInstance);
+  // Older runners reject this method before allocating anything.
+  rpc CreateAssignedSandbox(CreateAssignedSandboxRequest) returns (SandboxInstance);
 
   // Exec runs a command inside a running microVM.
   rpc Exec(ExecRequest) returns (ExecResult);
@@ -114,6 +116,13 @@ message Empty {}
 message CreateSandboxRequest {
   string id = 1;
   SandboxConfig config = 2;
+}
+
+message CreateAssignedSandboxRequest {
+  string id = 1;
+  SandboxConfig config = 2;
+  string expected_node = 3;
+  string allocation_id = 4;
 }
 
 message SandboxConfig {
@@ -483,6 +492,7 @@ message NodeInfoResponse {
   int32 active_vms = 4;
   int32 max_total = 5;
   int64 timestamp_unix = 6;
+  bool assigned_create = 7;
 }
 
 // NodeHealth is the host's self-reported pressure signal. Returned by

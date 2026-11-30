@@ -471,6 +471,9 @@ func isVMNotFoundRPCError(err error) bool {
 // outcome surfaces to the caller. This keeps a single saturated node
 // from failing requests when a sibling has free slots.
 func (b *FCAgentBackend) Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
+	if config.CreateRunner != "" {
+		return b.createAssigned(ctx, id, config)
+	}
 	req := &fcpb.CreateSandboxRequest{
 		Id:     id,
 		Config: configToProto(config),
@@ -915,6 +918,7 @@ func instanceFromProto(p *fcpb.SandboxInstance, config sandbox.InstanceConfig) *
 	}
 	return &sandbox.Instance{
 		ID:           p.Id,
+		RunnerNode:   p.GetNodeName(),
 		ContainerID:  p.ContainerId,
 		Status:       sandbox.Status(p.Status),
 		Config:       config,
