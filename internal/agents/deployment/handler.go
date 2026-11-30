@@ -3,12 +3,14 @@ package deployment
 import (
 	"context"
 	"encoding/json"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/gorilla/mux"
@@ -36,6 +38,11 @@ func NewHandler(store Store, invoker *Invoker) *Handler {
 func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 	dep, keyID, ok := h.authenticate(w, r)
 	if !ok {
+		return
+	}
+	r = r.WithContext(contextkeys.WithTenantID(r.Context(), dep.TenantID))
+	if retention.Enabled(r.Context()) {
+		writeJSONError(w, http.StatusForbidden, retention.ErrContentPersistence.Error())
 		return
 	}
 
@@ -127,6 +134,11 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 	dep, keyID, ok := h.authenticate(w, r)
 	if !ok {
+		return
+	}
+	r = r.WithContext(contextkeys.WithTenantID(r.Context(), dep.TenantID))
+	if retention.Enabled(r.Context()) {
+		writeJSONError(w, http.StatusForbidden, retention.ErrContentPersistence.Error())
 		return
 	}
 

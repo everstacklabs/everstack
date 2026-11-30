@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/google/uuid"
 )
 
@@ -128,6 +129,9 @@ func (e *Executor) Execute(ctx context.Context, t *Trigger, payload json.RawMess
 	}
 
 	ctx = agentrt.ContextWithTenantIdentity(ctx, t.TenantID)
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 
 	// Check circuit breaker
 	if !e.cb.ShouldExecute(t) {

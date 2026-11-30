@@ -127,6 +127,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/retention"
+	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
@@ -338,7 +340,7 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 
 // stdLogger returns a stdlib logger backed by our logger
 func stdLogger() *log.Logger {
-	l := log.New(os.Stderr, "proxy ", log.LstdFlags)
+	l := log.New(logger.RetentionWriter(os.Stderr), "proxy ", log.LstdFlags)
 	return l
 }
 
@@ -745,6 +747,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// (services-deployment.yaml uses the same secret). Fall back to
 	// the primary pool when unset so single-binary CE deployments —
 	// where both DBs collapse to one — still work.
+	var retentionPolicyDB *sqlx.DB
 	if platformDSN := strings.TrimSpace(os.Getenv("EVS_PLATFORM_DSN")); platformDSN != "" {
 		platformConn, platformErr := database.Open(ctx, database.Config{
 			Type: database.TypePostgres,
@@ -754,8 +757,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithError(platformErr).Warn("cookie_session_auth: EVS_PLATFORM_DSN open failed, falling back to primary pool")
 		} else if platformConn != nil && platformConn.RW != nil {
 			cookieSessionAuthDB = platformConn.RW
+			retentionPolicyDB = platformConn.RW
 			logger.Info("cookie_session_auth: using platform DB for cloud session lookups")
 		}
+	} else if initRes != nil && initRes.Primary != nil {
+		retentionPolicyDB = initRes.Primary.RW
 	}
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		globalActivityRecorder = activity.New(initRes.Primary.RW)
@@ -768,6 +774,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
+	}
+
+	// Owner-managed policy is read from shared platform metadata. Each request
+	// resolves its own organization/instance; no tenant policy is global state.
+	var retentionStore *retentionsettings.Store
+	if initRes != nil && initRes.Primary != nil {
+		// A configured but unavailable platform DB must never fall back to an
+		// empty policy table in the tenant DB. A nil policy DB fails closed.
+		retentionStore = retentionsettings.NewStore(retentionPolicyDB, initRes.Primary.RW, managedGateway)
+		retention.SetResolver(retentionStore.Resolve, retentionStore.AnyEnabled)
+		logger.InstallRetentionLogging()
+	}
+	if router != nil {
+		router.Use(middleware.WrapResolvedHTTP)
 	}
 
 	// Managed gateways never receive tenant config, so until now every
@@ -1963,6 +1983,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize config validation service: %w", err)
 		}
+		cfgServer.SetRetentionStore(retentionStore)
 		if err := apis.RegisterService(ctx, cfgServer); err != nil {
 			return nil, err
 		}
