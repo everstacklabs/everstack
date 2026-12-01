@@ -243,7 +243,7 @@ func (l *Loop) processTenant(ctx context.Context, tenantID string, now time.Time
 		if err := pg.SeedRegistry(ctx, tenantID, append(seed, groups...), now); err != nil {
 			return fmt.Errorf("seed registry: %w", err)
 		}
-		logger.WithFields("tenant", tenantID, "groups", len(seed), "gap", scannedTo == nil).
+		logger.WithFields("tenant", tenantID, "groups", len(seed), "first_pass", scannedTo == nil).
 			Info("issues: first-seen registry seeded without notifying")
 	} else {
 		claimed, err := l.registerAndClaimNew(ctx, tenantID, now, groups, states, byMetric[alerts.IssueMetricNew], window)
@@ -529,11 +529,11 @@ func (l *Loop) details(p pending, users int64, hasUsers bool) alerts.Details {
 		d.Fields = append(d.Fields, alerts.DetailField{Name: "Model", Value: issues.NotificationText(g.Model)})
 	}
 	data := map[string]any{
-		"kind":        p.kind,
-		"fingerprint": g.Fingerprint,
-		"title":       title,
-		"events":      g.Count,
-		"window":      formatWindow(p.window),
+		"kind":           p.kind,
+		"fingerprint":    g.Fingerprint,
+		"title":          title,
+		"events":         g.Count,
+		"window_seconds": int64(p.window / time.Second),
 	}
 	if p.kind == alerts.IssueMetricSpike {
 		data["previous_events"] = g.PreviousCount

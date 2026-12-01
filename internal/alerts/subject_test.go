@@ -53,7 +53,13 @@ func TestNotifyDetails(t *testing.T) {
 	if !strings.Contains(body, "`boom '@here' <!channel> second line`") {
 		t.Fatalf("title not fenced as one code span: %q", body)
 	}
-	for _, want := range []string{"New issue: New issue", "*Events:* 3 in the last 17 minutes", "*Users:* 2", "<https://console.example.com/observability/issues/a1b2|Open in Everstack>"} {
+	if strings.Contains(body, "New issue: New issue") || !strings.Contains(body, "*New issue*") {
+		t.Fatalf("the headline repeats the rule name: %q", body)
+	}
+	if got := detailsTitle(&AlertRuleRecord{Name: "Payments pager"}, d); got != "Payments pager: New issue" {
+		t.Fatalf("a renamed rule's title = %q", got)
+	}
+	for _, want := range []string{"*Events:* 3 in the last 17 minutes", "*Users:* 2", "<https://console.example.com/observability/issues/a1b2|Open in Everstack>"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("message lacks %q: %q", want, body)
 		}

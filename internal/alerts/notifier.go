@@ -182,10 +182,20 @@ func inlineCode(s string) string {
 	return "`" + s + "`"
 }
 
+// detailsTitle names the rule and what happened, once when the rule is
+// named after it ("New issue", not "New issue: New issue").
+func detailsTitle(rule *AlertRuleRecord, d Details) string {
+	if d.Headline == "" || strings.EqualFold(strings.TrimSpace(rule.Name), strings.TrimSpace(d.Headline)) {
+		return rule.Name
+	}
+	return rule.Name + ": " + d.Headline
+}
+
 func buildDetailsMessage(rule *AlertRuleRecord, d Details) channels.OutboundMessage {
 	emoji := severityEmoji(rule.Severity)
+	title := detailsTitle(rule, d)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s *%s: %s*\n", emoji, rule.Name, d.Headline)
+	fmt.Fprintf(&b, "%s *%s*\n", emoji, title)
 	if d.Subject != "" {
 		fmt.Fprintf(&b, "\n%s\n", inlineCode(d.Subject))
 	}
@@ -201,7 +211,7 @@ func buildDetailsMessage(rule *AlertRuleRecord, d Details) channels.OutboundMess
 		fmt.Fprintf(&b, "\n\n<%s|Open in Everstack>", d.Link)
 	}
 	return channels.OutboundMessage{
-		Text: fmt.Sprintf("%s %s: %s", emoji, rule.Name, d.Headline),
+		Text: fmt.Sprintf("%s %s", emoji, title),
 		Embeds: []channels.Embed{{
 			Color:       severityColor(rule.Severity),
 			Description: b.String(),
@@ -211,7 +221,7 @@ func buildDetailsMessage(rule *AlertRuleRecord, d Details) channels.OutboundMess
 
 func formatDetailsPlaintext(rule *AlertRuleRecord, d Details) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s: %s", rule.Name, d.Headline)
+	b.WriteString(detailsTitle(rule, d))
 	if d.Subject != "" {
 		fmt.Fprintf(&b, ": %s", strings.Join(strings.Fields(d.Subject), " "))
 	}
