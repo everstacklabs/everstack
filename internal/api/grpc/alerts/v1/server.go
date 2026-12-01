@@ -516,20 +516,11 @@ func (s *Server) AcknowledgeAlert(ctx context.Context, req *connect.Request[aler
 	if err := s.checkGate(ctx, alertsconnect.AlertsServiceAcknowledgeAlertProcedure); err != nil {
 		return nil, err
 	}
-	// Simplified: find and acknowledge the event among the latest 250
-	// events for this tenant. The earlier dead-code branch with
-	// `_ = events / _ = query / _ = event` was an abandoned scaffold.
-	allEvents, _, err := s.store.ListAlertEvents(ctx, tenantID, nil, nil, 250, 0)
+	// Looked up by id within the tenant: issue alerts add an event per new
+	// issue, so a firing event can fall out of any "latest N" window.
+	found, err := s.store.GetAlertEvent(ctx, req.Msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
-	var found *alerts.AlertEventWithRule
-	for _, e := range allEvents {
-		if e.ID == req.Msg.Id {
-			found = e
-			break
-		}
 	}
 	if found == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert event not found"))
@@ -555,17 +546,9 @@ func (s *Server) ResolveAlert(ctx context.Context, req *connect.Request[alertspb
 	if err := s.checkGate(ctx, alertsconnect.AlertsServiceResolveAlertProcedure); err != nil {
 		return nil, err
 	}
-	allEvents, _, err := s.store.ListAlertEvents(ctx, tenantID, nil, nil, 250, 0)
+	found, err := s.store.GetAlertEvent(ctx, req.Msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
-	var found *alerts.AlertEventWithRule
-	for _, e := range allEvents {
-		if e.ID == req.Msg.Id {
-			found = e
-			break
-		}
 	}
 	if found == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert event not found"))

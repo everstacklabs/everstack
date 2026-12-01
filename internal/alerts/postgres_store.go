@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -421,6 +422,25 @@ func (s *PostgresStore) ListAlertEvents(ctx context.Context, tenantID string, ru
 		return nil, 0, err
 	}
 	return events, total, nil
+}
+
+func (s *PostgresStore) GetAlertEvent(ctx context.Context, id, tenantID string) (*AlertEventWithRule, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return nil, nil
+	}
+	var event AlertEventWithRule
+	err := s.db.GetContext(ctx, &event, `
+		SELECT `+alertEventColumnsAs+`, r.name as alert_rule_name, r.severity as rule_severity
+		FROM alert_events e
+		LEFT JOIN alert_rules r ON r.id = e.alert_rule_id
+		WHERE e.id = $1 AND e.tenant_id = $2`, id, tenantID)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &event, nil
 }
 
 func (s *PostgresStore) GetTargetsForRule(ctx context.Context, ruleID string) ([]*NotificationTargetRecord, error) {

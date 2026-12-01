@@ -505,3 +505,29 @@ func TestSeedBuiltinRules_Concurrent_Postgres(t *testing.T) {
 		t.Fatalf("tenant B sees tenant A's rules: %d", len(other))
 	}
 }
+
+// Acknowledge and resolve find the event by id within the tenant, however
+// many newer events there are; another tenant's id is not found.
+func TestGetAlertEvent_Postgres(t *testing.T) {
+	db := testSchema(t, true)
+	ctx := context.Background()
+	store := NewPostgresStore(db)
+	ruleID := insertRule(t, db, "tA", "error_rate")
+	old := insertEvent(t, db, "tA", ruleID, "firing", time.Now().Add(-time.Hour))
+	for i := 0; i < 300; i++ {
+		if _, err := db.Exec(`INSERT INTO alert_events (tenant_id, alert_rule_id, status, subject) VALUES ('tA', $1, 'resolved', $2)`,
+			ruleID, IssueSubjectNew(uuid.NewString()[:8])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ev, err := store.GetAlertEvent(ctx, old, "tA")
+	if err != nil || ev == nil || ev.Status != "firing" || ev.AlertRuleName == "" {
+		t.Fatalf("GetAlertEvent = %+v, %v", ev, err)
+	}
+	if ev, err := store.GetAlertEvent(ctx, old, "tB"); err != nil || ev != nil {
+		t.Fatalf("another tenant read the event: %+v %v", ev, err)
+	}
+	if ev, err := store.GetAlertEvent(ctx, "not-a-uuid", "tA"); err != nil || ev != nil {
+		t.Fatalf("a malformed id: %+v %v", ev, err)
+	}
+}

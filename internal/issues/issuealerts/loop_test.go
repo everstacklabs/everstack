@@ -420,22 +420,49 @@ func TestLoop_BackfillThenNewExactlyOnce(t *testing.T) {
 	}
 }
 
-// A gap longer than the lookback (the tenant was skipped or the loop was
-// down) re-seeds silently instead of calling the gap's groups new.
-func TestLoop_GapReseedsSilently(t *testing.T) {
+// A tenant that goes quiet is not visited (the loop only visits tenants
+// erroring now), so its registry falls behind. Its next new issue must still
+// notify: the gap is not a reason to stay silent about the current window.
+func TestLoop_QuietTenantStillGetsNewAlerts(t *testing.T) {
+	e := newEnv(t)
+	e.allow("tA", true)
+	e.enable("tA", alerts.IssueMetricNew)
+	e.errs("tA", "warm up", e.now.Add(-time.Minute), 1)
+	e.run(0)
+	// An hour with no errors at all, then one new failure.
+	e.errs("tA", "first failure after a quiet hour", e.now.Add(60*time.Minute), 1)
+	e.run(61 * time.Minute)
+	if got := titles(e.notifier.take()); len(got) != 1 || got[0] != "tA|issue.new|first failure after a quiet hour" {
+		t.Fatalf("after a quiet hour: %v", got)
+	}
+	e.run(62 * time.Minute)
+	if got := e.notifier.take(); len(got) != 0 {
+		t.Fatalf("renotified: %v", titles(got))
+	}
+}
+
+// A gap the loop did not read (the loop was down, or the tenant was skipped)
+// is registered silently: groups first seen in the unread stretch are not
+// news any more. Groups first seen in the current window still notify.
+func TestLoop_GapIsRegisteredSilently(t *testing.T) {
 	e := newEnv(t)
 	e.allow("tA", true)
 	e.enable("tA", alerts.IssueMetricNew)
 	e.errs("tA", "warm up", e.now.Add(-time.Minute), 1)
 	e.run(0)
 
-	// The loop stops for an hour; failures arrive meanwhile.
-	e.errs("tA", "during the gap", e.now.Add(50*time.Minute), 2)
+	// The loop stops for an hour; failures arrive meanwhile, and one of
+	// them keeps happening into the current window.
+	e.errs("tA", "during the gap", e.now.Add(20*time.Minute), 2)
+	e.errs("tA", "started in the gap", e.now.Add(30*time.Minute), 1)
+	e.errs("tA", "started in the gap", e.now.Add(58*time.Minute), 1)
+	e.errs("tA", "new in the current window", e.now.Add(59*time.Minute), 1)
 	e.run(time.Hour)
-	if got := e.notifier.take(); len(got) != 0 {
-		t.Fatalf("a gap notified: %v", titles(got))
+	if got := titles(e.notifier.take()); len(got) != 1 || got[0] != "tA|issue.new|new in the current window" {
+		t.Fatalf("after the gap: %v", got)
 	}
 	e.fingerprintOf("tA", "during the gap")
+	e.fingerprintOf("tA", "started in the gap")
 
 	// Back to normal: the next new group notifies.
 	e.errs("tA", "after the gap", e.now.Add(61*time.Minute), 1)

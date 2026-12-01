@@ -135,6 +135,8 @@ type AlertStore interface {
 	// RecordDelivery adds delivered notifications to an event.
 	RecordDelivery(ctx context.Context, eventID string, delivered int, metricValue float64) error
 	ListAlertEvents(ctx context.Context, tenantID string, ruleID *string, status *string, limit, offset int32) ([]*AlertEventWithRule, int32, error)
+	// GetAlertEvent returns one of a tenant's events, or nil.
+	GetAlertEvent(ctx context.Context, id, tenantID string) (*AlertEventWithRule, error)
 
 	// Targets for a rule (for notifier)
 	GetTargetsForRule(ctx context.Context, ruleID string) ([]*NotificationTargetRecord, error)

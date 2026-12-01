@@ -225,15 +225,15 @@ func (l *Loop) processTenant(ctx context.Context, tenantID string, now time.Time
 
 	var out []pending
 
-	// New: register the window's groups. A first pass, or a gap longer than
-	// the lookback (the tenant was skipped, the loop was down), seeds the
+	// New: register the window's groups. A tenant's first pass seeds the
 	// registry from the whole retention instead and notifies nothing, so a
 	// tenant's backlog never arrives as a flood of "new" alerts.
 	scannedTo, err := pg.RegistryScannedTo(ctx, tenantID)
 	if err != nil {
 		return fmt.Errorf("registry: %w", err)
 	}
-	if scannedTo == nil || scannedTo.Before(now.Add(-l.Lookback)) {
+	if scannedTo == nil {
+		// First pass for this tenant: seed from the whole retention.
 		retention := now.Add(-issues.Retention)
 		seed, err := ch.ScanGroups(ctx, tenantID, retention, retention, now, false, issues.MaxSeedGroups)
 		if err != nil {
@@ -243,9 +243,31 @@ func (l *Loop) processTenant(ctx context.Context, tenantID string, now time.Time
 		if err := pg.SeedRegistry(ctx, tenantID, append(seed, groups...), now); err != nil {
 			return fmt.Errorf("seed registry: %w", err)
 		}
-		logger.WithFields("tenant", tenantID, "groups", len(seed), "first_pass", scannedTo == nil).
+		logger.WithFields("tenant", tenantID, "groups", len(seed)).
 			Info("issues: first-seen registry seeded without notifying")
 	} else {
+		// A gap: the last pass ended before this window starts. A tenant
+		// that was quiet (no visit without errors), skipped by the gate, or
+		// a stopped loop all look alike here. Register what happened in the
+		// unread stretch silently, since it is not news any more; groups
+		// first seen in the current window still notify.
+		if scannedTo.Before(from) {
+			gapFrom := scannedTo.Add(-l.IngestLag)
+			if retention := now.Add(-issues.Retention); gapFrom.Before(retention) {
+				gapFrom = retention
+			}
+			gap, err := ch.ScanGroups(ctx, tenantID, gapFrom, gapFrom, from, false, issues.MaxSeedGroups)
+			if err != nil {
+				return err
+			}
+			if len(gap) > 0 {
+				if err := pg.SeedRegistry(ctx, tenantID, gap, *scannedTo); err != nil {
+					return fmt.Errorf("fill registry gap: %w", err)
+				}
+				logger.WithFields("tenant", tenantID, "groups", len(gap), "since", scannedTo.UTC()).
+					Info("issues: registry gap filled without notifying")
+			}
+		}
 		claimed, err := l.registerAndClaimNew(ctx, tenantID, now, groups, states, byMetric[alerts.IssueMetricNew], window)
 		if err != nil {
 			return err
