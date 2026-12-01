@@ -12,7 +12,9 @@ import (
 	"os"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	retentionpolicy "github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox/recovery"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	"github.com/google/uuid"
@@ -106,6 +108,15 @@ func (m *SandboxManager) runBackupPolicies(ctx context.Context) {
 }
 
 func (m *SandboxManager) CaptureCheckpoint(ctx context.Context, s recovery.Scope, id, key string, retention time.Duration) (*recovery.Operation, error) {
+	// Scheduled admissions carry a persisted scope rather than an HTTP policy.
+	// Resolve the instance when available so its policy cannot be bypassed.
+	policyID := s.TenantID
+	if s.InstanceID != "" {
+		policyID = s.InstanceID
+	}
+	if retentionpolicy.Enabled(contextkeys.WithTenantID(ctx, policyID)) {
+		return nil, retentionpolicy.ErrContentPersistence
+	}
 	if !m.RecoveryEnabled() {
 		return nil, errors.New("filesystem recovery is not enabled")
 	}

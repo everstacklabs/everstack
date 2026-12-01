@@ -26,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -60,6 +61,10 @@ func (h *TracesHandler) SetByteRecorder(fn func(tenantID string, byteCount int))
 
 // ServeHTTP implements http.Handler.
 func (h *TracesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if retention.Enabled(r.Context()) {
+		http.Error(w, retention.ErrContentPersistence.Error(), http.StatusForbidden)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
