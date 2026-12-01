@@ -6,7 +6,12 @@ to keep it thin and maintenance-free as new fields are added to the proto.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, Optional, Callable, Awaitable, TypeVar
+from urllib.parse import quote
+import asyncio
+import time
+
+T = TypeVar("T")
 
 
 from .._transport import Transport, AsyncTransport
@@ -70,6 +75,63 @@ class _Reviews:
 
 
 class _Sandboxes:
+    def with_backup_policy(self, sandbox_id: str, idempotency_key: str, action: Callable[[], T]) -> Dict[str, Any]:
+        settings = self.get_backup_settings(sandbox_id)
+        policy = settings.get("policy", {})
+        protection, reason = "skipped", None
+        if policy.get("enabled") and (policy.get("before_risky_action") or policy.get("beforeRiskyAction")):
+            try:
+                self.with_checkpoint(sandbox_id, idempotency_key, lambda: None)
+                protection = "durable"
+            except Exception as error:
+                if policy.get("required"):
+                    raise
+                protection, reason = "failed", str(error)
+        # The action is outside the protection try/except: never replay it.
+        return {"result": action(), "protection": protection, "protection_error": reason}
+
+    def fork(self, sandbox_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._t.request("POST", f'/v1/sandbox/{quote(sandbox_id, safe="")}/fork', json_body=kwargs)
+
+    def capture_checkpoint(self, sandbox_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._t.request("POST", f'/v1/sandbox/{quote(sandbox_id, safe="")}/checkpoints', json_body=kwargs)
+
+    def restore_checkpoint(self, checkpoint_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._t.request("POST", f'/v1/sandbox-recovery/checkpoints/{quote(checkpoint_id, safe="")}/restore', json_body=kwargs)
+
+    def delete_checkpoint(self, checkpoint_id: str) -> Dict[str, Any]:
+        return self._t.request("DELETE", f'/v1/sandbox-recovery/checkpoints/{quote(checkpoint_id, safe="")}')
+
+    def get_recovery_operation(self, operation_id: str) -> Dict[str, Any]:
+        return self._t.request("GET", f'/v1/sandbox-recovery/operations/{quote(operation_id, safe="")}')
+
+    def get_backup_settings(self, sandbox_id: str) -> Dict[str, Any]:
+        return self._t.request("GET", f'/v1/sandbox/{quote(sandbox_id, safe="")}/backup-settings')
+
+    def update_backup_policy(self, sandbox_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._t.request("PUT", f'/v1/sandbox/{quote(sandbox_id, safe="")}/backup-policy', json_body=kwargs)
+
+    def list_checkpoints(self, sandbox_id: str = "") -> Dict[str, Any]:
+        return self._t.request("GET", "/v1/sandbox-recovery/checkpoints", params={"sandbox_id": sandbox_id})
+
+    def estimate_recovery_cost(self) -> Dict[str, Any]:
+        return self._t.request("GET", "/v1/sandbox-recovery/estimate")
+
+    def with_checkpoint(self, sandbox_id: str, idempotency_key: str, action: Callable[[], T], *, timeout: float = 600, retention_seconds: int = 0) -> T:
+        """Run action only after a durable filesystem checkpoint. Fail closed."""
+        operation = self.capture_checkpoint(sandbox_id, idempotency_key=idempotency_key, retention_seconds=retention_seconds)
+        deadline = time.monotonic() + timeout
+        while operation.get("state") != "completed":
+            if operation.get("state") in ("failed", "error", "terminated"):
+                raise RuntimeError("Checkpoint protection failed")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Checkpoint protection timed out")
+            time.sleep(1)
+            operation = self.get_recovery_operation(operation.get("operation_id") or operation["operationId"])
+        if not (operation.get("checkpoint_id") or operation.get("checkpointId")):
+            raise RuntimeError("Completed operation has no checkpoint")
+        return action()
+
     def __init__(self, transport: Transport) -> None:
         self._t = transport
 
@@ -439,6 +501,70 @@ class Agents:
 # Async variant (thin wrapper — same pattern, async transport)
 # ---------------------------------------------------------------------------
 
+class _AsyncSandboxes:
+    async def with_backup_policy(self, sandbox_id: str, idempotency_key: str, action: Callable[[], Awaitable[T]]) -> Dict[str, Any]:
+        settings = await self.get_backup_settings(sandbox_id)
+        policy = settings.get("policy", {})
+        protection, reason = "skipped", None
+        if policy.get("enabled") and (policy.get("before_risky_action") or policy.get("beforeRiskyAction")):
+            try:
+                async def protected() -> None:
+                    return None
+                await self.with_checkpoint(sandbox_id, idempotency_key, protected)
+                protection = "durable"
+            except Exception as error:
+                if policy.get("required"):
+                    raise
+                protection, reason = "failed", str(error)
+        # The action is outside the protection try/except: never replay it.
+        return {"result": await action(), "protection": protection, "protection_error": reason}
+
+    def __init__(self, transport: AsyncTransport) -> None:
+        self._t = transport
+
+    async def fork(self, sandbox_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return await self._t.request("POST", f'/v1/sandbox/{quote(sandbox_id, safe="")}/fork', json_body=kwargs)
+
+    async def capture_checkpoint(self, sandbox_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return await self._t.request("POST", f'/v1/sandbox/{quote(sandbox_id, safe="")}/checkpoints', json_body=kwargs)
+
+    async def restore_checkpoint(self, checkpoint_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return await self._t.request("POST", f'/v1/sandbox-recovery/checkpoints/{quote(checkpoint_id, safe="")}/restore', json_body=kwargs)
+
+    async def delete_checkpoint(self, checkpoint_id: str) -> Dict[str, Any]:
+        return await self._t.request("DELETE", f'/v1/sandbox-recovery/checkpoints/{quote(checkpoint_id, safe="")}')
+
+    async def get_recovery_operation(self, operation_id: str) -> Dict[str, Any]:
+        return await self._t.request("GET", f'/v1/sandbox-recovery/operations/{quote(operation_id, safe="")}')
+
+    async def get_backup_settings(self, sandbox_id: str) -> Dict[str, Any]:
+        return await self._t.request("GET", f'/v1/sandbox/{quote(sandbox_id, safe="")}/backup-settings')
+
+    async def update_backup_policy(self, sandbox_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return await self._t.request("PUT", f'/v1/sandbox/{quote(sandbox_id, safe="")}/backup-policy', json_body=kwargs)
+
+    async def list_checkpoints(self, sandbox_id: str = "") -> Dict[str, Any]:
+        return await self._t.request("GET", "/v1/sandbox-recovery/checkpoints", params={"sandbox_id": sandbox_id})
+
+    async def estimate_recovery_cost(self) -> Dict[str, Any]:
+        return await self._t.request("GET", "/v1/sandbox-recovery/estimate")
+
+    async def with_checkpoint(self, sandbox_id: str, idempotency_key: str, action: Callable[[], Awaitable[T]], *, timeout: float = 600, retention_seconds: int = 0) -> T:
+        """Run action only after a durable filesystem checkpoint. Fail closed."""
+        operation = await self.capture_checkpoint(sandbox_id, idempotency_key=idempotency_key, retention_seconds=retention_seconds)
+        deadline = time.monotonic() + timeout
+        while operation.get("state") != "completed":
+            if operation.get("state") in ("failed", "error", "terminated"):
+                raise RuntimeError("Checkpoint protection failed")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Checkpoint protection timed out")
+            await asyncio.sleep(1)
+            operation = await self.get_recovery_operation(operation.get("operation_id") or operation["operationId"])
+        if not (operation.get("checkpoint_id") or operation.get("checkpointId")):
+            raise RuntimeError("Completed operation has no checkpoint")
+        return await action()
+
+
 class AsyncAgents:
     """Async agents resource.
 
@@ -447,8 +573,7 @@ class AsyncAgents:
 
     def __init__(self, transport: AsyncTransport) -> None:
         self._t = transport
-        # For the async variant we keep it simple: direct methods only.
-        # Sub-resource namespaces can be added later as needed.
+        self.sandboxes = _AsyncSandboxes(transport)
 
     async def create(self, **kwargs: Any) -> Dict[str, Any]:
         return await self._t.request("POST", "/v1/agents", json_body=kwargs)

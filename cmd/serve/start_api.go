@@ -1705,7 +1705,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	globalShutdownDrainTimeout = shutdownDrainTimeoutFromConfig(config)
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
-	serviceRegistry := registry.New()
+	serviceRegistry, cliDeviceTokens := newGatewayServiceRegistry(config, embeddedDefaults, cookieSessionAuthDB)
 	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
 	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
 	// still serves other people's tenants. Keying it off sharedMode alone left
@@ -1721,7 +1721,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
 		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
 	}
-	serviceRegistry.SetCLIAuthorizationDB(cookieSessionAuthDB)
 	apis.SetRegistry(serviceRegistry)
 
 	if err := apis.RegisterService(ctx, everstackv1.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
@@ -2008,12 +2007,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if err := apis.RegisterService(ctx, onboardingServer); err != nil {
 		return nil, err
 	}
-
-	cliDeviceTokens := newCLIDeviceTokenManager(
-		config,
-		embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil,
-	)
-	serviceRegistry.SetCLIDeviceTokenManager(cliDeviceTokens)
 
 	// Register CLI gRPC service (evs push/sandbox/whoami)
 	var cliServer *clisvc.CLIServer
@@ -2438,6 +2431,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				} else {
 					sandboxMgr.SetSnapshotStore(snapshot.NewFromObjectStore(objectStore, bucket))
 					sandboxMgr.StartSnapshotGC()
+					sandboxMgr.StartRecovery(ctx)
 					logger.WithFields("bucket", bucket, "workspace_max_bytes", sandboxMgr.WorkspaceMaxBytes()).
 						Info("sandbox: R2 snapshot store enabled; sleeping workspaces are persisted to object storage")
 
@@ -4118,6 +4112,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Auth Service proxy for managed (cloud) instances.
 	// Proxies browser auth, OAuth PKCE, and AuthService RPCs to the auth service.
 	// OAuth callbacks therefore set cookies on the instance's domain.
+	var cliAuthIssuer http.Handler
 	if authServiceURL := os.Getenv("EVS_AUTH_SERVICE_URL"); authServiceURL != "" {
 		authTarget, err := url.Parse(authServiceURL)
 		if err != nil {
@@ -4148,7 +4143,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				req.Host = authTarget.Host
 			}
 			authProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
-				logger.WithFields("path", r.URL.Path, "error", e.Error()).Error("auth proxy error")
+				// Transport errors can contain OAuth query parameters. Log only
+				// the route, never an authorization code or other credential.
+				logger.WithFields("path", r.URL.Path).Error("auth proxy error")
 				http.Error(w, "Auth service unavailable", http.StatusBadGateway)
 			}
 
@@ -4158,6 +4155,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			authHTTPHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				authProxy.ServeHTTP(w, r)
 			})
+			cliAuthIssuer = authHTTPHandler
 			router.PathPrefix("/api/auth/").Handler(authHTTPHandler)
 			router.PathPrefix("/oauth/").Handler(authHTTPHandler)
 			router.Handle("/.well-known/oauth-authorization-server", authHTTPHandler)
@@ -4169,6 +4167,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithFields("url", authServiceURL).Info("Auth service proxy registered for managed instance")
 		}
 	}
+	// A later proxy route cannot replace an earlier builtin route. Keep CLI
+	// authorization on the cloud issuer without rerouting instance sessions.
+	router.Use(managedCLIAuthRouting(managedGateway, cliAuthIssuer))
 
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
 	// or EVS_UI_DIST if provided, with index.html fallback for client routes.

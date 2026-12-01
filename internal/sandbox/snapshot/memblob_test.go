@@ -166,8 +166,19 @@ func (m *memBlob) Get(_ context.Context, bucket, key string) (*storage.ObjectRea
 func (m *memBlob) ListPage(context.Context, string, storage.ListOptions) (storage.ObjectPage, error) {
 	return storage.ObjectPage{}, fmt.Errorf("not implemented")
 }
-func (m *memBlob) PutIfAbsent(context.Context, string, string, io.Reader, storage.PutOptions) (storage.ObjectInfo, error) {
-	return storage.ObjectInfo{}, fmt.Errorf("not implemented")
+func (m *memBlob) PutIfAbsent(_ context.Context, bucket, key string, body io.Reader, opts storage.PutOptions) (storage.ObjectInfo, error) {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return storage.ObjectInfo{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.objects[objID(bucket, key)]; exists {
+		return storage.ObjectInfo{}, storage.NewOperationError("put", storage.ErrorAlreadyExists, false, "", 412)
+	}
+	m.objects[objID(bucket, key)] = data
+	m.sums[objID(bucket, key)] = opts.Checksum.Value
+	return storage.ObjectInfo{Key: key, SizeBytes: int64(len(data)), Checksum: opts.Checksum}, nil
 }
 func (m *memBlob) CopyIfAbsent(context.Context, string, string, string, string) (storage.CopyResult, error) {
 	return storage.CopyResult{}, fmt.Errorf("not implemented")

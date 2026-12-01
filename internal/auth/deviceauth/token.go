@@ -17,6 +17,11 @@ const (
 	TokenAudience = "everstack-cli-token"
 	// TokenIssuer identifies Everstack as the CLI access-token issuer.
 	TokenIssuer = "everstack"
+	// ManagedInstanceHostHeader marks a device exchange forwarded from an
+	// instance gateway. The auth service resolves this host authoritatively and
+	// checks organization membership before signing its instance ID. It is a
+	// resource selector, never evidence that the caller is authenticated.
+	ManagedInstanceHostHeader = "X-Everstack-CLI-Instance-Host"
 )
 
 // ErrInvalidSigningKey is returned when the shared secret is too weak.
