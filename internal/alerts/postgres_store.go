@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // PostgresStore implements AlertStore using PostgreSQL.
@@ -22,7 +23,7 @@ func NewPostgresStore(db *sqlx.DB) *PostgresStore {
 
 // ─── AlertRule CRUD ──────────────────────────────────────────────────
 
-func (s *PostgresStore) CreateAlertRule(ctx context.Context, rule *AlertRuleRecord) error {
+func (s *PostgresStore) CreateAlertRule(ctx context.Context, rule *AlertRuleRecord, targetIDs ...string) error {
 	query := `
 		INSERT INTO alert_rules (
 			id, tenant_id, name, description, category, severity, builtin_key,
@@ -31,11 +32,24 @@ func (s *PostgresStore) CreateAlertRule(ctx context.Context, rule *AlertRuleReco
 			$1, $2, $3, $4, $5, $6, $7,
 			$8, $9, $10, $11, $12, $13, $14
 		)`
-	_, err := s.db.ExecContext(ctx, query,
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, query,
 		rule.ID, rule.TenantID, rule.Name, rule.Description, rule.Category, rule.Severity, rule.BuiltinKey,
 		rule.Metric, rule.Operator, rule.Threshold, rule.DurationSeconds, rule.Filters, rule.Enabled, rule.MutedUntil,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if len(targetIDs) > 0 {
+		if err := setRuleTargets(ctx, tx, rule.ID, targetIDs); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) GetAlertRule(ctx context.Context, id, tenantID string) (*AlertRuleRecord, error) {
@@ -50,20 +64,38 @@ func (s *PostgresStore) GetAlertRule(ctx context.Context, id, tenantID string) (
 	return &rule, nil
 }
 
-func (s *PostgresStore) UpdateAlertRule(ctx context.Context, rule *AlertRuleRecord) error {
+func (s *PostgresStore) UpdateAlertRule(ctx context.Context, rule *AlertRuleRecord, targetIDs ...string) error {
 	query := `
 		UPDATE alert_rules SET
 			name = $1, description = $2, category = $3, severity = $4,
 			metric = $5, operator = $6, threshold = $7, duration_seconds = $8,
 			filters = $9, enabled = $10, muted_until = $11, updated_at = NOW()
 		WHERE id = $12 AND tenant_id = $13`
-	_, err := s.db.ExecContext(ctx, query,
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, query,
 		rule.Name, rule.Description, rule.Category, rule.Severity,
 		rule.Metric, rule.Operator, rule.Threshold, rule.DurationSeconds,
 		rule.Filters, rule.Enabled, rule.MutedUntil,
 		rule.ID, rule.TenantID,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return sql.ErrNoRows
+	}
+	if len(targetIDs) > 0 {
+		if err := setRuleTargets(ctx, tx, rule.ID, targetIDs); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) DeleteAlertRule(ctx context.Context, id, tenantID string) error {
@@ -159,29 +191,57 @@ func (s *PostgresStore) ListAllEnabledRules(ctx context.Context) ([]*AlertRuleRe
 
 // ─── Rule-Target Associations ────────────────────────────────────────
 
-func (s *PostgresStore) SetRuleTargets(ctx context.Context, ruleID string, targetIDs []string) error {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
+func uniqueStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
 	}
-	defer tx.Rollback()
+	return out
+}
+
+// setRuleTargets replaces a rule's targets. Every target must belong to the
+// rule's tenant: a link to another tenant's target would send this tenant's
+// alerts to it (ErrForeignTarget otherwise, and nothing changes).
+func setRuleTargets(ctx context.Context, tx *sqlx.Tx, ruleID string, targetIDs []string) error {
+	ids := uniqueStrings(targetIDs)
+	for _, id := range ids {
+		if _, err := uuid.Parse(id); err != nil {
+			return ErrForeignTarget
+		}
+	}
+	if len(ids) > 0 {
+		var owned int
+		if err := tx.GetContext(ctx, &owned, `
+			SELECT count(*) FROM alert_notification_targets t
+			JOIN alert_rules r ON r.id = $1
+			WHERE t.id = ANY($2::uuid[]) AND t.tenant_id = r.tenant_id`, ruleID, pq.Array(ids)); err != nil {
+			return err
+		}
+		if owned != len(ids) {
+			return ErrForeignTarget
+		}
+	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM alert_rule_targets WHERE alert_rule_id = $1`, ruleID); err != nil {
 		return err
 	}
-
-	for _, tid := range targetIDs {
+	for _, tid := range ids {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO alert_rule_targets (alert_rule_id, target_id) VALUES ($1, $2)`, ruleID, tid); err != nil {
 			return err
 		}
 	}
 
-	return tx.Commit()
+	return nil
 }
 
 func (s *PostgresStore) GetRuleTargetIDs(ctx context.Context, ruleID string) ([]string, error) {
 	var ids []string
-	if err := s.db.SelectContext(ctx, &ids, `SELECT target_id FROM alert_rule_targets WHERE alert_rule_id = $1`, ruleID); err != nil {
+	if err := s.db.SelectContext(ctx, &ids, `SELECT t.id FROM alert_rule_targets rt JOIN alert_rules r ON r.id = rt.alert_rule_id JOIN alert_notification_targets t ON t.id = rt.target_id AND t.tenant_id = r.tenant_id WHERE r.id = $1`, ruleID); err != nil {
 		return nil, err
 	}
 	return ids, nil
@@ -274,24 +334,25 @@ func (s *PostgresStore) ListNotificationTargets(ctx context.Context, tenantID st
 // lets a new column ship without breaking the release before it.
 const alertEventColumns = `id, tenant_id, alert_rule_id, status, metric_value, threshold,
 	fired_at, acknowledged_at, acknowledged_by, resolved_at, last_notified_at,
-	notification_count, created_at, updated_at, subject`
+	notification_count, created_at, updated_at, subject, delivery_attempts`
 
 // alertEventColumnsAs is alertEventColumns qualified with the table alias e.
 const alertEventColumnsAs = `e.id, e.tenant_id, e.alert_rule_id, e.status, e.metric_value, e.threshold,
 	e.fired_at, e.acknowledged_at, e.acknowledged_by, e.resolved_at, e.last_notified_at,
-	e.notification_count, e.created_at, e.updated_at, e.subject`
+	e.notification_count, e.created_at, e.updated_at, e.subject, e.delivery_attempts`
 
 const insertAlertEvent = `
 		INSERT INTO alert_events (
 			id, tenant_id, alert_rule_id, status, metric_value, threshold,
-			fired_at, last_notified_at, notification_count, resolved_at, subject
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
+			fired_at, last_notified_at, notification_count, resolved_at, subject,
+			delivery_attempts
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
 
 func alertEventArgs(event *AlertEventRecord) []interface{} {
 	return []interface{}{
 		event.ID, event.TenantID, event.AlertRuleID, event.Status, event.MetricValue,
 		event.Threshold, event.FiredAt, event.LastNotifiedAt, event.NotificationCount,
-		event.ResolvedAt, event.Subject,
+		event.ResolvedAt, event.Subject, event.DeliveryAttempts,
 	}
 }
 
@@ -370,18 +431,65 @@ func (s *PostgresStore) GetActiveEventForRule(ctx context.Context, ruleID string
 	return &event, nil
 }
 
+// UpdateAlertEvent writes an event's triage fields (status, acknowledged,
+// resolved). Delivery fields (notification_count, last_notified_at) are
+// only ever changed by RecordDelivery and the claims, so a stale read here
+// cannot undo a delivery.
 func (s *PostgresStore) UpdateAlertEvent(ctx context.Context, event *AlertEventRecord) error {
 	query := `
 		UPDATE alert_events SET
 			status = $1, acknowledged_at = $2, acknowledged_by = $3,
-			resolved_at = $4, last_notified_at = $5, notification_count = $6,
-			updated_at = NOW()
-		WHERE id = $7`
+			resolved_at = $4, updated_at = NOW()
+		WHERE id = $5 AND tenant_id = $6`
 	_, err := s.db.ExecContext(ctx, query,
 		event.Status, event.AcknowledgedAt, event.AcknowledgedBy,
-		event.ResolvedAt, event.LastNotifiedAt, event.NotificationCount,
-		event.ID,
+		event.ResolvedAt, event.ID, event.TenantID,
 	)
+	return err
+}
+
+// AcknowledgeEvent acknowledges a tenant's firing event. ok is false when
+// the event is not firing (or not the tenant's): the caller tells the two
+// apart with GetAlertEvent.
+func (s *PostgresStore) AcknowledgeEvent(ctx context.Context, id, tenantID, by string) (bool, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return false, nil
+	}
+	var got string
+	err := s.db.GetContext(ctx, &got, `
+		UPDATE alert_events SET status = 'acknowledged', acknowledged_at = NOW(), acknowledged_by = $3, updated_at = NOW()
+		WHERE id = $1 AND tenant_id = $2 AND status = 'firing'
+		RETURNING id`, id, tenantID, by)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// ResolveEvent resolves a tenant's firing or acknowledged event, as
+// AcknowledgeEvent.
+func (s *PostgresStore) ResolveEvent(ctx context.Context, id, tenantID string) (bool, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return false, nil
+	}
+	var got string
+	err := s.db.GetContext(ctx, &got, `
+		UPDATE alert_events SET status = 'resolved', resolved_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND tenant_id = $2 AND status IN ('firing', 'acknowledged')
+		RETURNING id`, id, tenantID)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// RetryDeliverySoon sets a metric event's last notification back so the
+// renotify claim matches again after retryAfter, instead of the full
+// interval: nothing was delivered, so nothing is being repeated.
+func (s *PostgresStore) RetryDeliverySoon(ctx context.Context, eventID string, interval, retryAfter time.Duration) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE alert_events SET last_notified_at = NOW() - make_interval(secs => $2), updated_at = NOW()
+		WHERE id = $1 AND notification_count = 0`, eventID, (interval - retryAfter).Seconds())
 	return err
 }
 
@@ -445,10 +553,13 @@ func (s *PostgresStore) GetAlertEvent(ctx context.Context, id, tenantID string) 
 
 func (s *PostgresStore) GetTargetsForRule(ctx context.Context, ruleID string) ([]*NotificationTargetRecord, error) {
 	var targets []*NotificationTargetRecord
+	// The rule and target tenants must match: a link to another tenant's
+	// target is never delivered to, whoever made it.
 	query := `
 		SELECT t.* FROM alert_notification_targets t
 		INNER JOIN alert_rule_targets rt ON rt.target_id = t.id
-		WHERE rt.alert_rule_id = $1 AND t.enabled = true`
+		INNER JOIN alert_rules r ON r.id = rt.alert_rule_id
+		WHERE rt.alert_rule_id = $1 AND t.enabled = true AND t.tenant_id = r.tenant_id`
 	if err := s.db.SelectContext(ctx, &targets, query, ruleID); err != nil {
 		return nil, err
 	}

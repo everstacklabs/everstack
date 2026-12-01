@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -529,5 +530,164 @@ func TestGetAlertEvent_Postgres(t *testing.T) {
 	}
 	if ev, err := store.GetAlertEvent(ctx, "not-a-uuid", "tA"); err != nil || ev != nil {
 		t.Fatalf("a malformed id: %+v %v", ev, err)
+	}
+}
+
+func TestRuleTargetsTenantAndRollback_Postgres(t *testing.T) {
+	db := testSchema(t, true)
+	ctx := context.Background()
+	store := NewPostgresStore(db)
+	a, b := insertRule(t, db, "A", "error_rate"), insertRule(t, db, "B", "error_rate")
+	linkWebhook(t, db, "A", a, "https://example.test/a")
+	linkWebhook(t, db, "B", b, "https://example.test/b")
+	ids, err := store.GetRuleTargetIDs(ctx, b)
+	if err != nil || len(ids) != 1 {
+		t.Fatal(ids, err)
+	}
+	rule, err := store.GetAlertRule(ctx, a, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule.Name = "bad edit"
+	if err := store.UpdateAlertRule(ctx, rule, ids[0]); !errors.Is(err, ErrForeignTarget) {
+		t.Fatalf("update: %v", err)
+	}
+	got, err := store.GetAlertRule(ctx, a, "A")
+	if err != nil || got.Name == rule.Name {
+		t.Fatalf("partial update: %+v, %v", got, err)
+	}
+	rule.ID = uuid.NewString()
+	if err := store.CreateAlertRule(ctx, rule, ids[0]); !errors.Is(err, ErrForeignTarget) {
+		t.Fatalf("create: %v", err)
+	}
+	if got, err := store.GetAlertRule(ctx, rule.ID, "A"); err != nil || got != nil {
+		t.Fatal("partial create", got, err)
+	}
+	// An association left by an earlier release must be inert on delivery.
+	if _, err := db.Exec(`INSERT INTO alert_rule_targets(alert_rule_id,target_id) VALUES($1,$2)`, a, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	targets, err := store.GetTargetsForRule(ctx, a)
+	if err != nil || len(targets) != 1 || targets[0].TenantID != "A" {
+		t.Fatal(targets, err)
+	}
+}
+
+func TestFailedFirstMetricDeliveryRetriesNextTick_Postgres(t *testing.T) {
+	db := testSchema(t, true)
+	ctx := context.Background()
+	store := NewPostgresStore(db)
+	id := insertRule(t, db, "A", "error_rate")
+	rule, err := store.GetAlertRule(ctx, id, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := NewEvaluator(store, nil, NewNotificationRouter(store, nil, ""))
+	if err := e.applyValue(ctx, rule, 5); err != nil {
+		t.Fatal(err)
+	}
+	event, err := store.GetActiveEventForRule(ctx, id)
+	if err != nil || event.NotificationCount != 0 {
+		t.Fatal(event, err)
+	}
+	if ok, err := store.ClaimRenotify(ctx, event.ID, renotifyInterval); err != nil || ok {
+		t.Fatal("immediate retry", ok, err)
+	}
+	if _, err := db.Exec(`UPDATE alert_events SET last_notified_at=last_notified_at - INTERVAL '1 minute' WHERE id=$1`, event.ID); err != nil {
+		t.Fatal(err)
+	}
+	hook := newCountingHook(t)
+	linkWebhook(t, db, "A", id, hook.URL)
+	if err := e.applyValue(ctx, rule, 5); err != nil || hook.n.Load() != 1 {
+		t.Fatal("next tick", hook.n.Load(), err)
+	}
+}
+
+func TestIssueDeliveryBoundsAndRetention_Postgres(t *testing.T) {
+	db := testSchema(t, true)
+	ctx := context.Background()
+	rule := insertRule(t, db, "A", IssueMetricNew)
+	makeEvent := func(subject string, age time.Duration) string {
+		t.Helper()
+		id := insertEvent(t, db, "A", rule, "resolved", time.Now().Add(-age))
+		if _, err := db.Exec(`UPDATE alert_events SET subject=$2, issue_payload='{}',created_at=NOW()-make_interval(secs => $3) WHERE id=$1`, id, subject, age.Seconds()); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	due := makeEvent("new:fresh", 0)
+	makeEvent("new:expired", 2*time.Hour)
+	for i := 1; i <= 4; i++ {
+		ev, err := NextIssueDelivery(ctx, db, "A")
+		if err != nil || ev == nil || ev.ID != due || ev.DeliveryAttempts != int32(i) {
+			t.Fatalf("attempt %d: %+v, %v", i, ev, err)
+		}
+		if second, err := NextIssueDelivery(ctx, db, "A"); err != nil || second != nil {
+			t.Fatal("concurrent lease", second, err)
+		}
+		if _, err := db.Exec(`UPDATE alert_events SET last_notified_at=NOW()-INTERVAL '1 minute' WHERE id=$1`, due); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ev, err := NextIssueDelivery(ctx, db, "A"); err != nil || ev != nil {
+		t.Fatal("attempt limit", ev, err)
+	}
+	expired := makeEvent("issue_summary:old", 31*24*time.Hour)
+	keep := makeEvent("eval_run:old", 32*24*time.Hour)
+	if err := PruneIssueEvents(ctx, db, 30*24*time.Hour, 1); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	if err := db.Select(&ids, `SELECT id FROM alert_events WHERE id IN ($1,$2)`, expired, keep); err != nil || len(ids) != 1 || ids[0] != keep {
+		t.Fatal("pruned", ids, err)
+	}
+}
+
+func TestAcknowledgeOnlyFiringInTenant_Postgres(t *testing.T) {
+	db := testSchema(t, true)
+	ctx := context.Background()
+	store := NewPostgresStore(db)
+	id := insertEvent(t, db, "A", insertRule(t, db, "A", "error_rate"), "firing", time.Now())
+	if ok, err := store.AcknowledgeEvent(ctx, id, "B", "other"); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := store.AcknowledgeEvent(ctx, id, "A", "viewer"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := store.AcknowledgeEvent(ctx, id, "A", "again"); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := store.ResolveEvent(ctx, id, "A"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := store.AcknowledgeEvent(ctx, id, "A", "again"); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+}
+
+func TestEvaluatorSkipsUnlicensedTenants_Postgres(t *testing.T) {
+	db := testSchema(t, true)
+	ctx := context.Background()
+	store := NewPostgresStore(db)
+	for _, tenant := range []string{"paid", "free", "free", "unknown"} {
+		insertRule(t, db, tenant, "error_rate")
+	}
+	e := NewEvaluator(store, nil, NewNotificationRouter(store, nil, ""))
+	checks := map[string]int{}
+	e.SetGate(func(_ context.Context, tenant string) (bool, error) {
+		checks[tenant]++
+		if tenant == "unknown" {
+			return false, errors.New("plan lookup failed")
+		}
+		return tenant == "paid", nil
+	})
+	var queried []string
+	e.query = func(_ context.Context, r *AlertRuleRecord) (float64, error) {
+		queried = append(queried, r.TenantID)
+		return 0, nil
+	}
+	e.evaluateAll(ctx)
+	if len(queried) != 1 || queried[0] != "paid" || checks["free"] != 1 || checks["unknown"] != 1 {
+		t.Fatal(queried, checks)
 	}
 }

@@ -3317,12 +3317,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr, alertDashboardURL)
 		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
 
-		go func() {
-			if err := alertEvaluator.Start(ctx); err != nil {
-				logger.WithError(err).Error("alerts: failed to start evaluator")
-			}
-		}()
-
 		// The alerts feature check. Applied inside the handlers with
 		// CheckWithPlan (as custom dashboards do), not as a service
 		// interceptor: those run before the caller is authenticated, so a
@@ -3334,6 +3328,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			"Alerts",
 			enterprise.Edition(),
 		)
+		tenantAlerts := alertpkg.GateFromCheck(alertsGate.CheckWithPlan)
+		alertEvaluator.SetGate(tenantAlerts)
+		go func() {
+			if err := alertEvaluator.Start(ctx); err != nil {
+				logger.WithError(err).Error("alerts: failed to start evaluator")
+			}
+		}()
+
 		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
 		alertsServer.SetFeatureGate(alertsGate.CheckWithPlan)
 		if err := apis.RegisterService(ctx, alertsServer); err != nil {
@@ -3344,6 +3346,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Wire regression detection → alert system
 		if evalRunner != nil {
 			regNotifier := evalrunner.NewAlertRegressionNotifier(alertStore, alertNotifier)
+			regNotifier.SetGate(tenantAlerts)
 			evalRunner.SetRegressionNotifier(regNotifier)
 			logger.Info("alerts: eval regression notifier wired")
 		}
@@ -3389,6 +3392,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// follow the GitHub issue rule: the self-hosted console URL,
 			// none on managed gateways.
 			issueAlerts := issuealertspkg.New(agentsDB, issuesSvc, alertStore, alertNotifier,
+				tenantAlerts,
 				issuepkg.NormalizeConsoleURL(issuesConsoleURL(config)))
 			go issueAlerts.Run(ctx)
 		}

@@ -5,12 +5,21 @@
 --
 -- Rolling deploys: pods must already read alert_events through explicit
 -- column lists (the release before this one) or their reads fail on the
--- new column.
+-- new columns.
+--
+-- Give up quickly rather than queue: an ALTER waiting behind a long
+-- transaction would block every alert write queued behind it.
+SET LOCAL lock_timeout = '5s';
+
+-- The migration runs in one transaction, and ALTER TABLE takes an ACCESS
+-- EXCLUSIVE lock (even when the column exists already) that is held until
+-- it commits. So no writer can add a duplicate between the dedupe and the
+-- unique index below; no separate LOCK TABLE is needed.
 ALTER TABLE alert_events ADD COLUMN IF NOT EXISTS subject TEXT NOT NULL DEFAULT '';
 
--- The migration runs in one transaction. Hold off writers until the indexes
--- exist, so no duplicate can slip in between the dedupe and the index.
-LOCK TABLE alert_events IN SHARE ROW EXCLUSIVE MODE;
+-- How many times an issue alert's notification was attempted. The issues
+-- loop retries a claimed event that reached no target, a few times.
+ALTER TABLE alert_events ADD COLUMN IF NOT EXISTS delivery_attempts INTEGER NOT NULL DEFAULT 0;
 
 -- A rule may hold one active (firing or acknowledged) event per subject.
 -- Older releases could leave several (a regression event never resolves and
@@ -46,3 +55,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_alert_events_active_subject
 CREATE UNIQUE INDEX IF NOT EXISTS uq_alert_events_keyed_subject
     ON alert_events (alert_rule_id, subject)
     WHERE subject <> '';
+
+-- Keyed events by age: the issues loop retries recent unsent ones and
+-- prunes issue alert events older than 30 days.
+CREATE INDEX IF NOT EXISTS idx_alert_events_keyed_fired
+    ON alert_events (fired_at)
+    WHERE subject <> '';
+
+-- Only issue deliveries keep a scrubbed notification snapshot for retries.
+ALTER TABLE alert_events ADD COLUMN IF NOT EXISTS issue_payload JSONB;
+CREATE INDEX IF NOT EXISTS idx_alert_events_issue_pending
+    ON alert_events (tenant_id, created_at)
+    WHERE issue_payload IS NOT NULL AND notification_count = 0 AND delivery_attempts < 4;

@@ -16,7 +16,13 @@ import (
 type AlertRegressionNotifier struct {
 	store    alerts.AlertStore
 	notifier *alerts.NotificationRouter
+	// gate skips tenants without the alerts feature; nil notifies all.
+	gate alerts.TenantGate
 }
+
+// SetGate applies the alerts feature check per tenant, the one the alerts
+// RPCs use, so a workspace that cannot manage its alerts is not sent them.
+func (n *AlertRegressionNotifier) SetGate(gate alerts.TenantGate) { n.gate = gate }
 
 // NewAlertRegressionNotifier creates a notifier that fires alert events on regressions.
 func NewAlertRegressionNotifier(store alerts.AlertStore, notifier *alerts.NotificationRouter) *AlertRegressionNotifier {
@@ -24,6 +30,16 @@ func NewAlertRegressionNotifier(store alerts.AlertStore, notifier *alerts.Notifi
 }
 
 func (n *AlertRegressionNotifier) NotifyRegression(ctx context.Context, tenantID, runID string, result *RegressionResult) {
+	if n.gate != nil {
+		ok, err := n.gate(ctx, tenantID)
+		if err != nil {
+			logger.WithError(err).Warn("regression notifier: feature check failed; not notifying")
+			return
+		}
+		if !ok {
+			return
+		}
+	}
 	// Find the builtin regression rule for this tenant
 	rule, err := n.store.GetAlertRuleByBuiltinKey(ctx, tenantID, "eval_regression")
 	if err != nil {

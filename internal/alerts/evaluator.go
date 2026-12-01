@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
+	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/google/uuid"
 )
 
@@ -26,15 +26,27 @@ type Evaluator struct {
 	store    AlertStore
 	chConn   clickhouse.Conn
 	notifier *NotificationRouter
+	// gate decides per tenant whether its rules run (the alerts feature);
+	// nil runs every tenant's rules.
+	gate TenantGate
+	// query reads a rule's metric; queryMetric unless a test replaces it.
+	query func(ctx context.Context, rule *AlertRuleRecord) (float64, error)
 }
+
+// SetGate makes the evaluator skip tenants without the alerts feature, the
+// check the alerts RPCs apply, so a workspace that can no longer manage its
+// rules stops being alerted by them.
+func (e *Evaluator) SetGate(gate TenantGate) { e.gate = gate }
 
 // NewEvaluator creates a new alert Evaluator.
 func NewEvaluator(store AlertStore, chConn clickhouse.Conn, notifier *NotificationRouter) *Evaluator {
-	return &Evaluator{
+	e := &Evaluator{
 		store:    store,
 		chConn:   chConn,
 		notifier: notifier,
 	}
+	e.query = e.queryMetric
+	return e
 }
 
 // Start begins the evaluation loop. It blocks until the context is cancelled.
@@ -66,7 +78,24 @@ func (e *Evaluator) evaluateAll(ctx context.Context) {
 		return
 	}
 
+	// One feature check per tenant per pass.
+	allowed := map[string]bool{}
 	for _, rule := range rules {
+		if e.gate != nil {
+			ok, seen := allowed[rule.TenantID]
+			if !seen {
+				var err error
+				ok, err = e.gate(ctx, rule.TenantID)
+				if err != nil {
+					logger.WithFields("tenant", rule.TenantID).WithError(err).Warn("alerts: feature check failed; skipping the tenant this pass")
+					ok = false
+				}
+				allowed[rule.TenantID] = ok
+			}
+			if !ok {
+				continue
+			}
+		}
 		if err := e.evaluateRule(ctx, rule); err != nil {
 			logger.WithFields("rule", rule.Name).WithError(err).Warn("alerts: evaluation failed")
 		}
@@ -83,7 +112,7 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 		return nil
 	}
 
-	metricValue, err := e.queryMetric(ctx, rule)
+	metricValue, err := e.query(ctx, rule)
 	if err != nil {
 		return fmt.Errorf("query metric %s: %w", rule.Metric, err)
 	}
@@ -129,6 +158,9 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 			if err := e.store.RecordDelivery(ctx, event.ID, delivered, metricValue); err != nil {
 				return fmt.Errorf("record delivery: %w", err)
 			}
+			if delivered == 0 {
+				e.retrySoon(ctx, event.ID)
+			}
 		} else if activeEvent.Status == "firing" {
 			// Already firing: re-notify once the interval has passed, on the
 			// one replica that claims the renotify.
@@ -140,6 +172,9 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 				delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
 				if err := e.store.RecordDelivery(ctx, activeEvent.ID, delivered, metricValue); err != nil {
 					return fmt.Errorf("update event: %w", err)
+				}
+				if delivered == 0 && activeEvent.NotificationCount == 0 {
+					e.retrySoon(ctx, activeEvent.ID)
 				}
 			}
 		}
@@ -158,6 +193,16 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 	}
 
 	return nil
+}
+
+// retryAfterNothingDelivered is how soon a firing event that reached no
+// target is tried again: the next pass, not the renotify interval.
+const retryAfterNothingDelivered = evaluationInterval - 5*time.Second
+
+func (e *Evaluator) retrySoon(ctx context.Context, eventID string) {
+	if err := e.store.RetryDeliverySoon(ctx, eventID, renotifyInterval, retryAfterNothingDelivered); err != nil {
+		logger.WithError(err).Warn("alerts: could not schedule a delivery retry")
+	}
 }
 
 // isEventDrivenMetric reports whether a rule's metric is fired by an external

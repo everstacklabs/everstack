@@ -590,7 +590,8 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
     const severity = severityLabel(event.severity)
     // Issue alerts are one-shot notifications, stored resolved: they read
     // as sent, with the issue they are about.
-    const issueHeadline = event.issueFingerprint ? issueEventHeadline(event.subject) : ''
+    const summary = event.subject.startsWith('issue_summary:')
+    const issueHeadline = summary ? 'Burst summary' : event.issueFingerprint ? issueEventHeadline(event.subject) : ''
     if (issueHeadline) {
         return <IssueEventRow event={event} headline={issueHeadline} severity={severity} />
     }
@@ -730,25 +731,21 @@ function IssueEventRow({ event, headline, severity }: { event: AlertEvent; headl
                             <span className="text-white/25 light:text-black/25">·</span>
                         </>
                     )}
-                    <span className="font-mono text-white/60 light:text-black/60">{issueEventCount(event.metricValue)}</span>
-                    <span className="text-white/25 light:text-black/25">·</span>
-                    <span>issue <span className="font-mono text-white/60 light:text-black/60">{event.issueFingerprint.slice(0, 8)}</span></span>
-                    {!sent && (
-                        <>
-                            <span className="text-white/25 light:text-black/25">·</span>
-                            <span>no target took it</span>
-                        </>
-                    )}
+                    <span className="font-mono text-white/60 light:text-black/60">{event.issueFingerprint ? issueEventCount(event.metricValue) : `${event.metricValue} more ${event.metricValue === 1 ? 'issue' : 'issues'}`}</span>
+                    {event.issueFingerprint && <>
+                        <span className="text-white/25 light:text-black/25">·</span>
+                        <span>issue <span className="font-mono text-white/60 light:text-black/60">{event.issueFingerprint.slice(0, 8)}</span></span>
+                    </>}
                 </div>
             </div>
             <div className="shrink-0 flex items-center">
-                <Link
+                {event.issueFingerprint && <Link
                     to={issuePath(event.issueFingerprint)}
                     className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-white/60 hover:bg-brand-main-800 hover:text-white light:text-black/60 light:hover:text-black"
                 >
                     Open issue
                     <ArrowRight size={11} />
-                </Link>
+                </Link>}
             </div>
         </div>
     )

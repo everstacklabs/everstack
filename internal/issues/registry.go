@@ -36,7 +36,7 @@ type GroupSeen struct {
 }
 
 // MaxScanGroups caps how many groups one loop scan returns, the busiest
-// first. Groups past the cap are read on a later pass.
+// first. Registry scans use it as a batch size and visit every group.
 const MaxScanGroups = 5000
 
 // MaxSeedGroups caps a registry seed over the retention.
@@ -49,11 +49,30 @@ const MaxSeedGroups = 50000
 // the expensive part of a long scan and an extra registry row for a
 // propagating parent is harmless.
 func (s *CHStore) ScanGroups(ctx context.Context, tenantID string, scanFrom, curFrom, to time.Time, dedupe bool, limit int) ([]GroupSeen, error) {
-	if tenantID == "" {
-		return nil, errNoTenant
-	}
 	if limit <= 0 {
 		limit = MaxScanGroups
+	}
+	var out []GroupSeen
+	err := s.visitGroups(ctx, tenantID, scanFrom, curFrom, to, dedupe, limit, limit, func(batch []GroupSeen) error {
+		out = append(out, batch...)
+		return nil
+	})
+	return out, err
+}
+
+// VisitRegistryGroups streams the complete window in bounded batches. Only
+// a complete visit may advance the registry cursor. A SQL LIMIT here would
+// silently mark fingerprints outside the busiest batch as seen.
+func (s *CHStore) VisitRegistryGroups(ctx context.Context, tenantID string, from, to time.Time, dedupe bool, batchSize int, visit func([]GroupSeen) error) error {
+	return s.visitGroups(ctx, tenantID, from, from, to, dedupe, 0, batchSize, visit)
+}
+
+func (s *CHStore) visitGroups(ctx context.Context, tenantID string, scanFrom, curFrom, to time.Time, dedupe bool, limit, batchSize int, visit func([]GroupSeen) error) error {
+	if tenantID == "" {
+		return errNoTenant
+	}
+	if batchSize < 1 {
+		return fmt.Errorf("issues: positive batch size required")
 	}
 	src, args := issueSourceOpts(tenantID, scanFrom, to, sourceOpts{dedupe: dedupe})
 	q := fmt.Sprintf(`
@@ -65,13 +84,15 @@ func (s *CHStore) ScanGroups(ctx context.Context, tenantID string, scanFrom, cur
 			FROM %s
 		)
 		GROUP BY fp
-		ORDER BY count() DESC, fp
-		LIMIT ?`,
+		ORDER BY count() DESC, fp`,
 		chFingerprint, chErrorMessage, chSignature, chProvider, chModel, chNanos(curFrom), src)
-	args = append(args, limit)
+	if limit > 0 {
+		q += " LIMIT ?"
+		args = append(args, limit)
+	}
 	rows, err := s.conn.Query(ctx, q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("issues scan query: %w", err)
+		return fmt.Errorf("issues scan query: %w", err)
 	}
 	defer rows.Close()
 	var out []GroupSeen
@@ -79,11 +100,23 @@ func (s *CHStore) ScanGroups(ctx context.Context, tenantID string, scanFrom, cur
 		var g GroupSeen
 		if err := rows.Scan(&g.Fingerprint, &g.Title, &g.Signature, &g.Provider, &g.Model,
 			&g.Count, &g.PreviousCount, &g.FirstSeen, &g.LastSeen); err != nil {
-			return nil, fmt.Errorf("issues scan: %w", err)
+			return fmt.Errorf("issues scan: %w", err)
 		}
 		out = append(out, g)
+		if len(out) == batchSize {
+			if err := visit(out); err != nil {
+				return err
+			}
+			out = out[:0]
+		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(out) > 0 {
+		return visit(out)
+	}
+	return nil
 }
 
 // TenantsWithErrors lists the tenants with error events in [from, to), read
@@ -198,18 +231,11 @@ func (s *PGStore) RegistryScannedTo(ctx context.Context, tenantID string) (*time
 	return &t, nil
 }
 
-// SeedRegistry fills the registry for a tenant from a scan over the
-// retention without calling anything new, and marks it complete up to
-// scannedTo. Existing rows keep the earlier first seen.
-func (s *PGStore) SeedRegistry(ctx context.Context, tenantID string, groups []GroupSeen, scannedTo time.Time) error {
+// SeedRegistryBatch records historical groups in the caller's scan transaction.
+func SeedRegistryBatch(ctx context.Context, tx *sqlx.Tx, tenantID string, groups []GroupSeen) error {
 	if tenantID == "" {
 		return errNoTenant
 	}
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	groups = mergeGroups(groups)
 	if len(groups) > 0 {
 		fps, firsts, titles, sigs := registryArrays(groups)
@@ -220,14 +246,7 @@ func (s *PGStore) SeedRegistry(ctx context.Context, tenantID string, groups []Gr
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO issue_registry_tenants (tenant_id, scanned_to) VALUES ($1, $2)
-		ON CONFLICT (tenant_id) DO UPDATE SET seeded_at = NOW(),
-			scanned_to = GREATEST(issue_registry_tenants.scanned_to, EXCLUDED.scanned_to)`,
-		tenantID, scannedTo.UTC()); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 // mergeGroups keeps one group per fingerprint, with the earliest first

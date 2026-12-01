@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/channels"
@@ -143,31 +145,42 @@ func (n *NotificationRouter) NotifyDetails(ctx context.Context, rule *AlertRuleR
 			Debug("alerts: rule has no notification targets linked")
 		return 0
 	}
-	delivered := 0
+	// Targets are sent to at once: one slow webhook must not hold up the
+	// others, or use up the caller's budget for them.
+	var (
+		wg        sync.WaitGroup
+		delivered atomic.Int32
+	)
 	for _, target := range targets {
 		if !severityMeetsMin(rule.Severity, target.MinSeverity) {
 			continue
 		}
-		var err error
-		switch target.TargetType {
-		case "channel":
-			err = n.sendViaChannel(ctx, target, buildDetailsMessage(rule, d))
-		case "webhook":
-			err = n.sendWebhookPayload(ctx, target, formatDetailsPlaintext(rule, d), d.Data)
-		case "email":
+		if target.TargetType == "email" {
 			logger.Info("alerts: email notifications not yet implemented")
 			continue
-		default:
-			err = fmt.Errorf("unknown target type: %s", target.TargetType)
 		}
-		if err != nil {
-			logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
-				WithError(err).Warn("alerts: failed to deliver notification")
-			continue
-		}
-		delivered++
+		wg.Add(1)
+		go func(target *NotificationTargetRecord) {
+			defer wg.Done()
+			var err error
+			switch target.TargetType {
+			case "channel":
+				err = n.sendViaChannel(ctx, target, buildDetailsMessage(rule, d))
+			case "webhook":
+				err = n.sendWebhookPayload(ctx, target, formatDetailsPlaintext(rule, d), d.Data)
+			default:
+				err = fmt.Errorf("unknown target type: %s", target.TargetType)
+			}
+			if err != nil {
+				logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
+					WithError(err).Warn("alerts: failed to deliver notification")
+				return
+			}
+			delivered.Add(1)
+		}(target)
 	}
-	return delivered
+	wg.Wait()
+	return int(delivered.Load())
 }
 
 // inlineCode renders text as an inline code span for Slack, Discord and

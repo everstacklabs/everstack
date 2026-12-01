@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/everstacklabs/everstack/internal/alerts"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
 	"github.com/everstacklabs/everstack/internal/enterprise"
@@ -42,6 +43,10 @@ func (l licensed) IsFeatureEnabled(string) (bool, string) {
 
 func (l licensed) GetLicenseState() *enterprise.LicenseState {
 	return &enterprise.LicenseState{Active: true, Status: "active"}
+}
+
+func gateFor(monitor enterprise.LicenseMonitor, edition string) alerts.TenantGate {
+	return alerts.GateFromCheck(middleware.NewFeatureGateInterceptor(monitor, "alerts", "Alerts", edition).CheckWithPlan)
 }
 
 // The loop's per-tenant gate is the alerts RPC gate, run as the tenant: on a
@@ -89,7 +94,7 @@ func TestGateFromCheck_Editions(t *testing.T) {
 	t.Run("self-hosted", func(t *testing.T) {
 		enterprise.SetManagedGateway(false)
 		for name, c := range map[string]struct {
-			gate Gate
+			gate alerts.TenantGate
 			want bool
 		}{
 			"community edition":            {gateFor(nil, "ce"), false},

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // Triage status values persisted in Postgres. REGRESSED is derived at read time
@@ -42,20 +43,18 @@ func NewPGStore(db *sqlx.DB) *PGStore {
 // GetStates batch-loads triage state for a set of fingerprints, keyed by
 // fingerprint. Always tenant-scoped.
 func (s *PGStore) GetStates(ctx context.Context, tenantID string, fingerprints []string) (map[string]IssueState, error) {
+	return ReadStates(ctx, s.db, tenantID, fingerprints)
+}
+
+// ReadStates reads through the scan transaction when the registry is being
+// updated, so the loop does not need an extra pooled connection per batch.
+func ReadStates(ctx context.Context, q sqlx.QueryerContext, tenantID string, fingerprints []string) (map[string]IssueState, error) {
 	out := make(map[string]IssueState)
 	if len(fingerprints) == 0 {
 		return out, nil
 	}
-	query, args, err := sqlx.In(
-		`SELECT * FROM issue_states WHERE tenant_id = ? AND fingerprint IN (?)`,
-		tenantID, fingerprints,
-	)
-	if err != nil {
-		return nil, err
-	}
-	query = s.db.Rebind(query)
 	var rows []IssueState
-	if err := s.db.SelectContext(ctx, &rows, query, args...); err != nil {
+	if err := sqlx.SelectContext(ctx, q, &rows, `SELECT * FROM issue_states WHERE tenant_id=$1 AND fingerprint=ANY($2::text[])`, tenantID, pq.Array(fingerprints)); err != nil {
 		return nil, err
 	}
 	for _, r := range rows {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/alerts"
@@ -108,6 +109,11 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 		return nil, err
 	}
 	msg := req.Msg
+	// Issue alert rules are the three built-ins only: each extra one would
+	// be another per-issue notification stream to evaluate and send.
+	if strings.HasPrefix(strings.TrimSpace(msg.Metric), alerts.IssueMetricPrefix) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("issue alerts are built in; turn them on in the issue alerts section instead of creating a rule"))
+	}
 
 	filtersJSON := []byte("{}")
 	if msg.Filters != nil {
@@ -133,14 +139,8 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 		Enabled:         msg.Enabled,
 	}
 
-	if err := s.store.CreateAlertRule(ctx, record); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("create alert rule: %w", err))
-	}
-
-	if len(msg.TargetIds) > 0 {
-		if err := s.store.SetRuleTargets(ctx, record.ID, msg.TargetIds); err != nil {
-			logger.WithError(err).Warn("alerts: failed to set rule targets")
-		}
+	if err := s.store.CreateAlertRule(ctx, record, msg.TargetIds...); err != nil {
+		return nil, ruleWriteError(err)
 	}
 
 	logger.WithFields("rule", record.Name).Info("alerts: created alert rule")
@@ -182,6 +182,9 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 	if existing == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert rule not found"))
 	}
+	if err := validateIssueRuleEdit(existing, msg); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	if msg.Name != nil {
 		existing.Name = *msg.Name
@@ -218,14 +221,8 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 		existing.MutedUntil = sql.NullTime{Time: msg.MutedUntil.AsTime(), Valid: true}
 	}
 
-	if err := s.store.UpdateAlertRule(ctx, existing); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
-	if len(msg.TargetIds) > 0 {
-		if err := s.store.SetRuleTargets(ctx, existing.ID, msg.TargetIds); err != nil {
-			logger.WithError(err).Warn("alerts: failed to update rule targets")
-		}
+	if err := s.store.UpdateAlertRule(ctx, existing, msg.TargetIds...); err != nil {
+		return nil, ruleWriteError(err)
 	}
 
 	targetIDs, _ := s.store.GetRuleTargetIDs(ctx, existing.ID)
@@ -516,25 +513,16 @@ func (s *Server) AcknowledgeAlert(ctx context.Context, req *connect.Request[aler
 	if err := s.checkGate(ctx, alertsconnect.AlertsServiceAcknowledgeAlertProcedure); err != nil {
 		return nil, err
 	}
-	// Looked up by id within the tenant: issue alerts add an event per new
-	// issue, so a firing event can fall out of any "latest N" window.
-	found, err := s.store.GetAlertEvent(ctx, req.Msg.Id, tenantID)
+	// One conditional write, by id within the tenant: only a firing event
+	// can be acknowledged.
+	changed, err := s.store.AcknowledgeEvent(ctx, req.Msg.Id, tenantID, req.Msg.AcknowledgedBy)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	if found == nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert event not found"))
+	found, err := s.eventAfterChange(ctx, req.Msg.Id, tenantID, changed, "only a firing alert can be acknowledged")
+	if err != nil {
+		return nil, err
 	}
-
-	now := sql.NullTime{Time: timestamppb.Now().AsTime(), Valid: true}
-	found.AcknowledgedAt = now
-	found.AcknowledgedBy = sql.NullString{String: req.Msg.AcknowledgedBy, Valid: true}
-	found.Status = "acknowledged"
-
-	if err := s.store.UpdateAlertEvent(ctx, &found.AlertEventRecord); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
 	return connect.NewResponse(&alertspb.AcknowledgeAlertResponse{Event: eventRecordToProto(found)}), nil
 }
 
@@ -546,23 +534,75 @@ func (s *Server) ResolveAlert(ctx context.Context, req *connect.Request[alertspb
 	if err := s.checkGate(ctx, alertsconnect.AlertsServiceResolveAlertProcedure); err != nil {
 		return nil, err
 	}
-	found, err := s.store.GetAlertEvent(ctx, req.Msg.Id, tenantID)
+	changed, err := s.store.ResolveEvent(ctx, req.Msg.Id, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	found, err := s.eventAfterChange(ctx, req.Msg.Id, tenantID, changed, "the alert is already resolved")
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&alertspb.ResolveAlertResponse{Event: eventRecordToProto(found)}), nil
+}
+
+// eventAfterChange reads an event back after a conditional change: NotFound
+// when the tenant has no such event, FailedPrecondition when it exists but
+// was not in a state the change applies to.
+func (s *Server) eventAfterChange(ctx context.Context, id, tenantID string, changed bool, refused string) (*alerts.AlertEventWithRule, error) {
+	found, err := s.store.GetAlertEvent(ctx, id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if found == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert event not found"))
 	}
-
-	now := sql.NullTime{Time: timestamppb.Now().AsTime(), Valid: true}
-	found.ResolvedAt = now
-	found.Status = "resolved"
-
-	if err := s.store.UpdateAlertEvent(ctx, &found.AlertEventRecord); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if !changed {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(refused))
 	}
+	return found, nil
+}
 
-	return connect.NewResponse(&alertspb.ResolveAlertResponse{Event: eventRecordToProto(found)}), nil
+func ruleWriteError(err error) error {
+	if errors.Is(err, alerts.ErrForeignTarget) {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewError(connect.CodeInternal, err)
+}
+
+// spikeWindows are the windows an issue.spike rule accepts, in seconds: at
+// most a day, so the window and the one before it are a cheap scan.
+var spikeWindows = map[int32]bool{900: true, 1800: true, 3600: true, 21600: true, 86400: true}
+
+// validateIssueRuleEdit limits changes to the built-in issue rules to
+// switching them, their targets, and the spike threshold and window; and
+// keeps every other rule from becoming an issue rule.
+func validateIssueRuleEdit(existing *alerts.AlertRuleRecord, msg *alertspb.UpdateAlertRuleRequest) error {
+	if !strings.HasPrefix(existing.Metric, alerts.IssueMetricPrefix) {
+		if msg.Metric != nil && strings.HasPrefix(strings.TrimSpace(*msg.Metric), alerts.IssueMetricPrefix) {
+			return errors.New("a rule cannot be turned into an issue alert; use the built-in issue alerts")
+		}
+		return nil
+	}
+	if msg.Name != nil || msg.Description != nil || msg.Category != nil || msg.Severity != nil ||
+		msg.Metric != nil || msg.Operator != nil || msg.Filters != nil || msg.MutedUntil != nil {
+		return errors.New("an issue alert accepts changes to enabled, targets, threshold and window only")
+	}
+	if existing.Metric != alerts.IssueMetricSpike {
+		if msg.Threshold != nil || msg.DurationSeconds != nil {
+			return errors.New("only the spike alert has a threshold and window")
+		}
+		return nil
+	}
+	if msg.Threshold != nil {
+		t := *msg.Threshold
+		if t < 1 || t > 1_000_000 || t != float64(int64(t)) {
+			return errors.New("the spike threshold is a whole number of events from 1 to 1,000,000")
+		}
+	}
+	if msg.DurationSeconds != nil && !spikeWindows[*msg.DurationSeconds] {
+		return errors.New("the spike window is 15 minutes, 30 minutes, 1 hour, 6 hours or 24 hours")
+	}
+	return nil
 }
 
 // ─── Builtin + Summary ──────────────────────────────────────────────

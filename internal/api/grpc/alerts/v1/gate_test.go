@@ -156,3 +156,29 @@ func TestAlertsRPCSelfHosted(t *testing.T) {
 		t.Fatalf("ce: err = %v, want FailedPrecondition", err)
 	}
 }
+
+func TestIssueRulesAcceptOnlyBuiltInControls(t *testing.T) {
+	s, _ := newTestServer()
+	for _, metric := range []string{alerts.IssueMetricNew, " issue.custom "} {
+		_, err := s.CreateAlertRule(tenantCtx(), connect.NewRequest(&alertspb.CreateAlertRuleRequest{Metric: metric}))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("create %s: %v", metric, err)
+		}
+		if err := validateIssueRuleEdit(&alerts.AlertRuleRecord{Metric: "error_rate"}, &alertspb.UpdateAlertRuleRequest{Metric: &metric}); err == nil {
+			t.Fatal("converted metric", metric)
+		}
+	}
+	window := int32(86400)
+	update := &alertspb.UpdateAlertRuleRequest{DurationSeconds: &window}
+	spike := &alerts.AlertRuleRecord{Metric: alerts.IssueMetricSpike}
+	if err := validateIssueRuleEdit(spike, update); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateIssueRuleEdit(&alerts.AlertRuleRecord{Metric: alerts.IssueMetricNew}, update); err == nil {
+		t.Fatal("new accepted spike window")
+	}
+	window++
+	if err := validateIssueRuleEdit(spike, update); err == nil {
+		t.Fatal("accepted a window over 24 hours")
+	}
+}

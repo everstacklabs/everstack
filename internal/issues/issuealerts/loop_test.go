@@ -2,11 +2,16 @@ package issuealerts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -339,8 +344,8 @@ func (e *env) count(q string, args ...any) int {
 	return n
 }
 
-// A tenant's first pass seeds the registry from the retention without a
-// single "new" alert; afterwards each new group notifies exactly once, even
+// The first pass seeds historical issues and notifies for the current window.
+// Subsequent passes notify each new group once, even
 // with two loops running the same pass at once (no leader lock).
 func TestLoop_BackfillThenNewExactlyOnce(t *testing.T) {
 	e := newEnv(t)
@@ -354,13 +359,13 @@ func TestLoop_BackfillThenNewExactlyOnce(t *testing.T) {
 	}
 
 	e.run(0)
-	if got := e.notifier.take(); len(got) != 0 {
-		t.Fatalf("the backfill notified: %v", titles(got))
+	if got := titles(e.notifier.take()); strings.Join(got, ",") != "tA|issue.new|recent failure a,tA|issue.new|recent failure b,tA|issue.new|recent failure c" {
+		t.Fatalf("first pass = %v", got)
 	}
 	if n := e.count(`SELECT count(*) FROM issue_groups WHERE tenant_id = 'tA'`); n != 8 {
 		t.Fatalf("registry rows after the backfill = %d, want 8", n)
 	}
-	if n := e.count(`SELECT count(*) FROM alert_events`); n != 0 {
+	if n := e.count(`SELECT count(*) FROM alert_events`); n != 3 {
 		t.Fatalf("the backfill claimed events: %d", n)
 	}
 
@@ -395,8 +400,8 @@ func TestLoop_BackfillThenNewExactlyOnce(t *testing.T) {
 			t.Fatalf("notification %+v", s)
 		}
 	}
-	if n := e.count(`SELECT count(*) FROM alert_events WHERE alert_rule_id = $1 AND status = 'resolved' AND subject LIKE 'new:%'`, rule.ID); n != 2 {
-		t.Fatalf("claimed events = %d, want 2", n)
+	if n := e.count(`SELECT count(*) FROM alert_events WHERE alert_rule_id = $1 AND status = 'resolved' AND subject LIKE 'new:%'`, rule.ID); n != 5 {
+		t.Fatalf("claimed events = %d, want 5", n)
 	}
 	// The summary does not count them as firing.
 	sum, err := e.store.GetAlertsSummary(context.Background(), "tA")
@@ -409,8 +414,8 @@ func TestLoop_BackfillThenNewExactlyOnce(t *testing.T) {
 	if err != nil || len(acts) != 1 || acts[0].Action != issues.ActionAlertNew || acts[0].Note != rule.Name {
 		t.Fatalf("timeline for x = %+v %v", acts, err)
 	}
-	if n := e.count(`SELECT count(*) FROM issue_groups WHERE first_notified_at IS NOT NULL`); n != 2 {
-		t.Fatalf("first_notified_at set on %d groups, want 2", n)
+	if n := e.count(`SELECT count(*) FROM issue_groups WHERE first_notified_at IS NOT NULL`); n != 5 {
+		t.Fatalf("first_notified_at set on %d groups, want 5", n)
 	}
 
 	// Later passes find nothing new.
@@ -429,6 +434,7 @@ func TestLoop_QuietTenantStillGetsNewAlerts(t *testing.T) {
 	e.enable("tA", alerts.IssueMetricNew)
 	e.errs("tA", "warm up", e.now.Add(-time.Minute), 1)
 	e.run(0)
+	e.notifier.take() // discard current-window startup alerts
 	// An hour with no errors at all, then one new failure.
 	e.errs("tA", "first failure after a quiet hour", e.now.Add(60*time.Minute), 1)
 	e.run(61 * time.Minute)
@@ -450,6 +456,7 @@ func TestLoop_GapIsRegisteredSilently(t *testing.T) {
 	e.enable("tA", alerts.IssueMetricNew)
 	e.errs("tA", "warm up", e.now.Add(-time.Minute), 1)
 	e.run(0)
+	e.notifier.take() // discard current-window startup alerts
 
 	// The loop stops for an hour; failures arrive meanwhile, and one of
 	// them keeps happening into the current window.
@@ -583,6 +590,7 @@ func TestLoop_IgnoredSnoozedAndDisabledAreSkipped(t *testing.T) {
 	}
 	e.errs("tA", "warm up", e.now.Add(-time.Minute), 1)
 	e.run(0)
+	e.notifier.take() // discard current-window startup alerts
 	future, past := e.now.Add(24*time.Hour), e.now.Add(-time.Hour)
 	resolvedAt := e.now.Add(-2 * time.Hour)
 	for title, st := range map[string]issues.IssueState{
@@ -652,6 +660,7 @@ func TestLoop_GatedTenantsAreSkipped(t *testing.T) {
 	e.errs("tPro", "warm up", e.now.Add(-time.Minute), 1)
 	e.errs("tFree", "warm up", e.now.Add(-time.Minute), 1)
 	e.run(0)
+	e.notifier.take() // discard current-window startup alerts
 	e.errs("tPro", "pro failure", e.now.Add(30*time.Second), 1)
 	e.errs("tFree", "free failure", e.now.Add(30*time.Second), 40)
 	e.run(time.Minute)
@@ -671,8 +680,8 @@ func TestLoop_GatedTenantsAreSkipped(t *testing.T) {
 	}
 	e.allow("tFree", true)
 	e.run(2 * time.Minute)
-	if got := e.notifier.take(); len(got) != 0 {
-		t.Fatalf("an upgraded tenant's backlog notified: %v", titles(got))
+	if got := titles(e.notifier.take()); strings.Join(got, ",") != "tFree|issue.new|free failure,tFree|issue.new|warm up" {
+		t.Fatalf("first enabled window after upgrade: %v", got)
 	}
 	if n := e.count(`SELECT count(*) FROM issue_groups WHERE tenant_id = 'tFree'`); n != 2 {
 		t.Fatalf("registry rows after the upgrade = %d, want 2", n)
@@ -691,6 +700,7 @@ func TestLoop_TenantIsolation(t *testing.T) {
 	e.errs("tA", "warm a", e.now.Add(-time.Minute), 1)
 	e.errs("tB", "warm b", e.now.Add(-time.Minute), 1)
 	e.run(0)
+	e.notifier.take() // discard current-window startup alerts
 
 	at := e.now.Add(30 * time.Second)
 	e.span(at, "tA", "tB", "alpha: span says A, resource says B")
@@ -770,5 +780,239 @@ func TestLoop_LeaderLock(t *testing.T) {
 	}
 	if n := e.count(`SELECT count(*) FROM issue_registry_tenants`); n != 1 {
 		t.Fatal("the leader did not run the pass")
+	}
+}
+
+// Run the production loop and webhook router in two independent processes
+// against the same database. Both may scan; the receiver should see each
+// episode once even without the leader lock.
+func TestLoop_TwoProcessesDeliverToWebhook(t *testing.T) {
+	const clockEnv = "EVS_ISSUE_ALERT_TEST_TIME"
+	if raw := os.Getenv(clockEnv); raw != "" {
+		now, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := sqlx.Connect("pgx", os.Getenv("EVS_TEST_POSTGRES_DSN"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		opts, err := clickhouse.ParseDSN(os.Getenv("EVS_TRACES_TEST_CLICKHOUSE_DSN"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch, err := clickhouse.Open(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ch.Close()
+		store := alerts.NewPostgresStore(db)
+		loop := New(db, issues.NewService(ch, db), store, alerts.NewNotificationRouter(store, nil, ""), func(context.Context, string) (bool, error) { return true, nil }, "")
+		loop.Now = func() time.Time { return now }
+		if err := loop.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	e := newEnv(t)
+	var mu sync.Mutex
+	counts := map[string]int{}
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Details struct {
+				Kind  string
+				Title string
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			http.Error(w, "bad payload", 400)
+			return
+		}
+		mu.Lock()
+		counts[body.Details.Kind+"|"+body.Details.Title]++
+		mu.Unlock()
+	}))
+	defer hook.Close()
+	for _, metric := range []string{alerts.IssueMetricNew, alerts.IssueMetricRegressed, alerts.IssueMetricSpike} {
+		r := e.enable("tenant", metric)
+		id := uuid.NewString()
+		if _, err := e.db.Exec(`INSERT INTO alert_notification_targets(id,tenant_id,name,target_type,webhook_url,min_severity) VALUES($1,'tenant','receiver','webhook',$2,'info')`, id, hook.URL); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.db.Exec(`INSERT INTO alert_rule_targets(alert_rule_id,target_id) VALUES($1,$2)`, r.ID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.errs("tenant", "historic regression", e.now.Add(-4*time.Hour), 1)
+	e.errs("tenant", "historic spike", e.now.Add(-4*time.Hour), 1)
+	e.errs("tenant", "historic spike", e.now.Add(-time.Minute), 12)
+	e.errs("tenant", "historic regression", e.now.Add(-time.Minute), 1)
+	e.errs("tenant", "first new failure", e.now.Add(-time.Minute), 1)
+	groups, err := e.svc.CH().ScanGroups(context.Background(), "tenant", e.now.Add(-5*time.Hour), e.now.Add(-5*time.Hour), e.now, true, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		if g.Title == "historic regression" {
+			at := e.now.Add(-time.Hour)
+			if err := e.svc.PG().UpsertState(context.Background(), &issues.IssueState{TenantID: "tenant", Fingerprint: g.Fingerprint, Status: issues.StatusResolved, ResolvedAt: &at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var schema, database string
+	if err := e.db.Get(&schema, "SELECT current_schema()"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ch.QueryRow(context.Background(), "SELECT currentDatabase()").Scan(&database); err != nil {
+		t.Fatal(err)
+	}
+	pg, err := url.Parse(os.Getenv("EVS_TEST_POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := pg.Query()
+	params.Set("search_path", schema)
+	pg.RawQuery = params.Encode()
+	ch, err := url.Parse(os.Getenv("EVS_TRACES_TEST_CLICKHOUSE_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch.Path = "/" + database
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestLoop_TwoProcessesDeliverToWebhook$")
+			cmd.Env = append(os.Environ(), "EVS_TEST_POSTGRES_DSN="+pg.String(), "EVS_TRACES_TEST_CLICKHOUSE_DSN="+ch.String(), clockEnv+"="+e.now.Format(time.RFC3339Nano))
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				err = fmt.Errorf("%w: %s", err, out)
+			}
+			results <- err
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := map[string]int{"issue.new|first new failure": 1, "issue.regressed|historic regression": 1, "issue.spike|historic spike": 1}
+	if !reflect.DeepEqual(counts, want) {
+		t.Fatalf("webhook deliveries = %v, want %v", counts, want)
+	}
+}
+
+// A burst includes only the busiest individual events and one summary. A
+// slow request may finish after the pass expires. A subsequent worker
+// drains the rest, including a failed delivery for a now-quiet tenant.
+func TestLoop_BurstSurvivesTimeoutAndRestart(t *testing.T) {
+	e := newEnv(t)
+	e.allow("A", true)
+	r := e.enable("A", alerts.IssueMetricNew)
+	l := e.loop(0)
+	l.MaxPerRule = 2
+	for _, msg := range []string{"first failure", "second failure", "third failure", "fourth failure"} {
+		e.errs("A", msg, e.now.Add(-time.Minute), 1)
+	}
+	if err := l.processTenant(context.Background(), "A", e.now); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.count(`SELECT count(*) FROM alert_events WHERE subject LIKE 'new:%'`); got != 2 {
+		t.Fatal("individual events", got)
+	}
+	if got := e.count(`SELECT count(*) FROM issue_groups`); got != 4 {
+		t.Fatal("registered groups", got)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	mu := sync.Mutex{}
+	success := map[string]int{}
+	requests := 0
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		requests++
+		if requests == 1 {
+			stop()
+			time.Sleep(80 * time.Millisecond)
+		}
+		if requests == 2 {
+			http.Error(w, "retry", 503)
+			return
+		}
+		var body struct {
+			Details struct {
+				Fingerprint string
+				More        int
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		key := body.Details.Fingerprint
+		if key == "" {
+			key = fmt.Sprintf("summary:%d", body.Details.More)
+		}
+		success[key]++
+	}))
+	defer hook.Close()
+	id := uuid.NewString()
+	if _, err := e.db.Exec(`INSERT INTO alert_notification_targets(id,tenant_id,name,target_type,webhook_url,min_severity) VALUES($1,'A','slow','webhook',$2,'info')`, id, hook.URL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`INSERT INTO alert_rule_targets(alert_rule_id,target_id) VALUES($1,$2)`, r.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	l.notifier = alerts.NewNotificationRouter(e.store, nil, "")
+	if err := l.deliver(ctx, "A"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.count(`SELECT count(*) FROM alert_events WHERE notification_count=1`); got != 1 {
+		t.Fatal("lost receipt at pass deadline", got)
+	}
+	next := e.loop(2 * time.Hour)
+	next.notifier = l.notifier
+	if err := next.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.count(`SELECT count(*) FROM alert_events WHERE notification_count=0 AND delivery_attempts=1`); got != 1 {
+		t.Fatal("failed delivery", got)
+	}
+	if _, err := e.db.Exec(`UPDATE alert_events SET last_notified_at=NOW()-INTERVAL '1 minute' WHERE notification_count=0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(success) != 3 || success["summary:2"] != 1 || requests != 4 {
+		t.Fatalf("requests=%d successful deliveries=%v", requests, success)
+	}
+	for key, count := range success {
+		if count != 1 {
+			t.Fatalf("%s received %d times", key, count)
+		}
+	}
+}
+
+func TestLoop_FirstEverErrorNotifies(t *testing.T) {
+	e := newEnv(t)
+	e.allow("fresh", true)
+	e.enable("fresh", alerts.IssueMetricNew)
+	e.errs("fresh", "first ever", e.now.Add(-time.Second), 1)
+	e.run(0)
+	e.run(time.Minute)
+	if got := titles(e.notifier.take()); !reflect.DeepEqual(got, []string{"fresh|issue.new|first ever"}) {
+		t.Fatal(got)
 	}
 }
