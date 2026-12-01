@@ -18,8 +18,10 @@ func forkHarness(t *testing.T) (*FirecrackerBackend, *MicroVM, sandbox.InstanceC
 	parent.Config.EnvVars = map[string]string{"SECRET": "parent-only"}
 	dir := t.TempDir()
 	b := &FirecrackerBackend{config: FirecrackerConfig{WorkDir: dir}, vms: map[string]*MicroVM{parent.ID: parent}, logs: map[string]*logbuffer.Buffer{}}
-	b.pool = NewVMPool(FirecrackerConfig{WorkDir: dir, Pool: VMPoolConfig{MaxTotal: 2}})
-	b.pool.active = 1
+	b.pool = &VMPool{
+		config: FirecrackerConfig{WorkDir: dir, Pool: VMPoolConfig{MaxTotal: 2}},
+		active: 1,
+	}
 	oldFlush, oldCreate := flushFilesystemFn, createVMFromRootfsFn
 	t.Cleanup(func() { flushFilesystemFn = oldFlush; createVMFromRootfsFn = oldCreate })
 	flushFilesystemFn = func(context.Context, *MicroVM) error { return nil }
