@@ -104,6 +104,7 @@ import (
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/interop"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
+	issuealertspkg "github.com/everstacklabs/everstack/internal/issues/issuealerts"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -3322,13 +3323,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}()
 
-		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
-		alertsServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+		// The alerts feature check. Applied inside the handlers with
+		// CheckWithPlan (as custom dashboards do), not as a service
+		// interceptor: those run before the caller is authenticated, so a
+		// Cloud plan check there would see no tenant. On managed gateways
+		// the tenant's Cloud plan decides; elsewhere the gateway license.
+		alertsGate := grpcmw.NewFeatureGateInterceptor(
 			enterprise.LicenseMonitorFromContext(ctx),
 			"alerts",
 			"Alerts",
 			enterprise.Edition(),
-		))
+		)
+		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
+		alertsServer.SetFeatureGate(alertsGate.CheckWithPlan)
 		if err := apis.RegisterService(ctx, alertsServer); err != nil {
 			logger.WithError(err).Warn("alerts: failed to register alerts service")
 		}
@@ -3375,6 +3382,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			} else {
 				logger.Info("issues: error-tracking service initialized")
 			}
+
+			// Issue alerts (issue.new, issue.regressed, issue.spike): a
+			// leader-elected loop keeps the first-seen registry and sends
+			// the notifications, per tenant with the alerts feature. Links
+			// follow the GitHub issue rule: the self-hosted console URL,
+			// none on managed gateways.
+			issueAlerts := issuealertspkg.New(agentsDB, issuesSvc, alertStore, alertNotifier,
+				issuepkg.NormalizeConsoleURL(issuesConsoleURL(config)))
+			go issueAlerts.Run(ctx)
 		}
 	}
 

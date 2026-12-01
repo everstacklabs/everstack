@@ -128,6 +128,10 @@ const (
 	ActionUnassigned = "unassigned"
 	ActionLabeled    = "labeled"
 	ActionUnlabeled  = "unlabeled"
+	// An issue alert notification was sent; the note is the rule's name.
+	ActionAlertNew       = "alert_new"
+	ActionAlertRegressed = "alert_regressed"
+	ActionAlertSpike     = "alert_spike"
 )
 
 // InsertActivity records a triage event (status change, assignment, label).

@@ -192,6 +192,9 @@ enum TimelineKind {
   // A GitHub issue or pull request created, linked or unlinked; url says
   // which.
   TIMELINE_KIND_GITHUB = 7;
+  // An issue alert notification was sent: action is new, regressed or
+  // spike, and alert_rule_name names the rule.
+  TIMELINE_KIND_ALERT = 8;
 }
 
 // TimelineEntry is one event in an issue's timeline: stored triage activity,
@@ -237,6 +240,8 @@ message TimelineEntry {
   string comment_id = 15;
   // The GitHub issue or pull request URL, for TIMELINE_KIND_GITHUB.
   string url = 16;
+  // The alert rule that sent the notification, for TIMELINE_KIND_ALERT.
+  string alert_rule_name = 17;
 }
 
 // GitHubLinkKind is what a link points at.
