@@ -1685,7 +1685,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	globalShutdownDrainTimeout = shutdownDrainTimeoutFromConfig(config)
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
-	serviceRegistry := registry.New()
+	serviceRegistry, cliDeviceTokens := newGatewayServiceRegistry(config, embeddedDefaults, cookieSessionAuthDB)
 	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
 	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
 	// still serves other people's tenants. Keying it off sharedMode alone left
@@ -1701,7 +1701,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
 		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
 	}
-	serviceRegistry.SetCLIAuthorizationDB(cookieSessionAuthDB)
 	apis.SetRegistry(serviceRegistry)
 
 	if err := apis.RegisterService(ctx, everstackv1.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
@@ -1987,12 +1986,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if err := apis.RegisterService(ctx, onboardingServer); err != nil {
 		return nil, err
 	}
-
-	cliDeviceTokens := newCLIDeviceTokenManager(
-		config,
-		embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil,
-	)
-	serviceRegistry.SetCLIDeviceTokenManager(cliDeviceTokens)
 
 	// Register CLI gRPC service (evs push/sandbox/whoami)
 	var cliServer *clisvc.CLIServer
