@@ -34,10 +34,10 @@ type ServerConfigConfig struct {
 	PublicHostHeaders     []string `mapstructure:"public_host_headers"`
 	InstanceHostHeaders   []string `mapstructure:"instance_host_headers"`
 
-	// ConsoleURL is the console's public base URL, for links the gateway
-	// puts in messages that leave it (GitHub issues it creates). Empty
-	// derives it from external_domain on a self-hosted gateway; a localhost
-	// or otherwise unusable value leaves those links out.
+	// ConsoleURL is the console's public base URL, for links a self-hosted
+	// gateway puts in messages that leave it (GitHub issues it creates).
+	// Empty derives it from external_domain; a localhost or otherwise
+	// unusable value leaves those links out. Managed gateways ignore it.
 	ConsoleURL string `mapstructure:"console_url"`
 	// ShutdownDrainTimeout is how long in-flight HTTP requests get to finish
 	// after SIGTERM (a Go duration, default 10s). Other shutdown stages have

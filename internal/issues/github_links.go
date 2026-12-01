@@ -46,6 +46,11 @@ const (
 	ActionGitHubUnlinked = "github_unlinked"
 )
 
+// GitHubReasonMoved is the state_reason of a link whose repository and
+// number now answer with another item (transferred, or the repository
+// replaced). Such a link is no longer refreshed.
+const GitHubReasonMoved = "moved"
+
 // MaxGitHubLinksPerIssue caps the links on one issue.
 const MaxGitHubLinksPerIssue = 20
 
@@ -61,8 +66,8 @@ const maxStoredTitle = 512
 
 // InsertGitHubLink stores a link and its timeline entry (action, with the
 // URL as the note) in one transaction under the issue's lock. When the issue
-// already links that repository and number, the existing link is returned
-// with created false and nothing is recorded.
+// already links that GitHub item (by GitHub's stable id), the existing link
+// is returned with created false and nothing is recorded.
 func (s *PGStore) InsertGitHubLink(ctx context.Context, l GitHubLink, action string, actor IssueActivity) (out *GitHubLink, created bool, err error) {
 	if r := []rune(l.Title); len(r) > maxStoredTitle {
 		l.Title = string(r[:maxStoredTitle])
@@ -70,8 +75,8 @@ func (s *PGStore) InsertGitHubLink(ctx context.Context, l GitHubLink, action str
 	err = s.withIssueLock(ctx, l.TenantID, l.Fingerprint, func(tx *sqlx.Tx) error {
 		var existing GitHubLink
 		err := tx.GetContext(ctx, &existing, `SELECT `+githubLinkColumns+` FROM issue_github_links
-			WHERE tenant_id = $1 AND fingerprint = $2 AND repository_id = $3 AND number = $4`,
-			l.TenantID, l.Fingerprint, l.RepositoryID, l.Number)
+			WHERE tenant_id = $1 AND fingerprint = $2 AND issue_id = $3`,
+			l.TenantID, l.Fingerprint, l.IssueID)
 		if err == nil {
 			out = &existing
 			return nil
@@ -108,6 +113,13 @@ func (s *PGStore) InsertGitHubLink(ctx context.Context, l GitHubLink, action str
 		return nil, false, err
 	}
 	return out, created, nil
+}
+
+// CountGitHubLinks is how many links an issue has.
+func (s *PGStore) CountGitHubLinks(ctx context.Context, tenantID, fingerprint string) (int, error) {
+	var n int
+	err := s.db.GetContext(ctx, &n, `SELECT count(*) FROM issue_github_links WHERE tenant_id = $1 AND fingerprint = $2`, tenantID, fingerprint)
+	return n, err
 }
 
 // GetGitHubLink returns a link in the tenant, or ErrGitHubLinkNotFound. A

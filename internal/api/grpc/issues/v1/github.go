@@ -87,13 +87,16 @@ func (s *Server) GetGitHubIssueAccess(ctx context.Context, req *connect.Request[
 	if _, err := requireTenantID(ctx); err != nil {
 		return nil, err
 	}
-	res, err := s.gh.Access(ctx, req.Msg.GetRefresh())
+	canWrite := githubWriteAllowed(ctx) == nil
+	// Only someone who can act on the answer may force GitHub to be asked
+	// again; everyone else reads the cached one.
+	res, err := s.gh.Access(ctx, req.Msg.GetRefresh() && canWrite)
 	if err != nil {
 		return nil, githubError(err)
 	}
 	out := &issuespb.GetGitHubIssueAccessResponse{
 		Access:               issuespb.GitHubIssueAccess_GITHUB_ISSUE_ACCESS_NOT_INSTALLED,
-		CanWrite:             githubWriteAllowed(ctx) == nil,
+		CanWrite:             canWrite,
 		ConsoleLinkAvailable: s.gh.ConsoleLinkAvailable(),
 	}
 	if !res.NotInstalled {
@@ -117,6 +120,11 @@ func (s *Server) GetGitHubIssueAccess(ctx context.Context, req *connect.Request[
 
 func (s *Server) ListGitHubIssueRepositories(ctx context.Context, req *connect.Request[issuespb.ListGitHubIssueRepositoriesRequest]) (*connect.Response[issuespb.ListGitHubIssueRepositoriesResponse], error) {
 	if _, err := requireTenantID(ctx); err != nil {
+		return nil, err
+	}
+	// The picker is for creating issues: only callers who may create one
+	// list the installation's repositories.
+	if err := githubWriteAllowed(ctx); err != nil {
 		return nil, err
 	}
 	repos, truncated, err := s.gh.Repositories(ctx, req.Msg.GetInstallationId())

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -43,17 +44,49 @@ func apiBaseFromEnv() string {
 
 var badAPIBaseOnce sync.Once
 
+// LogAPIBaseOverride warns at startup when EVS_GITHUB_API_URL is set: every
+// App credential and installation token then goes to that host.
+func LogAPIBaseOverride() {
+	raw := strings.TrimSpace(os.Getenv("EVS_GITHUB_API_URL"))
+	if raw == "" {
+		return
+	}
+	if v, err := normalizeAPIBase(raw); err == nil {
+		logger.Warn("github: EVS_GITHUB_API_URL is set; GitHub API calls, App tokens included, go to " + v + " instead of " + DefaultAPIBaseURL)
+	} else {
+		logger.WithFields("error", err.Error()).Warn("github: EVS_GITHUB_API_URL is set but not usable; using " + DefaultAPIBaseURL)
+	}
+}
+
+// normalizeAPIBase accepts an https URL, or an http one on a loopback host
+// (a local fake GitHub), with no userinfo, query or fragment.
 func normalizeAPIBase(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("github: invalid API base URL %q", raw)
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !loopbackHost(u.Hostname()) {
+			return "", fmt.Errorf("github: API base URL %q is plain http on a non-loopback host", raw)
+		}
+	default:
 		return "", fmt.Errorf("github: invalid API base URL %q", raw)
 	}
 	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func loopbackHost(h string) bool {
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // SetAPIBaseURL points the client at another REST API root. For tests and
@@ -113,6 +146,9 @@ func repoPath(owner, repo string) (string, error) {
 type APIError struct {
 	Status  int
 	Message string
+	// RateLimited: GitHub refused for rate limiting (429, or 403 with
+	// X-RateLimit-Remaining 0 or a Retry-After), not for permissions.
+	RateLimited bool
 }
 
 func (e *APIError) Error() string {
@@ -129,6 +165,11 @@ func StatusOf(err error) int {
 		return apiErr.Status
 	}
 	return 0
+}
+
+func rateLimited(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.RateLimited
 }
 
 // ErrMalformedResponse: GitHub answered with something that is not the
@@ -174,7 +215,10 @@ func (a *App) call(ctx context.Context, method, path, auth string, body any, wan
 		if len(m) > 200 {
 			m = m[:200]
 		}
-		return &APIError{Status: resp.StatusCode, Message: strings.ToValidUTF8(m, "")}
+		limited := resp.StatusCode == http.StatusTooManyRequests ||
+			(resp.StatusCode == http.StatusForbidden &&
+				(resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""))
+		return &APIError{Status: resp.StatusCode, Message: strings.ToValidUTF8(m, ""), RateLimited: limited}
 	}
 	if out == nil {
 		return nil
@@ -204,7 +248,9 @@ func (a *App) callAsInstallation(ctx context.Context, installationID int64, meth
 			return err
 		}
 		err = a.call(ctx, method, path, "token "+token, body, want, out)
-		if s := StatusOf(err); attempt == 0 && (s == http.StatusUnauthorized || s == http.StatusForbidden) {
+		// A rate-limited 403 is not a stale token: retrying only spends
+		// more of the limit.
+		if s := StatusOf(err); attempt == 0 && !rateLimited(err) && (s == http.StatusUnauthorized || s == http.StatusForbidden) {
 			a.InvalidateToken(installationID)
 			continue
 		}

@@ -56,11 +56,13 @@ const (
 
 type cachedAppInfo struct {
 	info  *AppInfo
+	err   error
 	until time.Time
 }
 
 type cachedInstallInfo struct {
 	info  *InstallationInfo
+	err   error
 	until time.Time
 }
 
@@ -92,7 +94,8 @@ type IssueIntegration struct {
 	apps        map[int64]cachedAppInfo // app id
 	installs    map[int64]cachedInstallInfo
 	repos       map[int64]cachedRepos
-	lastRefresh map[int64]time.Time
+	lastRefresh map[int64]time.Time // installation id
+	lastAppRead map[int64]time.Time // app id, forced reads of GET /app
 }
 
 // NewIssueIntegration builds the integration over the store and the legacy
@@ -105,6 +108,7 @@ func NewIssueIntegration(store *Store, legacy *App) *IssueIntegration {
 		installs:    map[int64]cachedInstallInfo{},
 		repos:       map[int64]cachedRepos{},
 		lastRefresh: map[int64]time.Time{},
+		lastAppRead: map[int64]time.Time{},
 	}
 }
 
@@ -176,16 +180,16 @@ func (g *IssueIntegration) ClientFor(ctx context.Context, orgID string, inst *In
 // SetNow replaces the clock, for tests.
 func (g *IssueIntegration) SetNow(now func() time.Time) { g.now = now }
 
-// mayRefresh reports whether a forced re-check of installationID is allowed
-// now, and records it.
-func (g *IssueIntegration) mayRefresh(installationID int64) bool {
+// mayRefresh reports whether a forced re-check is allowed now under key in
+// the given throttle map, and records it.
+func (g *IssueIntegration) mayRefresh(m map[int64]time.Time, key int64) bool {
 	now := g.now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if last, ok := g.lastRefresh[installationID]; ok && now.Sub(last) < refreshMinInterval {
+	if last, ok := m[key]; ok && now.Sub(last) < refreshMinInterval {
 		return false
 	}
-	g.lastRefresh[installationID] = now
+	m[key] = now
 	return true
 }
 
@@ -195,10 +199,15 @@ func (g *IssueIntegration) appInfo(ctx context.Context, app *App, refresh bool) 
 	c, ok := g.apps[app.AppID()]
 	g.mu.Unlock()
 	if ok && !refresh && now.Before(c.until) {
-		return c.info, nil
+		return c.info, c.err
 	}
 	info, err := app.GetApp(ctx)
 	if err != nil {
+		// A failure is kept briefly too, so a GitHub outage is not asked
+		// again on every panel load.
+		g.mu.Lock()
+		g.apps[app.AppID()] = cachedAppInfo{err: err, until: now.Add(accessNegativeCacheTTL)}
+		g.mu.Unlock()
 		return nil, err
 	}
 	ttl := accessCacheTTL
@@ -216,11 +225,14 @@ func (g *IssueIntegration) installInfo(ctx context.Context, app *App, installati
 	g.mu.Lock()
 	c, ok := g.installs[installationID]
 	g.mu.Unlock()
-	if ok && !refresh && now.Before(c.until) && c.info.AppID == app.AppID() {
-		return c.info, nil
+	if ok && !refresh && now.Before(c.until) && (c.err != nil || c.info.AppID == app.AppID()) {
+		return c.info, c.err
 	}
 	info, err := app.GetInstallationInfo(ctx, installationID)
 	if err != nil {
+		g.mu.Lock()
+		g.installs[installationID] = cachedInstallInfo{err: err, until: now.Add(accessNegativeCacheTTL)}
+		g.mu.Unlock()
 		return nil, err
 	}
 	ttl := accessCacheTTL
@@ -247,8 +259,11 @@ func (g *IssueIntegration) Access(ctx context.Context, orgID string, inst Instal
 		}
 		return out
 	}
-	refresh = refresh && g.mayRefresh(inst.InstallationID)
-	info, err := g.appInfo(ctx, app, refresh)
+	// Forced re-reads are throttled per installation, and GET /app per App
+	// (one App can have many installations).
+	refreshInst := refresh && g.mayRefresh(g.lastRefresh, inst.InstallationID)
+	refreshApp := refreshInst && g.mayRefresh(g.lastAppRead, app.AppID())
+	info, err := g.appInfo(ctx, app, refreshApp)
 	if err != nil {
 		out.Message = "GitHub did not answer the permission check. Try again in a minute."
 		return out
@@ -256,7 +271,7 @@ func (g *IssueIntegration) Access(ctx context.Context, orgID string, inst Instal
 	out.AppHasPermission = info.Permissions["issues"] == "write"
 
 	granted, live := false, false
-	if ii, err := g.installInfo(ctx, app, inst.InstallationID, refresh); err == nil {
+	if ii, err := g.installInfo(ctx, app, inst.InstallationID, refreshInst); err == nil {
 		granted, live = ii.Permissions["issues"] == "write", true
 		if ii.Account.Login != "" && ValidOwner(ii.Account.Login) {
 			inst.AccountLogin, inst.AccountType = ii.Account.Login, ii.Account.Type

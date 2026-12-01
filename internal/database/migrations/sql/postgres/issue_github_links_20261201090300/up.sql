@@ -5,6 +5,8 @@
 -- verified the link, so later reads use that App and no other.
 -- repository_id and issue_id are GitHub's stable ids; repository_full_name,
 -- number, url, title, state and state_reason are what GitHub last returned.
+-- state_reason 'moved' marks a link whose repository and number now answer
+-- with another item; it is no longer refreshed.
 CREATE TABLE IF NOT EXISTS issue_github_links (
     id                    UUID        PRIMARY KEY,
     tenant_id             TEXT        NOT NULL,
@@ -27,7 +29,9 @@ CREATE TABLE IF NOT EXISTS issue_github_links (
     CONSTRAINT issue_github_links_kind CHECK (kind IN ('issue', 'pull_request')),
     CONSTRAINT issue_github_links_state CHECK (state IN ('open', 'closed', 'merged')),
     CONSTRAINT issue_github_links_number CHECK (number > 0),
-    CONSTRAINT issue_github_links_unique UNIQUE (tenant_id, fingerprint, repository_id, number)
+    -- One link per GitHub item, by GitHub's stable id: a transferred item
+    -- keeps its id under a new repository and number.
+    CONSTRAINT issue_github_links_unique UNIQUE (tenant_id, fingerprint, issue_id)
 );
 
 -- The detail page and the list rows read an issue's links.

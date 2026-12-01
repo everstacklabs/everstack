@@ -72,6 +72,13 @@ func newGitHubFixture(t *testing.T) *ghFixture {
 		return id
 	}
 	s.WithGitHub(issuepkg.NewGitHubService(s.svc, github.NewIssueIntegration(store, legacy), "https://console.acme.dev", instanceOrg))
+	// Linking needs the issue to exist; triage state is the cheap proof (the
+	// tests run without ClickHouse).
+	for _, tenant := range []string{"tA", "tB", "inst-1", "inst-2", "inst-9"} {
+		if _, err := db.Exec(`INSERT INTO issue_states (tenant_id, fingerprint, status) VALUES ($1, $2, 'unresolved')`, tenant, testFP); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return &ghFixture{s: s, db: db, fake: fake}
 }
 
@@ -342,9 +349,9 @@ func TestGitHubDetailRefreshIsReadOnly_Postgres(t *testing.T) {
 		t.Fatalf("tB sees %v", other)
 	}
 	// Closing on GitHub does not resolve the Everstack issue in phase 3.
-	var states int
-	_ = f.db.Get(&states, `SELECT count(*) FROM issue_states`)
-	if states != 0 {
+	var changed int
+	_ = f.db.Get(&changed, `SELECT count(*) FROM issue_states WHERE status <> 'unresolved'`)
+	if changed != 0 {
 		t.Fatal("a GitHub state change wrote Everstack triage state")
 	}
 	// A link whose installation moved to another App is not refreshed with
@@ -370,5 +377,103 @@ func TestGitHubDetailRefreshIsReadOnly_Postgres(t *testing.T) {
 	later = later.Add(6 * time.Minute)
 	if links = f.s.gh.DetailLinks(member, "tA", testFP); links[0].State != issuepkg.GitHubStateOpen {
 		t.Fatalf("not refreshed on its own App: %+v", links)
+	}
+}
+
+func TestGitHubWriteGuards_Postgres(t *testing.T) {
+	f := newGitHubFixture(t)
+	member := sessionCtx("tA", "u-member", "member")
+	viewer := sessionCtx("tA", "u-viewer", "viewer")
+
+	// A fingerprint with no issue behind it is refused before GitHub.
+	_, err := f.s.LinkGitHubIssue(member, connect.NewRequest(&issuespb.LinkGitHubIssueRequest{Fingerprint: "ffff", Url: "https://github.com/acme/api/issues/1"}))
+	wantCode(t, err, connect.CodeNotFound, "link to a missing issue")
+	_, err = f.s.CreateGitHubIssue(member, connect.NewRequest(&issuespb.CreateGitHubIssueRequest{Fingerprint: "ffff", InstallationId: 501, Repository: "acme/api", Title: "t", Body: "b"}))
+	wantCode(t, err, connect.CodeNotFound, "create for a missing issue")
+
+	// The repository picker is for writers.
+	_, err = f.s.ListGitHubIssueRepositories(viewer, connect.NewRequest(&issuespb.ListGitHubIssueRepositoriesRequest{InstallationId: 501}))
+	wantCode(t, err, connect.CodePermissionDenied, "viewer lists repositories")
+	if r, err := f.s.ListGitHubIssueRepositories(member, connect.NewRequest(&issuespb.ListGitHubIssueRepositoriesRequest{InstallationId: 501})); err != nil || len(r.Msg.GetRepositories()) != 2 {
+		t.Fatalf("member lists %v %v", r, err)
+	}
+
+	// A viewer's refresh is ignored: GitHub is not asked again.
+	if _, err := f.s.GetGitHubIssueAccess(member, connect.NewRequest(&issuespb.GetGitHubIssueAccessRequest{})); err != nil {
+		t.Fatal(err)
+	}
+	appReads := func() int {
+		n := 0
+		for _, r := range f.fake.RequestsSnapshot() {
+			if r.Path == "/app" {
+				n++
+			}
+		}
+		return n
+	}
+	before := appReads()
+	if _, err := f.s.GetGitHubIssueAccess(viewer, connect.NewRequest(&issuespb.GetGitHubIssueAccessRequest{Refresh: true})); err != nil {
+		t.Fatal(err)
+	}
+	if appReads() != before {
+		t.Fatal("a viewer's refresh reached GitHub")
+	}
+	if _, err := f.s.GetGitHubIssueAccess(member, connect.NewRequest(&issuespb.GetGitHubIssueAccessRequest{Refresh: true})); err != nil {
+		t.Fatal(err)
+	}
+	if appReads() == before {
+		t.Fatal("a writer's refresh did not reach GitHub")
+	}
+
+	// At the link cap, create refuses before anything exists on GitHub.
+	for i := 1; i <= issuepkg.MaxGitHubLinksPerIssue; i++ {
+		if _, err := f.db.Exec(`INSERT INTO issue_github_links (id, tenant_id, fingerprint, installation_id, app_id, repository_id,
+			repository_full_name, issue_id, number, kind, url, state) VALUES (gen_random_uuid(), 'tA', $1, 501, 11, 1, 'acme/api', $2, $3, 'issue', 'u', 'open')`,
+			testFP, int64(5000+i), 5000+i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	posts := f.repoCalls(http.MethodPost)
+	_, err = f.create(member, 501, "acme/api", false)
+	wantCode(t, err, connect.CodeFailedPrecondition, "create at the cap")
+	if f.repoCalls(http.MethodPost) != posts {
+		t.Fatal("an issue was created on GitHub at the cap")
+	}
+}
+
+// A link is one GitHub item, by GitHub's id. When its repository and
+// number come to answer with another item, the link is marked moved, keeps
+// its last state, and is not read again.
+func TestGitHubLinkMoved_Postgres(t *testing.T) {
+	f := newGitHubFixture(t)
+	member := sessionCtx("tA", "u-member", "member")
+	f.fake.AddItem("acme/api", githubtest.Item{Number: 40, Title: "Existing bug"})
+	res, err := f.link(member, "https://github.com/acme/api/issues/40")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.Msg.GetLink().GetId()
+	f.fake.Lock()
+	f.fake.Items["acme/api"][40].ID = 123456789
+	f.fake.Items["acme/api"][40].State = "closed"
+	f.fake.Unlock()
+	if _, err := f.db.Exec(`UPDATE issue_github_links SET last_synced_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	links := f.s.gh.DetailLinks(member, "tA", testFP)
+	if len(links) != 1 || links[0].StateReason != issuepkg.GitHubReasonMoved || links[0].State != issuepkg.GitHubStateOpen {
+		t.Fatalf("moved link %+v", links)
+	}
+	later := time.Now().Add(time.Hour)
+	f.s.gh.SetNow(func() time.Time { return later })
+	n := f.repoCalls(http.MethodGet)
+	if links = f.s.gh.DetailLinks(member, "tA", testFP); links[0].StateReason != issuepkg.GitHubReasonMoved || f.repoCalls(http.MethodGet) != n {
+		t.Fatalf("a moved link was read again: %+v", links)
+	}
+	// The new item at that number is a different GitHub item: it links
+	// separately.
+	again, err := f.link(member, "https://github.com/acme/api/issues/40")
+	if err != nil || again.Msg.GetAlreadyLinked() || again.Msg.GetLink().GetId() == id {
+		t.Fatalf("relink of the new item %v %v", again, err)
 	}
 }

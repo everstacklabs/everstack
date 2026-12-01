@@ -352,6 +352,28 @@ func (s *Store) CheckDeliveryID(ctx context.Context, deliveryID string) (bool, e
 	return true, nil
 }
 
+// DeliverySeen reports whether a webhook delivery was already processed.
+func (s *Store) DeliverySeen(ctx context.Context, deliveryID string) (bool, error) {
+	if err := s.ensureDB(); err != nil {
+		return false, err
+	}
+	var n int
+	if err := s.db.GetContext(ctx, &n, `SELECT count(*) FROM github_webhook_deliveries WHERE delivery_id = $1`, deliveryID); err != nil {
+		return false, wrapSchemaError(err)
+	}
+	return n > 0, nil
+}
+
+// RecordDelivery marks a webhook delivery processed. Recording one twice is
+// not an error.
+func (s *Store) RecordDelivery(ctx context.Context, deliveryID string) error {
+	if err := s.ensureDB(); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO github_webhook_deliveries (delivery_id) VALUES ($1) ON CONFLICT DO NOTHING`, deliveryID)
+	return wrapSchemaError(err)
+}
+
 // CleanupExpiredDeliveries removes delivery IDs older than 24 hours.
 func (s *Store) CleanupExpiredDeliveries(ctx context.Context) (int64, error) {
 	if err := s.ensureDB(); err != nil {

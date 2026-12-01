@@ -96,7 +96,7 @@ service IssuesService {
   }
 
   // ListGitHubIssueRepositories lists the repositories an installation has
-  // selected, for the create dialog's picker.
+  // selected, for the create dialog's picker. Needs a caller who can write.
   rpc ListGitHubIssueRepositories(ListGitHubIssueRepositoriesRequest) returns (ListGitHubIssueRepositoriesResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: { key: "200" value: { description: "Repositories an installation can create issues in" } }

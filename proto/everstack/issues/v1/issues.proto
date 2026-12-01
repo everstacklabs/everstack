@@ -269,7 +269,9 @@ message GitHubLink {
   string title = 6;
   GitHubLinkState state = 7;
   // GitHub's state_reason for an issue: completed, not_planned, reopened, or
-  // empty.
+  // empty. "moved" when the repository and number now answer with another
+  // item (the linked one was transferred); such a link keeps its last known
+  // state and is no longer refreshed.
   string state_reason = 8;
   // When the link last changed (created, or a refresh saw a change).
   google.protobuf.Timestamp updated_at = 9;
@@ -551,7 +553,8 @@ message DeleteIssueCommentResponse {
 
 message GetGitHubIssueAccessRequest {
   // Re-read GitHub now instead of the cached answer (after fixing a
-  // permission). Honored at most every 15 seconds per installation.
+  // permission). Honored only for callers who can write (can_write), at
+  // most every 15 seconds per installation and per App.
   bool refresh = 1;
 }
 
@@ -563,8 +566,8 @@ message GetGitHubIssueAccessResponse {
   // The caller may create, link and unlink: a signed-in user whose role is
   // above viewer. Plain API keys may not.
   bool can_write = 3;
-  // The gateway knows the console's public URL, so issue bodies link back to
-  // Everstack. Otherwise the link back is left out.
+  // Issue bodies link back to Everstack: a self-hosted gateway that knows its
+  // console's public URL. Managed gateways never link back.
   bool console_link_available = 4;
 }
 
@@ -583,7 +586,8 @@ message PreviewGitHubIssueRequest {
 }
 
 message PreviewGitHubIssueResponse {
-  // The default title: the normalized signature.
+  // The default title: the latest error message, scrubbed, on one line, at
+  // most 120 characters (the signature when there is no message).
   string title = 1;
   // The default body, built and scrubbed by the server: signature, category,
   // provider and model, impact over the last 24 hours, up to five sample

@@ -1,6 +1,7 @@
 package issues
 
 import (
+	"math/rand"
 	"regexp"
 	"strings"
 	"testing"
@@ -30,23 +31,31 @@ func bodyInput() GitHubBodyInput {
 }
 
 // outsideFences is the body with fenced blocks and inline code removed:
-// what GitHub renders as markdown, where @name mentions someone.
+// what GitHub renders as markdown, where @name mentions someone. Fences
+// follow CommonMark: up to three spaces, three or more backticks or tildes
+// to open; the same character, at least as many, and nothing else to close.
 func outsideFences(body string) string {
 	var out strings.Builder
-	in := ""
+	var c byte
+	n := 0
+	openRe := regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	for _, line := range strings.Split(body, "\n") {
-		trim := strings.TrimSpace(line)
-		if in == "" {
-			if m := regexp.MustCompile("^(`{3,})").FindString(trim); m != "" {
-				in = m
+		if n == 0 {
+			if m := openRe.FindStringSubmatch(line); m != nil && !(m[1][0] == '`' && strings.Contains(line[len(m[0]):], "`")) {
+				c, n = m[1][0], len(m[1])
 				continue
 			}
 			out.WriteString(regexp.MustCompile("`[^`]*`").ReplaceAllString(line, ""))
 			out.WriteString("\n")
 			continue
 		}
-		if strings.HasPrefix(trim, in) && strings.Trim(trim, "`") == "" {
-			in = ""
+		t := strings.TrimLeft(line, " ")
+		run := 0
+		for run < len(t) && t[run] == c {
+			run++
+		}
+		if run >= n && strings.TrimSpace(t[run:]) == "" && len(line)-len(t) <= 3 {
+			n = 0
 		}
 	}
 	return out.String()
@@ -74,11 +83,22 @@ func TestBodyCarriesTheIssue(t *testing.T) {
 	if strings.Contains(body, "not-hex") {
 		t.Fatal("a non-hex trace id was linked")
 	}
-	if got := DefaultGitHubTitle(in.Signature, in.Title); got != in.Signature {
+	// The title is the message people wrote, not the normalized signature.
+	if got := DefaultGitHubTitle(in.Message, in.Title, in.Signature); got != in.Message {
 		t.Fatalf("title %q", got)
 	}
-	if got := DefaultGitHubTitle("", "raw\nmessage"); got != "raw message" {
-		t.Fatalf("fallback title %q", got)
+	if got := DefaultGitHubTitle("", "raw\nmessage", "sig"); got != "raw message" {
+		t.Fatalf("title fallback %q", got)
+	}
+	if got := DefaultGitHubTitle(" ", "", "tool <str> failed"); got != "tool <str> failed" {
+		t.Fatalf("signature fallback %q", got)
+	}
+	long := DefaultGitHubTitle(strings.Repeat("word ", 60)+"token=hunter2", "", "")
+	if utf8.RuneCountInString(long) != 120 || !strings.HasSuffix(long, "…") {
+		t.Fatalf("long title %d %q", utf8.RuneCountInString(long), long)
+	}
+	if got := DefaultGitHubTitle("dial tcp 10.0.93.126:443 failed; password=s3cret", "", ""); strings.Contains(got, "10.0.93.126") || strings.Contains(got, "s3cret") {
+		t.Fatalf("title not scrubbed %q", got)
 	}
 }
 
@@ -140,7 +160,7 @@ func TestBodyOmitsLinkBackWithoutAConsoleURL(t *testing.T) {
 		if strings.Contains(body, "Open in Everstack") || strings.Contains(body, "http://") || strings.Contains(body, "/observability/") {
 			t.Fatalf("%q: link back emitted:\n%s", raw, body)
 		}
-		if !strings.Contains(body, "no public console URL set") || !strings.Contains(body, "`4bf92f3577b34da6`") {
+		if !strings.Contains(body, "does not link to its console") || !strings.Contains(body, "`4bf92f3577b34da6`") {
 			t.Fatalf("%q: body does not say so:\n%s", raw, body)
 		}
 	}
@@ -201,5 +221,115 @@ func TestBodyTruncatesToGitHubLimit(t *testing.T) {
 	}
 	if got := FinalizeGitHubBody("a\x00b\r\nc\xff", nil); got != "ab\nc" {
 		t.Fatalf("control cleanup %q", got)
+	}
+}
+
+// The review's reproduction: a quote the credential pass would once have
+// matched across lines removed the fence close, and the image, mention and
+// link after it rendered as live markdown.
+func TestBodyQuoteCannotEscapeTheFence(t *testing.T) {
+	in := bodyInput()
+	in.Message = "password='\"'\n```\n![p](https://evil.example/p.png) @octocat [click](https://evil.example/login)\n\""
+	body := BuildGitHubIssueBody(in)
+	// The console sends the body back and Create scrubs it again.
+	for _, b := range []string{body, FinalizeGitHubBody(body, in.ShieldedLinks())} {
+		if !FencesSound(b) {
+			t.Fatalf("fences broken:\n%s", b)
+		}
+		out := outsideFences(b)
+		for _, live := range []string{"@", "evil.example", "!["} {
+			if strings.Contains(out, live) {
+				t.Fatalf("%q outside a fence:\n%s\n--- outside ---\n%s", live, b, out)
+			}
+		}
+		if !strings.Contains(b, "@octocat") {
+			t.Fatalf("the error text itself was lost:\n%s", b)
+		}
+	}
+}
+
+// Randomized: messages built from backticks, tildes, quotes, newlines,
+// credential prefixes, key blocks and markdown that would be live outside a
+// fence. Whatever the scrub does, every fence stays sound and nothing from
+// the message renders, both in the built body and after a second pass.
+func TestBodyFencesHoldForRandomErrorText(t *testing.T) {
+	parts := []string{"`", "``", "```", "````", "~~~", "'", "\"", "\n", "\n", " ", "a", "password=", "secret: ", "token='",
+		"api_key=\"", "@octocat", "![x](https://e.example/i.png)", "[l](https://e.example/l)", "<img src=x>",
+		"-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----", strings.Repeat("QUFB", 6), "   ", "\t", "1234-5678"}
+	rng := rand.New(rand.NewSource(7))
+	for i := 0; i < 3000; i++ {
+		var msg, sig strings.Builder
+		for j := rng.Intn(40); j > 0; j-- {
+			msg.WriteString(parts[rng.Intn(len(parts))])
+		}
+		for j := rng.Intn(8); j > 0; j-- {
+			sig.WriteString(parts[rng.Intn(len(parts))])
+		}
+		in := bodyInput()
+		in.Message, in.Signature, in.Provider = msg.String(), sig.String(), parts[rng.Intn(len(parts))]
+		body := BuildGitHubIssueBody(in)
+		for _, b := range []string{body, FinalizeGitHubBody(body, in.ShieldedLinks())} {
+			if !FencesSound(b) {
+				t.Fatalf("case %d: fences broken for %q:\n%s", i, in.Message, b)
+			}
+			out := outsideFences(b)
+			for _, live := range []string{"@", "e.example", "<img"} {
+				if strings.Contains(out, live) {
+					t.Fatalf("case %d: %q outside a fence for %q:\n%s\n--- outside ---\n%s", i, live, in.Message, b, out)
+				}
+			}
+		}
+		// The scrub never adds or removes a line outside a key block.
+		if !strings.Contains(in.Message, "BEGIN") {
+			if got := scrubText(in.Message); strings.Count(got, "\n") != strings.Count(in.Message, "\n") {
+				t.Fatalf("case %d: lines changed %q -> %q", i, in.Message, got)
+			}
+		}
+	}
+}
+
+func TestBodyRedactsAddressesAndPhones(t *testing.T) {
+	in := bodyInput()
+	in.Message = "dial tcp 10.0.93.126:443 from 192.168.1.20; call +1 415 555 0100 or (415) 555-0100 or 415.555.0100"
+	body := BuildGitHubIssueBody(in)
+	for _, leak := range []string{"10.0.93.126", "192.168.1.20", "555 0100", "555-0100", "555.0100"} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("body leaks %q:\n%s", leak, body)
+		}
+	}
+	if !strings.Contains(body, "dial tcp [redacted-ip]:443") || !strings.Contains(body, "[redacted-phone]") {
+		t.Fatalf("redactions missing:\n%s", body)
+	}
+	// Counts and dates the body itself writes are not phone numbers.
+	if !strings.Contains(body, "- Events: 1,234") || !strings.Contains(body, "2026-11-30 14:02 UTC") {
+		t.Fatalf("impact lines changed:\n%s", body)
+	}
+}
+
+func TestFencesSound(t *testing.T) {
+	cases := map[string]bool{
+		"a\n```\nx\n```\nb":          true,
+		"````text\n```\nx\n````":     true,
+		"```\nx":                     false,
+		"````\nx\n````more\n````":    false,
+		"~~~\n```\n~~~":              true,
+		"```go\nfmt\n```\n``` x ```": true,
+		"no fences at all":           true,
+	}
+	for body, want := range cases {
+		if got := FencesSound(body); got != want {
+			t.Errorf("FencesSound(%q) = %v, want %v", body, got, want)
+		}
+	}
+	// A body whose fences are not sound is sent as one fenced block.
+	got := FinalizeGitHubBody("intro\n```\n@octocat never closed", nil)
+	if !FencesSound(got) || strings.Contains(outsideFences(got), "@") {
+		t.Fatalf("unsound body not wrapped:\n%s", got)
+	}
+	// A cut inside a fence closes it.
+	long := "```text\n" + strings.Repeat("x\n", MaxGitHubBody) + "```"
+	cut := FinalizeGitHubBody(long, nil)
+	if len(cut) > MaxGitHubBody || !FencesSound(cut) || !strings.HasSuffix(cut, bodyTruncatedNote) {
+		t.Fatalf("cut body: len %d sound %v", len(cut), FencesSound(cut))
 	}
 }

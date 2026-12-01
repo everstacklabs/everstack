@@ -36,7 +36,7 @@ func Fingerprint(secret string) string {
 // authentication error, and net/http errors quote the request URL, query
 // string included.
 var credentialInText = []*regexp.Regexp{
-	regexp.MustCompile(`(pending_authentication_token"?\s*[:=]\s*)"[^"]*"`),
+	regexp.MustCompile(`(pending_authentication_token"?[ \t]*[:=][ \t]*)"[^"\n]*"`),
 	regexp.MustCompile(`([?&](?:token|code)=)[^&#\s"']+`),
 }
 

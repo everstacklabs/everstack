@@ -155,6 +155,32 @@ func (g *GitHubService) Access(ctx context.Context, refresh bool) (AccessResult,
 	return out, nil
 }
 
+// clientError is what a caller sees when an installation's App or its
+// repositories cannot be reached: the one case with something to do about
+// it (the App is no longer connected) gets its message; anything else is
+// logged and reported generically.
+func clientError(installationID int64, err error) error {
+	if errors.Is(err, github.ErrAppUnavailable) {
+		return ghErr(GitHubErrFailedPrecondition, github.ErrAppUnavailable.Error()[len("github: "):])
+	}
+	logger.WithFields("installation_id", installationID, "error", err.Error()).Warn("issues: GitHub request failed")
+	return errGitHubUnavailable
+}
+
+// requireIssue refuses a fingerprint the workspace has no issue for: no
+// stored triage state and no event in the retention.
+func (g *GitHubService) requireIssue(ctx context.Context, tenantID, fingerprint string) error {
+	ok, err := g.svc.issueExists(ctx, tenantID, fingerprint)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("issues: issue lookup failed")
+		return ghErr(GitHubErrUnavailable, "the issue could not be read; try again")
+	}
+	if !ok {
+		return ghErr(GitHubErrNotFound, "no such issue in this workspace")
+	}
+	return nil
+}
+
 func (g *GitHubService) installation(ctx context.Context, org string, id int64) (*github.Installation, error) {
 	inst, err := g.gh.Installation(ctx, org, id)
 	if err != nil {
@@ -182,11 +208,7 @@ func (g *GitHubService) Repositories(ctx context.Context, installationID int64) 
 	}
 	repos, truncated, err := g.gh.SelectedRepositories(ctx, org, inst)
 	if err != nil {
-		if errors.Is(err, github.ErrAppUnavailable) {
-			return nil, false, ghErr(GitHubErrFailedPrecondition, err.Error())
-		}
-		logger.WithFields("installation_id", installationID, "error", err.Error()).Warn("issues: GitHub repositories could not be read")
-		return nil, false, errGitHubUnavailable
+		return nil, false, clientError(installationID, err)
 	}
 	return repos, truncated, nil
 }
@@ -202,7 +224,7 @@ func (g *GitHubService) Preview(ctx context.Context, tenantID, fingerprint strin
 		return "", "", err
 	}
 	in.ConsoleURL = g.consoleURL
-	return DefaultGitHubTitle(in.Signature, in.Title), BuildGitHubIssueBody(in), nil
+	return DefaultGitHubTitle(in.Message, in.Title, in.Signature), BuildGitHubIssueBody(in), nil
 }
 
 // githubSummary reads what the default body says: the issue's identity and
@@ -286,6 +308,16 @@ func (g *GitHubService) Create(ctx context.Context, tenantID string, caller Call
 	if _, _, err := github.SplitFullName(p.Repository); err != nil {
 		return nil, errGitHubRepoInvalid
 	}
+	if err := g.requireIssue(ctx, tenantID, p.Fingerprint); err != nil {
+		return nil, err
+	}
+	// Refuse at the cap before creating anything on GitHub; the insert
+	// checks again under the issue's lock.
+	if n, err := g.svc.pg.CountGitHubLinks(ctx, tenantID, p.Fingerprint); err != nil {
+		return nil, err
+	} else if n >= MaxGitHubLinksPerIssue {
+		return nil, ghErr(GitHubErrFailedPrecondition, ErrGitHubLinkLimit.Error())
+	}
 	org, err := g.org(ctx)
 	if err != nil {
 		return nil, err
@@ -332,7 +364,7 @@ func (g *GitHubService) Create(ctx context.Context, tenantID string, caller Call
 			return nil, sumErr
 		}
 		if title == "" {
-			title = DefaultGitHubTitle(in.Signature, in.Title)
+			title = DefaultGitHubTitle(in.Message, in.Title, in.Signature)
 		}
 		if body == "" {
 			body = BuildGitHubIssueBody(in)
@@ -351,7 +383,7 @@ func (g *GitHubService) Create(ctx context.Context, tenantID string, caller Call
 
 	app, _, err := g.gh.ClientFor(ctx, org, inst)
 	if err != nil {
-		return nil, ghErr(GitHubErrFailedPrecondition, err.Error())
+		return nil, clientError(inst.InstallationID, err)
 	}
 	created, err := app.CreateIssue(ctx, inst.InstallationID, owner, name, title, body)
 	if err != nil {
@@ -444,6 +476,9 @@ func (g *GitHubService) Link(ctx context.Context, tenantID string, caller Caller
 	if err != nil {
 		return nil, false, err
 	}
+	if err := g.requireIssue(ctx, tenantID, fingerprint); err != nil {
+		return nil, false, err
+	}
 	org, err := g.org(ctx)
 	if err != nil {
 		return nil, false, err
@@ -489,7 +524,7 @@ func (g *GitHubService) Link(ctx context.Context, tenantID string, caller Caller
 	}
 	app, _, err := g.gh.ClientFor(ctx, org, inst)
 	if err != nil {
-		return nil, false, ghErr(GitHubErrFailedPrecondition, err.Error())
+		return nil, false, clientError(inst.InstallationID, err)
 	}
 	it, kind, state, reason, err := readItem(ctx, app, inst.InstallationID, owner, name, ref.Number)
 	if err != nil {
@@ -556,7 +591,7 @@ func (g *GitHubService) DetailLinks(ctx context.Context, tenantID, fingerprint s
 	var stale []int
 	g.mu.Lock()
 	for i, l := range links {
-		if now.Sub(l.LastSyncedAt) < githubLinkRefresh {
+		if l.StateReason == GitHubReasonMoved || now.Sub(l.LastSyncedAt) < githubLinkRefresh {
 			continue
 		}
 		if at, ok := g.attempts[l.ID]; ok && now.Sub(at) < githubLinkRefresh {
@@ -613,11 +648,19 @@ func (g *GitHubService) refreshLink(ctx context.Context, org string, l GitHubLin
 		return nil
 	}
 	it, _, state, reason, err := readItem(ctx, app, inst.InstallationID, owner, name, l.Number)
-	if err != nil || it.ID != l.IssueID {
-		if err != nil {
-			logger.WithFields("link_id", l.ID, "error", err.Error()).Debug("issues: GitHub link refresh failed")
-		}
+	if err != nil {
+		logger.WithFields("link_id", l.ID, "error", err.Error()).Debug("issues: GitHub link refresh failed")
 		return nil
+	}
+	if it.ID != l.IssueID {
+		// Another item now answers at this repository and number (the
+		// linked one was transferred or the repository replaced): mark the
+		// link moved, keep its last known state, and stop re-reading it.
+		moved, err := g.svc.pg.UpdateGitHubLinkState(ctx, l.TenantID, l.ID, l.Title, l.State, GitHubReasonMoved)
+		if err != nil {
+			return nil
+		}
+		return moved
 	}
 	fresh, err := g.svc.pg.UpdateGitHubLinkState(ctx, l.TenantID, l.ID, it.Title, state, reason)
 	if err != nil {

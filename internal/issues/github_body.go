@@ -133,11 +133,29 @@ func shortTraceID(id string) string {
 
 // scrubText removes credentials (secretlog) and personal data (emails,
 // SSNs, card numbers: internal/redact) from text bound for GitHub.
+//
+// Every pass is line-local: ScrubCredentials works line by line (tracking
+// only private key blocks across lines) and the others run on each line, so
+// no line break, and no fence line, is ever removed.
 func scrubText(s string) string {
 	s = strings.ToValidUTF8(s, "")
-	s = secretlog.ScrubCredentials(s)
-	return redact.Redact(s).Text
+	lines := strings.Split(secretlog.ScrubCredentials(s), "\n")
+	for i, line := range lines {
+		line = redact.Redact(line).Text
+		// Only for text bound for GitHub: on screen in the console these
+		// would be noise (stack traces are full of addresses and versions).
+		line = ipv4Re.ReplaceAllString(line, "[redacted-ip]")
+		lines[i] = phoneRe.ReplaceAllString(line, "[redacted-phone]")
+	}
+	return strings.Join(lines, "\n")
 }
+
+var (
+	ipv4Re = regexp.MustCompile(`\b(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}\b`)
+	// Phone numbers with separators: +1 415 555 0100, (415) 555-0100,
+	// 415.555.0100. Bare digit runs are left to the card-number pass.
+	phoneRe = regexp.MustCompile(`(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)[ .-]?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b`)
+)
 
 // fenced wraps text in a code fence longer than any backtick run inside it,
 // so the text cannot close the fence early. Inside a fence GitHub renders
@@ -203,14 +221,23 @@ func singleLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// DefaultGitHubTitle is the normalized signature (the raw title when there
-// is none), scrubbed, on one line, at most 256 characters.
-func DefaultGitHubTitle(signature, title string) string {
-	t := signature
-	if strings.TrimSpace(t) == "" {
-		t = title
+// maxDefaultTitle caps the default title; the user may lengthen it.
+const maxDefaultTitle = 120
+
+// DefaultGitHubTitle is the issue's error message as people wrote it, not
+// the normalized signature (which reads as broken text in a tracker):
+// scrubbed, on one line, at most 120 characters. The signature is the
+// fallback when there is no message.
+func DefaultGitHubTitle(message, title, signature string) string {
+	for _, t := range []string{message, title, signature} {
+		if v := singleLine(scrubText(t)); v != "" {
+			if utf8.RuneCountInString(v) > maxDefaultTitle {
+				v = strings.TrimSpace(string([]rune(v)[:maxDefaultTitle-1])) + "…"
+			}
+			return v
+		}
 	}
-	return NormalizeGitHubTitle(t)
+	return ""
 }
 
 // NormalizeGitHubTitle scrubs a title and fits it to GitHub: one line, at
@@ -281,7 +308,7 @@ func BuildGitHubIssueBody(in GitHubBodyInput) string {
 	if issueURL != "" {
 		fmt.Fprintf(&b, "[Open in Everstack](%s)\n", issueURL)
 	} else if ValidFingerprint(in.Fingerprint) {
-		fmt.Fprintf(&b, "Everstack issue `%s`. There is no link to it: this gateway has no public console URL set.\n", in.Fingerprint)
+		fmt.Fprintf(&b, "Everstack issue `%s`. This gateway does not link to its console; find the issue by this id under Issues in Everstack.\n", in.Fingerprint)
 	}
 	return FinalizeGitHubBody(b.String(), in.ShieldedLinks())
 }
@@ -290,9 +317,14 @@ func BuildGitHubIssueBody(in GitHubBodyInput) string {
 const bodyTruncatedNote = "\n\n[... truncated to fit GitHub's limit ...]"
 
 // FinalizeGitHubBody prepares any body for GitHub, the default one or one
-// edited in the console: credentials and personal data scrubbed (the
-// shielded server-built links excepted), invalid UTF-8 and NUL dropped, and
-// cut to 65,536 bytes on a character boundary.
+// edited in the console: credentials and personal data scrubbed one line at
+// a time (the shielded server-built links and ids excepted), invalid UTF-8
+// and NUL dropped, and cut to 65,536 bytes on a character boundary.
+//
+// Code fences are what keep error text from rendering as markdown, so the
+// result is checked: every fence closed, and no line inside a fence that
+// could close it early or open another. A body that fails is sent as one
+// fenced block. A cut inside a fence closes it.
 func FinalizeGitHubBody(body string, shielded []string) string {
 	body = strings.ToValidUTF8(body, "")
 	body = strings.ReplaceAll(body, "\x00", "")
@@ -314,14 +346,92 @@ func FinalizeGitHubBody(body string, shielded []string) string {
 	if len(placeholders) > 0 {
 		body = strings.NewReplacer(placeholders...).Replace(body)
 	}
+	if !FencesSound(body) {
+		body = fenced(body)
+	}
 	if len(body) > MaxGitHubBody {
-		cut := MaxGitHubBody - len(bodyTruncatedNote)
-		for cut > 0 && !utf8.RuneStart(body[cut]) {
-			cut--
-		}
-		body = body[:cut] + bodyTruncatedNote
+		body = cutBody(body)
 	}
 	return body
+}
+
+// fenceOpen reports whether line opens a code fence: up to three spaces,
+// then three or more backticks (with no backtick in the info string) or
+// tildes. It returns the fence character and length.
+func fenceOpen(line string) (byte, int, bool) {
+	t := strings.TrimLeft(line, " ")
+	if len(line)-len(t) > 3 || len(t) < 3 || (t[0] != '`' && t[0] != '~') {
+		return 0, 0, false
+	}
+	c, n := t[0], 0
+	for n < len(t) && t[n] == c {
+		n++
+	}
+	if n < 3 || (c == '`' && strings.Contains(t[n:], "`")) {
+		return 0, 0, false
+	}
+	return c, n, true
+}
+
+// FencesSound reports whether body's code fences are well formed: each one
+// closed, and no line inside one starting with a run of its fence character
+// as long as the fence (which could end it, or be read as another fence by
+// a looser renderer).
+func FencesSound(body string) bool {
+	var c byte
+	n := 0
+	for _, line := range strings.Split(body, "\n") {
+		if n == 0 {
+			if fc, fn, ok := fenceOpen(line); ok {
+				c, n = fc, fn
+			}
+			continue
+		}
+		t := strings.TrimLeft(line, " ")
+		run := 0
+		for run < len(t) && t[run] == c {
+			run++
+		}
+		if run >= n {
+			if strings.TrimSpace(t[run:]) != "" || len(line)-len(t) > 3 {
+				return false
+			}
+			n = 0
+		}
+	}
+	return n == 0
+}
+
+// cutBody cuts body to MaxGitHubBody bytes with the truncation note, closing
+// a fence the cut falls inside.
+func cutBody(body string) string {
+	cut := MaxGitHubBody - len(bodyTruncatedNote) - 64
+	for cut > 0 && !utf8.RuneStart(body[cut]) {
+		cut--
+	}
+	head := body[:cut]
+	var c byte
+	n := 0
+	for _, line := range strings.Split(head, "\n") {
+		if n == 0 {
+			if fc, fn, ok := fenceOpen(line); ok {
+				c, n = fc, fn
+			}
+			continue
+		}
+		t := strings.TrimLeft(line, " ")
+		run := 0
+		for run < len(t) && t[run] == c {
+			run++
+		}
+		if run >= n && strings.TrimSpace(t[run:]) == "" {
+			n = 0
+		}
+	}
+	if n > 0 {
+		head += "\n" + strings.Repeat(string(c), n)
+	}
+	return head + bodyTruncatedNote
 }
 
 // shieldSuffix encodes i in letters (a, b, ..., z, ba, bb, ...).

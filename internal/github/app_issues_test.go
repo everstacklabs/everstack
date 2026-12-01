@@ -208,8 +208,16 @@ func TestAPIBaseURLValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.SetAPIBaseURL("https://ghe.example.com/api/v3/"); err != nil {
-		t.Fatal(err)
+	for _, bad := range []string{"ftp://x", "https://", "https://u:p@x", "https://x/?q=1", "https://x/#f", "not a url",
+		"http://api.github.com", "http://10.0.0.5:8080", "http://evil.example"} {
+		if err := app.SetAPIBaseURL(bad); err == nil {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+	for _, good := range []string{"https://ghe.example.com/api/v3/", "http://127.0.0.1:39555", "http://localhost:9000", "http://[::1]:8080"} {
+		if err := app.SetAPIBaseURL(good); err != nil {
+			t.Fatalf("%q: %v", good, err)
+		}
 	}
 }
 
@@ -222,6 +230,39 @@ func TestSplitFullName(t *testing.T) {
 	for _, bad := range []string{"acme", "acme/api/x", "/api", "acme/", "acme/..", "acme/.", "ac me/api", "acme/a b", "acme%2Fapi"} {
 		if _, _, err := github.SplitFullName(bad); err == nil {
 			t.Fatalf("%q accepted", bad)
+		}
+	}
+}
+
+// A 403 that is GitHub's rate limit is not a stale token: no retry, no new
+// token, and the error says it was rate limited.
+func TestAppDoesNotRetryRateLimited403(t *testing.T) {
+	for _, hdr := range []map[string]string{{"X-RateLimit-Remaining": "0"}, {"Retry-After": "60"}} {
+		fake, app := setupFake(t)
+		ctx := context.Background()
+		if _, err := app.GetIssue(ctx, 501, "acme", "api", 9); github.StatusOf(err) != http.StatusNotFound {
+			t.Fatal(err)
+		}
+		fake.Lock()
+		fake.Fail = map[string]int{"/repos/acme/api/issues": http.StatusForbidden}
+		fake.FailHeaders = map[string]map[string]string{"/repos/acme/api/issues": hdr}
+		fake.Unlock()
+		_, err := app.CreateIssue(ctx, 501, "acme", "api", "t", "b")
+		var apiErr *github.APIError
+		if !errors.As(err, &apiErr) || !apiErr.RateLimited {
+			t.Fatalf("%v: want a rate-limited error, got %v", hdr, err)
+		}
+		mints, creates := 0, 0
+		for _, r := range fake.RequestsSnapshot() {
+			if strings.HasSuffix(r.Path, "/access_tokens") {
+				mints++
+			}
+			if r.Method == http.MethodPost && r.Path == "/repos/acme/api/issues" {
+				creates++
+			}
+		}
+		if mints != 1 || creates != 1 {
+			t.Fatalf("%v: mints %d creates %d, want 1 and 1", hdr, mints, creates)
 		}
 	}
 }

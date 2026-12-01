@@ -168,6 +168,9 @@ function LinkedItem({ link, canWrite }: { link: GitHubLink; canWrite: boolean })
           )}
           <GitHubStateBadge link={link} />
         </div>
+        {link.stateReason === 'moved' && (
+          <div className="mt-0.5 text-[10px] text-warning">Moved on GitHub; this link no longer updates.</div>
+        )}
         {link.title && (
           <div {...replayBlock} className="mt-0.5 truncate text-[11px] text-white/50 light:text-black/50" title={link.title}>
             {link.title}
@@ -446,8 +449,8 @@ export function CreateGitHubIssueDialog({
           <DialogHeader>
             <DialogTitle>Create GitHub issue</DialogTitle>
             <DialogDescription className="text-xs text-white/50 light:text-black/50">
-              Posted to your repository through the GitHub App, and linked to this issue. Credentials and personal data are
-              removed from the text before it is sent.
+              Posted to your repository through the GitHub App, and linked to this issue. Common credentials and personal data
+              are removed. Review the text before posting.
             </DialogDescription>
           </DialogHeader>
 
@@ -546,7 +549,8 @@ export function CreateGitHubIssueDialog({
             )}
             {!consoleLinkAvailable && (
               <p className="text-[10px] text-white/40 light:text-black/40">
-                The body has no link back to Everstack: this gateway has no public console URL set (server.config.console_url).
+                The body has no link back to Everstack: this gateway does not link to its console (on self-hosted, set
+                server.config.console_url).
               </p>
             )}
           </div>

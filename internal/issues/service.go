@@ -736,6 +736,28 @@ func (s *Service) GetIssue(ctx context.Context, tenantID string, caller Caller, 
 	return detail, nil
 }
 
+// issueExists reports whether the tenant has an issue with this
+// fingerprint: stored triage state, or an occurrence in the retention.
+func (s *Service) issueExists(ctx context.Context, tenantID, fingerprint string) (bool, error) {
+	st, err := s.pg.GetState(ctx, tenantID, fingerprint)
+	if err != nil {
+		return false, err
+	}
+	if st != nil {
+		return true, nil
+	}
+	if s.ch == nil || s.ch.conn == nil {
+		return false, nil
+	}
+	now := s.now().UTC()
+	retention := s.retentionStart()
+	at, err := s.ch.FirstOccurrenceAfter(ctx, tenantID, fingerprint, retention, retention, now)
+	if err != nil {
+		return false, err
+	}
+	return !at.IsZero(), nil
+}
+
 // UpdateStatus persists a triage change and returns the issue as currently seen
 // over the last 7 days (so the UI reflects fresh counts after the change).
 func (s *Service) UpdateStatus(ctx context.Context, tenantID string, caller Caller, st *IssueState) (*Issue, error) {

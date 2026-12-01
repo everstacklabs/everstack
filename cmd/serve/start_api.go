@@ -2995,6 +2995,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 			agentsServer.SetGitHubApp(ghApp, ghStore)
 			issuesGitHubStore, issuesGitHubApp = ghStore, ghApp
+			ghpkg.LogAPIBaseOverride()
 
 			// Manifest flow endpoints (Dokploy-style): start + callback.
 			manifestHandler := ghpkg.NewManifestHandler(ghStore)
@@ -3362,7 +3363,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				consoleURL := issuesConsoleURL(config)
 				issuesServer.WithGitHub(issuepkg.NewGitHubService(issuesSvc,
 					ghpkg.NewIssueIntegration(issuesGitHubStore, issuesGitHubApp), consoleURL, instanceOrg))
-				if issuepkg.NormalizeConsoleURL(consoleURL) == "" {
+				switch {
+				case enterprise.ManagedGateway():
+					logger.Info("issues: managed gateway; GitHub issues do not link back to the console")
+				case issuepkg.NormalizeConsoleURL(consoleURL) == "":
+					logger.Warn("issues: no public console URL (server.config.console_url, or external_domain); GitHub issues will not link back to Everstack")
 				}
 			}
 			if err := apis.RegisterService(ctx, issuesServer); err != nil {
@@ -4284,8 +4289,13 @@ func newCLIDeviceTokenManager(config *validator.Config, cloudAuthProvider bool) 
 	return manager
 }
 
+// issuesConsoleURL is the console URL GitHub issue bodies link back to, on
+// a self-hosted gateway only: server.config.console_url, else the
+// external_domain URL. A managed gateway serves many instances, each with
+// its own console host (and the Cloud app has no Issues page), so one URL
+// cannot be right for all of them: it gets none, and bodies say so.
 func issuesConsoleURL(config *validator.Config) string {
-	if config == nil || config.Server == nil {
+	if config == nil || config.Server == nil || enterprise.ManagedGateway() {
 		return ""
 	}
 	if v := strings.TrimSpace(config.Server.Config.ConsoleURL); v != "" {

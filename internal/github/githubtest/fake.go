@@ -105,6 +105,8 @@ type Server struct {
 	// that raw body).
 	Fail     map[string]int
 	FailBody map[string]string
+	// FailHeaders are headers sent with a Fail response for that prefix.
+	FailHeaders map[string]map[string]string
 	// Malformed makes a path prefix answer 200/201 with this raw body.
 	Malformed map[string]string
 
@@ -121,6 +123,7 @@ func New() *Server {
 		Items:         map[string]map[int]*Item{},
 		Fail:          map[string]int{},
 		FailBody:      map[string]string{},
+		FailHeaders:   map[string]map[string]string{},
 		Malformed:     map[string]string{},
 		tokens:        map[string]int64{},
 		nextID:        9000,
@@ -225,6 +228,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 	for prefix, status := range s.Fail {
 		if strings.HasPrefix(path, prefix) {
+			for k, v := range s.FailHeaders[prefix] {
+				w.Header().Set(k, v)
+			}
 			w.WriteHeader(status)
 			if b, ok := s.FailBody[prefix]; ok {
 				_, _ = w.Write([]byte(b))

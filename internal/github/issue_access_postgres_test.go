@@ -325,3 +325,100 @@ func TestWebhookNewPermissionsAcceptedUpdatesOnlyPermissions_Postgres(t *testing
 		t.Fatalf("bad signature: %d", code)
 	}
 }
+
+// GET /app is read once per App however many installations re-check, and a
+// GitHub failure is remembered for 30 seconds instead of asked again on
+// every panel load.
+func TestIssueAccessThrottlesPerAppAndCachesFailures_Postgres(t *testing.T) {
+	fake, store, g := accessFixture(t)
+	now := time.Now()
+	g.SetNow(func() time.Time { return now })
+	fake.Lock()
+	fake.Installations[602] = &githubtest.Installation{ID: 602, AppID: 22, Account: githubtest.Account{Login: "acme", Type: "Organization"},
+		Permissions: map[string]string{"issues": "write"}}
+	fake.Unlock()
+	insertInstallation(t, store, "org-a", 602, 22, "acme", "Organization", map[string]string{"issues": "write"})
+	appReads := func(appID int64) int {
+		n := 0
+		for _, r := range fake.RequestsSnapshot() {
+			if r.Path == "/app" && r.AppID == appID {
+				n++
+			}
+		}
+		return n
+	}
+	access(t, g, "org-a", 601, true)
+	access(t, g, "org-a", 602, true)
+	if n := appReads(22); n != 1 {
+		t.Fatalf("GET /app read %d times for two installations of one App", n)
+	}
+
+	fake.Lock()
+	fake.Fail = map[string]int{"/app": http.StatusBadGateway}
+	fake.Unlock()
+	now = now.Add(10 * time.Minute)
+	if a := access(t, g, "org-a", 601, false); a.State != github.AccessUnavailable {
+		t.Fatalf("outage: %+v", a)
+	}
+	fake.Lock()
+	fake.Fail = map[string]int{}
+	fake.Unlock()
+	before := appReads(22)
+	if a := access(t, g, "org-a", 601, false); a.State != github.AccessUnavailable || appReads(22) != before {
+		t.Fatalf("failure not cached: %+v", a)
+	}
+	now = now.Add(31 * time.Second)
+	if a := access(t, g, "org-a", 601, false); a.State != github.AccessReady {
+		t.Fatalf("after the failure cache: %+v", a)
+	}
+}
+
+// A delivery is recorded only once processed: when the permissions update
+// fails, GitHub's redelivery of the same delivery is processed; once it has
+// succeeded, a duplicate is ignored.
+func TestWebhookRedeliveryAfterFailure_Postgres(t *testing.T) {
+	db := testGitHubDB(t)
+	store := github.NewStore(db)
+	legacy, err := github.NewApp(11, githubtest.KeyPEM(), "whsec-legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertInstallation(t, store, "org-a", 501, 11, "acme", "Organization", map[string]string{"metadata": "read"})
+	h := github.NewWebhookHandler(legacy, store)
+	send := func(delivery string, perms map[string]string) int {
+		body, _ := json.Marshal(map[string]any{"action": "new_permissions_accepted",
+			"installation": map[string]any{"id": 501, "app_id": 11, "permissions": perms}})
+		mac := hmac.New(sha256.New, []byte("whsec-legacy"))
+		mac.Write(body)
+		r := httptest.NewRequest(http.MethodPost, "/webhooks/github", bytes.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		r.Header.Set("X-GitHub-Delivery", delivery)
+		r.Header.Set("X-GitHub-Event", "installation")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	perms := func() string {
+		var p string
+		_ = db.Get(&p, `SELECT permissions::text FROM github_app_installations WHERE installation_id = 501`)
+		return p
+	}
+	// Make the update fail: the table is briefly gone.
+	if _, err := db.Exec(`ALTER TABLE github_app_installations RENAME TO github_app_installations_away`); err != nil {
+		t.Fatal(err)
+	}
+	if code := send("d-1", map[string]string{"issues": "write"}); code != http.StatusInternalServerError {
+		t.Fatalf("failed update answered %d", code)
+	}
+	if _, err := db.Exec(`ALTER TABLE github_app_installations_away RENAME TO github_app_installations`); err != nil {
+		t.Fatal(err)
+	}
+	if code := send("d-1", map[string]string{"issues": "write"}); code != http.StatusOK || !strings.Contains(perms(), "issues") {
+		t.Fatalf("redelivery not processed: %d %s", code, perms())
+	}
+	// Processed: the same delivery again changes nothing.
+	if code := send("d-1", map[string]string{"metadata": "read"}); code != http.StatusOK || !strings.Contains(perms(), "issues") {
+		t.Fatalf("duplicate processed: %d %s", code, perms())
+	}
+}
