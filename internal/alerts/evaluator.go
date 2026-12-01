@@ -87,7 +87,15 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 	if err != nil {
 		return fmt.Errorf("query metric %s: %w", rule.Metric, err)
 	}
+	return e.applyValue(ctx, rule, metricValue)
+}
 
+// applyValue fires, renotifies or resolves a metric rule for one evaluated
+// value. Every replica runs this loop, so each transition is claimed in the
+// database first and only the replica whose write won sends the
+// notification: the event insert (the active-subject unique index), the
+// renotify stamp and the resolve are all conditional writes.
+func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metricValue float64) error {
 	breached := isBreached(rule.Operator, metricValue, rule.Threshold)
 	activeEvent, err := e.store.GetActiveEventForRule(ctx, rule.ID)
 	if err != nil {
@@ -96,45 +104,57 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 
 	if breached {
 		if activeEvent == nil {
-			// New firing — create event and notify
-			delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
+			// New firing: claim the event, then notify. The claim stamps
+			// last_notified_at, so another replica's renotify claim waits
+			// out the interval instead of firing right behind it.
+			now := time.Now()
 			event := &AlertEventRecord{
-				ID:                uuid.New().String(),
-				TenantID:          rule.TenantID,
-				AlertRuleID:       rule.ID,
-				Status:            "firing",
-				MetricValue:       metricValue,
-				Threshold:         rule.Threshold,
-				FiredAt:           time.Now(),
-				LastNotifiedAt:    sql.NullTime{Time: time.Now(), Valid: delivered > 0},
-				NotificationCount: int32(delivered),
+				ID:             uuid.New().String(),
+				TenantID:       rule.TenantID,
+				AlertRuleID:    rule.ID,
+				Status:         "firing",
+				MetricValue:    metricValue,
+				Threshold:      rule.Threshold,
+				FiredAt:        now,
+				LastNotifiedAt: sql.NullTime{Time: now, Valid: true},
 			}
-			if err := e.store.CreateAlertEvent(ctx, event); err != nil {
+			claimed, err := e.store.ClaimAlertEvent(ctx, event)
+			if err != nil {
 				return fmt.Errorf("create event: %w", err)
 			}
+			if !claimed {
+				return nil // another replica fired it
+			}
+			delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
+			if err := e.store.RecordDelivery(ctx, event.ID, delivered, metricValue); err != nil {
+				return fmt.Errorf("record delivery: %w", err)
+			}
 		} else if activeEvent.Status == "firing" {
-			// Already firing — re-notify if interval elapsed
-			if !activeEvent.LastNotifiedAt.Valid || time.Since(activeEvent.LastNotifiedAt.Time) >= renotifyInterval {
+			// Already firing: re-notify once the interval has passed, on the
+			// one replica that claims the renotify.
+			claimed, err := e.store.ClaimRenotify(ctx, activeEvent.ID, renotifyInterval)
+			if err != nil {
+				return fmt.Errorf("claim renotify: %w", err)
+			}
+			if claimed {
 				delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
-				activeEvent.MetricValue = metricValue
-				if delivered > 0 {
-					activeEvent.LastNotifiedAt = sql.NullTime{Time: time.Now(), Valid: true}
-					activeEvent.NotificationCount += int32(delivered)
-				}
-				if err := e.store.UpdateAlertEvent(ctx, activeEvent); err != nil {
+				if err := e.store.RecordDelivery(ctx, activeEvent.ID, delivered, metricValue); err != nil {
 					return fmt.Errorf("update event: %w", err)
 				}
 			}
 		}
 		// If acknowledged, don't re-notify
 	} else if activeEvent != nil {
-		// Condition OK but active event exists — auto-resolve
-		activeEvent.Status = "resolved"
-		activeEvent.ResolvedAt = sql.NullTime{Time: time.Now(), Valid: true}
-		if err := e.store.UpdateAlertEvent(ctx, activeEvent); err != nil {
+		// Condition OK but active event exists: auto-resolve. Only metric
+		// events (subject "") can be resolved here; issue events never
+		// auto-resolve.
+		resolved, err := e.store.ResolveActiveEvent(ctx, activeEvent.ID)
+		if err != nil {
 			return fmt.Errorf("resolve event: %w", err)
 		}
-		e.notifier.NotifyResolved(ctx, rule)
+		if resolved {
+			e.notifier.NotifyResolved(ctx, rule)
+		}
 	}
 
 	return nil
@@ -143,9 +163,11 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 // isEventDrivenMetric reports whether a rule's metric is fired by an external
 // producer rather than evaluated by the polling loop. The "eval." namespace is
 // owned by the eval runner (see internal/services/eval_runner/regression_notifier.go),
-// which pushes events directly; the evaluator has no ClickHouse query for it.
+// which pushes events directly; "issue." by the issues loop
+// (internal/issues/issuealerts). The evaluator has no ClickHouse query for
+// either, and must never auto-resolve their events.
 func isEventDrivenMetric(metric string) bool {
-	return strings.HasPrefix(metric, "eval.")
+	return strings.HasPrefix(metric, "eval.") || strings.HasPrefix(metric, IssueMetricPrefix)
 }
 
 func (e *Evaluator) queryMetric(ctx context.Context, rule *AlertRuleRecord) (float64, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 )
@@ -113,6 +114,37 @@ func (s *PostgresStore) GetAlertRuleByBuiltinKey(ctx context.Context, tenantID, 
 		return nil, err
 	}
 	return &rule, nil
+}
+
+func (s *PostgresStore) CreateBuiltinRuleIfMissing(ctx context.Context, rule *AlertRuleRecord) (bool, error) {
+	var id string
+	err := s.db.GetContext(ctx, &id, `
+		INSERT INTO alert_rules (
+			id, tenant_id, name, description, category, severity, builtin_key,
+			metric, operator, threshold, duration_seconds, filters, enabled, muted_until
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		ON CONFLICT (tenant_id, builtin_key) WHERE builtin_key IS NOT NULL DO NOTHING
+		RETURNING id`,
+		rule.ID, rule.TenantID, rule.Name, rule.Description, rule.Category, rule.Severity, rule.BuiltinKey,
+		rule.Metric, rule.Operator, rule.Threshold, rule.DurationSeconds, rule.Filters, rule.Enabled, rule.MutedUntil,
+	)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *PostgresStore) ListEnabledRulesByMetricPrefix(ctx context.Context, tenantID, prefix string) ([]*AlertRuleRecord, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("alerts: tenant id required")
+	}
+	var rules []*AlertRuleRecord
+	err := s.db.SelectContext(ctx, &rules, `
+		SELECT * FROM alert_rules
+		WHERE tenant_id = $1 AND enabled = true AND (muted_until IS NULL OR muted_until < NOW())
+		  AND starts_with(metric, $2)
+		ORDER BY created_at, id`, tenantID, prefix)
+	return rules, err
 }
 
 func (s *PostgresStore) ListAllEnabledRules(ctx context.Context) ([]*AlertRuleRecord, error) {
@@ -241,29 +273,93 @@ func (s *PostgresStore) ListNotificationTargets(ctx context.Context, tenantID st
 // lets a new column ship without breaking the release before it.
 const alertEventColumns = `id, tenant_id, alert_rule_id, status, metric_value, threshold,
 	fired_at, acknowledged_at, acknowledged_by, resolved_at, last_notified_at,
-	notification_count, created_at, updated_at`
+	notification_count, created_at, updated_at, subject`
 
 // alertEventColumnsAs is alertEventColumns qualified with the table alias e.
 const alertEventColumnsAs = `e.id, e.tenant_id, e.alert_rule_id, e.status, e.metric_value, e.threshold,
 	e.fired_at, e.acknowledged_at, e.acknowledged_by, e.resolved_at, e.last_notified_at,
-	e.notification_count, e.created_at, e.updated_at`
+	e.notification_count, e.created_at, e.updated_at, e.subject`
 
-func (s *PostgresStore) CreateAlertEvent(ctx context.Context, event *AlertEventRecord) error {
-	query := `
+const insertAlertEvent = `
 		INSERT INTO alert_events (
 			id, tenant_id, alert_rule_id, status, metric_value, threshold,
-			fired_at, last_notified_at, notification_count
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
-	_, err := s.db.ExecContext(ctx, query,
+			fired_at, last_notified_at, notification_count, resolved_at, subject
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
+
+func alertEventArgs(event *AlertEventRecord) []interface{} {
+	return []interface{}{
 		event.ID, event.TenantID, event.AlertRuleID, event.Status, event.MetricValue,
 		event.Threshold, event.FiredAt, event.LastNotifiedAt, event.NotificationCount,
-	)
+		event.ResolvedAt, event.Subject,
+	}
+}
+
+func (s *PostgresStore) CreateAlertEvent(ctx context.Context, event *AlertEventRecord) error {
+	_, err := s.db.ExecContext(ctx, insertAlertEvent, alertEventArgs(event)...)
+	return err
+}
+
+func (s *PostgresStore) ClaimAlertEvent(ctx context.Context, event *AlertEventRecord) (bool, error) {
+	return ClaimAlertEventWith(ctx, s.db, event)
+}
+
+// ClaimAlertEventWith is ClaimAlertEvent on a given connection or
+// transaction, so a caller can claim in the same transaction as the write
+// that decided the event (the issue registry insert).
+//
+// ON CONFLICT without a target covers both unique indexes: the active one
+// (rule, subject) and the keyed one (rule, subject <> ”).
+func ClaimAlertEventWith(ctx context.Context, q sqlx.QueryerContext, event *AlertEventRecord) (bool, error) {
+	var id string
+	err := sqlx.GetContext(ctx, q, &id, insertAlertEvent+` ON CONFLICT DO NOTHING RETURNING id`, alertEventArgs(event)...)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *PostgresStore) ClaimRenotify(ctx context.Context, eventID string, interval time.Duration) (bool, error) {
+	var id string
+	err := s.db.GetContext(ctx, &id, `
+		UPDATE alert_events SET last_notified_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND status = 'firing' AND subject = ''
+		  AND (last_notified_at IS NULL OR last_notified_at <= NOW() - make_interval(secs => $2))
+		RETURNING id`, eventID, interval.Seconds())
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *PostgresStore) ResolveActiveEvent(ctx context.Context, eventID string) (bool, error) {
+	var id string
+	err := s.db.GetContext(ctx, &id, `
+		UPDATE alert_events SET status = 'resolved', resolved_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND status IN ('firing', 'acknowledged') AND subject = ''
+		RETURNING id`, eventID)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *PostgresStore) RecordDelivery(ctx context.Context, eventID string, delivered int, metricValue float64) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE alert_events SET
+			notification_count = notification_count + $2,
+			last_notified_at = CASE WHEN $2 > 0 THEN NOW() ELSE last_notified_at END,
+			metric_value = $3,
+			updated_at = NOW()
+		WHERE id = $1`, eventID, delivered, metricValue)
 	return err
 }
 
 func (s *PostgresStore) GetActiveEventForRule(ctx context.Context, ruleID string) (*AlertEventRecord, error) {
 	var event AlertEventRecord
-	query := `SELECT ` + alertEventColumns + ` FROM alert_events WHERE alert_rule_id = $1 AND status IN ('firing', 'acknowledged') ORDER BY fired_at DESC LIMIT 1`
+	query := `SELECT ` + alertEventColumns + ` FROM alert_events WHERE alert_rule_id = $1 AND subject = '' AND status IN ('firing', 'acknowledged') ORDER BY fired_at DESC LIMIT 1`
 	if err := s.db.GetContext(ctx, &event, query, ruleID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -339,6 +435,12 @@ func (s *PostgresStore) GetTargetsForRule(ctx context.Context, ruleID string) ([
 	return targets, nil
 }
 
+// GetAlertsSummary counts firing and acknowledged events. Issue alerts are
+// one-shot notifications ("this issue is new", "it regressed", "it spiked
+// this hour"): nothing later resolves them, so the issues loop stores them
+// already resolved, as a record of what was sent, and they never count as
+// firing here. Counting them would show every new issue as an alert that
+// never stops firing.
 func (s *PostgresStore) GetAlertsSummary(ctx context.Context, tenantID string) (*AlertsSummary, error) {
 	var summary AlertsSummary
 	query := `

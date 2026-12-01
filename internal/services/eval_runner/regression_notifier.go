@@ -2,7 +2,6 @@ package eval_runner
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -46,23 +45,46 @@ func (n *AlertRegressionNotifier) NotifyRegression(ctx context.Context, tenantID
 		}
 	}
 
-	// Fire the notification
-	delivered := n.notifier.NotifyFiring(ctx, rule, float64(regressedCount))
-
-	// Create an alert event
+	// Claim the event first, keyed by the run, so a run that reports its
+	// regression twice (a retry, a second replica) notifies once.
 	event := &alerts.AlertEventRecord{
-		ID:                uuid.New().String(),
-		TenantID:          tenantID,
-		AlertRuleID:       rule.ID,
-		Status:            "firing",
-		MetricValue:       float64(regressedCount),
-		Threshold:         rule.Threshold,
-		FiredAt:           time.Now(),
-		LastNotifiedAt:    sql.NullTime{Time: time.Now(), Valid: delivered > 0},
-		NotificationCount: int32(delivered),
+		ID:          uuid.New().String(),
+		TenantID:    tenantID,
+		AlertRuleID: rule.ID,
+		Status:      "firing",
+		MetricValue: float64(regressedCount),
+		Threshold:   rule.Threshold,
+		FiredAt:     time.Now(),
+		Subject:     alerts.EvalRunSubject(runID),
 	}
-	if err := n.store.CreateAlertEvent(ctx, event); err != nil {
+	event.LastNotifiedAt.Time, event.LastNotifiedAt.Valid = event.FiredAt, true
+	claimed, err := n.store.ClaimAlertEvent(ctx, event)
+	if err != nil {
 		logger.WithError(err).Warn("regression notifier: failed to create alert event")
+		return
+	}
+	if !claimed {
+		return
+	}
+
+	fields := make([]alerts.DetailField, 0, len(details)+1)
+	fields = append(fields, alerts.DetailField{Name: "Regressed scores", Value: fmt.Sprint(regressedCount)})
+	for _, d := range details {
+		fields = append(fields, alerts.DetailField{Name: "Score", Value: d})
+	}
+	delivered := n.notifier.NotifyDetails(ctx, rule, alerts.Details{
+		Headline: "Eval scores regressed",
+		Subject:  "Run " + runID + " against baseline " + result.BaselineRunID,
+		Fields:   fields,
+		Data: map[string]any{
+			"kind":             "eval_regression",
+			"run_id":           runID,
+			"baseline_run_id":  result.BaselineRunID,
+			"regressed_scores": details,
+		},
+	})
+	if err := n.store.RecordDelivery(ctx, event.ID, delivered, float64(regressedCount)); err != nil {
+		logger.WithError(err).Warn("regression notifier: failed to record delivery")
 	}
 
 	logger.WithFields(
