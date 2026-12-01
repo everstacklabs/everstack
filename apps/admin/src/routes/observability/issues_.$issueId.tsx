@@ -22,6 +22,7 @@ import { useIssuesWindow } from '@/components/observability/issues/use-issues-wi
 import { IssueLabelsEditor } from '@/components/observability/issues/issue-labels'
 import { IssueTimeline } from '@/components/observability/issues/issue-timeline'
 import { IssueGitHubPanel } from '@/components/observability/issues/issue-github'
+import { IssueAlertsPanel } from '@/components/observability/issues/issue-alerts-panel'
 import {
   changeLabel,
   changeVsPrevious,

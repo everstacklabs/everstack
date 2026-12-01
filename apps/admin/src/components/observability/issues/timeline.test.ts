@@ -27,6 +27,14 @@ describe('timelineText', () => {
     expect(timelineIcon({ kind: TimelineKind.COMMENT, action: '', deleted: true })).toBe('lucide:message-square-x')
     expect(timelineIcon({ kind: TimelineKind.STATUS, action: 'ignored', deleted: false })).toBe('lucide:bell-off')
     expect(timelineIcon({ kind: TimelineKind.STATUS, action: 'unknown', deleted: false })).toBe('lucide:dot')
+    expect(timelineIcon({ kind: TimelineKind.ALERT, action: 'new', deleted: false })).toBe('lucide:bell-ring')
+  })
+
+  it('names the rule an alert entry went out through', () => {
+    expect(timelineText({ ...base, kind: TimelineKind.ALERT, action: 'spike', alertRuleName: 'Issue spiking' })).toBe(
+      'sent a spike alert through Issue spiking',
+    )
+    expect(isDerived({ kind: TimelineKind.ALERT })).toBe(false)
   })
 })
 

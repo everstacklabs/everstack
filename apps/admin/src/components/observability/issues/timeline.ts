@@ -4,6 +4,7 @@
  */
 import { TimelineKind, type TimelineEntry } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { githubTimelineVerb } from './github'
+import { alertTimelineText } from './issue-alerts'
 
 export const MAX_COMMENT_LENGTH = 10_000
 
@@ -36,6 +37,7 @@ export const TIMELINE_ICON: Record<string, string> = {
   first_seen: 'lucide:flag',
   regressed: 'lucide:triangle-alert',
   github: 'mdi:github',
+  alert: 'lucide:bell-ring',
 }
 
 /** The icon key for an entry. */
@@ -51,6 +53,8 @@ export function timelineIcon(e: Pick<TimelineEntry, 'kind' | 'action' | 'deleted
       return TIMELINE_ICON.regressed!
     case TimelineKind.GITHUB:
       return TIMELINE_ICON.github!
+    case TimelineKind.ALERT:
+      return TIMELINE_ICON.alert!
     default:
       return TIMELINE_ICON[e.action] ?? 'lucide:dot'
   }
@@ -62,7 +66,10 @@ export function timelineIcon(e: Pick<TimelineEntry, 'kind' | 'action' | 'deleted
  * render their body instead; a deleted one reads "deleted a comment".
  */
 export function timelineText(
-  e: Pick<TimelineEntry, 'kind' | 'action' | 'fromStatus' | 'assignee' | 'label' | 'deleted'> & { url?: string },
+  e: Pick<TimelineEntry, 'kind' | 'action' | 'fromStatus' | 'assignee' | 'label' | 'deleted'> & {
+    url?: string
+    alertRuleName?: string
+  },
 ): string {
   switch (e.kind) {
     case TimelineKind.STATUS:
@@ -89,6 +96,8 @@ export function timelineText(
     case TimelineKind.GITHUB:
       // The reference itself (owner/repo#12) follows as a link.
       return githubTimelineVerb(e.action, e.url ?? '')
+    case TimelineKind.ALERT:
+      return alertTimelineText(e.action, e.alertRuleName ?? '')
     default:
       return ''
   }
