@@ -2410,6 +2410,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				} else {
 					sandboxMgr.SetSnapshotStore(snapshot.NewFromObjectStore(objectStore, bucket))
 					sandboxMgr.StartSnapshotGC()
+					sandboxMgr.StartRecovery(ctx)
 					logger.WithFields("bucket", bucket, "workspace_max_bytes", sandboxMgr.WorkspaceMaxBytes()).
 						Info("sandbox: R2 snapshot store enabled; sleeping workspaces are persisted to object storage")
 

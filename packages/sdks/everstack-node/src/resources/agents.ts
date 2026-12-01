@@ -30,6 +30,8 @@ import {
   type SandboxInstance as ProtoSandboxInstance,
 } from "@everstack/proto/everstack/agents/v1/agents_pb.js";
 
+import { waitForRecovery } from "./sandbox-recovery.js";
+
 import { fromConnectError } from "../errors.js";
 import type {
   Agent,
@@ -741,6 +743,42 @@ export class Agents {
   };
 
   readonly sandboxes = {
+    /** Apply the configured SDK pre-action policy and report skipped/failed optional protection. */
+    withBackupPolicy: async <T>(sandboxId: string, idempotencyKey: string, action: () => Promise<T>, options?: MethodOptions<"getSandboxBackupSettings">) => {
+      const settings = await this._callRaw("getSandboxBackupSettings", { sandboxId }, options);
+      let protection: "skipped" | "durable" | "failed" = "skipped";
+      let protectionError: unknown;
+      if (settings.policy?.enabled && settings.policy.beforeRiskyAction) {
+        try {
+          const op = await this._callRaw("captureSandboxCheckpoint", { sandboxId, idempotencyKey }, options);
+          await waitForRecovery(op, operationId => this._callRaw("getSandboxRecoveryOperation", { operationId }, options), { signal: options?.signal });
+          protection = "durable";
+        } catch (error) {
+          options?.signal?.throwIfAborted();
+          if (settings.policy.required) throw error;
+          protection = "failed";
+          protectionError = error;
+        }
+      }
+      options?.signal?.throwIfAborted();
+      return { result: await action(), protection, protectionError };
+    },
+    fork: (request: MethodInput<"forkSandbox">, options?: MethodOptions<"forkSandbox">) => this._callRaw("forkSandbox", request, options),
+    captureCheckpoint: (request: MethodInput<"captureSandboxCheckpoint">, options?: MethodOptions<"captureSandboxCheckpoint">) => this._callRaw("captureSandboxCheckpoint", request, options),
+    getRecoveryOperation: (request: MethodInput<"getSandboxRecoveryOperation">, options?: MethodOptions<"getSandboxRecoveryOperation">) => this._callRaw("getSandboxRecoveryOperation", request, options),
+    listCheckpoints: (request: MethodInput<"listSandboxCheckpoints">, options?: MethodOptions<"listSandboxCheckpoints">) => this._callRaw("listSandboxCheckpoints", request, options),
+    deleteCheckpoint: (request: MethodInput<"deleteSandboxCheckpoint">, options?: MethodOptions<"deleteSandboxCheckpoint">) => this._callRaw("deleteSandboxCheckpoint", request, options),
+    restoreCheckpoint: (request: MethodInput<"restoreSandboxCheckpoint">, options?: MethodOptions<"restoreSandboxCheckpoint">) => this._callRaw("restoreSandboxCheckpoint", request, options),
+    getBackupSettings: (request: MethodInput<"getSandboxBackupSettings">, options?: MethodOptions<"getSandboxBackupSettings">) => this._callRaw("getSandboxBackupSettings", request, options),
+    updateBackupPolicy: (request: MethodInput<"updateSandboxBackupPolicy">, options?: MethodOptions<"updateSandboxBackupPolicy">) => this._callRaw("updateSandboxBackupPolicy", request, options),
+    estimateRecoveryCost: (request: MethodInput<"estimateSandboxRecoveryCost">, options?: MethodOptions<"estimateSandboxRecoveryCost">) => this._callRaw("estimateSandboxRecoveryCost", request, options),
+    /** Capture durably before a risky action. Failure or cancellation prevents the action. */
+    withCheckpoint: async <T>(request: MethodInput<"captureSandboxCheckpoint">, action: () => Promise<T>, options?: MethodOptions<"captureSandboxCheckpoint">) => {
+      const initial = await this._callRaw("captureSandboxCheckpoint", request, options);
+      const checkpoint = await waitForRecovery(initial, (operationId) => this._callRaw("getSandboxRecoveryOperation", { operationId }, options), { signal: options?.signal });
+      options?.signal?.throwIfAborted();
+      return { result: await action(), checkpoint };
+    },
     create: (
       request: MethodInput<"createSandbox">,
       options?: MethodOptions<"createSandbox">,

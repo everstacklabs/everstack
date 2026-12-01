@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/semaphore"
@@ -974,6 +975,8 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	}
 
 	instanceConfig := InstanceConfig{
+		Fork:           config.Fork,
+		OwnerRunID:     uuid.NewString(),
 		Image:          image,
 		CPULimit:       config.CPULimit,
 		MemoryMB:       config.MemoryMB,
@@ -1676,6 +1679,8 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	}
 
 	instanceConfig := InstanceConfig{
+		Fork:              config.Fork,
+		OwnerRunID:        uuid.NewString(),
 		Image:             image,
 		CPULimit:          config.CPULimit,
 		MemoryMB:          config.MemoryMB,
@@ -1895,6 +1900,22 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID string, config InstanceConfig) (*Instance, error) {
 	if err := ValidateUserSandboxIdentity(config.SessionID, config.Name); err != nil {
 		return nil, err
+	}
+	if config.OwnerRunID == "" {
+		config.OwnerRunID = uuid.NewString()
+	}
+	if config.Restore != nil {
+		return m.restoreCheckpoint(ctx, sandboxID, config)
+	}
+	if spec := config.Fork; spec != nil {
+		forker, ok := m.backend.(FilesystemForker)
+		if !ok {
+			return nil, ErrUnsupportedBackend
+		}
+		config.OwnerRunID = spec.ChildRunID
+		config.ProvisioningOperationID = spec.OperationID
+		config.Fork = nil
+		return forker.ForkFilesystem(ctx, spec.SourceID, spec.SourceRunID, sandboxID, config, spec.RequireReflink)
 	}
 	return m.backend.Create(ctx, sandboxID, config)
 }

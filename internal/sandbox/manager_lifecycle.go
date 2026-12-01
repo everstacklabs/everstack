@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -444,6 +445,10 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		return nil, err
 	}
 	savedConfig = &fittedConfig
+	if err := m.prepareWakeIdentity(ctx, sandboxID, savedConfig); err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
+		return nil, err
+	}
 	prevInst := m.findInstanceBySandboxID(sandboxID)
 
 	// Phase 2a: Create new container with same config
@@ -534,6 +539,10 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	}
 
 	// Phase 3: Finalize (reviving → running)
+	configJSON, err := json.Marshal(inst.Config)
+	if err != nil {
+		return nil, err
+	}
 	billingStartedAt := time.Now().UTC()
 	inst.BillingStartedAt = billingStartedAt
 	inst.BillingEndedAt = time.Time{}

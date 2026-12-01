@@ -8,6 +8,44 @@ const baseUrl = getApiBaseUrl()
 const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
 const rpcBase = `${baseUrl}${connectBase}/everstack.agents.v1.AgentsService`
 
+// Int64 values use protobuf JSON decimal strings on the wire.
+export interface RecoveryPoint {
+  id: string; sourceSandboxId: string; kind: string
+  logicalBytes: string; storedBytes: string; createdAt: string; expiresAt: string
+}
+export interface RecoveryOperation {
+  operationId: string; state: string; kind?: string; sandboxId?: string
+  checkpointId?: string; errorCode?: string
+}
+export interface BackupPolicy {
+  enabled: boolean; intervalSeconds: string; retentionSeconds: string
+  maxRecoveryPoints: number; maxStoredBytes: string; maxWorkBytes: string
+  beforeRiskyAction?: boolean; required?: boolean
+}
+export interface BackupSettings {
+  captureEnabled?: boolean; restoreEnabled?: boolean; filesystemForkEnabled?: boolean; runtimeForkEnabled?: boolean
+  shadowBilling: boolean; priceVersion: string; tier: string; policy?: BackupPolicy
+  includedRetainedBytes: string; includedWorkBytes: string; maxRetentionSeconds: string
+  maxRecoveryPoints: number; capturesPerDay: number; maxConcurrentCaptures: number
+  monthlyScanBytes: string; minimumIntervalSeconds?: string; lastPolicyError?: string
+}
+export interface RecoveryEstimate {
+  priceVersion: string; shadow: boolean; storageUsd: string; workUsd: string
+  totalUsd: string; chargeUsd: string; retainedByteSeconds: string
+  materializedBytes: string; restoredBytes: string; scannedBytes: string; periodStart: string
+}
+export const sandboxRecovery = {
+  settings: (sandboxId: string) => connectRPC<{ sandboxId: string }, BackupSettings>('GetSandboxBackupSettings', { sandboxId }),
+  list: async (sandboxId: string) => (await connectRPC<{ sandboxId: string }, { checkpoints?: RecoveryPoint[] }>('ListSandboxCheckpoints', { sandboxId })).checkpoints ?? [],
+  capture: (sandboxId: string, idempotencyKey: string) => connectRPC<unknown, RecoveryOperation>('CaptureSandboxCheckpoint', { sandboxId, idempotencyKey }),
+  fork: (sandboxId: string, idempotencyKey: string, name: string) => connectRPC<unknown, RecoveryOperation>('ForkSandbox', { sandboxId, idempotencyKey, name, mode: 'filesystem' }),
+  restore: (checkpointId: string, idempotencyKey: string, name: string) => connectRPC<unknown, RecoveryOperation>('RestoreSandboxCheckpoint', { checkpointId, idempotencyKey, name }),
+  operation: (operationId: string) => connectRPC<unknown, RecoveryOperation>('GetSandboxRecoveryOperation', { operationId }),
+  delete: (checkpointId: string) => connectRPC<unknown, object>('DeleteSandboxCheckpoint', { checkpointId }),
+  policy: (sandboxId: string, policy: BackupPolicy) => connectRPC<unknown, BackupSettings>('UpdateSandboxBackupPolicy', { sandboxId, policy }),
+  estimate: () => connectRPC<object, RecoveryEstimate>('EstimateSandboxRecoveryCost', {}),
+}
+
 // ─── Types ──────────────────────────────────────────────────────────
 
 export interface SandboxOverview {

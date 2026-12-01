@@ -65,16 +65,17 @@ const (
 // SandboxConfig is parsed from an agent definition's config JSONB.
 // Mirrors the pattern from tools.ParseSpawnConfig.
 type SandboxConfig struct {
-	Enabled        bool              `json:"enabled"`
-	Image          string            `json:"image"`
-	CPULimit       float64           `json:"cpu_limit"`
-	MemoryMB       int64             `json:"memory_mb"`
-	DiskMB         int64             `json:"disk_mb"`
-	TimeoutSeconds int               `json:"timeout_seconds"`
-	NetworkMode    string            `json:"network_mode"`
-	AllowedHosts   []string          `json:"allowed_hosts"`
-	EnvVars        map[string]string `json:"env_vars"`
-	Tools          []string          `json:"tools"`
+	Fork           *FilesystemForkSpec `json:"filesystem_fork,omitempty"`
+	Enabled        bool                `json:"enabled"`
+	Image          string              `json:"image"`
+	CPULimit       float64             `json:"cpu_limit"`
+	MemoryMB       int64               `json:"memory_mb"`
+	DiskMB         int64               `json:"disk_mb"`
+	TimeoutSeconds int                 `json:"timeout_seconds"`
+	NetworkMode    string              `json:"network_mode"`
+	AllowedHosts   []string            `json:"allowed_hosts"`
+	EnvVars        map[string]string   `json:"env_vars"`
+	Tools          []string            `json:"tools"`
 	// IdleRetentionSeconds overrides the plan-tier retention when > 0.
 	// A value of -1 means no expiration (sandbox lives until manually destroyed).
 	// When 0 (default), the manager resolves retention from the tenant's plan tier.
