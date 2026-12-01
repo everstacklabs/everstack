@@ -6,6 +6,8 @@ import (
 	"io"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	"github.com/google/uuid"
 )
@@ -53,10 +55,20 @@ func (w *Worker) Run(ctx context.Context, onError func(error)) {
 }
 
 func (w *Worker) Process(ctx context.Context, op *Operation) error {
+	// A queued capture is a new unit of work. Re-read its persisted instance's
+	// policy rather than inheriting the scheduler's earlier decision.
+	policyID := op.TenantID
+	if op.InstanceID != "" {
+		policyID = op.InstanceID
+	}
+	ctx = contextkeys.WithTenantID(retention.WithoutPolicy(ctx), policyID)
 	job, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	var scanned int64
 	process := func() error {
+		if retention.Enabled(job) {
+			return retention.ErrContentPersistence
+		}
 		// Recover a completed upload after a worker crash without recapturing
 		// a different point in time under the same operation ID.
 		m, err := w.Store.GetFilesystemCheckpoint(job, op.TenantID, op.ID)

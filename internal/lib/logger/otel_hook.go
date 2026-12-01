@@ -100,7 +100,10 @@ func (h *OTELHook) Fire(entry *logrus.Entry) error {
 	record.SetBody(otellog.StringValue(entry.Message))
 	record.AddAttributes(attrs...)
 
-	ctx := context.Background()
+	ctx := entry.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	h.logger.Emit(ctx, record)
 
 	return nil

@@ -11,6 +11,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -253,7 +254,7 @@ func (m *LoopManager) ExecuteToolLoop(
 	execCtx *ExecutionContext,
 	response *gateway.ChatCompletionResponse,
 ) ([]gateway.Message, error) {
-	if !m.IsEnabled() {
+	if retention.Enabled(ctx) || !m.IsEnabled() {
 		return nil, nil
 	}
 
@@ -316,7 +317,7 @@ func (m *LoopManager) ExecuteToolLoop(
 
 // BuildToolDefinitions builds tool definitions from registered functions for a tenant.
 func (m *LoopManager) BuildToolDefinitions(ctx context.Context, tenantID string, functionNames []string) ([]gateway.ToolDefinition, error) {
-	if !m.IsEnabled() {
+	if retention.Enabled(ctx) || !m.IsEnabled() {
 		return nil, nil
 	}
 
@@ -365,7 +366,7 @@ func (m *LoopManager) BuildToolDefinitions(ctx context.Context, tenantID string,
 // ListEnabledFunctionNames returns all enabled function names for a tenant.
 // Used by the workflow engine to auto-discover available tools.
 func (m *LoopManager) ListEnabledFunctionNames(ctx context.Context, tenantID string) ([]string, error) {
-	if !m.IsEnabled() {
+	if retention.Enabled(ctx) || !m.IsEnabled() {
 		return nil, nil
 	}
 	return m.invoker.ListEnabledFunctionNames(ctx, tenantID, functioninvoker.SourceTool)

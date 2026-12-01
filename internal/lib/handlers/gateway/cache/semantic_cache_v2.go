@@ -10,6 +10,7 @@ import (
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 // SemanticCacheV2 implements semantic similarity caching using embeddings and Redis
@@ -126,6 +127,9 @@ func (c *SemanticCacheV2) SetTracingHooks(hooks TracingHooks) {
 // missing tenant is a miss; there is no unscoped fallback.
 // Tracing hooks are used to create proper span hierarchy for embedding and search operations.
 func (c *SemanticCacheV2) Get(ctx context.Context, partition, query string) (*CachedResponse, bool) {
+	if retention.Enabled(ctx) {
+		return nil, false
+	}
 	tenantID := TenantFromContext(ctx)
 	if query == "" || partition == "" || tenantID == "" {
 		c.misses.Add(1)
@@ -211,6 +215,9 @@ func (c *SemanticCacheV2) Get(ctx context.Context, partition, query string) (*Ca
 // partition or an authenticated tenant nothing is stored.
 // Tracing hooks are used to create proper span hierarchy for embedding operations.
 func (c *SemanticCacheV2) Put(ctx context.Context, partition, query string, response *CachedResponse) error {
+	if retention.Enabled(ctx) {
+		return nil
+	}
 	if query == "" || response == nil {
 		return fmt.Errorf("query and response are required")
 	}

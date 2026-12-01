@@ -8,8 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
+	"github.com/google/uuid"
 )
 
 // Recorder handles recording scores to ClickHouse
@@ -24,6 +25,9 @@ func NewRecorder(db *sql.DB) *Recorder {
 
 // Record saves a score to the database
 func (r *Recorder) Record(ctx context.Context, score *Score) error {
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	if err := score.Validate(); err != nil {
 		return fmt.Errorf("invalid score: %w", err)
 	}
@@ -105,6 +109,9 @@ func (r *Recorder) Record(ctx context.Context, score *Score) error {
 
 // RecordBatch records multiple scores in a single transaction
 func (r *Recorder) RecordBatch(ctx context.Context, scores []*Score) error {
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	if len(scores) == 0 {
 		return nil
 	}
@@ -360,4 +367,3 @@ func boolToUint8(b *bool) *uint8 {
 	}
 	return &val
 }
-

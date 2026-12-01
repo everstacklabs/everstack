@@ -11,6 +11,7 @@ import (
 	pkgdb "github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/google/uuid"
 )
 
@@ -75,6 +76,9 @@ type Annotation struct {
 }
 
 func (r *Recorder) PutOverlay(ctx context.Context, overlay *Overlay) error {
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	if overlay == nil {
 		return fmt.Errorf("overlay is required")
 	}
@@ -165,6 +169,9 @@ func (r *Recorder) CreateObservations(ctx context.Context, observations []*Obser
 }
 
 func (r *Recorder) insertObservation(ctx context.Context, obs *Observation) error {
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	tenantID := tenantIDFromContext(ctx)
 	if tenantID == "" {
 		return fmt.Errorf("tenant_id is required")
@@ -297,6 +304,9 @@ func (r *Recorder) ListObservationsByID(ctx context.Context, ids []string) ([]*O
 }
 
 func (r *Recorder) CreateAnnotation(ctx context.Context, annotation *Annotation) error {
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	if annotation == nil {
 		return fmt.Errorf("annotation is required")
 	}
