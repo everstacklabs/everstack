@@ -15,6 +15,9 @@ const DataRetentionScope = { ORGANIZATION: 1, INSTANCE: 2 } as const
 vi.mock('@everstack/proto/everstack/config/v1/config_service_pb', () => ({
   DataRetentionScope: { ORGANIZATION: 1, INSTANCE: 2 },
 }))
+// The real loader fetches icons asynchronously and calls back after jsdom is
+// torn down, which fails the run even when every assertion passes.
+vi.mock('@iconify/react', () => ({ Icon: () => null }))
 vi.mock('@/server/gateway-config', () => ({
   getDataRetention: () => getDataRetention(),
   updateDataRetention: (...args: unknown[]) => updateDataRetention(...args),
