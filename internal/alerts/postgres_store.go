@@ -234,6 +234,20 @@ func (s *PostgresStore) ListNotificationTargets(ctx context.Context, tenantID st
 
 // ─── AlertEvent Operations ───────────────────────────────────────────
 
+// alertEventColumns is the explicit column list every alert_events read
+// uses. Never SELECT * here: sqlx refuses a row with a column the struct has
+// no field for, so a pod still running during a rolling deploy would fail
+// every events read the moment a migration adds a column. Listing columns
+// lets a new column ship without breaking the release before it.
+const alertEventColumns = `id, tenant_id, alert_rule_id, status, metric_value, threshold,
+	fired_at, acknowledged_at, acknowledged_by, resolved_at, last_notified_at,
+	notification_count, created_at, updated_at`
+
+// alertEventColumnsAs is alertEventColumns qualified with the table alias e.
+const alertEventColumnsAs = `e.id, e.tenant_id, e.alert_rule_id, e.status, e.metric_value, e.threshold,
+	e.fired_at, e.acknowledged_at, e.acknowledged_by, e.resolved_at, e.last_notified_at,
+	e.notification_count, e.created_at, e.updated_at`
+
 func (s *PostgresStore) CreateAlertEvent(ctx context.Context, event *AlertEventRecord) error {
 	query := `
 		INSERT INTO alert_events (
@@ -249,7 +263,7 @@ func (s *PostgresStore) CreateAlertEvent(ctx context.Context, event *AlertEventR
 
 func (s *PostgresStore) GetActiveEventForRule(ctx context.Context, ruleID string) (*AlertEventRecord, error) {
 	var event AlertEventRecord
-	query := `SELECT * FROM alert_events WHERE alert_rule_id = $1 AND status IN ('firing', 'acknowledged') ORDER BY fired_at DESC LIMIT 1`
+	query := `SELECT ` + alertEventColumns + ` FROM alert_events WHERE alert_rule_id = $1 AND status IN ('firing', 'acknowledged') ORDER BY fired_at DESC LIMIT 1`
 	if err := s.db.GetContext(ctx, &event, query, ruleID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -300,10 +314,10 @@ func (s *PostgresStore) ListAlertEvents(ctx context.Context, tenantID string, ru
 		limit = 50
 	}
 	fetchQ := fmt.Sprintf(`
-		SELECT e.*, r.name as alert_rule_name, r.severity as rule_severity
+		SELECT %s, r.name as alert_rule_name, r.severity as rule_severity
 		FROM alert_events e
 		LEFT JOIN alert_rules r ON r.id = e.alert_rule_id
-		%s ORDER BY e.fired_at DESC LIMIT $%d OFFSET $%d`, where, argIdx, argIdx+1)
+		%s ORDER BY e.fired_at DESC LIMIT $%d OFFSET $%d`, alertEventColumnsAs, where, argIdx, argIdx+1)
 	args = append(args, limit, offset)
 
 	var events []*AlertEventWithRule
