@@ -72,7 +72,7 @@ export function issuePath(fingerprint: string): string {
 export function alertTimelineText(action: string, ruleName: string): string {
   const what =
     action === 'regressed' ? 'a regression alert' : action === 'spike' ? 'a spike alert' : action === 'new' ? 'a new issue alert' : 'an alert'
-  return ruleName ? `sent ${what} through ${ruleName}` : `sent ${what}`
+  return ruleName ? `sent the ${ruleName} alert` : `sent ${what}`
 }
 
 /** Spike windows the console offers, in seconds. */

@@ -36,9 +36,9 @@ describe('issue alerts', () => {
   })
 
   it('words timeline entries', () => {
-    expect(alertTimelineText('new', 'New issue')).toBe('sent a new issue alert through New issue')
+    expect(alertTimelineText('new', 'New issue')).toBe('sent the New issue alert')
     expect(alertTimelineText('regressed', '')).toBe('sent a regression alert')
-    expect(alertTimelineText('spike', 'Issue spiking')).toBe('sent a spike alert through Issue spiking')
+    expect(alertTimelineText('spike', 'Issue spiking')).toBe('sent the Issue spiking alert')
   })
 
   it('parses a spike threshold', () => {

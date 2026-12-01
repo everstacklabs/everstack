@@ -32,7 +32,7 @@ describe('timelineText', () => {
 
   it('names the rule an alert entry went out through', () => {
     expect(timelineText({ ...base, kind: TimelineKind.ALERT, action: 'spike', alertRuleName: 'Issue spiking' })).toBe(
-      'sent a spike alert through Issue spiking',
+      'sent the Issue spiking alert',
     )
     expect(isDerived({ kind: TimelineKind.ALERT })).toBe(false)
   })

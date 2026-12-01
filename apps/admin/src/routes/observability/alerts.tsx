@@ -445,9 +445,9 @@ function RulesTab() {
                                 <Iconify.Icon icon="solar:bell-linear" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No alert rules found</h3>
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No metric alert rules yet</h3>
                         <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Click "Seed Built-in Rules" to get started with pre-configured alert rules.
+                            Click "Seed Built-in Rules" for pre-configured error rate, latency and cost alerts, or create your own.
                         </p>
                     </div>
                 ) : 'No rules match this category.'}
@@ -724,9 +724,15 @@ function IssueEventRow({ event, headline, severity }: { event: AlertEvent; headl
                     </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px] text-white/45 light:text-black/45">
-                    <span>{headline}</span>
-                    <span className="text-white/25 light:text-black/25">·</span>
+                    {headline.toLowerCase() !== (event.alertRuleName || headline).toLowerCase() && (
+                        <>
+                            <span>{headline}</span>
+                            <span className="text-white/25 light:text-black/25">·</span>
+                        </>
+                    )}
                     <span className="font-mono text-white/60 light:text-black/60">{issueEventCount(event.metricValue)}</span>
+                    <span className="text-white/25 light:text-black/25">·</span>
+                    <span>issue <span className="font-mono text-white/60 light:text-black/60">{event.issueFingerprint.slice(0, 8)}</span></span>
                     {!sent && (
                         <>
                             <span className="text-white/25 light:text-black/25">·</span>
