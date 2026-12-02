@@ -1,3 +1,4 @@
+import { isSpanError, isSpanOk } from '@/utils/span-status'
 import { useQuery } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { getTraceTree } from '@/server/traces'
@@ -127,9 +128,9 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
     }
 
     const statusBadgeVariant =
-        span.statusCode?.toUpperCase() === 'ERROR'
+        isSpanError(span.statusCode)
             ? 'error'
-            : span.statusCode?.toUpperCase() === 'OK'
+            : isSpanOk(span.statusCode)
                 ? 'success'
                 : 'default'
 
@@ -312,9 +313,9 @@ function FlatSpanRow({
     const navigate = Route.useNavigate()
     const displayConfig = getSpanDisplayConfig(span)
     const statusBadgeVariant =
-        span.statusCode?.toUpperCase() === 'ERROR'
+        isSpanError(span.statusCode)
             ? 'error'
-            : span.statusCode?.toUpperCase() === 'OK'
+            : isSpanOk(span.statusCode)
                 ? 'success'
                 : 'default'
 
@@ -634,14 +635,19 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
 
         return (
             <div className="py-2">
-                <SpanNode
-                    node={treeRoot}
-                    totalDuration={totalDuration}
-                    depth={0}
-                    expandedMap={expandedMap}
-                    onExpandedChange={handleExpandedChange}
-                    hoveredSpanId={hoveredSpanId}
-                />
+                {/* Empty span ID marks an invisible parent of disconnected roots. */}
+                {(treeRoot.span.spanId ? [treeRoot] : treeRoot.children).map((root, i, roots) => (
+                    <SpanNode
+                        key={root.span?.spanId ?? i}
+                        node={root}
+                        totalDuration={totalDuration}
+                        depth={0}
+                        isLast={i === roots.length - 1}
+                        expandedMap={expandedMap}
+                        onExpandedChange={handleExpandedChange}
+                        hoveredSpanId={hoveredSpanId}
+                    />
+                ))}
             </div>
         )
     }

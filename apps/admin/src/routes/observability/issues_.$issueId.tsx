@@ -1,3 +1,4 @@
+import { isSpanError, isSpanOk } from '@/utils/span-status'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -190,8 +191,8 @@ function Breadcrumbs({ crumbs }: { crumbs: SpanCrumb[] }) {
   return (
     <div className="divide-y divide-brand-main-800/50">
       {crumbs.map((c, i) => {
-        const isErr = c.statusCode?.toLowerCase().includes('error')
-        const ok = c.statusCode?.toLowerCase() === 'ok'
+        const isErr = isSpanError(c.statusCode)
+        const ok = isSpanOk(c.statusCode)
         const d = tsToDate(c.timestamp)
         return (
           <div key={`${c.spanId}-${i}`} className="flex items-start gap-2.5 px-3 py-2">
@@ -224,7 +225,7 @@ function TracePreview({ crumbs, onOpen }: { crumbs: SpanCrumb[]; onOpen: () => v
     const spans = crumbs
       .map((c) => {
         const start = tsToDate(c.timestamp)?.getTime() ?? 0
-        return { name: c.name, start, dur: Math.max(c.durationMs, 0.5), err: !!c.statusCode?.toLowerCase().includes('error') }
+        return { name: c.name, start, dur: Math.max(c.durationMs, 0.5), err: isSpanError(c.statusCode) }
       })
       .filter((s) => s.start > 0)
     if (!spans.length) return []
