@@ -79,6 +79,8 @@ func TestCLIBearerSurfaceAdmitsOnlyTheListedProcedures(t *testing.T) {
 		// only if that decision changes.
 		"/everstack.config.v1.ConfigService/GetDataRetention",
 		"/everstack.config.v1.ConfigService/UpdateDataRetention",
+		"/everstack.org.v1.OrganizationService/GetOrganizationDataPolicy",
+		"/everstack.org.v1.OrganizationService/UpdateOrganizationDataPolicy",
 		// Never the billing service.
 		"/everstack.billing.v1.BillingService/GetSubscription",
 		// Exact match only: no prefix, suffix or case tricks.

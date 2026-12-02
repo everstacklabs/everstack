@@ -181,7 +181,22 @@ func (s *Store) Settings(ctx context.Context) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	userID := sessionUserID(ctx)
+	return s.settingsFor(ctx, scope, sessionUserID(ctx))
+}
+
+// OrganizationSettings is the management read for an organization's own
+// policy, for a caller that has already verified a signed-in person and
+// names the organization explicitly: the auth service, which serves the
+// cloud app and has no instance in scope. Membership is still read from the
+// database here; the caller's word is not an authorization source.
+func (s *Store) OrganizationSettings(ctx context.Context, organizationID, userID string) (Settings, error) {
+	if s == nil || s.db == nil || organizationID == "" {
+		return Settings{}, ErrScope
+	}
+	return s.settingsFor(ctx, Scope{OrganizationID: organizationID}, userID)
+}
+
+func (s *Store) settingsFor(ctx context.Context, scope Scope, userID string) (Settings, error) {
 	if userID == "" {
 		return Settings{}, ErrMember
 	}
@@ -217,39 +232,62 @@ func (s *Store) Update(ctx context.Context, organization bool, enabled bool, ver
 	} else if instanceID == "" {
 		return Settings{}, ErrScope
 	}
+	if err := s.write(ctx, scope.OrganizationID, instanceID, userID, enabled, version); err != nil {
+		return Settings{}, err
+	}
+	return s.settingsFor(ctx, scope, userID)
+}
+
+// UpdateOrganization changes an organization's own policy for a caller that
+// names the organization and the verified person explicitly (see
+// OrganizationSettings). It runs the same owner recheck, compare-and-swap and
+// audit write as Update, so the two entry points cannot drift apart.
+func (s *Store) UpdateOrganization(ctx context.Context, organizationID, userID string, enabled bool, version int64) (Settings, error) {
+	if s == nil || s.db == nil || organizationID == "" {
+		return Settings{}, ErrScope
+	}
+	if err := s.write(ctx, organizationID, "", userID, enabled, version); err != nil {
+		return Settings{}, err
+	}
+	return s.settingsFor(ctx, Scope{OrganizationID: organizationID}, userID)
+}
+
+// write is the single place a policy row changes. instanceID "" is the
+// organization policy.
+func (s *Store) write(ctx context.Context, organizationID, instanceID, userID string, enabled bool, version int64) error {
+	if userID == "" {
+		return ErrOwner
+	}
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return Settings{}, err
+		return err
 	}
 	defer tx.Rollback()
 	var role string
-	err = tx.GetContext(ctx, &role, `SELECT role FROM everstack.organization_members WHERE organization_id::text = $1 AND user_id::text = $2 FOR SHARE`, scope.OrganizationID, userID)
+	err = tx.GetContext(ctx, &role, `SELECT role FROM everstack.organization_members WHERE organization_id::text = $1 AND user_id::text = $2 FOR SHARE`, organizationID, userID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && role != "owner") {
-		return Settings{}, ErrOwner
+		return ErrOwner
 	}
 	if err != nil {
-		return Settings{}, err
+		return err
 	}
 	var next int64
 	err = tx.GetContext(ctx, &next, `
 		INSERT INTO everstack.data_retention_policies (organization_id, instance_id, enabled, version, updated_by)
 		SELECT $1, $2, $3, 1, $4 WHERE $5::bigint = 0
 		ON CONFLICT (organization_id, instance_id) DO NOTHING
-		RETURNING version`, scope.OrganizationID, instanceID, enabled, userID, version)
+		RETURNING version`, organizationID, instanceID, enabled, userID, version)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.GetContext(ctx, &next, `UPDATE everstack.data_retention_policies SET enabled = $3, version = version + 1, updated_by = $4, updated_at = NOW() WHERE organization_id = $1 AND instance_id = $2 AND version = $5 RETURNING version`, scope.OrganizationID, instanceID, enabled, userID, version)
+		err = tx.GetContext(ctx, &next, `UPDATE everstack.data_retention_policies SET enabled = $3, version = version + 1, updated_by = $4, updated_at = NOW() WHERE organization_id = $1 AND instance_id = $2 AND version = $5 RETURNING version`, organizationID, instanceID, enabled, userID, version)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return Settings{}, ErrVersion
+		return ErrVersion
 	}
 	if err != nil {
-		return Settings{}, err
+		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO everstack.data_retention_audit (organization_id, instance_id, enabled, version, actor_id) VALUES ($1, $2, $3, $4, $5)`, scope.OrganizationID, instanceID, enabled, next, userID); err != nil {
-		return Settings{}, err
+	if _, err = tx.ExecContext(ctx, `INSERT INTO everstack.data_retention_audit (organization_id, instance_id, enabled, version, actor_id) VALUES ($1, $2, $3, $4, $5)`, organizationID, instanceID, enabled, next, userID); err != nil {
+		return err
 	}
-	if err = tx.Commit(); err != nil {
-		return Settings{}, err
-	}
-	return s.Settings(ctx)
+	return tx.Commit()
 }

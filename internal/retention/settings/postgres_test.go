@@ -99,4 +99,53 @@ func TestPostgresRetentionPolicy(t *testing.T) {
 	if err := db.GetContext(ctx, &audits, `SELECT count(*) FROM everstack.data_retention_audit`); err != nil || audits != 5 {
 		t.Fatalf("audits=%d err=%v", audits, err)
 	}
+
+	// The auth service has no instance in scope: it names the organization
+	// and the signed-in person. Its writes land on the row a gateway request
+	// for any instance of that organization resolves.
+	const (
+		org       = "00000000-0000-0000-0000-000000000001"
+		owner     = "00000000-0000-0000-0000-000000000011"
+		memberID  = "00000000-0000-0000-0000-000000000012"
+		strangerA = "00000000-0000-0000-0000-000000000099"
+	)
+	bare := t.Context()
+	current, err := store.OrganizationSettings(bare, org, owner)
+	if err != nil || !current.Organization.Enabled || !current.CanManage {
+		t.Fatalf("organization read %+v %v", current, err)
+	}
+	off, err := store.UpdateOrganization(bare, org, owner, false, current.Organization.Version)
+	if err != nil || off.Organization.Enabled {
+		t.Fatalf("organization disable %+v %v", off, err)
+	}
+	if enabled, err := replica.Resolve(ctx); err != nil || enabled {
+		t.Fatalf("gateway still protected after the organization turned it off: %v %v", enabled, err)
+	}
+	on, err = store.UpdateOrganization(bare, org, owner, true, off.Organization.Version)
+	if err != nil || !on.Organization.Enabled {
+		t.Fatalf("organization enable %+v %v", on, err)
+	}
+	if enabled, err := replica.Resolve(ctx); err != nil || !enabled {
+		t.Fatalf("gateway did not pick up the organization policy: %v %v", enabled, err)
+	}
+	if _, err := store.UpdateOrganization(bare, org, owner, false, off.Organization.Version); !errors.Is(err, ErrVersion) {
+		t.Fatalf("stale organization update %v", err)
+	}
+	for _, actor := range []string{memberID, strangerA, ""} {
+		if _, err := store.UpdateOrganization(bare, org, actor, false, on.Organization.Version); !errors.Is(err, ErrOwner) {
+			t.Fatalf("actor %q changed the organization policy: %v", actor, err)
+		}
+	}
+	if view, err := store.OrganizationSettings(bare, org, memberID); err != nil || view.CanManage || !view.Organization.Enabled {
+		t.Fatalf("member read %+v %v", view, err)
+	}
+	if _, err := store.OrganizationSettings(bare, org, strangerA); !errors.Is(err, ErrMember) {
+		t.Fatalf("non-member read %v", err)
+	}
+	if _, err := store.OrganizationSettings(bare, "", owner); !errors.Is(err, ErrScope) {
+		t.Fatalf("read without an organization %v", err)
+	}
+	if err := db.GetContext(ctx, &audits, `SELECT count(*) FROM everstack.data_retention_audit`); err != nil || audits != 7 {
+		t.Fatalf("audits after organization writes=%d err=%v", audits, err)
+	}
 }
