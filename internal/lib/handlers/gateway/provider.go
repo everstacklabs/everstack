@@ -213,10 +213,24 @@ type Unwrapper interface {
 	Unwrap() Provider
 }
 
+// CapabilityResolver lets a middleware retain its admission checks when an
+// optional capability is discovered through it. target is a nil pointer to the
+// requested interface, for example (*AudioProvider)(nil). handled=true stops
+// traversal even when capability is nil, preserving an explicit denial.
+type CapabilityResolver interface {
+	ResolveCapability(target any) (capability any, handled bool)
+}
+
 // UnwrapTo extracts a capability interface from a provider, unwrapping middleware layers.
 func UnwrapTo[T any](p Provider) (T, bool) {
 	current := p
 	for current != nil {
+		if resolver, ok := current.(CapabilityResolver); ok {
+			if capability, handled := resolver.ResolveCapability((*T)(nil)); handled {
+				t, ok := capability.(T)
+				return t, ok
+			}
+		}
 		if t, ok := current.(T); ok {
 			return t, true
 		}

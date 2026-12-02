@@ -687,21 +687,23 @@ func configFromProto(c *fcpb.SandboxConfig) sandbox.InstanceConfig {
 		return sandbox.InstanceConfig{}
 	}
 	return sandbox.InstanceConfig{
-		Image:          c.Image,
-		CPULimit:       c.CpuLimit,
-		MemoryMB:       c.MemoryMb,
-		DiskMB:         c.DiskMb,
-		TimeoutSeconds: int(c.TimeoutSeconds),
-		NetworkMode:    sandbox.NetworkMode(c.NetworkMode),
-		AllowedHosts:   c.AllowedHosts,
-		EnvVars:        c.EnvVars,
-		WorkDir:        c.WorkDir,
-		TenantID:       c.TenantId,
-		SessionID:      c.SessionId,
-		DNSServers:     c.DnsServers,
-		Name:           c.Name,
-		AgentID:        c.AgentId,
-		SSHEnabled:     c.SshEnabled,
+		OwnerRunID:              c.OwnerRunId,
+		ProvisioningOperationID: c.ProvisioningOperationId,
+		Image:                   c.Image,
+		CPULimit:                c.CpuLimit,
+		MemoryMB:                c.MemoryMb,
+		DiskMB:                  c.DiskMb,
+		TimeoutSeconds:          int(c.TimeoutSeconds),
+		NetworkMode:             sandbox.NetworkMode(c.NetworkMode),
+		AllowedHosts:            c.AllowedHosts,
+		EnvVars:                 c.EnvVars,
+		WorkDir:                 c.WorkDir,
+		TenantID:                c.TenantId,
+		SessionID:               c.SessionId,
+		DNSServers:              c.DnsServers,
+		Name:                    c.Name,
+		AgentID:                 c.AgentId,
+		SSHEnabled:              c.SshEnabled,
 	}
 }
 
@@ -710,6 +712,8 @@ func (s *AgentServer) instanceToProto(inst *sandbox.Instance) *fcpb.SandboxInsta
 		return nil
 	}
 	return &fcpb.SandboxInstance{
+		OwnerRunId:    inst.Config.OwnerRunID,
+		TenantId:      inst.Config.TenantID,
 		Id:            inst.ID,
 		ContainerId:   inst.ContainerID,
 		Status:        string(inst.Status),
@@ -720,4 +724,22 @@ func (s *AgentServer) instanceToProto(inst *sandbox.Instance) *fcpb.SandboxInsta
 		Name:          inst.Name,
 		AgentHealthy:  inst.AgentHealthy,
 	}
+}
+
+func (s *AgentServer) ForkFilesystem(ctx context.Context, req *fcpb.ForkFilesystemRequest) (*fcpb.SandboxInstance, error) {
+	if req == nil || req.Config == nil {
+		return nil, status.Error(codes.InvalidArgument, "fork configuration required")
+	}
+	if err := filesystemDeadline(ctx); err != nil {
+		return nil, err
+	}
+	cfg := configFromProto(req.Config)
+	if err := sandbox.ValidateUserSandboxIdentity(cfg.SessionID, cfg.Name); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	inst, err := s.backend.ForkFilesystem(ctx, req.SourceSandboxId, req.SourceRunId, req.ChildSandboxId, cfg, req.RequireReflink)
+	if err != nil {
+		return nil, err
+	}
+	return s.instanceToProto(inst), nil
 }

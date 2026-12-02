@@ -3,8 +3,10 @@ package executor
 import (
 	"context"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/retention"
 
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/google/uuid"
 )
@@ -28,6 +30,12 @@ func (e *IsolatedExecutor) Mode() ExecutionMode {
 
 // Execute runs the function code using the isolation backend.
 func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContext, config *FunctionConfig, args map[string]interface{}) (*ToolResult, error) {
+	if execCtx != nil && execCtx.TenantID != "" {
+		ctx = contextkeys.WithTenantID(ctx, execCtx.TenantID)
+	}
+	if retention.Enabled(ctx) {
+		return nil, retention.ErrContentPersistence
+	}
 	// Validate configuration
 	if config.Code == "" {
 		return &ToolResult{

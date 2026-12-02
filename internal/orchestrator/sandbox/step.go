@@ -222,6 +222,13 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		next.LifecycleState = StateRunning
 		next.Status = StateRunning
 		if inst != nil {
+			if inst.Config.OwnerRunID != "" {
+				next.Config, err = json.Marshal(inst.Config)
+				if err != nil {
+					return row, err
+				}
+			}
+
 			next.ContainerID = nullable(inst.ContainerID)
 			if !inst.BillingStartedAt.IsZero() {
 				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}
@@ -397,6 +404,12 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		next.LifecycleState = StateRunning
 		next.Status = StateRunning
 		if inst != nil {
+			if inst.Config.TenantID != "" {
+				next.Config, err = json.Marshal(inst.Config)
+				if err != nil {
+					return row, err
+				}
+			}
 			next.ContainerID = nullable(inst.ContainerID)
 			if !inst.BillingStartedAt.IsZero() {
 				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}

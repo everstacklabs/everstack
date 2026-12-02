@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/database"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
+	"github.com/google/uuid"
 )
 
 // ChatCommandHandler handles chat completion commands.
@@ -78,7 +79,7 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 		"error_message": nil,
 	}
 
-	sessionStartedData, _ := json.Marshal(sessionStartedPayload)
+	sessionStartedData, _ := json.Marshal(retention.EventMetadata(ctx, sessionStartedPayload))
 	events = append(events, database.Event{
 		ID:        uuid.New().String(),
 		Type:      "chat.session.started",
@@ -89,6 +90,9 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 
 	// 2. Individual message events
 	for i, msg := range chatCmd.Messages {
+		if retention.Enabled(ctx) {
+			break
+		}
 		messagePayload := map[string]interface{}{
 			"session_id":     chatCmd.ID,
 			"message_index":  i,
@@ -100,7 +104,7 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 			"timestamp":      now.Format(time.RFC3339),
 		}
 
-		messageData, _ := json.Marshal(messagePayload)
+		messageData, _ := json.Marshal(retention.EventMetadata(ctx, messagePayload))
 		events = append(events, database.Event{
 			ID:        uuid.New().String(),
 			Type:      "chat.message.processed",
@@ -120,7 +124,7 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 		"timestamp":       now.Format(time.RFC3339),
 	}
 
-	modelSelectionData, _ := json.Marshal(modelSelectionPayload)
+	modelSelectionData, _ := json.Marshal(retention.EventMetadata(ctx, modelSelectionPayload))
 	events = append(events, database.Event{
 		ID:        uuid.New().String(),
 		Type:      "model.selection.requested",
@@ -152,7 +156,7 @@ func EmitModelNotFoundEvent(ctx context.Context, requestedModel, userID, apiKeyH
 		"error_type":      "model_not_found",
 	}
 
-	payloadData, _ := json.Marshal(payload)
+	payloadData, _ := json.Marshal(retention.EventMetadata(ctx, payload))
 	return database.Event{
 		ID:        uuid.New().String(),
 		Type:      "model.not_found",
@@ -174,7 +178,7 @@ func EmitFallbackTriggeredEvent(ctx context.Context, requestedModel, reason, use
 		"timestamp":       now.Format(time.RFC3339),
 	}
 
-	payloadData, _ := json.Marshal(payload)
+	payloadData, _ := json.Marshal(retention.EventMetadata(ctx, payload))
 	return database.Event{
 		ID:        uuid.New().String(),
 		Type:      "fallback.triggered",
@@ -200,7 +204,7 @@ func EmitFallbackSucceededEvent(ctx context.Context, requestedModel, actualModel
 		"success":           true,
 	}
 
-	payloadData, _ := json.Marshal(payload)
+	payloadData, _ := json.Marshal(retention.EventMetadata(ctx, payload))
 	return database.Event{
 		ID:        uuid.New().String(),
 		Type:      "fallback.succeeded",
@@ -225,7 +229,7 @@ func EmitFallbackFailedEvent(ctx context.Context, requestedModel, reason string,
 		"success":           false,
 	}
 
-	payloadData, _ := json.Marshal(payload)
+	payloadData, _ := json.Marshal(retention.EventMetadata(ctx, payload))
 	return database.Event{
 		ID:        uuid.New().String(),
 		Type:      "fallback.failed",
@@ -251,7 +255,7 @@ func EmitSessionErrorEvent(ctx context.Context, sessionID, requestedModel, error
 		"failed_at":       now.Format(time.RFC3339),
 	}
 
-	payloadData, _ := json.Marshal(payload)
+	payloadData, _ := json.Marshal(retention.EventMetadata(ctx, payload))
 	return database.Event{
 		ID:        uuid.New().String(),
 		Type:      "chat.session.error",

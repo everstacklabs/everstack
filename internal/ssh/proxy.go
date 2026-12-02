@@ -15,7 +15,9 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/time/rate"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
@@ -598,6 +600,9 @@ func (p *Proxy) authorizePublicKeySandbox(
 	scope sandbox.TenantInstanceScope,
 	inst *sandbox.Instance,
 ) (*ssh.Permissions, error) {
+	if retention.Enabled(contextkeys.WithTenantID(ctx, sshKey.TenantID)) {
+		return nil, retention.ErrContentPersistence
+	}
 	if paused, ok := p.pausedTenant(ctx, sshKey.TenantID); ok {
 		p.logSSHAudit("ssh_key_auth_denied",
 			"user", idOrName,
@@ -725,6 +730,11 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 		return nil, errInstancePaused
 	}
 
+	policyCtx := contextkeys.WithTenantID(ctx, scope.TenantID)
+	policyCtx = contextkeys.WithRequestInstanceScope(policyCtx, contextkeys.RequestInstanceScope{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID})
+	if retention.Enabled(policyCtx) {
+		return nil, retention.ErrContentPersistence
+	}
 	inst, lookupErr := p.lookupSandboxByIdentifierInScope(ctx, token.SandboxID, scope.TenantInstance())
 	if lookupErr != nil || inst == nil {
 		p.logSSHAudit("ssh_token_auth_failed",

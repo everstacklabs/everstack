@@ -29,6 +29,8 @@ func New() *cobra.Command {
 	cmd.PersistentFlags().BoolVar(&outputJSON, "json", false, "output JSON")
 
 	cmd.AddCommand(newCreateCmd())
+	cmd.AddCommand(newForkCmd())
+	cmd.AddCommand(newCheckpointsCmd())
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newGetCmd())
 	cmd.AddCommand(newOverviewCmd())

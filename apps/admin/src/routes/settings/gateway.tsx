@@ -1,15 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { ComingSoonRoute } from '@/components/common/coming-soon-route'
+import { DataRetentionPage } from '@/components/settings/retention/data-retention-page'
 
 export const Route = createFileRoute('/settings/gateway')({
-  component: SettingsGatewayPage,
+  component: DataRetentionPage,
 })
-
-function SettingsGatewayPage() {
-  return (
-    <ComingSoonRoute
-      title="Gateway Settings"
-      description="Configure gateway-level defaults and behavior for your instance."
-    />
-  )
-}

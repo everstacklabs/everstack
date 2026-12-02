@@ -511,6 +511,7 @@ var cliBearerOrgAdminProcedures = map[string]bool{
 	// `evs keys create|revoke`.
 	api_keyconnect.ApiKeyServiceCreateApiKeyProcedure: true,
 	api_keyconnect.ApiKeyServiceDeleteApiKeyProcedure: true,
+	api_keyconnect.ApiKeyServiceUpdateApiKeyProcedure: true,
 }
 
 // orgAdminWriteAllowed is the role check for credential and routing writes,

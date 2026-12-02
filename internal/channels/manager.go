@@ -11,7 +11,9 @@ import (
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -514,6 +516,10 @@ func (m *ChannelManager) stopConnector(channelConfigID string) {
 // handleMessage is called by connectors when they receive a platform message.
 // It resolves the message to a session and routes it to the agent runtime.
 func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) error {
+	ctx = contextkeys.WithTenantID(ctx, msg.TenantID)
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	m.mu.RLock()
 	ac, ok := m.connectors[msg.ChannelConfigID]
 	m.mu.RUnlock()

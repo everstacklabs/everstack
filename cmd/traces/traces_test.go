@@ -229,3 +229,23 @@ func executeTraces(t *testing.T, apiURL string, ctx context.Context, args ...str
 	err := root.ExecuteContext(ctx)
 	return stdout.String(), stderr.String(), err
 }
+
+func TestPrintSpanTreeSkipsSyntheticNodesWithoutIndentingChildren(t *testing.T) {
+	for _, syntheticSpan := range []*tracesv1.Span{nil, {TraceId: "trace", StatusCode: "UNSET"}} {
+		var out bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&out)
+		root := &tracesv1.SpanTreeNode{Span: syntheticSpan, Children: []*tracesv1.SpanTreeNode{
+			{Span: &tracesv1.Span{SpanId: "late", SpanName: "second", StatusCode: "OK", Duration: int64(time.Second), Timestamp: timestamppb.New(time.Unix(2, 0))}},
+			{Span: &tracesv1.Span{SpanId: "early", SpanName: "first", StatusCode: "OK", Duration: int64(time.Second), Timestamp: timestamppb.New(time.Unix(1, 0))}, Children: []*tracesv1.SpanTreeNode{
+				{Span: &tracesv1.Span{}, Children: []*tracesv1.SpanTreeNode{
+					{Span: &tracesv1.Span{SpanId: "child", SpanName: "nested", StatusCode: "OK", Duration: int64(time.Second)}},
+				}},
+			}},
+		}}
+		printSpanTree(cmd, root, "", false)
+		if want := "first  1s  OK\n  nested  1s  OK\nsecond  1s  OK\n"; out.String() != want {
+			t.Fatalf("tree output = %q, want %q", out.String(), want)
+		}
+	}
+}

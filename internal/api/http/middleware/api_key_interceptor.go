@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"net/http"
 	"strconv"
 	"strings"
@@ -98,6 +99,7 @@ const sessionCacheTTL = sessionlive.MaxCacheTTL
 
 // WithAPIKeyValidation wraps an http.Handler with API key validation
 func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler {
+	protected := retention.WrapHTTP(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
@@ -131,7 +133,13 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"path":           path,
 					"correlation_id": correlationID,
 				}).Debug("Bypassing API key validation per policy")
-				next.ServeHTTP(w, r)
+				if anonHosting {
+					// Anonymous publication still belongs to this local instance.
+					// It must not bypass the instance's content-persistence policy.
+					protected.ServeHTTP(w, r)
+				} else {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 		}
@@ -156,7 +164,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				}
 				r = r.WithContext(ctx)
 			}
-			next.ServeHTTP(w, r)
+			protected.ServeHTTP(w, r)
 			return
 		}
 
@@ -175,7 +183,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				auth := i.resolveSession(r.Context(), cookie.Value)
 				if auth.valid {
 					r = applySessionAuth(r, auth)
-					next.ServeHTTP(w, r)
+					protected.ServeHTTP(w, r)
 					return
 				}
 				sessionUnavailable = sessionUnavailable || auth.unavailable
@@ -206,7 +214,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				ctx = database.WithTenantSchema(ctx, tid)
 			}
 			r = r.WithContext(ctx)
-			next.ServeHTTP(w, r)
+			protected.ServeHTTP(w, r)
 			return
 		}
 
@@ -350,7 +358,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					return
 				}
 				r = r.WithContext(authCtx)
-				next.ServeHTTP(w, r)
+				protected.ServeHTTP(w, r)
 				return
 			}
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
@@ -467,7 +475,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		}).Debug("API key validation profiling (cache miss)")
 
 		// Call the next handler
-		next.ServeHTTP(w, r)
+		protected.ServeHTTP(w, r)
 	})
 }
 
