@@ -16,6 +16,11 @@ service FirecrackerAgent {
   // CreateSandbox provisions a new Firecracker microVM.
   rpc CreateSandbox(CreateSandboxRequest) returns (SandboxInstance);
 
+  // Cold-boot a tenant-owned filesystem copy with fresh identity, in quarantine.
+  rpc ForkFilesystem(ForkFilesystemRequest) returns (SandboxInstance);
+  rpc ExportFilesystem(ExportFilesystemRequest) returns (stream SnapshotChunk);
+  rpc ImportFilesystem(stream ImportFilesystemChunk) returns (SandboxInstance);
+
   // Exec runs a command inside a running microVM.
   rpc Exec(ExecRequest) returns (ExecResult);
 
@@ -132,6 +137,8 @@ message SandboxConfig {
   string name = 13;
   string agent_id = 14;
   bool ssh_enabled = 15;
+  string owner_run_id = 16;
+  string provisioning_operation_id = 17;
 }
 
 message SandboxInstance {
@@ -155,6 +162,8 @@ message SandboxInstance {
   // Deny-mode Firecracker) the field is always true — those code paths
   // have their own health stories that don't map onto this signal.
   bool agent_healthy = 9;
+  string owner_run_id = 10;
+  string tenant_id = 11;
 }
 
 message DestroySandboxRequest {
@@ -536,4 +545,27 @@ message ReportRootfsReferencesRequest {
   // because its executor image is not configured. While any unexpired
   // report is unknown the agent's GC keeps every tag image.
   bool unknown = 3;
+}
+
+message ForkFilesystemRequest {
+  string source_sandbox_id = 1;
+  string source_run_id = 2;
+  string child_sandbox_id = 3;
+  SandboxConfig config = 4;
+  bool require_reflink = 5;
+}
+
+message ExportFilesystemRequest {
+ string sandbox_id = 1;
+ string tenant_id = 2;
+ string source_run_id = 3;
+ int64 max_bytes = 4;
+}
+message ImportFilesystemChunk {
+ // The first frame supplies all metadata; subsequent frames contain data only.
+ string sandbox_id = 1;
+ SandboxConfig config = 2;
+ int64 size_bytes = 3;
+ string sha256 = 4;
+ bytes data = 5;
 }

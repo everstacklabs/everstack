@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 // EnhancedRecorder records observations with full metadata including workflow, performance, and resource metrics
@@ -101,6 +102,9 @@ type WorkflowContext struct {
 
 // RecordObservation records a complete observation with all enhanced data
 func (r *EnhancedRecorder) RecordObservation(ctx context.Context, obs *ObservationRecord) error {
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	// Start a transaction to ensure atomicity
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {

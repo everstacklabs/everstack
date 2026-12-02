@@ -74,6 +74,8 @@ func (h *ListSessionsHandler) Handle(ctx context.Context, q query.Query) (interf
 		orderBy = "first_trace_at DESC"
 	}
 
+	orderBy += ", session_id ASC"
+
 	limit := listQuery.Limit
 	if limit <= 0 {
 		limit = 50

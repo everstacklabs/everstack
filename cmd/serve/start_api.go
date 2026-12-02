@@ -127,6 +127,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/retention"
+	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
@@ -338,7 +340,7 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 
 // stdLogger returns a stdlib logger backed by our logger
 func stdLogger() *log.Logger {
-	l := log.New(os.Stderr, "proxy ", log.LstdFlags)
+	l := log.New(logger.RetentionWriter(os.Stderr), "proxy ", log.LstdFlags)
 	return l
 }
 
@@ -745,6 +747,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// (services-deployment.yaml uses the same secret). Fall back to
 	// the primary pool when unset so single-binary CE deployments —
 	// where both DBs collapse to one — still work.
+	var retentionPolicyDB *sqlx.DB
 	if platformDSN := strings.TrimSpace(os.Getenv("EVS_PLATFORM_DSN")); platformDSN != "" {
 		platformConn, platformErr := database.Open(ctx, database.Config{
 			Type: database.TypePostgres,
@@ -754,8 +757,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithError(platformErr).Warn("cookie_session_auth: EVS_PLATFORM_DSN open failed, falling back to primary pool")
 		} else if platformConn != nil && platformConn.RW != nil {
 			cookieSessionAuthDB = platformConn.RW
+			retentionPolicyDB = platformConn.RW
 			logger.Info("cookie_session_auth: using platform DB for cloud session lookups")
 		}
+	} else if initRes != nil && initRes.Primary != nil {
+		retentionPolicyDB = initRes.Primary.RW
 	}
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		globalActivityRecorder = activity.New(initRes.Primary.RW)
@@ -768,6 +774,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
+	}
+
+	// Owner-managed policy is read from shared platform metadata. Each request
+	// resolves its own organization/instance; no tenant policy is global state.
+	var retentionStore *retentionsettings.Store
+	if initRes != nil && initRes.Primary != nil {
+		// A configured but unavailable platform DB must never fall back to an
+		// empty policy table in the tenant DB. A nil policy DB fails closed.
+		retentionStore = retentionsettings.NewStore(retentionPolicyDB, initRes.Primary.RW, managedGateway)
+		retention.SetResolver(retentionStore.Resolve, retentionStore.AnyEnabled)
+		logger.InstallRetentionLogging()
+	}
+	if router != nil {
+		router.Use(middleware.WrapResolvedHTTP)
 	}
 
 	// Managed gateways never receive tenant config, so until now every
@@ -1685,7 +1705,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	globalShutdownDrainTimeout = shutdownDrainTimeoutFromConfig(config)
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
-	serviceRegistry := registry.New()
+	serviceRegistry, cliDeviceTokens := newGatewayServiceRegistry(config, embeddedDefaults, cookieSessionAuthDB)
 	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
 	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
 	// still serves other people's tenants. Keying it off sharedMode alone left
@@ -1701,7 +1721,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
 		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
 	}
-	serviceRegistry.SetCLIAuthorizationDB(cookieSessionAuthDB)
 	apis.SetRegistry(serviceRegistry)
 
 	if err := apis.RegisterService(ctx, everstackv1.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
@@ -1963,6 +1982,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize config validation service: %w", err)
 		}
+		cfgServer.SetRetentionStore(retentionStore)
 		if err := apis.RegisterService(ctx, cfgServer); err != nil {
 			return nil, err
 		}
@@ -1987,12 +2007,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if err := apis.RegisterService(ctx, onboardingServer); err != nil {
 		return nil, err
 	}
-
-	cliDeviceTokens := newCLIDeviceTokenManager(
-		config,
-		embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil,
-	)
-	serviceRegistry.SetCLIDeviceTokenManager(cliDeviceTokens)
 
 	// Register CLI gRPC service (evs push/sandbox/whoami)
 	var cliServer *clisvc.CLIServer
@@ -2417,6 +2431,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				} else {
 					sandboxMgr.SetSnapshotStore(snapshot.NewFromObjectStore(objectStore, bucket))
 					sandboxMgr.StartSnapshotGC()
+					sandboxMgr.StartRecovery(ctx)
 					logger.WithFields("bucket", bucket, "workspace_max_bytes", sandboxMgr.WorkspaceMaxBytes()).
 						Info("sandbox: R2 snapshot store enabled; sleeping workspaces are persisted to object storage")
 
@@ -4097,6 +4112,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Auth Service proxy for managed (cloud) instances.
 	// Proxies browser auth, OAuth PKCE, and AuthService RPCs to the auth service.
 	// OAuth callbacks therefore set cookies on the instance's domain.
+	var cliAuthIssuer http.Handler
 	if authServiceURL := os.Getenv("EVS_AUTH_SERVICE_URL"); authServiceURL != "" {
 		authTarget, err := url.Parse(authServiceURL)
 		if err != nil {
@@ -4127,7 +4143,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				req.Host = authTarget.Host
 			}
 			authProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
-				logger.WithFields("path", r.URL.Path, "error", e.Error()).Error("auth proxy error")
+				// Transport errors can contain OAuth query parameters. Log only
+				// the route, never an authorization code or other credential.
+				logger.WithFields("path", r.URL.Path).Error("auth proxy error")
 				http.Error(w, "Auth service unavailable", http.StatusBadGateway)
 			}
 
@@ -4137,6 +4155,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			authHTTPHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				authProxy.ServeHTTP(w, r)
 			})
+			cliAuthIssuer = authHTTPHandler
 			router.PathPrefix("/api/auth/").Handler(authHTTPHandler)
 			router.PathPrefix("/oauth/").Handler(authHTTPHandler)
 			router.Handle("/.well-known/oauth-authorization-server", authHTTPHandler)
@@ -4148,6 +4167,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithFields("url", authServiceURL).Info("Auth service proxy registered for managed instance")
 		}
 	}
+	// A later proxy route cannot replace an earlier builtin route. Keep CLI
+	// authorization on the cloud issuer without rerouting instance sessions.
+	router.Use(managedCLIAuthRouting(managedGateway, cliAuthIssuer))
 
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
 	// or EVS_UI_DIST if provided, with index.html fallback for client routes.

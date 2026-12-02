@@ -133,6 +133,13 @@ type RouteSeeder interface {
 
 // InstanceConfig defines the resource limits and settings for a sandbox.
 type InstanceConfig struct {
+	Restore *FilesystemRestoreSpec `json:"restore,omitempty"`
+	Fork    *FilesystemForkSpec    `json:"filesystem_fork,omitempty"`
+	// OwnerRunID changes on every cold boot; it binds captures and forks to
+	// the admitted run rather than to a reusable sandbox identifier.
+	OwnerRunID              string `json:"owner_run_id,omitempty"`
+	ProvisioningOperationID string `json:"provisioning_operation_id,omitempty"`
+
 	Image          string            `json:"image"`
 	CPULimit       float64           `json:"cpu_limit"`
 	MemoryMB       int64             `json:"memory_mb"`
@@ -509,4 +516,34 @@ type PortMapping struct {
 	Status        string     `json:"status" db:"status"`
 	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
 	ClosedAt      *time.Time `json:"closed_at,omitempty" db:"closed_at"`
+}
+
+// FilesystemForker creates an independent cold-booted child on the source host.
+type FilesystemForker interface {
+	ForkFilesystem(context.Context, string, string, string, InstanceConfig, bool) (*Instance, error)
+}
+
+type FilesystemForkSpec struct {
+	SourceID       string `json:"source_id"`
+	SourceRunID    string `json:"source_run_id"`
+	RequireReflink bool   `json:"require_reflink"`
+	OperationID    string `json:"operation_id"`
+	ChildRunID     string `json:"child_run_id"`
+}
+
+// FilesystemCheckpointRunner transfers complete disks through bounded streams.
+type FilesystemCheckpointRunner interface {
+	ExportFilesystem(context.Context, string, string, string, int64, io.Writer) error
+	ImportFilesystem(context.Context, string, InstanceConfig, int64, string, io.Reader) (*Instance, error)
+}
+
+// FilesystemRestoreSpec is an internal, one-shot reference authorized by the
+// checkpoint catalog and the child compute reservation transaction.
+type FilesystemRestoreSpec struct{ CheckpointID, OperationID string }
+
+// CheckpointPlacementStore atomically pins a remote import before sending data.
+// Empty proposedTarget reads the current placement; a nonempty target sets it
+// only if still empty. Ambiguous results must never choose a second runner.
+type CheckpointPlacementStore interface {
+	CheckpointPlacement(context.Context, string, string, string, string) (string, error)
 }

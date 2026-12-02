@@ -33,8 +33,8 @@ type ResourceUtilizationQuery struct {
 	GranularityMs int32
 }
 
-func (q *ResourceUtilizationQuery) QueryType() string  { return "GetResourceUtilization" }
-func (q *ResourceUtilizationQuery) Validate() error    { return nil }
+func (q *ResourceUtilizationQuery) QueryType() string { return "GetResourceUtilization" }
+func (q *ResourceUtilizationQuery) Validate() error   { return nil }
 
 // ResourceMetricsData holds a single resource snapshot. Pointers so we can leave
 // fields unset when the underlying value is null.
@@ -80,8 +80,9 @@ func (h *ResourceUtilizationHandler) Handle(ctx context.Context, q query.Query) 
 	}
 	bucketSeconds := float64(granularityMs) / 1000.0
 
-	conditions := []string{"rm.TraceId = ?", "ot.TraceId = ?", "ot.ResourceAttributes['tenant.id'] = ?"}
-	args := []interface{}{ruQuery.TraceID, ruQuery.TraceID, tenantID}
+	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+	conditions := []string{"rm.TraceId = ?"}
+	args := []interface{}{ruQuery.TraceID}
 	if ruQuery.FromTime != nil {
 		conditions = append(conditions, "rm.Timestamp >= ?")
 		args = append(args, *ruQuery.FromTime)
@@ -108,17 +109,18 @@ func (h *ResourceUtilizationHandler) Handle(ctx context.Context, q query.Query) 
 			max(rm.ThreadCount)            AS peak_threads,
 			arrayDistinct(groupArray(rm.ObservationId)) AS observation_ids
 		FROM otel_resource_metrics rm
-		INNER JOIN (SELECT DISTINCT TraceId, ResourceAttributes FROM otel_traces WHERE TraceId = ?) ot
+		INNER JOIN (SELECT DISTINCT TraceId FROM otel_traces WHERE TraceId = ? AND %s) ot
 			ON ot.TraceId = rm.TraceId
 		WHERE %s
 		GROUP BY bucket
 		ORDER BY bucket
 		LIMIT 10000
-	`, bucketSeconds, bucketSeconds, where)
+	`, bucketSeconds, bucketSeconds, tenantClause, where)
 
-	// One extra arg at the start of the prepared query for the otel_traces subquery.
-	bucketArgs := make([]interface{}, 0, len(args)+1)
+	// Scope the otel_traces subquery before joining resource metrics.
+	bucketArgs := make([]interface{}, 0, len(args)+1+len(tenantArgs))
 	bucketArgs = append(bucketArgs, ruQuery.TraceID)
+	bucketArgs = append(bucketArgs, tenantArgs...)
 	bucketArgs = append(bucketArgs, args...)
 
 	rows, err := h.conn.Query(ctx, pointsSQL, bucketArgs...)
@@ -131,9 +133,9 @@ func (h *ResourceUtilizationHandler) Handle(ctx context.Context, q query.Query) 
 	result := &ResourceUtilizationResult{}
 	var (
 		sumMem, sumNetSent, sumNetRecv, sumDiskR, sumDiskW int64
-		sumCpu                                              float64
-		sumThreads                                          int64
-		count                                               int64
+		sumCpu                                             float64
+		sumThreads                                         int64
+		count                                              int64
 	)
 	for rows.Next() {
 		var (

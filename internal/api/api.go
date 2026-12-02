@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"io"
 	"net/http"
 	"sort"
@@ -359,6 +360,7 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 	} else {
 		interceptors = append(interceptors,
 			middleware.NewAPIKeyInterceptor(false), // require API key; adds correlation id and headers per Connect docs
+			retention.Interceptor{},
 			middleware.CallDurationHandler(),
 			middleware.ActivityInterceptor(),
 			middleware.LLMActivityInterceptor(),

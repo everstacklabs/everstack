@@ -7,6 +7,7 @@ import (
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -90,6 +91,7 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 	base := []connect.Interceptor{
 		apiKeyInterceptor,
 		middleware.NewLocalTenantInterceptor(db, r.Managed),
+		retention.Interceptor{},
 	}
 
 	base = append(base,

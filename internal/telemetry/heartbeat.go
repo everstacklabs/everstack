@@ -5,9 +5,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/retention"
+
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // DefaultHeartbeatInterval keeps one span per minute flowing into
@@ -73,7 +75,11 @@ func StartHeartbeat(t *Telemetry, interval time.Duration) (stop func()) {
 // span processor flushes it asynchronously; a short timeout bounds the work
 // in case context decoration ever grows expensive.
 func emitHeartbeat(tracer trace.Tracer, started time.Time, interval time.Duration) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// This platform-owned span contains only the fixed liveness attributes below.
+	// It has no customer context or content and must survive policy resolution
+	// rejecting an unscoped background context. Keep this decision local to the
+	// heartbeat; customer spans still pass through the retention sampler.
+	ctx, cancel := context.WithTimeout(retention.WithPolicy(context.Background(), false), 10*time.Second)
 	defer cancel()
 
 	_, span := tracer.Start(ctx, heartbeatSpanName,

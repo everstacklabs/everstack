@@ -4,6 +4,32 @@ import test from "node:test";
 import { NotFoundError } from "../errors.js";
 import { AgentStream, Agents } from "./agents.js";
 
+test("checkpoint helper refuses failed protection and runs once after durability", async () => {
+  let state = "failed";
+  let actions = 0;
+  const raw = { captureSandboxCheckpoint: async () => ({ operationId: "op", checkpointId: "point", state }) } as unknown as ConstructorParameters<typeof Agents>[0];
+  const agents = new Agents(raw);
+  const request = { sandboxId: "source", idempotencyKey: "key" };
+  const action = async () => ++actions;
+  await assert.rejects(agents.sandboxes.withCheckpoint(request, action), /failed/);
+  assert.equal(actions, 0);
+  state = "completed";
+  const result = await agents.sandboxes.withCheckpoint(request, action);
+  assert.equal(result.result, 1);
+  assert.equal(actions, 1);
+});
+
+test("optional backup policy never retries a failed protected action", async () => {
+  let actions = 0;
+  const raw = {
+    getSandboxBackupSettings: async () => ({ policy: { enabled: true, beforeRiskyAction: true, required: false } }),
+    captureSandboxCheckpoint: async () => { throw new Error("capture unavailable"); },
+  } as unknown as ConstructorParameters<typeof Agents>[0];
+  const agents = new Agents(raw);
+  await assert.rejects(agents.sandboxes.withBackupPolicy("source", "key", async () => { actions++; throw new Error("action failed"); }), /action failed/);
+  assert.equal(actions, 1);
+});
+
 test("agents.definitions.create forwards to createAgent", async () => {
   const calls: string[] = [];
   const response = { ok: true };
