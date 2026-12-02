@@ -135,7 +135,7 @@ function targetTypeLabel(t: number): string {
 
 // ─── Target Multi-Select ────────────────────────────────────────────
 
-function TargetMultiSelect({
+export function TargetMultiSelect({
     targets,
     selected,
     onChange,

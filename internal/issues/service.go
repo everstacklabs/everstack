@@ -292,6 +292,7 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 	if err != nil {
 		return nil, err
 	}
+	s.registryFirstSeen(ctx, tenantID, aggs, p.SDKOnly)
 	fps := make([]string, 0, len(aggs))
 	for _, a := range aggs {
 		fps = append(fps, a.Fingerprint)
@@ -672,6 +673,9 @@ func (s *Service) GetIssue(ctx context.Context, tenantID string, caller Caller, 
 	}
 	var iss Issue
 	if agg != nil {
+		aggs := []IssueAgg{*agg}
+		s.registryFirstSeen(ctx, tenantID, aggs, false)
+		agg = &aggs[0]
 		iss = mergeIssue(*agg, st)
 	} else if st != nil {
 		// Aged out of the window but still tracked: surface the stored state.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/alerts"
@@ -40,6 +41,29 @@ type Server struct {
 	store               alerts.AlertStore
 	evaluator           *alerts.Evaluator
 	serviceInterceptors []connect.Interceptor
+	// gate checks the alerts feature for one call; nil allows every call.
+	gate func(ctx context.Context, procedure string) error
+}
+
+// SetFeatureGate sets the alerts feature check, applied inside every
+// handler after the tenant is known.
+//
+// It runs in the handler, not as a service interceptor, because service
+// interceptors run before the global chain that authenticates the caller
+// (internal/api/api.go registerConnectServer). A plan check there
+// (enterprise.ManagedFeature) would see no verified tenant and refuse every
+// Cloud tenant. In the handler it reads the tenant's own plan on managed
+// gateways and the gateway license elsewhere (CheckWithPlan).
+func (s *Server) SetFeatureGate(gate func(ctx context.Context, procedure string) error) *Server {
+	s.gate = gate
+	return s
+}
+
+func (s *Server) checkGate(ctx context.Context, procedure string) error {
+	if s.gate == nil {
+		return nil
+	}
+	return s.gate(ctx, procedure)
 }
 
 // CreateServer creates a new alerts Server.
@@ -81,7 +105,15 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceCreateAlertRuleProcedure); err != nil {
+		return nil, err
+	}
 	msg := req.Msg
+	// Issue alert rules are the three built-ins only: each extra one would
+	// be another per-issue notification stream to evaluate and send.
+	if strings.HasPrefix(strings.TrimSpace(msg.Metric), alerts.IssueMetricPrefix) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("issue alerts are built in; turn them on in the issue alerts section instead of creating a rule"))
+	}
 
 	filtersJSON := []byte("{}")
 	if msg.Filters != nil {
@@ -107,14 +139,8 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 		Enabled:         msg.Enabled,
 	}
 
-	if err := s.store.CreateAlertRule(ctx, record); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("create alert rule: %w", err))
-	}
-
-	if len(msg.TargetIds) > 0 {
-		if err := s.store.SetRuleTargets(ctx, record.ID, msg.TargetIds); err != nil {
-			logger.WithError(err).Warn("alerts: failed to set rule targets")
-		}
+	if err := s.store.CreateAlertRule(ctx, record, msg.TargetIds...); err != nil {
+		return nil, ruleWriteError(err)
 	}
 
 	logger.WithFields("rule", record.Name).Info("alerts: created alert rule")
@@ -124,6 +150,9 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 func (s *Server) GetAlertRule(ctx context.Context, req *connect.Request[alertspb.GetAlertRuleRequest]) (*connect.Response[alertspb.GetAlertRuleResponse], error) {
 	tenantID, err := requireTenantID(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceGetAlertRuleProcedure); err != nil {
 		return nil, err
 	}
 	record, err := s.store.GetAlertRule(ctx, req.Msg.Id, tenantID)
@@ -142,6 +171,9 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceUpdateAlertRuleProcedure); err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 	existing, err := s.store.GetAlertRule(ctx, msg.Id, tenantID)
 	if err != nil {
@@ -149,6 +181,9 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 	}
 	if existing == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert rule not found"))
+	}
+	if err := validateIssueRuleEdit(existing, msg); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
 	if msg.Name != nil {
@@ -186,14 +221,8 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 		existing.MutedUntil = sql.NullTime{Time: msg.MutedUntil.AsTime(), Valid: true}
 	}
 
-	if err := s.store.UpdateAlertRule(ctx, existing); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
-	if len(msg.TargetIds) > 0 {
-		if err := s.store.SetRuleTargets(ctx, existing.ID, msg.TargetIds); err != nil {
-			logger.WithError(err).Warn("alerts: failed to update rule targets")
-		}
+	if err := s.store.UpdateAlertRule(ctx, existing, msg.TargetIds...); err != nil {
+		return nil, ruleWriteError(err)
 	}
 
 	targetIDs, _ := s.store.GetRuleTargetIDs(ctx, existing.ID)
@@ -203,6 +232,9 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 func (s *Server) DeleteAlertRule(ctx context.Context, req *connect.Request[alertspb.DeleteAlertRuleRequest]) (*connect.Response[alertspb.DeleteAlertRuleResponse], error) {
 	tenantID, err := requireTenantID(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceDeleteAlertRuleProcedure); err != nil {
 		return nil, err
 	}
 	if err := s.store.DeleteAlertRule(ctx, req.Msg.Id, tenantID); err != nil {
@@ -216,6 +248,9 @@ func (s *Server) ListAlertRules(ctx context.Context, req *connect.Request[alerts
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceListAlertRulesProcedure); err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 	var category *string
 	if msg.Category != nil && *msg.Category != alertspb.AlertCategory_ALERT_CATEGORY_UNSPECIFIED {
@@ -225,6 +260,14 @@ func (s *Server) ListAlertRules(ctx context.Context, req *connect.Request[alerts
 	var enabled *bool
 	if msg.Enabled != nil {
 		enabled = msg.Enabled
+	}
+
+	// The issue alert rules are always listed, switched off until the
+	// tenant turns them on, so the alerts page can offer them without a
+	// separate seeding step. A failure only means they are missing from
+	// this read.
+	if _, err := alerts.EnsureIssueRules(ctx, s.store, tenantID); err != nil {
+		logger.WithError(err).Warn("alerts: could not add the issue alert rules")
 	}
 
 	records, total, err := s.store.ListAlertRules(ctx, tenantID, category, enabled, msg.Limit, msg.Offset)
@@ -245,6 +288,9 @@ func (s *Server) ListAlertRules(ctx context.Context, req *connect.Request[alerts
 func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Request[alertspb.CreateNotificationTargetRequest]) (*connect.Response[alertspb.CreateNotificationTargetResponse], error) {
 	tenantID, err := requireTenantID(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceCreateNotificationTargetProcedure); err != nil {
 		return nil, err
 	}
 	msg := req.Msg
@@ -285,6 +331,9 @@ func (s *Server) GetNotificationTarget(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceGetNotificationTargetProcedure); err != nil {
+		return nil, err
+	}
 	record, err := s.store.GetNotificationTarget(ctx, req.Msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -298,6 +347,9 @@ func (s *Server) GetNotificationTarget(ctx context.Context, req *connect.Request
 func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Request[alertspb.UpdateNotificationTargetRequest]) (*connect.Response[alertspb.UpdateNotificationTargetResponse], error) {
 	tenantID, err := requireTenantID(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceUpdateNotificationTargetProcedure); err != nil {
 		return nil, err
 	}
 	msg := req.Msg
@@ -353,6 +405,9 @@ func (s *Server) DeleteNotificationTarget(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceDeleteNotificationTargetProcedure); err != nil {
+		return nil, err
+	}
 	if err := s.store.DeleteNotificationTarget(ctx, req.Msg.Id, tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -362,6 +417,9 @@ func (s *Server) DeleteNotificationTarget(ctx context.Context, req *connect.Requ
 func (s *Server) ListNotificationTargets(ctx context.Context, req *connect.Request[alertspb.ListNotificationTargetsRequest]) (*connect.Response[alertspb.ListNotificationTargetsResponse], error) {
 	tenantID, err := requireTenantID(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceListNotificationTargetsProcedure); err != nil {
 		return nil, err
 	}
 	msg := req.Msg
@@ -386,6 +444,9 @@ func (s *Server) ListNotificationTargets(ctx context.Context, req *connect.Reque
 func (s *Server) TestNotificationTarget(ctx context.Context, req *connect.Request[alertspb.TestNotificationTargetRequest]) (*connect.Response[alertspb.TestNotificationTargetResponse], error) {
 	tenantID, err := requireTenantID(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceTestNotificationTargetProcedure); err != nil {
 		return nil, err
 	}
 	target, err := s.store.GetNotificationTarget(ctx, req.Msg.Id, tenantID)
@@ -418,6 +479,9 @@ func (s *Server) ListAlertEvents(ctx context.Context, req *connect.Request[alert
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceListAlertEventsProcedure); err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 	var ruleID *string
 	if msg.AlertRuleId != nil && *msg.AlertRuleId != "" {
@@ -446,34 +510,19 @@ func (s *Server) AcknowledgeAlert(ctx context.Context, req *connect.Request[aler
 	if err != nil {
 		return nil, err
 	}
-	// Simplified: find and acknowledge the event among the latest 250
-	// events for this tenant. The earlier dead-code branch with
-	// `_ = events / _ = query / _ = event` was an abandoned scaffold.
-	allEvents, _, err := s.store.ListAlertEvents(ctx, tenantID, nil, nil, 250, 0)
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceAcknowledgeAlertProcedure); err != nil {
+		return nil, err
+	}
+	// One conditional write, by id within the tenant: only a firing event
+	// can be acknowledged.
+	changed, err := s.store.AcknowledgeEvent(ctx, req.Msg.Id, tenantID, req.Msg.AcknowledgedBy)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-
-	var found *alerts.AlertEventWithRule
-	for _, e := range allEvents {
-		if e.ID == req.Msg.Id {
-			found = e
-			break
-		}
+	found, err := s.eventAfterChange(ctx, req.Msg.Id, tenantID, changed, "only a firing alert can be acknowledged")
+	if err != nil {
+		return nil, err
 	}
-	if found == nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert event not found"))
-	}
-
-	now := sql.NullTime{Time: timestamppb.Now().AsTime(), Valid: true}
-	found.AcknowledgedAt = now
-	found.AcknowledgedBy = sql.NullString{String: req.Msg.AcknowledgedBy, Valid: true}
-	found.Status = "acknowledged"
-
-	if err := s.store.UpdateAlertEvent(ctx, &found.AlertEventRecord); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
 	return connect.NewResponse(&alertspb.AcknowledgeAlertResponse{Event: eventRecordToProto(found)}), nil
 }
 
@@ -482,31 +531,78 @@ func (s *Server) ResolveAlert(ctx context.Context, req *connect.Request[alertspb
 	if err != nil {
 		return nil, err
 	}
-	allEvents, _, err := s.store.ListAlertEvents(ctx, tenantID, nil, nil, 250, 0)
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceResolveAlertProcedure); err != nil {
+		return nil, err
+	}
+	changed, err := s.store.ResolveEvent(ctx, req.Msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	found, err := s.eventAfterChange(ctx, req.Msg.Id, tenantID, changed, "the alert is already resolved")
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&alertspb.ResolveAlertResponse{Event: eventRecordToProto(found)}), nil
+}
 
-	var found *alerts.AlertEventWithRule
-	for _, e := range allEvents {
-		if e.ID == req.Msg.Id {
-			found = e
-			break
-		}
+// eventAfterChange reads an event back after a conditional change: NotFound
+// when the tenant has no such event, FailedPrecondition when it exists but
+// was not in a state the change applies to.
+func (s *Server) eventAfterChange(ctx context.Context, id, tenantID string, changed bool, refused string) (*alerts.AlertEventWithRule, error) {
+	found, err := s.store.GetAlertEvent(ctx, id, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if found == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert event not found"))
 	}
-
-	now := sql.NullTime{Time: timestamppb.Now().AsTime(), Valid: true}
-	found.ResolvedAt = now
-	found.Status = "resolved"
-
-	if err := s.store.UpdateAlertEvent(ctx, &found.AlertEventRecord); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if !changed {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(refused))
 	}
+	return found, nil
+}
 
-	return connect.NewResponse(&alertspb.ResolveAlertResponse{Event: eventRecordToProto(found)}), nil
+func ruleWriteError(err error) error {
+	if errors.Is(err, alerts.ErrForeignTarget) {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewError(connect.CodeInternal, err)
+}
+
+// spikeWindows are the windows an issue.spike rule accepts, in seconds: at
+// most a day, so the window and the one before it are a cheap scan.
+var spikeWindows = map[int32]bool{900: true, 1800: true, 3600: true, 21600: true, 86400: true}
+
+// validateIssueRuleEdit limits changes to the built-in issue rules to
+// switching them, their targets, and the spike threshold and window; and
+// keeps every other rule from becoming an issue rule.
+func validateIssueRuleEdit(existing *alerts.AlertRuleRecord, msg *alertspb.UpdateAlertRuleRequest) error {
+	if !strings.HasPrefix(existing.Metric, alerts.IssueMetricPrefix) {
+		if msg.Metric != nil && strings.HasPrefix(strings.TrimSpace(*msg.Metric), alerts.IssueMetricPrefix) {
+			return errors.New("a rule cannot be turned into an issue alert; use the built-in issue alerts")
+		}
+		return nil
+	}
+	if msg.Name != nil || msg.Description != nil || msg.Category != nil || msg.Severity != nil ||
+		msg.Metric != nil || msg.Operator != nil || msg.Filters != nil || msg.MutedUntil != nil {
+		return errors.New("an issue alert accepts changes to enabled, targets, threshold and window only")
+	}
+	if existing.Metric != alerts.IssueMetricSpike {
+		if msg.Threshold != nil || msg.DurationSeconds != nil {
+			return errors.New("only the spike alert has a threshold and window")
+		}
+		return nil
+	}
+	if msg.Threshold != nil {
+		t := *msg.Threshold
+		if t < 1 || t > 1_000_000 || t != float64(int64(t)) {
+			return errors.New("the spike threshold is a whole number of events from 1 to 1,000,000")
+		}
+	}
+	if msg.DurationSeconds != nil && !spikeWindows[*msg.DurationSeconds] {
+		return errors.New("the spike window is 15 minutes, 30 minutes, 1 hour, 6 hours or 24 hours")
+	}
+	return nil
 }
 
 // ─── Builtin + Summary ──────────────────────────────────────────────
@@ -514,6 +610,9 @@ func (s *Server) ResolveAlert(ctx context.Context, req *connect.Request[alertspb
 func (s *Server) SeedBuiltinRules(ctx context.Context, req *connect.Request[alertspb.SeedBuiltinRulesRequest]) (*connect.Response[alertspb.SeedBuiltinRulesResponse], error) {
 	tenantID, err := requireTenantID(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceSeedBuiltinRulesProcedure); err != nil {
 		return nil, err
 	}
 	count, err := alerts.SeedBuiltinRules(ctx, s.store, tenantID)
@@ -527,6 +626,9 @@ func (s *Server) SeedBuiltinRules(ctx context.Context, req *connect.Request[aler
 func (s *Server) GetAlertsSummary(ctx context.Context, req *connect.Request[alertspb.GetAlertsSummaryRequest]) (*connect.Response[alertspb.GetAlertsSummaryResponse], error) {
 	tenantID, err := requireTenantID(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceGetAlertsSummaryProcedure); err != nil {
 		return nil, err
 	}
 	summary, err := s.store.GetAlertsSummary(ctx, tenantID)
@@ -623,6 +725,8 @@ func eventRecordToProto(r *alerts.AlertEventWithRule) *alertspb.AlertEvent {
 		Threshold:         r.Threshold,
 		FiredAt:           timestamppb.New(r.FiredAt),
 		NotificationCount: r.NotificationCount,
+		Subject:           r.Subject,
+		IssueFingerprint:  alerts.IssueFingerprintFromSubject(r.Subject),
 	}
 	if r.AcknowledgedAt.Valid {
 		event.AcknowledgedAt = timestamppb.New(r.AcknowledgedAt.Time)
@@ -649,6 +753,8 @@ func categoryToString(c alertspb.AlertCategory) string {
 		return "provider"
 	case alertspb.AlertCategory_ALERT_CATEGORY_CUSTOM:
 		return "custom"
+	case alertspb.AlertCategory_ALERT_CATEGORY_ISSUES:
+		return "issues"
 	default:
 		return "custom"
 	}
@@ -664,6 +770,8 @@ func stringToCategory(s string) alertspb.AlertCategory {
 		return alertspb.AlertCategory_ALERT_CATEGORY_PROVIDER
 	case "custom":
 		return alertspb.AlertCategory_ALERT_CATEGORY_CUSTOM
+	case "issues":
+		return alertspb.AlertCategory_ALERT_CATEGORY_ISSUES
 	default:
 		return alertspb.AlertCategory_ALERT_CATEGORY_UNSPECIFIED
 	}

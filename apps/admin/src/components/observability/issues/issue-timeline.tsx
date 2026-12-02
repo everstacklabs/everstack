@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from 'react'
+import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import { ui } from '@everstack/ui'
@@ -239,6 +240,18 @@ function EventEntry({ entry }: { entry: TimelineEntry }) {
           <span className="text-white/75 light:text-black/75">{entry.actorDisplay}</span>{' '}
           <span className="text-white/50 light:text-black/50">{timelineText(entry)}</span>
           {entry.kind === TimelineKind.GITHUB && entry.url && <GitHubRefLink url={entry.url} />}
+          {entry.kind === TimelineKind.ALERT && (
+            <>
+              {' '}
+              <Link
+                to="/observability/alerts"
+                search={{ tab: 'history' }}
+                className="text-white/70 hover:text-white hover:underline light:text-black/70 light:hover:text-black"
+              >
+                View alerts
+              </Link>
+            </>
+          )}
         </>
       )}
       <div className="text-[10px] text-white/30 light:text-black/30" title={at.abs}>
