@@ -12352,7 +12352,7 @@ providers:
                   parameters:
                     reasoning_effort: high
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
+              cache_read_cost_per_1k: 0.0002
               canonical_model_id: google/gemini-4-argon
               capabilities:
                 - chat
@@ -12362,7 +12362,7 @@ providers:
                 - computer_use
                 - coding
               display_name: Gemini 4 Argon
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - text
                 - image
@@ -12372,7 +12372,7 @@ providers:
               max_output_tokens: 65536
               max_tokens: 1048576
               name: gemini-4-argon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -12408,7 +12408,7 @@ providers:
                   parameters:
                     reasoning_effort: high
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
+              cache_read_cost_per_1k: 0.0002
               canonical_model_id: google/gemini-4-carbon
               capabilities:
                 - chat
@@ -12418,7 +12418,7 @@ providers:
                 - computer_use
                 - coding
               display_name: Gemini 4 Carbon
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - text
                 - image
@@ -12428,7 +12428,7 @@ providers:
               max_output_tokens: 65536
               max_tokens: 1048576
               name: gemini-4-carbon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -28737,8 +28737,8 @@ providers:
               structured_output: true
               variants: []
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
-              cache_write_cost_per_1k: 0.0001875
+              cache_read_cost_per_1k: 0.0002
+              cache_write_cost_per_1k: 0.000375
               canonical_model_id: google/gemini-4-argon
               capabilities:
                 - chat
@@ -28746,7 +28746,7 @@ providers:
                 - vision
                 - reasoning
               display_name: 'Google: Gemini 4 Argon (OpenRouter)'
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - audio
                 - pdf
@@ -28756,7 +28756,7 @@ providers:
               max_output_tokens: 943718
               max_tokens: 1048576
               name: google/gemini-4-argon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -28773,8 +28773,8 @@ providers:
               structured_output: true
               variants: []
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
-              cache_write_cost_per_1k: 0.0001875
+              cache_read_cost_per_1k: 0.0002
+              cache_write_cost_per_1k: 0.000375
               canonical_model_id: google/gemini-4-carbon
               capabilities:
                 - chat
@@ -28782,7 +28782,7 @@ providers:
                 - vision
                 - reasoning
               display_name: 'Google: Gemini 4 Carbon (OpenRouter)'
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - audio
                 - pdf
@@ -28792,7 +28792,7 @@ providers:
               max_output_tokens: 943718
               max_tokens: 1048576
               name: google/gemini-4-carbon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -39713,7 +39713,7 @@ providers:
               structured_output: false
               variants: []
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
+              cache_read_cost_per_1k: 0.0002
               canonical_model_id: google/gemini-4-argon
               capabilities:
                 - chat
@@ -39721,7 +39721,7 @@ providers:
                 - vision
                 - reasoning
               display_name: Gemini 4 Argon (Vertex)
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - text
                 - image
@@ -39731,7 +39731,7 @@ providers:
               max_output_tokens: 65536
               max_tokens: 1048576
               name: gemini-4-argon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -39748,7 +39748,7 @@ providers:
               structured_output: true
               variants: []
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
+              cache_read_cost_per_1k: 0.0002
               canonical_model_id: google/gemini-4-carbon
               capabilities:
                 - chat
@@ -39756,7 +39756,7 @@ providers:
                 - vision
                 - reasoning
               display_name: Gemini 4 Carbon (Vertex)
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - text
                 - image
@@ -39766,7 +39766,7 @@ providers:
               max_output_tokens: 65536
               max_tokens: 1048576
               name: gemini-4-carbon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
