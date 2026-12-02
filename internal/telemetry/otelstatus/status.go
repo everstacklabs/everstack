@@ -32,7 +32,7 @@ const Column = "StatusCode"
 var (
 	errorSpellings = []string{"error", "status_code_error"}
 	okSpellings    = []string{"ok", "status_code_ok"}
-	unsetSpellings = []string{"unset", "status_code_unset"}
+	unsetSpellings = []string{"unset", "status_code_unset", ""}
 )
 
 // IsErrorValue reports whether a status value read back from ClickHouse is an

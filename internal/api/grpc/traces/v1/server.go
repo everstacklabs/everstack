@@ -1626,6 +1626,7 @@ func (s *Server) ListRichTraces(
 	)
 	listQuery.Limit = limit
 	listQuery.Offset = int(req.Msg.GetOffset())
+	listQuery.FilterUserID = req.Msg.GetUserId()
 	if req.Msg.SessionId != nil {
 		listQuery.FilterSessionID = *req.Msg.SessionId
 	}

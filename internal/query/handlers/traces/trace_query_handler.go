@@ -224,7 +224,8 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		args = append(args, listQuery.CorrelationID)
 	}
 
-	// Multi-dimension filters (P0.3)
+	// Cheap pre-filter: only traces where some span carries the identity. The
+	// HAVING clause below then enforces the root-preferred match exactly.
 	if listQuery.FilterUserID != "" {
 		subTC, subTA := tenantBridgeFilter(tenantID)
 		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, userFrag))
@@ -319,6 +320,19 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	// Build HAVING clauses for post-aggregation filters (cost, duration)
 	havingConditions := []string{}
 	havingArgs := []interface{}{}
+
+	// Match the same root-preferred identity returned in the trace row. A child
+	// with a different session/user must not link the trace to that identity.
+	// All canonical aliases (and tenant mappings) feed these aggregates; children
+	// supply a fallback only when no root carries a value.
+	if listQuery.FilterUserID != "" {
+		havingConditions = append(havingConditions, rootPreferred(userFrag)+" = ?")
+		havingArgs = append(havingArgs, listQuery.FilterUserID)
+	}
+	if listQuery.FilterSessionID != "" {
+		havingConditions = append(havingConditions, rootPreferred(sessionFrag)+" = ?")
+		havingArgs = append(havingArgs, listQuery.FilterSessionID)
+	}
 
 	if listQuery.MinCost != nil {
 		havingConditions = append(havingConditions, "total_cost >= ?")

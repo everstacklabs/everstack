@@ -7,7 +7,7 @@ import { listTraceSessions } from '@/server/observability'
 import { useTraceSessions } from './use-sessions'
 
 vi.mock('@/server/observability', () => ({ listTraceSessions: vi.fn(), getTraceSession: vi.fn() }))
-afterEach(() => { cleanup(); vi.resetAllMocks() })
+afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers() })
 
 function wrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -27,8 +27,12 @@ describe('session list pagination', () => {
     expect(result.current.hasNextPage).toBe(true)
     await act(async () => { await result.current.fetchNextPage() })
     await waitFor(() => expect(result.current.sessions.map((s) => s.sessionId)).toEqual(['a', 'b', 'c']))
-    expect(listTraceSessions).toHaveBeenNthCalledWith(1, { limit: 2, offset: 0 })
-    expect(listTraceSessions).toHaveBeenNthCalledWith(2, { limit: 2, offset: 2 })
+    const { startTime, endTime } = vi.mocked(listTraceSessions).mock.calls[0][0]!
+    expect(startTime).toBeInstanceOf(Date)
+    expect(endTime).toBeInstanceOf(Date)
+    expect(endTime!.getTime() - startTime!.getTime()).toBe(24 * 60 * 60 * 1000)
+    expect(listTraceSessions).toHaveBeenNthCalledWith(1, { limit: 2, offset: 0, startTime, endTime })
+    expect(listTraceSessions).toHaveBeenNthCalledWith(2, { limit: 2, offset: 2, startTime, endTime })
     expect(result.current.hasNextPage).toBe(false)
   })
 
@@ -45,6 +49,25 @@ describe('session list pagination', () => {
     const { result, rerender } = renderHook(({ size }) => useTraceSessions(size), { wrapper: wrapper(), initialProps: { size: 2 } })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     rerender({ size: 5 })
-    await waitFor(() => expect(listTraceSessions).toHaveBeenLastCalledWith({ limit: 5, offset: 0 }))
+    await waitFor(() => expect(listTraceSessions).toHaveBeenLastCalledWith({ limit: 5, offset: 0, startTime: expect.any(Date), endTime: expect.any(Date) }))
   })
+  it('keeps the first window after time advances and renews it on refetch', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const firstEnd = new Date('2026-12-02T10:00:00Z')
+    vi.setSystemTime(firstEnd)
+    vi.mocked(listTraceSessions).mockResolvedValue(page(['a', 'b'], 4))
+    const { result } = renderHook(() => useTraceSessions(2), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    const firstWindow = { startTime: new Date('2026-12-01T10:00:00Z'), endTime: firstEnd }
+    expect(listTraceSessions).toHaveBeenLastCalledWith({ limit: 2, offset: 0, ...firstWindow })
+    const nextEnd = new Date('2026-12-02T11:00:00Z')
+    vi.setSystemTime(nextEnd)
+    await act(async () => { await result.current.fetchNextPage() })
+    expect(listTraceSessions).toHaveBeenLastCalledWith({ limit: 2, offset: 2, ...firstWindow })
+    await act(async () => { await result.current.refetch() })
+    const nextWindow = { startTime: new Date('2026-12-01T11:00:00Z'), endTime: nextEnd }
+    expect(listTraceSessions).toHaveBeenNthCalledWith(3, { limit: 2, offset: 0, ...nextWindow })
+    expect(listTraceSessions).toHaveBeenNthCalledWith(4, { limit: 2, offset: 2, ...nextWindow })
+  })
+
 })

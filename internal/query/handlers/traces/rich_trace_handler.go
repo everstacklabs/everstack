@@ -4,9 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -107,52 +105,18 @@ func (h *RichTraceQueryHandler) ListTraces(ctx context.Context, filter TraceFilt
 		return []EverstackTrace{}, nil
 	}
 
-	sqlQuery, args := buildRichTraceListSQL(tenantID, filter)
-
-	rows, err := h.db.QueryContext(ctx, sqlQuery, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query traces: %w", err)
-	}
-	defer rows.Close()
-
-	var spans []ClickHouseTrace
-	for rows.Next() {
-		span, err := h.scanTrace(rows)
-		if err != nil {
-			logger.WithFields("error", err.Error()).Warn("failed to scan span")
-			continue
-		}
-		spans = append(spans, span)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating traces: %w", err)
-	}
-
-	result := TransformTrace(spans, nil)
-	starts := make(map[string]time.Time)
-	for _, span := range spans {
-		if start, ok := starts[span.TraceID]; !ok || span.Timestamp.Before(start) {
-			starts[span.TraceID] = span.Timestamp
-		}
-	}
-	// TransformTrace groups through a map; restore the page's stable ordering.
-	sort.Slice(result, func(i, j int) bool {
-		if starts[result[i].ID].Equal(starts[result[j].ID]) {
-			return result[i].ID > result[j].ID
-		}
-		return starts[result[i].ID].After(starts[result[j].ID])
-	})
-	return result, nil
-}
-
-func buildRichTraceListSQL(tenantID string, filter TraceFilter) (string, []interface{}) {
-	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
-	// Group all tenant spans before applying membership filters, so min(Timestamp)
-	// is the trace start even when only a child carries the session/user alias.
+	listTenantClause, listTenantArgs := tenantBridgeFilter(tenantID)
 	queryBuilder := strings.Builder{}
-	queryBuilder.WriteString("SELECT TraceId FROM otel_traces WHERE " + tenantClause + " GROUP BY TraceId HAVING countIf(1 = 1")
-	args := append([]interface{}{}, tenantArgs...)
+	queryBuilder.WriteString(fmt.Sprintf(`
+		SELECT
+			Timestamp, TraceId, SpanId, ParentSpanId, SpanName, SpanKind,
+			ServiceName, toInt64(Duration) as Duration, StatusCode, StatusMessage,
+			SpanAttributes, ResourceAttributes
+		FROM otel_traces
+		WHERE %s
+	`, listTenantClause))
+
+	args := append([]interface{}{}, listTenantArgs...)
 
 	// Apply filters
 	if len(filter.TraceIDs) > 0 {
@@ -165,7 +129,7 @@ func buildRichTraceListSQL(tenantID string, filter TraceFilter) (string, []inter
 	}
 
 	if filter.SessionID != nil {
-		queryBuilder.WriteString(" AND " + sessionSQL() + " = ?")
+		queryBuilder.WriteString(" AND SpanAttributes['trace.session_id'] = ?")
 		args = append(args, *filter.SessionID)
 	}
 
@@ -175,7 +139,7 @@ func buildRichTraceListSQL(tenantID string, filter TraceFilter) (string, []inter
 	}
 
 	if filter.UserID != nil {
-		queryBuilder.WriteString(" AND " + userSQL() + " = ?")
+		queryBuilder.WriteString(" AND SpanAttributes['trace.user_id'] = ?")
 		args = append(args, *filter.UserID)
 	}
 
@@ -199,7 +163,7 @@ func buildRichTraceListSQL(tenantID string, filter TraceFilter) (string, []inter
 		args = append(args, *filter.ToTime)
 	}
 
-	queryBuilder.WriteString(") > 0 ORDER BY min(Timestamp) DESC, TraceId DESC")
+	queryBuilder.WriteString(" ORDER BY Timestamp DESC")
 
 	if filter.Limit > 0 {
 		queryBuilder.WriteString(" LIMIT ?")
@@ -211,18 +175,37 @@ func buildRichTraceListSQL(tenantID string, filter TraceFilter) (string, []inter
 		args = append(args, filter.Offset)
 	}
 
-	// LIMIT/OFFSET page distinct TraceIds. The outer read fetches every span in
-	// those traces and independently enforces the same tenant boundary.
-	sqlQuery := fmt.Sprintf(`
-		SELECT Timestamp, TraceId, SpanId, ParentSpanId, SpanName, SpanKind,
-			ServiceName, toInt64(Duration) as Duration, StatusCode, StatusMessage,
-			SpanAttributes, ResourceAttributes
-		FROM otel_traces
-		WHERE %s AND TraceId IN (%s)
-		ORDER BY Timestamp ASC, TraceId ASC, SpanId ASC
-	`, tenantClause, queryBuilder.String())
-	args = append(append([]interface{}{}, tenantArgs...), args...)
-	return sqlQuery, args
+	rows, err := h.db.QueryContext(ctx, queryBuilder.String(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query traces: %w", err)
+	}
+	defer rows.Close()
+
+	var spans []ClickHouseTrace
+	for rows.Next() {
+		span, err := h.scanTrace(rows)
+		if err != nil {
+			logger.WithFields("error", err.Error()).Warn("failed to scan span")
+			continue
+		}
+		spans = append(spans, span)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating traces: %w", err)
+	}
+
+	// Get unique trace IDs
+	traceIDs := make(map[string]struct{})
+	for _, span := range spans {
+		traceIDs[span.TraceID] = struct{}{}
+	}
+
+	// Note: For efficiency, we skip loading scores in list view
+	// Scores can be loaded when fetching individual traces
+	scoreMap := make(map[string][]EverstackScore)
+
+	return TransformTrace(spans, scoreMap), nil
 }
 
 // scanTrace scans a database row into a ClickHouseTrace

@@ -4,15 +4,24 @@ import type { GetTraceSessionResponse } from '@everstack/proto/everstack/traces/
 
 const TRACE_SESSIONS_KEY = ['trace-sessions']
 
+type SessionsPageParam = { offset: number; startTime?: Date; endTime?: Date }
+
 export function useTraceSessions(pageSize = 50) {
     const query = useInfiniteQuery({
         queryKey: [...TRACE_SESSIONS_KEY, pageSize],
-        initialPageParam: 0,
-        queryFn: ({ pageParam }) => listTraceSessions({ limit: pageSize, offset: pageParam }),
-        getNextPageParam: (lastPage, _pages, lastOffset) => {
-            const nextOffset = lastOffset + lastPage.sessions.length
+        initialPageParam: { offset: 0 } as SessionsPageParam,
+        queryFn: async ({ pageParam }) => {
+            // Freeze the default 24-hour window on page one. Refetching page
+            // one starts a fresh window, which every following page inherits.
+            const endTime = pageParam.endTime ?? new Date()
+            const startTime = pageParam.startTime ?? new Date(endTime.getTime() - 24 * 60 * 60 * 1000)
+            const page = await listTraceSessions({ limit: pageSize, offset: pageParam.offset, startTime, endTime })
+            return { ...page, startTime, endTime }
+        },
+        getNextPageParam: (lastPage, _pages, lastParam): SessionsPageParam | undefined => {
+            const nextOffset = lastParam.offset + lastPage.sessions.length
             return lastPage.sessions.length > 0 && nextOffset < lastPage.totalCount
-                ? nextOffset
+                ? { offset: nextOffset, startTime: lastPage.startTime, endTime: lastPage.endTime }
                 : undefined
         },
         refetchOnWindowFocus: false,
