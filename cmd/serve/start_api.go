@@ -152,6 +152,7 @@ import (
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	s3pkg "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/telemetry"
+	"github.com/everstacklabs/everstack/internal/telemetry/backfill"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
@@ -447,6 +448,8 @@ func StartAPI(ctx context.Context, config *validator.Config, configPath string, 
 // gateway API. Embedders that serve the router themselves must install these
 // wrappers after their tenant-authentication middleware.
 type GatewayAPIRuntime struct {
+	TelemetryBackfill *backfill.Service
+
 	managedStorageDefaults storagepkg.ManagedDefaultEnsurer
 }
 
@@ -2034,6 +2037,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var workflowsDB *sqlx.DB
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		workflowsDB = initRes.Primary.RW
+	}
+	if evalClickHouseConn != nil && workflowsDB != nil {
+		runtime.TelemetryBackfill = backfill.New(evalClickHouseConn, workflowsDB)
 	}
 	workflowsServer := workflows.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), workflowsDB)
 	if err := apis.RegisterService(ctx, workflowsServer); err != nil {
