@@ -21,6 +21,7 @@ export function StudioToolbar() {
     const enabled = useStudioStore((s) => s.enabled)
     const workflowId = useStudioStore((s) => s.workflowId)
     const publishedSnapshot = useStudioStore((s) => s.publishedSnapshot)
+    const version = useStudioStore((s) => s.version)
     const cancelDraftChanges = useStudioStore((s) => s.cancelDraftChanges)
     const past = useStudioStore((s) => s.past)
     const future = useStudioStore((s) => s.future)

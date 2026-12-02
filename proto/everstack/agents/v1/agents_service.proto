@@ -1032,6 +1032,16 @@ service AgentsService {
     option (google.api.http) = {get: "/v1/agents/{agent_id}/triggers"};
   }
 
+  rpc ListWorkflowTriggers(ListWorkflowTriggersRequest) returns (ListWorkflowTriggersResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List triggers for a workflow"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/workflows/{workflow_id}/triggers"};
+  }
+
   rpc GetAgentTrigger(GetAgentTriggerRequest) returns (GetAgentTriggerResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {

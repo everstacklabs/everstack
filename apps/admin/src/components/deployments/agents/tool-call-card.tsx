@@ -17,6 +17,7 @@ import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 
 import { AgentMarkdown } from './agent-markdown'
+import { WorkflowRunCard } from './workflow-run-card'
 
 const WorkflowResultCard = lazy(() =>
   import('./workflow-result-card').then((m) => ({
@@ -55,7 +56,17 @@ export const SANDBOX_TOOL_LABELS: Record<string, string> = {
 const SPAWN_TOOLS = new Set(['spawn_agent'])
 const MEMORY_TOOLS = new Set(['memory_store', 'memory_query', 'memory_search'])
 const WEB_TOOLS = new Set(['web_search', 'web_fetch'])
-const WORKFLOW_TOOLS = new Set(['create_workflow'])
+const WORKFLOW_TOOLS = new Set<string>([
+  'create_workflow',
+  'list_workflows',
+  'get_workflow',
+  'update_workflow',
+  'publish_workflow',
+  'run_workflow',
+  'get_workflow_run',
+  'schedule_workflow',
+  'list_notify_targets',
+])
 const SKILL_TOOLS = new Set(['use_skill'])
 
 const TOOL_LABELS: Record<string, string> = {
@@ -84,6 +95,14 @@ const TOOL_LABELS: Record<string, string> = {
   web_search: 'Web Search',
   web_fetch: 'Web Fetch',
   create_workflow: 'Create Workflow',
+  list_workflows: 'List Workflows',
+  get_workflow: 'Get Workflow',
+  update_workflow: 'Update Workflow',
+  publish_workflow: 'Publish Workflow',
+  run_workflow: 'Run Workflow',
+  get_workflow_run: 'Workflow Run',
+  schedule_workflow: 'Schedule Workflow',
+  list_notify_targets: 'Notify Targets',
   spawn_agent: 'Spawn Agent',
   memory_store: 'Store Memory',
   memory_query: 'Query Memory',
@@ -973,6 +992,11 @@ export function ToolCallCard({
   const isMemory = MEMORY_TOOLS.has(toolName)
   const isWeb = WEB_TOOLS.has(toolName)
   const isWorkflow = WORKFLOW_TOOLS.has(toolName)
+  // Only create/update carry a graph in their arguments; only create returns one.
+  const hasWorkflowGraphArgs =
+    toolName === 'create_workflow' || toolName === 'update_workflow'
+  const isWorkflowRun =
+    toolName === 'run_workflow' || toolName === 'get_workflow_run'
   const isSkill = SKILL_TOOLS.has(toolName)
   const isAutomationTool =
     toolName === 'create_trigger' || toolName === 'schedule_cron'
@@ -1011,12 +1035,16 @@ export function ToolCallCard({
   const workflowMeta = useMemo(() => {
     if (!isWorkflow || !toolResult) return null
     const parsed = tryParseJson(toolResult)
-    if (!parsed?.workflow_id) return null
+    // Most workflow tools return workflow_id; run_workflow only has it in its
+    // arguments. Skip the argument fallback for failed calls (e.g. not found).
+    const args = toolSuccess === false ? null : tryParseJson(toolArgs)
+    const id = parsed?.workflow_id ?? args?.workflow_id
+    if (typeof id !== 'string' || !id) return null
     return {
-      id: parsed.workflow_id as string,
-      name: (parsed.name ?? 'Workflow') as string,
+      id,
+      name: (parsed?.name ?? args?.name ?? 'Workflow') as string,
     }
-  }, [isWorkflow, toolResult])
+  }, [isWorkflow, toolResult, toolArgs, toolSuccess])
 
   const automationMeta = useMemo(() => {
     if (!isAutomationTool || !toolResult || !agentId) return null
@@ -1180,7 +1208,7 @@ export function ToolCallCard({
               ) : (
                 <WebFetchArgs args={toolArgs} />
               )
-            ) : isWorkflow ? (
+            ) : hasWorkflowGraphArgs ? (
               <WorkflowArgs args={toolArgs} />
             ) : isSkill ? (
               <SkillArgs args={toolArgs} />
@@ -1204,7 +1232,9 @@ export function ToolCallCard({
               ) : (
                 <WebFetchResult result={toolResult} />
               )
-            ) : isWorkflow ? (
+            ) : isWorkflowRun ? (
+              <WorkflowRunCard result={toolResult} />
+            ) : toolName === 'create_workflow' ? (
               <Suspense
                 fallback={
                   <div className="text-[11px] text-white/30 light:text-black/30">

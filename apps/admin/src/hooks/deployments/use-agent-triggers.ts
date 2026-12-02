@@ -7,6 +7,7 @@ import {
     deleteAgentTrigger,
     testAgentTrigger,
     listAgentTriggerExecutions,
+    listWorkflowTriggers,
     type CreateTriggerParams,
     type UpdateTriggerParams,
     type AgentTrigger,
@@ -40,6 +41,22 @@ export function useAgentTriggers(agentId: string): UseQueryResult<AgentTrigger[]
             return response.triggers ?? []
         },
         enabled: !!agentId && !!orgId,
+        refetchOnWindowFocus: false,
+        staleTime: 30_000,
+    })
+}
+
+/** Triggers (owned by any agent) that run the given workflow. */
+export function useWorkflowTriggers(workflowId: string | null | undefined): UseQueryResult<AgentTrigger[], Error> {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: [...TRIGGERS_QUERY_KEY, orgId, 'workflow', workflowId],
+        queryFn: async () => {
+            const response = await listWorkflowTriggers(workflowId ?? '', orgId)
+            return response.triggers ?? []
+        },
+        enabled: !!workflowId && !!orgId,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })

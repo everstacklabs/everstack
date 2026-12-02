@@ -119,6 +119,7 @@ var procedurePermissions = map[string]string{
 	"/everstack.agents.v1.AgentsService/ListDeploymentInvocations":         "agents.read",
 	"/everstack.agents.v1.AgentsService/CreateAgentTrigger":                "agents.write",
 	"/everstack.agents.v1.AgentsService/ListAgentTriggers":                 "agents.read",
+	"/everstack.agents.v1.AgentsService/ListWorkflowTriggers":              "agents.read",
 	"/everstack.agents.v1.AgentsService/GetAgentTrigger":                   "agents.read",
 	"/everstack.agents.v1.AgentsService/UpdateAgentTrigger":                "agents.write",
 	"/everstack.agents.v1.AgentsService/DeleteAgentTrigger":                "agents.write",

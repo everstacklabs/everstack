@@ -48,7 +48,7 @@ func ToolCapabilityForName(name string) ToolCapability {
 		return ToolCapabilityMemory
 	case "web_search", "web_fetch":
 		return ToolCapabilityNetwork
-	case "create_workflow":
+	case "create_workflow", "list_workflows", "get_workflow", "update_workflow", "publish_workflow", "run_workflow", "get_workflow_run", "schedule_workflow", "list_notify_targets":
 		return ToolCapabilityWorkflow
 	case "spawn_agent", "parallel_tasks", "check_job", "fork":
 		return ToolCapabilityAgentDelegation

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"time"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
@@ -59,6 +60,11 @@ type ExecutionContext struct {
 	// Per-node execution details (cleared between nodes, copied into events)
 	NodeData map[string]string
 
+	// PendingStateWrites are committed by the workflow runner only after the
+	// entire graph completes successfully. This keeps change detection
+	// transactional with downstream notification nodes.
+	PendingStateWrites map[string]json.RawMessage
+
 	// Execution ledger — ordered log of all node outputs
 	Ledger *ExecutionLedger
 
@@ -70,13 +76,28 @@ type ExecutionContext struct {
 // NewExecutionContext creates a new execution context with defaults.
 func NewExecutionContext() *ExecutionContext {
 	return &ExecutionContext{
-		Variables:   make(map[string]interface{}),
-		Metadata:    make(map[string]string),
-		NodeTimings: make(map[string]int64),
-		NodeData:    make(map[string]string),
-		Ledger:      NewExecutionLedger(),
-		StartTime:   time.Now(),
+		Variables:          make(map[string]interface{}),
+		Metadata:           make(map[string]string),
+		NodeTimings:        make(map[string]int64),
+		NodeData:           make(map[string]string),
+		PendingStateWrites: make(map[string]json.RawMessage),
+		Ledger:             NewExecutionLedger(),
+		StartTime:          time.Now(),
 	}
+}
+
+// QueueStateWrite stages a workflow-state value for commit after a successful run.
+func (ec *ExecutionContext) QueueStateWrite(key string, value json.RawMessage) {
+	if ec.PendingStateWrites == nil {
+		ec.PendingStateWrites = make(map[string]json.RawMessage)
+	}
+	ec.PendingStateWrites[key] = append(json.RawMessage(nil), value...)
+}
+
+// PendingStateValue returns the latest value staged by this run.
+func (ec *ExecutionContext) PendingStateValue(key string) (json.RawMessage, bool) {
+	value, ok := ec.PendingStateWrites[key]
+	return append(json.RawMessage(nil), value...), ok
 }
 
 // SetNodeData sets a key-value pair in the per-node execution data.

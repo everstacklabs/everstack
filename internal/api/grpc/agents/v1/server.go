@@ -143,6 +143,8 @@ type Server struct {
 	// Agent trigger store and executor (may be nil if not configured)
 	triggerStore         agenttrigger.Store
 	triggerExecutor      *agenttrigger.Executor
+	workflowService      agenttools.WorkflowService
+	channelDirectory     agenttools.ChannelDirectory
 	runCronNow           func(context.Context, int64, string) error
 	steerSession         func(string, string, agentrt.SteerMessage) error
 	submitReview         func(context.Context, string, string, agentrt.ApprovalDecision) error
@@ -374,6 +376,16 @@ func (s *Server) GetDeploymentStore() agentdeploy.Store {
 // SetTriggerStore sets the agent trigger store.
 func (s *Server) SetTriggerStore(store agenttrigger.Store) {
 	s.triggerStore = store
+}
+
+// SetWorkflowService enables tenant-scoped workflow tools in admin chat.
+func (s *Server) SetWorkflowService(service agenttools.WorkflowService) {
+	s.workflowService = service
+}
+
+// SetChannelDirectory enables safe channel target discovery for workflow tools.
+func (s *Server) SetChannelDirectory(directory agenttools.ChannelDirectory) {
+	s.channelDirectory = directory
 }
 
 // SetTriggerExecutor sets the agent trigger executor.
@@ -1823,6 +1835,18 @@ func (g *GrpcServer) ListAgentTriggers(ctx context.Context, req *agentspb.ListAg
 	}
 	cReq := &connect.Request[agentspb.ListAgentTriggersRequest]{Msg: req}
 	resp, err := g.base.ListAgentTriggers(ctx, cReq)
+	if err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListWorkflowTriggers(ctx context.Context, req *agentspb.ListWorkflowTriggersRequest) (*agentspb.ListWorkflowTriggersResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	cReq := &connect.Request[agentspb.ListWorkflowTriggersRequest]{Msg: req}
+	resp, err := g.base.ListWorkflowTriggers(ctx, cReq)
 	if err != nil {
 		return nil, connectToGRPCStatus(err)
 	}

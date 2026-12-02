@@ -238,7 +238,7 @@ func (h *ParallelTasksHandler) runChild(
 				specSet[t] = struct{}{}
 			}
 			for name := range h.Interceptor.Handlers {
-				if name == "spawn_agent" || name == "parallel_tasks" {
+				if name == "spawn_agent" || name == "parallel_tasks" || agentrt.IsBuiltinApprovalTool(name) {
 					continue
 				}
 				if _, exists := specSet[name]; !exists {
@@ -252,6 +252,7 @@ func (h *ParallelTasksHandler) runChild(
 			}
 		}
 	}
+	childTools = withoutBuiltinApprovalTools(childTools)
 
 	// Create child runtime components
 	childEngine := agentrt.NewEngine(h.Registry, h.Router, h.ToolLoop)
@@ -309,7 +310,9 @@ func (h *ParallelTasksHandler) runChild(
 	if h.Interceptor != nil {
 		childInterceptor := NewToolInterceptor(h.ToolLoop)
 		for name, handler := range h.Interceptor.Handlers {
-			if name == "spawn_agent" {
+			if agentrt.IsBuiltinApprovalTool(name) {
+				continue
+			} else if name == "spawn_agent" {
 				// Create a dedicated spawn handler for the child with incremented depth
 				if spawnH, ok := handler.(*SpawnAgentHandler); ok {
 					childSpawnHandler := &SpawnAgentHandler{
