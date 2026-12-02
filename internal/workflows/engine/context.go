@@ -3,11 +3,15 @@ package engine
 import (
 	"time"
 
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
 
 // ExecutionContext is the data bus flowing between nodes during workflow execution.
 type ExecutionContext struct {
+	// Gateway resolves model providers against the current node request context.
+	Gateway *agentrt.Engine
+
 	// Execution identity
 	ExecutionID   string // UUID of this execution record
 	CorrelationID string // Format: wfx_{uuid}, links to OTEL traces/logs
@@ -15,8 +19,8 @@ type ExecutionContext struct {
 	TenantID      string // Tenant that owns the workflow
 
 	// Input
-	Messages []gw.Message          // Chat messages from caller
-	Metadata map[string]string     // Key-value metadata from request
+	Messages []gw.Message      // Chat messages from caller
+	Metadata map[string]string // Key-value metadata from request
 
 	// State (modified by nodes as execution progresses)
 	Variables        map[string]interface{} // Named variables written by nodes
@@ -32,14 +36,14 @@ type ExecutionContext struct {
 	AuthToken     string
 
 	// Branching flags
-	CacheHit        bool
-	CacheMiss       bool   // Set by cache executor on miss; triggers post-provider cache write
-	CacheType       string // "exact" or "semantic" — used for post-provider cache write
-	CacheQuery      string // Query text for semantic cache write
+	CacheHit   bool
+	CacheMiss  bool   // Set by cache executor on miss; triggers post-provider cache write
+	CacheType  string // "exact" or "semantic" — used for post-provider cache write
+	CacheQuery string // Query text for semantic cache write
 	// CacheKey is the request the cache node looked up, snapshotted before
 	// the provider node rewrites Messages. The post-provider write reuses it
 	// so the lookup and write keys agree.
-	CacheKey *gw.ChatCompletionRequest
+	CacheKey        *gw.ChatCompletionRequest
 	InputBlocked    bool
 	OutputBlocked   bool
 	ConditionResult bool
@@ -49,7 +53,7 @@ type ExecutionContext struct {
 	OnEvent          func(ExecutionEvent) error
 
 	// Timing
-	StartTime  time.Time
+	StartTime   time.Time
 	NodeTimings map[string]int64 // nodeID -> duration in ms
 
 	// Per-node execution details (cleared between nodes, copied into events)

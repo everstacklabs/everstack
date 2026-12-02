@@ -580,6 +580,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 
 	// 3. Create execution context from request messages
 	ec := engine.NewExecutionContext()
+	ec.Gateway = s.gateway
 
 	// Generate execution identity
 	executionID := uuid.New().String()
@@ -675,9 +676,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 
 	// 5. Create engine with deps
 	deps := &engine.EngineDeps{
-		Registry: s.registry,
-		Router:   s.router,
-		Ctx:      s.ctx,
+		Ctx: s.ctx,
 	}
 	eng := engine.NewEngine(deps)
 
@@ -687,12 +686,10 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	eng.RegisterExecutor(&executors.RateLimiterExecutor{})
 	eng.RegisterExecutor(&executors.CacheExecutor{})
 	eng.RegisterExecutor(&executors.RouterExecutor{})
-	eng.RegisterExecutor(&executors.LoadBalancerExecutor{Registry: s.registry, Router: s.router})
-	eng.RegisterExecutor(&executors.InputGuardrailsExecutor{Registry: s.registry})
-	eng.RegisterExecutor(&executors.OutputGuardrailsExecutor{Registry: s.registry})
+	eng.RegisterExecutor(&executors.LoadBalancerExecutor{})
+	eng.RegisterExecutor(&executors.InputGuardrailsExecutor{})
+	eng.RegisterExecutor(&executors.OutputGuardrailsExecutor{})
 	eng.RegisterExecutor(&executors.ProviderExecutor{
-		Registry: s.registry,
-		Router:   s.router,
 		ToolLoop: s.toolLoop,
 	})
 	var workflowFunctionInvoker *functioninvoker.Invoker
@@ -706,8 +703,6 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	eng.RegisterExecutor(&executors.ResponseExecutor{})
 	eng.RegisterExecutor(&executors.AgentExecutor{
 		ServerCtx:      s.ctx,
-		Registry:       s.registry,
-		Router:         s.router,
 		ToolLoop:       s.toolLoop,
 		MemoryStore:    s.memoryStore,
 		MemoryEmbedder: s.memoryEmbedder,
@@ -725,9 +720,9 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 			DefaultDimension: s.memoryDim,
 		})
 	}
-	eng.RegisterExecutor(&executors.TTSExecutor{Registry: s.registry, VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
-	eng.RegisterExecutor(&executors.STTExecutor{Registry: s.registry})
-	eng.RegisterExecutor(&executors.VoiceCloneExecutor{Registry: s.registry, VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
+	eng.RegisterExecutor(&executors.TTSExecutor{VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
+	eng.RegisterExecutor(&executors.STTExecutor{})
+	eng.RegisterExecutor(&executors.VoiceCloneExecutor{VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
 
 	// 6. Execute with the tenant identity required by provider and database routing.
 	if tenantID != "" {
