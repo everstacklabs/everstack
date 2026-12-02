@@ -172,7 +172,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 				Data:       nodeData,
 			})
 
-			logger.WithCategory(logger.CategoryOperational).
+			logger.WithCategory(logger.CategoryOperational).WithContext(nodeCtx).
 				WithLogEvent(logger.EventWorkflowNodeError).
 				WithPayload(
 					logger.NewPayload().
@@ -180,7 +180,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 						WithWorkflowNode(currentNode.ID, currentNode.Type, currentNode.Label, durationMs, nodeData).
 						Build(),
 				).
-				Info("workflow node error")
+				Error("workflow node error")
 
 			telemetry.RecordError(nodeSpan, result.Error)
 			nodeSpan.End()
@@ -198,7 +198,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 			Data:       nodeData,
 		})
 
-		logger.WithCategory(logger.CategoryOperational).
+		logger.WithCategory(logger.CategoryOperational).WithContext(nodeCtx).
 			WithLogEvent(logger.EventWorkflowNodeCompleted).
 			WithPayload(
 				logger.NewPayload().
@@ -274,7 +274,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		DurationMs: totalDuration,
 	})
 
-	logger.WithCategory(logger.CategoryOperational).
+	logger.WithCategory(logger.CategoryOperational).WithContext(ctx).
 		WithLogEvent(logger.EventWorkflowExecutionDone).
 		WithPayload(
 			logger.NewPayload().
