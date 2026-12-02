@@ -291,7 +291,7 @@ func (h *CreateWorkflowHandler) Definition() gw.ToolDefinition {
 	nodes, edges := workflowDefinitionSchema()
 	return gw.ToolDefinition{Type: "function", Function: gw.ToolFunctionDef{
 		Name:        "create_workflow",
-		Description: `Create a Studio workflow. Include exactly one start node and at least one response node. Node types include provider, agent, function, httpRequest, state, notify, ifElse, memory, and middleware nodes. state config: operation get|set|detect_change, key, value, normalize text|raw. notify config: target channel|webhook, channelConfigId, channelRef, webhookUrl, message. Edges use source_handle and target_handle.`,
+		Description: `Create a Studio workflow. Include exactly one start node and at least one response node. Node types include provider, agent, function, httpRequest, state, notify, ifElse, memory, and middleware nodes. state config: operation get|set|detect_change, key, value, normalize text|raw; detect_change leaves by source_handle changed or unchanged (the first run is unchanged and stores the baseline), get and set leave by out. A run with no model step still ends at a response node, which reports the steps that ran. notify config: target channel|webhook, channelConfigId, channelRef, webhookUrl, message. Edges use source_handle and target_handle.`,
 		Parameters: map[string]interface{}{"type": "object", "properties": map[string]interface{}{
 			"name": map[string]interface{}{"type": "string"}, "description": map[string]interface{}{"type": "string"}, "nodes": nodes, "edges": edges,
 		}, "required": []string{"name", "nodes", "edges"}},
