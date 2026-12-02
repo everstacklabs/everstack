@@ -50,6 +50,21 @@ func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	if err := apikeylib.ValidateExpiry(expiresAt, time.Now()); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	// A key created with an API key never outlives it, so an expiring key
+	// cannot be used to mint a permanent one.
+	parentExpiry, err := s.callerKeyExpiry(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if parentExpiry != nil {
+		if expiresAt == nil || expiresAt.After(*parentExpiry) {
+			at := *parentExpiry
+			expiresAt = &at
+		}
+		if err := apikeylib.ValidateExpiry(expiresAt, time.Now()); err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the API key making this request expires too soon to create keys"))
+		}
+	}
 	userID := strings.TrimSpace(req.Msg.GetUserId())
 	if userID == "" {
 		userID = contextkeys.GetAuthenticatedUserID(ctx)
@@ -385,6 +400,37 @@ func billingErrorTransient(err error) bool {
 		return true
 	}
 	return false
+}
+
+// callerKeyExpiry is the expiry of the API key that authenticated this
+// request, or nil for a session, an internal call, or a key that never
+// expires. A failed lookup refuses the request rather than letting the new
+// key escape the caller's expiry.
+func (s *Server) callerKeyExpiry(ctx context.Context) (*time.Time, error) {
+	keyID := contextkeys.GetAPIKeyID(ctx)
+	if keyID == "" {
+		return nil, nil
+	}
+	orgID := contextkeys.GetTenantID(ctx)
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil || sys == nil || sys.QueryBus == nil || orgID == "" {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("could not verify the calling API key"))
+	}
+	res, err := sys.QueryBus.Execute(ctx, apikey.NewGetApiKeyByIDQuery(keyID, orgID, ""))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("could not verify the calling API key"))
+	}
+	if qr, ok := res.(*query.Response); ok {
+		res = qr.Data
+	}
+	rm, ok := res.(apikey.APIKeyReadModel)
+	if !ok {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("the calling API key was not found"))
+	}
+	return rm.ExpiresAt, nil
 }
 
 // createdKey is the one-time credential returned by the shared creation path.

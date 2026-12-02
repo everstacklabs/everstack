@@ -679,6 +679,12 @@ func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Even
 		VALUES ($1,$2,COALESCE((SELECT hash FROM api_key_hash_upgrades WHERE key_id=$1 AND hash_version >= $12),$3),$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11,GREATEST($12,COALESCE((SELECT hash_version FROM api_key_hash_upgrades WHERE key_id=$1),0)),COALESCE($13::timestamptz,'-infinity'),$14::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=CASE WHEN EXCLUDED.hash_version > api_keys.hash_version THEN EXCLUDED.hash ELSE api_keys.hash END, hash_version=GREATEST(api_keys.hash_version,EXCLUDED.hash_version), type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, surfaces=EXCLUDED.surfaces, expires_at=EXCLUDED.expires_at WHERE api_keys.updated_at <= EXCLUDED.updated_at
 	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces), hashVersion, policyAt, expiresAt)
+	if err != nil || expiresAt == nil {
+		return err
+	}
+	// Expiry is fixed at creation, so a replay always restores it, even when
+	// the row's updated_at is newer and the upsert above changed nothing.
+	_, err = pm.db.ExecContext(ctx, `UPDATE api_keys SET expires_at=$2 WHERE id=$1 AND expires_at IS DISTINCT FROM $2`, payload["id"], expiresAt)
 	return err
 }
 

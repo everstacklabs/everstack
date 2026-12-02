@@ -109,6 +109,18 @@ func TestAPIKeyExpiryRefusesExpiredKeysAndSurvivesReplay(t *testing.T) {
 		t.Fatalf("replay lost the expiry: %+v", got)
 	}
 
+	// A row whose updated_at moved past the event (hash upgrade, policy edit)
+	// after losing its expiry, e.g. rebuilt by an older gateway, gets it back.
+	if _, err := db.Exec(`UPDATE api_keys SET expires_at=NULL, updated_at=now() + interval '1 hour' WHERE id=$1`, liveID); err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.Publish(ctx, liveEvent); err != nil {
+		t.Fatal(err)
+	}
+	if got := lookup(liveHash, false); got == nil || got.ExpiresAt == nil || !got.ExpiresAt.Equal(future) {
+		t.Fatalf("replay behind a newer updated_at lost the expiry: %+v", got)
+	}
+
 	// The raw CLI lookup carries the same predicate.
 	var n int
 	if err := db.Get(&n, `SELECT count(*) FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL AND `+apikey.NotExpiredSQL, expiredHash); err != nil || n != 0 {

@@ -45,8 +45,9 @@ export function expiryDate(
   if (preset) return new Date(now.getTime() + preset * DAY);
   const [y, m, d] = draft.date.split("-").map(Number);
   if (!y || !m || !d) return undefined;
-  const end = new Date(y, m - 1, d, 23, 59, 59);
-  return end.getTime() > now.getTime() + 60_000 ? end : undefined;
+  // The picker offers tomorrow onwards, so a custom date must be after today.
+  if (draft.date <= isoDay(now)) return undefined;
+  return new Date(y, m - 1, d, 23, 59, 59);
 }
 
 export const toTimestamp = (date: Date) => ({
