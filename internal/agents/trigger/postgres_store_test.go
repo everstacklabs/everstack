@@ -92,10 +92,11 @@ func TestListEventTriggersFiltersBySourceTenant(t *testing.T) {
 	store := NewPostgresStore(sqlx.NewDb(rawDB, "sqlmock"))
 
 	query := regexp.QuoteMeta(`SELECT * FROM agent_triggers
-		WHERE trigger_type = 'event' AND enabled = TRUE AND circuit_state != 'open'
+		WHERE trigger_type = 'event' AND enabled = TRUE
+		AND (circuit_state != 'open' OR circuit_opened_at <= NOW() - $4 * INTERVAL '1 second')
 		AND event_source_agent_id = $1::UUID AND event_type = $2 AND tenant_id = $3`)
 	mock.ExpectQuery(query).
-		WithArgs("agent-1", "session.end", "tenant-a").
+		WithArgs("agent-1", "session.end", "tenant-a", int(circuitResetPeriod/time.Second)).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	if _, err := store.ListEventTriggers(context.Background(), "agent-1", "session.end", "tenant-a"); err != nil {
 		t.Fatalf("ListEventTriggers: %v", err)

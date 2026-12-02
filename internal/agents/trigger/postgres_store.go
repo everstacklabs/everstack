@@ -196,8 +196,14 @@ func (s *PostgresStore) DeleteTrigger(ctx context.Context, id, tenantID string) 
 
 func (s *PostgresStore) ListEnabledCronTriggers(ctx context.Context) ([]*Trigger, error) {
 	var rows []postgresTriggerRow
-	q := `SELECT * FROM agent_triggers WHERE trigger_type = 'cron' AND enabled = TRUE AND circuit_state != 'open'`
-	if err := s.db.SelectContext(ctx, &rows, q); err != nil {
+	// Open circuits whose reset period has passed must still be listed: the
+	// executor moves them to half-open and probes once. Filtering every open
+	// circuit here meant a single failure (with the default of no retries)
+	// disabled a schedule permanently.
+	q := `SELECT * FROM agent_triggers
+		WHERE trigger_type = 'cron' AND enabled = TRUE
+		  AND (circuit_state != 'open' OR circuit_opened_at <= NOW() - $1 * INTERVAL '1 second')`
+	if err := s.db.SelectContext(ctx, &rows, q, int(circuitResetPeriod/time.Second)); err != nil {
 		return nil, fmt.Errorf("list cron triggers: %w", err)
 	}
 	return materializeTriggers(rows), nil
@@ -219,9 +225,10 @@ func (s *PostgresStore) GetTriggerByWebhookPath(ctx context.Context, path string
 func (s *PostgresStore) ListEventTriggers(ctx context.Context, sourceAgentID, eventType, tenantID string) ([]*Trigger, error) {
 	var rows []postgresTriggerRow
 	q := `SELECT * FROM agent_triggers
-		WHERE trigger_type = 'event' AND enabled = TRUE AND circuit_state != 'open'
+		WHERE trigger_type = 'event' AND enabled = TRUE
+		AND (circuit_state != 'open' OR circuit_opened_at <= NOW() - $4 * INTERVAL '1 second')
 		AND event_source_agent_id = $1::UUID AND event_type = $2 AND tenant_id = $3`
-	if err := s.db.SelectContext(ctx, &rows, q, sourceAgentID, eventType, tenantID); err != nil {
+	if err := s.db.SelectContext(ctx, &rows, q, sourceAgentID, eventType, tenantID, int(circuitResetPeriod/time.Second)); err != nil {
 		return nil, fmt.Errorf("list event triggers: %w", err)
 	}
 	return materializeTriggers(rows), nil
@@ -304,7 +311,21 @@ func (s *PostgresStore) ListExecutions(ctx context.Context, triggerID, tenantID 
 	}
 
 	var executions []*Execution
-	q := `SELECT * FROM agent_trigger_executions WHERE trigger_id = $1 AND tenant_id = $2 ORDER BY started_at DESC LIMIT $3 OFFSET $4`
+	// Explicit, NULL-safe columns: cron fires store no payload, successful
+	// runs store no error, and running rows have no preview or duration yet.
+	// Scanning those NULLs into the struct's plain fields failed the whole
+	// list, so a trigger's history could not be read once it had fired.
+	q := `SELECT id, tenant_id, trigger_id, session_id, status,
+			COALESCE(trigger_payload, 'null'::jsonb) AS trigger_payload,
+			COALESCE(input_rendered, '') AS input_rendered,
+			COALESCE(output_preview, '') AS output_preview,
+			COALESCE(error_message, '') AS error_message,
+			COALESCE(attempt, 1) AS attempt,
+			COALESCE(duration_ms, 0) AS duration_ms,
+			started_at, completed_at
+		FROM agent_trigger_executions
+		WHERE trigger_id = $1 AND tenant_id = $2
+		ORDER BY started_at DESC LIMIT $3 OFFSET $4`
 	if err := s.db.SelectContext(ctx, &executions, q, triggerID, tenantID, limit, offset); err != nil {
 		return nil, 0, fmt.Errorf("list executions: %w", err)
 	}
