@@ -76,3 +76,60 @@ export function IssueCategoryBadge({ category, className = '' }: { category: Iss
     </span>
   )
 }
+
+type SignalMeta = { label: string; dot: string; text: string; hint: string }
+
+const SIGNAL_META: Record<'new' | 'regressed' | 'spiking', SignalMeta> = {
+  new: {
+    label: 'New',
+    dot: 'bg-info-solid',
+    text: 'text-info',
+    hint: 'First seen inside this window (looking back over 30 days of retention).',
+  },
+  regressed: {
+    label: 'Regressed',
+    dot: 'bg-warning-solid',
+    text: 'text-warning',
+    hint: 'Resolved, then seen again.',
+  },
+  spiking: {
+    label: 'Spiking',
+    dot: 'bg-danger-solid',
+    text: 'text-danger',
+    hint: 'At least 10 events, and at least 3x the previous window of the same length.',
+  },
+}
+
+export function signalMeta(signal: 'new' | 'regressed' | 'spiking'): SignalMeta {
+  return SIGNAL_META[signal]
+}
+
+/**
+ * A triage signal: New, Regressed or Spiking. Same chip as the status badge,
+ * so the two never compete; `detail` adds a short suffix ("2h ago").
+ */
+export function IssueSignalBadge({
+  signal,
+  detail,
+  className = '',
+}: {
+  signal: 'new' | 'regressed' | 'spiking'
+  detail?: string
+  className?: string
+}) {
+  const meta = SIGNAL_META[signal]
+  return (
+    <span
+      title={meta.hint}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium',
+        meta.text,
+        className,
+      )}
+    >
+      <span className={cn('size-1.5 rounded-full', meta.dot)} aria-hidden />
+      {meta.label}
+      {detail && <span className="font-normal text-white/45 light:text-black/45">{detail}</span>}
+    </span>
+  )
+}

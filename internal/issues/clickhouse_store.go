@@ -2,6 +2,7 @@ package issues
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -35,7 +36,22 @@ type IssueAgg struct {
 	// Spark is a fixed-width occurrence histogram across the window (oldest to
 	// newest) for the inline list sparkline.
 	Spark []int32
+	// PreviousCount is the occurrences in [scanStart, from): the previous
+	// window of equal length, clipped to the retention start.
+	PreviousCount int64
+	// Providers and Environments are every non-empty value seen on the
+	// group's events in the window, sorted.
+	Providers    []string
+	Environments []string
+	// Where is a span name the group failed in during the window (for an
+	// SDK-captured error, the observation name): where it happens when no
+	// provider says so.
+	Where string
 }
+
+// errNoTenant is returned by reads called without a tenant. The SQL guards
+// match nothing for an empty tenant as well; this makes the failure loud.
+var errNoTenant = errors.New("issues: tenant id required")
 
 // sparkBuckets is the number of columns in a list-row sparkline.
 const sparkBuckets = 24
@@ -45,15 +61,23 @@ const sparkBuckets = 24
 // its time bucket; sumForEach sums those vectors element-wise across the group.
 // The numeric bounds are server-computed (not user input), so inlining them is
 // safe and keeps the bucket arithmetic out of the bound-arg list.
-func sparkExpr(from, to time.Time) string {
+//
+// mask, when not empty, is a boolean expression a row must satisfy to count
+// (the list scan also reads the previous window, which must not pile into the
+// first bucket).
+func sparkExpr(from, to time.Time, mask string) string {
 	width := int64(to.Sub(from).Seconds()) / int64(sparkBuckets)
 	if width < 1 {
 		width = 1
 	}
 	fromUnix := from.Unix()
+	cond := ""
+	if mask != "" {
+		cond = "(" + mask + ") AND "
+	}
 	return fmt.Sprintf(
-		`sumForEach(arrayMap(i -> toUInt32(least(greatest(intDiv(toInt64(toUnixTimestamp(Timestamp)) - %d, %d), 0), %d) = i), range(%d)))`,
-		fromUnix, width, sparkBuckets-1, sparkBuckets,
+		`sumForEach(arrayMap(i -> toUInt32(%sleast(greatest(intDiv(toInt64(toUnixTimestamp(Timestamp)) - %d, %d), 0), %d) = i), range(%d)))`,
+		cond, fromUnix, width, sparkBuckets-1, sparkBuckets,
 	)
 }
 
@@ -108,7 +132,7 @@ var errorStatusClause = otelstatus.IsError(otelstatus.Column)
 // branch (each references its own tenant column), so the outer query must not
 // re-scope — that also keeps the per-branch tenant isolation intact.
 func issueSource(tenantID string, from, to time.Time) (string, []interface{}) {
-	return issueSourceOpts(tenantID, from, to, true)
+	return issueSourceOpts(tenantID, from, to, sourceOpts{dedupe: true})
 }
 
 // propagationSlack widens the failed-children lookup past the window edges,
@@ -116,40 +140,27 @@ func issueSource(tenantID string, from, to time.Time) (string, []interface{}) {
 // still recognised as the same failure.
 const propagationSlack = time.Hour
 
-// issueSourceOpts builds the error-event source. dedupe drops failed parents
-// that only propagate a failed child (see issueSource); FirstSeen skips it,
-// because a dropped parent has the same fingerprint as its child and starts
-// at most microseconds earlier, and the lookup is the expensive part of a
-// 30-day scan.
-func issueSourceOpts(tenantID string, from, to time.Time, dedupe bool) (string, []interface{}) {
-	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+// sourceOpts tunes the error-event source.
+type sourceOpts struct {
+	// dedupe drops failed parents that only propagate a failed child (see
+	// issueSource). The first-seen lookback skips it: a dropped parent with
+	// the same message has the same fingerprint as its child and starts at
+	// most microseconds earlier, and the lookup is the expensive part of a
+	// long scan.
+	dedupe bool
+	// sdkOnly keeps only the SDK-captured branch (otel_custom_observations).
+	sdkOnly bool
+}
 
-	b1 := `SELECT
-			Timestamp, TraceId, SpanId, ParentSpanId, SpanName,
-			toString(StatusCode) AS StatusCode, StatusMessage,
-			toInt64(Duration) AS Duration, SpanAttributes
-		FROM otel_traces
-		WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?`
-	args := make([]interface{}, 0, 2*len(tenantArgs)+7)
-	args = append(args, tenantArgs...)
-	args = append(args, from, to)
-	if dedupe {
-		// A parent is the same failure as a failed child when it has no
-		// message of its own or the same message. The lookup yields, per
-		// failed child, (trace, parent, child message) and (trace, parent,
-		// '\0'); a parent's key is its own message, or '\0' when it has
-		// none, so one IN covers both cases.
-		b1 += `
-			AND (TraceId, SpanId, if(` + chRawMessage + ` = '', '\0', ` + chRawMessage + `)) NOT IN (
-				SELECT TraceId, ParentSpanId, arrayJoin([` + chRawMessage + `, '\0'])
-				FROM otel_traces
-				WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
-					AND ParentSpanId != '')`
-		args = append(args, tenantArgs...)
-		args = append(args, from.Add(-propagationSlack), to.Add(propagationSlack))
-	}
+// chEnvironment reads the deployment environment of an otel_traces row.
+const chEnvironment = `coalesce(nullIf(ResourceAttributes['deployment.environment'], ''), nullIf(ResourceAttributes['deployment.environment.name'], ''), '')`
 
-	b2 := `SELECT
+// sdkErrorRows projects ERROR-level SDK observations onto the otel_traces
+// error columns (plus TenantId, for scoping). The SpanAttributes map is the
+// observation's JSON metadata plus its model, so the classifier, provider
+// and model resolution and tag reads work unchanged.
+const sdkErrorRows = `(SELECT
+			TenantId,
 			StartTime AS Timestamp, TraceId, ObservationId AS SpanId,
 			ParentObservationId AS ParentSpanId, Name AS SpanName,
 			'STATUS_CODE_ERROR' AS StatusCode, StatusMessage,
@@ -157,11 +168,68 @@ func issueSourceOpts(tenantID string, from, to time.Time, dedupe bool) (string, 
 			mapUpdate(
 				CAST(JSONExtractKeysAndValues(Metadata, 'String') AS Map(String, String)),
 				map('llm.model', Model)
-			) AS SpanAttributes
+			) AS SpanAttributes,
+			JSONExtractString(Metadata, 'deployment.environment') AS Env
 		FROM otel_custom_observations
-		WHERE Level = 'ERROR' AND TenantId = ? AND StartTime >= ? AND StartTime < ?`
-	args = append(args, tenantID, from, to)
+		WHERE Level = 'ERROR')`
 
+// issueSourceOpts builds the error-event source. Both branches project the
+// same columns, including Env (the deployment environment). An empty tenant
+// matches nothing in either branch.
+func issueSourceOpts(tenantID string, from, to time.Time, o sourceOpts) (string, []interface{}) {
+	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+
+	b1 := `SELECT
+			Timestamp, TraceId, SpanId, ParentSpanId, SpanName,
+			toString(StatusCode) AS StatusCode, StatusMessage,
+			toInt64(Duration) AS Duration, SpanAttributes,
+			` + chEnvironment + ` AS Env
+		FROM otel_traces
+		WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?`
+	args := make([]interface{}, 0, 2*len(tenantArgs)+7)
+	if !o.sdkOnly {
+		args = append(args, tenantArgs...)
+		args = append(args, from, to)
+		if o.dedupe {
+			// A parent is the same failure as a failed child when it has no
+			// message of its own or the same message. The lookup yields, per
+			// failed child, (trace, parent, child message) and (trace, parent,
+			// '\0'); a parent's key is its own message, or '\0' when it has
+			// none, so one IN covers both cases.
+			b1 += `
+			AND (TraceId, SpanId, if(` + chRawMessage + ` = '', '\0', ` + chRawMessage + `)) NOT IN (
+				SELECT TraceId, ParentSpanId, arrayJoin([` + chRawMessage + `, '\0'])
+				FROM otel_traces
+				WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
+					AND ParentSpanId != '')`
+			args = append(args, tenantArgs...)
+			args = append(args, from.Add(-propagationSlack), to.Add(propagationSlack))
+		}
+	}
+
+	// Branch 2: SDK-captured errors. Its rows are built by sdkErrorRows so
+	// the propagation dedupe below can read the same columns.
+	b2 := `SELECT * FROM ` + sdkErrorRows + ` WHERE TenantId = ? AND TenantId != '' AND Timestamp >= ? AND Timestamp < ?`
+	args = append(args, tenantID, from, to)
+	if o.dedupe {
+		// Nested SDK spans fail at every level (Node withSpan records ERROR
+		// on each span the error passes through), so the branch 1 rule
+		// applies here too, over ParentObservationId: a failed parent whose
+		// failed child has the same message, or which has none of its own,
+		// is that failure propagating. Tenant-scoped, with the same slack.
+		b2 += `
+			AND (TraceId, SpanId, if(` + chRawMessage + ` = '', '\0', ` + chRawMessage + `)) NOT IN (
+				SELECT TraceId, ParentSpanId, arrayJoin([` + chRawMessage + `, '\0'])
+				FROM ` + sdkErrorRows + `
+				WHERE TenantId = ? AND TenantId != '' AND Timestamp >= ? AND Timestamp < ?
+					AND ParentSpanId != '')`
+		args = append(args, tenantID, from.Add(-propagationSlack), to.Add(propagationSlack))
+	}
+	b2 = `SELECT * EXCEPT (TenantId) FROM (` + b2 + `)`
+
+	if o.sdkOnly {
+		return "(" + b2 + ")", args
+	}
 	return "(" + b1 + " UNION ALL " + b2 + ")", args
 }
 
@@ -171,41 +239,180 @@ func issueSourceOpts(tenantID string, from, to time.Time, dedupe bool) (string, 
 // count and the response says the total is a lower bound.
 const MaxListGroups = 2000
 
-// firstSeenLookback is how far back FirstSeen looks for an issue's earliest
-// occurrence: the raw span retention.
-const firstSeenLookback = 30 * 24 * time.Hour
+// Retention is the raw span retention. First seen, is_new and the previous
+// window are only read inside it.
+const Retention = 30 * 24 * time.Hour
 
-// ListIssues returns issue groups ranked by occurrence count for a window.
-func (s *CHStore) ListIssues(ctx context.Context, tenantID string, from, to time.Time, queryText string, limit, offset int) ([]IssueAgg, error) {
-	src, args := issueSource(tenantID, from, to)
+// Sort orders for the list read. SortUsers ranks by events in ClickHouse
+// (users are not known there), so the MaxListGroups cap keeps the top groups
+// by events; the service then orders every matched group by users before
+// paging.
+const (
+	SortEvents = "events"
+	SortUsers  = "users"
+	SortNewest = "newest"
+	SortRecent = "recent"
+)
+
+// AggQuery is one aggregation read over a window.
+type AggQuery struct {
+	// The window, half-open: [From, To).
+	From, To time.Time
+	// RetentionStart is the oldest instant the trace store still holds
+	// (now minus Retention). Passed in, not read from the clock, so reads are
+	// reproducible.
+	RetentionStart time.Time
+	// Query is a case-insensitive substring of the error message.
+	Query string
+	// Fingerprint restricts the read to one group (GetIssue).
+	Fingerprint string
+	// Sort is one of the Sort* constants; empty means SortEvents.
+	Sort string
+	// SDKOnly reads only the SDK-captured branch, so every count (window,
+	// previous window, first seen) covers SDK-captured events only. The SDK
+	// sheet's "received N errors from your code" needs exactly that; a group
+	// that also fails through the gateway still counts, with its SDK events.
+	SDKOnly bool
+	Limit   int
+}
+
+// windows derives the scan ranges of an aggregation read. The current and
+// previous windows are read in one scan over [scanStart, To); scanStart is
+// From minus the window length, clipped to the retention start. First seen
+// also looks at [RetentionStart, scanStart), without the propagation dedupe.
+func (q AggQuery) windows() (scanStart time.Time, lookback bool) {
+	scanStart = q.From.Add(-q.To.Sub(q.From))
+	if scanStart.Before(q.RetentionStart) {
+		scanStart = q.RetentionStart
+	}
+	if scanStart.After(q.From) {
+		scanStart = q.From
+	}
+	return scanStart, q.RetentionStart.Before(scanStart)
+}
+
+// retentionEdgeSlack absorbs clock skew between the client that picked the
+// window and this server. A "last 30 days" window from a client a few
+// seconds ahead would otherwise start just after the retention start, and
+// every issue would read as first seen inside it.
+const retentionEdgeSlack = time.Hour
+
+// PreviousWindowComplete reports whether the previous window of equal length
+// lies inside the retention (within retentionEdgeSlack), so its count can be
+// compared. The response reports this (previous_window_complete) because a
+// cut-off previous window would otherwise read as a drop to zero, and every
+// issue as new or spiking.
+func PreviousWindowComplete(from, to, retentionStart time.Time) bool {
+	return !from.Add(-to.Sub(from)).Before(retentionStart.Add(-retentionEdgeSlack))
+}
+
+// NewIsKnowable reports whether "first seen inside the window" can be told
+// apart from "first seen before it": only when at least retentionEdgeSlack of
+// retention precedes the window. On a window that starts at the retention
+// start nothing earlier can be read, so is_new is false rather than true for
+// every issue.
+func NewIsKnowable(from, retentionStart time.Time) bool {
+	return from.After(retentionStart.Add(retentionEdgeSlack))
+}
+
+// chNanos renders a server-computed instant as a ClickHouse DateTime64(9)
+// literal. Inlined (not bound) so the per-row window test can sit in the
+// projection without reordering the bound arguments.
+func chNanos(t time.Time) string {
+	return fmt.Sprintf("fromUnixTimestamp64Nano(toInt64(%d))", t.UnixNano())
+}
+
+// ListIssues aggregates issue groups for a window, ordered by q.Sort, at most
+// q.Limit of them. Each group carries its previous-window count and its first
+// seen over the retention, computed in the same read, so ordering by first
+// seen happens before the cap.
+func (s *CHStore) ListIssues(ctx context.Context, tenantID string, q AggQuery) ([]IssueAgg, error) {
+	if tenantID == "" {
+		return nil, errNoTenant
+	}
+	if q.Limit <= 0 || q.Limit > MaxListGroups {
+		q.Limit = 100
+	}
+	scanStart, lookback := q.windows()
+	src, args := issueSourceOpts(tenantID, scanStart, q.To, sourceOpts{dedupe: true, sdkOnly: q.SDKOnly})
+	cur := "Timestamp >= " + chNanos(q.From)
+
 	where := "1"
-	if queryText != "" {
-		where = "positionCaseInsensitive(" + chErrorMessage + ", ?) > 0"
-		args = append(args, queryText)
+	if q.Query != "" {
+		where += " AND positionCaseInsensitive(msg, ?) > 0"
+		args = append(args, q.Query)
 	}
-	if limit <= 0 || limit > MaxListGroups {
-		limit = 100
+	if q.Fingerprint != "" {
+		where += " AND fp = ?"
+		args = append(args, q.Fingerprint)
 	}
+
+	firstSeen := "w.scan_first"
+	join := ""
+	if lookback {
+		old, oldArgs := issueSourceOpts(tenantID, q.RetentionStart, scanStart, sourceOpts{sdkOnly: q.SDKOnly})
+		oldWhere := ""
+		if q.Fingerprint != "" {
+			oldWhere = "WHERE fp = ?"
+			oldArgs = append(oldArgs, q.Fingerprint)
+		}
+		join = fmt.Sprintf(`
+		LEFT JOIN (
+			SELECT fp, min(Timestamp) AS first_old, toUInt8(1) AS hit
+			FROM (SELECT %s AS fp, Timestamp FROM %s)
+			%s
+			GROUP BY fp
+		) AS o ON o.fp = w.fingerprint`, chFingerprint, old, oldWhere)
+		args = append(args, oldArgs...)
+		firstSeen = "if(o.hit = 1, least(o.first_old, w.scan_first), w.scan_first)"
+	}
+
+	order := "w.cnt DESC, w.fingerprint"
+	switch q.Sort {
+	case SortNewest:
+		order = "first_seen DESC, w.cnt DESC, w.fingerprint"
+	case SortRecent:
+		order = "w.last_seen DESC, w.cnt DESC, w.fingerprint"
+	}
+
 	sql := fmt.Sprintf(`
 		SELECT
-			%s AS fingerprint,
-			any(%s) AS title,
-			any(%s) AS signature,
-			any(%s) AS category,
-			toInt64(count()) AS cnt,
-			min(Timestamp) AS first_seen,
-			max(Timestamp) AS last_seen,
-			any(%s) AS provider,
-			any(%s) AS model,
-			groupUniqArray(5)(TraceId) AS samples,
-			%s AS spark
-		FROM %s
-		WHERE %s
-		GROUP BY fingerprint
-		ORDER BY cnt DESC, fingerprint
-		LIMIT ? OFFSET ?`,
-		chFingerprint, chErrorMessage, chSignature, chCategory, chProvider, chModel, sparkExpr(from, to), src, where)
-	args = append(args, limit, offset)
+			w.fingerprint, w.title, w.signature, w.category, w.cnt, w.prev,
+			%s AS first_seen,
+			w.last_seen, w.provider, w.model, w.samples, w.spark, w.providers, w.envs, w.span_name
+		FROM (
+			SELECT
+				fp AS fingerprint,
+				anyIf(msg, cur) AS title,
+				anyIf(sig, cur) AS signature,
+				anyIf(cat, cur) AS category,
+				toInt64(countIf(cur)) AS cnt,
+				toInt64(countIf(NOT cur)) AS prev,
+				min(Timestamp) AS scan_first,
+				maxIf(Timestamp, cur) AS last_seen,
+				anyIf(prov, cur AND prov != '') AS provider,
+				anyIf(mdl, cur AND mdl != '') AS model,
+				groupUniqArrayIf(5)(TraceId, cur) AS samples,
+				%s AS spark,
+				arraySort(groupUniqArrayIf(prov, cur AND prov != '')) AS providers,
+				arraySort(groupUniqArrayIf(Env, cur AND Env != '')) AS envs,
+				anyIf(SpanName, cur AND SpanName != '') AS span_name
+			FROM (
+				SELECT Timestamp, TraceId, Env, SpanName,
+					%s AS fp, %s AS msg, %s AS sig, %s AS cat, %s AS prov, %s AS mdl,
+					%s AS cur
+				FROM %s
+			)
+			WHERE %s
+			GROUP BY fp
+			HAVING cnt > 0
+		) AS w%s
+		ORDER BY %s
+		LIMIT ?`,
+		firstSeen, sparkExpr(q.From, q.To, "cur"),
+		chFingerprint, chErrorMessage, chSignature, chCategory, chProvider, chModel, cur,
+		src, where, join, order)
+	args = append(args, q.Limit)
 
 	rows, err := s.conn.Query(ctx, sql, args...)
 	if err != nil {
@@ -213,59 +420,43 @@ func (s *CHStore) ListIssues(ctx context.Context, tenantID string, from, to time
 	}
 	defer rows.Close()
 
+	previousOK := PreviousWindowComplete(q.From, q.To, q.RetentionStart)
 	var out []IssueAgg
 	for rows.Next() {
 		var a IssueAgg
 		var spark []uint32
-		if err := rows.Scan(&a.Fingerprint, &a.Title, &a.Signature, &a.Category, &a.Count,
-			&a.FirstSeen, &a.LastSeen, &a.Provider, &a.Model, &a.SampleTraceIDs, &spark); err != nil {
+		if err := rows.Scan(&a.Fingerprint, &a.Title, &a.Signature, &a.Category, &a.Count, &a.PreviousCount,
+			&a.FirstSeen, &a.LastSeen, &a.Provider, &a.Model, &a.SampleTraceIDs, &spark,
+			&a.Providers, &a.Environments, &a.Where); err != nil {
 			return nil, fmt.Errorf("issues list scan: %w", err)
 		}
 		a.Spark = make([]int32, len(spark))
 		for i, v := range spark {
 			a.Spark[i] = int32(v)
 		}
+		if !previousOK {
+			// A previous window cut by the retention would read as a drop
+			// to nothing; report nothing instead.
+			a.PreviousCount = 0
+		}
 		out = append(out, a)
 	}
 	return out, rows.Err()
 }
 
-// GetIssue returns a single issue group by fingerprint for a window.
-func (s *CHStore) GetIssue(ctx context.Context, tenantID, fingerprint string, from, to time.Time) (*IssueAgg, error) {
-	src, args := issueSource(tenantID, from, to)
-	args = append(args, fingerprint)
-	sql := fmt.Sprintf(`
-		SELECT
-			%s AS fingerprint,
-			any(%s) AS title,
-			any(%s) AS signature,
-			any(%s) AS category,
-			toInt64(count()) AS cnt,
-			min(Timestamp) AS first_seen,
-			max(Timestamp) AS last_seen,
-			any(%s) AS provider,
-			any(%s) AS model,
-			groupUniqArray(5)(TraceId) AS samples
-		FROM %s
-		WHERE %s = ?
-		GROUP BY fingerprint
-		LIMIT 1`,
-		chFingerprint, chErrorMessage, chSignature, chCategory, chProvider, chModel, src, chFingerprint)
-
-	rows, err := s.conn.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, fmt.Errorf("issues get query: %w", err)
+// GetIssue returns a single issue group by fingerprint for a window, with the
+// same previous count and first seen as the list.
+func (s *CHStore) GetIssue(ctx context.Context, tenantID, fingerprint string, from, to, retentionStart time.Time) (*IssueAgg, error) {
+	if fingerprint == "" {
+		return nil, nil
 	}
-	defer rows.Close()
-	if !rows.Next() {
-		return nil, rows.Err()
+	aggs, err := s.ListIssues(ctx, tenantID, AggQuery{
+		From: from, To: to, RetentionStart: retentionStart, Fingerprint: fingerprint, Limit: 1,
+	})
+	if err != nil || len(aggs) == 0 {
+		return nil, err
 	}
-	var a IssueAgg
-	if err := rows.Scan(&a.Fingerprint, &a.Title, &a.Signature, &a.Category, &a.Count,
-		&a.FirstSeen, &a.LastSeen, &a.Provider, &a.Model, &a.SampleTraceIDs); err != nil {
-		return nil, fmt.Errorf("issues get scan: %w", err)
-	}
-	return &a, nil
+	return &aggs[0], nil
 }
 
 // Occurrences returns the most recent failure instances for an issue.
@@ -499,40 +690,6 @@ func (s *CHStore) TagDistributions(ctx context.Context, tenantID, fingerprint st
 	return out, nil
 }
 
-// FirstSeen returns, per fingerprint, the earliest occurrence within the raw
-// span retention that ends at `to`. The list window decides which issues are
-// shown and how often they happened; first seen and age must not be clipped
-// to it, or every issue would look as old as the window.
-func (s *CHStore) FirstSeen(ctx context.Context, tenantID string, fingerprints []string, to time.Time) (map[string]time.Time, error) {
-	out := make(map[string]time.Time, len(fingerprints))
-	if len(fingerprints) == 0 {
-		return out, nil
-	}
-	src, args := issueSourceOpts(tenantID, to.Add(-firstSeenLookback), to, false)
-	sql := fmt.Sprintf(`
-		SELECT fingerprint, min(Timestamp)
-		FROM (SELECT %s AS fingerprint, Timestamp FROM %s)
-		WHERE fingerprint IN (%s)
-		GROUP BY fingerprint`, chFingerprint, src, placeholders(len(fingerprints)))
-	for _, fp := range fingerprints {
-		args = append(args, fp)
-	}
-	rows, err := s.conn.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, fmt.Errorf("issues first-seen query: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var fp string
-		var ts time.Time
-		if err := rows.Scan(&fp, &ts); err != nil {
-			return nil, fmt.Errorf("issues first-seen scan: %w", err)
-		}
-		out[fp] = ts
-	}
-	return out, rows.Err()
-}
-
 func placeholders(n int) string {
 	if n <= 0 {
 		return ""
@@ -580,4 +737,92 @@ func (s *CHStore) AffectedUsers(ctx context.Context, tenantID, fingerprint strin
 		return 0, 0, fmt.Errorf("issues affected-users query: %w", err)
 	}
 	return users, sessions, nil
+}
+
+// UsersQuery scopes a users read: the window and the same source options
+// and message search as the list read it counts users for.
+type UsersQuery struct {
+	From, To time.Time
+	Query    string
+	SDKOnly  bool
+}
+
+// GroupUsers counts exact distinct end users per group, and across all the
+// groups together, for the given fingerprints, in one read. A user counts
+// for a group when any span (or SDK observation) of one of the group's
+// failing traces in the window carries a user id: the same rule as
+// AffectedUsers. The failing traces come from the same source as the list
+// (SDK-only and the message search included). Both sides of the trace join
+// are tenant-scoped, because SDK trace ids are chosen by the caller and two
+// tenants can share one.
+//
+// The failing traces are referenced once, as the join's right side: a
+// "TraceId IN (failing)" prefilter on the user side re-evaluates that
+// subquery per reference and measured 2.5x slower on the preview fixture.
+func (s *CHStore) GroupUsers(ctx context.Context, tenantID string, q UsersQuery, fingerprints []string) (map[string]int64, int64, error) {
+	out := make(map[string]int64, len(fingerprints))
+	if tenantID == "" {
+		return nil, 0, errNoTenant
+	}
+	if len(fingerprints) == 0 {
+		return out, 0, nil
+	}
+	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+	src, srcArgs := issueSourceOpts(tenantID, q.From, q.To, sourceOpts{dedupe: true, sdkOnly: q.SDKOnly})
+	failing := `SELECT DISTINCT fp, TraceId
+			FROM (SELECT ` + chFingerprint + ` AS fp, ` + chErrorMessage + ` AS msg, TraceId FROM ` + src + `)
+			WHERE fp IN (` + placeholders(len(fingerprints)) + `)`
+	failArgs := append([]interface{}{}, srcArgs...)
+	for _, fp := range fingerprints {
+		failArgs = append(failArgs, fp)
+	}
+	if q.Query != "" {
+		failing += ` AND positionCaseInsensitive(msg, ?) > 0`
+		failArgs = append(failArgs, q.Query)
+	}
+	sql := `
+		WITH f AS (` + failing + `)
+		SELECT f.fp AS fp, toInt64(uniqExact(t.u)) AS users
+		FROM (
+			SELECT TraceId, ` + userExpr + ` AS u
+			FROM otel_traces
+			WHERE ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ? AND u != ''
+			UNION ALL
+			SELECT TraceId, ` + userExpr + ` AS u
+			FROM (
+				SELECT TraceId, CAST(JSONExtractKeysAndValues(Metadata, 'String') AS Map(String, String)) AS SpanAttributes
+				FROM otel_custom_observations
+				WHERE TenantId = ? AND TenantId != '' AND StartTime >= ? AND StartTime < ?
+			)
+			WHERE u != ''
+		) AS t
+		INNER JOIN f ON t.TraceId = f.TraceId
+		GROUP BY GROUPING SETS ((f.fp), ())`
+	// Spans are read an hour either side of the window so a trace that
+	// started before it still contributes its root.
+	lo, hi := q.From.Add(-time.Hour), q.To.Add(time.Hour)
+	args := append([]interface{}{}, failArgs...)
+	args = append(args, tenantArgs...)
+	args = append(args, lo, hi, tenantID, lo, hi)
+	rows, err := s.conn.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("issues group-users query: %w", err)
+	}
+	defer rows.Close()
+	var total int64
+	for rows.Next() {
+		var fp string
+		var n int64
+		if err := rows.Scan(&fp, &n); err != nil {
+			return nil, 0, fmt.Errorf("issues group-users scan: %w", err)
+		}
+		// The grand-total grouping set comes back with the default (empty)
+		// fingerprint; a real group never has one.
+		if fp == "" {
+			total = n
+			continue
+		}
+		out[fp] = n
+	}
+	return out, total, rows.Err()
 }

@@ -10,7 +10,7 @@ import { ChevronRight, ChevronDown, Copy } from 'lucide-react'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { useIssue, useUpdateIssueStatus } from '@/hooks/observability/use-issues'
 import { useSession } from '@/hooks/auth/use-auth'
-import { IssueCategoryBadge, IssueStatusBadge } from '@/components/observability/issue-status-badge'
+import { IssueCategoryBadge, IssueSignalBadge, IssueStatusBadge } from '@/components/observability/issue-status-badge'
 import { ProviderDisplay } from '@/components/providers/provider-icon'
 import { formatCount, formatLatency, formatPercent } from '@/components/observability/metrics/format'
 import { timestampToMillis } from '@/components/observability/metrics/buckets'
@@ -21,6 +21,8 @@ import { IssuesErrorState, IssuesPageState } from '@/components/observability/is
 import { IssueTrendChart } from '@/components/observability/issues/issue-trend-chart'
 import { useIssuesWindow } from '@/components/observability/issues/use-issues-window'
 import {
+  changeLabel,
+  changeVsPrevious,
   contextSearch,
   detailView,
   issuesContextSchema,
@@ -125,11 +127,12 @@ function SideRow({ label, value, title }: { label: string; value: ReactNode; tit
   )
 }
 
-function Stat({ label, value, hint }: { label: string; value: number; hint: string }) {
+function Stat({ label, value, hint, sub, subTone }: { label: string; value: number; hint: string; sub?: string; subTone?: string }) {
   return (
     <div className="text-right" title={hint}>
       <div className="text-[11px] uppercase text-white/45 light:text-black/45">{label}</div>
       <div className="mt-0.5 font-mono text-xl font-semibold text-white light:text-brand-main-50">{formatCount(value)}</div>
+      {sub && <div className={`mt-0.5 font-mono text-[10px] ${subTone ?? 'text-white/40 light:text-black/40'}`}>{sub}</div>}
     </div>
   )
 }
@@ -497,6 +500,14 @@ function IssueDetailPage() {
   const resolvedAt = timestampToMillis(issue.resolvedAt)
   const eventAt = timestampToMillis(ev?.timestamp)
   const events = Number(issue.count)
+  const previousComplete = data.previousWindowComplete ?? false
+  const change = changeVsPrevious(issue.count, issue.previousCount, previousComplete, issue.isNew)
+  const changeText = changeLabel(change)
+  const previousHint = !previousComplete
+    ? 'The previous window of this length is older than the 30 days kept, so there is nothing to compare with.'
+    : issue.isNew
+      ? 'First seen inside this window, so there is no previous window to compare with.'
+      : `${Number(issue.previousCount).toLocaleString('en-US')} events in the previous window of the same length.`
   const culprit = attrs['http.url'] || (attrs['http.method'] ? `${attrs['http.method']} request` : undefined)
   const highlights = HIGHLIGHT_KEYS.filter((k) => attrs[k])
   const contexts = groupContexts(attrs)

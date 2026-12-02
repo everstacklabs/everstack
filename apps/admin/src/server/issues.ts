@@ -7,6 +7,8 @@ import type {
   GetIssueResponse,
   UpdateIssueStatusResponse,
   IssueStatus,
+  IssueSort,
+  IssueCategory,
 } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import {
   ListIssuesRequestSchema,
@@ -42,6 +44,16 @@ export interface ListIssuesParams {
   query?: string
   limit?: number
   offset?: number
+  sort?: IssueSort
+  categories?: IssueCategory[]
+  providers?: string[]
+  environments?: string[]
+  /** An email or "unassigned"; resolve "me" before calling. */
+  assignee?: string
+  onlyNew?: boolean
+  onlySpiking?: boolean
+  /** Only SDK-captured errors (the Connect SDK sheet's check). */
+  sdkOnly?: boolean
 }
 
 export async function listIssues(params: ListIssuesParams = {}): Promise<ListIssuesResponse> {
@@ -52,6 +64,14 @@ export async function listIssues(params: ListIssuesParams = {}): Promise<ListIss
     query: params.query ?? '',
     limit: params.limit ?? 100,
     offset: params.offset ?? 0,
+    sort: params.sort,
+    categories: params.categories ?? [],
+    providers: params.providers ?? [],
+    environments: params.environments ?? [],
+    assignee: params.assignee ?? '',
+    onlyNew: params.onlyNew ?? false,
+    onlySpiking: params.onlySpiking ?? false,
+    sdkOnly: params.sdkOnly ?? false,
   })
   return issuesClient.listIssues(req)
 }

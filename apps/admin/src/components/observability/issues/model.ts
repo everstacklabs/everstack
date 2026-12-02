@@ -3,7 +3,7 @@
  * pagination and view states. Kept free of React so they can be tested.
  */
 import { z } from 'zod'
-import { IssueStatus } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import { IssueCategory, IssueSort, IssueStatus } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { DEFAULT_RANGE, RANGE_KEYS } from '@/components/observability/metrics/time-window'
 
 export const STATUS_TABS = ['unresolved', 'regressed', 'resolved', 'ignored', 'all'] as const
@@ -31,6 +31,52 @@ export const STATUS_TAB_FILTER: Record<StatusTab, IssueStatus> = {
 export const PAGE_SIZE = 50
 
 /**
+ * List orders. "users" is the triage default: how many people an issue hurts
+ * says more than how often it fires. The server's unspecified sort stays
+ * "events" for the CLI, so the console always sends one.
+ */
+export const SORT_KEYS = ['users', 'events', 'newest', 'recent'] as const
+export type SortKey = (typeof SORT_KEYS)[number]
+export const DEFAULT_SORT: SortKey = 'users'
+
+export const SORT_LABELS: Record<SortKey, string> = {
+  users: 'Most users',
+  events: 'Most events',
+  newest: 'Newest',
+  recent: 'Last seen',
+}
+
+export const SORT_TO_PROTO: Record<SortKey, IssueSort> = {
+  users: IssueSort.USERS,
+  events: IssueSort.EVENTS,
+  newest: IssueSort.NEWEST,
+  recent: IssueSort.RECENT,
+}
+
+/** Category filter values as they appear in the URL. */
+export const CATEGORY_KEYS = {
+  rate_limit: IssueCategory.RATE_LIMIT,
+  context_length: IssueCategory.CONTEXT_LENGTH,
+  provider_5xx: IssueCategory.PROVIDER_5XX,
+  guardrail_block: IssueCategory.GUARDRAIL_BLOCK,
+  tool_error: IssueCategory.TOOL_ERROR,
+  timeout: IssueCategory.TIMEOUT,
+  auth: IssueCategory.AUTH,
+  parse_error: IssueCategory.PARSE_ERROR,
+  other: IssueCategory.OTHER,
+} as const
+export type CategoryKey = keyof typeof CATEGORY_KEYS
+const CATEGORY_KEY_LIST = Object.keys(CATEGORY_KEYS) as [CategoryKey, ...CategoryKey[]]
+
+/** The summary strip's toggles: only new, or only spiking, issues. */
+export const SIGNAL_KEYS = ['new', 'spiking'] as const
+export type SignalKey = (typeof SIGNAL_KEYS)[number]
+
+/** Assignee filter values besides an email. */
+export const ASSIGNEE_ME = 'me'
+export const ASSIGNEE_UNASSIGNED = 'unassigned'
+
+/**
  * Window and list filters shared by the list and the detail page, so a
  * drill-down and the way back keep the same context. `.catch` keeps old
  * links (for example ?range=90d) loading with a default instead of failing.
@@ -42,6 +88,13 @@ export const issuesContextSchema = z.object({
   status: z.enum(STATUS_TABS).optional().default(DEFAULT_STATUS).catch(DEFAULT_STATUS),
   q: z.string().optional().catch(undefined),
   page: z.coerce.number().int().min(1).optional().catch(undefined),
+  sort: z.enum(SORT_KEYS).optional().default(DEFAULT_SORT).catch(DEFAULT_SORT),
+  category: z.enum(CATEGORY_KEY_LIST).optional().catch(undefined),
+  provider: z.string().optional().catch(undefined),
+  env: z.string().optional().catch(undefined),
+  /** "me", "unassigned" or an email. */
+  assignee: z.string().optional().catch(undefined),
+  signal: z.enum(SIGNAL_KEYS).optional().catch(undefined),
 })
 
 export type IssuesContext = z.infer<typeof issuesContextSchema>
@@ -55,7 +108,97 @@ export function contextSearch(s: IssuesContext): IssuesContext {
     status: s.status,
     q: s.q || undefined,
     page: s.page && s.page > 1 ? s.page : undefined,
+    sort: s.sort,
+    category: s.category,
+    provider: s.provider || undefined,
+    env: s.env || undefined,
+    assignee: s.assignee || undefined,
+    signal: s.signal,
   }
+}
+
+/** True when anything besides the window and the status tab narrows the list. */
+export function hasListFilters(s: Pick<IssuesContext, 'q' | 'category' | 'provider' | 'env' | 'assignee' | 'signal'>): boolean {
+  return !!(s.q || s.category || s.provider || s.env || s.assignee || s.signal)
+}
+
+/** The filters cleared by "Clear filters": everything but window, status and sort. */
+export const CLEARED_FILTERS = {
+  q: undefined,
+  category: undefined,
+  provider: undefined,
+  env: undefined,
+  assignee: undefined,
+  signal: undefined,
+} satisfies Partial<IssuesContext>
+
+/**
+ * The assignee the server filters on. "me" is resolved here, since the
+ * server has no email for the caller; without a known email it filters on
+ * nothing rather than on the literal "me".
+ */
+export function assigneeFilter(assignee: string | undefined, myEmail: string | undefined): string {
+  if (!assignee) return ''
+  if (assignee === ASSIGNEE_ME) return myEmail ?? ''
+  return assignee
+}
+
+export type Change =
+  | { kind: 'none' }
+  | { kind: 'from-zero' }
+  | { kind: 'up' | 'down'; pct: number }
+  | { kind: 'flat' }
+
+/**
+ * Change against the previous window of equal length. Nothing to show when
+ * the previous window is cut by the retention (the server says so), or for a
+ * new issue, which had no previous window.
+ */
+export function changeVsPrevious(
+  count: bigint | number,
+  previous: bigint | number,
+  previousComplete: boolean,
+  isNew: boolean,
+): Change {
+  if (!previousComplete || isNew) return { kind: 'none' }
+  const c = Number(count)
+  const p = Number(previous)
+  if (p === 0) return c > 0 ? { kind: 'from-zero' } : { kind: 'none' }
+  const pct = Math.round(((c - p) / p) * 100)
+  if (pct === 0) return { kind: 'flat' }
+  return { kind: pct > 0 ? 'up' : 'down', pct: Math.abs(pct) }
+}
+
+/** Short text for a change: "+240%", "-35%", "3.2x", "up from 0". */
+export function changeLabel(change: Change): string {
+  switch (change.kind) {
+    case 'none':
+      return ''
+    case 'from-zero':
+      return 'up from 0'
+    case 'flat':
+      return 'no change'
+    case 'up':
+      // Past +900% a multiple reads better than a long percentage.
+      return change.pct >= 900 ? `${formatMultiple(1 + change.pct / 100)}x` : `+${change.pct}%`
+    case 'down':
+      return `-${change.pct}%`
+  }
+}
+
+function formatMultiple(n: number): string {
+  return n >= 100 ? Math.round(n).toLocaleString('en-US') : n.toFixed(n >= 10 ? 0 : 1)
+}
+
+export type Signal = 'new' | 'regressed' | 'spiking'
+
+/** The badges an issue row carries, in the summary strip's order. */
+export function issueSignals(issue: { isNew: boolean; isSpiking: boolean; status: IssueStatus }): Signal[] {
+  const out: Signal[] = []
+  if (issue.isNew) out.push('new')
+  if (issue.status === IssueStatus.REGRESSED) out.push('regressed')
+  if (issue.isSpiking) out.push('spiking')
+  return out
 }
 
 export type StatusCounts = {
@@ -120,7 +263,7 @@ export type ListView = 'loading' | 'error' | 'no-issues' | 'no-matches' | 'ready
  * Which state the list shows. Data wins over a background error or refetch,
  * as on the Metrics page, so a failed live refresh does not blank the rows.
  * "No issues" means the window itself is empty; "no matches" means a status
- * tab or search hid issues that exist.
+ * tab, search or filter hid issues that exist (or may exist).
  */
 export function listView(q: {
   isPending: boolean
@@ -129,13 +272,17 @@ export function listView(q: {
   isPlaceholderData?: boolean
   data?: { issues: readonly unknown[]; statusCounts?: StatusCounts }
   query?: string
+  /** Any filter besides the status tab (hasListFilters). */
+  filtered?: boolean
 }): ListView {
   if (q.data) {
     if (q.data.issues.length > 0) return 'ready'
     // An empty placeholder answered other filters; it says nothing about these.
     if (q.isPlaceholderData) return 'loading'
+    // Status counts apply every filter but the status tab, so with filters
+    // set an empty count does not mean an empty window.
     const inWindow = statusTabCount(q.data.statusCounts, 'all')
-    return inWindow === 0 && !q.query ? 'no-issues' : 'no-matches'
+    return inWindow === 0 && !q.query && !q.filtered ? 'no-issues' : 'no-matches'
   }
   if (q.isError) return 'error'
   return 'loading'
@@ -233,4 +380,23 @@ export function triageActions(status: IssueStatus): Array<'resolve' | 'ignore' |
     default:
       return ['resolve', 'ignore']
   }
+}
+
+/**
+ * The "where it happens" line for a row without a provider, or '' to hide
+ * it: hidden when the title already leads with that span name ("sandbox.exec.sh
+ * failed", "tool.search: TimeoutError"), since it would only repeat it. The
+ * name must end at a word boundary, so "sandbox.exec.sh" still shows under
+ * "sandbox.exec.shell failed".
+ */
+export function whereLine(title: string, where: string | undefined): string {
+  const w = (where ?? '').trim()
+  if (!w) return ''
+  const t = title.trim().toLowerCase()
+  const lw = w.toLowerCase()
+  if (t.startsWith(lw)) {
+    const next = t.charAt(lw.length)
+    if (next === '' || next === ' ' || next === ':' || next === '(') return ''
+  }
+  return w
 }
