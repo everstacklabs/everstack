@@ -5,10 +5,10 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
 	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
-	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
@@ -30,8 +30,7 @@ var _ interface {
 
 type Server struct {
 	ctx      context.Context       // Context containing CQRS system
-	registry *gw.Registry          // Provider registry from gateway
-	router   *gw.Router            // Model router from gateway
+	gateway  *agentrt.Engine       // Resolves providers using the executing workspace.
 	toolLoop *toolloop.LoopManager // Tool loop for function execution
 	db       *sqlx.DB              // Direct DB access for draft saves and version snapshots
 
@@ -66,8 +65,10 @@ func CreateServerWithContext(ctx context.Context) *Server {
 	return &Server{ctx: ctx}
 }
 
-func CreateServerWithDeps(ctx context.Context, registry *gw.Registry, router *gw.Router, tl *toolloop.LoopManager, db *sqlx.DB) *Server {
-	return &Server{ctx: ctx, registry: registry, router: router, toolLoop: tl, db: db}
+func CreateServerWithDeps(ctx context.Context, providers agentrt.ProviderSource, tl *toolloop.LoopManager, db *sqlx.DB) *Server {
+	gateway := agentrt.NewEngine(nil, nil, tl)
+	gateway.SetProviderSource(providers)
+	return &Server{ctx: ctx, gateway: gateway, toolLoop: tl, db: db}
 }
 
 // SetMemoryBackend configures the optional vector memory backend for memory workflow nodes.

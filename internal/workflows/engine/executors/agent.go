@@ -39,8 +39,6 @@ import (
 // Handles: "out" on success. Returns an error on execution failure.
 type AgentExecutor struct {
 	ServerCtx context.Context       // Server context with CQRS system
-	Registry  *gw.Registry          // Provider registry
-	Router    *gw.Router            // Model router
 	ToolLoop  *toolloop.LoopManager // Tool loop manager
 
 	// Memory (RAG) backend — optional, set when memory feature is enabled.
@@ -341,8 +339,7 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	// ---------------------------------------------------------------
 	// 9. Create runtime Engine and Loop, then run synchronously
 	// ---------------------------------------------------------------
-	rtEngine := agentrt.NewEngine(e.Registry, e.Router, e.ToolLoop)
-	loop := agentrt.NewLoop(rtEngine, e.ToolLoop, emitter, loopCfg)
+	loop := agentrt.NewLoop(ec.Gateway, e.ToolLoop, emitter, loopCfg)
 
 	logger.WithFields(
 		"agent_id", agentDef.ID,
