@@ -51,14 +51,14 @@ func TestBackfill_ClickHouse(t *testing.T) {
 		}
 	}
 	for _, span := range []struct{ execution, tenant, trace string }{
-		{"good", "tenant-a", "trace-good"},
-		{"collision", "tenant-a", "trace-c1"}, {"collision", "tenant-b", "trace-c2"},
+		{"GOOD", "tenant-a", "trace-good"},
+		{"collision", "tenant-a", "trace-c1"}, {"COLLISION", "tenant-b", "trace-c2"},
 		{"mismatch", "tenant-b", "trace-mismatch"},
 		{"multi", "tenant-a", "trace-m1"}, {"multi", "tenant-a", "trace-m2"},
 		{"veto", "tenant-a", "trace-veto"},
 		{"empty-owner", "tenant-a", "trace-e1"}, {"empty-owner", "", "trace-e2"},
 	} {
-		if err := ch.Exec(ctx, `INSERT INTO `+db+`.otel_traces VALUES (?, ?, ?)`, "workflow.run", span.trace, map[string]string{"run.id": span.execution, "tenant.id": span.tenant, "correlation_id": "corr_" + span.trace}); err != nil {
+		if err := ch.Exec(ctx, `INSERT INTO `+db+`.otel_traces VALUES (?, ?, ?)`, "workflow.run", span.trace, map[string]string{"run.id": fixtureExecutionID(span.execution), "tenant.id": span.tenant, "correlation_id": "corr_" + span.trace}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,14 +74,18 @@ func TestBackfill_ClickHouse(t *testing.T) {
 		{"legacy-tagged", "good", "tenant-a", "", "tenant-b", "workflow.node.complete"},
 		{"mismatch", "mismatch", "tenant-a", "", "", "workflow.node.complete"},
 		{"multi", "multi", "tenant-a", "", "", "workflow.node.complete"},
-		{"veto", "veto", "tenant-a", "", "", "workflow.node.complete"},
+		{"veto", "VETO", "tenant-a", "", "", "workflow.node.complete"},
 		{"no-run", "missing", "tenant-a", "", "", "workflow.node.complete"},
 		{"empty-owner", "empty-owner", "tenant-a", "", "", "workflow.node.complete"},
+		{"invalid-id", "forged", "tenant-a", "", "", "workflow.node.complete"},
+		{"existing-trace", "good", "tenant-a", "", "", "workflow.node.complete"},
+		{"existing-correlation", "good", "tenant-a", "", "", "workflow.node.complete"},
+		{"empty-correlation", "good", "tenant-a", "", "", "workflow.node.complete"},
 		{"empty-execution", "", "tenant-a", "", "", "workflow.node.complete"},
 		{"empty-tenant", "good", "", "", "", "workflow.node.complete"},
 		{"other-event", "good", "tenant-a", "", "", "other.event"},
 	} {
-		payload, _ := json.Marshal(map[string]any{"workflow": map[string]string{"workflow.execution_id": log.execution, "workflow.tenant_id": log.tenant, "workflow.correlation": "wfx_wrong"}})
+		payload, _ := json.Marshal(map[string]any{"workflow": map[string]string{"workflow.execution_id": fixtureExecutionID(log.execution), "workflow.tenant_id": log.tenant, "workflow.correlation": "wfx_wrong"}})
 		attrs := map[string]string{"event": log.event, "log_payload": string(payload), "keep": "yes"}
 		if log.canonical != "" {
 			attrs["tenant.id"] = log.canonical
@@ -89,8 +93,18 @@ func TestBackfill_ClickHouse(t *testing.T) {
 		if log.legacy != "" {
 			attrs["tenant_id"] = log.legacy
 		}
-		original[log.name] = logRow{attrs: attrs}
-		if err := ch.Exec(ctx, `INSERT INTO `+db+`.otel_logs VALUES (?, now(), now64(), ?, '', ?)`, "gateway", log.name, attrs); err != nil {
+		trace := ""
+		if log.name == "existing-trace" {
+			trace = "original-trace"
+		}
+		if log.name == "existing-correlation" {
+			attrs["correlation_id"] = "original-correlation"
+		}
+		if log.name == "empty-correlation" {
+			attrs["correlation_id"] = ""
+		}
+		original[log.name] = logRow{trace: trace, attrs: attrs}
+		if err := ch.Exec(ctx, `INSERT INTO `+db+`.otel_logs VALUES (?, now(), now64(), ?, ?, ?)`, "gateway", log.name, trace, attrs); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,10 +113,15 @@ func TestBackfill_ClickHouse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer raw.Close()
-	// Preview, Apply and rerun each recompute Postgres vetoes independently.
-	for i := 0; i < 3; i++ {
-		mock.ExpectQuery(`SELECT id`).WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id"}).AddRow("veto", "tenant-b"))
+	// Preview, Apply and rerun independently recompute eligible owners.
+	mock.ExpectQuery(`SELECT id::text`).WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id"}).AddRow(fixtureExecutionID("veto"), "tenant-b"))
+	for i := 0; i < 2; i++ {
+		expectLock(mock, true)
+		mock.ExpectQuery(`SELECT id::text`).WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id"}).AddRow(fixtureExecutionID("veto"), "tenant-b"))
+		expectUnlock(mock)
 	}
+	expectLock(mock, true)
+	expectUnlock(mock)
 	service := New(ch, sqlx.NewDb(raw, "sqlmock"))
 	service.database = db
 	preview, err := service.Preview(ctx)
@@ -113,7 +132,7 @@ func TestBackfill_ClickHouse(t *testing.T) {
 		t.Fatalf("preview: %+v", preview)
 	}
 	counts := preview.Tenants[0]
-	if counts.Eligible != 1 || counts.Collision != 3 || counts.MultiTrace != 1 || counts.PostgresVeto != 1 || counts.NoRunSpan != 2 {
+	if counts.Eligible != 1 || counts.Collision != 3 || counts.MultiTrace != 1 || counts.PostgresVeto != 1 || counts.NoRunSpan != 1 || counts.InvalidID != 2 {
 		t.Fatalf("preview counts: %+v", counts)
 	}
 	runID := NewRunID()
@@ -138,7 +157,7 @@ func TestBackfill_ClickHouse(t *testing.T) {
 			if trace != "trace-good" || attrs["tenant.id"] != "tenant-a" || attrs["tenant_id"] != "tenant-a" || attrs["correlation_id"] != "corr_trace-good" || attrs["evs.backfill_run"] != runID || attrs["keep"] != "yes" {
 				t.Fatalf("wrong attribution: %s %#v", trace, attrs)
 			}
-		} else if trace != "" || !reflect.DeepEqual(attrs, original[name].attrs) {
+		} else if trace != original[name].trace || !reflect.DeepEqual(attrs, original[name].attrs) {
 			t.Fatalf("changed ineligible %s: %#v", name, attrs)
 		}
 	}
@@ -180,4 +199,16 @@ func TestBackfill_ClickHouse(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Standard UUID spellings exercise real case normalization in ClickHouse.
+func fixtureExecutionID(label string) string {
+	if label == "" || label == "forged" {
+		return label
+	}
+	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(strings.ToLower(label))).String()
+	if label == strings.ToUpper(label) {
+		return strings.ToUpper(id)
+	}
+	return id
 }

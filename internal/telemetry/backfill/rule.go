@@ -2,9 +2,9 @@ package backfill
 
 // Rule is shared by Preview and Apply. Tenant values are always bound, including
 // the literal tenant check on every individual row in the mutation.
-const executionSQL = `JSONExtractString(LogAttributes['log_payload'], 'workflow', 'workflow.execution_id')`
+const executionSQL = `lower(JSONExtractString(LogAttributes['log_payload'], 'workflow', 'workflow.execution_id'))`
 const tenantSQL = `JSONExtractString(LogAttributes['log_payload'], 'workflow', 'workflow.tenant_id')`
-const untaggedSQL = `LogAttributes['tenant.id'] = '' AND LogAttributes['tenant_id'] = '' AND LogAttributes['event'] LIKE 'workflow.node.%'`
+const untaggedSQL = `LogAttributes['tenant.id'] = '' AND LogAttributes['tenant_id'] = '' AND LogAttributes['event'] LIKE 'workflow.node.%' AND TraceId = '' AND NOT mapContains(LogAttributes, 'correlation_id')`
 
 func rowRule() string {
 	return untaggedSQL + ` AND ` + tenantSQL + ` = ? AND ? != '' AND ` + executionSQL + ` != ''`
@@ -23,7 +23,7 @@ func candidatesSQL(database string) string {
  FROM ` + database + `.otel_logs WHERE ` + untaggedSQL + ` AND ` + tenantSQL + ` != ''
  GROUP BY tenant, execution_id
  ) l LEFT JOIN (
- SELECT SpanAttributes['run.id'] AS execution_id, count() AS span_count,
+ SELECT lower(SpanAttributes['run.id']) AS execution_id, count() AS span_count,
  groupUniqArray(SpanAttributes['tenant.id']) AS tenants,
  uniqExact(TraceId) AS trace_count, any(TraceId) AS trace_id,
  any(SpanAttributes['correlation_id']) AS correlation_id
