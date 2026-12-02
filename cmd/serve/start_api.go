@@ -152,7 +152,6 @@ import (
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	s3pkg "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/telemetry"
-	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
@@ -901,9 +900,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						logger.Info("Trace handlers registered successfully")
 					}
 
-					// Start background observability aggregator (sessions + users)
-					obsAggregator := aggregator.New(chConn)
-					obsAggregator.Start(ctx)
+					// Sessions and users query raw traces live. The legacy rollup
+					// writers stay stopped; see docs/design/observability-consistency.md, 1b.
 
 					// OTLP/HTTP receiver — Langfuse-compatible customer ingestion path.
 					// Mount at /api/public/otel/v1/traces (mirrors Langfuse's

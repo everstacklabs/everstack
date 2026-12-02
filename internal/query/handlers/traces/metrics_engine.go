@@ -214,6 +214,9 @@ const traceKindSQL = `multiIf(
 // before reaching a provider).
 const servedModelSQL = "coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.resolved'], ''), nullIf(SpanAttributes['model.requested'], ''), '')"
 
+// HeartbeatExclusionSQL keeps collector liveness spans out of trace populations.
+const HeartbeatExclusionSQL = "SpanName != 'telemetry.heartbeat'"
+
 // metricsWindow is the half-open [Start, End) span-time range a query reads.
 // Half-open so a window and the comparison window before it never share a
 // sample.
@@ -227,12 +230,23 @@ func (w metricsWindow) where() (string, []interface{}) {
 	tenantClause, tenantArgs := tenantBridgeFilter(w.TenantID)
 	args := append([]interface{}{}, tenantArgs...)
 	args = append(args, w.Start, w.End)
-	return tenantClause + " AND Timestamp >= ? AND Timestamp < ?", args
+	return tenantClause + " AND Timestamp >= ? AND Timestamp < ? AND " + HeartbeatExclusionSQL, args
 }
 
 // requestSamplesSQL returns the per-trace subquery and its args.
 func requestSamplesSQL(w metricsWindow) (string, []interface{}) {
+	return requestSamplesWithConditionSQL(w, "", nil)
+}
+
+// requestSamplesWithConditionSQL accepts an additional trusted SQL condition on
+// spans, before aggregation. Identity lookups use it to select candidate traces
+// without discarding their child spans. Values must be supplied as arguments.
+func requestSamplesWithConditionSQL(w metricsWindow, condition string, conditionArgs []interface{}) (string, []interface{}) {
 	where, args := w.where()
+	if condition != "" {
+		where += " AND (" + condition + ")"
+		args = append(args, conditionArgs...)
+	}
 	modelFrag, providerFrag := modelSQL(), providerSQL()
 	isErr := otelstatus.IsError(otelstatus.Column)
 	keyFrag := coalesceString("SpanAttributes", providerKeyAttrs)
@@ -240,6 +254,7 @@ func requestSamplesSQL(w metricsWindow) (string, []interface{}) {
 		SELECT
 			TraceId,
 			min(Timestamp) AS ts,
+			max(Timestamp) AS last_ts,
 			coalesce(
 				nullIf(maxIf(SpanAttributes['trace.name'], ParentSpanId = ''), ''),
 				nullIf(anyIf(SpanName, ParentSpanId = ''), ''),
