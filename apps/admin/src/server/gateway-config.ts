@@ -12,6 +12,9 @@ import type {
   ConfigSection,
 } from '@everstack/proto/everstack/config/v1/config_service_pb'
 import {
+  GetDataRetentionRequestSchema,
+  UpdateDataRetentionRequestSchema,
+  type DataRetentionScope,
   GetRuntimeConfigRequestSchema,
   UpdateRuntimeConfigRequestSchema,
   GetRuntimeConfigSectionRequestSchema,
@@ -32,6 +35,26 @@ const transport = createServerTransport(undefined, {
 })
 
 const configClient = createClientFor(ConfigService)(transport)
+
+export function getDataRetention() {
+  return configClient.getDataRetention(
+    create(GetDataRetentionRequestSchema, {}),
+  )
+}
+
+export function updateDataRetention(
+  scope: DataRetentionScope,
+  zeroDataRetention: boolean,
+  expectedVersion: bigint,
+) {
+  return configClient.updateDataRetention(
+    create(UpdateDataRetentionRequestSchema, {
+      scope,
+      zeroDataRetention,
+      expectedVersion,
+    }),
+  )
+}
 
 // Section names for type safety
 export type ConfigSectionName =

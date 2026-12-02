@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
 )
@@ -254,6 +255,9 @@ func (m *SessionManager) PrepareSession(
 	input *LoopInput,
 	config SessionRunnerConfig,
 ) (*Emitter, error) {
+	if retention.Enabled(ctx) {
+		return nil, retention.ErrContentPersistence
+	}
 	// If there is an existing runner that is still shutting down (e.g. after
 	// InterruptSession), wait for it to finish before acquiring the lock.
 	// This prevents "session is already running" rejections when a user

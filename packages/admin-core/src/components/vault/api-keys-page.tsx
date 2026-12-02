@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   create,
@@ -23,23 +23,45 @@ import {
   type SpendLimit,
   type SpendTotals,
 } from "@everstack/proto/everstack/billing/v1/billing_pb";
-import { ui } from "@everstack/ui";
+import {
+  Activity,
+  AlertTriangle,
+  Check,
+  Copy,
+  KeyRound,
+  Loader2,
+  Plus,
+  Wallet,
+  ui,
+  type LucideIcon,
+} from "@everstack/ui";
+import { cn } from "@everstack/utils/functions/cn";
 import { useApiConfig } from "../../lib/api-context";
 import type { BillingClient } from "../../server/billing";
 import {
   ApiKeyPermissionsEditor,
+  onRadioGroupKeyDown,
   permissionDraft,
-  permissionLabel,
+  permissionSummary,
 } from "./api-key-permissions";
+import { useApiKeysTopbar } from "./api-keys-topbar";
 
 const {
+  Badge,
   Button,
   Input,
+  Label,
   Dialog,
   DialogContent,
   DialogHeader,
+  DialogFooter,
   DialogTitle,
   DialogDescription,
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
 } = ui;
 export type ApiKeysClient = ReturnType<
   ReturnType<typeof createClientFor<typeof ApiKeyService>>
@@ -54,8 +76,27 @@ const date = (timestamp?: { seconds: bigint }) =>
   timestamp
     ? new Date(Number(timestamp.seconds) * 1000).toLocaleString()
     : "Never";
+const relative = (timestamp?: { seconds: bigint }) => {
+  if (!timestamp) return "Never";
+  const seconds = Number(timestamp.seconds) - Date.now() / 1000;
+  const format = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  for (const [unit, size] of [
+    ["day", 86400],
+    ["hour", 3600],
+    ["minute", 60],
+  ] as const)
+    if (Math.abs(seconds) >= size)
+      return format.format(Math.round(seconds / size), unit);
+  return "Just now";
+};
 const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : "The request failed. Please try again.";
+const keyTypeLabel = (type: ApiKeyType) =>
+  type === ApiKeyType.ORG ? "Service account" : "User account";
+
+const muted = "text-xs text-brand-main-200";
+const fieldInput =
+  "border-brand-main-600 bg-brand-main-950/70 text-brand-main-50 placeholder:text-white/25 light:placeholder:text-black/25";
 
 export function ApiKeysPage({
   client: suppliedClient,
@@ -109,12 +150,16 @@ export function ApiKeysPage({
     refetchInterval: 30_000,
     retry: false,
   });
+  // Title, search and Create live in the app top bar (see api-keys-topbar).
+  const search = useApiKeysTopbar((s) => s.search);
+  const createPending = useApiKeysTopbar((s) => s.createPending);
   const [editing, setEditing] = useState<ApiKey | "new" | null>(null);
   const [name, setName] = useState("");
   const [keyType, setKeyType] = useState(ApiKeyType.USER);
   const [userId, setUserId] = useState("");
   const [permissions, setPermissions] = useState(permissionDraft());
   const [secret, setSecret] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ApiKey | null>(null);
@@ -131,11 +176,22 @@ export function ApiKeysPage({
       permissionDraft(key === "new" ? undefined : key.permissions),
     );
     setSecret(null);
+    setCopied(false);
     setError(null);
     setKeyType(key === "new" ? ApiKeyType.USER : key.type);
     setUserId("");
     setEditing(key);
   };
+  // Consume Create clicks from the top bar, including one made while this
+  // route was still loading. Viewers who cannot manage keys never get the form.
+  useEffect(() => {
+    if (!createPending) return;
+    if (useApiKeysTopbar.getState().takeCreateRequest() && canManage && !busy)
+      open("new");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createPending]);
+  // Start each visit with an empty search.
+  useEffect(() => () => useApiKeysTopbar.getState().setSearch(""), []);
   async function save() {
     setBusy(true);
     setError(null);
@@ -173,10 +229,98 @@ export function ApiKeysPage({
   const showSpend = Boolean(
     billing || keys.data?.apiKeys.some((key) => key.localSpend),
   );
-  const rows = (keys.data?.apiKeys ?? []).filter((key) =>
+  const allKeys = keys.data?.apiKeys ?? [];
+  const rows = allKeys.filter((key) =>
     `${key.name} ${key.sensitiveId}`
       .toLowerCase()
       .includes(search.toLowerCase()),
+  );
+  const keySpend = (key: ApiKey) =>
+    billing
+      ? spend.data && !spend.error
+        ? (spend.data.apiKeys.find((item) => item.apiKeyId === key.id)?.month
+            ?.spentMicros ?? 0n)
+        : undefined
+      : key.localSpend?.available
+        ? (key.localSpend.month?.spentMicros ?? 0n)
+        : undefined;
+  const spendKnown = billing
+    ? Boolean(spend.data && !spend.error)
+    : allKeys.some((key) => key.localSpend?.available);
+  const totalSpend = allKeys.reduce(
+    (sum, key) => sum + (keySpend(key) ?? 0n),
+    0n,
+  );
+  const totalCalls = allKeys.reduce((sum, key) => sum + key.requestsMonth, 0n);
+  const columns = showSpend
+    ? "grid-cols-[minmax(200px,1.5fr)_minmax(160px,1fr)_120px_110px_130px_84px]"
+    : "grid-cols-[minmax(200px,1.5fr)_minmax(160px,1fr)_120px_110px_84px]";
+  const sheetOpen = editing !== null && editing !== "new" && secret === null;
+  const dialogOpen = editing === "new" || secret !== null;
+
+}
+
+function StatTile({
+  icon: Icon,
+  label,
+  children,
+}: {
+  icon: LucideIcon;
+  label: string;
+  children: ReactNode;
+}) {
+}
+
+function MiniStat({
+  label,
+  title,
+  children,
+}: {
+  label: string;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="rounded-md border border-brand-main-600 bg-brand-main-800/40 px-3 py-2"
+      title={title}
+    >
+      <div className={eyebrow}>{label}</div>
+      <div className="mt-0.5 truncate text-sm font-medium text-brand-main-50 tabular-nums">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  htmlFor,
+  children,
+}: {
+  label: string;
+  htmlFor?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={htmlFor} className="text-xs text-brand-main-200">
+        {label}
+      </Label>
+      {children}
+    </div>
+  );
+}
+
+function ErrorText({ error }: { error: string | null }) {
+  if (!error) return null;
+  return (
+    <p
+      role="alert"
+      className="rounded border border-danger-border bg-danger-surface px-3 py-2 text-xs text-danger"
+    >
+      {error}
+    </p>
   );
 }
 
@@ -305,4 +449,6 @@ function KeySpend({
   const current = limits.find((l) => l.period === period);
   const refresh = () =>
     cache.invalidateQueries({ queryKey: ["api-key-limits", organizationId] });
+  const periodName = (p: SpendLimitPeriod) =>
+    p === SpendLimitPeriod.DAILY ? "Daily" : "Monthly";
 }

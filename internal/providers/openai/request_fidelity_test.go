@@ -100,7 +100,7 @@ func TestMaxTokensBecomesMaxCompletionTokensForOSeries(t *testing.T) {
 		"gpt-4o": false, "gpt-4.1": false, "omni-moderation-latest": false,
 	}
 	for model, wantCompletion := range cases {
-		req := toOAChatRequest(gw.ChatCompletionRequest{Model: model, Sampling: gw.SamplingParams{MaxTokens: 100}})
+		req := toOAChatRequest(t.Context(), gw.ChatCompletionRequest{Model: model, Sampling: gw.SamplingParams{MaxTokens: 100}})
 		if wantCompletion && (req.MaxTokens != 0 || req.MaxCompletionTokens != 100) {
 			t.Errorf("%s: max_tokens=%d max_completion_tokens=%d, want 0/100", model, req.MaxTokens, req.MaxCompletionTokens)
 		}

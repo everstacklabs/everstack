@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 // Scheduler polls eval_schedules and creates eval runs when due.
@@ -137,6 +139,10 @@ func (s *Scheduler) releaseLeaderLock(ctx context.Context, conn *sqlx.Conn) {
 }
 
 func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now time.Time) error {
+	ctx = contextkeys.WithTenantID(ctx, sched.TenantID)
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	// Validate the schedule before creating a run. An invalid expression or
 	// timezone must not leave behind an uncorrelated pending run.
 	nextRun, err := s.computeNextRun(sched.CronExpression, sched.Timezone, now)

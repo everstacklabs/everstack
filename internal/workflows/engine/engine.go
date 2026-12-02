@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"go.opentelemetry.io/otel/attribute"
@@ -45,6 +47,12 @@ func (e *Engine) RegisterExecutor(executor NodeExecutor) {
 // Execute traverses the workflow DAG starting from the start node,
 // executing each node and emitting events via the execution context's OnEvent callback.
 func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext) error {
+	if ec != nil && ec.TenantID != "" {
+		ctx = contextkeys.WithTenantID(ctx, ec.TenantID)
+	}
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	if graph.StartID == "" {
 		return fmt.Errorf("workflow has no start node")
 	}

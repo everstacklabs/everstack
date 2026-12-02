@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -85,22 +84,22 @@ func (b *FirecrackerBackend) ForkFilesystem(ctx context.Context, sourceID, sourc
 	if err := checkDiskHeadroom(b.config.WorkDir, b.config.MinFreeDiskMB); err != nil {
 		return nil, err
 	}
-	stage, err := os.MkdirTemp(parent.workDir, "fork-")
+	frozen, err := os.CreateTemp(parent.workDir, "fork-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(stage)
-	frozen := filepath.Join(stage, "rootfs.ext4")
+	defer os.Remove(frozen.Name())
+	defer frozen.Close()
 	if err := captureFilesystem(ctx, parent, frozen, requireReflink); err != nil {
 		return nil, err
 	}
-	return b.create(ctx, id, cfg, frozen)
+	return b.create(ctx, id, cfg, frozen.Name())
 }
 
 // captureFilesystem flushes guest writes before pausing. The result is a
 // crash-consistent filesystem image; application transaction consistency
 // still requires the caller's quiesce hook.
-func captureFilesystem(ctx context.Context, vm *MicroVM, dest string, requireReflink bool) error {
+func captureFilesystem(ctx context.Context, vm *MicroVM, dest *os.File, requireReflink bool) error {
 	if err := flushFilesystemFn(ctx, vm); err != nil {
 		return err
 	}
@@ -119,7 +118,7 @@ func captureFilesystem(ctx context.Context, vm *MicroVM, dest string, requireRef
 			_ = client.Resume(resumeCtx)
 		}
 	}()
-	if err := freezeRootfs(ctx, vm.RootfsPath, dest, requireReflink); err != nil {
+	if err := freezeRootfsToFile(ctx, vm.RootfsPath, dest, requireReflink); err != nil {
 		return err
 	}
 	resumeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -130,22 +129,24 @@ func captureFilesystem(ctx context.Context, vm *MicroVM, dest string, requireRef
 }
 
 func freezeRootfs(ctx context.Context, source, dest string, requireReflink bool) error {
+	dst, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	if err := freezeRootfsToFile(ctx, source, dst, requireReflink); err != nil {
+		os.Remove(dest)
+		return err
+	}
+	return nil
+}
+
+func freezeRootfsToFile(ctx context.Context, source string, dst *os.File, requireReflink bool) error {
 	src, err := os.Open(source)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
-	dst, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	ok := false
-	defer func() {
-		dst.Close()
-		if !ok {
-			os.Remove(dest)
-		}
-	}()
 	if err := ficlone(src, dst); err != nil {
 		if requireReflink || !isReflinkUnsupported(err) {
 			return fmt.Errorf("reflink capture unavailable: %w", err)
@@ -154,11 +155,7 @@ func freezeRootfs(ctx context.Context, source, dest string, requireReflink bool)
 			return err
 		}
 	}
-	if err := dst.Sync(); err != nil {
-		return err
-	}
-	ok = true
-	return nil
+	return dst.Sync()
 }
 
 type captureReader struct {
