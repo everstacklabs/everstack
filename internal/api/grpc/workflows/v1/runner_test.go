@@ -2,7 +2,11 @@ package v1
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql/driver"
+	"encoding/hex"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -271,5 +275,95 @@ func TestStartWorkflowRunWithoutModelStepCompletesAndCommitsState(t *testing.T) 
 			t.Fatalf("run did not complete and commit state: %v", mock.ExpectationsWereMet())
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+}
+
+// The website-monitor recipe the agent is taught (internal/agents/skills/
+// builtin.go) must resolve {{$node.fetch.body}} into the compared value.
+// If the template did not resolve, every run would compare the same literal
+// and either always or never alert. A baseline equal to the page must follow
+// unchanged; a different baseline must follow changed and deliver the notify.
+func TestShippedMonitorRecipeDetectsChangeThroughRunner(t *testing.T) {
+	restore := httpclient.SetPublicEndpointsForTest(false)
+	t.Cleanup(restore)
+
+	for _, tc := range []struct {
+		name         string
+		baselineText string
+		wantNotify   bool
+	}{
+		{name: "page matches baseline", baselineText: "alpha", wantNotify: false},
+		{name: "page differs from baseline", baselineText: "beta", wantNotify: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notified := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Method == http.MethodPost {
+					body, _ := io.ReadAll(req.Body)
+					notified <- string(body)
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				_, _ = w.Write([]byte("<html><body><p>alpha</p></body></html>"))
+			}))
+			t.Cleanup(server.Close)
+
+			recipe := `{"nodes":[{"id":"start","type":"start","label":"Start","position":{"x":250,"y":0},"config":{}},{"id":"fetch","type":"httpRequest","label":"Fetch page","position":{"x":250,"y":150},"config":{"method":"GET","url":"https://example.com","responseVariable":"page_response"}},{"id":"detect","type":"state","label":"Detect change","position":{"x":250,"y":300},"config":{"operation":"detect_change","key":"page:https://example.com","value":"{{$node.fetch.body}}","normalize":"text"}},{"id":"notify","type":"notify","label":"Notify","position":{"x":100,"y":450},"config":{"target":"webhook","webhookUrl":"https://hooks.example.com/change","message":"Page changed: https://example.com"}},{"id":"response","type":"response","label":"Done","position":{"x":250,"y":600},"config":{"message":"Monitor run complete"}}],"edges":[{"id":"start-fetch","source":"start","target":"fetch","source_handle":"out","target_handle":"in"},{"id":"fetch-detect","source":"fetch","target":"detect","source_handle":"out","target_handle":"in"},{"id":"detect-notify","source":"detect","target":"notify","source_handle":"changed","target_handle":"in"},{"id":"detect-response","source":"detect","target":"response","source_handle":"unchanged","target_handle":"in"},{"id":"notify-response","source":"notify","target":"response","source_handle":"out","target_handle":"in"}]}`
+			recipe = strings.ReplaceAll(recipe, `"url":"https://example.com"`, `"url":"`+server.URL+`/page"`)
+			recipe = strings.ReplaceAll(recipe, "https://hooks.example.com/change", server.URL+"/hook")
+			var parsed struct {
+				Nodes json.RawMessage `json:"nodes"`
+				Edges json.RawMessage `json:"edges"`
+			}
+			if err := json.Unmarshal([]byte(recipe), &parsed); err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256([]byte(tc.baselineText))
+			stored, _ := json.Marshal(map[string]string{"value": tc.baselineText, "hash": hex.EncodeToString(digest[:])})
+
+			s, mock := newRunnerTestServer(t)
+			mock.MatchExpectationsInOrder(false)
+			mock.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM workflows WHERE id = $1 AND tenant_id = $2`)).
+				WithArgs("workflow-1", "tenant-a").
+				WillReturnRows(sqlmock.NewRows([]string{
+					"id", "tenant_id", "name", "description", "nodes", "edges", "viewport",
+					"enabled", "version", "created_at", "updated_at",
+				}).AddRow("workflow-1", "tenant-a", "Website change monitor", nil, []byte(parsed.Nodes), []byte(parsed.Edges), []byte(`{}`), true, 1, time.Now(), time.Now()))
+			mock.ExpectExec(`INSERT INTO workflow_executions`).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectQuery(`SELECT value FROM workflow_state`).
+				WithArgs("tenant-a", "workflow-1", "page:https://example.com").
+				WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(stored))
+			mock.ExpectExec(`INSERT INTO workflow_state`).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec(`UPDATE workflow_executions`).WithArgs(
+				"completed", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "tenant-a",
+			).WillReturnResult(sqlmock.NewResult(0, 1))
+
+			if _, err := s.StartWorkflowRun(context.Background(), RunWorkflowParams{WorkflowID: "workflow-1", TenantID: "tenant-a"}); err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.After(3 * time.Second)
+			for mock.ExpectationsWereMet() != nil {
+				select {
+				case <-deadline:
+					t.Fatalf("run did not complete: %v", mock.ExpectationsWereMet())
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			select {
+			case body := <-notified:
+				if !tc.wantNotify {
+					t.Fatalf("notify fired for an unchanged page: %s", body)
+				}
+				if !strings.Contains(body, "Page changed") {
+					t.Fatalf("notify body = %s", body)
+				}
+			default:
+				if tc.wantNotify {
+					t.Fatal("changed page did not deliver the notify")
+				}
+			}
+		})
 	}
 }
