@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Check, Loader2, ShieldCheck, X } from 'lucide-react'
 import { ApprovalAction } from '@/server/agents'
 import { useSubmitReview } from '@/hooks/deployments/use-agents'
+import { useWorkflows } from '@/hooks/deployments/use-workflows'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import {
@@ -49,12 +50,46 @@ const statusPresentation: Record<
   },
 }
 
+type ApprovalToolCallDetailsProps = {
+  toolCall: InlineApprovalToolCall
+  workflowNames?: ReadonlyMap<string, string>
+}
+
+export function ApprovalToolCallDetails({
+  toolCall,
+  workflowNames,
+}: ApprovalToolCallDetailsProps) {
+  return (
+    <div className="rounded border border-warning-border/70 bg-brand-main-950/35 px-3 py-2">
+      <div className="font-mono text-xs font-medium text-warning">
+        {toolCall.toolName}
+      </div>
+      <div className="mt-1 whitespace-pre-line break-words text-xs leading-5 text-white/60 light:text-black/60">
+        {summarizeApprovalToolCall(toolCall, workflowNames)}
+      </div>
+      <details className="mt-2 text-xs text-white/55 light:text-black/55">
+        <summary className="cursor-pointer select-none">
+          Show full arguments
+        </summary>
+        <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded bg-brand-main-950/55 p-2 font-mono text-[11px] leading-4">
+          {toolCall.toolArgs}
+        </pre>
+      </details>
+    </div>
+  )
+}
+
 export function InlineApprovalCard({
   reviewId,
   toolCalls,
   status,
 }: InlineApprovalCardProps) {
   const submitReview = useSubmitReview()
+  const { data: workflows = [] } = useWorkflows()
+  const workflowNames = useMemo(
+    () => new Map(workflows.map((workflow) => [workflow.id, workflow.name])),
+    [workflows],
+  )
   const [submittedAction, setSubmittedAction] = useState<ApprovalAction | null>(
     null,
   )
@@ -97,6 +132,18 @@ export function InlineApprovalCard({
           <StatusIcon className="h-4 w-4" aria-hidden="true" />
           Approval {presentation.label.toLowerCase()}
         </div>
+        <div className="mt-2 space-y-2">
+          {toolCalls.map((toolCall) => (
+            <ApprovalToolCallDetails
+              key={
+                toolCall.toolCallId ||
+                `${toolCall.toolName}-${toolCall.toolArgs}`
+              }
+              toolCall={toolCall}
+              workflowNames={workflowNames}
+            />
+          ))}
+        </div>
       </div>
     )
   }
@@ -121,20 +168,14 @@ export function InlineApprovalCard({
           </h3>
           <div className="mt-3 space-y-2">
             {toolCalls.map((toolCall) => (
-              <div
+              <ApprovalToolCallDetails
                 key={
                   toolCall.toolCallId ||
                   `${toolCall.toolName}-${toolCall.toolArgs}`
                 }
-                className="rounded border border-warning-border/70 bg-brand-main-950/35 px-3 py-2"
-              >
-                <div className="font-mono text-xs font-medium text-warning">
-                  {toolCall.toolName}
-                </div>
-                <div className="mt-1 break-words text-xs leading-5 text-white/60 light:text-black/60">
-                  {summarizeApprovalToolCall(toolCall)}
-                </div>
-              </div>
+                toolCall={toolCall}
+                workflowNames={workflowNames}
+              />
             ))}
           </div>
           <p className="mt-3 text-xs text-warning/75">

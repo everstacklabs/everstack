@@ -23,6 +23,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -101,6 +102,30 @@ func (s *Server) resolveUserID(ctx context.Context) string {
 		}
 	}
 	return userID
+}
+
+type workflowToolAccess struct {
+	Read  bool
+	Write bool
+}
+
+func workflowToolAccessForContext(ctx context.Context) workflowToolAccess {
+	capabilities := contextkeys.GetAPIKeySurfaces(ctx)
+	return workflowToolAccess{
+		Read:  apikey.Permits(capabilities, "workflows.read"),
+		Write: apikey.Permits(capabilities, "workflows.write"),
+	}
+}
+
+func workflowToolPermitted(name string, access workflowToolAccess) bool {
+	switch name {
+	case "list_workflows", "get_workflow", "get_workflow_run":
+		return access.Read
+	case "create_workflow", "update_workflow", "publish_workflow", "run_workflow", "schedule_workflow":
+		return access.Write
+	default:
+		return true
+	}
 }
 
 // resolveTenantID returns the tenant id for the current request.
@@ -2210,6 +2235,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		return err
 	}
 	ctx = contextkeys.WithTenantID(ctx, tenantID)
+	workflowAccess := workflowToolAccessForContext(ctx)
 	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 	logger.WithFields("session_id", req.Msg.GetSessionId(), "tenant_id", tenantID).
 		Info("agents: tenant resolved, refreshing providers")
@@ -2663,10 +2689,14 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		"enable_web_search_toggle", enableWebSearch,
 	).Debug("agents: synthetic tool config")
 
-	// Always create interceptor — at minimum, create_workflow is always registered.
+	// Always create the interceptor; request permissions decide which platform
+	// and workflow handlers are registered below.
 	var interceptor *agenttools.ToolInterceptor
 	{
 		interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop()).AllowApprovalTools()
+		loopInput.Tools = slices.DeleteFunc(loopInput.Tools, func(name string) bool {
+			return !workflowToolPermitted(name, workflowAccess)
+		})
 
 		// Register spawn handler
 		if spawnConfig.Enabled {
@@ -2883,17 +2913,19 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		if s.triggerStore != nil {
 			interceptor.RegisterHandler(&agenttools.TriggerCreateHandler{
 				Store: s.triggerStore, Workflows: s.workflowService, TenantID: tenantID, AgentID: agent.ID,
+				AllowWorkflowTarget: workflowAccess.Write,
 			})
 			interceptor.RegisterHandler(&agenttools.TriggerListHandler{
 				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
 			})
 			interceptor.RegisterHandler(&agenttools.TriggerDeleteHandler{
 				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
+				AllowWorkflowTarget: workflowAccess.Write,
 			})
 		}
 
-		// Register workflow creation tool (always available — every agent can create workflows)
-		if isRuntimeToolEnabled("create_workflow") {
+		// Workflow mutations require the caller's workflows.write permission.
+		if workflowAccess.Write && isRuntimeToolEnabled("create_workflow") {
 			interceptor.RegisterAlwaysInclude(&agenttools.CreateWorkflowHandler{
 				TenantID:  tenantID,
 				AgentID:   agent.ID,
@@ -2905,7 +2937,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 		if s.workflowService != nil {
 			for _, name := range agenttools.WorkflowToolNames {
-				if isRuntimeToolEnabled(name) {
+				if workflowToolPermitted(name, workflowAccess) && isRuntimeToolEnabled(name) {
 					loopInput.Tools = appendUnique(loopInput.Tools, name)
 				}
 			}
@@ -3338,7 +3370,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				Triggers: s.triggerStore, Channels: s.channelDirectory,
 			}
 			for _, handler := range agenttools.NewWorkflowHandlers(workflowCtx) {
-				if !isRuntimeToolEnabled(handler.Name()) {
+				if !workflowToolPermitted(handler.Name(), workflowAccess) || !isRuntimeToolEnabled(handler.Name()) {
 					continue
 				}
 				interceptor.RegisterHandler(handler)

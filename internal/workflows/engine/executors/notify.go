@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
@@ -43,9 +44,13 @@ func (e *NotifyExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec
 		}
 
 	case "webhook":
-		url := interpolateVariables(node.GetConfigString("webhookUrl"), ec)
-		if url == "" {
+		webhookURL := interpolateVariables(node.GetConfigString("webhookUrl"), ec)
+		if webhookURL == "" {
 			return engine.NodeResult{Error: fmt.Errorf("webhook notify target requires webhookUrl")}
+		}
+		destination, err := webhookHost(webhookURL)
+		if err != nil {
+			return engine.NodeResult{Error: err}
 		}
 		body, err := json.Marshal(map[string]string{"text": message})
 		if err != nil {
@@ -53,25 +58,25 @@ func (e *NotifyExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec
 		}
 		reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, webhookURL, bytes.NewReader(body))
 		if err != nil {
-			return engine.NodeResult{Error: fmt.Errorf("create webhook notification: %w", err)}
+			return engine.NodeResult{Error: fmt.Errorf("create webhook notification for %s: invalid request", destination)}
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := httpNodeClient.Do(req)
 		if err != nil {
-			return engine.NodeResult{Error: fmt.Errorf("send webhook notification: %w", err)}
+			return engine.NodeResult{Error: fmt.Errorf("send webhook notification to %s: request failed", destination)}
 		}
 		defer resp.Body.Close()
 		responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPNodeResponseBytes+1))
 		if err != nil {
-			return engine.NodeResult{Error: fmt.Errorf("read webhook notification response: %w", err)}
+			return engine.NodeResult{Error: fmt.Errorf("read webhook notification response from %s: response read failed", destination)}
 		}
 		if len(responseBody) > maxHTTPNodeResponseBytes {
-			return engine.NodeResult{Error: fmt.Errorf("webhook notification response exceeds %d MiB", maxHTTPNodeResponseBytes>>20)}
+			return engine.NodeResult{Error: fmt.Errorf("webhook notification response from %s exceeds %d MiB", destination, maxHTTPNodeResponseBytes>>20)}
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return engine.NodeResult{Error: fmt.Errorf("webhook notification returned status %d", resp.StatusCode)}
+			return engine.NodeResult{Error: fmt.Errorf("webhook notification to %s returned status %d", destination, resp.StatusCode)}
 		}
 		ec.SetNodeData("status_code", fmt.Sprintf("%d", resp.StatusCode))
 
@@ -83,4 +88,12 @@ func (e *NotifyExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec
 		"delivered": true,
 		"target":    node.GetConfigString("target"),
 	}}
+}
+
+func webhookHost(rawURL string) (string, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+		return "", fmt.Errorf("webhook notification URL is invalid")
+	}
+	return parsed.Host, nil
 }

@@ -41,14 +41,15 @@ function approvalEvent(overrides: Partial<AgentStreamEvent>): AgentStreamEvent {
 }
 
 describe('inline approval summaries', () => {
-  it('summarizes workflow creation by name and step count', () => {
+  it('summarizes workflow creation by name and node identity', () => {
     expect(
       summarizeApprovalToolCall({
         toolCallId: 'tool-1',
         toolName: 'create_workflow',
-        toolArgs: '{"name":"Site monitor","nodes":[{},{},{}]}',
+        toolArgs:
+          '{"name":"Site monitor","nodes":[{"type":"start","label":"Start"},{"type":"response","label":"Done"}]}',
       }),
-    ).toBe('“Site monitor”, 3 steps')
+    ).toBe('“Site monitor”\nstart: Start\nresponse: Done')
   })
 
   it('summarizes workflow schedules with cron and timezone', () => {
@@ -57,7 +58,7 @@ describe('inline approval summaries', () => {
         toolCallId: 'tool-2',
         toolName: 'schedule_workflow',
         toolArgs:
-          '{"workflow_id":"workflow-1","cron":"0 9 * * *","timezone":"Asia/Kolkata"}',
+          '{"workflow_id":"workflow-1","cron_expression":"0 9 * * *","timezone":"Asia/Kolkata"}',
       }),
     ).toBe('workflow-1 · cron 0 9 * * * · Asia/Kolkata')
   })

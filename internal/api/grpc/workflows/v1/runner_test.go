@@ -2,14 +2,26 @@ package v1
 
 import (
 	"context"
+	"database/sql/driver"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	workflowsquery "github.com/everstacklabs/everstack/internal/query/handlers/workflows"
 	"github.com/jmoiron/sqlx"
 )
+
+type containsSQLArg string
+
+func (want containsSQLArg) Match(value driver.Value) bool {
+	got, ok := value.(string)
+	return ok && strings.Contains(got, string(want))
+}
 
 func newRunnerTestServer(t *testing.T) (*Server, sqlmock.Sqlmock) {
 	t.Helper()
@@ -108,5 +120,105 @@ func TestGetWorkflowRunFiltersByTenant(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDetachedWorkflowRunDeadlineUsesEarlierCallerDeadline(t *testing.T) {
+	callerCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	baseCtx := context.WithoutCancel(callerCtx)
+	runCtx, runCancel := detachedWorkflowRunContext(callerCtx, baseCtx)
+	defer runCancel()
+
+	deadline, ok := runCtx.Deadline()
+	if !ok {
+		t.Fatal("detached workflow run has no deadline")
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 || remaining > 200*time.Millisecond {
+		t.Fatalf("remaining deadline = %v, want caller deadline", remaining)
+	}
+
+	<-runCtx.Done()
+	if runCtx.Err() != context.DeadlineExceeded {
+		t.Fatalf("run context error = %v", runCtx.Err())
+	}
+}
+
+func TestPendingWorkflowStateDoesNotFlushAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if shouldFlushPendingWorkflowState(ctx, nil) {
+		t.Fatal("cancelled run would flush pending workflow state")
+	}
+	if shouldFlushPendingWorkflowState(context.Background(), context.DeadlineExceeded) {
+		t.Fatal("failed run would flush pending workflow state")
+	}
+	if !shouldFlushPendingWorkflowState(context.Background(), nil) {
+		t.Fatal("successful run would not flush pending workflow state")
+	}
+}
+
+func TestStartWorkflowRunCallerDeadlineCancelsAndRecordsFailureWithoutStateFlush(t *testing.T) {
+	restore := httpclient.SetPublicEndpointsForTest(false)
+	t.Cleanup(restore)
+
+	requestCancelled := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		<-req.Context().Done()
+		close(requestCancelled)
+	}))
+	t.Cleanup(server.Close)
+
+	s, mock := newRunnerTestServer(t)
+	nodes := `[
+		{"id":"start","type":"start","label":"Start","config":{}},
+		{"id":"state","type":"state","label":"Stage","config":{"operation":"set","key":"pending","value":"new"}},
+		{"id":"wait","type":"httpRequest","label":"Wait","config":{"url":"` + server.URL + `","method":"GET"}},
+		{"id":"response","type":"response","label":"Done","config":{}}
+	]`
+	edges := `[
+		{"id":"e1","source":"start","target":"state","source_handle":"out","target_handle":"in"},
+		{"id":"e2","source":"state","target":"wait","source_handle":"out","target_handle":"in"},
+		{"id":"e3","source":"wait","target":"response","source_handle":"out","target_handle":"in"}
+	]`
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM workflows WHERE id = $1 AND tenant_id = $2`)).
+		WithArgs("workflow-1", "tenant-a").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "tenant_id", "name", "description", "nodes", "edges", "viewport",
+			"enabled", "version", "created_at", "updated_at",
+		}).AddRow("workflow-1", "tenant-a", "Monitor", nil, []byte(nodes), []byte(edges), []byte(`{}`), true, 1, time.Now(), time.Now()))
+	mock.ExpectExec(`INSERT INTO workflow_executions`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT value FROM workflow_state`).
+		WithArgs("tenant-a", "workflow-1", "pending").
+		WillReturnRows(sqlmock.NewRows([]string{"value"}))
+	mock.ExpectExec(`UPDATE workflow_executions`).WithArgs(
+		"failed", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), containsSQLArg("context deadline exceeded"),
+		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "tenant-a",
+	).WillReturnResult(sqlmock.NewResult(0, 1))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := s.StartWorkflowRun(ctx, RunWorkflowParams{WorkflowID: "workflow-1", TenantID: "tenant-a"}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-requestCancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("workflow HTTP node was not cancelled at the caller deadline")
+	}
+	deadline := time.After(2 * time.Second)
+	for {
+		if err := mock.ExpectationsWereMet(); err == nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("workflow failure was not finalized: %v", mock.ExpectationsWereMet())
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

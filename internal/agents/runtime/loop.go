@@ -42,15 +42,26 @@ type syntheticToolExecutor interface {
 }
 
 func approvalDecisionDeniesAny(decision ApprovalDecision, gated []gw.ToolCall) bool {
+	if decision.Automatic {
+		for _, tc := range gated {
+			if IsBuiltinApprovalTool(tc.Function.Name) {
+				return true
+			}
+		}
+	}
 	if len(decision.Decisions) == 0 {
 		return false
 	}
-	gatedIDs := make(map[string]struct{}, len(gated))
-	for _, tc := range gated {
-		gatedIDs[tc.ID] = struct{}{}
-	}
+	perToolByID := make(map[string]PerToolDecision, len(decision.Decisions))
 	for _, perTool := range decision.Decisions {
-		if _, gatedCall := gatedIDs[perTool.ToolCallID]; gatedCall && perTool.Action != "approve" {
+		perToolByID[perTool.ToolCallID] = perTool
+	}
+	for _, tc := range gated {
+		perTool, covered := perToolByID[tc.ID]
+		if covered && perTool.Action != "approve" {
+			return true
+		}
+		if !covered && IsBuiltinApprovalTool(tc.Function.Name) {
 			return true
 		}
 	}
@@ -1328,9 +1339,10 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 				case candidate, ok := <-input.DecisionCh:
 					if !ok {
 						decision = ApprovalDecision{
-							ReviewID: reviewID,
-							Action:   "deny",
-							Reason:   "approval_channel_closed",
+							ReviewID:  reviewID,
+							Action:    "deny",
+							Reason:    "approval_channel_closed",
+							Automatic: true,
 						}
 						break waitLoop
 					}
@@ -1350,9 +1362,10 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 						timeoutAction = "deny"
 					}
 					decision = ApprovalDecision{
-						ReviewID: reviewID,
-						Action:   timeoutAction,
-						Reason:   "approval_timeout",
+						ReviewID:  reviewID,
+						Action:    timeoutAction,
+						Reason:    "approval_timeout",
+						Automatic: true,
 					}
 					break waitLoop
 				case <-heartbeatTicker.C:

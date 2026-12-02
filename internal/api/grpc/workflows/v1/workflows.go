@@ -709,7 +709,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		Info("executing workflow")
 
 	execErr := eng.Execute(ctx, graph, ec)
-	if execErr == nil {
+	if shouldFlushPendingWorkflowState(ctx, execErr) {
 		for key, value := range ec.PendingStateWrites {
 			if err := stateStore.Put(ctx, tenantID, workflowID, key, value); err != nil {
 				execErr = fmt.Errorf("commit workflow state: %w", err)
@@ -805,6 +805,10 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	}
 
 	return nil
+}
+
+func shouldFlushPendingWorkflowState(ctx context.Context, execErr error) bool {
+	return execErr == nil && ctx.Err() == nil
 }
 
 // ListWorkflowExecutions returns execution history for a workflow.

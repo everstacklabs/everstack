@@ -12,6 +12,8 @@ CREATE INDEX IF NOT EXISTS idx_workflow_state_workflow
 
 -- Replace the historical ON DELETE SET NULL constraint without assuming the
 -- generated constraint name. This block is safe to rerun.
+SET LOCAL lock_timeout = '5s';
+
 DO $do$
 DECLARE
     constraint_name TEXT;
@@ -19,8 +21,10 @@ BEGIN
     SELECT c.conname INTO constraint_name
     FROM pg_constraint c
     JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
     JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
     WHERE t.relname = 'agent_triggers'
+      AND n.nspname = current_schema()
       AND c.contype = 'f'
       AND a.attname = 'workflow_id'
     LIMIT 1;
@@ -33,7 +37,9 @@ BEGIN
         SELECT 1
         FROM pg_constraint c
         JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
         WHERE t.relname = 'agent_triggers'
+          AND n.nspname = current_schema()
           AND c.conname = 'agent_triggers_workflow_id_fkey'
     ) THEN
         ALTER TABLE agent_triggers

@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
@@ -198,13 +199,14 @@ func (m *SessionManager) reapExpiredReviews() {
 		ID            string `db:"id"`
 		SessionID     string `db:"session_id"`
 		DefaultAction string `db:"default_action"`
+		ToolCalls     []byte `db:"tool_calls"`
 	}
 
 	rows, err := m.db.QueryxContext(ctx,
 		`UPDATE agent_approval_reviews
 		 SET status = 'expired', resolution_reason = 'timeout', resolved_at = NOW()
 		 WHERE status = 'pending' AND expires_at < NOW()
-		 RETURNING id, session_id, default_action`)
+		 RETURNING id, session_id, default_action, tool_calls`)
 	if err != nil {
 		logger.WithError(err).Warn("session_manager: reaper query failed")
 		return
@@ -231,11 +233,26 @@ func (m *SessionManager) reapExpiredReviews() {
 	m.mu.Lock()
 	for _, r := range expired {
 		if gate, ok := m.approvals[r.ID]; ok {
+			action := r.DefaultAction
+			var toolCalls []gw.ToolCall
+			if err := json.Unmarshal(r.ToolCalls, &toolCalls); err != nil {
+				logger.WithFields("review_id", r.ID, "error", err.Error()).
+					Warn("session_manager: failed to decode expired review tools; denying")
+				action = "deny"
+			} else {
+				for _, toolCall := range toolCalls {
+					if IsBuiltinApprovalTool(toolCall.Function.Name) {
+						action = "deny"
+						break
+					}
+				}
+			}
 			select {
 			case gate.decisionCh <- ApprovalDecision{
-				ReviewID: r.ID,
-				Action:   r.DefaultAction,
-				Reason:   "reaper_timeout",
+				ReviewID:  r.ID,
+				Action:    action,
+				Reason:    "reaper_timeout",
+				Automatic: true,
 			}:
 			default:
 				// Channel already has a decision or is full (shouldn't happen)

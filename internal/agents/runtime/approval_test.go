@@ -249,6 +249,58 @@ func TestBuiltinApprovalLoopContract(t *testing.T) {
 		assertToolResultContains(t, state, "builtin-1", "approval_timeout")
 	})
 
+	t.Run("automatic approve decision denies built-in", func(t *testing.T) {
+		interceptor := newApprovalCountingInterceptor()
+		approvalCh := make(chan ApprovalRequest, 1)
+		decisionCh := make(chan ApprovalDecision, 1)
+		go func() {
+			req := <-approvalCh
+			decisionCh <- ApprovalDecision{
+				ReviewID:  req.ReviewID,
+				Action:    "approve",
+				Reason:    "reaper_timeout",
+				Automatic: true,
+			}
+		}()
+		state := runApprovalLoop(t, []gw.ToolCall{builtin}, &LoopInput{
+			HITLConfig: MergeBuiltinApprovals(nil),
+			ApprovalCh: approvalCh,
+			DecisionCh: decisionCh,
+		}, interceptor)
+		if interceptor.count("create_workflow") != 0 {
+			t.Fatal("built-in tool executed after automatic approval")
+		}
+		assertToolResultContains(t, state, "builtin-1", "reaper_timeout")
+	})
+
+	t.Run("partial per-tool approval denies uncovered built-in", func(t *testing.T) {
+		interceptor := newApprovalCountingInterceptor()
+		approvalCh := make(chan ApprovalRequest, 1)
+		decisionCh := make(chan ApprovalDecision, 1)
+		go func() {
+			req := <-approvalCh
+			decisionCh <- ApprovalDecision{
+				ReviewID:   req.ReviewID,
+				Action:     "approve",
+				ResolvedBy: "human",
+				Decisions: []PerToolDecision{{
+					ToolCallID: "builtin-1",
+					Action:     "approve",
+				}},
+			}
+		}()
+		secondBuiltin := approvalToolCall("builtin-2", "update_workflow")
+		state := runApprovalLoop(t, []gw.ToolCall{builtin, secondBuiltin}, &LoopInput{
+			HITLConfig: MergeBuiltinApprovals(nil),
+			ApprovalCh: approvalCh,
+			DecisionCh: decisionCh,
+		}, interceptor)
+		if interceptor.count("create_workflow") != 0 || interceptor.count("update_workflow") != 0 {
+			t.Fatalf("partially approved batch executed handlers: %+v", interceptor.counts)
+		}
+		assertToolResultContains(t, state, "builtin-2", "denied")
+	})
+
 	t.Run("mixed batch denial produces a result for every call", func(t *testing.T) {
 		interceptor := newApprovalCountingInterceptor()
 		approvalCh := make(chan ApprovalRequest, 1)

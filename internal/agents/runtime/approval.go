@@ -96,6 +96,7 @@ type ApprovalDecision struct {
 	Decisions        []PerToolDecision `json:"decisions,omitempty"`
 	Reason           string            `json:"reason,omitempty"`
 	ResolvedBy       string            `json:"resolved_by,omitempty"`
+	Automatic        bool              `json:"automatic,omitempty"`
 	TargetInstanceID string            `json:"target_instance_id,omitempty"` // set by SubmitReview for cross-instance routing
 	TenantID         string            `json:"tenant_id,omitempty"`          // tenant scope for pub/sub channel isolation
 }

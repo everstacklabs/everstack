@@ -18,6 +18,12 @@ import (
 
 var ErrWorkflowNotFound = errors.New("workflow not found")
 
+const (
+	maxListWorkflowsResult           = 100
+	maxWorkflowNodeConfigStringChars = 2000
+	maxGetWorkflowResultBytes        = 60 * 1024
+)
+
 var WorkflowToolNames = []string{
 	"list_workflows", "get_workflow", "update_workflow", "publish_workflow",
 	"run_workflow", "get_workflow_run", "schedule_workflow", "list_notify_targets",
@@ -169,14 +175,22 @@ func (h *ListWorkflowsHandler) Execute(ctx context.Context, _ map[string]interfa
 	if err != nil {
 		return "", fmt.Errorf("list workflows: %w", err)
 	}
-	result := make([]map[string]interface{}, 0, len(workflows))
+	result := make([]map[string]interface{}, 0, min(len(workflows), maxListWorkflowsResult))
+	truncated := false
 	for _, workflow := range workflows {
 		if workflow == nil || workflow.TenantID != h.Ctx.TenantID {
 			continue
 		}
-		result = append(result, map[string]interface{}{"id": workflow.ID, "name": workflow.Name, "description": workflow.Description, "enabled": workflow.Enabled, "version": workflow.Version})
+		if len(result) == maxListWorkflowsResult {
+			truncated = true
+			break
+		}
+		result = append(result, map[string]interface{}{
+			"id": workflow.ID, "name": workflow.Name, "enabled": workflow.Enabled,
+			"version": workflow.Version, "updated_at": workflow.UpdatedAt,
+		})
 	}
-	return marshalResult(result)
+	return marshalResult(map[string]interface{}{"workflows": result, "truncated": truncated})
 }
 
 type GetWorkflowHandler struct{ Ctx *WorkflowToolContext }
@@ -191,9 +205,19 @@ func (h *GetWorkflowHandler) Execute(ctx context.Context, args map[string]interf
 	if err != nil {
 		return "", err
 	}
-	var nodes interface{}
+	var nodes []interface{}
 	if err := json.Unmarshal(workflow.Nodes, &nodes); err != nil {
 		return "", fmt.Errorf("decode workflow nodes: %w", err)
+	}
+	truncated := false
+	for _, rawNode := range nodes {
+		node, ok := rawNode.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if config, ok := node["config"]; ok {
+			node["config"] = truncateJSONStrings(config, maxWorkflowNodeConfigStringChars, &truncated)
+		}
 	}
 	edges, err := decodeWorkflowEdges(workflow.Edges)
 	if err != nil {
@@ -209,7 +233,95 @@ func (h *GetWorkflowHandler) Execute(ctx context.Context, args map[string]interf
 			triggerResults = append(triggerResults, map[string]interface{}{"id": item.ID, "cron": item.CronExpression, "timezone": item.CronTimezone, "enabled": item.Enabled})
 		}
 	}
-	return marshalResult(map[string]interface{}{"id": workflow.ID, "name": workflow.Name, "description": workflow.Description, "nodes": nodes, "edges": edges, "enabled": workflow.Enabled, "version": workflow.Version, "triggers": triggerResults})
+	result := map[string]interface{}{
+		"id": workflow.ID, "name": workflow.Name, "description": workflow.Description,
+		"nodes": nodes, "edges": edges, "enabled": workflow.Enabled,
+		"version": workflow.Version, "triggers": triggerResults, "truncated": truncated,
+	}
+	return marshalBoundedWorkflowResult(result)
+}
+
+func truncateJSONStrings(value interface{}, maxChars int, truncated *bool) interface{} {
+	switch typed := value.(type) {
+	case string:
+		runes := []rune(typed)
+		if len(runes) <= maxChars {
+			return typed
+		}
+		*truncated = true
+		return string(runes[:maxChars]) + "..."
+	case []interface{}:
+		for i := range typed {
+			typed[i] = truncateJSONStrings(typed[i], maxChars, truncated)
+		}
+		return typed
+	case map[string]interface{}:
+		for key, item := range typed {
+			typed[key] = truncateJSONStrings(item, maxChars, truncated)
+		}
+		return typed
+	default:
+		return value
+	}
+}
+
+func marshalBoundedWorkflowResult(result map[string]interface{}) (string, error) {
+	b, err := json.Marshal(result)
+	if err != nil {
+		return "", err
+	}
+	if len(b) <= maxGetWorkflowResultBytes {
+		return string(b), nil
+	}
+	result["truncated"] = true
+	for len(b) > maxGetWorkflowResultBytes {
+		reduced := false
+		for _, key := range []string{"nodes", "edges", "triggers"} {
+			switch items := result[key].(type) {
+			case []interface{}:
+				if len(items) > 1 {
+					result[key] = items[:(len(items)+1)/2]
+					reduced = true
+				}
+			case []map[string]interface{}:
+				if len(items) > 1 {
+					result[key] = items[:(len(items)+1)/2]
+					reduced = true
+				}
+			}
+		}
+		b, err = json.Marshal(result)
+		if err != nil {
+			return "", err
+		}
+		if !reduced {
+			break
+		}
+	}
+	if len(b) <= maxGetWorkflowResultBytes {
+		return string(b), nil
+	}
+
+	// A single pathological node or edge can still exceed the envelope. Keep
+	// the workflow identity and execution metadata, but omit oversized arrays.
+	result["nodes"] = []interface{}{}
+	result["edges"] = []interface{}{}
+	result["triggers"] = []interface{}{}
+	if description, ok := result["description"].(string); ok {
+		wasTruncated := false
+		result["description"] = truncateJSONStrings(description, maxWorkflowNodeConfigStringChars, &wasTruncated)
+	}
+	for _, key := range []string{"id", "name"} {
+		if value, ok := result[key].(string); ok {
+			wasTruncated := false
+			result[key] = truncateJSONStrings(value, maxWorkflowNodeConfigStringChars, &wasTruncated)
+		}
+	}
+	b, err = json.Marshal(result)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 type UpdateWorkflowHandler struct{ Ctx *WorkflowToolContext }

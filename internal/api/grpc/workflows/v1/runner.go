@@ -135,8 +135,19 @@ func (s *Server) loadWorkflowForStart(ctx context.Context, params RunWorkflowPar
 	}, nil
 }
 
+const maxDetachedWorkflowRunDuration = 10 * time.Minute
+
+func detachedWorkflowRunContext(callerCtx, detachedBase context.Context) (context.Context, context.CancelFunc) {
+	capDeadline := time.Now().Add(maxDetachedWorkflowRunDuration)
+	if deadline, ok := callerCtx.Deadline(); ok && deadline.Before(capDeadline) {
+		return context.WithDeadline(detachedBase, deadline)
+	}
+	return context.WithDeadline(detachedBase, capDeadline)
+}
+
 // StartWorkflowRun validates and records a run before executing it on a
-// caller-detached context capped at ten minutes.
+// caller-detached context capped by the earlier of ten minutes and the
+// caller's deadline. Cancellation before that deadline remains detached.
 func (s *Server) StartWorkflowRun(ctx context.Context, params RunWorkflowParams) (executionID string, err error) {
 	if params.WorkflowID == "" || params.TenantID == "" {
 		return "", fmt.Errorf("workflow_id and tenant_id are required")
@@ -177,6 +188,7 @@ func (s *Server) StartWorkflowRun(ctx context.Context, params RunWorkflowParams)
 	baseCtx := context.WithoutCancel(ctx)
 	baseCtx = agentrt.ContextWithTenantIdentity(baseCtx, params.TenantID)
 	baseCtx = context.WithValue(baseCtx, workflowRunContextKey{}, runSpec)
+	runCtx, runCancel := detachedWorkflowRunContext(ctx, baseCtx)
 	req := connect.NewRequest(&workflowspb.ExecuteWorkflowRequest{
 		WorkflowId: params.WorkflowID,
 		TenantId:   params.TenantID,
@@ -184,8 +196,7 @@ func (s *Server) StartWorkflowRun(ctx context.Context, params RunWorkflowParams)
 	})
 
 	go func() {
-		runCtx, cancel := context.WithTimeout(baseCtx, 10*time.Minute)
-		defer cancel()
+		defer runCancel()
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				s.markWorkflowRunFailed(executionID, params.TenantID, fmt.Sprintf("workflow execution panicked: %v", recovered))

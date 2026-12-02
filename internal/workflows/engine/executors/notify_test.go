@@ -2,10 +2,19 @@ package executors
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
 )
+
+type notifyRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f notifyRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
 
 type recordingNotifier struct {
 	tenantID string
@@ -42,5 +51,45 @@ func TestNotifyExecutorChannelRequiresNotifier(t *testing.T) {
 	}}, ec)
 	if result.Error == nil {
 		t.Fatal("expected notifier configuration error")
+	}
+}
+
+func TestNotifyExecutorRedactsWebhookPathAndQueryFromTransportErrors(t *testing.T) {
+	previousClient := httpNodeClient
+	httpNodeClient = &http.Client{Transport: notifyRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("dial failed for %s", req.URL.String())
+	})}
+	t.Cleanup(func() { httpNodeClient = previousClient })
+
+	secretURL := "https://hooks.example.com/services/private/path?token=super-secret"
+	result := (&NotifyExecutor{}).Execute(context.Background(), &engine.GraphNode{Config: map[string]interface{}{
+		"target": "webhook", "webhookUrl": secretURL, "message": "hello",
+	}}, engine.NewExecutionContext())
+	if result.Error == nil {
+		t.Fatal("expected transport error")
+	}
+	message := result.Error.Error()
+	if !strings.Contains(message, "hooks.example.com") {
+		t.Fatalf("host missing from error: %s", message)
+	}
+	for _, secret := range []string{"/services/private/path", "token=", "super-secret", secretURL} {
+		if strings.Contains(message, secret) {
+			t.Fatalf("webhook secret %q leaked in error: %s", secret, message)
+		}
+	}
+}
+
+func TestNotifyExecutorStatusErrorNamesOnlyWebhookHost(t *testing.T) {
+	previousClient := httpNodeClient
+	httpNodeClient = &http.Client{Transport: notifyRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusBadGateway, Body: http.NoBody}, nil
+	})}
+	t.Cleanup(func() { httpNodeClient = previousClient })
+
+	result := (&NotifyExecutor{}).Execute(context.Background(), &engine.GraphNode{Config: map[string]interface{}{
+		"target": "webhook", "webhookUrl": "https://hooks.example.com/private?key=secret", "message": "hello",
+	}}, engine.NewExecutionContext())
+	if result.Error == nil || result.Error.Error() != "webhook notification to hooks.example.com returned status 502" {
+		t.Fatalf("error = %v", result.Error)
 	}
 }

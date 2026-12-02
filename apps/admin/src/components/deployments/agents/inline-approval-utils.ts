@@ -38,41 +38,89 @@ function compactArgs(raw: string): string {
   return compact.length > 180 ? `${compact.slice(0, 177)}...` : compact
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function destinationHost(raw: string | null): string | null {
+  if (!raw) return null
+  try {
+    return new URL(raw).host || null
+  } catch {
+    return null
+  }
+}
+
+function workflowIdentity(
+  args: Record<string, unknown>,
+  workflowNames?: ReadonlyMap<string, string>,
+): string | null {
+  const id = firstString(args, 'workflow_id')
+  if (!id) return null
+  const storedName = workflowNames?.get(id)?.trim()
+  return storedName ? `${id} (${storedName})` : id
+}
+
+function summarizeWorkflowNodes(args: Record<string, unknown>): string[] {
+  if (!Array.isArray(args.nodes)) return []
+  return args.nodes.map((rawNode) => {
+    const node = asRecord(rawNode)
+    const type = node ? firstString(node, 'type') : null
+    const label = node ? firstString(node, 'label') : null
+    const config = node ? asRecord(node.config) : null
+    const nodeType = type || 'unknown'
+    const nodeLabel = label || '(unlabelled)'
+    let destination: string | null = null
+
+    if (config && (nodeType === 'httpRequest' || nodeType === 'webhook')) {
+      destination = destinationHost(firstString(config, 'url'))
+    } else if (config && nodeType === 'notify') {
+      const target = firstString(config, 'target')
+      if (target === 'channel') {
+        const channelRef = firstString(config, 'channelRef')
+        destination = channelRef ? `channel ${channelRef}` : null
+      } else if (target === 'webhook') {
+        destination = destinationHost(firstString(config, 'webhookUrl'))
+      }
+    }
+
+    return `${nodeType}: ${nodeLabel}${destination ? ` (${destination})` : ''}`
+  })
+}
+
 export function summarizeApprovalToolCall(
   toolCall: InlineApprovalToolCall,
+  workflowNames?: ReadonlyMap<string, string>,
 ): string {
   const args = parseArgs(toolCall.toolArgs)
-  const workflowRef = firstString(
-    args,
-    'workflow_name',
-    'workflowName',
-    'workflow_id',
-    'workflowId',
-    'name',
-  )
+  const workflowRef = workflowIdentity(args, workflowNames)
 
   switch (toolCall.toolName) {
     case 'create_workflow': {
-      const name = firstString(args, 'name', 'workflow_name', 'workflowName')
-      const nodes = Array.isArray(args.nodes) ? args.nodes.length : null
-      const detail = [
+      const name = firstString(args, 'name')
+      const lines = [
         name ? `“${name}”` : null,
-        nodes !== null ? `${nodes} step${nodes === 1 ? '' : 's'}` : null,
-      ]
-        .filter(Boolean)
-        .join(', ')
-      return detail || compactArgs(toolCall.toolArgs)
+        ...summarizeWorkflowNodes(args),
+      ].filter((line): line is string => Boolean(line))
+      return lines.join('\n') || compactArgs(toolCall.toolArgs)
     }
     case 'schedule_workflow': {
-      const cron = firstString(args, 'cron_expression', 'cron', 'schedule')
-      const timezone = firstString(args, 'timezone', 'time_zone', 'timeZone')
+      const cron = firstString(args, 'cron_expression')
+      const timezone = firstString(args, 'timezone')
       return (
         [workflowRef, cron ? `cron ${cron}` : null, timezone]
           .filter(Boolean)
           .join(' · ') || compactArgs(toolCall.toolArgs)
       )
     }
-    case 'update_workflow':
+    case 'update_workflow': {
+      const lines = [workflowRef, ...summarizeWorkflowNodes(args)].filter(
+        (line): line is string => Boolean(line),
+      )
+      return lines.join('\n') || compactArgs(toolCall.toolArgs)
+    }
     case 'publish_workflow':
     case 'run_workflow':
       return workflowRef || compactArgs(toolCall.toolArgs)
@@ -94,27 +142,12 @@ export function summarizeApprovalToolCall(
       )
     }
     case 'delete_trigger':
-      return (
-        firstString(args, 'trigger_id', 'triggerId', 'id') ||
-        compactArgs(toolCall.toolArgs)
-      )
+      return firstString(args, 'trigger_id') || compactArgs(toolCall.toolArgs)
     case 'platform_create_agent':
+      return firstString(args, 'name') || compactArgs(toolCall.toolArgs)
     case 'platform_update_agent':
-      return (
-        firstString(args, 'name', 'agent_name', 'agentName', 'agent_id', 'agentId') ||
-        compactArgs(toolCall.toolArgs)
-      )
     case 'platform_delete_agent':
-      return (
-        firstString(
-          args,
-          'agent_name',
-          'agentName',
-          'agent_id',
-          'agentId',
-          'name',
-        ) || compactArgs(toolCall.toolArgs)
-      )
+      return firstString(args, 'agent_id') || compactArgs(toolCall.toolArgs)
     default:
       return compactArgs(toolCall.toolArgs)
   }

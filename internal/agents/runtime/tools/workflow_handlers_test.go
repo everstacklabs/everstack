@@ -74,6 +74,7 @@ func (*fakeQueryBus) RegisterHandler(query.QueryHandler) {}
 type fakeTriggerStore struct {
 	workflowTriggers []*trigger.Trigger
 	created          *trigger.Trigger
+	getTrigger       *trigger.Trigger
 }
 
 type fakeChannelDirectory struct{ tenant string }
@@ -89,8 +90,8 @@ func (s *fakeTriggerStore) CreateTrigger(_ context.Context, item *trigger.Trigge
 	}
 	return nil
 }
-func (*fakeTriggerStore) GetTrigger(context.Context, string, string) (*trigger.Trigger, error) {
-	return nil, nil
+func (s *fakeTriggerStore) GetTrigger(context.Context, string, string) (*trigger.Trigger, error) {
+	return s.getTrigger, nil
 }
 func (*fakeTriggerStore) ListTriggers(context.Context, string, string) ([]*trigger.Trigger, error) {
 	return nil, nil
@@ -141,6 +142,81 @@ func TestWorkflowToolsAlwaysUseTenantFromContext(t *testing.T) {
 	}
 	if strings.Contains(result, "sourceHandle") || !strings.Contains(result, `"source_handle":"changed"`) {
 		t.Fatalf("result = %s", result)
+	}
+}
+
+func TestListWorkflowsBoundsAndMinimizesResult(t *testing.T) {
+	workflows := make([]*Workflow, 0, 101)
+	for i := 0; i < 101; i++ {
+		workflows = append(workflows, &Workflow{
+			ID: "workflow-" + strings.Repeat("x", i%3), TenantID: "tenant-a",
+			Name: "Monitor", Description: "must not be returned", Enabled: i%2 == 0,
+			Version: int32(i), UpdatedAt: "2026-12-02T00:00:00Z",
+		})
+	}
+	handler := &ListWorkflowsHandler{Ctx: &WorkflowToolContext{TenantID: "tenant-a", Workflows: &fakeWorkflowService{list: workflows}}}
+	result, err := handler.Execute(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Workflows []map[string]interface{} `json:"workflows"`
+		Truncated bool                     `json:"truncated"`
+	}
+	if err := json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Workflows) != 100 || !got.Truncated {
+		t.Fatalf("count = %d, truncated = %t", len(got.Workflows), got.Truncated)
+	}
+	for _, workflow := range got.Workflows {
+		if _, exists := workflow["description"]; exists {
+			t.Fatalf("description leaked into list result: %+v", workflow)
+		}
+		if _, exists := workflow["updated_at"]; !exists {
+			t.Fatalf("updated_at missing from list result: %+v", workflow)
+		}
+	}
+}
+
+func TestGetWorkflowBoundsNodeConfigStringsAndWholeResult(t *testing.T) {
+	longValue := strings.Repeat("s", 2500)
+	nodes := make([]map[string]interface{}, 0, 160)
+	for i := 0; i < 160; i++ {
+		nodes = append(nodes, map[string]interface{}{
+			"id": "node", "type": "httpRequest", "label": "Fetch",
+			"config": map[string]interface{}{"body": longValue, "nested": map[string]interface{}{"secret": longValue}},
+		})
+	}
+	nodesJSON, _ := json.Marshal(nodes)
+	workflow := ownedWorkflow()
+	workflow.Nodes = nodesJSON
+	workflow.Edges = json.RawMessage(`[]`)
+	handler := &GetWorkflowHandler{Ctx: &WorkflowToolContext{TenantID: "tenant-a", Workflows: &fakeWorkflowService{workflow: workflow}}}
+	result, err := handler.Execute(context.Background(), map[string]interface{}{"workflow_id": "wf-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result) > maxGetWorkflowResultBytes {
+		t.Fatalf("result size = %d, cap = %d", len(result), maxGetWorkflowResultBytes)
+	}
+	var got struct {
+		Nodes []struct {
+			Config map[string]interface{} `json:"config"`
+		} `json:"nodes"`
+		Truncated bool `json:"truncated"`
+	}
+	if err := json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Truncated || len(got.Nodes) == 0 {
+		t.Fatalf("truncated = %t, retained nodes = %d", got.Truncated, len(got.Nodes))
+	}
+	body, _ := got.Nodes[0].Config["body"].(string)
+	nested, _ := got.Nodes[0].Config["nested"].(map[string]interface{})
+	secret, _ := nested["secret"].(string)
+	if len(body) > maxWorkflowNodeConfigStringChars+3 || len(secret) > maxWorkflowNodeConfigStringChars+3 {
+		t.Fatalf("config strings were not bounded: body=%d nested=%d", len(body), len(secret))
 	}
 }
 
@@ -252,10 +328,29 @@ func TestCreateWorkflowWritesSnakeCaseEdgesAndFailsIfProjectionNeverAppears(t *t
 }
 
 func TestCreateTriggerRefusesForeignWorkflow(t *testing.T) {
-	handler := &TriggerCreateHandler{Store: &fakeTriggerStore{}, Workflows: &fakeWorkflowService{getErr: ErrWorkflowNotFound}, TenantID: "tenant-a", AgentID: "agent-1"}
+	handler := &TriggerCreateHandler{Store: &fakeTriggerStore{}, Workflows: &fakeWorkflowService{getErr: ErrWorkflowNotFound}, TenantID: "tenant-a", AgentID: "agent-1", AllowWorkflowTarget: true}
 	_, err := handler.Execute(context.Background(), map[string]interface{}{"name": "daily", "trigger_type": "cron", "cron_expression": "0 9 * * *", "workflow_id": "foreign"})
 	if !errors.Is(err, ErrWorkflowNotFound) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestTriggerToolsRejectWorkflowTargetsWithoutWorkflowWritePermission(t *testing.T) {
+	store := &fakeTriggerStore{}
+	create := &TriggerCreateHandler{Store: store, TenantID: "tenant-a", AgentID: "agent-1"}
+	_, err := create.Execute(context.Background(), map[string]interface{}{
+		"name": "daily", "trigger_type": "cron", "cron_expression": "0 9 * * *", "workflow_id": "wf-1",
+	})
+	if err == nil || !strings.Contains(err.Error(), "workflows.write") {
+		t.Fatalf("create error = %v", err)
+	}
+
+	store.workflowTriggers = []*trigger.Trigger{{ID: "trigger-1", TenantID: "tenant-a", AgentID: "agent-1", WorkflowID: "wf-1"}}
+	store.getTrigger = store.workflowTriggers[0]
+	deleteHandler := &TriggerDeleteHandler{Store: store, TenantID: "tenant-a", AgentID: "agent-1"}
+	_, err = deleteHandler.Execute(context.Background(), map[string]interface{}{"trigger_id": "trigger-1"})
+	if err == nil || !strings.Contains(err.Error(), "workflows.write") {
+		t.Fatalf("delete error = %v", err)
 	}
 }
 
