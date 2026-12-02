@@ -5,6 +5,8 @@ import {
   render,
   screen,
   waitFor,
+  within,
+  act,
 } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +16,11 @@ import {
   ApiKeyLocalSpendSchema,
   ApiKeyPermissionMode,
 } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
-import { ApiKeysPage } from '@everstack/admin-core'
+import {
+  ApiKeysPage,
+  ApiKeysTopbarActions,
+  useApiKeysTopbar,
+} from '@everstack/admin-core'
 import {
   GetSpendStatusResponseSchema,
   GetSpendLimitsResponseSchema,
@@ -31,6 +37,17 @@ const existing = create(ApiKeySchema, {
   requestsMonth: 7n,
   permissions: { mode: ApiKeyPermissionMode.READ_ONLY },
 })
+const keyWith = (permissions: {
+  mode: ApiKeyPermissionMode
+  scopes?: string[]
+}) =>
+  create(ApiKeySchema, {
+    id: 'key-a',
+    name: 'Production',
+    sensitiveId: 'sk-...1234',
+    requestsMonth: 7n,
+    permissions,
+  })
 function setup(
   canManage = true,
   billing?: ReturnType<typeof billingFixture>,
@@ -52,6 +69,8 @@ function setup(
   })
   render(
     <QueryClientProvider client={cache}>
+      {/* Both apps render these in their top bar, outside the page. */}
+      <ApiKeysTopbarActions canManage={canManage} />
       <ApiKeysPage
         client={client as never}
         canManage={canManage}
@@ -62,23 +81,133 @@ function setup(
   )
   return client
 }
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  useApiKeysTopbar.getState().setSearch('')
+})
+const profile = (name: string) =>
+  within(screen.getByRole('radiogroup', { name: 'Permission profile' })).getByRole(
+    'radio',
+    { name: new RegExp(`^${name}`) },
+  )
+const access = (resource: string, level: 'None' | 'Read' | 'Write') =>
+  within(
+    screen.getByRole('radiogroup', { name: `${resource} access` }),
+  ).getByRole('radio', { name: level })
+describe('API key top bar controls', () => {
+  it('opens the form for a Create click made before the page mounted', async () => {
+    useApiKeysTopbar.getState().requestCreate()
+    setup()
+    expect(await screen.findByRole('button', { name: 'Create key' })).toBeTruthy()
+    expect(useApiKeysTopbar.getState().createPending).toBe(false)
+  })
+  it('filters the list from the top bar search', async () => {
+    setup()
+    await screen.findByText('Production')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search API keys' }), {
+      target: { value: 'nothing-matches' },
+    })
+    expect(await screen.findByText('No matching API keys.')).toBeTruthy()
+    expect(screen.queryByText('Production')).toBeNull()
+  })
+})
+describe('API key permission matrix', () => {
+  it('starts a Restricted copy of the preset when one row is changed', async () => {
+    const client = setup(
+      true,
+      undefined,
+      keyWith({ mode: ApiKeyPermissionMode.ALL }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(access('Agents', 'Write').getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(access('Sandboxes', 'Read'))
+    expect(profile('Restricted').getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    await waitFor(() => expect(client.updateApiKey).toHaveBeenCalled())
+    const { scopes, mode } = client.updateApiKey.mock.calls[0]![0].permissions
+    expect(mode).toBe(ApiKeyPermissionMode.RESTRICTED)
+    expect(scopes).toContain('agents.write')
+    expect(scopes).toContain('inference.write')
+    expect(scopes).toContain('sandboxes.read')
+    expect(scopes).not.toContain('sandboxes.write')
+    // The gateway rejects scopes a resource does not support.
+    expect(scopes).not.toContain('inference.read')
+    expect(scopes).not.toContain('models.write')
+  })
+  it('grants read with write, and never widens an untouched write-only grant', async () => {
+    const client = setup(
+      true,
+      undefined,
+      keyWith({
+          mode: ApiKeyPermissionMode.RESTRICTED,
+          scopes: ['observability.write'],
+        }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(screen.getByText('Write without read')).toBeTruthy()
+    fireEvent.click(access('Agents', 'Write'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    await waitFor(() =>
+      expect(client.updateApiKey).toHaveBeenCalledWith({
+        id: 'key-a',
+        name: 'Production',
+        permissions: {
+          mode: ApiKeyPermissionMode.RESTRICTED,
+          scopes: ['observability.write', 'agents.read', 'agents.write'],
+        },
+      }),
+    )
+  })
+  it('keeps grants when the current profile is selected again, and moves with arrow keys', async () => {
+    const client = setup(
+      true,
+      undefined,
+      keyWith({
+          mode: ApiKeyPermissionMode.RESTRICTED,
+          scopes: ['inference.write'],
+        }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    fireEvent.click(profile('Restricted'))
+    const none = access('Agents', 'None')
+    none.focus()
+    fireEvent.keyDown(none, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(access('Agents', 'Read'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    await waitFor(() =>
+      expect(client.updateApiKey).toHaveBeenCalledWith({
+        id: 'key-a',
+        name: 'Production',
+        permissions: {
+          mode: ApiKeyPermissionMode.RESTRICTED,
+          scopes: ['inference.write', 'agents.read'],
+        },
+      }),
+    )
+  })
+  it('sends no individual scopes for presets', async () => {
+    const client = setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    fireEvent.click(profile('All'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    await waitFor(() =>
+      expect(client.updateApiKey).toHaveBeenCalledWith({
+        id: 'key-a',
+        name: 'Production',
+        permissions: { mode: ApiKeyPermissionMode.ALL, scopes: [] },
+      }),
+    )
+  })
+})
 describe('API key controls', () => {
   it('edits explicit permissions and never enables writes for Read Only', async () => {
     const client = setup()
     fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
-    expect(
-      (
-        screen.getByRole('combobox', {
-          name: 'Permission profile',
-        }) as HTMLSelectElement
-      ).value,
-    ).toBe(String(ApiKeyPermissionMode.READ_ONLY))
-    fireEvent.change(
-      screen.getByRole('combobox', { name: 'Permission profile' }),
-      { target: { value: String(ApiKeyPermissionMode.RESTRICTED) } },
-    )
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Inference: write' }))
+    expect(profile('Read only').getAttribute('aria-checked')).toBe('true')
+    // Read only never shows inference as granted.
+    expect(access('Inference', 'None').getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(profile('Restricted'))
+    fireEvent.click(access('Inference', 'Write'))
     fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
     await waitFor(() =>
       expect(client.updateApiKey).toHaveBeenCalledWith({
@@ -112,6 +241,9 @@ describe('API key controls', () => {
     const client = setup(false)
     await screen.findByText('Production')
     expect(screen.queryByRole('button', { name: 'Create API key' })).toBeNull()
+    // A stray create request (e.g. a stale top bar) must not open the form.
+    act(() => useApiKeysTopbar.getState().requestCreate())
+    expect(screen.queryByRole('button', { name: 'Create key' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect(
       screen.queryByRole('button', { name: 'Save permissions' }),
@@ -146,7 +278,10 @@ describe('Self-hosted key spend controls', () => {
     expect(screen.getByText(/Pending estimates:/)).toBeTruthy()
     expect(screen.getByText(/100 input tokens/)).toBeTruthy()
     expect(screen.queryByText(/requires the Build plan/)).toBeNull()
-    fireEvent.change(
+    fireEvent.click(
+      within(
+        screen.getByRole('radiogroup', { name: 'Spend limit window' }),
+      ).getByRole('radio', { name: 'Daily' }),
     )
     fireEvent.change(
       screen.getByRole('spinbutton', { name: 'USD spend limit' }),
@@ -250,7 +385,10 @@ describe('API key spend controls', () => {
       await screen.findByText('Exhausted. New inference requests are blocked.'),
     ).toBeTruthy()
     expect(screen.getByText(/1,000 input tokens/)).toBeTruthy()
-    fireEvent.change(
+    fireEvent.click(
+      within(
+        screen.getByRole('radiogroup', { name: 'Spend limit window' }),
+      ).getByRole('radio', { name: 'Daily' }),
     )
     fireEvent.change(
       screen.getByRole('spinbutton', { name: 'USD spend limit' }),
