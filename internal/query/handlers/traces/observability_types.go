@@ -136,15 +136,23 @@ type UserListResult struct {
 
 // OutcomeDashboardResult contains aggregated outcome KPIs from auto-scoring
 type OutcomeDashboardResult struct {
-	TaskCompletionRate   float64               `json:"task_completion_rate"`
-	ToolSuccessRate      float64               `json:"tool_success_rate"`
-	PolicyComplianceRate float64               `json:"policy_compliance_rate"`
-	LoopHealthRate       float64               `json:"loop_health_rate"`
-	IterationEfficiency  float64               `json:"iteration_efficiency"`
-	SandboxSuccessRate   float64               `json:"sandbox_success_rate"`
-	TotalEvaluations     uint64                `json:"total_evaluations"`
-	UniqueSessions       uint64                `json:"unique_sessions"`
-	Scores               []OutcomeScoreSummary `json:"scores"`
+	TaskCompletionRate   float64 `json:"task_completion_rate"`
+	ToolSuccessRate      float64 `json:"tool_success_rate"`
+	PolicyComplianceRate float64 `json:"policy_compliance_rate"`
+	LoopHealthRate       float64 `json:"loop_health_rate"`
+	IterationEfficiency  float64 `json:"iteration_efficiency"`
+	SandboxSuccessRate   float64 `json:"sandbox_success_rate"`
+	TotalEvaluations     uint64  `json:"total_evaluations"`
+	UniqueSessions       uint64  `json:"unique_sessions"`
+	// Samples behind each rate above. A rate with no samples has no value
+	// (it reads 0, or 1 for loop health, which is 1 - looping rate).
+	TaskCompletionSamples      uint64                `json:"task_completion_samples"`
+	ToolSuccessSamples         uint64                `json:"tool_success_samples"`
+	PolicyComplianceSamples    uint64                `json:"policy_compliance_samples"`
+	LoopHealthSamples          uint64                `json:"loop_health_samples"`
+	IterationEfficiencySamples uint64                `json:"iteration_efficiency_samples"`
+	SandboxSuccessSamples      uint64                `json:"sandbox_success_samples"`
+	Scores                     []OutcomeScoreSummary `json:"scores"`
 	// VerdictRates holds the overall fix_attempt_verdict win/fail/draw/no_change
 	// distribution over the same filter window.
 	VerdictRates VerdictRates `json:"verdict_rates"`

@@ -45,6 +45,8 @@ message Issue {
   IssueStatus status = 6;
   // Occurrence count within the queried time window.
   int64 count = 7;
+  // Earliest occurrence within the raw span retention (30 days), not just the
+  // queried window. Last seen is within the window.
   google.protobuf.Timestamp first_seen = 8;
   google.protobuf.Timestamp last_seen = 9;
   string provider = 10;
@@ -128,9 +130,11 @@ message IssueActivity {
 // ─── Request / Response Messages ─────────────────────────────────────
 
 message ListIssuesRequest {
+  // The window is half-open: [from, to).
   google.protobuf.Timestamp from = 1;
   google.protobuf.Timestamp to = 2;
-  // Filter by lifecycle status; UNSPECIFIED returns all.
+  // Filter by lifecycle status; UNSPECIFIED returns all. UNRESOLVED also
+  // returns regressed issues, since they are open again.
   IssueStatus status_filter = 3;
   // Optional case-insensitive substring match against the signature/title.
   string query = 4;
@@ -140,14 +144,29 @@ message ListIssuesRequest {
 
 message ListIssuesResponse {
   repeated Issue issues = 1;
+  // Issues matching the filter across all pages (not the page length).
   int32 total = 2;
+  // Issues in the window per status, ignoring the status filter but applying
+  // the query. Buckets are exclusive: regressed issues count only there.
+  IssueStatusCounts status_counts = 3;
+  // True when the window had more issue groups than one read aggregates, so
+  // total and status_counts are lower bounds.
+  bool truncated = 4;
+}
+
+message IssueStatusCounts {
+  int32 unresolved = 1;
+  int32 regressed = 2;
+  int32 resolved = 3;
+  int32 ignored = 4;
 }
 
 message GetIssueRequest {
   string fingerprint = 1;
   google.protobuf.Timestamp from = 2;
   google.protobuf.Timestamp to = 3;
-  // Trend bucket size, e.g. "hour" or "day"; empty lets the server choose.
+  // Trend bucket size: "minute", "hour" or "day"; empty lets the server
+  // choose from the window length.
   string interval = 4;
 }
 
@@ -161,14 +180,22 @@ message GetIssueResponse {
   repeated SpanCrumb breadcrumbs = 5;
   // Attribute distributions across the issue's events.
   repeated TagDistribution tags = 6;
-  // Distinct sessions affected (our "users affected" proxy).
+  // Distinct end users (trace.user_id, user.id, user_id) in the traces the
+  // issue occurred in.
   int64 users = 7;
   // Triage history (status changes / assignments), newest first.
   repeated IssueActivity activity = 8;
+  // Distinct sessions in the traces the issue occurred in.
+  int64 sessions = 9;
+  // Trend bucket size used: "minute", "hour" or "day". The trend is
+  // zero-filled across the window.
+  string interval = 10;
 }
 
 message UpdateIssueStatusRequest {
   string fingerprint = 1;
+  // UNSPECIFIED keeps the stored status (an assignment-only change).
+  // REGRESSED is derived and cannot be set.
   IssueStatus status = 2;
   optional string assignee = 3;
   optional google.protobuf.Timestamp snooze_until = 4;

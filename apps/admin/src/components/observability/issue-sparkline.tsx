@@ -1,12 +1,23 @@
 import { useMemo, useRef, useState } from 'react'
-import dayjs from 'dayjs'
+import { formatBucketDay, formatBucketTime } from '@/components/observability/metrics/buckets'
+import { formatCount } from '@/components/observability/metrics/format'
 
 type Hover = { idx: number; x: number; y: number }
 
-// IssueSparkline renders a compact occurrence histogram (oldest to newest) as
-// inline SVG bars with rounded tops, plus a Sentry-style hover tooltip showing
-// each bucket's time and count. Bars inherit `currentColor` (fill-current), so
-// the caller sets the tone with a text-* class from the palette (no raw hex).
+// Buckets split the window evenly, so they do not fall on clock boundaries:
+// show where each one starts and ends, in the viewer's zone.
+function bucketSpan(start: number, stepMs: number): string {
+  const end = start + stepMs
+  const startDay = formatBucketDay(start)
+  const endDay = formatBucketDay(end)
+  const head = `${startDay}, ${formatBucketTime(start)}`
+  return startDay === endDay ? `${head} - ${formatBucketTime(end)}` : `${head} - ${endDay}, ${formatBucketTime(end)}`
+}
+
+// IssueSparkline renders the list's occurrence histogram (oldest to newest,
+// equal buckets across the window) as inline SVG bars, with a hover tooltip
+// giving each bucket's span and count. Bars inherit `currentColor`, so the
+// caller sets the tone with a text-* class from the palette.
 export function IssueSparkline({
   data,
   from,
@@ -81,9 +92,13 @@ export function IssueSparkline({
           style={{ left: hover.x, top: hover.y - 6 }}
         >
           {bucketMs > 0 && from && (
-            <div className="text-white/55 light:text-black/55">{dayjs(from.getTime() + hover.idx * bucketMs).format('MMM D, HH:mm')}</div>
+            <div className="text-white/55 light:text-black/55">
+              {bucketSpan(from.getTime() + hover.idx * bucketMs, bucketMs)}
+            </div>
           )}
-          <div className="font-mono text-white light:text-brand-main-50">{data[hover.idx]} events</div>
+          <div className="font-mono text-white light:text-brand-main-50">
+            {formatCount(data[hover.idx] ?? 0)} {data[hover.idx] === 1 ? 'event' : 'events'}
+          </div>
         </div>
       )}
     </div>

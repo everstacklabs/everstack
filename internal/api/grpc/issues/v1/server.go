@@ -71,8 +71,11 @@ func (s *Server) ListIssues(ctx context.Context, req *connect.Request[issuespb.L
 	if err != nil {
 		return nil, err
 	}
-	from, to := windowFromReq(req.Msg.GetFrom(), req.Msg.GetTo())
-	issues, err := s.svc.ListIssues(ctx, tenantID, issuepkg.ListParams{
+	from, to, err := windowFromReq(req.Msg.GetFrom(), req.Msg.GetTo())
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.svc.ListIssues(ctx, tenantID, issuepkg.ListParams{
 		From:         from,
 		To:           to,
 		StatusFilter: statusToString(req.Msg.GetStatusFilter()),
@@ -83,11 +86,21 @@ func (s *Server) ListIssues(ctx context.Context, req *connect.Request[issuespb.L
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	out := make([]*issuespb.Issue, 0, len(issues))
-	for i := range issues {
-		out = append(out, toProtoIssue(issues[i]))
+	out := make([]*issuespb.Issue, 0, len(res.Issues))
+	for i := range res.Issues {
+		out = append(out, toProtoIssue(res.Issues[i]))
 	}
-	return connect.NewResponse(&issuespb.ListIssuesResponse{Issues: out, Total: int32(len(out))}), nil
+	return connect.NewResponse(&issuespb.ListIssuesResponse{
+		Issues: out,
+		Total:  int32(res.Total),
+		StatusCounts: &issuespb.IssueStatusCounts{
+			Unresolved: int32(res.Counts.Unresolved),
+			Regressed:  int32(res.Counts.Regressed),
+			Resolved:   int32(res.Counts.Resolved),
+			Ignored:    int32(res.Counts.Ignored),
+		},
+		Truncated: res.Truncated,
+	}), nil
 }
 
 func (s *Server) GetIssue(ctx context.Context, req *connect.Request[issuespb.GetIssueRequest]) (*connect.Response[issuespb.GetIssueResponse], error) {
@@ -98,7 +111,10 @@ func (s *Server) GetIssue(ctx context.Context, req *connect.Request[issuespb.Get
 	if req.Msg.GetFingerprint() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("fingerprint required"))
 	}
-	from, to := windowFromReq(req.Msg.GetFrom(), req.Msg.GetTo())
+	from, to, err := windowFromReq(req.Msg.GetFrom(), req.Msg.GetTo())
+	if err != nil {
+		return nil, err
+	}
 	detail, err := s.svc.GetIssue(ctx, tenantID, req.Msg.GetFingerprint(), from, to, req.Msg.GetInterval())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -168,6 +184,8 @@ func (s *Server) GetIssue(ctx context.Context, req *connect.Request[issuespb.Get
 		Breadcrumbs: crumbs,
 		Tags:        tags,
 		Users:       detail.Users,
+		Sessions:    detail.Sessions,
+		Interval:    detail.Interval,
 		Activity:    activity,
 	}), nil
 }
@@ -180,9 +198,15 @@ func (s *Server) UpdateIssueStatus(ctx context.Context, req *connect.Request[iss
 	if req.Msg.GetFingerprint() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("fingerprint required"))
 	}
+	// An unspecified status is an assignment-only change: the service keeps the
+	// stored status (and its resolved_at), so assigning a regressed issue
+	// leaves it regressed.
 	status := statusToString(req.Msg.GetStatus())
-	if status == "" || status == issuepkg.StatusRegressed {
+	if status == issuepkg.StatusRegressed {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("status must be unresolved, resolved or ignored"))
+	}
+	if status == "" && req.Msg.Assignee == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("nothing to change: pass a status or an assignee"))
 	}
 	st := &issuepkg.IssueState{
 		Fingerprint: req.Msg.GetFingerprint(),
@@ -197,7 +221,9 @@ func (s *Server) UpdateIssueStatus(ctx context.Context, req *connect.Request[iss
 		t := req.Msg.GetSnoozeUntil().AsTime()
 		st.SnoozeUntil = &t
 	}
-	iss, err := s.svc.UpdateStatus(ctx, tenantID, contextkeys.GetUserID(ctx), st)
+	// The actor is the signed-in user (console session or Cloud user), so the
+	// activity log names who triaged; "system" only when there is none.
+	iss, err := s.svc.UpdateStatus(ctx, tenantID, contextkeys.GetAuthenticatedUserID(ctx), st)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -207,7 +233,10 @@ func (s *Server) UpdateIssueStatus(ctx context.Context, req *connect.Request[iss
 // ─── mapping helpers ─────────────────────────────────────────────────
 
 // windowFromReq defaults to the last 24h when the request omits a window.
-func windowFromReq(from, to *timestamppb.Timestamp) (time.Time, time.Time) {
+// The window is half-open, [start, end). An empty or inverted window is
+// rejected; a window longer than the raw span retention is shortened to it,
+// since older spans no longer exist and an unbounded window would only cost.
+func windowFromReq(from, to *timestamppb.Timestamp) (time.Time, time.Time, error) {
 	end := time.Now().UTC()
 	if to != nil {
 		end = to.AsTime()
@@ -216,7 +245,13 @@ func windowFromReq(from, to *timestamppb.Timestamp) (time.Time, time.Time) {
 	if from != nil {
 		start = from.AsTime()
 	}
-	return start, end
+	if !end.After(start) {
+		return time.Time{}, time.Time{}, connect.NewError(connect.CodeInvalidArgument, errors.New("from must be before to"))
+	}
+	if end.Sub(start) > issuepkg.MaxWindow {
+		start = end.Add(-issuepkg.MaxWindow)
+	}
+	return start, end, nil
 }
 
 func toProtoIssue(i issuepkg.Issue) *issuespb.Issue {

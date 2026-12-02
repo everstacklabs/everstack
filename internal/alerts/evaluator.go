@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"strings"
 	"time"
 
@@ -305,13 +306,14 @@ func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord)
 	now := time.Now()
 	start := now.Add(-window)
 
-	// queryMetric guarantees non-empty tenant. Tenant lives in the
-	// Environment column for otel_trace_scores (set by the recorder).
+	// queryMetric guarantees non-empty tenant. See scores.TenantFilter for
+	// why this is not a plain Environment match.
+	tenantClause, tenantArgs := scores.TenantFilter("", rule.TenantID)
 	whereConditions := append(
 		nanoTimestampRange("Timestamp"),
-		"Name = ?", "Source = 'EVAL'", "Environment = ?",
+		"Name = ?", "Source = 'EVAL'", tenantClause,
 	)
-	args := []interface{}{start, now, scoreName, rule.TenantID}
+	args := append([]interface{}{start, now, scoreName}, tenantArgs...)
 
 	where := ""
 	for i, cond := range whereConditions {

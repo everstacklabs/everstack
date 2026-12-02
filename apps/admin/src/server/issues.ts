@@ -56,6 +56,7 @@ export async function listIssues(params: ListIssuesParams = {}): Promise<ListIss
   return issuesClient.listIssues(req)
 }
 
+/** Leave `interval` empty to let the server pick the trend bucket for the window. */
 export async function getIssue(
   fingerprint: string,
   params: { from?: Date; to?: Date; interval?: string } = {},
@@ -69,13 +70,21 @@ export async function getIssue(
   return issuesClient.getIssue(req)
 }
 
-export async function updateIssueStatus(params: {
+export type UpdateIssueStatusParams = {
   fingerprint: string
-  status: IssueStatus
+  /**
+   * Omit for an assignment-only change: the server keeps the stored status,
+   * so assigning a regressed issue keeps it regressed. REGRESSED is derived
+   * and cannot be set.
+   */
+  status?: IssueStatus
   signature?: string
   title?: string
+  /** Leave undefined to keep the assignee; "" unassigns. */
   assignee?: string
-}): Promise<UpdateIssueStatusResponse> {
+}
+
+export async function updateIssueStatus(params: UpdateIssueStatusParams): Promise<UpdateIssueStatusResponse> {
   const req = create(UpdateIssueStatusRequestSchema, {
     fingerprint: params.fingerprint,
     status: params.status,
