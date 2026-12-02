@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
@@ -111,8 +112,9 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 		return []TraceAnalyticsResult{}, nil
 	}
 
-	whereConditions := []string{"SpanAttributes['tenant.id'] = ?"}
-	args := []interface{}{tenantID}
+	tenantClause, tenantArgs := traceshandler.TenantBridgeFilter(tenantID)
+	whereConditions := []string{tenantClause}
+	args := append([]interface{}{}, tenantArgs...)
 
 	if len(analyticsQuery.TraceIDs) > 0 {
 		placeholders := make([]string, len(analyticsQuery.TraceIDs))
@@ -276,17 +278,21 @@ type resourceMetricsData struct {
 }
 
 func (h *BatchAnalyticsHandler) queryResourceMetrics(ctx context.Context, traceID, tenantID string) (*resourceMetricsData, error) {
-	sqlQuery := `
+	tenantClause, tenantArgs := traceshandler.TenantBridgeFilter(tenantID)
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			sum(MemoryUsedBytes) as total_memory,
 			max(MemoryUsedBytes) as peak_memory,
 			avg(CpuUsagePercent) as avg_cpu,
 			max(CpuUsagePercent) as peak_cpu
 		FROM otel_resource_metrics
-		WHERE TraceId = ? AND ResourceAttributes['tenant.id'] = ?
-	`
+		WHERE TraceId = ? AND TraceId IN (
+			SELECT TraceId FROM otel_traces WHERE TraceId = ? AND %s
+		)
+	`, tenantClause)
 
-	row := h.conn.QueryRow(ctx, sqlQuery, traceID, tenantID)
+	args := append([]interface{}{traceID, traceID}, tenantArgs...)
+	row := h.conn.QueryRow(ctx, sqlQuery, args...)
 
 	metrics := &resourceMetricsData{}
 	if err := row.Scan(&metrics.TotalMemory, &metrics.PeakMemory, &metrics.AvgCpu, &metrics.PeakCpu); err != nil {

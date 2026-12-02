@@ -1,3 +1,4 @@
+import { isSpanError } from '@/utils/span-status'
 import { ui } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { useCallback, useMemo, useRef, useState } from 'react'
@@ -101,7 +102,7 @@ function groupTracesByTimeInterval(
     if (!bucket) return
 
     bucket.total++
-    const hasError = trace.status?.toUpperCase() === 'ERROR'
+    const hasError = isSpanError(trace.status)
     hasError ? bucket.error++ : bucket.success++
   })
 

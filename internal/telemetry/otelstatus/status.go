@@ -132,6 +132,16 @@ func Normalize(value string) (string, bool) {
 	}
 }
 
+// Canonical is the status vocabulary returned on API spans. Uppercase short
+// names match the existing admin tree, timeline, chart and filter vocabulary,
+// minimising frontend churn. Empty or unknown stored values have no status.
+func Canonical(value string) string {
+	if canonical, ok := Normalize(value); ok {
+		return canonical
+	}
+	return CanonicalUnset
+}
+
 // Equals renders an equality predicate for a caller-supplied status value.
 //
 // Binding the caller's value straight into `StatusCode = ?` is the shape of

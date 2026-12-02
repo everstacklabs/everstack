@@ -843,7 +843,7 @@ func toProtoSpan(span *query.SpanReadModel) *tracespb.Span {
 		SpanKind:           span.SpanKind,
 		Timestamp:          timestamppb.New(span.Timestamp),
 		Duration:           span.Duration, // Already int64 from ClickHouse Int64
-		StatusCode:         span.StatusCode,
+		StatusCode:         otelstatus.Canonical(span.StatusCode),
 		StatusMessage:      span.StatusMessage,
 		SpanAttributes:     span.SpanAttributes,
 		ResourceAttributes: span.ResourceAttributes,
@@ -1726,10 +1726,10 @@ func transformToRichTrace(traceID string, spans []query.SpanReadModel) *tracespb
 	if name, ok := rootSpan.SpanAttributes["trace.name"]; ok {
 		richTrace.Name = &name
 	}
-	if userID, ok := rootSpan.SpanAttributes["trace.user_id"]; ok {
+	if userID := traceshandler.UserFromAttrs(rootSpan.SpanAttributes); userID != "" {
 		richTrace.UserId = &userID
 	}
-	if sessionID, ok := rootSpan.SpanAttributes["trace.session_id"]; ok {
+	if sessionID := traceshandler.SessionFromAttrs(rootSpan.SpanAttributes); sessionID != "" {
 		richTrace.SessionId = &sessionID
 	}
 	if env, ok := rootSpan.ResourceAttributes["deployment.environment"]; ok {
