@@ -8,12 +8,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	apikeyv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/spf13/cobra"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const oneTimeSecret = "evs-svcacct-api01-one-time-secret"
@@ -22,6 +24,9 @@ type testAPIKeyHandler struct {
 	api_keyconnect.UnimplementedApiKeyServiceHandler
 	deleteCalls        int
 	createdPermissions *apikeyv1.ApiKeyPermissions
+	createdExpiry      *timestamppb.Timestamp
+	dropExpiry         bool
+	deletedID          string
 	updateRequest      *apikeyv1.UpdateApiKeyRequest
 }
 
@@ -30,11 +35,13 @@ func (h *testAPIKeyHandler) CreateApiKey(
 	req *connect.Request[apikeyv1.CreateApiKeyRequest],
 ) (*connect.Response[apikeyv1.CreateApiKeyResponse], error) {
 	h.createdPermissions = req.Msg.Permissions
+	h.createdExpiry = req.Msg.ExpiresAt
 	return connect.NewResponse(&apikeyv1.CreateApiKeyResponse{ApiKey: &apikeyv1.ApiKey{
-		Id:   "key-created",
-		Name: req.Msg.GetName(),
-		Type: apikeyv1.ApiKeyType_API_KEY_TYPE_ORG,
-		Hash: oneTimeSecret,
+		Id:        "key-created",
+		Name:      req.Msg.GetName(),
+		Type:      apikeyv1.ApiKeyType_API_KEY_TYPE_ORG,
+		Hash:      oneTimeSecret,
+		ExpiresAt: map[bool]*timestamppb.Timestamp{false: req.Msg.ExpiresAt}[h.dropExpiry],
 	}}), nil
 }
 
@@ -44,15 +51,17 @@ func (h *testAPIKeyHandler) ListApiKeys(
 ) (*connect.Response[apikeyv1.ListApiKeysResponse], error) {
 	return connect.NewResponse(&apikeyv1.ListApiKeysResponse{ApiKeys: []*apikeyv1.ApiKey{
 		{Id: "key-1", Name: "first", Type: apikeyv1.ApiKeyType_API_KEY_TYPE_ORG, SensitiveId: "evs-...1111"},
-		{Id: "key-2", Name: "second", Type: apikeyv1.ApiKeyType_API_KEY_TYPE_USER, SensitiveId: "evs-...2222"},
+		{Id: "key-2", Name: "second", Type: apikeyv1.ApiKeyType_API_KEY_TYPE_USER, SensitiveId: "evs-...2222",
+			ExpiresAt: timestamppb.New(time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC))},
 	}}), nil
 }
 
 func (h *testAPIKeyHandler) DeleteApiKey(
-	context.Context,
-	*connect.Request[apikeyv1.DeleteApiKeyRequest],
+	_ context.Context,
+	req *connect.Request[apikeyv1.DeleteApiKeyRequest],
 ) (*connect.Response[apikeyv1.DeleteApiKeyResponse], error) {
 	h.deleteCalls++
+	h.deletedID = req.Msg.GetId()
 	return connect.NewResponse(&apikeyv1.DeleteApiKeyResponse{Success: true, Message: "revoked"}), nil
 }
 
@@ -183,5 +192,63 @@ func TestPermissionFlagsAndOmittedUpdate(t *testing.T) {
 	_, err = executeKeys(t, server.URL, "update", "first", "--permissions", "read-only")
 	if err != nil || h.updateRequest.Name != nil || h.updateRequest.Permissions.GetMode() != apikeyv1.ApiKeyPermissionMode_API_KEY_PERMISSION_MODE_READ_ONLY {
 		t.Fatalf("policy changed name: %v %+v", err, h.updateRequest)
+	}
+}
+
+func TestCreateSendsExpiry(t *testing.T) {
+	h := &testAPIKeyHandler{}
+	server := newAPIKeyServer(t, h)
+
+	out, err := executeKeys(t, server.URL, "create", "forever")
+	if err != nil || h.createdExpiry != nil || !strings.Contains(out, "never") {
+		t.Fatalf("default create: err=%v expiry=%v\n%s", err, h.createdExpiry, out)
+	}
+
+	before := time.Now()
+	out, err = executeKeys(t, server.URL, "-o", "json", "create", "ci", "--expires", "30d")
+	if err != nil || h.createdExpiry == nil {
+		t.Fatalf("30d create: err=%v expiry=%v", err, h.createdExpiry)
+	}
+	if got, want := h.createdExpiry.AsTime(), before.AddDate(0, 0, 30); got.Before(want.Add(-time.Second)) || got.After(want.Add(time.Minute)) {
+		t.Fatalf("30d expiry = %v, want about %v", got, want)
+	}
+	var result struct {
+		APIKey apiKeyView `json:"api_key"`
+	}
+	if err := json.Unmarshal([]byte(out), &result); err != nil || result.APIKey.ExpiresAt == "" || result.APIKey.Expired {
+		t.Fatalf("JSON shows saved expiry: %v %+v", err, result.APIKey)
+	}
+
+	h.createdExpiry = nil
+	if _, err := executeKeys(t, server.URL, "create", "bad", "--expires", "soonish"); err == nil || h.createdExpiry != nil {
+		t.Fatalf("invalid --expires must fail before calling the server: %v", err)
+	}
+}
+
+func TestListMarksExpiredKeys(t *testing.T) {
+	server := newAPIKeyServer(t, &testAPIKeyHandler{})
+	out, err := executeKeys(t, server.URL, "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"EXPIRES", "never", "2020-01-02T03:04:05Z (expired)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("list missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCreateRevokesKeyWhenServerIgnoresExpiry(t *testing.T) {
+	h := &testAPIKeyHandler{dropExpiry: true}
+	server := newAPIKeyServer(t, h)
+	out, err := executeKeys(t, server.URL, "create", "ci", "--expires", "7d")
+	if err == nil || !strings.Contains(err.Error(), "does not support API key expiry") {
+		t.Fatalf("want unsupported-expiry error, got %v", err)
+	}
+	if h.deleteCalls != 1 || h.deletedID != "key-created" {
+		t.Fatalf("unexpiring key not revoked: calls=%d id=%q", h.deleteCalls, h.deletedID)
+	}
+	if strings.Contains(out, oneTimeSecret) {
+		t.Fatalf("printed the secret of a revoked key:\n%s", out)
 	}
 }

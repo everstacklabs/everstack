@@ -19,7 +19,7 @@ func (h *ApiKeyByHashQueryHandler) lookupVersioned(ctx context.Context, q *GetAp
 		predicates = append(predicates, fmt.Sprintf("(hash IN ($%d,$%d) AND hash_version=$%d)", n, n+1, n+2))
 		args = append(args, candidate.Hash, apikeylib.StoredHashPrefix+candidate.Hash, candidate.Version)
 	}
-	query := `SELECT id, name, hash, hash_version, type, sensitive_id, user_id, org_id, instance_id, surfaces, rate_limit_rpm, created_at, updated_at FROM api_keys WHERE (` + strings.Join(predicates, " OR ") + `) AND COALESCE(revoked,FALSE)=FALSE`
+	query := `SELECT id, name, hash, hash_version, type, sensitive_id, user_id, org_id, instance_id, surfaces, rate_limit_rpm, expires_at, created_at, updated_at FROM api_keys WHERE (` + strings.Join(predicates, " OR ") + `) AND COALESCE(revoked,FALSE)=FALSE AND ` + apikeylib.NotExpiredSQL
 	read := func(db sqlx.QueryerContext, lock bool) (*APIKeyReadModel, error) {
 		statement := query
 		if lock {

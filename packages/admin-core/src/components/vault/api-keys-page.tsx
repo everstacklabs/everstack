@@ -45,6 +45,15 @@ import {
   permissionSummary,
 } from "./api-key-permissions";
 import { useApiKeysTopbar } from "./api-keys-topbar";
+import {
+  ExpirationPicker,
+  ExpiryText,
+  expiryDate,
+  expiryDraft,
+  expiryStatus,
+  isExpired,
+  toTimestamp,
+} from "./api-key-expiry";
 
 const {
   Badge,
@@ -158,6 +167,10 @@ export function ApiKeysPage({
   const [keyType, setKeyType] = useState(ApiKeyType.USER);
   const [userId, setUserId] = useState("");
   const [permissions, setPermissions] = useState(permissionDraft());
+  const [expiry, setExpiry] = useState(expiryDraft());
+  // Set when an expiry was requested but the gateway did not store one
+  // (a gateway older than expiry support drops the field).
+  const [expiryIgnored, setExpiryIgnored] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -178,6 +191,8 @@ export function ApiKeysPage({
     setSecret(null);
     setCopied(false);
     setError(null);
+    setExpiry(expiryDraft());
+    setExpiryIgnored(false);
     setKeyType(key === "new" ? ApiKeyType.USER : key.type);
     setUserId("");
     setEditing(key);
@@ -193,6 +208,11 @@ export function ApiKeysPage({
   // Start each visit with an empty search.
   useEffect(() => () => useApiKeysTopbar.getState().setSearch(""), []);
   async function save() {
+    const expiresAt = editing === "new" ? expiryDate(expiry) : null;
+    if (expiresAt === undefined) {
+      setError("Choose an expiration date after today.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -202,9 +222,11 @@ export function ApiKeysPage({
           type: keyType,
           userId: userId.trim(),
           permissions,
+          expiresAt: expiresAt ? toTimestamp(expiresAt) : undefined,
         });
         if (!result.apiKey?.hash)
           throw new Error("The server did not return a new key.");
+        setExpiryIgnored(Boolean(expiresAt && !result.apiKey.expiresAt));
         setSecret(result.apiKey.hash);
         setEditing({ ...result.apiKey, hash: "" });
       } else if (editing) {
@@ -252,9 +274,12 @@ export function ApiKeysPage({
     0n,
   );
   const totalCalls = allKeys.reduce((sum, key) => sum + key.requestsMonth, 0n);
+  const expiredCount = allKeys.filter((key) => isExpired(key.expiresAt)).length;
   const columns = showSpend
-    ? "grid-cols-[minmax(200px,1.5fr)_minmax(160px,1fr)_120px_110px_130px_84px]"
-    : "grid-cols-[minmax(200px,1.5fr)_minmax(160px,1fr)_120px_110px_84px]";
+    ? "grid-cols-[minmax(200px,1.5fr)_minmax(150px,1fr)_100px_110px_110px_130px_84px]"
+    : "grid-cols-[minmax(200px,1.5fr)_minmax(150px,1fr)_100px_110px_110px_84px]";
+  const createdKey = secret && editing && editing !== "new" ? editing : null;
+  const selectedExpiry = selectedKey ? expiryStatus(selectedKey.expiresAt) : null;
   const sheetOpen = editing !== null && editing !== "new" && secret === null;
   const dialogOpen = editing === "new" || secret !== null;
 

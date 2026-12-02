@@ -391,6 +391,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 		var resolvedOrgID, resolvedKeyID, resolvedUserID string
+		var keyExpiresAt *time.Time
 		var surfaces []string
 		var rpm *int
 		if qr, ok := resp.(*query.Response); ok {
@@ -401,6 +402,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			}
 			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
 				resolvedKeyID = rm.ID
+				keyExpiresAt = rm.ExpiresAt
 				if rm.UserID != nil {
 					resolvedUserID = *rm.UserID
 				}
@@ -428,7 +430,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces, rpm) {
+			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces, keyExpiresAt, rpm) {
 				i.writeErrorResponse(w, http.StatusUnauthorized, "API key changed; retry request", correlationID)
 				return
 			}
@@ -551,9 +553,12 @@ func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, []string, 
 }
 
 func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) {
-	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces, rateLimits...)
+	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces, nil, rateLimits...)
 }
-func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) bool {
+
+// rememberCacheAt caches a lookup answer. keyExpiresAt, when set, caps how
+// long a valid answer is reused so a key stops working as it expires.
+func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string, keyExpiresAt *time.Time, rateLimits ...*int) bool {
 	var rpm *int
 	if len(rateLimits) > 0 {
 		rpm = rateLimits[0]
@@ -561,7 +566,7 @@ func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid 
 	return apikeylib.WithCacheRevision(revision, func() {
 		i.mu.Lock()
 		defer i.mu.Unlock()
-		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, rateLimitRPM: rpm, expiresAt: time.Now().Add(apikeylib.CacheTTL(surfaces, i.cacheTTL))}
+		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, rateLimitRPM: rpm, expiresAt: apikeylib.CacheUntil(time.Now(), apikeylib.CacheTTL(surfaces, i.cacheTTL), keyExpiresAt)}
 	})
 }
 func (i *APIKeyInterceptor) registerCacheInvalidation() {
