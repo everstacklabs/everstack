@@ -87,10 +87,16 @@ func TestOnlyFreshDatabaseOwnerCanWrite(t *testing.T) {
 }
 
 func TestOwnerUpdateIsVersionedAuditedAndScoped(t *testing.T) {
-	for _, organization := range []bool{false, true} {
+	for i, organization := range []bool{false, true, false, true} {
 		s, mock := policyStore(t)
 		ctx := tenant.WithConfig(t.Context(), &tenant.Config{OrganizationID: "org-a", InstanceID: "a1"})
-		ctx = contextkeys.WithUserID(ctx, "owner")
+		if i < 2 {
+			ctx = contextkeys.WithUserID(ctx, "owner")
+		} else {
+			// Managed dashboard sessions carry only the cloud user ID; it
+			// must authorize the write and become the audit actor.
+			ctx = contextkeys.WithCloudUserID(ctx, "owner")
+		}
 		instance := "a1"
 		if organization {
 			instance = ""
@@ -181,6 +187,7 @@ func TestAPIKeyCannotManagePolicyEvenWithAnOwnerUserInContext(t *testing.T) {
 	ctx := tenant.WithConfig(t.Context(), &tenant.Config{OrganizationID: "org-a", InstanceID: "a1"})
 	ctx = contextkeys.WithAuthenticatedAPIKeyID(ctx, "a1", "key-hash", "key-id")
 	ctx = contextkeys.WithUserID(ctx, "owner")
+	ctx = contextkeys.WithCloudUserID(ctx, "owner")
 	if _, err := s.Settings(ctx); !errors.Is(err, ErrMember) {
 		t.Fatalf("read: %v", err)
 	}

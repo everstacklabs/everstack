@@ -157,6 +157,20 @@ func (s *Store) AnyEnabled(ctx context.Context) (bool, error) {
 	return enabled, err
 }
 
+// sessionUserID returns the signed-in user behind a management request, or ""
+// for API keys and anonymous callers. Dashboard sessions carry their user under
+// different context keys depending on which middleware verified the cookie: the
+// managed gateway's cookie-session middleware sets only the cloud user ID, so
+// reading the API-key/JWT key alone rejected every managed dashboard request.
+// Both keys are written only after session verification, and callers still
+// recheck membership and role against the database.
+func sessionUserID(ctx context.Context) string {
+	if contextkeys.GetAPIKeyHash(ctx) != "" {
+		return ""
+	}
+	return contextkeys.GetAuthenticatedUserID(ctx)
+}
+
 // Settings is a management read. API keys cannot edit policy by supplying a
 // role, organization ID or user ID in a header or request body.
 func (s *Store) Settings(ctx context.Context) (Settings, error) {
@@ -167,8 +181,8 @@ func (s *Store) Settings(ctx context.Context) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	userID := contextkeys.GetUserID(ctx)
-	if userID == "" || contextkeys.GetAPIKeyHash(ctx) != "" {
+	userID := sessionUserID(ctx)
+	if userID == "" {
 		return Settings{}, ErrMember
 	}
 	var role string
@@ -193,8 +207,8 @@ func (s *Store) Update(ctx context.Context, organization bool, enabled bool, ver
 	if err != nil {
 		return Settings{}, err
 	}
-	userID := contextkeys.GetUserID(ctx)
-	if userID == "" || contextkeys.GetAPIKeyHash(ctx) != "" {
+	userID := sessionUserID(ctx)
+	if userID == "" {
 		return Settings{}, ErrOwner
 	}
 	instanceID := scope.InstanceID
