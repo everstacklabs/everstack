@@ -10,6 +10,9 @@ export * from './observability'
 // Vault components
 export * from './vault'
 
+// Data policy components
+export * from './data-policy'
+
 // Billing/License components
 export * from './billing'
 
