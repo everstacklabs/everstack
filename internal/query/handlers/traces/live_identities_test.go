@@ -35,20 +35,26 @@ func TestIdentitySQLLists(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			var data, count, grouped string
 			var args, countArgs []interface{}
-			wantArgs := []interface{}{"t1", "t1", w.Start, w.End}
+			statsWindow := identityStatsWindow(w, end)
+			wantArgs := []interface{}{"t1", "t1", end.Add(-rawTraceRetention), w.End, w.Start, w.End}
 			if kind == "session" {
 				q := NewListSessionsQuery(w.Start, w.End, "u'1", "s'1", "total_cost", 50, 3)
-				data, args, count, countArgs = listSessionsSQL(w, q)
-				grouped, _ = groupedSessionsSQL(w, q, "")
+				data, args, count, countArgs = listSessionsSQL(w, q, end)
+				grouped, _ = groupedSessionsSQL(statsWindow, q, "", &w)
 				wantArgs = append(wantArgs, "u'1", "%s'1%")
 			} else {
 				q := NewListUsersQuery(w.Start, w.End, "u'1", "total_cost", 50, 3)
-				data, args, count, countArgs = listUsersSQL(w, q)
-				grouped, _ = groupedUsersSQL(w, q, "")
+				data, args, count, countArgs = listUsersSQL(w, q, end)
+				grouped, _ = groupedUsersSQL(statsWindow, q, "", &w)
 				wantArgs = append(wantArgs, "%u'1%")
 			}
 			assertScopedRawReads(t, data, args, 1)
 			assertScopedRawReads(t, count, countArgs, 1)
+			for _, sql := range []string{data, count} {
+				if !strings.Contains(sql, "HAVING max(last_ts) >= ? AND min(ts) < ? AND ") {
+					t.Fatalf("missing group overlap filter: %s", sql)
+				}
+			}
 			if count != "SELECT count() FROM ("+grouped+")" || !reflect.DeepEqual(countArgs, wantArgs) {
 				t.Fatalf("count does not reuse grouping/args: %s %v", count, countArgs)
 			}
@@ -70,9 +76,9 @@ func TestIdentitySQLLookups(t *testing.T) {
 			var sql string
 			var args []interface{}
 			if identity == "session_id" {
-				sql, args = groupedSessionsSQL(w, &ListSessionsQuery{}, "id'1")
+				sql, args = groupedSessionsSQL(w, &ListSessionsQuery{}, "id'1", nil)
 			} else {
-				sql, args = groupedUsersSQL(w, &ListUsersQuery{}, "id'1")
+				sql, args = groupedUsersSQL(w, &ListUsersQuery{}, "id'1", nil)
 			}
 			assertScopedRawReads(t, sql, args, 2)
 			want := []interface{}{"t1", "t1", w.Start, w.End, "t1", "t1", w.Start, w.End, "id'1", "id'1"}
@@ -81,6 +87,61 @@ func TestIdentitySQLLookups(t *testing.T) {
 			}
 			if !strings.Contains(sql, "TraceId IN (SELECT DISTINCT TraceId") || !strings.Contains(sql, "HAVING "+identity+" = ?") || strings.Contains(sql, "id'1") {
 				t.Fatalf("lookup must narrow spans and filter sample membership: %s", sql)
+			}
+		})
+	}
+}
+
+func TestIdentityStatsWindowRetention(t *testing.T) {
+	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	for _, end := range []time.Time{now, now.Add(-48 * time.Hour), now.Add(48 * time.Hour)} {
+		t.Run(end.String(), func(t *testing.T) {
+			w := metricsWindow{TenantID: "t1", Start: end.Add(-time.Hour), End: end}
+			wantStart := now.Add(-rawTraceRetention)
+			if end.After(now) {
+				wantStart = end.Add(-rawTraceRetention)
+			}
+			for _, kind := range []string{"session", "user"} {
+				var args, countArgs []interface{}
+				if kind == "session" {
+					_, args, _, countArgs = listSessionsSQL(w, &ListSessionsQuery{}, now)
+				} else {
+					_, args, _, countArgs = listUsersSQL(w, &ListUsersQuery{}, now)
+				}
+				want := []interface{}{"t1", "t1", wantStart, end, w.Start, end}
+				if !reflect.DeepEqual(countArgs, want) || !reflect.DeepEqual(args, append(want, 50, 0)) {
+					t.Fatalf("%s data args = %v, count args = %v", kind, args, countArgs)
+				}
+			}
+		})
+	}
+}
+
+func TestIdentityListDefaultActivityWindows(t *testing.T) {
+	for _, kind := range []string{"session", "user"} {
+		t.Run(kind, func(t *testing.T) {
+			conn := &sessionListConn{}
+			if kind == "session" {
+				if _, err := NewListSessionsHandler(conn).Handle(tenantCtx("t1"), &ListSessionsQuery{}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if _, err := NewListUsersHandler(conn).Handle(tenantCtx("t1"), &ListUsersQuery{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantDuration := 24 * time.Hour
+			if kind == "user" {
+				wantDuration = rawTraceRetention
+			}
+			if len(conn.args) != 2 {
+				t.Fatalf("queries = %v", conn.queries)
+			}
+			for i, args := range conn.args {
+				start, end := args[4].(time.Time), args[5].(time.Time)
+				if end.Sub(start) != wantDuration || !args[2].(time.Time).Equal(end.Add(-rawTraceRetention)) || !args[3].(time.Time).Equal(end) {
+					t.Fatalf("query %d windows = %v", i, args)
+				}
 			}
 		})
 	}
@@ -120,9 +181,10 @@ func TestIdentityWindowDefaultsAndRetention(t *testing.T) {
 }
 
 func TestUserSortsAndPagination(t *testing.T) {
+	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	for _, order := range []string{"", "trace_count", "total_cost", "first_seen", "session_count", "last_seen; DROP TABLE otel_traces"} {
 		q := NewListUsersQuery(time.Time{}, time.Time{}, "", order, 0, -1)
-		sql, args, _, _ := listUsersSQL(metricsWindow{TenantID: "t1"}, q)
+		sql, args, _, _ := listUsersSQL(identityWindow("t1", time.Time{}, time.Time{}, now), q, now)
 		want := order
 		if order == "" || strings.Contains(order, ";") {
 			want = "last_seen"
@@ -152,7 +214,7 @@ func TestIdentityHandlersRejectEmptyIDs(t *testing.T) {
 func TestListSessionsSQLExample(t *testing.T) {
 	end := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	w := metricsWindow{TenantID: "t1", Start: end.Add(-24 * time.Hour), End: end}
-	sql, args, count, countArgs := listSessionsSQL(w, NewListSessionsQuery(w.Start, w.End, "", "", "", 50, 0))
+	sql, args, count, countArgs := listSessionsSQL(w, NewListSessionsQuery(w.Start, w.End, "", "", "", 50, 0), end)
 	t.Logf("DATA SQL:\n%s\nDATA ARGS: %#v\nCOUNT SQL:\n%s\nCOUNT ARGS: %#v", sql, args, count, countArgs)
 }
 

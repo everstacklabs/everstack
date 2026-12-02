@@ -41,8 +41,9 @@ func (h *ListSessionsHandler) Handle(ctx context.Context, q query.Query) (interf
 		return SessionListResult{Sessions: nil, TotalCount: 0}, nil
 	}
 
-	w := identityWindow(tenantID, listQuery.StartTime, listQuery.EndTime, time.Now())
-	sqlQuery, dataArgs, countSQL, countArgs := listSessionsSQL(w, listQuery)
+	now := time.Now()
+	w := identityWindow(tenantID, listQuery.StartTime, listQuery.EndTime, now)
+	sqlQuery, dataArgs, countSQL, countArgs := listSessionsSQL(w, listQuery, now)
 	var totalCount uint64
 	if err := h.conn.QueryRow(ctx, countSQL, countArgs...).Scan(&totalCount); err != nil {
 		return nil, fmt.Errorf("failed to count sessions: %w", err)
@@ -126,7 +127,7 @@ func (h *GetSessionHandler) Handle(ctx context.Context, q query.Query) (interfac
 
 	now := time.Now()
 	w := identityWindow(tenantID, now.Add(-rawTraceRetention), now, now)
-	sqlQuery, args := groupedSessionsSQL(w, &ListSessionsQuery{}, getQuery.SessionID)
+	sqlQuery, args := groupedSessionsSQL(w, &ListSessionsQuery{}, getQuery.SessionID, nil)
 	sqlQuery += "\nLIMIT 1"
 
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)

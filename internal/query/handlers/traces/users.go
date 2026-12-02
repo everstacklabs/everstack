@@ -41,8 +41,13 @@ func (h *ListUsersHandler) Handle(ctx context.Context, q query.Query) (interface
 		return UserListResult{Users: nil, TotalCount: 0}, nil
 	}
 
-	w := identityWindow(tenantID, listQuery.StartTime, listQuery.EndTime, time.Now())
-	sqlQuery, dataArgs, countSQL, countArgs := listUsersSQL(w, listQuery)
+	now := time.Now()
+	start := listQuery.StartTime
+	if start.IsZero() && listQuery.EndTime.IsZero() {
+		start = now.Add(-rawTraceRetention)
+	}
+	w := identityWindow(tenantID, start, listQuery.EndTime, now)
+	sqlQuery, dataArgs, countSQL, countArgs := listUsersSQL(w, listQuery, now)
 	var totalCount uint64
 	if err := h.conn.QueryRow(ctx, countSQL, countArgs...).Scan(&totalCount); err != nil {
 		return nil, fmt.Errorf("failed to count users: %w", err)
@@ -119,7 +124,7 @@ func (h *GetUserHandler) Handle(ctx context.Context, q query.Query) (interface{}
 
 	now := time.Now()
 	w := identityWindow(tenantID, now.Add(-rawTraceRetention), now, now)
-	sqlQuery, args := groupedUsersSQL(w, &ListUsersQuery{}, getQuery.TargetUserID)
+	sqlQuery, args := groupedUsersSQL(w, &ListUsersQuery{}, getQuery.TargetUserID, nil)
 	sqlQuery += "\nLIMIT 1"
 
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)

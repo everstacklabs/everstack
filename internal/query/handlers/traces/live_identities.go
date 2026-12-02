@@ -23,6 +23,12 @@ func identityWindow(tenantID string, start, end, now time.Time) metricsWindow {
 	return metricsWindow{TenantID: tenantID, Start: start, End: end}
 }
 
+// identityStatsWindow reads retained history before the requested end, so list
+// activity filters do not clip an identity's first timestamp, usage or cost.
+func identityStatsWindow(w metricsWindow, now time.Time) metricsWindow {
+	return identityWindow(w.TenantID, w.End.Add(-rawTraceRetention), w.End, now)
+}
+
 // identitySamplesSQL narrows by-id reads to candidate trace ids first. The outer
 // sample identity filter remains necessary: a child's id must not override the
 // root-preferred identity. Both raw reads use the same tenant and time guards.
@@ -42,9 +48,13 @@ func identitySamplesSQL(w metricsWindow, identity, id string) (string, []interfa
 // Casts retain the existing read model wire types. Tags were always an empty
 // array in the legacy writer and remain empty. Last times are latest span start
 // times, preserving the previous first/last timestamp convention.
-func groupedSessionsSQL(w metricsWindow, q *ListSessionsQuery, id string) (string, []interface{}) {
+func groupedSessionsSQL(w metricsWindow, q *ListSessionsQuery, id string, activeWindow *metricsWindow) (string, []interface{}) {
 	samples, args := identitySamplesSQL(w, "session_id", id)
 	having := []string{}
+	if activeWindow != nil {
+		having = append(having, "max(last_ts) >= ?", "min(ts) < ?")
+		args = append(args, activeWindow.Start, activeWindow.End)
+	}
 	if id != "" {
 		having = append(having, "session_id = ?")
 		args = append(args, id)
@@ -81,9 +91,13 @@ func groupedSessionsSQL(w metricsWindow, q *ListSessionsQuery, id string) (strin
 	return sql, args
 }
 
-func groupedUsersSQL(w metricsWindow, q *ListUsersQuery, id string) (string, []interface{}) {
+func groupedUsersSQL(w metricsWindow, q *ListUsersQuery, id string, activeWindow *metricsWindow) (string, []interface{}) {
 	samples, args := identitySamplesSQL(w, "user_id", id)
 	having := []string{}
+	if activeWindow != nil {
+		having = append(having, "max(last_ts) >= ?", "min(ts) < ?")
+		args = append(args, activeWindow.Start, activeWindow.End)
+	}
 	if id != "" {
 		having = append(having, "user_id = ?")
 		args = append(args, id)
@@ -122,8 +136,8 @@ func identityPageSQL(grouped, orderBy, identity string, args []interface{}, limi
 	return grouped + "\nORDER BY " + orderBy + " DESC, " + identity + " ASC\nLIMIT ? OFFSET ?", append(args, limit, offset)
 }
 
-func listSessionsSQL(w metricsWindow, q *ListSessionsQuery) (string, []interface{}, string, []interface{}) {
-	grouped, args := groupedSessionsSQL(w, q, "")
+func listSessionsSQL(w metricsWindow, q *ListSessionsQuery, now time.Time) (string, []interface{}, string, []interface{}) {
+	grouped, args := groupedSessionsSQL(identityStatsWindow(w, now), q, "", &w)
 	orderBy := "last_trace_at"
 	switch q.OrderBy {
 	case "trace_count", "total_cost", "first_trace_at":
@@ -133,8 +147,8 @@ func listSessionsSQL(w metricsWindow, q *ListSessionsQuery) (string, []interface
 	return dataSQL, dataArgs, "SELECT count() FROM (" + grouped + ")", args
 }
 
-func listUsersSQL(w metricsWindow, q *ListUsersQuery) (string, []interface{}, string, []interface{}) {
-	grouped, args := groupedUsersSQL(w, q, "")
+func listUsersSQL(w metricsWindow, q *ListUsersQuery, now time.Time) (string, []interface{}, string, []interface{}) {
+	grouped, args := groupedUsersSQL(identityStatsWindow(w, now), q, "", &w)
 	orderBy := "last_seen"
 	switch q.OrderBy {
 	case "trace_count", "total_cost", "first_seen", "session_count":
