@@ -17,6 +17,8 @@ import type {
     TestAgentTriggerResponse,
     ListAgentTriggerExecutionsRequest,
     ListAgentTriggerExecutionsResponse,
+    ListWorkflowTriggersRequest,
+    ListWorkflowTriggersResponse,
     AgentTrigger,
     AgentTriggerExecution,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
@@ -28,6 +30,7 @@ import {
     DeleteAgentTriggerRequestSchema,
     TestAgentTriggerRequestSchema,
     ListAgentTriggerExecutionsRequestSchema,
+    ListWorkflowTriggersRequestSchema,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 type JsonObject = { [k: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
@@ -64,6 +67,8 @@ export type CreateTriggerParams = {
     retryDelaySeconds?: number
     timeoutSeconds?: number
     maxConcurrent?: number
+    /** When set, the trigger runs this workflow (published version) instead of the agent. */
+    workflowId?: string
 }
 
 export async function createAgentTrigger(params: CreateTriggerParams): Promise<CreateAgentTriggerResponse> {
@@ -82,6 +87,7 @@ export async function createAgentTrigger(params: CreateTriggerParams): Promise<C
         retryDelaySeconds: params.retryDelaySeconds,
         timeoutSeconds: params.timeoutSeconds,
         maxConcurrent: params.maxConcurrent,
+        workflowId: params.workflowId,
     })
     return agentsClient.createAgentTrigger(req)
 }
@@ -117,6 +123,8 @@ export type UpdateTriggerParams = {
     retryDelaySeconds?: number
     timeoutSeconds?: number
     maxConcurrent?: number
+    /** Empty leaves the current target unchanged. */
+    workflowId?: string
 }
 
 export async function updateAgentTrigger(params: UpdateTriggerParams): Promise<UpdateAgentTriggerResponse> {
@@ -135,6 +143,7 @@ export async function updateAgentTrigger(params: UpdateTriggerParams): Promise<U
         retryDelaySeconds: params.retryDelaySeconds,
         timeoutSeconds: params.timeoutSeconds,
         maxConcurrent: params.maxConcurrent,
+        workflowId: params.workflowId,
     })
     return agentsClient.updateAgentTrigger(req)
 }
@@ -171,6 +180,14 @@ export async function listAgentTriggerExecutions(params: ListTriggerExecutionsPa
         offset: params.offset,
     })
     return agentsClient.listAgentTriggerExecutions(req)
+}
+
+export async function listWorkflowTriggers(workflowId: string, tenantId: string): Promise<ListWorkflowTriggersResponse> {
+    const req: ListWorkflowTriggersRequest = create(ListWorkflowTriggersRequestSchema, {
+        tenantId,
+        workflowId,
+    })
+    return agentsClient.listWorkflowTriggers(req)
 }
 
 export type { AgentTrigger, AgentTriggerExecution }

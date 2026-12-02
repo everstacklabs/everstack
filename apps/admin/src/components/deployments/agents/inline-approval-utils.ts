@@ -64,7 +64,7 @@ export function summarizeApprovalToolCall(
       return detail || compactArgs(toolCall.toolArgs)
     }
     case 'schedule_workflow': {
-      const cron = firstString(args, 'cron', 'schedule')
+      const cron = firstString(args, 'cron_expression', 'cron', 'schedule')
       const timezone = firstString(args, 'timezone', 'time_zone', 'timeZone')
       return (
         [workflowRef, cron ? `cron ${cron}` : null, timezone]
@@ -76,6 +76,34 @@ export function summarizeApprovalToolCall(
     case 'publish_workflow':
     case 'run_workflow':
       return workflowRef || compactArgs(toolCall.toolArgs)
+    case 'create_trigger': {
+      const name = firstString(args, 'name')
+      const type = firstString(args, 'trigger_type')
+      const cron = firstString(args, 'cron_expression')
+      const timezone = firstString(args, 'cron_timezone')
+      const target = firstString(args, 'workflow_id')
+      return (
+        [
+          name ? `“${name}”` : null,
+          cron ? `cron ${cron}` : type,
+          timezone,
+          target ? `workflow ${target}` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ') || compactArgs(toolCall.toolArgs)
+      )
+    }
+    case 'delete_trigger':
+      return (
+        firstString(args, 'trigger_id', 'triggerId', 'id') ||
+        compactArgs(toolCall.toolArgs)
+      )
+    case 'platform_create_agent':
+    case 'platform_update_agent':
+      return (
+        firstString(args, 'name', 'agent_name', 'agentName', 'agent_id', 'agentId') ||
+        compactArgs(toolCall.toolArgs)
+      )
     case 'platform_delete_agent':
       return (
         firstString(

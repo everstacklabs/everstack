@@ -23,7 +23,7 @@ import {
 } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
 import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
-import { mcpToolName } from './tool-catalog'
+import { mcpToolName, WORKFLOW_RUNTIME_TOOLS } from './tool-catalog'
 import type { McpToolEntry } from './tools-tab-content'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import {
@@ -353,7 +353,7 @@ function predictRuntimeToolNames(options: {
   hasRepo: boolean
   hasSkills: boolean
 }) {
-  const names = new Set<string>(['create_workflow', 'ask_user'])
+  const names = new Set<string>([...WORKFLOW_RUNTIME_TOOLS, 'ask_user'])
 
   if (options.sandboxEnabled) {
     ;[

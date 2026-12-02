@@ -2077,6 +2077,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
 	agentsServer.SetStorageCredentialStore(storageCredentialStore)
 	agentsServer.SetProviderRefresher(gwServer)
+	agentsServer.SetWorkflowService(workflowsServer)
 
 	// Sandbox ownership enforcement: reject (instead of audit-logging)
 	// cross-tenant sandbox RPCs. Default stays audit-only so production
@@ -3273,6 +3274,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		dispatcher := channelpkg.NewAgentDispatcher(agentLister, agentsDB)
 		channelMgr = channelpkg.NewChannelManager(channelStore, agentsServer, agentsDB, hostName, nil, dispatcher, agentLister)
 		workflowsServer.SetNotifier(channelpkg.NewWorkflowNotifier(channelStore, channelMgr))
+		agentsServer.SetChannelDirectory(channelpkg.NewWorkflowChannelDirectory(channelStore, channelMgr))
 		// Connector events carry no request context, so the manager resolves
 		// MESSAGES_MONTHLY from the monitor directly rather than from a tenant
 		// config it will never see.

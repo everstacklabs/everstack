@@ -2882,7 +2882,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// Register trigger self-management tools (opt-in via agent tools allowlist)
 		if s.triggerStore != nil {
 			interceptor.RegisterHandler(&agenttools.TriggerCreateHandler{
-				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
+				Store: s.triggerStore, Workflows: s.workflowService, TenantID: tenantID, AgentID: agent.ID,
 			})
 			interceptor.RegisterHandler(&agenttools.TriggerListHandler{
 				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
@@ -2897,9 +2897,18 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			interceptor.RegisterAlwaysInclude(&agenttools.CreateWorkflowHandler{
 				TenantID:  tenantID,
 				AgentID:   agent.ID,
+				UserID:    s.resolveUserID(ctx),
+				QueryBus:  sys.QueryBus,
 				ServerCtx: s.ctx,
 			})
 			loopInput.Tools = appendUnique(loopInput.Tools, "create_workflow")
+		}
+		if s.workflowService != nil {
+			for _, name := range agenttools.WorkflowToolNames {
+				if isRuntimeToolEnabled(name) {
+					loopInput.Tools = appendUnique(loopInput.Tools, name)
+				}
+			}
 		}
 
 		// Register storage artifact tools (available when tenant has storage configured)
@@ -3319,6 +3328,21 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				}
 				interceptor.RegisterHandler(h)
 				loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
+			}
+		}
+
+		if s.workflowService != nil {
+			workflowCtx := &agenttools.WorkflowToolContext{
+				TenantID: tenantID, AgentID: agent.ID, UserID: s.resolveUserID(ctx), SessionID: swt.Session.ID,
+				CommandBus: sys.CommandBus, QueryBus: sys.QueryBus, Workflows: s.workflowService,
+				Triggers: s.triggerStore, Channels: s.channelDirectory,
+			}
+			for _, handler := range agenttools.NewWorkflowHandlers(workflowCtx) {
+				if !isRuntimeToolEnabled(handler.Name()) {
+					continue
+				}
+				interceptor.RegisterHandler(handler)
+				loopInput.Tools = appendUnique(loopInput.Tools, handler.Name())
 			}
 		}
 
@@ -4011,6 +4035,7 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 	hasStorage := false
 	hasHumanInteraction := false
 	hasPlatformMutation := false
+	hasWorkflow := false
 
 	for _, t := range tools {
 		switch agenttools.ToolCapabilityForName(t) {
@@ -4034,6 +4059,8 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 			hasHumanInteraction = true
 		case agenttools.ToolCapabilityPlatformMutation:
 			hasPlatformMutation = true
+		case agenttools.ToolCapabilityWorkflow:
+			hasWorkflow = true
 		}
 	}
 
@@ -4068,8 +4095,9 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
   RESILIENCE: If a browser tool fails, DO NOT give up. Retry the operation. If an element click fails, call browser_observe to refresh elements and try again. If the sandbox is starting up, wait and retry browser_navigate. Complex websites (SPAs, booking sites) require patience — use browser_wait for dynamic content, browser_scroll to find hidden elements, and browser_observe after every page change. NEVER suggest the user visit a URL themselves — you MUST complete the task using your browser tools.`)
 	}
 
-	// Workflow creation is always available (registered via AlwaysInclude)
-	capabilities = append(capabilities, "- **Workflow creation**: You can create Studio workflows using create_workflow. Compose nodes (start, provider, agent, cache, ifElse, response, etc.) and edges to build automation pipelines. Created workflows appear in Studio for further editing and execution.")
+	if hasWorkflow {
+		capabilities = append(capabilities, "- **Workflow lifecycle**: Build workflows directly: list_notify_targets when alerts are needed, create_workflow, run_workflow to test, update_workflow and rerun until correct, publish_workflow, then schedule_workflow. Each create, update, publish, run, or schedule pauses for user approval, so batch actions sensibly and explain the approval. Never send the user to Studio for work these tools can do.")
+	}
 
 	capBlock := "<capabilities>\nYou have access to the following capabilities:\n" +
 		strings.Join(capabilities, "\n") +

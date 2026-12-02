@@ -12,6 +12,8 @@ import { FunctionConfigForm } from './function-config'
 import { HttpRequestConfigForm } from './http-request-config'
 import { WebhookConfigForm } from './webhook-config'
 import { IfElseConfigForm } from './if-else-config'
+import { StateConfigForm } from './state-config'
+import { NotifyConfigForm } from './notify-config'
 import { ResponseConfigForm } from './response-config'
 import { AgentConfigForm } from './agent-config-form'
 import { MemoryConfigForm } from './memory-config-form'
@@ -53,6 +55,10 @@ export function ConfigFormForType({ nodeType, config, onChange }: ConfigFormProp
             return <WebhookConfigForm config={config as any} onChange={onChange as any} />
         case 'ifElse':
             return <IfElseConfigForm config={config as any} onChange={onChange as any} />
+        case 'state':
+            return <StateConfigForm config={config as any} onChange={onChange as any} />
+        case 'notify':
+            return <NotifyConfigForm config={config as any} onChange={onChange as any} />
         case 'agent':
             return <AgentConfigForm config={config as any} onChange={onChange as any} />
         case 'memory':

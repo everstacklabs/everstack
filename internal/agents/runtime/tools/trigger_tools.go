@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -17,9 +18,10 @@ import (
 
 // TriggerCreateHandler handles the create_trigger synthetic tool.
 type TriggerCreateHandler struct {
-	Store    trigger.Store
-	TenantID string
-	AgentID  string
+	Store     trigger.Store
+	Workflows WorkflowService
+	TenantID  string
+	AgentID   string
 }
 
 func (h *TriggerCreateHandler) Name() string { return "create_trigger" }
@@ -141,6 +143,16 @@ func (h *TriggerCreateHandler) Execute(ctx context.Context, args map[string]inte
 
 	// Optional workflow targeting
 	if wfID, ok := args["workflow_id"].(string); ok && wfID != "" {
+		if h.Workflows == nil {
+			return "", fmt.Errorf("workflow service is not available")
+		}
+		workflow, err := h.Workflows.GetWorkflowForTenant(ctx, h.TenantID, wfID)
+		if errors.Is(err, ErrWorkflowNotFound) || workflow == nil || workflow.TenantID != h.TenantID {
+			return "", ErrWorkflowNotFound
+		}
+		if err != nil {
+			return "", fmt.Errorf("get workflow: %w", err)
+		}
 		t.WorkflowID = wfID
 	}
 

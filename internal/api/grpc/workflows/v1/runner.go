@@ -10,6 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -21,38 +22,12 @@ import (
 	"github.com/google/uuid"
 )
 
-type RunWorkflowParams struct {
-	WorkflowID      string
-	TenantID        string
-	Input           string
-	TriggerType     string
-	TriggerMetadata map[string]string
-	UsePublished    bool
-}
+type RunWorkflowParams = agenttools.RunWorkflowParams
 
-var errWorkflowNotFound = errors.New("workflow not found")
+var errWorkflowNotFound = agenttools.ErrWorkflowNotFound
 
-type WorkflowNodeSummary struct {
-	NodeID     string
-	NodeType   string
-	NodeLabel  string
-	Status     string
-	Error      string
-	DurationMs int64
-	Data       map[string]string
-}
-
-type WorkflowRunResult struct {
-	ExecutionID string
-	Status      string
-	Output      string
-	Error       string
-	DurationMs  int64
-	StartedAt   time.Time
-	CompletedAt *time.Time
-	NodeTimings map[string]int64
-	Nodes       []WorkflowNodeSummary
-}
+type WorkflowNodeSummary = agenttools.WorkflowNodeSummary
+type WorkflowRunResult = agenttools.WorkflowRunResult
 
 type workflowRunContext struct {
 	executionID         string
@@ -339,7 +314,7 @@ func (s *Server) WaitWorkflowRun(ctx context.Context, tenantID, executionID stri
 	}
 }
 
-func (s *Server) ListWorkflowsForTenant(ctx context.Context, tenantID string) ([]*workflowspb.Workflow, error) {
+func (s *Server) ListWorkflowsForTenant(ctx context.Context, tenantID string) ([]*agenttools.Workflow, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not available")
 	}
@@ -347,14 +322,14 @@ func (s *Server) ListWorkflowsForTenant(ctx context.Context, tenantID string) ([
 	if err := s.db.SelectContext(ctx, &rows, `SELECT * FROM workflows WHERE tenant_id = $1 ORDER BY updated_at DESC`, tenantID); err != nil {
 		return nil, fmt.Errorf("list workflows: %w", err)
 	}
-	result := make([]*workflowspb.Workflow, len(rows))
+	result := make([]*agenttools.Workflow, len(rows))
 	for i := range rows {
-		result[i] = readModelToProto(&rows[i])
+		result[i] = workflowReadModelForTools(&rows[i])
 	}
 	return result, nil
 }
 
-func (s *Server) GetWorkflowForTenant(ctx context.Context, tenantID, workflowID string) (*workflowspb.Workflow, error) {
+func (s *Server) GetWorkflowForTenant(ctx context.Context, tenantID, workflowID string) (*agenttools.Workflow, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not available")
 	}
@@ -365,7 +340,22 @@ func (s *Server) GetWorkflowForTenant(ctx context.Context, tenantID, workflowID 
 		}
 		return nil, fmt.Errorf("get workflow: %w", err)
 	}
-	return readModelToProto(&row), nil
+	return workflowReadModelForTools(&row), nil
+}
+
+func workflowReadModelForTools(row *workflowsquery.WorkflowReadModel) *agenttools.Workflow {
+	if row == nil {
+		return nil
+	}
+	description := ""
+	if row.Description.Valid {
+		description = row.Description.String
+	}
+	return &agenttools.Workflow{
+		ID: row.ID, TenantID: row.TenantID, Name: row.Name, Description: description,
+		Nodes: append([]byte(nil), row.Nodes...), Edges: append([]byte(nil), row.Edges...),
+		Enabled: row.Enabled, Version: row.Version, UpdatedAt: row.UpdatedAt,
+	}
 }
 
 func (s *Server) PublishWorkflowForTenant(ctx context.Context, tenantID, workflowID string) (version int32, err error) {
