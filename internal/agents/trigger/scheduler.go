@@ -85,7 +85,9 @@ func (s *Scheduler) tick(ctx context.Context) {
 	defer func() {
 		// Background context: a cancelled tick must still release the lock
 		// before the connection returns to the pool.
-		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtext('agent_trigger_scheduler'))`)
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = conn.ExecContext(unlockCtx, `SELECT pg_advisory_unlock(hashtext('agent_trigger_scheduler'))`)
 	}()
 
 	tickCtx, cancel := context.WithTimeout(ctx, schedulerTimeout)

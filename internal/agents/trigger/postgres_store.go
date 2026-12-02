@@ -259,9 +259,18 @@ func (s *PostgresStore) OpenCircuit(ctx context.Context, id string) error {
 }
 
 func (s *PostgresStore) HalfOpenCircuit(ctx context.Context, id string) error {
-	q := `UPDATE agent_triggers SET circuit_state = 'half_open', updated_at = NOW() WHERE id = $1`
-	_, err := s.db.ExecContext(ctx, q, id)
-	return err
+	// Conditional so only one caller wins the move to half-open: a burst of
+	// events for the same trigger must produce one probe, not one each.
+	q := `UPDATE agent_triggers SET circuit_state = 'half_open', updated_at = NOW()
+		WHERE id = $1 AND circuit_state = 'open' AND circuit_opened_at <= NOW() - $2 * INTERVAL '1 second'`
+	res, err := s.db.ExecContext(ctx, q, id, int(circuitResetPeriod/time.Second))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return ErrCircuitNotOpen
+	}
+	return nil
 }
 
 func (s *PostgresStore) CloseCircuit(ctx context.Context, id string) error {

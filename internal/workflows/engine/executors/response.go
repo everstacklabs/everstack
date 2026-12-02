@@ -128,6 +128,11 @@ func automationRunSummary(ec *engine.ExecutionContext) string {
 	}
 	var steps []string
 	for _, out := range ec.Ledger.All() {
+		// A fetch that got an error page did not do its job. Reporting the
+		// run as complete would commit that page as a monitor's baseline.
+		if out != nil && out.NodeType == "httpRequest" && httpStatusFailed(out) {
+			return ""
+		}
 		if out == nil || out.Status != "success" || !automationNodeTypes[out.NodeType] {
 			continue
 		}
@@ -156,4 +161,16 @@ func setAutomationResponse(ec *engine.ExecutionContext, text string) {
 			FinishReason: "stop",
 		}},
 	}
+}
+
+func httpStatusFailed(out *engine.NodeOutput) bool {
+	switch code := out.Data["status_code"].(type) {
+	case int:
+		return code >= 400
+	case int64:
+		return code >= 400
+	case float64:
+		return code >= 400
+	}
+	return false
 }

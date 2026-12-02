@@ -57,3 +57,16 @@ func TestResponseStillFailsWhenOnlyStartRan(t *testing.T) {
 		t.Fatal("start -> response with no successful work step succeeded")
 	}
 }
+
+// A monitor whose fetch got an error page must not report success: that
+// would commit the error page as the baseline.
+func TestResponseFailsAutomationRunWhenFetchReturnedAnErrorStatus(t *testing.T) {
+	ec := engine.NewExecutionContext()
+	ec.Ledger.Record(&engine.NodeOutput{NodeID: "fetch", NodeType: "httpRequest", NodeLabel: "Fetch", Status: "success", Handle: "out",
+		Data: map[string]interface{}{"status_code": 503}})
+	ec.Ledger.Record(&engine.NodeOutput{NodeID: "diff", NodeType: "state", NodeLabel: "Diff", Status: "success", Handle: "changed"})
+	result := (&ResponseExecutor{}).Execute(context.Background(), &engine.GraphNode{ID: "out", Type: "response"}, ec)
+	if result.Error == nil {
+		t.Fatal("automation run with a 503 fetch reported success")
+	}
+}

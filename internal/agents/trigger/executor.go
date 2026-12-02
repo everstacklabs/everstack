@@ -157,6 +157,10 @@ func (e *Executor) Execute(ctx context.Context, t *Trigger, payload json.RawMess
 	// Transition to half-open if reset period has elapsed
 	if t.CircuitState == CircuitOpen {
 		if err := e.cb.TransitionToHalfOpen(ctx, t); err != nil {
+			if errors.Is(err, ErrCircuitNotOpen) {
+				logger.WithFields("trigger_id", t.ID).Debug("trigger: another caller is probing this circuit")
+				return nil
+			}
 			logger.WithFields("trigger_id", t.ID, "error", err.Error()).Warn("trigger: failed to transition to half-open")
 			return nil
 		}

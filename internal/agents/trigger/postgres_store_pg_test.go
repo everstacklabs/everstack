@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -89,5 +90,27 @@ func TestPostgresStoreListExecutionsHandlesNullColumns(t *testing.T) {
 	}
 	if total != 1 || len(execs) != 1 || execs[0].Status != "running" {
 		t.Fatalf("total=%d execs=%+v", total, execs)
+	}
+}
+
+// Only one caller may move an expired open circuit to half-open, so a burst
+// of events produces one probe.
+func TestPostgresStoreHalfOpenCircuitHasOneWinner(t *testing.T) {
+	db := migratedTriggerDB(t)
+	tenant := "6f9d0d8e-3a51-4d0e-9a0e-1d3f2b7c9a13"
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM agent_triggers WHERE tenant_id = $1`, tenant)
+	})
+	id := insertCronTrigger(t, db, tenant, "burst", `'open', NOW() - INTERVAL '10 minutes'`)
+	store := NewPostgresStore(db)
+	if err := store.HalfOpenCircuit(context.Background(), id); err != nil {
+		t.Fatalf("first transition: %v", err)
+	}
+	if err := store.HalfOpenCircuit(context.Background(), id); !errors.Is(err, ErrCircuitNotOpen) {
+		t.Fatalf("second transition err = %v, want ErrCircuitNotOpen", err)
+	}
+	fresh := insertCronTrigger(t, db, tenant, "fresh", `'open', NOW() - INTERVAL '1 minute'`)
+	if err := store.HalfOpenCircuit(context.Background(), fresh); !errors.Is(err, ErrCircuitNotOpen) {
+		t.Fatalf("circuit inside its reset period moved to half-open: %v", err)
 	}
 }
