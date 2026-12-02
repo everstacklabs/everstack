@@ -8,7 +8,7 @@ import (
 
 func TestWorkflowTriggerConstraintSwapUsesBoundedSchemaScopedLocks(t *testing.T) {
 	for _, direction := range []string{"up.sql", "down.sql"} {
-		path := "migrations/sql/postgres/workflow_state_and_trigger_cascade_20261202120000/" + direction
+		path := "migrations/sql/postgres/workflow_state_and_trigger_cascade_20261202160000/" + direction
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
