@@ -22,10 +22,16 @@ vi.mock('@/server/gateway-config', () => ({
   getDataRetention: () => getDataRetention(),
   updateDataRetention: (...args: unknown[]) => updateDataRetention(...args),
 }))
+const cloudManaged = vi.fn(() => false)
+vi.mock('@/lib/cloud-mode', () => ({
+  isCloudManaged: () => cloudManaged(),
+  getCloudOrganizationUrl: (path: string, slug?: string) =>
+    `https://cloud.test/${slug}/${path}`,
+}))
 vi.mock('@/hooks/auth', () => ({
   useSession: () => ({
     isLoading: false,
-    data: { user: { organizations: [{ id: 'org-1', name: 'Acme' }] } },
+    data: { user: { organizations: [{ id: 'org-1', name: 'Acme', slug: 'acme' }] } },
   }),
 }))
 
@@ -63,6 +69,7 @@ describe('DataRetentionPage', () => {
   beforeEach(() => {
     getDataRetention.mockReset()
     updateDataRetention.mockReset()
+    cloudManaged.mockReturnValue(false)
   })
   afterEach(cleanup)
 
@@ -73,7 +80,7 @@ describe('DataRetentionPage', () => {
     renderPage()
 
     expect(
-      await screen.findByText('You don’t have access to data retention'),
+      await screen.findByText('You don’t have access to data policies'),
     ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     expect(getDataRetention).toHaveBeenCalledTimes(1)
@@ -86,7 +93,7 @@ describe('DataRetentionPage', () => {
     renderPage()
 
     expect(
-      await screen.findByText('Couldn’t load data retention settings'),
+      await screen.findByText('Couldn’t load data policies'),
     ).toBeTruthy()
     getDataRetention.mockResolvedValue(policy())
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
@@ -125,7 +132,7 @@ describe('DataRetentionPage', () => {
     )
     renderPage()
 
-    fireEvent.click(await screen.findByLabelText('This instance only'))
+    fireEvent.click(await screen.findByLabelText('This instance'))
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
 
     expect(await screen.findByText(/were changed somewhere else/)).toBeTruthy()
@@ -151,7 +158,7 @@ describe('DataRetentionPage', () => {
     expect(screen.getByText(/may not have been saved/)).toBeTruthy()
     expect(screen.getByText('Standard retention')).toBeTruthy()
     expect(
-      screen.queryByText('Couldn’t load data retention settings'),
+      screen.queryByText('Couldn’t load data policies'),
     ).toBeNull()
   })
 
@@ -166,5 +173,34 @@ describe('DataRetentionPage', () => {
     expect(
       screen.getByText('Only an organization owner can change these settings.'),
     ).toBeTruthy()
+  })
+
+  it('shows the organization policy read-only on a cloud instance, with a link to manage it', async () => {
+    cloudManaged.mockReturnValue(true)
+    getDataRetention.mockResolvedValue(policy({ organizationOn: true }))
+    renderPage()
+
+    await screen.findByText('Zero data retention is on for this instance')
+    // The organization policy is changed in the cloud app, not here.
+    expect(screen.queryByRole('switch', { name: 'Whole organization' })).toBeNull()
+    expect(
+      screen.getByRole('link', { name: /Manage/ }).getAttribute('href'),
+    ).toBe('https://cloud.test/acme/settings/data-policies')
+    // The instance's own policy is still managed on this page.
+    const instance = screen.getByLabelText('This instance') as HTMLButtonElement
+    expect(instance.disabled).toBe(false)
+    fireEvent.click(instance)
+    expect(
+      screen.getByText('Turn on zero data retention for this instance?'),
+    ).toBeTruthy()
+  })
+
+  it('keeps both switches on a self-hosted instance', async () => {
+    getDataRetention.mockResolvedValue(policy())
+    renderPage()
+
+    expect(await screen.findByLabelText('Whole organization')).toBeTruthy()
+    expect(screen.getByLabelText('This instance')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Manage/ })).toBeNull()
   })
 })
