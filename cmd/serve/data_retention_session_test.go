@@ -12,6 +12,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
 	grpcmiddleware "github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	"github.com/everstacklabs/everstack/internal/retention"
 	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
@@ -105,6 +106,78 @@ func TestDataRetentionSettingsLoadForManagedDashboardSession(t *testing.T) {
 			}
 			if strings.Contains(got, `"canManage":true`) != tc.canManage {
 				t.Fatalf("role %s: canManage mismatch in %s", tc.role, got)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Policy changes are a dashboard action for now. A CLI login token belongs to
+// the same person, but it lives on a developer's machine and reaches a bounded
+// surface (isCLIBearerProcedure) that leaves the retention policy out. An
+// owner's token is therefore refused by the API-key interceptor, before the
+// store reads or writes anything.
+//
+// The request takes the same path as a dashboard one: the cookie middleware
+// resolves the host's instance for a Bearer request without authenticating
+// it, and the interceptor then turns the token away.
+func TestDataRetentionPolicyRefusesCLILoginTokens(t *testing.T) {
+	tokens, err := deviceauth.NewTokenManager([]byte(strings.Repeat("k", 32)), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := tokens.Issue(deviceauth.Identity{
+		UserID:         "00000000-0000-0000-0000-000000000009",
+		Email:          "owner@example.com",
+		OrganizationID: "00000000-0000-0000-0000-000000000001",
+		ClientID:       "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, procedure := range []string{"GetDataRetention", "UpdateDataRetention"} {
+		t.Run(procedure, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			xdb := sqlx.NewDb(db, "sqlmock")
+			// The only query allowed: the host's instance. No membership,
+			// policy or audit statement may follow.
+			mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
+				WithArgs("prod-a1b2c3").
+				WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).
+					AddRow("instance-1", "00000000-0000-0000-0000-000000000001", "everstack"))
+
+			store := retentionsettings.NewStore(xdb, nil, true)
+			server := &configsvc.Server{}
+			server.SetRetentionStore(store)
+			apiKeys := grpcmiddleware.NewAPIKeyInterceptorWithPolicy(false, nil)
+			apiKeys.SetCLIDeviceTokenManager(tokens)
+			apiKeys.SetCLIAuthorizationDB(xdb)
+			path, connectHandler := configconnect.NewConfigServiceHandler(server, connect.WithInterceptors(
+				apiKeys,
+				grpcmiddleware.NewLocalTenantInterceptor(nil, true),
+				retention.Interceptor{},
+			))
+			mux := http.NewServeMux()
+			mux.Handle(path, connectHandler)
+			h := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })(mux)
+
+			req := httptest.NewRequest(http.MethodPost,
+				"https://prod-a1b2c3.eu-gra-1.everstack.ai/everstack.config.v1.ConfigService/"+procedure,
+				strings.NewReader(`{"scope":"DATA_RETENTION_SCOPE_ORGANIZATION","zeroDataRetention":true}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			body, _ := io.ReadAll(rec.Body)
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(string(body), "Invalid authorization token") {
+				t.Fatalf("want the interceptor's 401 for a login token, got status %d: %s", rec.Code, body)
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)

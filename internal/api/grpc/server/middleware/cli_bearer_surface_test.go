@@ -74,6 +74,11 @@ func TestCLIBearerSurfaceAdmitsOnlyTheListedProcedures(t *testing.T) {
 		"/everstack.org.v1.OrganizationService/UpdateMemberRole",
 		"/everstack.org.v1.OrganizationService/RemoveMember",
 		"/everstack.org.v1.OrganizationService/UpdateOrganization",
+		// The data retention policy is managed from the dashboard only. A
+		// product decision (2026-12-02), not an oversight: admit these
+		// only if that decision changes.
+		"/everstack.config.v1.ConfigService/GetDataRetention",
+		"/everstack.config.v1.ConfigService/UpdateDataRetention",
 		// Never the billing service.
 		"/everstack.billing.v1.BillingService/GetSubscription",
 		// Exact match only: no prefix, suffix or case tricks.
