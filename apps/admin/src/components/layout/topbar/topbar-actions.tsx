@@ -1,6 +1,5 @@
 import { useLocation, useSearch } from '@tanstack/react-router'
 import { useState, useCallback, useMemo } from 'react'
-import { CreateApiKeyDialog } from '@/components/keys'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
 import { AgentFormDialog } from '@/components/deployments/agents'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
@@ -199,13 +198,6 @@ export function TopbarActions() {
       {renderActionGroups}
 
       {/* Global dialogs */}
-      {pathname === '/vault/api-keys' && (
-        <CreateApiKeyDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
       {pathname === '/vault/llm-providers' && <CatalogSyncSettings />}
 
       {pathname === '/deployments/functions' && (

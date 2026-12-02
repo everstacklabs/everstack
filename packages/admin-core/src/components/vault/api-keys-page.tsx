@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   create,
@@ -31,7 +31,6 @@ import {
   KeyRound,
   Loader2,
   Plus,
-  Search,
   Wallet,
   ui,
   type LucideIcon,
@@ -45,6 +44,7 @@ import {
   permissionDraft,
   permissionSummary,
 } from "./api-key-permissions";
+import { useApiKeysTopbar } from "./api-keys-topbar";
 
 const {
   Badge,
@@ -150,6 +150,9 @@ export function ApiKeysPage({
     refetchInterval: 30_000,
     retry: false,
   });
+  // Title, search and Create live in the app top bar (see api-keys-topbar).
+  const search = useApiKeysTopbar((s) => s.search);
+  const createRequest = useApiKeysTopbar((s) => s.createRequest);
   const [editing, setEditing] = useState<ApiKey | "new" | null>(null);
   const [name, setName] = useState("");
   const [keyType, setKeyType] = useState(ApiKeyType.USER);
@@ -179,6 +182,16 @@ export function ApiKeysPage({
     setUserId("");
     setEditing(key);
   };
+  // Only clicks made while this page is mounted open the dialog.
+  const seenCreateRequest = useRef(createRequest);
+  useEffect(() => {
+    if (createRequest === seenCreateRequest.current) return;
+    seenCreateRequest.current = createRequest;
+    if (canManage && !busy) open("new");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createRequest]);
+  // Start each visit with an empty search.
+  useEffect(() => () => useApiKeysTopbar.getState().setSearch(""), []);
   async function save() {
     setBusy(true);
     setError(null);

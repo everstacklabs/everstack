@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
   within,
+  act,
 } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +16,11 @@ import {
   ApiKeyLocalSpendSchema,
   ApiKeyPermissionMode,
 } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
-import { ApiKeysPage } from '@everstack/admin-core'
+import {
+  ApiKeysPage,
+  ApiKeysTopbarActions,
+  useApiKeysTopbar,
+} from '@everstack/admin-core'
 import {
   GetSpendStatusResponseSchema,
   GetSpendLimitsResponseSchema,
@@ -53,6 +58,8 @@ function setup(
   })
   render(
     <QueryClientProvider client={cache}>
+      {/* Both apps render these in their top bar, outside the page. */}
+      <ApiKeysTopbarActions canManage={canManage} />
       <ApiKeysPage
         client={client as never}
         canManage={canManage}
@@ -63,7 +70,10 @@ function setup(
   )
   return client
 }
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  useApiKeysTopbar.getState().setSearch('')
+})
 const profile = (name: string) =>
   within(screen.getByRole('radiogroup', { name: 'Permission profile' })).getByRole(
     'radio',
@@ -73,6 +83,17 @@ const access = (resource: string, level: 'None' | 'Read' | 'Write') =>
   within(
     screen.getByRole('radiogroup', { name: `${resource} access` }),
   ).getByRole('radio', { name: level })
+describe('API key top bar controls', () => {
+  it('filters the list from the top bar search', async () => {
+    setup()
+    await screen.findByText('Production')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search API keys' }), {
+      target: { value: 'nothing-matches' },
+    })
+    expect(await screen.findByText('No matching API keys.')).toBeTruthy()
+    expect(screen.queryByText('Production')).toBeNull()
+  })
+})
 describe('API key permission matrix', () => {
   it('starts a Restricted copy of the preset when one row is changed', async () => {
     const client = setup(
@@ -212,6 +233,9 @@ describe('API key controls', () => {
     const client = setup(false)
     await screen.findByText('Production')
     expect(screen.queryByRole('button', { name: 'Create API key' })).toBeNull()
+    // A stray create request (e.g. a stale top bar) must not open the form.
+    act(() => useApiKeysTopbar.getState().requestCreate())
+    expect(screen.queryByRole('button', { name: 'Create key' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect(
       screen.queryByRole('button', { name: 'Save permissions' }),
