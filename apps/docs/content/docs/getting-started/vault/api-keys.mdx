@@ -125,6 +125,10 @@ not enforce them.
 evs keys create "Production app" --permissions restricted \
   --scope inference.write --scope models.read
 
+# Give a CI key 30 days. --expires also takes 7d, 90d, 1y, 12h, a date
+# (2027-01-31, valid to the end of that day) or an RFC 3339 time.
+evs keys create "CI deploy" --expires 30d
+
 # Restrict an existing key to supported reads.
 evs keys update KEY_ID --permissions read-only
 
@@ -132,6 +136,10 @@ evs keys update KEY_ID --permissions read-only
 evs keys update KEY_ID --name "Reporting"
 ```
 
+`evs keys list` and `evs keys get` show each key's expiry and mark expired
+keys. Key secrets are returned only on creation. Spend limits are managed in the
+dashboard. Cloud uses the billing API; self-hosted gateways expose partial
+`local_spend_limits` updates through `ApiKeyService.UpdateApiKey`.
 
 ## Using API Keys
 
