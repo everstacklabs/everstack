@@ -1572,7 +1572,7 @@ providers:
                   has_min_value: true
               publisher: anthropic
               release_date: "2025-09-29"
-              status: stable
+              status: deprecated
               structured_output: false
               variants: []
             - cache_read_cost_per_1k: 0.0003
@@ -1625,7 +1625,7 @@ providers:
                   has_min_value: true
               publisher: anthropic
               release_date: "2025-09-29"
-              status: stable
+              status: deprecated
               structured_output: false
               variants: []
             - cache_read_cost_per_1k: 0.0003
@@ -2435,7 +2435,7 @@ providers:
                   has_max_value: true
               publisher: anthropic
               release_date: "2025-09-29"
-              status: stable
+              status: deprecated
               structured_output: false
               variants: []
             - cache_read_cost_per_1k: 0.0003

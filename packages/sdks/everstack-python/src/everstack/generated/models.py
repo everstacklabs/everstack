@@ -1,7 +1,7 @@
 # AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 # Generated from model-catalog/providers
 # Catalog version: 2.14.0
-# Catalog generated: 2026-12-02T10:52:10Z
+# Catalog generated: 2026-12-02T11:01:18Z
 
 from __future__ import annotations
 
@@ -2252,7 +2252,7 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="Claude Sonnet 4.5 (latest)",
         capabilities=("chat", "function_calling", "vision", "extended_thinking", "computer_use",),
         max_tokens=1000000,
-        status="stable",
+        status="deprecated",
     ),
     ModelMetadata(
         id="@anthropic/claude-sonnet-4-5-20250929",
@@ -2261,7 +2261,7 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="Claude Sonnet 4.5",
         capabilities=("chat", "function_calling", "vision", "extended_thinking", "computer_use",),
         max_tokens=1000000,
-        status="stable",
+        status="deprecated",
     ),
     ModelMetadata(
         id="@anthropic/claude-sonnet-4-6",
@@ -2423,7 +2423,7 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="Claude Sonnet 4.5 (Bedrock)",
         capabilities=("chat", "function_calling", "vision", "extended_thinking",),
         max_tokens=200000,
-        status="stable",
+        status="deprecated",
     ),
     ModelMetadata(
         id="@aws-bedrock/anthropic.claude-sonnet-4-6",
