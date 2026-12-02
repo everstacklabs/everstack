@@ -420,3 +420,91 @@ describe('API key spend controls', () => {
     ).toBeNull()
   })
 })
+describe('API key expiry', () => {
+  const at = (ms: number) => ({ seconds: BigInt(Math.floor(ms / 1000)), nanos: 0 })
+  const expiringKey = (ms: number) =>
+    create(ApiKeySchema, {
+      id: 'key-a',
+      name: 'Production',
+      sensitiveId: 'sk-...1234',
+      requestsMonth: 7n,
+      permissions: { mode: ApiKeyPermissionMode.READ_ONLY },
+      expiresAt: at(ms),
+    })
+  const openCreate = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Create API key' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'CI' } })
+  }
+  const expiryOption = (label: string) =>
+    within(screen.getByRole('radiogroup', { name: 'Expiration' })).getByRole('radio', {
+      name: label,
+    })
+  it('creates keys that never expire by default', async () => {
+    const client = setup()
+    await openCreate()
+    expect(expiryOption('Never').getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
+    await waitFor(() => expect(client.createApiKey).toHaveBeenCalled())
+    expect(client.createApiKey.mock.calls[0][0].expiresAt).toBeUndefined()
+    expect(await screen.findByText('This key never expires.')).toBeTruthy()
+  })
+  it('sends a preset expiry counted from creation', async () => {
+    const client = setup()
+    await openCreate()
+    fireEvent.click(expiryOption('30 days'))
+    const before = Date.now()
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
+    await waitFor(() => expect(client.createApiKey).toHaveBeenCalled())
+    const seconds = Number(client.createApiKey.mock.calls[0][0].expiresAt.seconds)
+    const days = (seconds * 1000 - before) / 86_400_000
+    expect(days).toBeGreaterThan(29.99)
+    expect(days).toBeLessThan(30.01)
+  })
+  it('refuses a custom date that is not after today', async () => {
+    const client = setup()
+    await openCreate()
+    fireEvent.click(expiryOption('Custom'))
+    fireEvent.change(screen.getByLabelText('Expiration date'), {
+      target: { value: '2020-01-01' },
+    })
+    expect(screen.getByText('Choose a date after today.')).toBeTruthy()
+    expect(
+      (screen.getByRole('button', { name: 'Create key' }) as HTMLButtonElement).disabled,
+    ).toBe(true)
+    expect(client.createApiKey).not.toHaveBeenCalled()
+  })
+  it('warns when the gateway drops the requested expiry', async () => {
+    const client = setup()
+    // An older gateway returns the key without the expiry it never stored.
+    await openCreate()
+    fireEvent.click(expiryOption('7 days'))
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
+    await waitFor(() => expect(client.createApiKey).toHaveBeenCalled())
+    expect(
+      await screen.findByText(/does not support key expiry yet/),
+    ).toBeTruthy()
+  })
+  it('marks expired keys and leaves them out of the active count', async () => {
+    setup(
+      true,
+      undefined,
+      expiringKey(Date.now() - 60_000),
+    )
+    expect(await screen.findByText('Expired')).toBeTruthy()
+    expect(screen.getByText('1 expired')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(
+      (await screen.findAllByRole('alert')).some((el) =>
+        /Requests with this key are refused/.test(el.textContent ?? ''),
+      ),
+    ).toBe(true)
+  })
+  it('shows a key that expires soon', async () => {
+    setup(
+      true,
+      undefined,
+      expiringKey(Date.now() + 3 * 86_400_000),
+    )
+    expect(await screen.findByText('in 3 days')).toBeTruthy()
+  })
+})

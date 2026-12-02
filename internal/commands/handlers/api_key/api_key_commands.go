@@ -19,6 +19,8 @@ type CreateApiKeyCommand struct {
 	OrgID      string   `json:"org_id"`
 	InstanceID string   `json:"instance_id"`
 	Surfaces   []string `json:"surfaces"`
+	// ExpiresAt is optional and fixed for the key's life; nil never expires.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 func NewCreateApiKeyCommand(name, keyType, plaintext, userID, orgID, instanceID string) *CreateApiKeyCommand {
@@ -50,6 +52,9 @@ func (c CreateApiKeyCommand) Validate() error {
 	}
 	if c.Plaintext == "" {
 		return fmt.Errorf("plaintext cannot be empty")
+	}
+	if c.ExpiresAt != nil && !c.ExpiresAt.After(c.Timestamp) {
+		return fmt.Errorf("expiry must be in the future")
 	}
 	return nil
 }

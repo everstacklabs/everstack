@@ -645,6 +645,19 @@ func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Even
 		}
 		hashVersion = int64(n)
 	}
+	// Events written before expiry existed carry no expires_at: never expires.
+	var expiresAt any
+	if value, exists := payload["expires_at"]; exists && value != nil {
+		text, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("invalid API key expiry")
+		}
+		at, err := time.Parse(time.RFC3339Nano, text)
+		if err != nil {
+			return fmt.Errorf("invalid API key expiry: %w", err)
+		}
+		expiresAt = at
+	}
 	var policy struct {
 		Name      string
 		Surfaces  pq.StringArray
@@ -662,10 +675,10 @@ func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Even
 		return err
 	}
 	_, err = pm.db.ExecContext(ctx, `
-        INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked, surfaces, hash_version, policy_updated_at)
-		VALUES ($1,$2,COALESCE((SELECT hash FROM api_key_hash_upgrades WHERE key_id=$1 AND hash_version >= $12),$3),$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11,GREATEST($12,COALESCE((SELECT hash_version FROM api_key_hash_upgrades WHERE key_id=$1),0)),COALESCE($13::timestamptz,'-infinity'))
-		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=CASE WHEN EXCLUDED.hash_version > api_keys.hash_version THEN EXCLUDED.hash ELSE api_keys.hash END, hash_version=GREATEST(api_keys.hash_version,EXCLUDED.hash_version), type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, surfaces=EXCLUDED.surfaces WHERE api_keys.updated_at <= EXCLUDED.updated_at
-	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces), hashVersion, policyAt)
+        INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked, surfaces, hash_version, policy_updated_at, expires_at)
+		VALUES ($1,$2,COALESCE((SELECT hash FROM api_key_hash_upgrades WHERE key_id=$1 AND hash_version >= $12),$3),$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11,GREATEST($12,COALESCE((SELECT hash_version FROM api_key_hash_upgrades WHERE key_id=$1),0)),COALESCE($13::timestamptz,'-infinity'),$14::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=CASE WHEN EXCLUDED.hash_version > api_keys.hash_version THEN EXCLUDED.hash ELSE api_keys.hash END, hash_version=GREATEST(api_keys.hash_version,EXCLUDED.hash_version), type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, surfaces=EXCLUDED.surfaces, expires_at=EXCLUDED.expires_at WHERE api_keys.updated_at <= EXCLUDED.updated_at
+	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces), hashVersion, policyAt, expiresAt)
 	return err
 }
 

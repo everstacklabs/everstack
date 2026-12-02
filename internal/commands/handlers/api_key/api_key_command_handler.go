@@ -82,6 +82,9 @@ func (h *ApiKeyCommandHandler) handleCreate(ctx context.Context, cmd *CreateApiK
 		"updated_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
 	}
+	if cmd.ExpiresAt != nil {
+		payload["expires_at"] = cmd.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
 	data, _ := json.Marshal(payload)
 	return []database.Event{{
 		ID:        uuid.New().String(),

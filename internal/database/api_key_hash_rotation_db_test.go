@@ -64,6 +64,13 @@ func hashRotationDB(t *testing.T) *sqlx.DB {
 	if _, err = db.Exec(string(policyMigration)); err != nil {
 		t.Fatal(err)
 	}
+	expiryMigration, err := os.ReadFile("migrations/sql/postgres/api_key_expiry_20261202120000/up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(string(expiryMigration)); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 

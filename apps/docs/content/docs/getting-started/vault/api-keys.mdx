@@ -17,8 +17,24 @@ monitor its activity, and revoke access independently.
 
 1. Open **Vault > API Keys** in your workspace.
 2. Choose **Create API key** and give it a descriptive name.
-3. Choose a user or service account key and its permission profile.
+3. Choose a user or service account key, an expiration, and its permission
+   profile.
 4. Copy the secret immediately. It is shown only once.
+
+### Expiration
+
+Each key can expire after **7 days**, **30 days**, **90 days**, **1 year**, or
+on a **custom** date (the end of that day in your time zone). The default is
+**Never**. The expiry is fixed when the key is created and cannot be extended.
+To keep access going, create a replacement key before the old one expires.
+
+Once a key expires, every request with it is refused with `401`, as if it had
+been revoked. Expired keys stay in the list, marked **Expired**, so you can
+see which integration stopped working. Revoke them when you no longer need the
+record. Keys that expire within a week are highlighted.
+
+Set an expiry for keys handed to CI pipelines, contractors, demos, and other
+short-lived jobs.
 
 ### Permission profiles
 
@@ -47,8 +63,8 @@ Policy changes can take up to 30 seconds to reach another gateway replica.
 
 ### Monitoring
 
-The key list shows its permission profile, last use, and this month's API call
-count. **Details** shows today's and this month's calls, inference attempts,
+The key list shows its permission profile, expiry, last use, and this month's
+API call count. **Details** shows today's and this month's calls, inference attempts,
 input and output tokens, and spending. API call and Cloud spend counters
 update asynchronously. Retries and fallback attempts can produce more provider
 attempts than API calls.
@@ -194,7 +210,8 @@ Caddy forwards all headers (including `x-evs-api-key` and cookies) by default.
 
 ## Security Best Practices
 
-- **Rotate keys regularly**: revoke old keys and create new ones on a schedule
+- **Rotate keys regularly**: give keys an expiry, and create replacements on a schedule
+- **Expire temporary access**: keys for CI, contractors, and demos should expire on their own
 - **Use descriptive names**: name keys after their purpose so you know which to revoke
 - **Revoke unused keys**: delete API keys that are no longer in use from the dashboard
 - **Don't commit keys to source control**: use environment variables or secret management tools

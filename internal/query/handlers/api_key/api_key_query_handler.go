@@ -52,6 +52,7 @@ type APIKeyReadModel struct {
 	RequestsToday int64          `db:"requests_today"`
 	RequestsMonth int64          `db:"requests_month"`
 	LastUsedAt    *time.Time     `db:"last_used_at" json:"last_used_at,omitempty"`
+	ExpiresAt     *time.Time     `db:"expires_at" json:"expires_at,omitempty"`
 	HashVersion   int64          `db:"hash_version" json:"-"`
 	UserID        *string        `db:"user_id" json:"-"`
 	RateLimitRPM  *int           `db:"rate_limit_rpm" json:"rate_limit_rpm"`
@@ -90,7 +91,7 @@ func (h *ApiKeyQueryHandler) Handle(ctx context.Context, q query.Query) (interfa
 	).Debug("executing get api key by id query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, user_id, last_used_at, created_at, updated_at, (SELECT COALESCE(SUM(calls),0) FROM api_key_activity_daily a WHERE a.api_key_id=api_keys.id::text AND a.tenant_id=COALESCE(NULLIF(api_keys.instance_id,''),api_keys.org_id) AND a.day=(now() AT TIME ZONE 'UTC')::date) AS requests_today,
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, user_id, last_used_at, expires_at, created_at, updated_at, (SELECT COALESCE(SUM(calls),0) FROM api_key_activity_daily a WHERE a.api_key_id=api_keys.id::text AND a.tenant_id=COALESCE(NULLIF(api_keys.instance_id,''),api_keys.org_id) AND a.day=(now() AT TIME ZONE 'UTC')::date) AS requests_today,
 (SELECT COALESCE(SUM(calls),0) FROM api_key_activity_daily a WHERE a.api_key_id=api_keys.id::text AND a.tenant_id=COALESCE(NULLIF(api_keys.instance_id,''),api_keys.org_id) AND a.day>=date_trunc('month',now() AT TIME ZONE 'UTC')::date AND a.day<=(now() AT TIME ZONE 'UTC')::date) AS requests_month FROM api_keys WHERE id = $1 AND org_id = $2`, qry.ID, qry.OrgID)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -162,7 +163,7 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	).Debug("executing get api key by hash query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, user_id, last_used_at, created_at, updated_at FROM api_keys WHERE hash IN ($1, $2) AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash, apikeylib.StoredHashPrefix+qry.Hash)
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, user_id, last_used_at, expires_at, created_at, updated_at FROM api_keys WHERE hash IN ($1, $2) AND COALESCE(revoked, FALSE) = FALSE AND `+apikeylib.NotExpiredSQL, qry.Hash, apikeylib.StoredHashPrefix+qry.Hash)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -242,7 +243,7 @@ func (h *ListApiKeysQueryHandler) Handle(ctx context.Context, q query.Query) (in
 	).Debug("executing list api keys query")
 
 	// Build the query with optional filters
-	query := `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, user_id, last_used_at, created_at, updated_at, (SELECT COALESCE(SUM(calls),0) FROM api_key_activity_daily a WHERE a.api_key_id=api_keys.id::text AND a.tenant_id=COALESCE(NULLIF(api_keys.instance_id,''),api_keys.org_id) AND a.day=(now() AT TIME ZONE 'UTC')::date) AS requests_today,
+	query := `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, user_id, last_used_at, expires_at, created_at, updated_at, (SELECT COALESCE(SUM(calls),0) FROM api_key_activity_daily a WHERE a.api_key_id=api_keys.id::text AND a.tenant_id=COALESCE(NULLIF(api_keys.instance_id,''),api_keys.org_id) AND a.day=(now() AT TIME ZONE 'UTC')::date) AS requests_today,
 (SELECT COALESCE(SUM(calls),0) FROM api_key_activity_daily a WHERE a.api_key_id=api_keys.id::text AND a.tenant_id=COALESCE(NULLIF(api_keys.instance_id,''),api_keys.org_id) AND a.day>=date_trunc('month',now() AT TIME ZONE 'UTC')::date AND a.day<=(now() AT TIME ZONE 'UTC')::date) AS requests_month FROM api_keys WHERE COALESCE(revoked, FALSE) = FALSE`
 	if qry.ExcludeSurfaceLimited {
 		query += " AND (surfaces IS NULL OR surfaces && ARRAY['api:read_only','api:restricted']::text[])"
