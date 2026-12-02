@@ -126,6 +126,36 @@ describe('API key permission matrix', () => {
       }),
     )
   })
+  it('keeps grants when the current profile is selected again, and moves with arrow keys', async () => {
+    const client = setup(
+      true,
+      undefined,
+      create(ApiKeySchema, {
+        ...existing,
+        permissions: {
+          mode: ApiKeyPermissionMode.RESTRICTED,
+          scopes: ['inference.write'],
+        },
+      }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    fireEvent.click(profile('Restricted'))
+    const none = access('Agents', 'None')
+    none.focus()
+    fireEvent.keyDown(none, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(access('Agents', 'Read'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    await waitFor(() =>
+      expect(client.updateApiKey).toHaveBeenCalledWith({
+        id: 'key-a',
+        name: 'Production',
+        permissions: {
+          mode: ApiKeyPermissionMode.RESTRICTED,
+          scopes: ['inference.write', 'agents.read'],
+        },
+      }),
+    )
+  })
   it('sends no individual scopes for presets', async () => {
     const client = setup()
     fireEvent.click(await screen.findByRole('button', { name: 'Details' }))

@@ -41,6 +41,7 @@ import { useApiConfig } from "../../lib/api-context";
 import type { BillingClient } from "../../server/billing";
 import {
   ApiKeyPermissionsEditor,
+  onRadioGroupKeyDown,
   permissionDraft,
   permissionSummary,
 } from "./api-key-permissions";

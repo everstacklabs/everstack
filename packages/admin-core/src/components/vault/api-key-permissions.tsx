@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from "react";
 import { cn } from "@everstack/utils/functions/cn";
 import {
   ApiKeyPermissionMode as Mode,
@@ -184,6 +185,32 @@ function withLevel(scopes: string[], resource: Resource, level: Level) {
   return [...rest, ...add.map((a) => `${resource.id}.${a}`)];
 }
 
+/**
+ * Arrow-key behaviour for button-based radio groups: move focus and selection
+ * to the next enabled radio, wrapping, as native radio inputs do. Pair with a
+ * roving tabIndex (checked radio 0, the rest -1).
+ */
+export function onRadioGroupKeyDown(event: KeyboardEvent<HTMLElement>) {
+  const step = (
+    { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } as Record<
+      string,
+      number
+    >
+  )[event.key];
+  if (!step) return;
+  const radios = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      '[role="radio"]:not(:disabled)',
+    ),
+  );
+  const index = radios.indexOf(document.activeElement as HTMLButtonElement);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = radios[(index + step + radios.length) % radios.length]!;
+  next.focus();
+  next.click();
+}
+
 /** Short human summary used in the keys list. */
 export function permissionSummary(value?: ApiKeyPermissions) {
   const draft = permissionDraft(value);
@@ -242,6 +269,7 @@ export function ApiKeyPermissionsEditor({
       <div
         role="radiogroup"
         aria-label="Permission profile"
+        onKeyDown={onRadioGroupKeyDown}
         className="grid gap-2 sm:grid-cols-3"
       >
         {presets.map((preset) => {
@@ -252,8 +280,12 @@ export function ApiKeyPermissionsEditor({
               type="button"
               role="radio"
               aria-checked={selected}
+              tabIndex={selected ? 0 : -1}
               disabled={disabled}
-              onClick={() => onChange({ mode: preset.mode, scopes: [] })}
+              // Re-selecting the current profile must not clear its grants.
+              onClick={() =>
+                !selected && onChange({ mode: preset.mode, scopes: [] })
+              }
               className={cn(
                 "rounded-md border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed",
                 selected
@@ -317,6 +349,7 @@ export function ApiKeyPermissionsEditor({
                   <div
                     role="radiogroup"
                     aria-label={`${resource.label} access`}
+                    onKeyDown={onRadioGroupKeyDown}
                     className={cn(
                       "inline-flex shrink-0 rounded border border-brand-main-600 bg-brand-main-950/60 p-0.5",
                       !restricted && "opacity-70",
@@ -332,6 +365,7 @@ export function ApiKeyPermissionsEditor({
                           type="button"
                           role="radio"
                           aria-checked={selected}
+                          tabIndex={selected ? 0 : -1}
                           disabled={disabled || !supported}
                           title={
                             supported
