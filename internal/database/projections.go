@@ -1062,6 +1062,7 @@ func (pm *ProjectionManager) handleWorkflowCreated(ctx context.Context, event Ev
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, nodes=EXCLUDED.nodes, edges=EXCLUDED.edges,
 			viewport=EXCLUDED.viewport, enabled=EXCLUDED.enabled, version=EXCLUDED.version, updated_at=EXCLUDED.updated_at
+		WHERE workflows.tenant_id = EXCLUDED.tenant_id
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["description"],
 		nodesJSON, edgesJSON, viewportJSON,
@@ -1119,8 +1120,15 @@ func (pm *ProjectionManager) handleWorkflowUpdated(ctx context.Context, event Ev
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE workflows SET %s WHERE id = $1",
-		joinStrings(setClauses, ", "))
+	// Scope to the owning tenant, like the delete below. The id alone is not
+	// an ownership check.
+	tenantID, _ := payload["tenant_id"].(string)
+	if tenantID == "" {
+		return fmt.Errorf("workflow updated event has no tenant")
+	}
+	args = append(args, tenantID)
+	query := fmt.Sprintf("UPDATE workflows SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), len(args))
 
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err

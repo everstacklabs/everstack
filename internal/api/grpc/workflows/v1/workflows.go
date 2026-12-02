@@ -193,6 +193,17 @@ func (s *Server) UpdateWorkflow(ctx context.Context, req *connect.Request[workfl
 	}
 	userID := contextkeys.GetUserID(ctx)
 
+	// Check ownership before dispatching. The projection is tenant-scoped too,
+	// but without this an id from another tenant would update nothing and
+	// still be answered as a success.
+	owned, err := workflowOwnedByTenant(ctx, sys, req.Msg.GetId(), tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if !owned {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("workflow not found"))
+	}
+
 	cmd := workflowscmd.NewUpdateWorkflowCommand(
 		req.Msg.GetId(),
 		tenantID,
@@ -254,6 +265,20 @@ func (s *Server) UpdateWorkflow(ctx context.Context, req *connect.Request[workfl
 	}), nil
 }
 
+// workflowOwnedByTenant reports whether the workflow exists in the caller's tenant.
+func workflowOwnedByTenant(ctx context.Context, sys *cqrs.System, workflowID, tenantID string) (bool, error) {
+	res, err := sys.QueryBus.Execute(ctx, workflowsquery.NewGetWorkflowByIDQuery(workflowID, tenantID))
+	if err != nil {
+		return false, err
+	}
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	rm, ok := data.(*workflowsquery.WorkflowReadModel)
+	return ok && rm != nil, nil
+}
+
 func (s *Server) DeleteWorkflow(ctx context.Context, req *connect.Request[workflowspb.DeleteWorkflowRequest]) (*connect.Response[workflowspb.DeleteWorkflowResponse], error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
@@ -268,6 +293,16 @@ func (s *Server) DeleteWorkflow(ctx context.Context, req *connect.Request[workfl
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	userID := contextkeys.GetUserID(ctx)
+
+	// Same ownership check as update: do not record a delete, or report
+	// success, for a workflow the caller does not own.
+	owned, err := workflowOwnedByTenant(ctx, sys, req.Msg.GetId(), tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if !owned {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("workflow not found"))
+	}
 
 	cmd := workflowscmd.NewDeleteWorkflowCommand(
 		req.Msg.GetId(),
