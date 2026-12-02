@@ -26,7 +26,7 @@ func TestBotSurfacesHTTPExactRoutes(t *testing.T) {
 		{"GET", "/v1/chat/completions", false}, {"POST", "/v1/models", false}, {"DELETE", "/v1/responses", false},
 		{"POST", "/v1/chat/completions/", false}, {"POST", "/v1/responses/x/cancel", false},
 	}
-	for _, surfaces := range [][]string{nil, {}, {"mcp"}, {"inference", "mcp", "telemetry", "a2a"}} {
+	for _, surfaces := range [][]string{nil, {}, {"mcp"}, {"inference", "mcp", "telemetry", "a2a"}, {"api:restricted"}, {"api:restricted", "api:inference.write"}, {"api:read_only"}} {
 		for _, alias := range []string{"", "/openai"} {
 			for _, tc := range cases {
 				for _, mode := range []string{"cold", "warm", "context"} {
@@ -49,6 +49,12 @@ func TestBotSurfacesHTTPExactRoutes(t *testing.T) {
 					rec := httptest.NewRecorder()
 					interceptor.WithAPIKeyValidation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true; w.WriteHeader(204) })).ServeHTTP(rec, request.WithContext(ctx))
 					allowed := surfaces == nil || len(surfaces) == 4 && tc.allowed
+					if len(surfaces) == 2 && surfaces[0] == "api:restricted" {
+						allowed = tc.allowed && tc.method == "POST"
+					}
+					if len(surfaces) == 1 && surfaces[0] == "api:read_only" {
+						allowed = tc.allowed && tc.method == "GET"
+					}
 					if reached != allowed || !allowed && (rec.Code != 403 || !strings.Contains(rec.Body.String(), "this API key cannot call this API")) {
 						t.Fatalf("surfaces=%v %s %s mode=%s: %d %s", surfaces, tc.method, alias+tc.path, mode, rec.Code, rec.Body.String())
 					}

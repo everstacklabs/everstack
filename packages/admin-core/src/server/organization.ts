@@ -93,6 +93,14 @@ export interface OrganizationIdentityPolicy {
 }
 
 export interface OrganizationIdentityConnection {
+    issuer: string
+    clientId: string
+    clientSecretConfigured: boolean
+    callbackUrl: string
+    verificationToken: string
+    domainsVerified: boolean
+    updatedAt: string
+    sessionVerified: boolean
     id: string
     displayName: string
     domains: string[]
@@ -320,6 +328,14 @@ export async function getOrganizationIdentitySettings(
             displayName: connection.displayName,
             domains: [...connection.domains],
             enabled: connection.enabled,
+            issuer: connection.issuer,
+            clientId: connection.clientId,
+            clientSecretConfigured: connection.clientSecretConfigured,
+            callbackUrl: connection.callbackUrl,
+            verificationToken: connection.verificationToken,
+            domainsVerified: connection.domainsVerified,
+            updatedAt: connection.updatedAt,
+            sessionVerified: connection.sessionVerified,
         })),
     }
 }

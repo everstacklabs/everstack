@@ -1,3 +1,4 @@
+import { isSpanError, isSpanOk } from '@/utils/span-status'
 import { useMemo, useState, type ReactNode } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import dayjs from 'dayjs'
@@ -220,9 +221,8 @@ function TagSummary({ tags }: { tags: TagDistribution[] }) {
 // ─── Breadcrumbs and trace preview ───────────────────────────────────
 
 function crumbState(c: SpanCrumb): 'error' | 'ok' | 'unset' {
-  const code = c.statusCode?.toLowerCase() ?? ''
-  if (code.includes('error')) return 'error'
-  if (code === 'ok') return 'ok'
+  if (isSpanError(c.statusCode)) return 'error'
+  if (isSpanOk(c.statusCode)) return 'ok'
   return 'unset'
 }
 

@@ -1,3 +1,4 @@
+import { canonicalSpanStatus } from '@/utils/span-status'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getAttr } from './traces-common'
 import { getProviderName } from './extract-provider-name'
@@ -158,7 +159,7 @@ export function extractTraceSummary(spans: Span[]): TraceSummary | null {
     'unknown'
 
   // Extract status
-  const status = (primarySpan.statusCode || 'UNSET').toUpperCase()
+  const status = canonicalSpanStatus(primarySpan.statusCode)
 
   // Extract full output (no truncation)
   let output: string | undefined

@@ -78,6 +78,13 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 	}
 
 	const handleViewTrace = () => {
+		if (log?.traceId) {
+			navigateToTraces({
+				to: '/observability/traces',
+				search: { live: 'false', trace: log.traceId }
+			})
+			return
+		}
 		if (log?.correlationId) {
 			const logStart = log.firstTimestamp
 				? new Date(log.firstTimestamp)

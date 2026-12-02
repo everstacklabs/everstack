@@ -13,6 +13,7 @@ import (
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 const (
@@ -49,6 +50,9 @@ func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID s
 	// before trusting it. Anyone else must prove identity by SSH signature.
 	if callerTenant, err := s.resolveTenantID(r.Context(), ""); contextkeys.HasVerifiedTenantPrincipal(r.Context()) && err == nil && callerTenant != "" {
 		if callerTenant == tenantID {
+			if retention.Enabled(contextkeys.WithTenantID(r.Context(), tenantID)) {
+				return retention.ErrContentPersistence
+			}
 			return nil
 		}
 		// Mirror ownedSandboxHTTP: do not confirm that another
@@ -63,7 +67,13 @@ func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID s
 
 	// Path 2: SSH key signature (CLI), which carries its own proof of identity
 	// and is verified against the sandbox's tenant.
-	return s.verifySSHSignature(r, sandboxID, tenantID)
+	if err := s.verifySSHSignature(r, sandboxID, tenantID); err != nil {
+		return err
+	}
+	if retention.Enabled(contextkeys.WithTenantID(r.Context(), tenantID)) {
+		return retention.ErrContentPersistence
+	}
+	return nil
 }
 
 func (s *Server) prepareShellLookup(r *http.Request) (string, bool, error) {

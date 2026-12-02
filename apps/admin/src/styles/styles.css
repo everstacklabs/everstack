@@ -1,6 +1,8 @@
 @import 'tailwindcss';
 @import '@everstack/tailwind-config';
 @import 'tw-animate-css';
+/* Shared pages live in admin-core; Tailwind only auto-scans this app. */
+@source '../../../../packages/admin-core/src';
 @plugin '@tailwindcss/typography';
 
 body {

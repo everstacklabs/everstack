@@ -10,6 +10,7 @@ import (
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
@@ -49,6 +50,10 @@ func ResolvedSandboxFromContext(ctx context.Context) (*sandbox.Instance, bool) {
 // via SSH signature / same-origin and prove tenant a different way.
 func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if retention.Enabled(r.Context()) {
+			writeJSONError(w, http.StatusForbidden, retention.ErrContentPersistence.Error())
+			return
+		}
 		if s.sandboxMgr == nil {
 			sandboxNotEnabled(w)
 			return
@@ -175,6 +180,10 @@ func (s *Server) sessionIDAvailableToTenant(ctx context.Context, sessionID, tena
 // Writes 401 or 404 and returns false on failure; 404 (not 403) so the
 // response does not confirm that another tenant's sandbox exists.
 func (s *Server) ownedSandboxHTTP(w http.ResponseWriter, r *http.Request, sandboxID string) (*sandbox.Instance, bool) {
+	if retention.Enabled(r.Context()) {
+		writeJSONError(w, http.StatusForbidden, retention.ErrContentPersistence.Error())
+		return nil, false
+	}
 	tenantID, ok := s.requireVerifiedTenantHTTP(w, r)
 	if !ok {
 		return nil, false

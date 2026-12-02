@@ -7,6 +7,7 @@ import {
   SettingsSSHKeysActions,
   SettingsMembersActions,
   SettingsGeneralActions,
+  SettingsGatewayActions,
 } from './settings'
 import { StorageActions } from './storage'
 import {
@@ -90,6 +91,7 @@ export const routeActions: RouteActions = {
   },
   '/settings': {
     '/general': SettingsGeneralActions,
+    '/gateway': SettingsGatewayActions,
     '/events': SettingsEventsActions,
     '/billing': SettingsBillingActions,
     '/integrations': IntegrationsActions,

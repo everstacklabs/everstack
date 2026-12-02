@@ -86,4 +86,3 @@ OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Bearer%20${KEY_PLACEHOLDER}`,
     },
   ]
 }
-

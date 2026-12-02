@@ -47,7 +47,7 @@ func WithCacheRevision(revision uint64, store func()) bool {
 }
 
 func CacheTTL(surfaces []string, ordinary time.Duration) time.Duration {
-	if surfaces != nil && ordinary > RestrictedCacheTTL {
+	if ordinary > RestrictedCacheTTL {
 		return RestrictedCacheTTL
 	}
 	return ordinary
