@@ -10,16 +10,25 @@ const { Button, InputWithIcon } = ui;
  */
 type ApiKeysTopbarState = {
   search: string;
-  /** Incremented on each Create click; the page opens the dialog on change. */
-  createRequest: number;
+  /**
+   * Set by Create and consumed by the page. A flag (not a counter) so a click
+   * made while a lazy route is still loading opens the form once it mounts.
+   */
+  createPending: boolean;
   setSearch: (search: string) => void;
   requestCreate: () => void;
+  takeCreateRequest: () => boolean;
 };
-export const useApiKeysTopbar = create<ApiKeysTopbarState>((set) => ({
+export const useApiKeysTopbar = create<ApiKeysTopbarState>((set, get) => ({
   search: "",
-  createRequest: 0,
+  createPending: false,
   setSearch: (search) => set({ search }),
-  requestCreate: () => set((s) => ({ createRequest: s.createRequest + 1 })),
+  requestCreate: () => set({ createPending: true }),
+  takeCreateRequest: () => {
+    const pending = get().createPending;
+    if (pending) set({ createPending: false });
+    return pending;
+  },
 }));
 
 export function ApiKeysSearch() {

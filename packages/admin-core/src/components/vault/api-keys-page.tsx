@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   create,
@@ -152,7 +152,7 @@ export function ApiKeysPage({
   });
   // Title, search and Create live in the app top bar (see api-keys-topbar).
   const search = useApiKeysTopbar((s) => s.search);
-  const createRequest = useApiKeysTopbar((s) => s.createRequest);
+  const createPending = useApiKeysTopbar((s) => s.createPending);
   const [editing, setEditing] = useState<ApiKey | "new" | null>(null);
   const [name, setName] = useState("");
   const [keyType, setKeyType] = useState(ApiKeyType.USER);
@@ -182,14 +182,14 @@ export function ApiKeysPage({
     setUserId("");
     setEditing(key);
   };
-  // Only clicks made while this page is mounted open the dialog.
-  const seenCreateRequest = useRef(createRequest);
+  // Consume Create clicks from the top bar, including one made while this
+  // route was still loading. Viewers who cannot manage keys never get the form.
   useEffect(() => {
-    if (createRequest === seenCreateRequest.current) return;
-    seenCreateRequest.current = createRequest;
-    if (canManage && !busy) open("new");
+    if (!createPending) return;
+    if (useApiKeysTopbar.getState().takeCreateRequest() && canManage && !busy)
+      open("new");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [createRequest]);
+  }, [createPending]);
   // Start each visit with an empty search.
   useEffect(() => () => useApiKeysTopbar.getState().setSearch(""), []);
   async function save() {

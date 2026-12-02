@@ -37,6 +37,17 @@ const existing = create(ApiKeySchema, {
   requestsMonth: 7n,
   permissions: { mode: ApiKeyPermissionMode.READ_ONLY },
 })
+const keyWith = (permissions: {
+  mode: ApiKeyPermissionMode
+  scopes?: string[]
+}) =>
+  create(ApiKeySchema, {
+    id: 'key-a',
+    name: 'Production',
+    sensitiveId: 'sk-...1234',
+    requestsMonth: 7n,
+    permissions,
+  })
 function setup(
   canManage = true,
   billing?: ReturnType<typeof billingFixture>,
@@ -84,6 +95,12 @@ const access = (resource: string, level: 'None' | 'Read' | 'Write') =>
     screen.getByRole('radiogroup', { name: `${resource} access` }),
   ).getByRole('radio', { name: level })
 describe('API key top bar controls', () => {
+  it('opens the form for a Create click made before the page mounted', async () => {
+    useApiKeysTopbar.getState().requestCreate()
+    setup()
+    expect(await screen.findByRole('button', { name: 'Create key' })).toBeTruthy()
+    expect(useApiKeysTopbar.getState().createPending).toBe(false)
+  })
   it('filters the list from the top bar search', async () => {
     setup()
     await screen.findByText('Production')
@@ -99,10 +116,7 @@ describe('API key permission matrix', () => {
     const client = setup(
       true,
       undefined,
-      create(ApiKeySchema, {
-        ...existing,
-        permissions: { mode: ApiKeyPermissionMode.ALL },
-      }),
+      keyWith({ mode: ApiKeyPermissionMode.ALL }),
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
     expect(access('Agents', 'Write').getAttribute('aria-checked')).toBe('true')
@@ -124,13 +138,10 @@ describe('API key permission matrix', () => {
     const client = setup(
       true,
       undefined,
-      create(ApiKeySchema, {
-        ...existing,
-        permissions: {
+      keyWith({
           mode: ApiKeyPermissionMode.RESTRICTED,
           scopes: ['observability.write'],
-        },
-      }),
+        }),
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
     expect(screen.getByText('Write without read')).toBeTruthy()
@@ -151,13 +162,10 @@ describe('API key permission matrix', () => {
     const client = setup(
       true,
       undefined,
-      create(ApiKeySchema, {
-        ...existing,
-        permissions: {
+      keyWith({
           mode: ApiKeyPermissionMode.RESTRICTED,
           scopes: ['inference.write'],
-        },
-      }),
+        }),
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
     fireEvent.click(profile('Restricted'))
