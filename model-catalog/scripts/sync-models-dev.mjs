@@ -160,6 +160,8 @@ const additions = {
     "anthropic.claude-opus-5",
     "xai.grok-4.6",
     "anthropic.claude-haiku-5-5",
+    "us.anthropic.claude-haiku-5-5",
+    "global.anthropic.claude-haiku-5-5",
     "anthropic.claude-fable-5-2",
     "us.anthropic.claude-fable-5-2",
     "global.anthropic.claude-fable-5-2",

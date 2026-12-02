@@ -2106,6 +2106,10 @@ providers:
                 - text
                 - image
                 - pdf
+              long_context_cache_multiplier: 5
+              long_context_input_multiplier: 5
+              long_context_output_multiplier: 5
+              long_context_threshold_tokens: 100000
               max_output_tokens: 128000
               max_tokens: 1000000
               name: anthropic.claude-haiku-5-5
@@ -2586,6 +2590,49 @@ providers:
                 - thinking_toggle
                 - thinking_budget
               variants: []
+            - added_in_version: 2.14.0
+              cache_read_cost_per_1k: 1e-05
+              cache_write_cost_per_1k: 0.000125
+              canonical_model_id: aws-bedrock/global.anthropic.claude-haiku-5-5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+              display_name: Claude Haiku 5.5 (Global) (Bedrock)
+              input_cost_per_1k: 0.0001
+              input_modalities:
+                - text
+                - image
+                - pdf
+              long_context_cache_multiplier: 5
+              long_context_input_multiplier: 5
+              long_context_output_multiplier: 5
+              long_context_threshold_tokens: 100000
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: global.anthropic.claude-haiku-5-5
+              output_cost_per_1k: 0.0005
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aws-bedrock
+              release_date: "2026-10-07"
+              status: stable
+              structured_output: false
+              unsupported_parameters:
+                - temperature
+                - top_p
+                - top_k
+                - thinking_budget
+              variants: []
             - added_in_version: 2.12.0
               cache_read_cost_per_1k: 0.0002
               cache_write_cost_per_1k: 0.005
@@ -2906,6 +2953,49 @@ providers:
                 - top_p
                 - top_k
                 - thinking_toggle
+                - thinking_budget
+              variants: []
+            - added_in_version: 2.14.0
+              cache_read_cost_per_1k: 1.1e-05
+              cache_write_cost_per_1k: 0.0001375
+              canonical_model_id: aws-bedrock/us.anthropic.claude-haiku-5-5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+              display_name: Claude Haiku 5.5 (US) (Bedrock)
+              input_cost_per_1k: 0.00011
+              input_modalities:
+                - text
+                - image
+                - pdf
+              long_context_cache_multiplier: 5
+              long_context_input_multiplier: 5
+              long_context_output_multiplier: 5
+              long_context_threshold_tokens: 100000
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: us.anthropic.claude-haiku-5-5
+              output_cost_per_1k: 0.00055
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aws-bedrock
+              release_date: "2026-10-07"
+              status: stable
+              structured_output: false
+              unsupported_parameters:
+                - temperature
+                - top_p
+                - top_k
                 - thinking_budget
               variants: []
             - added_in_version: 2.12.0
@@ -38803,6 +38893,10 @@ providers:
                 - text
                 - image
                 - pdf
+              long_context_cache_multiplier: 5
+              long_context_input_multiplier: 5
+              long_context_output_multiplier: 5
+              long_context_threshold_tokens: 100000
               max_output_tokens: 128000
               max_tokens: 1000000
               name: claude-haiku-5-5@default

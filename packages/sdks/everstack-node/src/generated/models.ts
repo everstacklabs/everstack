@@ -1,7 +1,7 @@
 // AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 // Generated from model-catalog/providers
-// Catalog version: 2.13.0
-// Catalog generated: 2026-11-26T13:39:31Z
+// Catalog version: 2.14.0
+// Catalog generated: 2026-12-02T10:52:10Z
 
 /* eslint-disable */
 
@@ -67,6 +67,7 @@ export type AwsBedrockModel =
   | "@aws-bedrock/anthropic.claude-sonnet-5"
   | "@aws-bedrock/deepseek.v3.2"
   | "@aws-bedrock/global.anthropic.claude-fable-5-2"
+  | "@aws-bedrock/global.anthropic.claude-haiku-5-5"
   | "@aws-bedrock/global.moonshotai.kimi-k3.1"
   | "@aws-bedrock/global.openai.gpt-6.1-terra"
   | "@aws-bedrock/global.openai.gpt-6.2-astra"
@@ -76,6 +77,7 @@ export type AwsBedrockModel =
   | "@aws-bedrock/mistral.mistral-large-2407-v1:0"
   | "@aws-bedrock/mistral.mistral-large-3-675b-instruct"
   | "@aws-bedrock/us.anthropic.claude-fable-5-2"
+  | "@aws-bedrock/us.anthropic.claude-haiku-5-5"
   | "@aws-bedrock/us.moonshotai.kimi-k3.1"
   | "@aws-bedrock/us.openai.gpt-6.1-terra"
   | "@aws-bedrock/us.openai.gpt-6.2-astra"
@@ -1251,6 +1253,7 @@ export const allModels: readonly AllModels[] = [
   "@aws-bedrock/anthropic.claude-sonnet-5",
   "@aws-bedrock/deepseek.v3.2",
   "@aws-bedrock/global.anthropic.claude-fable-5-2",
+  "@aws-bedrock/global.anthropic.claude-haiku-5-5",
   "@aws-bedrock/global.moonshotai.kimi-k3.1",
   "@aws-bedrock/global.openai.gpt-6.1-terra",
   "@aws-bedrock/global.openai.gpt-6.2-astra",
@@ -1260,6 +1263,7 @@ export const allModels: readonly AllModels[] = [
   "@aws-bedrock/mistral.mistral-large-2407-v1:0",
   "@aws-bedrock/mistral.mistral-large-3-675b-instruct",
   "@aws-bedrock/us.anthropic.claude-fable-5-2",
+  "@aws-bedrock/us.anthropic.claude-haiku-5-5",
   "@aws-bedrock/us.moonshotai.kimi-k3.1",
   "@aws-bedrock/us.openai.gpt-6.1-terra",
   "@aws-bedrock/us.openai.gpt-6.2-astra",
@@ -2614,6 +2618,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@aws-bedrock/global.anthropic.claude-haiku-5-5" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "global.anthropic.claude-haiku-5-5",
+    displayName: "Claude Haiku 5.5 (Global) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
     id: "@aws-bedrock/global.moonshotai.kimi-k3.1" as AllModels,
     provider: "aws-bedrock" as Provider,
     model: "global.moonshotai.kimi-k3.1",
@@ -2690,6 +2703,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "aws-bedrock" as Provider,
     model: "us.anthropic.claude-fable-5-2",
     displayName: "Claude Fable 5.2 (US) (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@aws-bedrock/us.anthropic.claude-haiku-5-5" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "us.anthropic.claude-haiku-5-5",
+    displayName: "Claude Haiku 5.5 (US) (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 1000000,
     status: "stable" as Status,
