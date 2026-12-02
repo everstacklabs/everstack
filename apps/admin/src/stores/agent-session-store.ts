@@ -234,6 +234,12 @@ export interface ToolResultCacheEntry {
   sandboxParentDurationMs?: number
 }
 
+export type PendingApproval = {
+  reviewId: string
+  turnNumber: number
+  toolCalls: NonNullable<AgentStreamEvent['pendingToolCalls']>
+}
+
 interface SessionEntry {
   events: AgentStreamEvent[]
   toolResultsCache: Record<string, ToolResultCacheEntry>
@@ -256,6 +262,8 @@ interface SessionEntry {
   ttsEnabled: boolean
   sttRecording: boolean
   selectedVoiceProfileId: string | null
+  /** Current stream-confirmed approval request. Cleared only by a resolved/cancelled event. */
+  pendingApproval: PendingApproval | null
 }
 
 /** Mutable dedup Sets stored outside Zustand to avoid O(N) cloning per event. */
@@ -370,7 +378,31 @@ function createDefaultEntry(): SessionEntry {
     ttsEnabled: false,
     sttRecording: false,
     selectedVoiceProfileId: null,
+    pendingApproval: null,
   }
+}
+
+export function pendingApprovalFromEvents(
+  events: AgentStreamEvent[],
+): PendingApproval | null {
+  let pending: PendingApproval | null = null
+  for (const event of events) {
+    if (event.type === 'approval.requested' && event.reviewId) {
+      pending = {
+        reviewId: event.reviewId,
+        turnNumber: event.turnNumber,
+        toolCalls: event.pendingToolCalls ?? [],
+      }
+    } else if (
+      (event.type === 'approval.resolved' ||
+        event.type === 'approval.cancelled') &&
+      pending &&
+      event.reviewId === pending.reviewId
+    ) {
+      pending = null
+    }
+  }
+  return pending
 }
 
 function ensureEntry(
@@ -461,12 +493,27 @@ function flushEventBatch(
     let browserStreamActive = entry.browserStreamActive
     let browserStreamSessionId = entry.browserStreamSessionId
     let browserScreenshotBase64 = entry.browserScreenshotBase64
+    let pendingApproval = entry.pendingApproval
     for (const evt of batch) {
       const updated = appendEvent(sessionId, entry, evt)
       if (updated !== entry) {
         entry = updated
         changed = true
         if (evt.turnNumber > maxTurn) maxTurn = evt.turnNumber
+        if (evt.type === 'approval.requested' && evt.reviewId) {
+          pendingApproval = {
+            reviewId: evt.reviewId,
+            turnNumber: evt.turnNumber,
+            toolCalls: evt.pendingToolCalls ?? [],
+          }
+        } else if (
+          (evt.type === 'approval.resolved' ||
+            evt.type === 'approval.cancelled') &&
+          pendingApproval &&
+          evt.reviewId === pendingApproval.reviewId
+        ) {
+          pendingApproval = null
+        }
         if (
           evt.type === 'sandbox.port.expose' &&
           evt.data?.url &&
@@ -515,6 +562,7 @@ function flushEventBatch(
       browserScreenshotBase64,
       lastActiveAt: Date.now(),
       lastTurnNumber: maxTurn,
+      pendingApproval,
     }
     scheduleSessionSnapshotPersist(sessionId, updatedEntry)
 
@@ -1309,6 +1357,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
               ...(snapshot.exposedURLs ?? {}),
             },
             lastActiveAt: snapshot.updatedAt ?? Date.now(),
+            pendingApproval: pendingApprovalFromEvents(freshEvents),
           }
 
           return {

@@ -2517,11 +2517,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		MaxSteps:           maxSteps,
 	}
 
-	// Parse HITL config from agent definition
-	hitlConfig := agentrt.ParseHITLConfig(agentConfig)
-	if hitlConfig != nil {
-		loopInput.HITLConfig = hitlConfig
-	}
+	// Platform mutation tools are always human-gated in interactive admin
+	// chat, even when the agent definition has no explicit HITL config.
+	hitlConfig := agentrt.MergeBuiltinApprovals(agentrt.ParseHITLConfig(agentConfig))
+	loopInput.HITLConfig = hitlConfig
 
 	// Parse fallback config and API type from agent definition.
 	// If agent has no per-agent fallback, inherit from gateway config.
@@ -2667,7 +2666,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	// Always create interceptor — at minimum, create_workflow is always registered.
 	var interceptor *agenttools.ToolInterceptor
 	{
-		interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
+		interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop()).AllowApprovalTools()
 
 		// Register spawn handler
 		if spawnConfig.Enabled {
@@ -3250,7 +3249,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	// Ensure an interceptor exists for ask_user (create one if needed)
 	if loopInput.Interceptor == nil {
-		loopInput.Interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
+		loopInput.Interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop()).AllowApprovalTools()
 	}
 
 	// Wire parent emitter into handlers now that we have it
@@ -3601,6 +3600,16 @@ func (s *Server) SubmitReview(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeInternal, errors.New("agent session manager not initialized"))
 	}
 
+	var action string
+	switch req.Msg.GetAction() {
+	case agentspb.ApprovalAction_APPROVAL_ACTION_APPROVE:
+		action = "approve"
+	case agentspb.ApprovalAction_APPROVAL_ACTION_DENY:
+		action = "deny"
+	default:
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("action must be approve or deny"))
+	}
+
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
 		return nil, err
@@ -3609,17 +3618,17 @@ func (s *Server) SubmitReview(ctx context.Context, req *connect.Request[agentspb
 		return nil, err
 	}
 
-	action := "approve"
-	if req.Msg.GetAction() == agentspb.ApprovalAction_APPROVAL_ACTION_DENY {
-		action = "deny"
-	}
-
 	// Build per-tool decisions if provided
 	var perToolDecisions []agentrt.PerToolDecision
 	for _, d := range req.Msg.GetDecisions() {
-		ptAction := "approve"
-		if d.GetAction() == agentspb.ApprovalAction_APPROVAL_ACTION_DENY {
+		var ptAction string
+		switch d.GetAction() {
+		case agentspb.ApprovalAction_APPROVAL_ACTION_APPROVE:
+			ptAction = "approve"
+		case agentspb.ApprovalAction_APPROVAL_ACTION_DENY:
 			ptAction = "deny"
+		default:
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("tool decision action must be approve or deny"))
 		}
 		perToolDecisions = append(perToolDecisions, agentrt.PerToolDecision{
 			ToolCallID: d.GetToolCallId(),

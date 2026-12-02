@@ -1829,6 +1829,18 @@ func (g *GrpcServer) ListAgentTriggers(ctx context.Context, req *agentspb.ListAg
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) ListWorkflowTriggers(ctx context.Context, req *agentspb.ListWorkflowTriggersRequest) (*agentspb.ListWorkflowTriggersResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	cReq := &connect.Request[agentspb.ListWorkflowTriggersRequest]{Msg: req}
+	resp, err := g.base.ListWorkflowTriggers(ctx, cReq)
+	if err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	return resp.Msg, nil
+}
+
 func (g *GrpcServer) GetAgentTrigger(ctx context.Context, req *agentspb.GetAgentTriggerRequest) (*agentspb.GetAgentTriggerResponse, error) {
 	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)

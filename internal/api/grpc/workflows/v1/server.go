@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
+	"github.com/everstacklabs/everstack/internal/workflows/engine/executors"
 	workflowspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1/workflowsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -51,6 +52,10 @@ type Server struct {
 	// startup because the workflow server is constructed earlier in start_api.
 	sandboxManager *sandbox.SandboxManager
 	browserPool    *browserpool.Pool
+
+	// Notifier is optional. Channel-target notify nodes fail clearly until it
+	// is wired; webhook targets remain available.
+	notifier executors.Notifier
 }
 
 type GrpcServer struct {
@@ -96,6 +101,11 @@ func (s *Server) SetSandboxManager(manager *sandbox.SandboxManager) {
 // SetBrowserPool enables tenant-isolated hosted browsers for agent nodes.
 func (s *Server) SetBrowserPool(pool *browserpool.Pool) {
 	s.browserPool = pool
+}
+
+// SetNotifier enables channel-target notify workflow nodes.
+func (s *Server) SetNotifier(notifier executors.Notifier) {
+	s.notifier = notifier
 }
 
 func CreateClassicServer() workflowspb.WorkflowsServiceServer {

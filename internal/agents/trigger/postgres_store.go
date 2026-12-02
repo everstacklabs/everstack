@@ -141,6 +141,15 @@ func (s *PostgresStore) ListTriggers(ctx context.Context, agentID, tenantID stri
 	return materializeTriggers(rows), nil
 }
 
+func (s *PostgresStore) ListTriggersByWorkflow(ctx context.Context, workflowID, tenantID string) ([]*Trigger, error) {
+	var rows []postgresTriggerRow
+	q := `SELECT * FROM agent_triggers WHERE workflow_id = $1 AND tenant_id = $2 ORDER BY created_at DESC`
+	if err := s.db.SelectContext(ctx, &rows, q, workflowID, tenantID); err != nil {
+		return nil, fmt.Errorf("list workflow triggers: %w", err)
+	}
+	return materializeTriggers(rows), nil
+}
+
 func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
 	q := `
 		UPDATE agent_triggers SET
@@ -157,15 +166,16 @@ func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
 			retry_delay_seconds = $12,
 			timeout_seconds = $13,
 			max_concurrent = $14,
+			workflow_id = NULLIF($15, '')::UUID,
 			updated_at = NOW()
-		WHERE id = $1 AND tenant_id = $15
+		WHERE id = $1 AND tenant_id = $16
 		RETURNING updated_at`
 	return s.db.QueryRowxContext(ctx, q,
 		t.ID, t.Name, t.Enabled,
 		t.CronExpression, t.CronTimezone,
 		t.WebhookPath,
 		t.EventSourceAgentID, t.EventType, t.EventFilter,
-		t.InputTemplate, t.MaxRetries, t.RetryDelaySeconds, t.TimeoutSeconds, t.MaxConcurrent,
+		t.InputTemplate, t.MaxRetries, t.RetryDelaySeconds, t.TimeoutSeconds, t.MaxConcurrent, t.WorkflowID,
 		t.TenantID,
 	).Scan(&t.UpdatedAt)
 }
@@ -303,7 +313,12 @@ func (s *PostgresStore) ListExecutions(ctx context.Context, triggerID, tenantID 
 
 func (s *PostgresStore) CountRunningExecutions(ctx context.Context, triggerID string) (int, error) {
 	var count int
-	q := `SELECT COUNT(*) FROM agent_trigger_executions WHERE trigger_id = $1 AND status IN ('pending', 'running')`
+	q := `SELECT COUNT(*)
+		FROM agent_trigger_executions e
+		JOIN agent_triggers t ON t.id = e.trigger_id
+		WHERE e.trigger_id = $1
+		  AND e.status IN ('pending', 'running')
+		  AND e.started_at >= NOW() - (COALESCE(t.timeout_seconds, 300) + 60) * INTERVAL '1 second'`
 	if err := s.db.GetContext(ctx, &count, q, triggerID); err != nil {
 		return 0, fmt.Errorf("count running executions: %w", err)
 	}

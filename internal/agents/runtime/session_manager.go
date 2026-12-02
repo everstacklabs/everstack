@@ -315,6 +315,11 @@ func (m *SessionManager) PrepareSession(
 		input.DecisionCh = decisionCh      // loop reads here (receive-only view)
 		runner.approvalRecvCh = approvalCh // approval handler reads requests
 		runner.loopDecisionCh = decisionCh // approval handler forwards decisions
+		input.ApprovalTimeout = func(reviewID string) {
+			expireCtx, cancel := context.WithTimeout(bgCtxForTenant(runner.tenantSchema), 5*time.Second)
+			defer cancel()
+			m.expireApprovalReview(expireCtx, reviewID, tenantID, sessionID)
+		}
 	}
 
 	// Wire user input (ask_user) channels — always created so the ask_user
@@ -776,6 +781,32 @@ func (m *SessionManager) approvalHandler(ctx context.Context, sessionID string, 
 	}
 }
 
+func (m *SessionManager) expireApprovalReview(ctx context.Context, reviewID, tenantID, sessionID string) {
+	m.mu.Lock()
+	delete(m.approvals, reviewID)
+	m.mu.Unlock()
+
+	if m.db == nil {
+		return
+	}
+
+	if _, err := m.db.ExecContext(ctx,
+		`UPDATE agent_approval_reviews
+		 SET status = 'expired', resolved_at = NOW(), resolution_reason = 'approval_timeout'
+		 WHERE id = $1 AND tenant_id = $2 AND status = 'pending'`,
+		reviewID, tenantID); err != nil {
+		logger.WithFields("review_id", reviewID, "tenant_id", tenantID, "error", err.Error()).
+			Warn("session_manager: failed to expire timed-out approval review")
+	}
+	if _, err := m.db.ExecContext(ctx,
+		`UPDATE agent_sessions SET status = 'running'
+		 WHERE id = $1 AND tenant_id = $2 AND status = 'waiting_for_approval'`,
+		sessionID, tenantID); err != nil {
+		logger.WithFields("session_id", sessionID, "tenant_id", tenantID, "error", err.Error()).
+			Warn("session_manager: failed to resume session after approval timeout")
+	}
+}
+
 // handleApprovalRequest persists a review via CQRS and registers an in-memory gate.
 func (m *SessionManager) handleApprovalRequest(ctx context.Context, req ApprovalRequest) {
 	// Serialize tool calls to JSON for CQRS command
@@ -883,6 +914,9 @@ func (m *SessionManager) SubmitReview(ctx context.Context, reviewID, tenantID st
 	}
 	if tenantID == "" {
 		return fmt.Errorf("review %s: tenant context required", reviewID)
+	}
+	if decision.Action != "approve" && decision.Action != "deny" {
+		return fmt.Errorf("review %s: action must be approve or deny", reviewID)
 	}
 
 	// Step 1: DB gate — atomic update acts as linearization point
