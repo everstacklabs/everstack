@@ -168,7 +168,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 
 	// Build dynamic WHERE clause — tenant predicate is mandatory.
 	listTenantClause, listTenantArgs := tenantBridgeFilter(tenantID)
-	whereConditions := []string{listTenantClause}
+	whereConditions := []string{listTenantClause, HeartbeatExclusionSQL}
 	args := append([]interface{}{}, listTenantArgs...)
 
 	// Fold tenant semantic mappings into the coalesce for each typed field, so a

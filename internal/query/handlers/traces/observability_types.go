@@ -86,7 +86,7 @@ type MetricsBreakdownResult struct {
 	TotalGroups uint64                      `json:"total_groups"`
 }
 
-// SessionReadModel represents a row from the trace_sessions table
+// SessionReadModel represents a live aggregation of request samples by session
 type SessionReadModel struct {
 	TenantID          string    `json:"tenant_id"`
 	SessionID         string    `json:"session_id"`
@@ -102,13 +102,13 @@ type SessionReadModel struct {
 	Models            []string  `json:"models"`
 	Tags              []string  `json:"tags"`
 	Environment       string    `json:"environment"`
-	// Kinds is the set of execution kinds present in the session (e.g.
-	// ["agent"], ["workflow", "llm"], ["sandbox"]), derived from each trace's
-	// root span so the Sessions view can show what a session actually is.
+	// Kinds is the set of Metrics execution kinds present in the session
+	// (for example, agent, workflow, gateway, sandbox, llm or other),
+	// classified from each request sample's spans.
 	Kinds []string `json:"kinds"`
 }
 
-// UserReadModel represents a row from the trace_users table
+// UserReadModel represents a live aggregation of request samples by user
 type UserReadModel struct {
 	TenantID     string    `json:"tenant_id"`
 	UserID       string    `json:"user_id"`
