@@ -110,6 +110,7 @@ const (
 	KindFirstSeen  = "first_seen"
 	KindRegressed  = "regressed"
 	KindGitHub     = "github"
+	KindAlert      = "alert"
 )
 
 // MaxTimeline caps the timeline a detail returns.
@@ -129,7 +130,9 @@ type TimelineEntry struct {
 	CommentID    string
 	// URL is the GitHub issue or pull request, for KindGitHub.
 	URL string
-	At  time.Time
+	// AlertRuleName is the rule that sent a notification, for KindAlert.
+	AlertRuleName string
+	At            time.Time
 	// Editable: the caller may edit or delete it. CanEdit: the caller may
 	// edit the body (the author only).
 	Editable bool
@@ -200,6 +203,8 @@ func activityKind(action string) string {
 		return KindLabel
 	case ActionGitHubCreated, ActionGitHubLinked, ActionGitHubUnlinked:
 		return KindGitHub
+	case ActionAlertNew, ActionAlertRegressed, ActionAlertSpike:
+		return KindAlert
 	default:
 		return KindStatus
 	}
@@ -239,6 +244,8 @@ func buildTimeline(acts []IssueActivity, comments []Comment, firstSeen time.Time
 			}
 		case KindGitHub:
 			e.Action, e.URL = strings.TrimPrefix(a.Action, "github_"), a.Note
+		case KindAlert:
+			e.Action, e.AlertRuleName = strings.TrimPrefix(a.Action, "alert_"), a.Note
 		default:
 			e.Action, e.FromStatus, e.ToStatus = a.Action, a.FromStatus, a.ToStatus
 		}

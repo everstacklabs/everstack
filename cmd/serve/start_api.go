@@ -104,6 +104,7 @@ import (
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/interop"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
+	issuealertspkg "github.com/everstacklabs/everstack/internal/issues/issuealerts"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -3335,6 +3336,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr, alertDashboardURL)
 		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
 
+		// The alerts feature check. Applied inside the handlers with
+		// CheckWithPlan (as custom dashboards do), not as a service
+		// interceptor: those run before the caller is authenticated, so a
+		// Cloud plan check there would see no tenant. On managed gateways
+		// the tenant's Cloud plan decides; elsewhere the gateway license.
+		alertsGate := grpcmw.NewFeatureGateInterceptor(
+			enterprise.LicenseMonitorFromContext(ctx),
+			"alerts",
+			"Alerts",
+			enterprise.Edition(),
+		)
+		tenantAlerts := alertpkg.GateFromCheck(alertsGate.CheckWithPlan)
+		alertEvaluator.SetGate(tenantAlerts)
 		go func() {
 			if err := alertEvaluator.Start(ctx); err != nil {
 				logger.WithError(err).Error("alerts: failed to start evaluator")
@@ -3342,12 +3356,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}()
 
 		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
-		alertsServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
-			enterprise.LicenseMonitorFromContext(ctx),
-			"alerts",
-			"Alerts",
-			enterprise.Edition(),
-		))
+		alertsServer.SetFeatureGate(alertsGate.CheckWithPlan)
 		if err := apis.RegisterService(ctx, alertsServer); err != nil {
 			logger.WithError(err).Warn("alerts: failed to register alerts service")
 		}
@@ -3356,6 +3365,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Wire regression detection → alert system
 		if evalRunner != nil {
 			regNotifier := evalrunner.NewAlertRegressionNotifier(alertStore, alertNotifier)
+			regNotifier.SetGate(tenantAlerts)
 			evalRunner.SetRegressionNotifier(regNotifier)
 			logger.Info("alerts: eval regression notifier wired")
 		}
@@ -3394,6 +3404,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			} else {
 				logger.Info("issues: error-tracking service initialized")
 			}
+
+			// Issue alerts (issue.new, issue.regressed, issue.spike): a
+			// leader-elected loop keeps the first-seen registry and sends
+			// the notifications, per tenant with the alerts feature. Links
+			// follow the GitHub issue rule: the self-hosted console URL,
+			// none on managed gateways.
+			issueAlerts := issuealertspkg.New(agentsDB, issuesSvc, alertStore, alertNotifier,
+				tenantAlerts,
+				issuepkg.NormalizeConsoleURL(issuesConsoleURL(config)))
+			go issueAlerts.Run(ctx)
 		}
 	}
 
