@@ -24,16 +24,23 @@ monitor its activity, and revoke access independently.
 
 - **All** preserves existing key access, subject to tenant and resource
   authorization.
-- **Read Only** allows supported read operations. It cannot run inference or
+- **Read only** allows supported read operations. It cannot run inference or
   mutate resources.
-- **Restricted** starts with no access. Enable individual read or write
-  permissions for the resources the application needs. Write does not imply
-  read.
+- **Restricted** grants only the access you choose, resource by resource.
 
-For a chat-only application, select **Restricted**, enable **Inference: Write**,
-and optionally **Model catalog: Read**. Restricted keys cannot create, edit, or
-revoke platform API keys. Some administrative operations are available only to
-All keys or authenticated dashboard users.
+Below the profiles, every resource (Inference, Agents, Sandboxes, Memory,
+Storage, Observability, and so on) has its own **None**, **Read**, or **Write**
+setting. The matrix always shows the access the selected profile grants.
+Changing any row switches the key to **Restricted**, starting from that access.
+**Write** grants both read and write for resources that support both, because
+the gateway never infers read from write. Model catalog and API key metadata
+are read-only. Inference, telemetry ingestion, and agent-to-agent calls are
+write-only.
+
+For a chat-only application, select **Restricted**, set **Inference** to
+**Write**, and optionally set **Model catalog** to **Read**. Restricted keys
+cannot create, edit, or revoke platform API keys. Some administrative
+operations are available only to All keys or authenticated dashboard users.
 
 Owners and admins can change a key's name and permissions from **Details**.
 Policy changes can take up to 30 seconds to reach another gateway replica.
