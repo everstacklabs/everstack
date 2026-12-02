@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 // ExecutionMode represents how a function is executed.
@@ -126,6 +129,12 @@ func (r *Registry) Executor(mode ExecutionMode) Executor {
 
 // Execute routes the tool call to the appropriate executor.
 func (r *Registry) Execute(ctx context.Context, execCtx *ExecutionContext, config *FunctionConfig, toolCall *ToolCall) (*ToolResult, error) {
+	if execCtx != nil && execCtx.TenantID != "" {
+		ctx = contextkeys.WithTenantID(ctx, execCtx.TenantID)
+	}
+	if retention.Enabled(ctx) {
+		return nil, retention.ErrContentPersistence
+	}
 	r.mu.RLock()
 	executor, ok := r.executors[config.Mode]
 	r.mu.RUnlock()

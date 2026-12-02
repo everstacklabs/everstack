@@ -1,3 +1,4 @@
+import { isSpanError } from '@/utils/span-status'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useEffect, useRef, useState } from 'react'
 import { streamTraces } from '@/server/traces'
@@ -449,9 +450,9 @@ function Traces() {
     // errorCount includes non-critical errors (like cache misses) which shouldn't mark the trace as failed
     return {
       total: sortedTraces.length,
-      success: sortedTraces.filter((t) => t.status?.toUpperCase() !== 'ERROR')
+      success: sortedTraces.filter((t) => !isSpanError(t.status))
         .length,
-      error: sortedTraces.filter((t) => t.status?.toUpperCase() === 'ERROR')
+      error: sortedTraces.filter((t) => isSpanError(t.status))
         .length,
     }
   }, [sortedTraces])

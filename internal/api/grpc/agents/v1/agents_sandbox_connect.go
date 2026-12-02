@@ -417,6 +417,7 @@ func (s *Server) createSandboxAsync(
 	}
 
 	instCfg := sandbox.InstanceConfig{
+		OwnerRunID:        uuid.NewString(),
 		Image:             cfg.Image,
 		CPULimit:          cfg.CPULimit,
 		MemoryMB:          cfg.MemoryMB,

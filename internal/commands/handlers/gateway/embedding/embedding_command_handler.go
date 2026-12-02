@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
+	"github.com/google/uuid"
 )
 
 // EmbeddingCommandHandler handles embedding generation commands.
@@ -63,7 +64,7 @@ func (h *EmbeddingCommandHandler) Handle(ctx context.Context, cmd commands.Comma
 		"started_at":      now.Format(time.RFC3339),
 	}
 
-	requestStartedData, _ := json.Marshal(requestStartedPayload)
+	requestStartedData, _ := json.Marshal(retention.EventMetadata(ctx, requestStartedPayload))
 	events = append(events, database.Event{
 		ID:        uuid.New().String(),
 		Type:      "embedding.request.started",
@@ -74,6 +75,9 @@ func (h *EmbeddingCommandHandler) Handle(ctx context.Context, cmd commands.Comma
 
 	// 2. Individual input processing events
 	for i, input := range embeddingCmd.Input {
+		if retention.Enabled(ctx) {
+			break
+		}
 		inputPayload := map[string]interface{}{
 			"request_id":     embeddingCmd.ID,
 			"input_index":    i,
@@ -83,7 +87,7 @@ func (h *EmbeddingCommandHandler) Handle(ctx context.Context, cmd commands.Comma
 			"timestamp":      now.Format(time.RFC3339),
 		}
 
-		inputData, _ := json.Marshal(inputPayload)
+		inputData, _ := json.Marshal(retention.EventMetadata(ctx, inputPayload))
 		events = append(events, database.Event{
 			ID:        uuid.New().String(),
 			Type:      "embedding.input.processed",
@@ -103,7 +107,7 @@ func (h *EmbeddingCommandHandler) Handle(ctx context.Context, cmd commands.Comma
 		"timestamp":       now.Format(time.RFC3339),
 	}
 
-	modelSelectionData, _ := json.Marshal(modelSelectionPayload)
+	modelSelectionData, _ := json.Marshal(retention.EventMetadata(ctx, modelSelectionPayload))
 	events = append(events, database.Event{
 		ID:        uuid.New().String(),
 		Type:      "model.selection.requested",

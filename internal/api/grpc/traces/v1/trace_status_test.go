@@ -66,3 +66,29 @@ func TestTraceErrorCountIsPreserved(t *testing.T) {
 		t.Fatalf("status = %q, want error", got.GetStatus())
 	}
 }
+
+func TestProtoSpansCanonicalizeStoredStatus(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"Ok", "OK"}, {"STATUS_CODE_OK", "OK"}, {"Error", "ERROR"},
+		{"status_code_error", "ERROR"}, {"Unset", "UNSET"}, {"", "UNSET"},
+	} {
+		span := query.SpanReadModel{SpanID: "span", StatusCode: tc.input}
+		if got := toProtoSpan(&span).StatusCode; got != tc.want {
+			t.Fatalf("status %q became %q, want %q", tc.input, got, tc.want)
+		}
+		if got := toProtoSpanTreeNode(&query.SpanTreeNode{Span: span}).Span.StatusCode; got != tc.want {
+			t.Fatalf("tree status = %q", got)
+		}
+	}
+}
+
+func TestRichTraceCoalescesSessionAndUserAliases(t *testing.T) {
+	for _, sessionKey := range []string{"trace.session_id", "agent.session.id", "gen_ai.conversation.id", "session.id", "session_id"} {
+		for _, userKey := range []string{"trace.user_id", "user.id", "user_id"} {
+			got := transformToRichTrace("trace", []query.SpanReadModel{{SpanID: "root", SpanAttributes: map[string]string{sessionKey: "session", userKey: "user"}}})
+			if got.GetSessionId() != "session" || got.GetUserId() != "user" {
+				t.Fatalf("aliases %s, %s: session=%q user=%q", sessionKey, userKey, got.GetSessionId(), got.GetUserId())
+			}
+		}
+	}
+}

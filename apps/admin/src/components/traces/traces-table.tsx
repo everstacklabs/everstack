@@ -1,3 +1,4 @@
+import { isSpanError } from '@/utils/span-status'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
@@ -780,11 +781,11 @@ export const TracesTable = ({
             sizing: 'fixed',
             kind: 'status',
             align: 'center',
-            tooltip: (trace) => trace.status?.toUpperCase() === 'ERROR' ? 'Error' : 'OK',
+            tooltip: (trace) => isSpanError(trace.status) ? 'Error' : 'OK',
             render: (trace: Trace) => {
                 // Determine error status based on root span status only
                 // errorCount includes non-critical errors (like cache misses) which shouldn't mark the trace as failed
-                const isError = trace.status?.toUpperCase() === 'ERROR'
+                const isError = isSpanError(trace.status)
                 return (
                     <div className='flex items-center justify-center'>
                         <span

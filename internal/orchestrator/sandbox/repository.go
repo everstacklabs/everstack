@@ -23,6 +23,7 @@ import (
 	"time"
 
 	runtimesandbox "github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/recovery"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -549,6 +550,8 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    desired_state       = nxt.eff,
 		    container_id        = $5,
 		    agent_target        = $6,
+		    config              = CASE WHEN si.lifecycle_state IN ('creating', 'reviving') AND $2::text = 'running'
+		                               THEN COALESCE($15::jsonb, si.config) ELSE si.config END,
 		    error               = $7,
 		    reconcile_after     = CASE WHEN nxt.state <> $2::text THEN NOW() ELSE $8 END,
 		    workspace_snapshot_ref = $9,
@@ -597,6 +600,22 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 	}
 	if err != nil {
 		return fmt.Errorf("ApplyTransition: %w", err)
+	}
+	// Provisioning and its successful-work meter commit with the lifecycle
+	// lease. A stale executor cannot complete or bill a second restore.
+	var recoveryConfig runtimesandbox.InstanceConfig
+	if json.Unmarshal(next.Config, &recoveryConfig) == nil && recoveryConfig.ProvisioningOperationID != "" {
+		if next.LifecycleState == StateRunning {
+			_, err = tx.ExecContext(ctx, `WITH completed AS (
+ UPDATE sandbox_checkpoint_operations SET state='completed',updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND child_sandbox_id=$3 AND state='queued' RETURNING id,tenant_id,kind,reserved_bytes)
+ INSERT INTO sandbox_recovery_usage(operation_id,tenant_id,meter,quantity,price_version)
+ SELECT id,tenant_id,'restored_bytes',reserved_bytes,$4 FROM completed WHERE kind='restore' ON CONFLICT DO NOTHING`, recoveryConfig.ProvisioningOperationID, next.TenantID, next.ID, recovery.PriceVersion)
+		} else if committedState == StateError || committedState == StateTerminated {
+			_, err = tx.ExecContext(ctx, `UPDATE sandbox_checkpoint_operations SET state='failed',updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND child_sandbox_id=$3 AND state='queued'`, recoveryConfig.ProvisioningOperationID, next.TenantID, next.ID)
+		}
+		if err != nil {
+			return fmt.Errorf("ApplyTransition: recovery operation: %w", err)
+		}
 	}
 
 	// Issue-9: derive agent lifecycle from sandbox lifecycle. Best-

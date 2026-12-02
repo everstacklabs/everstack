@@ -54,3 +54,12 @@ describe('countSpanNodes', () => {
     expect(countSpanNodes(null)).toBe(0)
   })
 })
+
+it('preserves orphan subtrees under an invisible forest container', () => {
+  const forest = node('', [node('first'), node('orphan', [node('leaf')])])
+  expect(flattenSpanTree(forest, new Map()).map((row) => [row.spanId, row.depth])).toEqual([
+    ['first', 0], ['orphan', 0], ['leaf', 1],
+  ])
+  expect(countSpanNodes(forest)).toBe(3)
+  expect(flattenSpanTree(forest, new Map([['orphan', false]])).map((row) => row.spanId)).toEqual(['first', 'orphan'])
+})

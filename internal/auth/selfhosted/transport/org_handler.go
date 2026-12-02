@@ -901,3 +901,15 @@ func protoWsRoleToDomain(role orgv1.WorkspaceMemberRole) string {
 func NewOrgConnectHandler(cfg *domain.InternalConfig, authSvc *service.AuthService, orgSvc *service.OrganizationService) (string, http.Handler) {
 	return orgconnect.NewOrganizationServiceHandler(NewOrgHandler(cfg, authSvc, orgSvc))
 }
+
+func (h *OrgHandler) SaveOrganizationIdentityConnection(context.Context, *connect.Request[orgv1.SaveOrganizationIdentityConnectionRequest]) (*connect.Response[orgv1.SaveOrganizationIdentityConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("organization connections are only available in Everstack Cloud"))
+}
+
+func (h *OrgHandler) VerifyOrganizationIdentityConnection(context.Context, *connect.Request[orgv1.VerifyOrganizationIdentityConnectionRequest]) (*connect.Response[orgv1.VerifyOrganizationIdentityConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("organization connections are only available in Everstack Cloud"))
+}
+
+func (h *OrgHandler) DeleteOrganizationIdentityConnection(context.Context, *connect.Request[orgv1.DeleteOrganizationIdentityConnectionRequest]) (*connect.Response[orgv1.DeleteOrganizationIdentityConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("organization connections are only available in Everstack Cloud"))
+}
