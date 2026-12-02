@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/query/handlers/logtenant"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	"github.com/jmoiron/sqlx"
 )
@@ -83,7 +84,8 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	if hasTo {
 		whereClause += " AND Timestamp <= parseDateTimeBestEffort(?)"
 	}
-	whereClause += " AND LogAttributes['tenant_id'] = ?"
+	tenantClause, tenantArgs := logtenant.Predicate(tenantID)
+	whereClause += " AND " + tenantClause
 
 	// User-defined attribute columns: project each as a map entry so its value
 	// surfaces from whichever log line in the correlation group carries it.
@@ -147,7 +149,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		any(TraceId) as trace_id,
 		any(SpanId) as span_id,
 		argMax(SeverityText, Timestamp) as severity,
-		any(LogAttributes['tenant_id']) as tenant_id,
+		any(if(LogAttributes['tenant.id'] != '', LogAttributes['tenant.id'], LogAttributes['tenant_id'])) as tenant_id,
 		any(LogAttributes['tenant_type']) as tenant_type,
 		-- Multi-model fallback tracking
 		-- Requested model: first model from provider.request.issued event
@@ -226,9 +228,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	if hasTo {
 		queryArgs = append(queryArgs, to.UTC().Format("2006-01-02 15:04:05"))
 	}
-	if tenantID != "" {
-		queryArgs = append(queryArgs, tenantID)
-	}
+	queryArgs = append(queryArgs, tenantArgs...)
 	queryArgs = append(queryArgs, limit, offset)
 
 	var rows *sqlx.Rows
@@ -860,7 +860,8 @@ func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlat
 	if funcTenantID == "" {
 		return map[string][]query.FunctionExecutionReadModel{}, nil
 	}
-	tenantFilter := "AND LogAttributes['tenant_id'] = ? "
+	tenantClause, tenantArgs := logtenant.Predicate(funcTenantID)
+	tenantFilter := "AND " + tenantClause + " "
 
 	querySQL := `
 	SELECT
@@ -891,9 +892,7 @@ func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlat
 	args := make([]interface{}, 0, len(correlationIDs)+3)
 	args = append(args, from.UTC().Format("2006-01-02 15:04:05"))
 	args = append(args, to.UTC().Format("2006-01-02 15:04:05"))
-	if funcTenantID != "" {
-		args = append(args, funcTenantID)
-	}
+	args = append(args, tenantArgs...)
 
 	for i, id := range correlationIDs {
 		placeholders[i] = "?"

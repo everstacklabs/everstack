@@ -350,24 +350,25 @@ func makeTraceView(trace *tracesv1.Trace) traceView {
 
 func printSpanTree(cmd *cobra.Command, node *tracesv1.SpanTreeNode, prefix string, color bool) {
 	span := node.GetSpan()
-	if span == nil {
-		return
+	childPrefix := prefix
+	if span.GetSpanId() != "" {
+		status := span.GetStatusCode()
+		line := fmt.Sprintf("%s%s  %s  %s", prefix, span.GetSpanName(), formatDuration(span.GetDuration()), status)
+		if span.GetStatusMessage() != "" {
+			line += "  " + span.GetStatusMessage()
+		}
+		if color && strings.EqualFold(status, "error") {
+			line = "\x1b[31m" + line + "\x1b[0m"
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), line)
+		childPrefix += "  "
 	}
-	status := span.GetStatusCode()
-	line := fmt.Sprintf("%s%s  %s  %s", prefix, span.GetSpanName(), formatDuration(span.GetDuration()), status)
-	if span.GetStatusMessage() != "" {
-		line += "  " + span.GetStatusMessage()
-	}
-	if color && strings.EqualFold(status, "error") {
-		line = "\x1b[31m" + line + "\x1b[0m"
-	}
-	fmt.Fprintln(cmd.OutOrStdout(), line)
 	children := append([]*tracesv1.SpanTreeNode(nil), node.GetChildren()...)
 	sort.SliceStable(children, func(i, j int) bool {
 		return children[i].GetSpan().GetTimestamp().AsTime().Before(children[j].GetSpan().GetTimestamp().AsTime())
 	})
 	for _, child := range children {
-		printSpanTree(cmd, child, prefix+"  ", color)
+		printSpanTree(cmd, child, childPrefix, color)
 	}
 }
 

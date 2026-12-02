@@ -97,7 +97,7 @@ func initExternalOTEL(cfg Config) (*Telemetry, func(), error) {
 	)
 	loggerProvider := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
-		sdklog.WithProcessor(logProcessor),
+		sdklog.WithProcessor(retentionLogProcessor{Processor: logProcessor}),
 	)
 
 	// Create trace provider if tracing config exists or EnableTraces is set
@@ -123,6 +123,7 @@ func initExternalOTEL(cfg Config) (*Telemetry, func(), error) {
 		traceProcessor := sdktrace.NewBatchSpanProcessor(traceExporter)
 		traceProvider = sdktrace.NewTracerProvider(
 			sdktrace.WithResource(res),
+			sdktrace.WithSampler(retentionSampler{}),
 			// Order matters: tenant stamp runs before the batch exporter sees
 			// the span, so every exported span carries tenant.id as a
 			// SpanAttribute (which is what every read-side handler filters on).
@@ -207,7 +208,7 @@ func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 	)
 	loggerProvider := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
-		sdklog.WithProcessor(logProcessor),
+		sdklog.WithProcessor(retentionLogProcessor{Processor: logProcessor}),
 	)
 
 	// Create trace provider if tracing config exists
@@ -238,6 +239,7 @@ func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 			traceProcessor := sdktrace.NewBatchSpanProcessor(traceExporter)
 			traceProvider = sdktrace.NewTracerProvider(
 				sdktrace.WithResource(res),
+				sdktrace.WithSampler(retentionSampler{}),
 				// See initExternalOTEL for rationale — tenant stamp must run
 				// before the batch exporter so every span carries tenant.id
 				// as a SpanAttribute, not just resource-level.

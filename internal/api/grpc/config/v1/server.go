@@ -8,6 +8,7 @@ import (
 	configgrpc "github.com/everstacklabs/everstack/internal/api/grpc/config"
 	configsvc "github.com/everstacklabs/everstack/internal/config"
 	"github.com/everstacklabs/everstack/internal/events"
+	retention "github.com/everstacklabs/everstack/internal/retention/settings"
 	configpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/config/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/config/v1/configconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -23,6 +24,7 @@ var _ interface {
 } = (*Server)(nil)
 
 type Server struct {
+	retention     *retention.Store
 	service       *configsvc.Service
 	runtimeConfig *RuntimeConfigServer
 }

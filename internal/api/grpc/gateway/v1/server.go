@@ -104,6 +104,9 @@ type Server struct {
 	defaultModelCache      string
 	defaultModelCacheMutex sync.RWMutex
 
+	localKeyOnce  sync.Once
+	localKeyMeter *billingmeter.LocalKeyMeter
+
 	// OpenTelemetry logger provider (nil if OTEL is disabled)
 	otelProvider *sdklog.LoggerProvider
 	// Cached OTEL logger (created once, reused for all requests)

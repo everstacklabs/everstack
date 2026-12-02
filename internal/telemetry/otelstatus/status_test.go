@@ -6,7 +6,7 @@ import "testing"
 // Everstack OTLP HTTP handler writes. A predicate from this package must
 // classify every one of them correctly.
 var storedStatuses = []string{
-	"Ok", "Error", "Unset",
+	"Ok", "Error", "Unset", "",
 	"STATUS_CODE_OK", "STATUS_CODE_ERROR", "STATUS_CODE_UNSET",
 }
 

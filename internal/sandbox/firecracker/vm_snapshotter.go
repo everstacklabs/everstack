@@ -48,12 +48,41 @@ func (b *FirecrackerBackend) RestoreVMSnapshot(ctx context.Context, sandboxID, t
 		return nil, err
 	}
 
+	if err := snapshot.ValidateManifest(manifest, tenantID, sandboxID); err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.vms[sandboxID] != nil {
+		return nil, fmt.Errorf("restore destination already exists")
+	}
+	reserved := false
+	complete := false
+	if b.pool != nil {
+		b.pool.mu.Lock()
+		if len(b.pool.warm)+b.pool.active >= b.pool.config.Pool.MaxTotal {
+			b.pool.mu.Unlock()
+			return nil, fmt.Errorf("VM pool exhausted")
+		}
+		b.pool.active++
+		b.pool.mu.Unlock()
+		reserved = true
+	}
+	defer func() {
+		if reserved && !complete {
+			b.pool.mu.Lock()
+			b.pool.active--
+			b.pool.mu.Unlock()
+		}
+	}()
 	netCfg, err := setupRestoreNetwork(sandboxID, manifest, policy)
 	if err != nil {
 		return nil, err
 	}
 
 	vm, err := RestoreSnapshot(ctx, store, RestoreOpts{
+		Manifest:    manifest,
+		Config:      b.config,
 		SandboxID:   sandboxID,
 		TenantID:    tenantID,
 		AgentID:     agentID,
@@ -81,9 +110,11 @@ func (b *FirecrackerBackend) RestoreVMSnapshot(ctx context.Context, sandboxID, t
 
 	// Register in the backend's vm map so subsequent backend.Status
 	// and backend.Exec calls find the restored VM.
-	b.mu.Lock()
+	if b.vms == nil {
+		b.vms = make(map[string]*MicroVM)
+	}
 	b.vms[sandboxID] = vm
-	b.mu.Unlock()
+	complete = true
 
 	logger.WithFields(
 		"sandbox_id", sandboxID,

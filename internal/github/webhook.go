@@ -8,13 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/gorilla/mux"
 )
 
 // Errors for webhook handling.
@@ -137,6 +139,14 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Delivery ID deduplication
+	if tenantID != "" {
+		r = r.WithContext(contextkeys.WithTenantID(r.Context(), tenantID))
+	}
+	if retention.Enabled(r.Context()) {
+		http.Error(w, retention.ErrContentPersistence.Error(), http.StatusForbidden)
+		return
+	}
+
 	deliveryID := r.Header.Get("X-GitHub-Delivery")
 	if deliveryID == "" {
 		http.Error(w, "Missing delivery ID", http.StatusBadRequest)

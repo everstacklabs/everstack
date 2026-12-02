@@ -1,3 +1,4 @@
+import { isSpanError } from '@/utils/span-status'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@everstack/ui/components'
 import { HelpCircle, Search, X } from 'lucide-react'
@@ -95,7 +96,7 @@ export function derivePills(
         const prefix = field ? `${stripToken(field.token)}:` : `${key}:`
         const tone: Pill['tone'] =
             key === 'statusCode'
-                ? String(value).toUpperCase() === 'ERROR'
+                ? isSpanError(String(value))
                     ? 'error'
                     : 'ok'
                 : 'default'

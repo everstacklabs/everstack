@@ -121,3 +121,14 @@ func TestBackendTargetMissingMapping(t *testing.T) {
 		t.Fatal("BackendTarget missing mapping expected error")
 	}
 }
+
+func TestRemoteRecoverySourceIdentity(t *testing.T) {
+	inst := instanceFromProto(&fcpb.SandboxInstance{TenantId: "tenant", OwnerRunId: "run"}, sandbox.InstanceConfig{})
+	if inst.Config.TenantID != "tenant" || inst.Config.OwnerRunID != "run" {
+		t.Fatal("gateway lost runner status identity")
+	}
+	legacy := instanceFromProto(&fcpb.SandboxInstance{}, sandbox.InstanceConfig{TenantID: "tenant", OwnerRunID: "requested"})
+	if legacy.Config.TenantID != "tenant" || legacy.Config.OwnerRunID != "" {
+		t.Fatal("legacy create must preserve tenant without attesting a run")
+	}
+}

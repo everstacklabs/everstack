@@ -1,3 +1,4 @@
+import { isSpanError, isSpanOk } from '@/utils/span-status'
 import type { EsqlNode, EsqlQuery } from './ast'
 import { PRESETS } from './presets'
 
@@ -19,7 +20,7 @@ function describePredicate(node: Extract<EsqlNode, { kind: 'predicate' }>): stri
     const gt = node.op === '>' || node.op === '>='
     switch (node.field) {
         case 'status':
-            return v.toUpperCase() === 'ERROR' ? 'failed' : v.toUpperCase() === 'OK' ? 'succeeded' : `status ${v}`
+            return isSpanError(v) ? 'failed' : isSpanOk(v) ? 'succeeded' : `status ${v}`
         case 'model':
             return `used ${v}`
         case 'provider':

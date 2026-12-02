@@ -37,7 +37,7 @@ service ApiKeyService {
         value: {description: "Update Everstack API key"}
       }
     };
-    option (google.api.http) = {post: "/v1/api-key/update"};
+    option (google.api.http) = {post: "/v1/api-key/update" body: "*"};
   }
   rpc DeleteApiKey(DeleteApiKeyRequest) returns (DeleteApiKeyResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
