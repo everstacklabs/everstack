@@ -6,13 +6,22 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query'
 import { toast } from '@everstack/ui/components'
+import { ConnectError } from '@everstack/client'
 import {
   listIssues,
   getIssue,
   updateIssueStatus,
+  addIssueLabel,
+  removeIssueLabel,
+  listIssueLabels,
+  addIssueComment,
+  updateIssueComment,
+  deleteIssueComment,
+  type IssueLabelParams,
   type ListIssuesParams,
   type UpdateIssueStatusParams,
 } from '@/server/issues'
+import { cleanWriteError } from '@/components/observability/issues/timeline'
 import type { ListIssuesResponse, GetIssueResponse } from '@everstack/proto/everstack/issues/v1/issues_pb'
 
 export const ISSUES_KEY = ['issues'] as const
@@ -37,6 +46,7 @@ function listFilterKey(params: ListIssuesParams): string {
     params.onlyNew ?? false,
     params.onlySpiking ?? false,
     params.sdkOnly ?? false,
+    params.labels ?? [],
   ])
 }
 
@@ -137,4 +147,67 @@ export function useUpdateIssueStatus() {
       toast.error(`Could not update the issue: ${err.message}`)
     },
   })
+}
+
+/** The server's own message for a refused write, without the code prefix. */
+export function writeErrorMessage(err: unknown): string {
+  if (err instanceof ConnectError) return cleanWriteError(err.rawMessage)
+  return err instanceof Error ? err.message : String(err)
+}
+
+const LABELS_KEY = [...ISSUES_KEY, 'labels'] as const
+
+/** The workspace's labels by use, for autocomplete and the label filter. */
+export function useIssueLabels(options: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: LABELS_KEY,
+    queryFn: () => listIssueLabels(),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    enabled: options.enabled,
+  })
+}
+
+/**
+ * Label add and remove. Each refetches the issue (and lists), since labels
+ * show on rows and filter them, and the timeline gains an entry.
+ */
+export function useIssueLabelMutation(kind: 'add' | 'remove') {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (vars: IssueLabelParams): Promise<string[]> =>
+      (kind === 'add' ? await addIssueLabel(vars) : await removeIssueLabel(vars)).labels,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ISSUES_KEY }),
+    onError: (err: Error) => {
+      toast.error(`Could not ${kind === 'add' ? 'add' : 'remove'} the label: ${writeErrorMessage(err)}`)
+    },
+  })
+}
+
+/** Comment writes refetch the issue so the timeline shows the change, or the current state after a refusal. */
+function useCommentMutation<V>(fn: (vars: V) => Promise<unknown>, verb: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...ISSUES_KEY, 'detail'] }),
+    onError: (err: Error) => {
+      toast.error(`Could not ${verb} the comment: ${writeErrorMessage(err)}`)
+      // A refusal often means the comment changed elsewhere (deleted, for
+      // example): show the timeline as it is now.
+      void qc.invalidateQueries({ queryKey: [...ISSUES_KEY, 'detail'] })
+    },
+  })
+}
+
+export function useAddIssueComment() {
+  return useCommentMutation(addIssueComment, 'post')
+}
+
+export function useUpdateIssueComment() {
+  return useCommentMutation(updateIssueComment, 'save')
+}
+
+export function useDeleteIssueComment() {
+  return useCommentMutation(deleteIssueComment, 'delete')
 }

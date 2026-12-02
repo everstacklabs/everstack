@@ -47,6 +47,8 @@ type IssueAgg struct {
 	// SDK-captured error, the observation name): where it happens when no
 	// provider says so.
 	Where string
+	// Labels are set by the service from Postgres, not read here.
+	Labels []string
 }
 
 // errNoTenant is returned by reads called without a tenant. The SQL guards
@@ -457,6 +459,74 @@ func (s *CHStore) GetIssue(ctx context.Context, tenantID, fingerprint string, fr
 		return nil, err
 	}
 	return &aggs[0], nil
+}
+
+// FirstOccurrenceAfter returns an issue's first occurrence strictly after
+// t, read over [max(t, retentionStart), to), or the zero time when there is
+// none. The timeline's "regressed" event: the first occurrence after the
+// issue was resolved. Like the first-seen lookback it skips the propagation
+// dedupe: a propagating parent has its child's fingerprint and starts at
+// most microseconds earlier, so the minimum barely moves, and the dedupe is
+// the expensive part of a long scan.
+func (s *CHStore) FirstOccurrenceAfter(ctx context.Context, tenantID, fingerprint string, t, retentionStart, to time.Time) (time.Time, error) {
+	if fingerprint == "" || tenantID == "" {
+		return time.Time{}, nil
+	}
+	from := t
+	if from.Before(retentionStart) {
+		from = retentionStart
+	}
+	if !to.After(from) {
+		return time.Time{}, nil
+	}
+	src, args := issueSourceOpts(tenantID, from, to, sourceOpts{})
+	args = append(args, fingerprint)
+	sql := fmt.Sprintf(`
+		SELECT count(), min(Timestamp)
+		FROM %s
+		WHERE %s = ? AND Timestamp > %s`, src, chFingerprint, chNanos(t))
+	var (
+		n  uint64
+		at time.Time
+	)
+	if err := s.conn.QueryRow(ctx, sql, args...).Scan(&n, &at); err != nil {
+		return time.Time{}, fmt.Errorf("issues first-after query: %w", err)
+	}
+	if n == 0 {
+		return time.Time{}, nil
+	}
+	return at.UTC(), nil
+}
+
+// ExceptionEventStacktrace reads exception.stacktrace from the span's OTel
+// "exception" event, for a latest event whose attributes carry none. A point
+// read: one span, by trace id (bloom-indexed), span id and its exact start
+// time (the partition key). An SDK-captured event has no otel_traces row and
+// reads empty.
+func (s *CHStore) ExceptionEventStacktrace(ctx context.Context, tenantID, traceID, spanID string, ts time.Time) (string, error) {
+	if traceID == "" || spanID == "" || tenantID == "" {
+		return "", nil
+	}
+	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+	sql := `
+		SELECT Events.Attributes[indexOf(Events.Name, 'exception')]['exception.stacktrace']
+		FROM otel_traces
+		WHERE TraceId = ? AND SpanId = ? AND Timestamp = ` + chNanos(ts) + ` AND ` + tenantClause + `
+		LIMIT 1`
+	args := append([]interface{}{traceID, spanID}, tenantArgs...)
+	rows, err := s.conn.Query(ctx, sql, args...)
+	if err != nil {
+		return "", fmt.Errorf("issues exception-event query: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return "", rows.Err()
+	}
+	var st string
+	if err := rows.Scan(&st); err != nil {
+		return "", fmt.Errorf("issues exception-event scan: %w", err)
+	}
+	return st, nil
 }
 
 // Occurrences returns the most recent failure instances for an issue.

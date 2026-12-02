@@ -5,6 +5,8 @@ import {
   changeLabel,
   changeVsPrevious,
   hasListFilters,
+  labelSuggestions,
+  normalizeLabel,
   issueSignals,
   contextSearch,
   detailView,
@@ -147,7 +149,15 @@ describe('issuesContextSchema', () => {
       env: 'prod',
       assignee: undefined,
       signal: undefined,
+      label: undefined,
     })
+  })
+
+  it('keeps a valid label, lowercased, and drops an invalid one', () => {
+    expect(issuesContextSchema.parse({ label: ' Checkout ' }).label).toBe('checkout')
+    expect(issuesContextSchema.parse({ label: 'has space' }).label).toBeUndefined()
+    expect(issuesContextSchema.parse({ label: 'x'.repeat(41) }).label).toBeUndefined()
+    expect(contextSearch(issuesContextSchema.parse({ label: 'p1' })).label).toBe('p1')
   })
 
   it('defaults to the users order and drops unknown filter values', () => {
@@ -168,6 +178,23 @@ describe('hasListFilters', () => {
     expect(hasListFilters({ q: 'x' })).toBe(true)
     expect(hasListFilters({ provider: 'openai' })).toBe(true)
     expect(hasListFilters({ signal: 'new' })).toBe(true)
+    expect(hasListFilters({ label: 'p1' })).toBe(true)
+  })
+})
+
+describe('labels', () => {
+  it('normalizes typed labels like the server', () => {
+    expect(normalizeLabel('  Team:Payments ')).toBe('team:payments')
+    expect(normalizeLabel('-lead')).toBeUndefined()
+    expect(normalizeLabel('')).toBeUndefined()
+    expect(normalizeLabel('a b')).toBeUndefined()
+  })
+
+  it('suggests workspace labels the issue lacks, matching the text, in use order', () => {
+    const ws = [{ label: 'p1' }, { label: 'checkout' }, { label: 'p2' }, { label: 'payments' }]
+    expect(labelSuggestions(ws, ['p1'], '')).toEqual(['checkout', 'p2', 'payments'])
+    expect(labelSuggestions(ws, [], 'P')).toEqual(['p1', 'p2', 'payments'])
+    expect(labelSuggestions(ws, [], 'pay', 1)).toEqual(['payments'])
   })
 })
 

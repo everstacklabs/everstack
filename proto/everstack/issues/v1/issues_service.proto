@@ -34,4 +34,55 @@ service IssuesService {
     };
     option (google.api.http) = { post: "/v1/issues/{fingerprint}/status" body: "*" };
   }
+
+  // AddIssueLabel adds one label to an issue. Separate add and remove calls,
+  // not a full-set write, so concurrent edits do not undo each other.
+  rpc AddIssueLabel(AddIssueLabelRequest) returns (AddIssueLabelResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Add a label to an issue" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/labels" body: "*" };
+  }
+
+  // RemoveIssueLabel removes one label from an issue.
+  rpc RemoveIssueLabel(RemoveIssueLabelRequest) returns (RemoveIssueLabelResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Remove a label from an issue" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/labels/remove" body: "*" };
+  }
+
+  // ListIssueLabels returns the workspace's labels with use counts, for
+  // autocomplete.
+  rpc ListIssueLabels(ListIssueLabelsRequest) returns (ListIssueLabelsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "List the workspace's issue labels" } }
+    };
+    option (google.api.http) = { get: "/v1/issue-labels" };
+  }
+
+  // AddIssueComment posts a comment on an issue. Needs a signed-in user.
+  rpc AddIssueComment(AddIssueCommentRequest) returns (AddIssueCommentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Comment on an issue" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/comments" body: "*" };
+  }
+
+  // UpdateIssueComment edits a comment. Only its author may.
+  rpc UpdateIssueComment(UpdateIssueCommentRequest) returns (UpdateIssueCommentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Edit a comment" } }
+    };
+    option (google.api.http) = { patch: "/v1/issue-comments/{id}" body: "*" };
+  }
+
+  // DeleteIssueComment deletes a comment for good, leaving a marker. Its
+  // author or a workspace admin may.
+  rpc DeleteIssueComment(DeleteIssueCommentRequest) returns (DeleteIssueCommentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Delete a comment" } }
+    };
+    option (google.api.http) = { delete: "/v1/issue-comments/{id}" };
+  }
 }

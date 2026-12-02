@@ -6,6 +6,10 @@ import type {
   ListIssuesResponse,
   GetIssueResponse,
   UpdateIssueStatusResponse,
+  AddIssueLabelResponse,
+  RemoveIssueLabelResponse,
+  ListIssueLabelsResponse,
+  TimelineEntry,
   IssueStatus,
   IssueSort,
   IssueCategory,
@@ -14,6 +18,12 @@ import {
   ListIssuesRequestSchema,
   GetIssueRequestSchema,
   UpdateIssueStatusRequestSchema,
+  AddIssueLabelRequestSchema,
+  RemoveIssueLabelRequestSchema,
+  ListIssueLabelsRequestSchema,
+  AddIssueCommentRequestSchema,
+  UpdateIssueCommentRequestSchema,
+  DeleteIssueCommentRequestSchema,
 } from '@everstack/proto/everstack/issues/v1/issues_pb'
 
 const env = ((typeof import.meta !== 'undefined'
@@ -54,6 +64,8 @@ export interface ListIssuesParams {
   onlySpiking?: boolean
   /** Only SDK-captured errors (the Connect SDK sheet's check). */
   sdkOnly?: boolean
+  /** Issues with any of these labels. */
+  labels?: string[]
 }
 
 export async function listIssues(params: ListIssuesParams = {}): Promise<ListIssuesResponse> {
@@ -72,6 +84,7 @@ export async function listIssues(params: ListIssuesParams = {}): Promise<ListIss
     onlyNew: params.onlyNew ?? false,
     onlySpiking: params.onlySpiking ?? false,
     sdkOnly: params.sdkOnly ?? false,
+    labels: params.labels ?? [],
   })
   return issuesClient.listIssues(req)
 }
@@ -114,4 +127,38 @@ export async function updateIssueStatus(params: UpdateIssueStatusParams): Promis
     assignee: params.assignee,
   })
   return issuesClient.updateIssueStatus(req)
+}
+
+export type IssueLabelParams = { fingerprint: string; label: string }
+
+export async function addIssueLabel(p: IssueLabelParams): Promise<AddIssueLabelResponse> {
+  return issuesClient.addIssueLabel(
+    create(AddIssueLabelRequestSchema, { fingerprint: p.fingerprint, label: p.label }),
+  )
+}
+
+export async function removeIssueLabel(p: IssueLabelParams): Promise<RemoveIssueLabelResponse> {
+  return issuesClient.removeIssueLabel(
+    create(RemoveIssueLabelRequestSchema, { fingerprint: p.fingerprint, label: p.label }),
+  )
+}
+
+export async function listIssueLabels(): Promise<ListIssueLabelsResponse> {
+  return issuesClient.listIssueLabels(create(ListIssueLabelsRequestSchema, {}))
+}
+
+/** Posts a comment. The server names the author from the session. */
+export async function addIssueComment(p: { fingerprint: string; body: string }): Promise<TimelineEntry | undefined> {
+  const res = await issuesClient.addIssueComment(create(AddIssueCommentRequestSchema, { fingerprint: p.fingerprint, body: p.body }))
+  return res.entry
+}
+
+export async function updateIssueComment(p: { id: string; body: string }): Promise<TimelineEntry | undefined> {
+  const res = await issuesClient.updateIssueComment(create(UpdateIssueCommentRequestSchema, { id: p.id, body: p.body }))
+  return res.entry
+}
+
+export async function deleteIssueComment(p: { id: string }): Promise<TimelineEntry | undefined> {
+  const res = await issuesClient.deleteIssueComment(create(DeleteIssueCommentRequestSchema, { id: p.id }))
+  return res.entry
 }

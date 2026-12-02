@@ -99,6 +99,8 @@ message Issue {
   // A span name the issue failed in during the window (for an SDK-captured
   // error, the observation name): where it happens when no provider says so.
   string where = 22;
+  // Workspace labels on the issue, sorted. Free-form, lowercase, at most 10.
+  repeated string labels = 23;
 }
 
 // Occurrence is a single failure instance belonging to an issue.
@@ -167,6 +169,72 @@ message IssueActivity {
   google.protobuf.Timestamp created_at = 6;
 }
 
+// TimelineKind is what a timeline entry records.
+enum TimelineKind {
+  TIMELINE_KIND_UNSPECIFIED = 0;
+  // A status change: resolved, ignored or reopened.
+  TIMELINE_KIND_STATUS = 1;
+  // Assigned or unassigned.
+  TIMELINE_KIND_ASSIGNMENT = 2;
+  // A label added or removed.
+  TIMELINE_KIND_LABEL = 3;
+  // A comment (or the marker a deleted comment leaves).
+  TIMELINE_KIND_COMMENT = 4;
+  // Derived: the issue's first occurrence within the 30-day retention.
+  TIMELINE_KIND_FIRST_SEEN = 5;
+  // Derived: the first occurrence after the issue was resolved, for an issue
+  // that is regressed now.
+  TIMELINE_KIND_REGRESSED = 6;
+}
+
+// TimelineEntry is one event in an issue's timeline: stored triage activity,
+// a comment, or a derived event.
+message TimelineEntry {
+  // Stable per entry: "comment:<uuid>", "activity:<n>", "first_seen" or
+  // "regressed". For comments, the part after "comment:" is the comment id
+  // the comment RPCs take.
+  string id = 1;
+  TimelineKind kind = 2;
+  // Who did it, for display only: "You" for the caller; otherwise the
+  // person's current email (or name) as the server resolves it from their
+  // user id in this workspace, then the one recorded when it was written
+  // (for people since removed), then "A teammate"; and "System" for changes
+  // without a signed-in user. Never taken from a request. Empty for derived
+  // events.
+  string actor_display = 3;
+  // The comment text (plain text, line breaks kept; never HTML). Empty for a
+  // deleted comment.
+  string body = 4;
+  string from_status = 5;
+  string to_status = 6;
+  // The label, for TIMELINE_KIND_LABEL.
+  string label = 7;
+  google.protobuf.Timestamp at = 8;
+  // The caller may edit or delete this entry (a comment they wrote, or any
+  // comment for a workspace admin). See can_edit for editing alone.
+  bool editable = 9;
+  // A comment deleted for good: body is empty, the marker stays.
+  bool deleted = 10;
+  // What happened, within the kind: resolved, ignored, reopened (status);
+  // assigned, unassigned (assignment); added, removed (label).
+  string action = 11;
+  // The assignee, for an assignment.
+  string assignee = 12;
+  // The caller may edit the comment body (the author only; an admin may
+  // delete someone else's comment but not rewrite it).
+  bool can_edit = 13;
+  // A comment edited after it was posted.
+  bool edited = 14;
+  // The comment id, for TIMELINE_KIND_COMMENT.
+  string comment_id = 15;
+}
+
+// LabelCount is one workspace label and how many issues carry it.
+message LabelCount {
+  string label = 1;
+  int64 count = 2;
+}
+
 // ─── Request / Response Messages ─────────────────────────────────────
 
 message ListIssuesRequest {
@@ -200,6 +268,9 @@ message ListIssuesRequest {
   // events only; this is what the Connect SDK sheet's "received N errors
   // from your code" reads.
   bool sdk_only = 14;
+  // Issues carrying any of these labels; empty means all. Applied with the
+  // other filters, before paging.
+  repeated string labels = 15;
 }
 
 message ListIssuesResponse {
@@ -284,6 +355,18 @@ message GetIssueResponse {
   string interval = 10;
   // See ListIssuesResponse.previous_window_complete.
   bool previous_window_complete = 11;
+  // The latest event's stack trace (exception.stacktrace, or an OTel
+  // exception event's), with credentials scrubbed; a trace over 32 KB keeps
+  // its first 8 KB and last 24 KB. Empty when the event carries none. The
+  // raw attribute is left out of latest_event.attributes, and
+  // latest_event.message is scrubbed the same way.
+  string stacktrace = 12;
+  // Status changes, assignments, labels, comments and the derived first
+  // seen and regressed events, newest first, at most 200. Supersedes
+  // activity for display; activity is kept for older clients.
+  repeated TimelineEntry timeline = 13;
+  // The timeline had more than 200 entries; the oldest are left out.
+  bool timeline_has_more = 14;
 }
 
 message UpdateIssueStatusRequest {
@@ -301,4 +384,65 @@ message UpdateIssueStatusRequest {
 
 message UpdateIssueStatusResponse {
   Issue issue = 1;
+}
+
+message AddIssueLabelRequest {
+  string fingerprint = 1;
+  // Lowercase, ^[a-z0-9][a-z0-9._:-]{0,39}$. Surrounding space is trimmed
+  // and the label lowercased before validation.
+  string label = 2;
+}
+
+message AddIssueLabelResponse {
+  // The issue's labels after the change, sorted.
+  repeated string labels = 1;
+  // False when the issue already had the label (nothing changed).
+  bool added = 2;
+}
+
+message RemoveIssueLabelRequest {
+  string fingerprint = 1;
+  string label = 2;
+}
+
+message RemoveIssueLabelResponse {
+  repeated string labels = 1;
+  // False when the issue did not have the label.
+  bool removed = 2;
+}
+
+message ListIssueLabelsRequest {}
+
+message ListIssueLabelsResponse {
+  // The workspace's labels by use, most used first, at most 50.
+  repeated LabelCount labels = 1;
+}
+
+message AddIssueCommentRequest {
+  string fingerprint = 1;
+  // Plain text, 1 to 10,000 characters; line breaks are kept.
+  string body = 2;
+}
+
+message AddIssueCommentResponse {
+  TimelineEntry entry = 1;
+}
+
+message UpdateIssueCommentRequest {
+  // The comment id (TimelineEntry.comment_id).
+  string id = 1;
+  string body = 2;
+}
+
+message UpdateIssueCommentResponse {
+  TimelineEntry entry = 1;
+}
+
+message DeleteIssueCommentRequest {
+  string id = 1;
+}
+
+message DeleteIssueCommentResponse {
+  // The deleted marker left in the timeline.
+  TimelineEntry entry = 1;
 }

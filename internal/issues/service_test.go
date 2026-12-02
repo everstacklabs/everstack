@@ -421,3 +421,46 @@ func TestUsersCache(t *testing.T) {
 		t.Fatal("the oldest entry must be evicted")
 	}
 }
+
+func TestPageIssues_LabelFilter(t *testing.T) {
+	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	var aggs []IssueAgg
+	for i := 0; i < 6; i++ {
+		agg := IssueAgg{Fingerprint: fmt.Sprintf("fp%d", i), Count: int64(100 - i), LastSeen: t0.Add(time.Hour)}
+		switch i % 3 {
+		case 0:
+			agg.Labels = []string{"checkout", "p1"}
+		case 1:
+			agg.Labels = []string{"p2"}
+		}
+		aggs = append(aggs, agg)
+	}
+	states := map[string]IssueState{"fp3": {Status: StatusIgnored}}
+	run := func(labels []string, limit int) *ListResult {
+		t.Helper()
+		r, err := pageIssues(aggs, states, ListParams{From: t0, To: t0.Add(6 * time.Hour), Labels: labels},
+			t0.Add(-Retention+7*24*time.Hour), limit, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	// Any of: p1 or p2 matches four groups, filtered before paging so a page
+	// of 2 still reports the total and the status counts.
+	r := run([]string{"p1", "P2"}, 2)
+	if r.Total != 4 || len(r.Issues) != 2 || r.Issues[0].Fingerprint != "fp0" || r.Issues[1].Fingerprint != "fp1" {
+		t.Fatalf("total %d page %+v", r.Total, r.Issues)
+	}
+	if r.Counts.Unresolved != 3 || r.Counts.Ignored != 1 {
+		t.Fatalf("counts %+v", r.Counts)
+	}
+	if fmt.Sprint(r.Issues[0].Labels) != "[checkout p1]" {
+		t.Fatalf("labels carried %v", r.Issues[0].Labels)
+	}
+	if r := run([]string{"nope"}, 10); r.Total != 0 {
+		t.Fatalf("unknown label matched %d", r.Total)
+	}
+	if r := run(nil, 10); r.Total != 6 {
+		t.Fatalf("no filter %d", r.Total)
+	}
+}

@@ -20,6 +20,8 @@ import { IssuesRangeControls } from '@/components/observability/issues/issues-to
 import { IssuesErrorState, IssuesPageState } from '@/components/observability/issues/issue-states'
 import { IssueTrendChart } from '@/components/observability/issues/issue-trend-chart'
 import { useIssuesWindow } from '@/components/observability/issues/use-issues-window'
+import { IssueLabelsEditor } from '@/components/observability/issues/issue-labels'
+import { IssueTimeline } from '@/components/observability/issues/issue-timeline'
 import {
   changeLabel,
   changeVsPrevious,
@@ -29,7 +31,7 @@ import {
   type IssuesContext,
 } from '@/components/observability/issues/model'
 import { IssueStatus } from '@everstack/proto/everstack/issues/v1/issues_pb'
-import type { EventDetail, SpanCrumb, TagDistribution, IssueActivity } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import type { EventDetail, SpanCrumb, TagDistribution } from '@everstack/proto/everstack/issues/v1/issues_pb'
 
 dayjs.extend(relativeTime)
 
@@ -127,11 +129,28 @@ function SideRow({ label, value, title }: { label: string; value: ReactNode; tit
   )
 }
 
-function Stat({ label, value, hint, sub, subTone }: { label: string; value: number; hint: string; sub?: string; subTone?: string }) {
+function Stat({
+  label,
+  value,
+  hint,
+  sub,
+  subTone,
+  unknown,
+}: {
+  label: string
+  value: number
+  hint: string
+  sub?: string
+  subTone?: string
+  /** Shown as "-" with this title instead of the value (nothing to count by). */
+  unknown?: string
+}) {
   return (
-    <div className="text-right" title={hint}>
+    <div className="text-right" title={unknown ?? hint}>
       <div className="text-[11px] uppercase text-white/45 light:text-black/45">{label}</div>
-      <div className="mt-0.5 font-mono text-xl font-semibold text-white light:text-brand-main-50">{formatCount(value)}</div>
+      <div className="mt-0.5 font-mono text-xl font-semibold text-white light:text-brand-main-50">
+        {unknown ? <span className="text-white/35 light:text-black/35">-</span> : formatCount(value)}
+      </div>
       {sub && <div className={`mt-0.5 font-mono text-[10px] ${subTone ?? 'text-white/40 light:text-black/40'}`}>{sub}</div>}
     </div>
   )
@@ -305,60 +324,35 @@ function groupContexts(attrs: Record<string, string>) {
   return groups
 }
 
-// ─── Activity ────────────────────────────────────────────────────────
+// ─── Stack trace ─────────────────────────────────────────────────────
 
-const ACTIVITY_ICON: Record<string, string> = {
-  resolved: 'lucide:check',
-  ignored: 'lucide:bell-off',
-  reopened: 'lucide:rotate-ccw',
-  assigned: 'lucide:user',
-  unassigned: 'lucide:user-x',
-}
-
-function activityText(a: IssueActivity): string {
-  switch (a.action) {
-    case 'resolved':
-      return 'resolved this issue'
-    case 'ignored':
-      return 'ignored this issue'
-    case 'reopened':
-      return a.fromStatus === 'ignored' ? 'stopped ignoring this issue' : 'reopened this issue'
-    case 'assigned':
-      return a.note ? `assigned it to ${a.note}` : 'assigned it'
-    case 'unassigned':
-      return 'removed the assignee'
-    default:
-      return a.action
+function StackTrace({ trace }: { trace: string }) {
+  const copy = async () => {
+    try {
+      await copyToClipboard(trace)
+      toast.success('Stack trace copied')
+    } catch {
+      toast.error('Could not copy the stack trace')
+    }
   }
-}
-
-// actorLabel names who made a triage change. The server records the user id;
-// the console only knows its own, so others read as "A teammate".
-function actorLabel(actor: string, myUserId: string | undefined): string {
-  if (!actor || actor === 'system') return 'System'
-  if (myUserId && actor === myUserId) return 'You'
-  return 'A teammate'
-}
-
-function Activity({ activity, myUserId }: { activity: IssueActivity[]; myUserId: string | undefined }) {
-  if (activity.length === 0) return <div className="text-[11px] text-white/35 light:text-black/35">No triage activity yet.</div>
   return (
-    <div className="space-y-2.5">
-      {activity.map((a, i) => {
-        const ms = timestampToMillis(a.createdAt)
-        return (
-          <div key={i} className="flex items-start gap-2 text-[11px]">
-            <Iconify.Icon icon={ACTIVITY_ICON[a.action] ?? 'lucide:dot'} className="mt-0.5 size-3 shrink-0 text-white/40 light:text-black/40" />
-            <div className="min-w-0">
-              <span className="text-white/75 light:text-black/75">{actorLabel(a.actor, myUserId)}</span>{' '}
-              <span className="text-white/50 light:text-black/50">{activityText(a)}</span>
-              <div className="text-[10px] text-white/30 light:text-black/30" title={absolute(ms)}>
-                {relative(ms)}
-              </div>
-            </div>
-          </div>
-        )
-      })}
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => void copy()}
+        aria-label="Copy stack trace"
+        className="absolute top-2 right-2 rounded border border-brand-main-700 bg-brand-main-900/80 p-1 text-white/40 hover:text-white/80 light:text-black/40 light:hover:text-black/80"
+      >
+        <Copy className="size-3" />
+      </button>
+      {/* Frames never wrap: a long line scrolls sideways inside the block. */}
+      <pre
+        tabIndex={0}
+        aria-label="Stack trace"
+        className="max-h-96 w-full max-w-full overflow-x-auto overflow-y-auto px-3 py-2 pr-9 font-mono text-[11px] leading-relaxed whitespace-pre text-white/75 [scrollbar-width:thin] light:text-black/75"
+      >
+        {trace}
+      </pre>
     </div>
   )
 }
@@ -386,6 +380,7 @@ const HIGHLIGHT_LABEL: Record<string, string> = {
 
 const JUMPS = [
   { id: 'sec-highlights', label: 'Highlights' },
+  { id: 'sec-stacktrace', label: 'Stack trace' },
   { id: 'sec-breadcrumbs', label: 'Breadcrumbs' },
   { id: 'sec-trace', label: 'Trace' },
   { id: 'sec-tags', label: 'Tags' },
@@ -492,7 +487,8 @@ function IssueDetailPage() {
   const occurrences = data.occurrences ?? []
   const tags = data.tags ?? []
   const breadcrumbs = data.breadcrumbs ?? []
-  const activity = data.activity ?? []
+  const timeline = data.timeline ?? []
+  const stacktrace = data.stacktrace ?? ''
   const ev = data.latestEvent as EventDetail | undefined
   const attrs = ev?.attributes ?? {}
   const firstSeen = timestampToMillis(issue.firstSeen)

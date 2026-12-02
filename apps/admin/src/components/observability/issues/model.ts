@@ -76,6 +76,38 @@ export type SignalKey = (typeof SIGNAL_KEYS)[number]
 export const ASSIGNEE_ME = 'me'
 export const ASSIGNEE_UNASSIGNED = 'unassigned'
 
+/** A workspace label: lowercase, 1 to 40 characters, as the server checks. */
+export const LABEL_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,39}$/
+export const MAX_LABELS = 10
+
+/**
+ * The label a typed value becomes (trimmed, lowercased), or undefined when
+ * it is not a valid label.
+ */
+export function normalizeLabel(raw: string): string | undefined {
+  const v = raw.trim().toLowerCase()
+  return LABEL_PATTERN.test(v) ? v : undefined
+}
+
+/**
+ * Autocomplete for the label editor: workspace labels the issue does not
+ * have yet that contain the typed text, most used first (the server's
+ * order), at most `limit`.
+ */
+export function labelSuggestions(
+  workspace: readonly { label: string }[],
+  current: readonly string[],
+  typed: string,
+  limit = 8,
+): string[] {
+  const q = typed.trim().toLowerCase()
+  const have = new Set(current)
+  return workspace
+    .map((w) => w.label)
+    .filter((l) => !have.has(l) && (!q || l.includes(q)))
+    .slice(0, limit)
+}
+
 /**
  * Window and list filters shared by the list and the detail page, so a
  * drill-down and the way back keep the same context. `.catch` keeps old
@@ -95,6 +127,13 @@ export const issuesContextSchema = z.object({
   /** "me", "unassigned" or an email. */
   assignee: z.string().optional().catch(undefined),
   signal: z.enum(SIGNAL_KEYS).optional().catch(undefined),
+  /** One workspace label; a value that is not a valid label is dropped. */
+  label: z
+    .string()
+    .transform((v) => v.trim().toLowerCase())
+    .pipe(z.string().regex(LABEL_PATTERN))
+    .optional()
+    .catch(undefined),
 })
 
 export type IssuesContext = z.infer<typeof issuesContextSchema>
@@ -114,12 +153,13 @@ export function contextSearch(s: IssuesContext): IssuesContext {
     env: s.env || undefined,
     assignee: s.assignee || undefined,
     signal: s.signal,
+    label: s.label || undefined,
   }
 }
 
 /** True when anything besides the window and the status tab narrows the list. */
-export function hasListFilters(s: Pick<IssuesContext, 'q' | 'category' | 'provider' | 'env' | 'assignee' | 'signal'>): boolean {
-  return !!(s.q || s.category || s.provider || s.env || s.assignee || s.signal)
+export function hasListFilters(s: Pick<IssuesContext, 'q' | 'category' | 'provider' | 'env' | 'assignee' | 'signal' | 'label'>): boolean {
+  return !!(s.q || s.category || s.provider || s.env || s.assignee || s.signal || s.label)
 }
 
 /** The filters cleared by "Clear filters": everything but window, status and sort. */
@@ -130,6 +170,7 @@ export const CLEARED_FILTERS = {
   env: undefined,
   assignee: undefined,
   signal: undefined,
+  label: undefined,
 } satisfies Partial<IssuesContext>
 
 /**
