@@ -22,6 +22,7 @@ import { IssueTrendChart } from '@/components/observability/issues/issue-trend-c
 import { useIssuesWindow } from '@/components/observability/issues/use-issues-window'
 import { IssueLabelsEditor } from '@/components/observability/issues/issue-labels'
 import { IssueTimeline } from '@/components/observability/issues/issue-timeline'
+import { IssueGitHubPanel } from '@/components/observability/issues/issue-github'
 import {
   changeLabel,
   changeVsPrevious,

@@ -109,6 +109,7 @@ const (
 	KindComment    = "comment"
 	KindFirstSeen  = "first_seen"
 	KindRegressed  = "regressed"
+	KindGitHub     = "github"
 )
 
 // MaxTimeline caps the timeline a detail returns.
@@ -126,7 +127,9 @@ type TimelineEntry struct {
 	Label        string
 	Assignee     string
 	CommentID    string
-	At           time.Time
+	// URL is the GitHub issue or pull request, for KindGitHub.
+	URL string
+	At  time.Time
 	// Editable: the caller may edit or delete it. CanEdit: the caller may
 	// edit the body (the author only).
 	Editable bool
@@ -195,17 +198,19 @@ func activityKind(action string) string {
 		return KindAssignment
 	case ActionLabeled, ActionUnlabeled:
 		return KindLabel
+	case ActionGitHubCreated, ActionGitHubLinked, ActionGitHubUnlinked:
+		return KindGitHub
 	default:
 		return KindStatus
 	}
 }
 
 // legacyActivity is the activity the old activity field carries: status
-// changes and assignments, as before labels existed.
+// changes and assignments, as before labels and GitHub links existed.
 func legacyActivity(acts []IssueActivity) []IssueActivity {
 	out := make([]IssueActivity, 0, len(acts))
 	for _, a := range acts {
-		if activityKind(a.Action) != KindLabel {
+		if k := activityKind(a.Action); k == KindStatus || k == KindAssignment {
 			out = append(out, a)
 		}
 	}
@@ -232,6 +237,8 @@ func buildTimeline(acts []IssueActivity, comments []Comment, firstSeen time.Time
 			if a.Action == ActionUnlabeled {
 				e.Action = "removed"
 			}
+		case KindGitHub:
+			e.Action, e.URL = strings.TrimPrefix(a.Action, "github_"), a.Note
 		default:
 			e.Action, e.FromStatus, e.ToStatus = a.Action, a.FromStatus, a.ToStatus
 		}

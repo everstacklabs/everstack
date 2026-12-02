@@ -101,6 +101,10 @@ message Issue {
   string where = 22;
   // Workspace labels on the issue, sorted. Free-form, lowercase, at most 10.
   repeated string labels = 23;
+  // The issue's primary GitHub link, for the list row: its first open link,
+  // else its most recently linked one. Unset when it has none. As stored;
+  // list reads never call GitHub.
+  GitHubLink github = 24;
 }
 
 // Occurrence is a single failure instance belonging to an issue.
@@ -185,6 +189,9 @@ enum TimelineKind {
   // Derived: the first occurrence after the issue was resolved, for an issue
   // that is regressed now.
   TIMELINE_KIND_REGRESSED = 6;
+  // A GitHub issue or pull request created, linked or unlinked; url says
+  // which.
+  TIMELINE_KIND_GITHUB = 7;
 }
 
 // TimelineEntry is one event in an issue's timeline: stored triage activity,
@@ -216,7 +223,8 @@ message TimelineEntry {
   // A comment deleted for good: body is empty, the marker stays.
   bool deleted = 10;
   // What happened, within the kind: resolved, ignored, reopened (status);
-  // assigned, unassigned (assignment); added, removed (label).
+  // assigned, unassigned (assignment); added, removed (label); created,
+  // linked, unlinked (github).
   string action = 11;
   // The assignee, for an assignment.
   string assignee = 12;
@@ -227,6 +235,98 @@ message TimelineEntry {
   bool edited = 14;
   // The comment id, for TIMELINE_KIND_COMMENT.
   string comment_id = 15;
+  // The GitHub issue or pull request URL, for TIMELINE_KIND_GITHUB.
+  string url = 16;
+}
+
+// GitHubLinkKind is what a link points at.
+enum GitHubLinkKind {
+  GITHUB_LINK_KIND_UNSPECIFIED = 0;
+  GITHUB_LINK_KIND_ISSUE = 1;
+  GITHUB_LINK_KIND_PULL_REQUEST = 2;
+}
+
+// GitHubLinkState is the linked item's state as GitHub last reported it.
+enum GitHubLinkState {
+  GITHUB_LINK_STATE_UNSPECIFIED = 0;
+  GITHUB_LINK_STATE_OPEN = 1;
+  GITHUB_LINK_STATE_CLOSED = 2;
+  // A pull request merged (closed with its changes merged).
+  GITHUB_LINK_STATE_MERGED = 3;
+}
+
+// GitHubLink is a GitHub issue or pull request linked to an Everstack issue.
+// Linking never changes the Everstack issue's status.
+message GitHubLink {
+  // The link id UnlinkGitHubIssue takes.
+  string id = 1;
+  // https://github.com/{owner}/{repo}/(issues|pull)/{number}.
+  string url = 2;
+  // owner/name.
+  string repository = 3;
+  int32 number = 4;
+  GitHubLinkKind kind = 5;
+  string title = 6;
+  GitHubLinkState state = 7;
+  // GitHub's state_reason for an issue: completed, not_planned, reopened, or
+  // empty. "moved" when the repository and number now answer with another
+  // item (the linked one was transferred); such a link keeps its last known
+  // state and is no longer refreshed.
+  string state_reason = 8;
+  // When the link last changed (created, or a refresh saw a change).
+  google.protobuf.Timestamp updated_at = 9;
+  // When the state was last read from GitHub. The detail read refreshes a
+  // link at most once per 5 minutes.
+  google.protobuf.Timestamp last_synced_at = 10;
+}
+
+// GitHubIssueAccess is whether the workspace can create GitHub issues.
+enum GitHubIssueAccess {
+  GITHUB_ISSUE_ACCESS_UNSPECIFIED = 0;
+  // No active GitHub App installation for the workspace.
+  GITHUB_ISSUE_ACCESS_NOT_INSTALLED = 1;
+  // The GitHub App itself does not request issues: write. Its owner has to
+  // add the permission in the App's settings.
+  GITHUB_ISSUE_ACCESS_APP_LACKS_PERMISSION = 2;
+  // The App requests issues: write but the installation has not approved
+  // it. The installation's owner has to accept the new permission.
+  GITHUB_ISSUE_ACCESS_INSTALLATION_NOT_APPROVED = 3;
+  GITHUB_ISSUE_ACCESS_READY = 4;
+  // Access could not be checked: GitHub did not answer, or the App that made
+  // the installation is no longer connected to Everstack. message says which.
+  GITHUB_ISSUE_ACCESS_UNAVAILABLE = 5;
+}
+
+// GitHubIssueInstallation is one installation's issue access.
+message GitHubIssueInstallation {
+  int64 installation_id = 1;
+  string account_login = 2;
+  // Organization or User.
+  string account_type = 3;
+  GitHubIssueAccess access = 4;
+  // The App requests issues: write (live GET /app, cached 5 minutes).
+  bool app_has_permission = 5;
+  // The installation approved issues: write (live installation read, or the
+  // stored permissions when that read fails).
+  bool installation_granted = 6;
+  // Where the owner can fix a missing permission: the App's permission
+  // settings, or the installation's settings. Empty when it is not theirs to
+  // fix (the shared Everstack App) or when ready.
+  string fix_url = 7;
+  // A sentence for the console when not ready.
+  string message = 8;
+  // The installation was made by Everstack's shared App rather than the
+  // workspace's own.
+  bool shared_app = 9;
+}
+
+// GitHubIssueRepository is a repository an installation has selected.
+message GitHubIssueRepository {
+  int64 id = 1;
+  // owner/name.
+  string full_name = 2;
+  // Public repositories need confirm_public to post to.
+  bool private = 3;
 }
 
 // LabelCount is one workspace label and how many issues carry it.
@@ -367,6 +467,10 @@ message GetIssueResponse {
   repeated TimelineEntry timeline = 13;
   // The timeline had more than 200 entries; the oldest are left out.
   bool timeline_has_more = 14;
+  // GitHub issues and pull requests linked to this issue, newest first. A
+  // link not read from GitHub in the last 5 minutes is refreshed first
+  // (read-only: it never changes the issue's status).
+  repeated GitHubLink github_links = 15;
 }
 
 message UpdateIssueStatusRequest {
@@ -446,3 +550,86 @@ message DeleteIssueCommentResponse {
   // The deleted marker left in the timeline.
   TimelineEntry entry = 1;
 }
+
+message GetGitHubIssueAccessRequest {
+  // Re-read GitHub now instead of the cached answer (after fixing a
+  // permission). Honored only for callers who can write (can_write), at
+  // most every 15 seconds per installation and per App.
+  bool refresh = 1;
+}
+
+message GetGitHubIssueAccessResponse {
+  // READY when any installation is ready; otherwise the first
+  // installation's state, or NOT_INSTALLED without one.
+  GitHubIssueAccess access = 1;
+  repeated GitHubIssueInstallation installations = 2;
+  // The caller may create, link and unlink: a signed-in user whose role is
+  // above viewer. Plain API keys may not.
+  bool can_write = 3;
+  // Issue bodies link back to Everstack: a self-hosted gateway that knows its
+  // console's public URL. Managed gateways never link back.
+  bool console_link_available = 4;
+}
+
+message ListGitHubIssueRepositoriesRequest {
+  int64 installation_id = 1;
+}
+
+message ListGitHubIssueRepositoriesResponse {
+  repeated GitHubIssueRepository repositories = 1;
+  // The installation has more repositories than one read lists (1,000).
+  bool truncated = 2;
+}
+
+message PreviewGitHubIssueRequest {
+  string fingerprint = 1;
+}
+
+message PreviewGitHubIssueResponse {
+  // The default title: the latest error message, scrubbed, on one line, at
+  // most 120 characters (the signature when there is no message).
+  string title = 1;
+  // The default body, built and scrubbed by the server: signature, category,
+  // provider and model, impact over the last 24 hours, up to five sample
+  // trace links, a link back to the issue, and the error message in a
+  // fenced block.
+  string body = 2;
+  bool console_link_available = 3;
+}
+
+message CreateGitHubIssueRequest {
+  string fingerprint = 1;
+  int64 installation_id = 2;
+  // owner/name: one of the installation's selected repositories.
+  string repository = 3;
+  // Empty uses the default title.
+  string title = 4;
+  // Empty uses the default body. An edited body is scrubbed again.
+  string body = 5;
+  // Required to post to a public repository.
+  bool confirm_public = 6;
+}
+
+message CreateGitHubIssueResponse {
+  GitHubLink link = 1;
+}
+
+message LinkGitHubIssueRequest {
+  string fingerprint = 1;
+  // https://github.com/{owner}/{repo}/issues/{number} or .../pull/{number},
+  // in a repository one of the workspace's installations has selected.
+  string url = 2;
+}
+
+message LinkGitHubIssueResponse {
+  GitHubLink link = 1;
+  // The issue already had this link; nothing changed.
+  bool already_linked = 2;
+}
+
+message UnlinkGitHubIssueRequest {
+  // GitHubLink.id.
+  string id = 1;
+}
+
+message UnlinkGitHubIssueResponse {}

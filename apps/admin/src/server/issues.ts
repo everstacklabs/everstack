@@ -13,6 +13,11 @@ import type {
   IssueStatus,
   IssueSort,
   IssueCategory,
+  GetGitHubIssueAccessResponse,
+  ListGitHubIssueRepositoriesResponse,
+  PreviewGitHubIssueResponse,
+  LinkGitHubIssueResponse,
+  GitHubLink,
 } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import {
   ListIssuesRequestSchema,
@@ -24,6 +29,12 @@ import {
   AddIssueCommentRequestSchema,
   UpdateIssueCommentRequestSchema,
   DeleteIssueCommentRequestSchema,
+  GetGitHubIssueAccessRequestSchema,
+  ListGitHubIssueRepositoriesRequestSchema,
+  PreviewGitHubIssueRequestSchema,
+  CreateGitHubIssueRequestSchema,
+  LinkGitHubIssueRequestSchema,
+  UnlinkGitHubIssueRequestSchema,
 } from '@everstack/proto/everstack/issues/v1/issues_pb'
 
 const env = ((typeof import.meta !== 'undefined'
@@ -161,4 +172,43 @@ export async function updateIssueComment(p: { id: string; body: string }): Promi
 export async function deleteIssueComment(p: { id: string }): Promise<TimelineEntry | undefined> {
   const res = await issuesClient.deleteIssueComment(create(DeleteIssueCommentRequestSchema, { id: p.id }))
   return res.entry
+}
+
+// ─── GitHub issues ───────────────────────────────────────────────────
+
+/** Whether the workspace's GitHub installations can create issues. `refresh` re-reads GitHub. */
+export async function getGitHubIssueAccess(refresh = false): Promise<GetGitHubIssueAccessResponse> {
+  return issuesClient.getGitHubIssueAccess(create(GetGitHubIssueAccessRequestSchema, { refresh }))
+}
+
+/** The repositories an installation has selected. */
+export async function listGitHubIssueRepositories(installationId: bigint): Promise<ListGitHubIssueRepositoriesResponse> {
+  return issuesClient.listGitHubIssueRepositories(create(ListGitHubIssueRepositoriesRequestSchema, { installationId }))
+}
+
+/** The server-built default title and body. */
+export async function previewGitHubIssue(fingerprint: string): Promise<PreviewGitHubIssueResponse> {
+  return issuesClient.previewGitHubIssue(create(PreviewGitHubIssueRequestSchema, { fingerprint }))
+}
+
+export type CreateGitHubIssueParams = {
+  fingerprint: string
+  installationId: bigint
+  repository: string
+  title: string
+  body: string
+  confirmPublic: boolean
+}
+
+export async function createGitHubIssue(p: CreateGitHubIssueParams): Promise<GitHubLink | undefined> {
+  const res = await issuesClient.createGitHubIssue(create(CreateGitHubIssueRequestSchema, p))
+  return res.link
+}
+
+export async function linkGitHubIssue(p: { fingerprint: string; url: string }): Promise<LinkGitHubIssueResponse> {
+  return issuesClient.linkGitHubIssue(create(LinkGitHubIssueRequestSchema, p))
+}
+
+export async function unlinkGitHubIssue(p: { id: string }): Promise<void> {
+  await issuesClient.unlinkGitHubIssue(create(UnlinkGitHubIssueRequestSchema, p))
 }

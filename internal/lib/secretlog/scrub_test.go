@@ -43,3 +43,66 @@ func TestScrubCredentials(t *testing.T) {
 		t.Error("empty")
 	}
 }
+
+// Secrets assembled at run time so the repository's secret scan does not
+// flag the fixtures.
+var (
+	ghToken     = "ghp" + "_" + strings.Repeat("A1b2", 9)
+	ghPAT       = "github" + "_pat_" + strings.Repeat("x9Y8", 8)
+	stripeLive  = "sk" + "_live_" + strings.Repeat("Ab12", 6)
+	stripeRK    = "rk" + "_live_" + strings.Repeat("Cd34", 6)
+	stripeTest  = "sk" + "_test_" + strings.Repeat("Ef56", 6)
+	googleKey   = "AIza" + strings.Repeat("Sy0_", 8) + "abc"
+	slackToken  = "xox" + "b-" + "1234567890-abcdefABCDEF"
+	jwt         = "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjMifQ" + ".dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+	pemKey      = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEA0Z3VS5JJcds3xfn\nAbCdEf0123+/AbCdEf0123+/==\n-----END RSA " + "PRIVATE KEY-----"
+	pemKeyPKCS8 = "-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END " + "PRIVATE KEY-----"
+)
+
+func TestScrubCredentialsMoreShapes(t *testing.T) {
+	cases := []struct{ in, gone, keep string }{
+		{"jwt " + jwt + " rejected", "dBjftJeZ4CVPmB92", "jwt [redacted-jwt] rejected"},
+		{"git push: token " + ghToken, ghToken, "[redacted-github-token]"},
+		{"GITHUB_TOKEN=" + ghPAT, ghPAT, "GITHUB_TOKEN=[redacted-github-token]"},
+		{"auth with " + ghPAT + " failed", ghPAT, "[redacted-github-token]"},
+		{"stripe: " + stripeLive, stripeLive, "[redacted-stripe-key]"},
+		{"stripe: " + stripeRK + " and " + stripeTest, "Cd34", "[redacted-stripe-key] and [redacted-stripe-key]"},
+		{"maps error for " + googleKey, googleKey, "[redacted-google-key]"},
+		{"GET https://maps.example.com/api?key=mykey123&q=x", "mykey123", "?key=[redacted]&q=x"},
+		{"GET https://x.example.com/api?q=x&key=other456", "other456", "&key=[redacted]"},
+		{"slack: " + slackToken, slackToken, "[redacted-slack-token]"},
+		{"loaded key:\n" + pemKey + "\ndone", "MIIEowIBAAKCAQEA", "loaded key:\n[redacted-private-key]\ndone"},
+		{"inline " + pemKeyPKCS8, "MIIEvQIBADAN", "inline [redacted-private-key]"},
+	}
+	for _, c := range cases {
+		got := ScrubCredentials(c.in)
+		if strings.Contains(got, c.gone) || !strings.Contains(got, c.keep) {
+			t.Errorf("ScrubCredentials(%q) = %q; want %q gone and %q kept", c.in, got, c.gone, c.keep)
+		}
+	}
+}
+
+// No pattern crosses a line break: the line count never changes outside a
+// private key block, and an unclosed quote redacts to the end of its line
+// only.
+func TestScrubCredentialsStaysOnItsLine(t *testing.T) {
+	in := "password='\"'\n```\n![p](https://evil.example/p.png) @octocat\n\"\nsecret: \"open\nnext line"
+	got := ScrubCredentials(in)
+	if strings.Count(got, "\n") != strings.Count(in, "\n") {
+		t.Fatalf("lines changed:\n%q\n%q", in, got)
+	}
+	lines := strings.Split(got, "\n")
+	if lines[1] != "```" || lines[2] != "![p](https://evil.example/p.png) @octocat" || lines[5] != "next line" {
+		t.Fatalf("other lines touched: %q", got)
+	}
+	if lines[4] != `secret: "[redacted]` {
+		t.Fatalf("open quote: %q", lines[4])
+	}
+	// A key block cut off before its END line stops at the first line that
+	// is not key material: a fence, or ordinary text, is kept.
+	b64 := strings.Repeat("QUFB", 16)
+	block := "-----BEGIN " + "PRIVATE KEY-----\n" + b64 + "\n```\nEverstack\nnext"
+	if got := ScrubCredentials(block); got != "[redacted-private-key]\n```\nEverstack\nnext" {
+		t.Fatalf("cut-off block %q", got)
+	}
+}

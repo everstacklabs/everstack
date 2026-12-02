@@ -3,6 +3,7 @@
  * marks it. Kept free of React so they can be tested.
  */
 import { TimelineKind, type TimelineEntry } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import { githubTimelineVerb } from './github'
 
 export const MAX_COMMENT_LENGTH = 10_000
 
@@ -34,6 +35,7 @@ export const TIMELINE_ICON: Record<string, string> = {
   deleted: 'lucide:message-square-x',
   first_seen: 'lucide:flag',
   regressed: 'lucide:triangle-alert',
+  github: 'mdi:github',
 }
 
 /** The icon key for an entry. */
@@ -47,6 +49,8 @@ export function timelineIcon(e: Pick<TimelineEntry, 'kind' | 'action' | 'deleted
       return TIMELINE_ICON.first_seen!
     case TimelineKind.REGRESSED:
       return TIMELINE_ICON.regressed!
+    case TimelineKind.GITHUB:
+      return TIMELINE_ICON.github!
     default:
       return TIMELINE_ICON[e.action] ?? 'lucide:dot'
   }
@@ -58,7 +62,7 @@ export function timelineIcon(e: Pick<TimelineEntry, 'kind' | 'action' | 'deleted
  * render their body instead; a deleted one reads "deleted a comment".
  */
 export function timelineText(
-  e: Pick<TimelineEntry, 'kind' | 'action' | 'fromStatus' | 'assignee' | 'label' | 'deleted'>,
+  e: Pick<TimelineEntry, 'kind' | 'action' | 'fromStatus' | 'assignee' | 'label' | 'deleted'> & { url?: string },
 ): string {
   switch (e.kind) {
     case TimelineKind.STATUS:
@@ -82,6 +86,9 @@ export function timelineText(
       return 'First seen'
     case TimelineKind.REGRESSED:
       return 'Regressed: seen again after it was resolved'
+    case TimelineKind.GITHUB:
+      // The reference itself (owner/repo#12) follows as a link.
+      return githubTimelineVerb(e.action, e.url ?? '')
     default:
       return ''
   }

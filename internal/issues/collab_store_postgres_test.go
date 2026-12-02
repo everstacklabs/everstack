@@ -48,6 +48,7 @@ var issueMigrations = []string{
 	"issue_activity_actor_display_*",
 	"issue_labels_*",
 	"issue_comments_*",
+	"issue_github_links_*",
 }
 
 // openTestSchema creates a throwaway schema on dsn, applies the issues

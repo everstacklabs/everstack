@@ -74,7 +74,8 @@ func testServerDB(t *testing.T) (*Server, *sqlx.DB) {
 	}
 	t.Cleanup(func() { db.Close(); _, _ = base.Exec(`DROP SCHEMA ` + schema + ` CASCADE`); base.Close() })
 	dir := filepath.Join("..", "..", "..", "..", "database", "migrations", "sql", "postgres")
-	for _, pattern := range []string{"issue_states_2*", "issue_activity_2*", "issue_activity_actor_display_*", "issue_labels_*", "issue_comments_*"} {
+	for _, pattern := range []string{"issue_states_2*", "issue_activity_2*", "issue_activity_actor_display_*", "issue_labels_*", "issue_comments_*",
+		"issue_github_links_*", "github_integrations_*", "github_manifest_apps_*"} {
 		matches, err := filepath.Glob(filepath.Join(dir, pattern, "up.sql"))
 		if err != nil || len(matches) != 1 {
 			t.Fatalf("migration %s: %v %v", pattern, matches, err)
