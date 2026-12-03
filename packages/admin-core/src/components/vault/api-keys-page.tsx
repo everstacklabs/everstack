@@ -342,7 +342,7 @@ function ErrorText({ error }: { error: string | null }) {
   return (
     <p
       role="alert"
-      className="rounded border border-danger-border bg-danger-surface px-3 py-2 text-xs text-danger"
+      className="rounded-lg border border-danger-border bg-danger-surface px-3 py-2 text-xs text-danger"
     >
       {error}
     </p>

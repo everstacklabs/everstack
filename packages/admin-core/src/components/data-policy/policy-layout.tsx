@@ -101,13 +101,13 @@ function RowBody({
   return (
     <div className="flex min-w-0 items-start gap-3.5">
       <RowIcon
-        className={`mt-0.5 size-5 shrink-0 ${POLICY_HEADING}`}
+        className={`size-5 shrink-0 ${POLICY_HEADING}`}
         strokeWidth={1.5}
         aria-hidden
       />
       <div className="min-w-0">
         {labelFor ? (
-          <label htmlFor={labelFor} className={`text-sm ${POLICY_HEADING}`}>
+          <label htmlFor={labelFor} className={`block text-sm ${POLICY_HEADING}`}>
             {label}
           </label>
         ) : (
