@@ -3,10 +3,14 @@ package v1
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
+	"errors"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +25,7 @@ func TestSSHSignatureEntryEnforceAndShadow(t *testing.T) {
 		for _, principal := range []string{"22222222-2222-2222-2222-222222222222", "apikey:key", "user_historical"} {
 			t.Run(mode+"/"+principal, func(t *testing.T) {
 				t.Setenv("EVS_ACCESS_ENTRY_MODE", mode)
-				keyDB, keys, err := sqlmock.New()
+				keyDB, keys, err := sqlmock.New(sqlmock.QueryMatcherOption(credentialBeforeTouchMatcher("user_ssh_keys")))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -48,6 +52,10 @@ func TestSSHSignatureEntryEnforceAndShadow(t *testing.T) {
 				keys.ExpectQuery("FROM user_ssh_keys").WithArgs("instance", ssh.FingerprintSHA256(signer.PublicKey())).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "tenant_id", "public_key"}).AddRow(1, principal, "instance", string(ssh.MarshalAuthorizedKey(signer.PublicKey()))))
 				human := principal == "22222222-2222-2222-2222-222222222222"
 				if human {
+					if mode == "shadow" {
+						keys.MatchExpectationsInOrder(false)
+					}
+					keys.ExpectQuery("SELECT external_id FROM everstack.users").WithArgs(principal).WillReturnError(sql.ErrNoRows)
 					policy.ExpectBegin()
 					policy.ExpectQuery("SELECT tc.organization_id::text").WithArgs("instance", "").WillReturnRows(sqlmock.NewRows([]string{"org"}).AddRow("11111111-1111-1111-1111-111111111111"))
 					policy.ExpectQuery("FROM everstack.organization_members").WithArgs("11111111-1111-1111-1111-111111111111", principal).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("member"))
@@ -84,4 +92,22 @@ func TestSSHSignatureEntryEnforceAndShadow(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Preserve the original credential-before-last-used ordering assertion while
+// allowing the new detached identity lookup to race with that background write.
+func credentialBeforeTouchMatcher(table string) sqlmock.QueryMatcher {
+	var credentialSeen atomic.Bool
+	return sqlmock.QueryMatcherFunc(func(expected, actual string) error {
+		if err := sqlmock.QueryMatcherRegexp.Match(expected, actual); err != nil {
+			return err
+		}
+		if strings.Contains(actual, "FROM "+table) {
+			credentialSeen.Store(true)
+		}
+		if strings.HasPrefix(expected, "UPDATE ") && !credentialSeen.Load() {
+			return errors.New("last-used write preceded credential lookup")
+		}
+		return nil
+	})
 }

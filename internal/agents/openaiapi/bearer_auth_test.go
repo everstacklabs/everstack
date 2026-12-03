@@ -94,7 +94,7 @@ func TestDeviceBearerIdentityLinkDenialAndDatabaseFailure(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+token)
 		req = req.WithContext(contextkeys.WithRequestInstanceScope(context.Background(), contextkeys.RequestInstanceScope{OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance}))
 		rr := httptest.NewRecorder()
-		WithDeviceTokenAuth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("foreign instance reached handler") }), tokens, db).ServeHTTP(rr, req)
+		WithDeviceTokenAuth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("foreign instance reached handler") }), tokens, db, db).ServeHTTP(rr, req)
 		if rr.Code != http.StatusForbidden {
 			t.Fatalf("status=%d, want 403", rr.Code)
 		}
@@ -162,7 +162,7 @@ func serveBearer(t *testing.T, db *sqlx.DB, identity deviceauth.Identity) (int, 
 	handler := WithDeviceTokenAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reachedUser = contextkeys.GetUserID(r.Context())
 		w.WriteHeader(http.StatusNoContent)
-	}), tokens, db)
+	}), tokens, db, db)
 	req := httptest.NewRequest(http.MethodGet, "http://instance.test/v1/openai-agents/connections", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req = req.WithContext(contextkeys.WithRequestInstanceScope(context.Background(), contextkeys.RequestInstanceScope{OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance}))

@@ -5,8 +5,9 @@ package entryaccess
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,7 +19,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/jmoiron/sqlx"
-	"golang.org/x/sync/singleflight"
 )
 
 type Mode string
@@ -127,21 +127,38 @@ type cacheKey struct {
 	external    bool
 	localDB     *sqlx.DB
 	resolverKey string
+	storedUser  bool
 }
+
+const maxDetachedLoads = 128
+const maxWarnings = 4096
+
+// One broadcast channel per load, with no retained per-request waiters.
+type pendingLoad struct {
+	done  chan struct{}
+	value result
+}
+
+type warningKey struct {
+	db                                               *sqlx.DB
+	userID, path, reason, organizationID, instanceID string
+}
+
 type checker struct {
-	mu         sync.Mutex
-	entries    map[cacheKey]result
-	flights    singleflight.Group
-	now        func() time.Time
-	load       func(context.Context, *sqlx.DB, Target, string) (snapshot, error)
-	warn       func(string, ...any)
-	legacyOnce sync.Once
-	modeOnce   sync.Once
-	warnings   map[cacheKey]time.Time
+	mu              sync.Mutex
+	entries         map[cacheKey]result
+	flights         map[cacheKey]*pendingLoad
+	capacityChanged chan struct{}
+	now             func() time.Time
+	load            func(context.Context, *sqlx.DB, Target, string) (snapshot, error)
+	warn            func(string, ...any)
+	legacyOnce      sync.Once
+	modeOnce        sync.Once
+	warnings        map[warningKey]time.Time
 }
 
 func newChecker() *checker {
-	return &checker{entries: make(map[cacheKey]result), warnings: make(map[cacheKey]time.Time), now: time.Now, load: loadSnapshot,
+	return &checker{entries: make(map[cacheKey]result), warnings: make(map[warningKey]time.Time), flights: make(map[cacheKey]*pendingLoad), capacityChanged: make(chan struct{}), now: time.Now, load: loadSnapshot,
 		warn: func(message string, fields ...any) { logger.WithFields(fields...).Warn(message) }}
 }
 
@@ -203,6 +220,21 @@ func (c *checker) allowed(ctx context.Context, db *sqlx.DB, userID string, targe
 }
 
 func (c *checker) check(ctx context.Context, db *sqlx.DB, userID string, target Target, path string, mode Mode, external bool, localDB *sqlx.DB) bool {
+	return c.checkIdentity(ctx, db, userID, target, path, mode, external, localDB, false)
+}
+
+// AllowedStoredUser handles human IDs persisted by SSH key and token creation.
+// Those IDs are platform UUIDs for cloud sessions and gateway-local UUIDs for
+// local sessions. Resolve a local row's external identity when present; only
+// an absent local row permits interpreting the ID directly on the platform.
+func AllowedStoredUser(ctx context.Context, platformDB, localDB *sqlx.DB, userID string, target Target, path string) bool {
+	if platformDB == localDB {
+		return Allowed(ctx, platformDB, userID, target, path)
+	}
+	return process.checkIdentity(ctx, platformDB, userID, target, path, modeFromEnv(), false, localDB, true)
+}
+
+func (c *checker) checkIdentity(ctx context.Context, db *sqlx.DB, userID string, target Target, path string, mode Mode, external bool, localDB *sqlx.DB, storedUser bool) bool {
 	if mode == Off {
 		return true
 	}
@@ -211,116 +243,156 @@ func (c *checker) check(ctx context.Context, db *sqlx.DB, userID string, target 
 	if target.InstanceID == "" && !hasResolver && !Managed(ctx) && target.OrganizationID == "" && target.OrganizationSlug == "" {
 		return true
 	}
-	key := cacheKey{db: db, target: target, userID: userID, path: path, external: external, localDB: localDB, resolverKey: resolver.key}
-	c.mu.Lock()
-	r, ok := c.entries[key]
-	c.mu.Unlock()
-	if ok && c.now().Before(r.expires) {
-		return mode != Enforce || (r.allowed && ctx.Err() == nil)
+	resolverKey := ""
+	if target.InstanceID == "" {
+		resolverKey = resolver.key
 	}
-	// The first caller cannot cancel or shorten the shared load. Each enforce
-	// waiter still observes its own deadline; shadow never waits on the channel.
-	ch := c.flights.DoChan(flightKey(key), func() (any, error) {
+	key := cacheKey{db: db, target: target, userID: userID, path: path, external: external, localDB: localDB, resolverKey: resolverKey, storedUser: storedUser}
+	// Admission and coalescing are atomic. Shadow never waits for capacity;
+	// enforce waits on a broadcast or its own context, never a detached deadline.
+	var flight *pendingLoad
+	for {
 		c.mu.Lock()
-		cached, found := c.entries[key]
+		if existing := c.flights[key]; existing != nil {
+			flight = existing
+			c.mu.Unlock()
+			break
+		}
+		r, ok := c.entries[key]
+		if ok && c.now().Before(r.expires) {
+			c.mu.Unlock()
+			return mode != Enforce || (r.allowed && ctx.Err() == nil)
+		}
+		if len(c.flights) < maxDetachedLoads {
+			flight = &pendingLoad{done: make(chan struct{})}
+			c.flights[key] = flight
+			c.mu.Unlock()
+			go func() {
+				value := c.loadDecision(ctx, key, resolver, hasResolver, mode)
+				c.mu.Lock()
+				flight.value = value
+				delete(c.flights, key)
+				close(flight.done)
+				close(c.capacityChanged)
+				c.capacityChanged = make(chan struct{})
+				c.mu.Unlock()
+			}()
+			break
+		}
+		changed := c.capacityChanged
 		c.mu.Unlock()
-		if found && c.now().Before(cached.expires) {
-			return cached, nil
+		if mode == Shadow {
+			return true
 		}
-		started := c.now()
-		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		value := result{organizationID: target.OrganizationID, reason: "target_missing"}
-		resolvedID := userID
-		var err error
-		loadTarget := target
-		if loadTarget.InstanceID == "" && hasResolver {
-			loadTarget, err = resolver.resolve(loadCtx)
-			if err != nil {
-				value.reason = "target_unresolved"
-			}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return false
 		}
-		if err == nil && loadTarget.InstanceID != "" {
-			if localDB != nil {
-				var identity string
-				err = localDB.GetContext(loadCtx, &identity, `SELECT external_id FROM everstack.users WHERE id::text=$1`, userID)
-				if err == nil {
-					resolvedID, err = resolveCloudIdentity(loadCtx, db, identity)
-				}
-			} else if external {
-				resolvedID, err = resolveCloudIdentity(loadCtx, db, userID)
-			}
-			if err != nil {
-				value.reason = "identity_unresolved"
-			} else {
-				var s snapshot
-				s, err = c.load(loadCtx, db, loadTarget, resolvedID)
-				value = decide(resolvedID, s)
-				if value.organizationID == "" {
-					value.organizationID = loadTarget.OrganizationID
-				}
-				if err != nil {
-					value.allowed = false
-					value.reason = "store_unavailable"
-				}
-				if s.legacy && err == nil {
-					c.legacyOnce.Do(func() { c.warn("access entry: bindings table absent; using organization membership") })
-				}
-			}
-		}
-		// A misbehaving store cannot publish a positive result past the load bound.
-		if loadCtx.Err() != nil || !c.now().Before(started.Add(sessionlive.MaxCacheTTL)) {
-			err = context.DeadlineExceeded
-			value.allowed = false
-			value.reason = "store_unavailable"
-		}
-		value.expires = started.Add(sessionlive.MaxCacheTTL)
-		c.mu.Lock()
-		// Never cache store/resolution errors. A separate expiring warning ledger
-		// suppresses repeated failures without serving them as policy decisions.
-		if err == nil {
-			prune(c.entries, started)
-			c.entries[key] = value
-		}
-		logDenial := false
-		warningKey := key
-		if err == nil {
-			// Identity aliases and local/relay authentication for one platform
-			// user share the same log budget, including host-resolver aliases.
-			warningKey = cacheKey{db: db, target: Target{OrganizationID: value.organizationID, InstanceID: loadTarget.InstanceID}, userID: resolvedID, path: path}
-		}
-		if !value.allowed && !started.Before(c.warnings[warningKey]) {
-			if len(c.warnings) >= 4096 {
-				for k, expires := range c.warnings {
-					if !started.Before(expires) {
-						delete(c.warnings, k)
-					}
-				}
-			}
-			// Live warning records cannot be evicted early: that would allow
-			// repeated warnings inside the mandatory 30-second window.
-			c.warnings[warningKey] = c.now().Add(sessionlive.MaxCacheTTL)
-			logDenial = true
-		}
-		c.mu.Unlock()
-		if logDenial {
-			// Do not log external subjects or credential material as a platform ID.
-			c.warn("access entry: user would be denied", "organization_id", value.organizationID,
-				"workspace_id", value.workspaceID, "user_id", resolvedIDIfKnown(resolvedID, external, err),
-				"entry_path", path, "reason", value.reason, "mode", string(mode))
-		}
-		return value, nil
-	})
+	}
 	if mode == Shadow {
 		return true
 	}
 	select {
-	case value := <-ch:
-		r = value.Val.(result)
+	case <-flight.done:
+		r := flight.value
 		return r.allowed && c.now().Before(r.expires) && ctx.Err() == nil
 	case <-ctx.Done():
 		return false
 	}
+}
+
+func (c *checker) loadDecision(ctx context.Context, key cacheKey, resolver targetResolver, hasResolver bool, mode Mode) result {
+	target, userID, db, path := key.target, key.userID, key.db, key.path
+	external, localDB, storedUser := key.external, key.localDB, key.storedUser
+
+	started := c.now()
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	value := result{organizationID: target.OrganizationID, reason: "target_missing"}
+	resolvedID := userID
+	var err error
+	loadTarget := target
+	if loadTarget.InstanceID == "" && hasResolver {
+		loadTarget, err = resolver.resolve(loadCtx)
+		if err != nil {
+			value.reason = "target_unresolved"
+		}
+	}
+	if err == nil && loadTarget.InstanceID != "" {
+		if localDB != nil {
+			var identity string
+			err = localDB.GetContext(loadCtx, &identity, `SELECT external_id FROM everstack.users WHERE id::text=$1`, userID)
+			if errors.Is(err, sql.ErrNoRows) && storedUser {
+				err = nil
+			} else if err == nil {
+				resolvedID, err = resolveCloudIdentity(loadCtx, db, identity)
+			}
+		} else if external {
+			resolvedID, err = resolveCloudIdentity(loadCtx, db, userID)
+		}
+		if err != nil {
+			value.reason = "identity_unresolved"
+		} else {
+			var s snapshot
+			s, err = c.load(loadCtx, db, loadTarget, resolvedID)
+			value = decide(resolvedID, s)
+			if value.organizationID == "" {
+				value.organizationID = loadTarget.OrganizationID
+			}
+			if err != nil {
+				value.allowed = false
+				value.reason = "store_unavailable"
+			}
+			if s.legacy && err == nil {
+				c.legacyOnce.Do(func() { c.warn("access entry: bindings table absent; using organization membership") })
+			}
+		}
+	}
+	// A misbehaving store cannot publish a positive result past the load bound.
+	if loadCtx.Err() != nil || !c.now().Before(started.Add(sessionlive.MaxCacheTTL)) {
+		err = context.DeadlineExceeded
+		value.allowed = false
+		value.reason = "store_unavailable"
+	}
+	value.expires = started.Add(sessionlive.MaxCacheTTL)
+	c.mu.Lock()
+	// Never cache store/resolution errors. A separate expiring warning ledger
+	// suppresses repeated failures without serving them as policy decisions.
+	if err == nil {
+		prune(c.entries, started)
+		c.entries[key] = value
+	}
+	logDenial := false
+	warning := warningKey{db: db, userID: userID, path: path, reason: value.reason}
+	if err == nil {
+		// Identity aliases and local/relay authentication for one platform
+		// user share the same log budget, including host-resolver aliases.
+		warning = warningKey{db: db, organizationID: value.organizationID, instanceID: loadTarget.InstanceID, userID: resolvedID, path: path}
+	}
+	if !value.allowed && !started.Before(c.warnings[warning]) {
+		if len(c.warnings) >= maxWarnings {
+			for k, expires := range c.warnings {
+				if !started.Before(expires) {
+					delete(c.warnings, k)
+				}
+			}
+		}
+		// Live warning records cannot be evicted early: that would allow
+		// repeated warnings inside the mandatory 30-second window.
+		if len(c.warnings) < maxWarnings {
+			c.warnings[warning] = c.now().Add(sessionlive.MaxCacheTTL)
+			logDenial = true
+		}
+	}
+	c.mu.Unlock()
+	if logDenial {
+		// Do not log external subjects or credential material as a platform ID.
+		c.warn("access entry: user would be denied", "organization_id", value.organizationID,
+			"workspace_id", value.workspaceID, "user_id", resolvedIDIfKnown(resolvedID, external, err),
+			"entry_path", path, "reason", value.reason, "mode", string(mode))
+	}
+	return value
 }
 
 func resolvedIDIfKnown(id string, external bool, err error) string {
@@ -366,9 +438,4 @@ func decide(userID string, s snapshot) result {
 		}
 	}
 	return r
-}
-
-// Length delimiters avoid collisions without placing credentials in keys.
-func flightKey(k cacheKey) string {
-	return fmtKey(k.db, []string{k.target.OrganizationID, k.target.OrganizationSlug, k.target.InstanceID, k.userID, k.path, strconv.FormatBool(k.external), fmtKey(k.localDB, nil), k.resolverKey})
 }

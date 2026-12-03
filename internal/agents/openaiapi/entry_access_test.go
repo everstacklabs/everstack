@@ -6,7 +6,9 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // expectEntrySnapshot models an organization-scoped Controls read after the
@@ -56,8 +58,54 @@ func TestRecoveryEntryExcludedUserIsRefused(t *testing.T) {
 	m.ExpectQuery("SELECT COALESCE\\(role,''\\) FROM everstack.organization_members").WithArgs("22222222-2222-2222-2222-222222222222", bearerTestOrg).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("member"))
 	m.ExpectQuery("SELECT COUNT").WithArgs(bearerTestInstance, bearerTestOrg).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	expectEntrySnapshot(m, bearerTestOrg, "22222222-2222-2222-2222-222222222222", bearerTestInstance, true)
-	a, _ := NewPostgresRecoveryAuthorizer(db)
+	a, _ := NewPostgresRecoveryAuthorizer(db, db)
 	if _, err := a.AuthorizeRecovery(context.Background(), Ownership{OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance, PrincipalID: "22222222-2222-2222-2222-222222222222"}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestBearerAndRecoveryUnavailablePolicyKeepCredentialChecks(t *testing.T) {
+	for _, path := range []string{"bearer", "recovery"} {
+		t.Run(path, func(t *testing.T) {
+			t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+			db, m := newBearerAuthMock(t)
+			const user = "22222222-2222-2222-2222-222222222222"
+			if path == "bearer" {
+				m.ExpectQuery("SELECT COALESCE").WithArgs(user, bearerTestOrg).WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("owner", user))
+				m.ExpectQuery("user_credential_revocations").WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+				m.ExpectQuery("FROM everstack.user_bans").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+			} else {
+				m.ExpectQuery("SELECT COALESCE").WithArgs(user, bearerTestOrg).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("owner"))
+			}
+			m.ExpectQuery("SELECT COUNT").WithArgs(bearerTestInstance, bearerTestOrg).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+			if path == "recovery" {
+				a, err := NewPostgresRecoveryAuthorizer(db, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := a.AuthorizeRecovery(context.Background(), Ownership{OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance, PrincipalID: user}); !errors.Is(err, ErrForbidden) {
+					t.Fatalf("err=%v", err)
+				}
+			} else {
+				tokens, err := deviceauth.NewTokenManager([]byte("01234567890123456789012345678901"), time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				token, err := tokens.Issue(deviceauth.Identity{UserID: user, OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest("POST", "http://instance/v1/responses", nil)
+				req.Header.Set("Authorization", "Bearer "+token)
+				rec := httptest.NewRecorder()
+				WithDeviceTokenAuth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("nil policy admitted bearer") }), tokens, db, nil).ServeHTTP(rec, req)
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("status=%d", rec.Code)
+				}
+			}
+			if err := m.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

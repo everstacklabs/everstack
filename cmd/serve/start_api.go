@@ -2021,7 +2021,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var cliServer *clisvc.CLIServer
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cliServer = clisvc.NewCLIServer(initRes.Primary.RW, cliDeviceTokens)
-		cliServer.SetAuthorizationDB(retentionPolicyDB)
+		cliServer.SetAuthorizationDB(cookieSessionAuthDB)
+		cliServer.SetEntryAuthorizationDB(retentionPolicyDB)
 		if err := apis.RegisterService(ctx, cliServer); err != nil {
 			return nil, err
 		}
@@ -2189,8 +2190,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if sessionRawAuthDB == nil {
 		sessionRawAuthDB = agentsDB
 	}
-	userInputHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP), cliDeviceTokens, sessionRawAuthDB)
-	stopTurnHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP), cliDeviceTokens, sessionRawAuthDB)
+	userInputHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP), cliDeviceTokens, sessionRawAuthDB, retentionPolicyDB)
+	stopTurnHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP), cliDeviceTokens, sessionRawAuthDB, retentionPolicyDB)
 	agentCapabilitiesHandler = http.HandlerFunc(agentsServer.HandleAgentCapabilitiesHTTP)
 
 	// Initialize sandbox backend if Docker or Kubernetes is available
@@ -2676,9 +2677,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			rawAuthDB = agentsDB
 		}
 		rawSandboxOwned := func(h http.HandlerFunc) http.Handler {
-			return withRawDeviceTokenAuth(agentsServer.RequireSandboxOwnership(h), cliDeviceTokens, rawAuthDB)
+			return withRawDeviceTokenAuth(agentsServer.RequireSandboxOwnership(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
 		rawTenantVerified := func(h http.HandlerFunc) http.Handler {
+			return withRawDeviceTokenAuth(agentsServer.RequireVerifiedTenant(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
 		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
 		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
@@ -2947,14 +2949,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					authorizationDB = agentsDB
 				}
 				apiKeyInterceptor := middleware.NewAPIKeyInterceptorWithSessionDB(false, authorizationDB)
+				apiKeyInterceptor.SetEntryAuthorizationDB(retentionPolicyDB)
 				var handler http.Handler = openaiapi.NewHTTPHandler(service)
 				handler = apiKeyInterceptor.WithAPIKeyValidation(handler)
-				if recoveryAuthorizer, recoveryAuthErr := openaiapi.NewPostgresRecoveryAuthorizer(authorizationDB); recoveryAuthErr == nil {
+				if recoveryAuthorizer, recoveryAuthErr := openaiapi.NewPostgresRecoveryAuthorizer(authorizationDB, retentionPolicyDB); recoveryAuthErr == nil {
 					service.SetRecoveryAuthorizer(recoveryAuthorizer)
 				} else {
 					logger.WithError(recoveryAuthErr).Warn("openai agents background authorization unavailable")
 				}
-				handler = openaiapi.WithDeviceTokenAuth(handler, cliDeviceTokens, authorizationDB)
+				handler = openaiapi.WithDeviceTokenAuth(handler, cliDeviceTokens, authorizationDB, retentionPolicyDB)
 				handler = enterprise.LicenseEnforcerFromContext(ctx).WithLicenseEnforcement(handler)
 				base := handler
 				handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1,12 +1,14 @@
 package transport
 
 import (
+	"connectrpc.com/connect"
 	"context"
 	"errors"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"net/http"
@@ -189,6 +191,55 @@ func TestLocalCookieMissingTargetManagedDeniesStandaloneKeepsSession(t *testing.
 			got := env.handler.resolveSessionUser(context.Background(), hdr)
 			if (got == nil) != managed {
 				t.Fatalf("managed=%v session=%+v", managed, got)
+			}
+		})
+	}
+}
+
+func TestProtectedTeamMethodsCheckLocalCookieEntry(t *testing.T) {
+	for _, method := range []string{"InviteTeamMember", "ListTeamMembers", "RemoveTeamMember", "RevokeInvitation"} {
+		t.Run(method, func(t *testing.T) {
+			t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+			env := newExchangeTestEnv(t, true)
+			raw, m, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			env.handler.SetEntryAuthorizationDB(sqlx.NewDb(raw, "sqlmock"))
+			user := uuid.New()
+			platformUser := uuid.New()
+			now := time.Now()
+			env.mock.ExpectQuery(`SELECT \* FROM everstack\.sessions WHERE token = \$1`).WithArgs("local-cookie").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "token", "expires_at", "created_at"}).AddRow(uuid.New(), user, "local-cookie", now.Add(time.Hour), now))
+			env.mock.ExpectQuery(`SELECT \* FROM everstack\.users WHERE id = \$1`).WithArgs(user).WillReturnRows(sqlmock.NewRows([]string{"id", "external_id"}).AddRow(user, "cloud-subject"))
+			env.mock.ExpectQuery(`SELECT o\.id, o\.slug, o\.name, m\.role`).WithArgs(user).WillReturnRows(sqlmock.NewRows([]string{"id", "slug", "name", "role"}).AddRow(exchangeOrgA, "acme", "Acme", "member"))
+			m.ExpectQuery("SELECT id::text FROM everstack.users").WithArgs("cloud-subject").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(platformUser))
+			expectEntrySnapshot(m, exchangeOrgA.String(), platformUser.String(), "instance", true)
+			ctx := entryaccess.WithTarget(context.Background(), entryaccess.Target{OrganizationID: exchangeOrgA.String(), InstanceID: "instance"})
+			hdr := http.Header{"Cookie": []string{"everstack_session=local-cookie"}}
+			switch method {
+			case "InviteTeamMember":
+				req := connect.NewRequest(&authv1.InviteTeamMemberRequest{Email: "invite@example.test"})
+				req.Header().Set("Cookie", hdr.Get("Cookie"))
+				_, err = env.handler.InviteTeamMember(ctx, req)
+			case "ListTeamMembers":
+				req := connect.NewRequest(&authv1.ListTeamMembersRequest{})
+				req.Header().Set("Cookie", hdr.Get("Cookie"))
+				_, err = env.handler.ListTeamMembers(ctx, req)
+			case "RemoveTeamMember":
+				req := connect.NewRequest(&authv1.RemoveTeamMemberRequest{UserId: uuid.NewString()})
+				req.Header().Set("Cookie", hdr.Get("Cookie"))
+				_, err = env.handler.RemoveTeamMember(ctx, req)
+			case "RevokeInvitation":
+				req := connect.NewRequest(&authv1.RevokeInvitationRequest{InvitationId: uuid.NewString()})
+				req.Header().Set("Cookie", hdr.Get("Cookie"))
+				_, err = env.handler.RevokeInvitation(ctx, req)
+			}
+			if connect.CodeOf(err) != connect.CodeUnauthenticated {
+				t.Fatalf("entry denied user reached %s: %v", method, err)
+			}
+			if err := m.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

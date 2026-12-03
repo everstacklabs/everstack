@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/retention"
@@ -650,7 +649,7 @@ func (p *Proxy) authorizePublicKeySandbox(
 
 	// API-key principals have a separate grant model. Their historical
 	// hash-derived aliases and stable IDs are not human user identities.
-	if entryaccess.HumanPrincipal(sshKey.UserID) && (p.config.AuthorizationDB != nil || entryaccess.Managed(ctx)) && !entryaccess.Allowed(ctx, p.config.AuthorizationDB, sshKey.UserID, entryaccess.Target{InstanceID: tenantID}, "ssh_user_key") {
+	if !p.config.KeyStore.AllowsEntry(ctx, p.config.AuthorizationDB, sshKey.UserID, tenantID, "ssh_user_key") {
 		return nil, fmt.Errorf("auth failed")
 	}
 	go p.config.KeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
@@ -792,8 +791,7 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 	if entryInstanceID == "" {
 		entryInstanceID = inst.Config.TenantID
 	}
-	if entryaccess.HumanPrincipal(token.CreatedBy) && (p.config.AuthorizationDB != nil || entryaccess.Managed(ctx)) &&
-		!entryaccess.Allowed(ctx, p.config.AuthorizationDB, token.CreatedBy, entryaccess.Target{InstanceID: entryInstanceID}, "ssh_temporary_token") {
+	if !p.config.KeyStore.AllowsEntry(ctx, p.config.AuthorizationDB, token.CreatedBy, entryInstanceID, "ssh_temporary_token") {
 		return nil, fmt.Errorf("auth failed")
 	}
 	remoteIP, _, _ := net.SplitHostPort(connMeta.RemoteAddr().String())

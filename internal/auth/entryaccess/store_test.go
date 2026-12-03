@@ -181,9 +181,46 @@ func TestShadowUnresolvedIdentityLogsOnce(t *testing.T) {
 			t.Fatal("shadow changed admission")
 		}
 		// Join only from the test; the request itself never waits.
-		c.flights.Do(flightKey(key), func() (any, error) { return nil, nil })
+		c.mu.Lock()
+		pending := c.flights[key]
+		c.mu.Unlock()
+		if pending != nil {
+			<-pending.done
+		}
 	}
 	if logs != 1 {
 		t.Fatalf("warnings=%d", logs)
+	}
+}
+
+// Adapted from sshproxy_nildb_probe_test.go: assert the policy-pool contract
+// instead of merely logging the nil-pool denial. The cmd/serve startup tests
+// separately ensure that the real standalone SSH process supplies this pool.
+func TestSSHProxyPolicyPoolContract(t *testing.T) {
+	t.Setenv("EVS_PLATFORM_DSN", "configured-platform")
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+	target := Target{OrganizationID: testOrg, InstanceID: "instance"}
+	c := newChecker()
+	logs := 0
+	c.warn = func(string, ...any) { logs++ }
+	if c.allowed(context.Background(), nil, testUser, target, "ssh_user_key", modeFromEnv()) {
+		t.Fatal("missing managed policy admitted a human")
+	}
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
+	if !c.allowed(context.Background(), nil, testUser, target, "ssh_user_key", modeFromEnv()) {
+		t.Fatal("shadow changed admission")
+	}
+	c.allowed(context.Background(), nil, testUser, target, "ssh_user_key", Enforce) // join detached shadow work
+	if logs != 1 {
+		t.Fatalf("missing-pool warnings=%d, want one", logs)
+	}
+	for _, role := range []string{"owner", "admin"} {
+		db, m := mockStore(t)
+		m.ExpectBegin()
+		m.ExpectQuery("FROM everstack.organization_members").WithArgs(testOrg, testUser).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow(role))
+		m.ExpectCommit()
+		if !c.allowed(context.Background(), db, testUser, target, "ssh_user_key", Enforce) {
+			t.Fatalf("configured platform pool refused %s", role)
+		}
 	}
 }

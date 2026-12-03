@@ -84,7 +84,7 @@ func TestDataRetentionSettingsLoadForManagedDashboardSession(t *testing.T) {
 			))
 			mux := http.NewServeMux()
 			mux.Handle(path, connectHandler)
-			h := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })(mux)
+			h := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb }, func() *sqlx.DB { return xdb })(mux)
 
 			req := httptest.NewRequest(http.MethodPost,
 				"https://prod-a1b2c3.eu-gra-1.everstack.ai/everstack.config.v1.ConfigService/GetDataRetention",
@@ -165,7 +165,7 @@ func TestDataRetentionPolicyRefusesCLILoginTokens(t *testing.T) {
 			))
 			mux := http.NewServeMux()
 			mux.Handle(path, connectHandler)
-			h := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })(mux)
+			h := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb }, func() *sqlx.DB { return xdb })(mux)
 
 			req := httptest.NewRequest(http.MethodPost,
 				"https://prod-a1b2c3.eu-gra-1.everstack.ai/everstack.config.v1.ConfigService/"+procedure,

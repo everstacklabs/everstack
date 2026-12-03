@@ -9,13 +9,13 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-type PostgresRecoveryAuthorizer struct{ db *sqlx.DB }
+type PostgresRecoveryAuthorizer struct{ db, policyDB *sqlx.DB }
 
-func NewPostgresRecoveryAuthorizer(db *sqlx.DB) (*PostgresRecoveryAuthorizer, error) {
+func NewPostgresRecoveryAuthorizer(db, policyDB *sqlx.DB) (*PostgresRecoveryAuthorizer, error) {
 	if db == nil {
 		return nil, ErrUnavailable
 	}
-	return &PostgresRecoveryAuthorizer{db: db}, nil
+	return &PostgresRecoveryAuthorizer{db: db, policyDB: policyDB}, nil
 }
 func (a *PostgresRecoveryAuthorizer) AuthorizeRecovery(ctx context.Context, o Ownership) (Ownership, error) {
 	var role string
@@ -32,7 +32,7 @@ func (a *PostgresRecoveryAuthorizer) AuthorizeRecovery(ctx context.Context, o Ow
 	if n != 1 {
 		return Ownership{}, ErrForbidden
 	}
-	if !entryaccess.Allowed(ctx, a.db, o.PrincipalID, entryaccess.Target{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, "openai_recovery") {
+	if !entryaccess.Allowed(ctx, a.policyDB, o.PrincipalID, entryaccess.Target{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, "openai_recovery") {
 		return Ownership{}, ErrForbidden
 	}
 	o.Role = role

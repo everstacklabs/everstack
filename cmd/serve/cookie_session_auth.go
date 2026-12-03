@@ -91,7 +91,7 @@ type cookieOrganizationMembership struct {
 // can be installed before the DB pool is opened — the closure returns
 // nil until the pool is ready, and on nil we just skip enrichment for
 // that request.
-func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.Handler {
+func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// The cloud instance-token exchange and the launch-code callback
@@ -223,7 +223,7 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 						`SELECT COALESCE(role, '') FROM everstack.organization_members
 						 WHERE user_id = $1 AND organization_id = $2::uuid
 						 LIMIT 1`, userID, resolvedInstance.OrganizationID)
-					if membershipErr == nil && entryaccess.Allowed(lookupCtx, db, userID, entryaccess.Target{OrganizationID: resolvedInstance.OrganizationID, InstanceID: resolvedInstance.InstanceID}, "gateway_cookie") {
+					if membershipErr == nil && entryaccess.Allowed(lookupCtx, policyDBFn(), userID, entryaccess.Target{OrganizationID: resolvedInstance.OrganizationID, InstanceID: resolvedInstance.InstanceID}, "gateway_cookie") {
 						// Only a verified member gets the host's instance
 						// scope. Stamping it before this check handed a
 						// non-member the victim's org/instance ids, which

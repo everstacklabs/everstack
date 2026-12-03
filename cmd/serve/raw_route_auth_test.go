@@ -99,7 +99,7 @@ func TestWithRawDeviceTokenAuth(t *testing.T) {
 			req.Header.Set("Authorization", authorization)
 		}
 		rec := httptest.NewRecorder()
-		withRawDeviceTokenAuth(next, tokens, db).ServeHTTP(rec, req)
+		withRawDeviceTokenAuth(next, tokens, db, db).ServeHTTP(rec, req)
 		return rec.Code, reached, verified
 	}
 
@@ -128,7 +128,7 @@ func TestWithRawDeviceTokenAuth(t *testing.T) {
 		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
 		req := httptest.NewRequest("GET", "/", nil)
 		req.Header.Set("Authorization", "Bearer anything")
-		withRawDeviceTokenAuth(next, nil, nil).ServeHTTP(httptest.NewRecorder(), req)
+		withRawDeviceTokenAuth(next, nil, nil, nil).ServeHTTP(httptest.NewRecorder(), req)
 		if !reached {
 			t.Fatal("next must run so it can refuse the request itself")
 		}
@@ -176,7 +176,7 @@ func TestRawSandboxOwnedAcceptsDeviceTokenForOwner(t *testing.T) {
 	owned := withRawDeviceTokenAuth(agents.RequireSandboxOwnership(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached = contextkeys.HasVerifiedTenantPrincipal(r.Context())
 		w.WriteHeader(http.StatusNoContent)
-	})), tokens, db)
+	})), tokens, db, db)
 	router := mux.NewRouter()
 	router.Handle("/v1/sandbox/{sandbox_id}/command", owned).Methods(http.MethodPost)
 	req := httptest.NewRequest(http.MethodPost, "/v1/sandbox/sbx-a/command", nil)

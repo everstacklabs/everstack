@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"math"
 	"net/http"
 	"strconv"
@@ -174,8 +173,7 @@ func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID string)
 
 	// The sandbox's persisted tenant selects the instance; query its owning
 	// organization on the platform, exactly as the direct SSH proxy does.
-	if entryaccess.HumanPrincipal(sshKey.UserID) && (s.entryAuthorizationDB != nil || entryaccess.Managed(ctx)) &&
-		!entryaccess.Allowed(ctx, s.entryAuthorizationDB, sshKey.UserID, entryaccess.Target{InstanceID: tenantID}, "ssh_shell_signature") {
+	if !s.sshKeyStore.AllowsEntry(ctx, s.entryAuthorizationDB, sshKey.UserID, tenantID, "ssh_shell_signature") {
 		return fmt.Errorf("SSH signature verification failed")
 	}
 

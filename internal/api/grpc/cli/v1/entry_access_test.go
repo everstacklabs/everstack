@@ -48,6 +48,7 @@ func TestCLIHandlerEntryExclusion(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &CLIServer{deviceTokens: tokens, authDB: sqlx.NewDb(raw, "sqlmock")}
+	s.SetEntryAuthorizationDB(s.authDB)
 	m.ExpectQuery("FROM everstack.organization_members om").WithArgs("22222222-2222-2222-2222-222222222222", org).WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("member", "22222222-2222-2222-2222-222222222222"))
 	m.ExpectQuery("user_credential_revocations").WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
 	m.ExpectQuery("FROM everstack.user_bans").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
@@ -81,6 +82,7 @@ func TestCLIHandlerEntryMissingTargetOnManagedGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &CLIServer{deviceTokens: tokens, authDB: sqlx.NewDb(raw, "sqlmock")}
+	s.SetEntryAuthorizationDB(s.authDB)
 	m.ExpectQuery("FROM everstack.organization_members om").WithArgs("22222222-2222-2222-2222-222222222222", org).WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("member", "22222222-2222-2222-2222-222222222222"))
 	m.ExpectQuery("user_credential_revocations").WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
 	m.ExpectQuery("FROM everstack.user_bans").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
@@ -91,5 +93,36 @@ func TestCLIHandlerEntryMissingTargetOnManagedGateway(t *testing.T) {
 	}
 	if err := m.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCLIMembershipAndPolicyUseSeparatePools(t *testing.T) {
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+	raw, m, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	platform, policy, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer platform.Close()
+	s := &CLIServer{authDB: sqlx.NewDb(raw, "sqlmock")}
+	s.SetEntryAuthorizationDB(sqlx.NewDb(platform, "sqlmock"))
+	const user = "22222222-2222-2222-2222-222222222222"
+	const org = "11111111-1111-1111-1111-111111111111"
+	m.ExpectQuery("FROM everstack.organization_members om").WithArgs(user, org).WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("owner", user))
+	m.ExpectQuery("user_credential_revocations").WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	m.ExpectQuery("FROM everstack.user_bans").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	expectEntrySnapshot(policy, org, user, "instance", false)
+	ctx := contextkeys.WithRequestInstanceScope(context.Background(), contextkeys.RequestInstanceScope{OrganizationID: org, InstanceID: "instance"})
+	if err := s.requireCurrentMembership(ctx, &deviceauth.Identity{UserID: user, OrganizationID: org, IssuedAt: time.Now()}); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("err=%v", err)
+	}
+	for _, mock := range []sqlmock.Sqlmock{m, policy} {
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
