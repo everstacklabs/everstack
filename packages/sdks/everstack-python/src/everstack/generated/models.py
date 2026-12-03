@@ -1,7 +1,7 @@
 # AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 # Generated from model-catalog/providers
-# Catalog version: 2.13.0
-# Catalog generated: 2026-11-26T13:39:31Z
+# Catalog version: 2.14.0
+# Catalog generated: 2026-12-02T11:01:18Z
 
 from __future__ import annotations
 
@@ -65,6 +65,7 @@ AwsBedrockModel = Literal[
     "@aws-bedrock/anthropic.claude-sonnet-5",
     "@aws-bedrock/deepseek.v3.2",
     "@aws-bedrock/global.anthropic.claude-fable-5-2",
+    "@aws-bedrock/global.anthropic.claude-haiku-5-5",
     "@aws-bedrock/global.moonshotai.kimi-k3.1",
     "@aws-bedrock/global.openai.gpt-6.1-terra",
     "@aws-bedrock/global.openai.gpt-6.2-astra",
@@ -74,6 +75,7 @@ AwsBedrockModel = Literal[
     "@aws-bedrock/mistral.mistral-large-2407-v1:0",
     "@aws-bedrock/mistral.mistral-large-3-675b-instruct",
     "@aws-bedrock/us.anthropic.claude-fable-5-2",
+    "@aws-bedrock/us.anthropic.claude-haiku-5-5",
     "@aws-bedrock/us.moonshotai.kimi-k3.1",
     "@aws-bedrock/us.openai.gpt-6.1-terra",
     "@aws-bedrock/us.openai.gpt-6.2-astra",
@@ -1107,6 +1109,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@aws-bedrock/anthropic.claude-sonnet-5",
     "@aws-bedrock/deepseek.v3.2",
     "@aws-bedrock/global.anthropic.claude-fable-5-2",
+    "@aws-bedrock/global.anthropic.claude-haiku-5-5",
     "@aws-bedrock/global.moonshotai.kimi-k3.1",
     "@aws-bedrock/global.openai.gpt-6.1-terra",
     "@aws-bedrock/global.openai.gpt-6.2-astra",
@@ -1116,6 +1119,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@aws-bedrock/mistral.mistral-large-2407-v1:0",
     "@aws-bedrock/mistral.mistral-large-3-675b-instruct",
     "@aws-bedrock/us.anthropic.claude-fable-5-2",
+    "@aws-bedrock/us.anthropic.claude-haiku-5-5",
     "@aws-bedrock/us.moonshotai.kimi-k3.1",
     "@aws-bedrock/us.openai.gpt-6.1-terra",
     "@aws-bedrock/us.openai.gpt-6.2-astra",
@@ -2248,7 +2252,7 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="Claude Sonnet 4.5 (latest)",
         capabilities=("chat", "function_calling", "vision", "extended_thinking", "computer_use",),
         max_tokens=1000000,
-        status="stable",
+        status="deprecated",
     ),
     ModelMetadata(
         id="@anthropic/claude-sonnet-4-5-20250929",
@@ -2257,7 +2261,7 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="Claude Sonnet 4.5",
         capabilities=("chat", "function_calling", "vision", "extended_thinking", "computer_use",),
         max_tokens=1000000,
-        status="stable",
+        status="deprecated",
     ),
     ModelMetadata(
         id="@anthropic/claude-sonnet-4-6",
@@ -2419,7 +2423,7 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="Claude Sonnet 4.5 (Bedrock)",
         capabilities=("chat", "function_calling", "vision", "extended_thinking",),
         max_tokens=200000,
-        status="stable",
+        status="deprecated",
     ),
     ModelMetadata(
         id="@aws-bedrock/anthropic.claude-sonnet-4-6",
@@ -2453,6 +2457,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         provider="aws-bedrock",
         model="global.anthropic.claude-fable-5-2",
         display_name="Claude Fable 5.2 (Global) (Bedrock)",
+        capabilities=("chat", "function_calling", "vision", "extended_thinking",),
+        max_tokens=1000000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@aws-bedrock/global.anthropic.claude-haiku-5-5",
+        provider="aws-bedrock",
+        model="global.anthropic.claude-haiku-5-5",
+        display_name="Claude Haiku 5.5 (Global) (Bedrock)",
         capabilities=("chat", "function_calling", "vision", "extended_thinking",),
         max_tokens=1000000,
         status="stable",
@@ -2534,6 +2547,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         provider="aws-bedrock",
         model="us.anthropic.claude-fable-5-2",
         display_name="Claude Fable 5.2 (US) (Bedrock)",
+        capabilities=("chat", "function_calling", "vision", "extended_thinking",),
+        max_tokens=1000000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@aws-bedrock/us.anthropic.claude-haiku-5-5",
+        provider="aws-bedrock",
+        model="us.anthropic.claude-haiku-5-5",
+        display_name="Claude Haiku 5.5 (US) (Bedrock)",
         capabilities=("chat", "function_calling", "vision", "extended_thinking",),
         max_tokens=1000000,
         status="stable",

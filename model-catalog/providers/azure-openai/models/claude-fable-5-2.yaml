@@ -1,5 +1,6 @@
 # Copied from the first-party entry; Azure lists the same model at the same list price on models.dev (2026-11-26).
-# Not checked against Azure's own pricing page, which renders prices client-side.
+# Not in the Azure Retail Prices API (checked 2026-12-02): Claude on Foundry is not metered there, so these
+# prices are not confirmed by an Azure source.
 name: "claude-fable-5-2"
 display_name: "Claude Fable 5.2 (Azure)"
 family: "claude-fable"
