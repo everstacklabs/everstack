@@ -132,7 +132,9 @@ export function useNotificationTargets(params: {
     })
 }
 
-export function useAlertsSummary(): UseQueryResult<AlertsSummary | undefined, Error> {
+export function useAlertsSummary(
+    options: { enabled?: boolean } = {},
+): UseQueryResult<AlertsSummary | undefined, Error> {
     const orgId = useOrganizationId()
     return useQuery({
         queryKey: [...ALERTS_SUMMARY_KEY, orgId],
@@ -140,7 +142,7 @@ export function useAlertsSummary(): UseQueryResult<AlertsSummary | undefined, Er
             const response = await getAlertsSummary({ tenantId: orgId })
             return response.summary
         },
-        enabled: !!orgId,
+        enabled: !!orgId && (options.enabled ?? true),
         refetchOnWindowFocus: false,
         staleTime: 30_000,
         refetchInterval: 30_000,
