@@ -156,3 +156,31 @@ func TestRecoveredAndBootingVMsSharePoolCapacity(t *testing.T) {
 		t.Fatalf("full pool could not assign its warm VM: %v", err)
 	}
 }
+
+func TestAssignedReviveRestoresSnapshotAtOriginalPath(t *testing.T) {
+	source := t.TempDir()
+	dest := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(source, "workspace", "workspace"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{".marker", "workspace/nested"}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(source, "workspace", name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), "workspace.tar.gz")
+	if out, err := exec.Command("tar", "-czf", archive, "-C", source, "workspace").CombinedOutput(); err != nil {
+		t.Fatalf("snapshot: %s: %v", out, err)
+	}
+	command := extractWorkspaceCommand(archive, dest)
+	if out, err := exec.Command(command[0], command[1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("restore: %s: %v", out, err)
+	}
+	for _, name := range files {
+		b, err := os.ReadFile(filepath.Join(dest, name))
+		if err != nil || string(b) != name {
+			t.Fatalf("restored %s: %q, %v", name, b, err)
+		}
+	}
+}

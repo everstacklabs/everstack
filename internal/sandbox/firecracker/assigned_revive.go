@@ -117,6 +117,11 @@ func (b *FirecrackerBackend) CheckAssignedRevive(ctx context.Context, id string,
 	return inst, lock.probeToken, err
 }
 
+// The snapshot RPC archives /workspace from the guest root.
+func extractWorkspaceCommand(archivePath, workspaceDir string) []string {
+	return []string{"sh", "-c", `tar -xzf "$1" -C "$2" --strip-components=1 --no-same-owner --no-same-permissions && rm -f "$1"`, "restore-workspace", archivePath, workspaceDir}
+}
+
 func (b *FirecrackerBackend) ReviveAssigned(ctx context.Context, id string, cfg sandbox.InstanceConfig, token string, archive []byte) (*sandbox.Instance, error) {
 	lock := b.allocationLock(id)
 	lock.Lock()
@@ -156,7 +161,7 @@ func (b *FirecrackerBackend) ReviveAssigned(ctx context.Context, id string, cfg 
 		}
 		res, err := vm.ToolboxExec(ctx, ExecCommand{
 			ID: "restore-" + cfg.AllocationID, TimeoutMS: 90000,
-			Command: []string{"sh", "-c", "tar -xzf /tmp/everstack_restore.tar.gz -C /workspace --no-same-owner --no-same-permissions && rm -f /tmp/everstack_restore.tar.gz"},
+			Command: extractWorkspaceCommand("/tmp/everstack_restore.tar.gz", "/workspace"),
 		})
 		if err != nil {
 			return nil, err
