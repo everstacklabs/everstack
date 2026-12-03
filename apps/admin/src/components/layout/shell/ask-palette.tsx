@@ -109,8 +109,13 @@ function AskRow({
 
 export type AskStatus = 'ready' | 'loading' | 'no-provider' | 'unavailable'
 
-/** Starts a chat with the platform assistant and opens it. */
-export function useAskAssistant() {
+/**
+ * Starts a chat with the platform assistant and opens it. `active` gates the
+ * lookup: getOrCreatePlatformAgent creates the hidden agent when it is
+ * missing, which counts toward the plan's agents, so it runs only once the
+ * palette is open, never on page load.
+ */
+export function useAskAssistant(active: boolean) {
   const { data: session } = useSession()
   const orgId = session?.user?.organizations?.[0]?.id ?? ''
   const navigate = useNavigate()
@@ -120,13 +125,22 @@ export function useAskAssistant() {
     data: platformAgent,
     error,
     isLoading,
+    refetch,
   } = useQuery({
     queryKey: ['platform-agent', orgId],
     queryFn: getOrCreatePlatformAgent,
-    enabled: !!orgId,
+    enabled: !!orgId && active,
     staleTime: Infinity,
     retry: (count, err) => !(err instanceof NoModelProviderError) && count < 2,
   })
+
+  // A provider may have been connected since the last failure (the palette's
+  // own Set up link leads there), and nothing invalidates this query; look
+  // again each time the palette opens.
+  useEffect(() => {
+    if (active && error) void refetch()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active])
 
   const status: AskStatus = platformAgent?.id
     ? 'ready'
@@ -140,17 +154,27 @@ export function useAskAssistant() {
     async (text: string) => {
       const prompt = text.trim()
       if (!prompt) return
-      if (!platformAgent?.id || !orgId) {
-        // The home page explains what the assistant needs (a provider).
-        navigate({ to: '/' })
-        if (error instanceof NoModelProviderError)
-          toast.error('Connect a model provider to use the assistant.')
+      // Still starting (the lookup runs when the palette opens): wait for
+      // it rather than dropping the question.
+      let agent = platformAgent
+      let failure: unknown = error
+      if (!agent?.id && orgId) {
+        const res = await refetch()
+        agent = res.data
+        failure = res.error ?? failure
+      }
+      if (!agent?.id || !orgId) {
+        toast.error(
+          failure instanceof NoModelProviderError
+            ? 'Connect a model provider to use the assistant.'
+            : 'The assistant is not available right now.',
+        )
         return
       }
       try {
         const resp = await createSession({
           tenantId: orgId,
-          agentId: platformAgent.id,
+          agentId: agent.id,
         })
         const sessionId = resp.session?.id
         if (!sessionId) throw new Error('No session was returned.')
@@ -170,7 +194,7 @@ export function useAskAssistant() {
         )
       }
     },
-    [platformAgent, orgId, navigate, queryClient, error],
+    [platformAgent, orgId, navigate, queryClient, error, refetch],
   )
 
   return { ask, status }
@@ -189,8 +213,10 @@ export function AskPalette({
 }) {
   const [query, setQuery] = useState('')
   const navigate = useNavigate()
-  const { ask, status } = useAskAssistant()
-  const { data: agents } = useAgents({ enabled: open })
+  const { ask, status } = useAskAssistant(open)
+  // No `enabled` here: on useAgents it filters by agent status, and the
+  // palette lists every agent.
+  const { data: agents } = useAgents()
 
   useEffect(() => {
     if (!open) setQuery('')
@@ -206,9 +232,13 @@ export function AskPalette({
       ...[...products, settings].flatMap((p) =>
         p.pages.map((page) => `${p.label} ${page.label}`),
       ),
-      ...(agents ?? []).slice(0, 30).map((a) => `agent ${a.name} ${a.id}`),
-    ]
-    return values.some((v) => commandDefaultFilter(v, text) >= ASK_SCORE)
+          ]
+    return (
+      values.some((v) => commandDefaultFilter(v, text) >= ASK_SCORE) ||
+      (agents ?? [])
+        .slice(0, 30)
+        .some((a) => commandDefaultFilter(a.id, text, [a.name]) >= ASK_SCORE)
+    )
   }, [query, products, settings, agents])
 
   const go = (to: string) => {
@@ -283,7 +313,11 @@ export function AskPalette({
                 {agents!.slice(0, 30).map((a) => (
                   <CommandItem
                     key={a.id}
-                    value={`agent ${a.name} ${a.id}`}
+                    // cmdk writes `value` to the DOM (data-value), which
+                    // session replay records; the name goes in keywords,
+                    // which stay in memory.
+                    value={a.id}
+                    keywords={[a.name]}
                     onSelect={() => go(`/deployments/agents/${a.id}/chat`)}
                     className={ITEM}
                   >

@@ -11,7 +11,7 @@
  * Your stack: the agents and providers you made, and the setup steps not
  * done yet as outlined rows.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   IssueSort,
   IssueStatus,
@@ -80,11 +80,22 @@ function readDismissed(key: string) {
 }
 
 /** The last 24 hours, fixed when the shell mounts so the query key stays put. */
+const DAY_MS = 24 * 60 * 60 * 1000
+const WINDOW_STEP_MS = 5 * 60 * 1000
+
+/** The last 24 hours, moved forward every five minutes so new issues show. */
 function useDayWindow() {
-  const [w] = useState(() => {
+  const [w, setW] = useState(() => {
     const to = new Date()
-    return { from: new Date(to.getTime() - 24 * 60 * 60 * 1000), to }
+    return { from: new Date(to.getTime() - DAY_MS), to }
   })
+  useEffect(() => {
+    const id = setInterval(() => {
+      const to = new Date()
+      setW({ from: new Date(to.getTime() - DAY_MS), to })
+    }, WINDOW_STEP_MS)
+    return () => clearInterval(id)
+  }, [])
   return w
 }
 
@@ -223,7 +234,11 @@ export function useAssistantItems(): { shown: AssistantItem[]; total: number } {
     }
 
     const spiking = issues?.issues?.find((i) => i.isSpiking)
-    const unresolved = issues?.statusCounts?.unresolved ?? 0
+    // Open issues, as the Issues page counts them: regressions are reported
+    // apart from unresolved ones but are open too.
+    const unresolved =
+      (issues?.statusCounts?.unresolved ?? 0) +
+      (issues?.statusCounts?.regressed ?? 0)
     if (spiking) {
       items.push({
         id: `issue-${spiking.fingerprint}`,

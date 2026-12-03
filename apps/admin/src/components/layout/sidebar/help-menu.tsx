@@ -31,7 +31,7 @@ export function HelpMenu() {
             <PopoverTrigger asChild>
                 <button
                     type="button"
-                    className="hidden h-8 items-center rounded-md px-2.5 text-sm text-brand-main-300 outline-none transition-colors hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 data-[state=open]:text-brand-main-50 sm:flex"
+                    className="flex h-8 items-center rounded-md px-2.5 text-sm text-brand-main-300 outline-none transition-colors hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 data-[state=open]:text-brand-main-50"
                 >
                     Help
                 </button>

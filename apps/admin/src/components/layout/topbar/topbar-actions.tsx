@@ -17,6 +17,7 @@ import {
 import { routeActions } from './routes'
 import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
 import { cn } from '@everstack/utils/functions/cn'
+import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
 import { useFeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
 import { usePermissions } from '@/hooks/auth'
@@ -190,6 +191,9 @@ export function TopbarActions({
             {toolbarRef && (
               <div
                 ref={toolbarRef}
+                // The slot sits outside <main>, which masks page content in
+                // session replay; it masks the same way.
+                {...(isReplayReadableRoute(pathname) ? {} : replayMask)}
                 className="flex min-w-0 max-w-full flex-1 shrink-0 items-center gap-2 overflow-x-auto scrollbar-hide empty:hidden"
               />
             )}
