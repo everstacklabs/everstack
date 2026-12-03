@@ -36,8 +36,11 @@ function shortAge(seconds: bigint | undefined): string {
  */
 export function RecentSessions({
   platformAgentId,
+  resolving = false,
 }: {
   platformAgentId?: string
+  /** The assistant is still being looked up: hold the rows, not mislabel them. */
+  resolving?: boolean
 }) {
   const { data: agents } = useAgents()
   const agentNames = new Map((agents ?? []).map((a) => [a.id, a.name]))
@@ -51,7 +54,7 @@ export function RecentSessions({
 
   return (
     <HomeSection title="Recent sessions">
-      {isLoading ? (
+      {isLoading || resolving ? (
         <HomeRowsLoading rows={SHOWN} />
       ) : sessions.length === 0 ? (
         <HomeEmpty>No conversations yet.</HomeEmpty>

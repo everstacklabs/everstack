@@ -38,7 +38,8 @@ export function HomeHero({
 }
 
 export const COMPOSER_FRAME =
-  'es-floating w-full rounded-xl transition-shadow focus-within:ring-2 focus-within:ring-brand-secondary-500/30'
+  // Outline, not ring: a ring is a box-shadow and would replace es-floating's.
+  'es-floating w-full rounded-xl focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-brand-secondary-500/40'
 
 /** A picker inside the composer (model, agent): text until hovered. */
 export const COMPOSER_CHIP =

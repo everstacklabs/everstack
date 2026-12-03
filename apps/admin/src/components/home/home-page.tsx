@@ -170,7 +170,7 @@ export function HomePage() {
             className="min-h-16"
           />
           <div className="flex items-center justify-end gap-1.5 px-2.5 pb-2.5">
-            <ModelPicker value={model} onChange={setModel} variant="compact" />
+            <ModelPicker value={model} onChange={setModel} variant="chip" />
             <SendButton
               ready={!!userInput.trim()}
               busy={sending || resolving}
@@ -198,7 +198,11 @@ export function HomePage() {
 
       <div className="grid gap-6 sm:grid-cols-2">
         <PinnedAgents />
-        <RecentSessions platformAgentId={platformAgent?.id} />
+        <RecentSessions
+          platformAgentId={platformAgent?.id}
+          // Until the assistant resolves, its sessions can't be told apart.
+          resolving={assistantLoading}
+        />
       </div>
     </HomeColumn>
   )
