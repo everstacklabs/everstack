@@ -50,7 +50,10 @@ export const BAR_TRIGGER =
 export const MENU_ITEM =
   'cursor-pointer gap-2.5 rounded-md px-2 py-1.5 text-sm text-brand-main-50 focus:bg-[var(--es-hover)]'
 
-function Slash() {
+function Slash({ className }: { className?: string }) {
+  return (
+    <span className={cn('select-none text-brand-main-500', className)}>/</span>
+  )
 }
 
 /* ── Top bar ────────────────────────────────────────────────────────────── */
@@ -63,17 +66,6 @@ function editionLabel(license: ReturnType<typeof useLicenseStatus>['data']) {
   if (tier)
     return `${tier.charAt(0).toUpperCase()}${tier.slice(1).toLowerCase()} plan`
   return 'Enterprise Edition'
-}
-
-function OrgMark({ name }: { name: string }) {
-  return (
-    <span
-      aria-hidden
-      className="grid size-6 shrink-0 place-items-center rounded-md bg-brand-secondary-200 font-head text-xs font-semibold text-brand-secondary-950 shadow-[var(--es-shadow-control)]"
-    >
-      {name.trim().slice(0, 1).toUpperCase() || 'E'}
-    </span>
-  )
 }
 
 /** The one organization: its edition, plan usage and settings. Admin has no other org to switch to. */
@@ -106,7 +98,6 @@ function OrgMenu({ nav }: { nav: ConsoleNav }) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" className={BAR_TRIGGER} {...replayMask}>
-          <OrgMark name={name} />
           <span className="max-w-48 truncate">{name}</span>
           <Iconify.Icon
             icon="lucide:chevrons-up-down"
@@ -271,24 +262,25 @@ function AgentSwitcher({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
   )
 }
 
+/**
+ * The product or agent you're in. Beside the open sidebar it starts on the
+ * frame's edge, so its name lines up with the tabs below; the slash sits in
+ * the gutter between the two.
+ */
 function WhereYouAre({ nav }: { nav: ConsoleNav }) {
-  if (nav.agentId) {
-    return (
-      <span className="flex min-w-0 items-center gap-2 max-md:hidden">
-        <Slash />
-        <AgentSwitcher nav={nav} agentId={nav.agentId} />
-      </span>
-    )
-  }
   const label = nav.inChat ? 'Chat' : nav.current?.label
-  if (!label) return null
-  const to = nav.inChat ? '/chat' : nav.current!.pages[0].href
+  if (!nav.agentId && !label) return null
+  const to = nav.inChat ? '/chat' : nav.current?.pages[0].href
   return (
-    <span className="flex min-w-0 items-center gap-2 max-md:hidden">
+    <span className="ml-2 flex min-w-0 items-center gap-2 max-md:hidden">
       <Slash />
-      <Link to={to as never} className={BAR_TRIGGER}>
-        <span className="truncate">{label}</span>
-      </Link>
+      {nav.agentId ? (
+        <AgentSwitcher nav={nav} agentId={nav.agentId} />
+      ) : (
+        <Link to={to as never} className={BAR_TRIGGER}>
+          <span className="truncate">{label}</span>
+        </Link>
+      )}
     </span>
   )
 }
@@ -296,50 +288,45 @@ function WhereYouAre({ nav }: { nav: ConsoleNav }) {
 function TopBar({
   nav,
   collapsed,
-  onToggleCollapse,
   onOpenDrawer,
 }: {
   nav: ConsoleNav
   collapsed: boolean
-  onToggleCollapse: () => void
   onOpenDrawer: () => void
 }) {
   const { isMobile } = useMediaQuery()
+  // Cloud's bar: logo / organization / page, with the logo centred on the
+  // sidebar's icons (the rail's when collapsed). ⌘\ collapses the sidebar.
   return (
-    <header className="flex h-13 shrink-0 items-center gap-2 px-2.5 md:pr-4">
-      <button
-        type="button"
-        onClick={() => (isMobile ? onOpenDrawer() : onToggleCollapse())}
-        aria-label={
-          isMobile
-            ? 'Open navigation'
-            : collapsed
-              ? 'Expand sidebar'
-              : 'Collapse sidebar'
-        }
-        aria-keyshortcuts="Meta+Backslash"
-        className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 md:size-8"
-      >
-        <Iconify.Icon
-          icon={
-            isMobile
-              ? 'lucide:menu'
-              : collapsed
-                ? 'lucide:panel-left-open'
-                : 'lucide:panel-left-close'
-          }
-          className="size-4.5 md:size-4"
-        />
-      </button>
-      <Link
-        to="/"
-        aria-label="Home"
-        className="grid size-8 shrink-0 place-items-center"
-      >
-        <EverstackLogo size="sm" />
-      </Link>
-      <Slash />
-      <OrgMenu nav={nav} />
+    <header
+      className={cn(
+        'flex h-13 shrink-0 items-center pr-2.5 md:pr-2',
+        !isMobile && collapsed ? 'pl-3' : 'pl-2.5',
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        {isMobile && (
+          <button
+            type="button"
+            onClick={onOpenDrawer}
+            aria-label="Open navigation"
+            className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50"
+          >
+            <Iconify.Icon icon="lucide:menu" className="size-4.5" />
+          </button>
+        )}
+        <Link
+          to="/"
+          aria-label="Home"
+          className="mr-1 grid size-8 shrink-0 place-items-center"
+        >
+          <EverstackLogo size="sm" />
+        </Link>
+        <Slash />
+        <span className="flex min-w-0">
+          <OrgMenu nav={nav} />
+        </span>
+      </div>
       <WhereYouAre nav={nav} />
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <HelpMenu />
@@ -510,7 +497,6 @@ export function ConsoleShell({ children }: PropsWithChildren) {
       <TopBar
         nav={nav}
         collapsed={collapsed}
-        onToggleCollapse={toggleCollapse}
         onOpenDrawer={() => setDrawerOpen(true)}
       />
       <div className="flex min-h-0 flex-1">

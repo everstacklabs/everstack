@@ -142,7 +142,9 @@ function ToneTile({
       className={cn(
         TONE_CLASS[tone],
         'grid shrink-0 place-items-center rounded bg-(--tone-soft) text-(--tone)',
-        size === 'sm' ? 'size-5' : 'size-6',
+        // A small tile takes a 16px icon's footprint in a row, so it centres
+        // on the same column as the other icons and its label lines up.
+        size === 'sm' ? '-mx-0.5 size-5' : 'size-6',
       )}
     >
       <Iconify.Icon
@@ -637,7 +639,7 @@ function AskBox({ onAsk }: { onAsk: () => void }) {
       type="button"
       onClick={onAsk}
       aria-keyshortcuts="Meta+K"
-      className="es-control mb-1.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 max-md:h-10 max-md:text-base"
+      className="es-control mb-1.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 max-md:h-10 max-md:text-base"
     >
       <Iconify.Icon
         icon="lucide:sparkles"
