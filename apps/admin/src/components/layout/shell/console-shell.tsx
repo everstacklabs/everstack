@@ -267,18 +267,13 @@ function AgentSwitcher({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
  * frame's edge, so its name lines up with the tabs below; the slash sits in
  * the gutter between the two.
  */
-function WhereYouAre({ nav, pinned }: { nav: ConsoleNav; pinned: boolean }) {
+function WhereYouAre({ nav }: { nav: ConsoleNav }) {
   const label = nav.inChat ? 'Chat' : nav.current?.label
   if (!nav.agentId && !label) return null
   const to = nav.inChat ? '/chat' : nav.current?.pages[0].href
   return (
-    <span
-      className={cn(
-        'flex min-w-0 items-center max-md:hidden',
-        !pinned && 'ml-2 gap-2',
-      )}
-    >
-      <Slash className={cn(pinned && 'w-2.5 shrink-0 text-center')} />
+    <span className="ml-2 flex min-w-0 items-center gap-2 max-md:hidden">
+      <Slash />
       {nav.agentId ? (
         <AgentSwitcher nav={nav} agentId={nav.agentId} />
       ) : (
@@ -300,10 +295,9 @@ function TopBar({
   onOpenDrawer: () => void
 }) {
   const { isMobile } = useMediaQuery()
-  // The bar's left part sits over the sidebar: the logo centred on its icons,
-  // the organization's name on its labels. Over the rail the logo centres on
-  // the rail's icons instead. ⌘\ collapses the sidebar.
-  const pinned = !isMobile && !collapsed
+  // The logo centres on the sidebar's icons (the rail's when collapsed);
+  // the organization and the page follow it, like cloud's bar. ⌘\
+  // collapses the sidebar.
   return (
     <header
       className={cn(
@@ -311,12 +305,7 @@ function TopBar({
         !isMobile && collapsed ? 'pl-3' : 'pl-2.5',
       )}
     >
-      <div
-        className={cn(
-          'flex min-w-0 items-center',
-          pinned && 'w-57.5 shrink-0',
-        )}
-      >
+      <div className="flex min-w-0 items-center">
         {isMobile && (
           <button
             type="button"
@@ -338,7 +327,7 @@ function TopBar({
           <OrgMenu nav={nav} />
         </span>
       </div>
-      <WhereYouAre nav={nav} pinned={pinned} />
+      <WhereYouAre nav={nav} />
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <HelpMenu />
         <UserMenu />
