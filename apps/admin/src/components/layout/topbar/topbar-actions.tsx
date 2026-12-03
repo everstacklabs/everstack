@@ -178,28 +178,29 @@ export function TopbarActions({
   return (
     <>
       {hasRow && (
-        <div className={cn('flex w-full items-center gap-4', rowClassName)}>
-          <div className="flex min-w-0 flex-1 items-center gap-4">
+        <div className={cn('flex w-full flex-wrap items-center gap-x-4 gap-y-2', rowClassName)}>
+          <div className="flex min-w-0 flex-1 items-center gap-4 max-md:contents">
             {title && (
               <div className="flex shrink-0 items-center pt-0.5 text-lg font-semibold text-white light:text-brand-main-50">
                 {title}
               </div>
             )}
-            {/* The page's own switcher (see PageToolbar) lands here. */}
+            {/* The page's own switcher (see PageToolbar) lands here. It never
+                shrinks; on a narrow screen the search wraps below it. */}
             {toolbarRef && (
               <div
                 ref={toolbarRef}
-                className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto scrollbar-hide empty:hidden"
+                className="flex min-w-0 max-w-full flex-1 shrink-0 items-center gap-2 overflow-x-auto scrollbar-hide empty:hidden"
               />
             )}
             {searchActions.length > 0 && (
-              <div className="ml-auto flex shrink-0 items-center gap-3">
+              <div className="ml-auto flex shrink-0 items-center gap-3 max-md:order-last max-md:w-full max-md:[&_input]:w-full max-md:[&>*]:flex-1">
                 {searchActions.map(renderAction)}
               </div>
             )}
           </div>
           {buttonActions.length > 0 && (
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2 max-md:ml-auto">
               {buttonActions.map(renderAction)}
             </div>
           )}
