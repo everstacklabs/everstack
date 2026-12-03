@@ -20,30 +20,43 @@ export function PolicyPageShell({ children }: { children: ReactNode }) {
 /**
  * A settings group: what the group is on the left, its sections on the
  * right. On narrow screens the description stacks above the sections.
+ * Without a description, `info` (for example an info tooltip) sits beside
+ * the title instead.
  */
 export function PolicyGroup({
   icon: GroupIcon,
   title,
   description,
+  info,
   children,
 }: {
   icon: LucideIcon;
   title: string;
-  description: string;
+  description?: string;
+  /** Shown beside the title, for example an info tooltip. */
+  info?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="grid grid-cols-1 gap-x-10 gap-y-5 lg:grid-cols-[15rem_minmax(0,1fr)]">
       <header>
-        <h2
-          className={`flex items-center gap-2 text-base font-medium ${POLICY_HEADING}`}
-        >
-          <GroupIcon className={`size-4 shrink-0 ${POLICY_MUTED}`} aria-hidden />
-          {title}
-        </h2>
-        <p className={`mt-2 text-sm leading-6 ${POLICY_MUTED}`}>
-          {description}
-        </p>
+        <div className="flex items-center gap-1.5">
+          <h2
+            className={`flex items-center gap-2 text-base font-medium ${POLICY_HEADING}`}
+          >
+            <GroupIcon
+              className={`size-4 shrink-0 ${POLICY_MUTED}`}
+              aria-hidden
+            />
+            {title}
+          </h2>
+          {info}
+        </div>
+        {description && (
+          <p className={`mt-2 text-sm leading-6 ${POLICY_MUTED}`}>
+            {description}
+          </p>
+        )}
       </header>
       <div className="flex min-w-0 flex-col gap-8">{children}</div>
     </section>
@@ -54,20 +67,28 @@ export function PolicyGroup({
 export function PolicySection({
   title,
   description,
+  info,
   children,
   footer,
 }: {
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
+  /** Shown beside the title, for example an info tooltip. */
+  info?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
 }) {
   return (
     <div className="min-w-0">
-      <h3 className={`text-sm font-medium ${POLICY_HEADING}`}>{title}</h3>
-      <p className={`mt-1 max-w-3xl text-sm leading-6 ${POLICY_MUTED}`}>
-        {description}
-      </p>
+      <div className="flex items-center gap-1.5">
+        <h3 className={`text-sm font-medium ${POLICY_HEADING}`}>{title}</h3>
+        {info}
+      </div>
+      {description && (
+        <p className={`mt-1 max-w-3xl text-sm leading-6 ${POLICY_MUTED}`}>
+          {description}
+        </p>
+      )}
       <div className="mt-3 flex flex-col gap-3">{children}</div>
       {footer && <div className="mt-3">{footer}</div>}
     </div>
@@ -94,7 +115,7 @@ function RowBody({
   id: string;
   icon: LucideIcon;
   label: string;
-  description: string;
+  description?: string;
   note?: string;
   labelFor?: string;
 }) {
@@ -113,12 +134,14 @@ function RowBody({
         ) : (
           <p className={`text-sm ${POLICY_HEADING}`}>{label}</p>
         )}
-        <p
-          id={`${id}-description`}
-          className={`mt-0.5 text-sm leading-6 ${POLICY_MUTED}`}
-        >
-          {description}
-        </p>
+        {description && (
+          <p
+            id={`${id}-description`}
+            className={`mt-0.5 text-sm leading-6 ${POLICY_MUTED}`}
+          >
+            {description}
+          </p>
+        )}
         {note && (
           <p className="mt-1 flex items-center gap-1.5 text-xs text-success">
             <Check className="size-3 shrink-0" aria-hidden />
@@ -145,7 +168,7 @@ export function PolicySwitchRow({
   icon: LucideIcon;
   label: string;
   /** One line saying what the switch does. */
-  description: string;
+  description?: string;
   /** Shown in the success tone, for example when another policy already covers this one. */
   note?: string;
   checked: boolean;
@@ -164,7 +187,7 @@ export function PolicySwitchRow({
       />
       <Switch
         id={id}
-        aria-describedby={`${id}-description`}
+        aria-describedby={description ? `${id}-description` : undefined}
         checked={checked}
         disabled={disabled}
         onCheckedChange={onChange}

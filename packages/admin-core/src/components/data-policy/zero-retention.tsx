@@ -77,12 +77,20 @@ function EffectList({
   );
 }
 
-/** What an instance can and cannot do while zero data retention applies. */
-export function ZeroRetentionEffects({ subject }: { subject: string }) {
+/**
+ * What an instance can and cannot do while zero data retention applies.
+ * With a `subject`, a one-line summary sits under the heading; without one,
+ * the two lists speak for themselves.
+ */
+export function ZeroRetentionEffects({ subject }: { subject?: string }) {
   return (
     <PolicySection
       title="What changes when it’s on"
-      description={`${subject} becomes a stateless inference gateway. Nothing that needs stored customer content is available.`}
+      description={
+        subject
+          ? `${subject} becomes a stateless inference gateway. Nothing that needs stored customer content is available.`
+          : undefined
+      }
     >
       <PolicyCard>
         <div className="grid grid-cols-1 gap-5 px-4 py-4 sm:grid-cols-2">
