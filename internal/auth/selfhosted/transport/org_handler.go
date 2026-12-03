@@ -22,6 +22,10 @@ import (
 
 // OrgHandler implements the OrganizationService ConnectRPC interface
 type OrgHandler struct {
+	// Controls (roles, access, audit) is cloud-only: those RPCs answer
+	// Unimplemented on self-hosted, through the generated defaults.
+	orgconnect.UnimplementedOrganizationServiceHandler
+
 	authSvc *service.AuthService
 	orgSvc  *service.OrganizationService
 	cfg     *domain.InternalConfig

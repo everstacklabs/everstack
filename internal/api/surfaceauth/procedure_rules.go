@@ -509,6 +509,19 @@ var procedureRules = map[string]rule{
 	"/everstack.org.v1.OrganizationService/UpdateWorkspaceMemberRole":            {Access: "members.write"},
 	"/everstack.org.v1.OrganizationService/RemoveWorkspaceMember":                {Access: "members.delete"},
 	"/everstack.org.v1.OrganizationService/ListAvailableWorkspaceMembers":        {Access: "members.read"},
+	// Controls (roles, access, audit) is cloud-only; the gateway answers Unimplemented.
+	"/everstack.org.v1.OrganizationService/ListRoles":          {Access: "members.read"},
+	"/everstack.org.v1.OrganizationService/GetMyAccess":        {Access: "members.read"},
+	"/everstack.org.v1.OrganizationService/ListAccess":         {Access: "members.read"},
+	"/everstack.org.v1.OrganizationService/ListAuditEvents":    {Access: "members.read"},
+	"/everstack.org.v1.OrganizationService/CreateRole":         {Access: "members.write"},
+	"/everstack.org.v1.OrganizationService/UpdateRole":         {Access: "members.write"},
+	"/everstack.org.v1.OrganizationService/GrantAccess":        {Access: "members.write"},
+	"/everstack.org.v1.OrganizationService/SetDefaultAccess":   {Access: "members.write"},
+	"/everstack.org.v1.OrganizationService/ExcludeFromDefault": {Access: "members.write"},
+	"/everstack.org.v1.OrganizationService/DeleteRole":         {Access: "members.delete"},
+	"/everstack.org.v1.OrganizationService/RevokeAccess":       {Access: "members.delete"},
+	"/everstack.org.v1.OrganizationService/RemoveExclusion":    {Access: "members.delete"},
 
 	// everstack.prompts.v1.PromptService (see proto/everstack/prompts/v1/prompts_service.proto).
 	"/everstack.prompts.v1.PromptService/CreatePrompt":        {Access: "prompts.write"},
