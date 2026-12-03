@@ -453,6 +453,9 @@ type GatewayAPIRuntime struct {
 	TelemetryBackfill *backfill.Service
 
 	managedStorageDefaults storagepkg.ManagedDefaultEnsurer
+	// Entry policy storage must survive startAPI's local context enrichment.
+	// Keep explicit nil when the configured platform pool is unavailable.
+	entryPolicyDB *sqlx.DB
 }
 
 // StartAPIWithRuntime builds the gateway API and returns the request runtime
@@ -780,6 +783,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		cookieSessionAuthDB = initRes.Primary.RW
 	}
 
+	if runtime != nil {
+		runtime.entryPolicyDB = retentionPolicyDB
+	}
 	entryaccess.LogMode()
 	if managedGateway {
 		ctx = entryaccess.WithAuthorizationDB(ctx, retentionPolicyDB)
@@ -4311,6 +4317,70 @@ func shouldStartSelfHostedCloudLicensing(managedGateway bool) bool {
 }
 
 // legacy loader removed; activation now uses services/config/config.yaml
+
+func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal, managedStorageDefaults storagepkg.ManagedDefaultEnsurer, entryPolicyDB *sqlx.DB) error {
+	http2Server := &http2.Server{}
+	// Cookie-session enrichment must wrap the WHOLE handler tree, not
+	// be installed via router.Use(). gorilla/mux's Use() does not
+	// propagate to subrouters, and Connect-RPC services register on
+	// subrouters created via router.PathPrefix(...).Subrouter() in
+	// internal/api/api.go's RegisterHandlerPrefixes. Without this
+	// wrap, calls to /everstack.agents.v1.AgentsService/* never see
+	// the middleware → cloud_user_id stays empty → resolveUserID
+	// falls through to "admin" on every cookie-authenticated request.
+	cookieAuth := cookieSessionAuthMiddleware(func() *sqlx.DB { return cookieSessionAuthDB }, func() *sqlx.DB { return entryPolicyDB })
+	managedStorageBootstrap := newManagedStorageTenantBootstrap(managedStorageDefaults)
+	// The paused-instance guard sits outside auth so a paused tenant's host
+	// is refused before any credential or route is looked at.
+	wrapped := withInFlight(http_mw.CallDurationHandler(pausedTenantHostGuard(cookieAuth(managedStorageBootstrap.Wrap(router)))))
+	wrapped = grpcserver.StripClientGatewayIdentity(wrapped)
+	http1Server := &http.Server{
+		Handler:           h2c.NewHandler(wrapped, http2Server),
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: publicReadHeaderTimeout,
+		IdleTimeout:       publicIdleTimeout,
+	}
+
+	// The REST gateway's calls back into this process arrive here instead of
+	// on the public listener. Same handler tree, so the same middleware runs.
+	if loopback := grpcserver.LoopbackFromContext(ctx); loopback != nil {
+		stopLoopback := loopback.Serve(wrapped)
+		defer stopLoopback()
+		logger.Info("REST gateway reaches Connect handlers over the in-memory loopback transport")
+	}
+
+	lc := internalnet.ListenConfig()
+	lis, err := lc.Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return fmt.Errorf("tcp listener on %d failed: %w", port, err)
+	}
+
+	errCh := make(chan error)
+
+	go func() {
+		logger.Debugf("Port: %d, ExternalPort: %d", port, externalPort)
+		if externalPort != 0 && externalPort != port {
+			logger.Infof("server is listening on [::]:%d", externalPort)
+		} else {
+			logger.Infof("server is listening on %s", lis.Addr().String())
+		}
+		if tlsConfig != nil {
+			// we don't need to pass the files here, because we already initialized the TLS config on the server
+			errCh <- http1Server.ServeTLS(lis, "", "")
+		} else {
+			errCh <- http1Server.Serve(lis)
+		}
+	}()
+
+	select {
+	case err := <-errCh:
+		return fmt.Errorf("error starting server: %w", err)
+	case <-shutdown:
+		return shutdownServer(ctx, http1Server)
+	case <-ctx.Done():
+		return shutdownServer(ctx, http1Server)
+	}
+}
 
 // eventsDrainTimeout bounds the final flush of buffered event writes. A flush
 // is one multi-row insert per tenant, so this is ample when ClickHouse is up

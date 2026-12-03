@@ -249,7 +249,9 @@ func (c *checker) checkIdentity(ctx context.Context, db *sqlx.DB, userID string,
 	}
 	key := cacheKey{db: db, target: target, userID: userID, path: path, external: external, localDB: localDB, resolverKey: resolverKey, storedUser: storedUser}
 	// Admission and coalescing are atomic. Shadow never waits for capacity;
-	// enforce waits on a broadcast or its own context, never a detached deadline.
+	// enforce waits for a slot or its own context. A caller whose deadline
+	// expires before a slot is available is denied, even if the occupying
+	// loads are still within their independent five-second deadlines.
 	var flight *pendingLoad
 	for {
 		c.mu.Lock()

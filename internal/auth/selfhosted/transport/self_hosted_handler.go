@@ -585,8 +585,11 @@ func (h *SelfHostedAuthHandler) InviteTeamMember(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
 	}
 
-	sessionUser := h.resolveSessionUser(ctx, req.Header())
-	if sessionUser == nil {
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	}
+	if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, sessionUser.User.ExternalID, entryaccess.FromContext(ctx), "local_session") {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
 
@@ -693,8 +696,11 @@ func (h *SelfHostedAuthHandler) ListTeamMembers(ctx context.Context, req *connec
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
 	}
 
-	sessionUser := h.resolveSessionUser(ctx, req.Header())
-	if sessionUser == nil {
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	}
+	if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, sessionUser.User.ExternalID, entryaccess.FromContext(ctx), "local_session") {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
 
@@ -751,8 +757,11 @@ func (h *SelfHostedAuthHandler) RemoveTeamMember(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
 	}
 
-	sessionUser := h.resolveSessionUser(ctx, req.Header())
-	if sessionUser == nil {
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	}
+	if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, sessionUser.User.ExternalID, entryaccess.FromContext(ctx), "local_session") {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
 
@@ -794,8 +803,11 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
 	}
 
-	sessionUser := h.resolveSessionUser(ctx, req.Header())
-	if sessionUser == nil {
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	}
+	if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, sessionUser.User.ExternalID, entryaccess.FromContext(ctx), "local_session") {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
 
