@@ -1,8 +1,10 @@
+import { useState } from "react";
+import { CalendarDays } from "@everstack/ui";
 import { ui } from "@everstack/ui";
 import { cn } from "@everstack/utils/functions/cn";
 import { onRadioGroupKeyDown } from "./api-key-permissions";
 
-const { Input } = ui;
+const { Button, Calendar, Popover, PopoverContent, PopoverTrigger } = ui;
 
 type Timestamp = { seconds: bigint };
 const DAY = 86_400_000;
@@ -177,14 +179,11 @@ export function ExpirationPicker({
         })}
       </div>
       {value.choice === "custom" && (
-        <Input
-          type="date"
-          aria-label="Expiration date"
+        <ExpiryDateField
           value={value.date}
-          min={isoDay(tomorrow)}
+          min={tomorrow}
           disabled={disabled}
-          onChange={(e) => onChange({ ...value, date: e.target.value })}
-          className="w-48 border-brand-main-600 bg-brand-main-950/70 text-brand-main-50 [color-scheme:dark] light:[color-scheme:light]"
+          onChange={(date) => onChange({ ...value, date })}
         />
       )}
       <p
@@ -200,5 +199,64 @@ export function ExpirationPicker({
             : `Expires ${longDate(at.getTime())}. Requests with the key are refused after that, and it can't be extended.`}
       </p>
     </div>
+  );
+}
+
+/** yyyy-mm-dd back to a local Date at midnight, or undefined. */
+const fromIsoDay = (day: string): Date | undefined => {
+  const [y, m, d] = day.split("-").map(Number);
+  return y && m && d ? new Date(y, m - 1, d) : undefined;
+};
+
+/**
+ * The custom expiry date: a field that opens the console's calendar in a
+ * popover, tomorrow onwards. Replaces the browser's own date input, which
+ * ignores the theme.
+ */
+function ExpiryDateField({
+  value,
+  min,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  min: Date;
+  disabled?: boolean;
+  onChange: (day: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = fromIsoDay(value);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          aria-label="Expiration date"
+          className="w-48 justify-between font-normal"
+        >
+          <span className={selected ? "text-brand-main-50" : "text-brand-main-300"}>
+            {selected ? longDate(selected.getTime()) : "Pick a date"}
+          </span>
+          <CalendarDays aria-hidden className="size-4 text-brand-main-300" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto p-2">
+        <Calendar
+          mode="single"
+          selected={selected}
+          defaultMonth={selected ?? min}
+          disabled={{ before: min }}
+          weekStartsOn={1}
+          onSelect={(day) => {
+            if (!day) return;
+            onChange(isoDay(day));
+            setOpen(false);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

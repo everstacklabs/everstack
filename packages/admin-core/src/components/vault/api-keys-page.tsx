@@ -477,3 +477,85 @@ function KeySpend({
   const periodName = (p: SpendLimitPeriod) =>
     p === SpendLimitPeriod.DAILY ? "Daily" : "Monthly";
 }
+
+/**
+ * The page's shape while keys load: placeholder tiles and rows the size of
+ * the real ones, so nothing jumps when they arrive. Tone-on-tone and still,
+ * as the console's other placeholders are. The cloud defines --es-skel; the
+ * fallback covers the self-hosted admin.
+ */
+function ApiKeysSkeleton() {
+  const tone = "bg-[var(--es-skel,color-mix(in_srgb,var(--color-brand-main-50)_8%,transparent))]";
+  const line = cn("block h-2.5 rounded-full", tone);
+  const block = cn("block rounded-md", tone);
+  const titleW = ["w-40", "w-52", "w-32"];
+  const detailW = ["w-56", "w-40", "w-48"];
+  return (
+    <div role="status" aria-label="Loading API keys" className="space-y-6">
+      <div aria-hidden className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {[0, 1].map((i) => (
+          <div key={i} className="space-y-3 rounded-lg border border-brand-main-600 bg-brand-main-800/50 p-4">
+            <span className={cn(line, "w-24")} />
+            <span className={cn(block, "h-5 w-16")} />
+          </div>
+        ))}
+      </div>
+      <div aria-hidden className="space-y-1.5">
+        <span className={cn(line, "mb-3 w-14")} />
+        {[0, 1, 2].map((i) => (
+          <div
+            key={i}
+            className="flex items-center gap-3 rounded-lg border border-brand-main-600 bg-brand-main-800/50 px-3 py-3"
+          >
+            <span className={cn(block, "size-7 shrink-0")} />
+            <div className="min-w-0 flex-1 space-y-2">
+              <span className={cn(line, "max-w-full", titleW[i])} />
+              <span className={cn(line, "h-2 max-w-full opacity-70", detailW[i])} />
+            </div>
+            <span className={cn(line, "hidden w-20 sm:block")} />
+            <span className={cn(line, "hidden w-14 sm:block")} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** What went wrong, in words a person can act on, never transport text. */
+function loadFailureText(error: unknown): string {
+  const raw = errorMessage(error).toLowerCase();
+  if (raw.includes("failed to fetch") || raw.includes("networkerror") || raw.includes("unavailable")) {
+    return "The instance didn't answer. It may be paused, restarting or unreachable from this network.";
+  }
+  if (raw.includes("permission") || raw.includes("unauthenticated")) {
+    return "You don't have access to this instance's keys, or your session ended. Sign in again if this persists.";
+  }
+  return "Something went wrong on our side. Try again in a moment.";
+}
+
+function LoadFailed({
+  error,
+  retrying,
+  onRetry,
+}: {
+  error: unknown;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-col items-center gap-3 rounded-lg border border-brand-main-600 bg-brand-main-800/50 px-6 py-10 text-center"
+    >
+      <AlertTriangle aria-hidden className="size-5 text-warning-solid" />
+      <div className="space-y-1">
+        <p className="text-sm font-medium text-brand-main-50">Couldn't load API keys</p>
+        <p className="mx-auto max-w-md text-sm text-brand-main-300">{loadFailureText(error)}</p>
+      </div>
+      <Button variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
+        {retrying && <Loader2 aria-hidden className="size-3.5 animate-spin" />}
+        Try again
+      </Button>
+    </div>
+  );
+}
