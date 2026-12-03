@@ -74,6 +74,7 @@ import (
 	otlphttp "github.com/everstacklabs/everstack/internal/api/http/otlp"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
 	"github.com/everstacklabs/everstack/internal/bots"
@@ -452,6 +453,9 @@ type GatewayAPIRuntime struct {
 	TelemetryBackfill *backfill.Service
 
 	managedStorageDefaults storagepkg.ManagedDefaultEnsurer
+	// Entry policy storage must survive startAPI's local context enrichment.
+	// Keep explicit nil when the configured platform pool is unavailable.
+	entryPolicyDB *sqlx.DB
 }
 
 // StartAPIWithRuntime builds the gateway API and returns the request runtime
@@ -777,6 +781,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
+	}
+
+	if runtime != nil {
+		runtime.entryPolicyDB = retentionPolicyDB
+	}
+	entryaccess.LogMode()
+	if managedGateway {
+		ctx = entryaccess.WithAuthorizationDB(ctx, retentionPolicyDB)
 	}
 
 	// Owner-managed policy is read from shared platform metadata. Each request
@@ -1716,6 +1728,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// exists in no database. The HTTP router's equivalent was fixed in #449;
 	// this is the second injector.
 	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
+	serviceRegistry.SetEntryAuthorizationDB(retentionPolicyDB)
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
 		// Wire the central ReBAC enforcement point. No-op (nil) unless
@@ -2015,6 +2028,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cliServer = clisvc.NewCLIServer(initRes.Primary.RW, cliDeviceTokens)
 		cliServer.SetAuthorizationDB(cookieSessionAuthDB)
+		cliServer.SetEntryAuthorizationDB(retentionPolicyDB)
 		if err := apis.RegisterService(ctx, cliServer); err != nil {
 			return nil, err
 		}
@@ -2076,6 +2090,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		agentsRedis = redisClient.Client()
 	}
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
+	if managedGateway {
+		agentsServer.SetEntryAuthorizationDB(retentionPolicyDB)
+	}
 	agentsServer.SetStorageCredentialStore(storageCredentialStore)
 	agentsServer.SetProviderRefresher(gwServer)
 	agentsServer.SetWorkflowService(workflowsServer)
@@ -2179,8 +2196,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if sessionRawAuthDB == nil {
 		sessionRawAuthDB = agentsDB
 	}
-	userInputHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP), cliDeviceTokens, sessionRawAuthDB)
-	stopTurnHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP), cliDeviceTokens, sessionRawAuthDB)
+	userInputHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP), cliDeviceTokens, sessionRawAuthDB, retentionPolicyDB)
+	stopTurnHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP), cliDeviceTokens, sessionRawAuthDB, retentionPolicyDB)
 	agentCapabilitiesHandler = http.HandlerFunc(agentsServer.HandleAgentCapabilitiesHTTP)
 
 	// Initialize sandbox backend if Docker or Kubernetes is available
@@ -2666,9 +2683,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			rawAuthDB = agentsDB
 		}
 		rawSandboxOwned := func(h http.HandlerFunc) http.Handler {
-			return withRawDeviceTokenAuth(agentsServer.RequireSandboxOwnership(h), cliDeviceTokens, rawAuthDB)
+			return withRawDeviceTokenAuth(agentsServer.RequireSandboxOwnership(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
 		rawTenantVerified := func(h http.HandlerFunc) http.Handler {
+			return withRawDeviceTokenAuth(agentsServer.RequireVerifiedTenant(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
 		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
 		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
@@ -2937,14 +2955,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					authorizationDB = agentsDB
 				}
 				apiKeyInterceptor := middleware.NewAPIKeyInterceptorWithSessionDB(false, authorizationDB)
+				apiKeyInterceptor.SetEntryAuthorizationDB(retentionPolicyDB)
 				var handler http.Handler = openaiapi.NewHTTPHandler(service)
 				handler = apiKeyInterceptor.WithAPIKeyValidation(handler)
-				if recoveryAuthorizer, recoveryAuthErr := openaiapi.NewPostgresRecoveryAuthorizer(authorizationDB); recoveryAuthErr == nil {
+				if recoveryAuthorizer, recoveryAuthErr := openaiapi.NewPostgresRecoveryAuthorizer(authorizationDB, retentionPolicyDB); recoveryAuthErr == nil {
 					service.SetRecoveryAuthorizer(recoveryAuthorizer)
 				} else {
 					logger.WithError(recoveryAuthErr).Warn("openai agents background authorization unavailable")
 				}
-				handler = openaiapi.WithDeviceTokenAuth(handler, cliDeviceTokens, authorizationDB)
+				handler = openaiapi.WithDeviceTokenAuth(handler, cliDeviceTokens, authorizationDB, retentionPolicyDB)
 				handler = enterprise.LicenseEnforcerFromContext(ctx).WithLicenseEnforcement(handler)
 				base := handler
 				handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3078,11 +3097,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					if err != nil {
 						logger.WithError(err).Error("ssh: failed to generate/load gateway host key")
 					} else {
+						var sshAuthorizationDB *sqlx.DB
+						if managedGateway {
+							sshAuthorizationDB = retentionPolicyDB
+						}
 						proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
-							ListenAddr:     sshCfg.ListenAddr,
-							HostKeySigner:  hostKeySigner,
-							KeyStore:       sshKeyStore,
-							SandboxManager: sandboxMgr,
+							ListenAddr:      sshCfg.ListenAddr,
+							HostKeySigner:   hostKeySigner,
+							KeyStore:        sshKeyStore,
+							AuthorizationDB: sshAuthorizationDB,
+							SandboxManager:  sandboxMgr,
 						})
 						if pausedTenants != nil {
 							proxy.SetTenantActiveFn(pausedTenants.ActiveFn())
@@ -3793,6 +3817,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				SessionSameSite:   sessionSameSite,
 				ExternalURL:       authExternalURL(config.Server),
 				DeviceTokens:      cliDeviceTokens,
+				AuthorizationDB:   retentionPolicyDB,
 			}
 			if authConfig.EmailSender == nil {
 				// Worth saying out loud: without this, magic-link and invitation
@@ -4292,6 +4317,70 @@ func shouldStartSelfHostedCloudLicensing(managedGateway bool) bool {
 }
 
 // legacy loader removed; activation now uses services/config/config.yaml
+
+func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal, managedStorageDefaults storagepkg.ManagedDefaultEnsurer, entryPolicyDB *sqlx.DB) error {
+	http2Server := &http2.Server{}
+	// Cookie-session enrichment must wrap the WHOLE handler tree, not
+	// be installed via router.Use(). gorilla/mux's Use() does not
+	// propagate to subrouters, and Connect-RPC services register on
+	// subrouters created via router.PathPrefix(...).Subrouter() in
+	// internal/api/api.go's RegisterHandlerPrefixes. Without this
+	// wrap, calls to /everstack.agents.v1.AgentsService/* never see
+	// the middleware → cloud_user_id stays empty → resolveUserID
+	// falls through to "admin" on every cookie-authenticated request.
+	cookieAuth := cookieSessionAuthMiddleware(func() *sqlx.DB { return cookieSessionAuthDB }, func() *sqlx.DB { return entryPolicyDB })
+	managedStorageBootstrap := newManagedStorageTenantBootstrap(managedStorageDefaults)
+	// The paused-instance guard sits outside auth so a paused tenant's host
+	// is refused before any credential or route is looked at.
+	wrapped := withInFlight(http_mw.CallDurationHandler(pausedTenantHostGuard(cookieAuth(managedStorageBootstrap.Wrap(router)))))
+	wrapped = grpcserver.StripClientGatewayIdentity(wrapped)
+	http1Server := &http.Server{
+		Handler:           h2c.NewHandler(wrapped, http2Server),
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: publicReadHeaderTimeout,
+		IdleTimeout:       publicIdleTimeout,
+	}
+
+	// The REST gateway's calls back into this process arrive here instead of
+	// on the public listener. Same handler tree, so the same middleware runs.
+	if loopback := grpcserver.LoopbackFromContext(ctx); loopback != nil {
+		stopLoopback := loopback.Serve(wrapped)
+		defer stopLoopback()
+		logger.Info("REST gateway reaches Connect handlers over the in-memory loopback transport")
+	}
+
+	lc := internalnet.ListenConfig()
+	lis, err := lc.Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return fmt.Errorf("tcp listener on %d failed: %w", port, err)
+	}
+
+	errCh := make(chan error)
+
+	go func() {
+		logger.Debugf("Port: %d, ExternalPort: %d", port, externalPort)
+		if externalPort != 0 && externalPort != port {
+			logger.Infof("server is listening on [::]:%d", externalPort)
+		} else {
+			logger.Infof("server is listening on %s", lis.Addr().String())
+		}
+		if tlsConfig != nil {
+			// we don't need to pass the files here, because we already initialized the TLS config on the server
+			errCh <- http1Server.ServeTLS(lis, "", "")
+		} else {
+			errCh <- http1Server.Serve(lis)
+		}
+	}()
+
+	select {
+	case err := <-errCh:
+		return fmt.Errorf("error starting server: %w", err)
+	case <-shutdown:
+		return shutdownServer(ctx, http1Server)
+	case <-ctx.Done():
+		return shutdownServer(ctx, http1Server)
+	}
+}
 
 // eventsDrainTimeout bounds the final flush of buffered event writes. A flush
 // is one multi-row insert per tenant, so this is ample when ClickHouse is up

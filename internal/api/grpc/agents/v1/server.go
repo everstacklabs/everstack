@@ -119,6 +119,7 @@ type Server struct {
 	githubStore *ghpkg.Store
 
 	// SSH integration (may be nil if not configured)
+	entryAuthorizationDB  *sqlx.DB // authoritative platform DB for human SSH admission
 	sshKeyStore           *sshpkg.KeyStore
 	sshProxy              *sshpkg.Proxy
 	sshEndpointConfigured bool
@@ -2200,3 +2201,6 @@ func parseOwnerRepo(repoURL string) (string, string) {
 	}
 	return parts[0], parts[1]
 }
+
+// SetEntryAuthorizationDB wires platform policy for SSH-signature HTTP routes.
+func (s *Server) SetEntryAuthorizationDB(db *sqlx.DB) { s.entryAuthorizationDB = db }

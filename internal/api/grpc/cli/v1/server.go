@@ -18,6 +18,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -35,6 +36,7 @@ type CLIServer struct {
 	db           *sqlx.DB
 	sandboxMgr   *sandbox.SandboxManager
 	deviceTokens *deviceauth.TokenManager
+	entryDB      *sqlx.DB // platform policy only; nil fails closed on managed gateways
 	authDB       *sqlx.DB // platform DB owning organization_members; nil = no recheck
 }
 
@@ -229,12 +231,15 @@ func requestOrganizationID(ctx context.Context) string {
 	return ""
 }
 
-// SetAuthorizationDB wires the platform database that owns
+// SetAuthorizationDB wires the existing membership database that owns
 // everstack.organization_members so device-JWT principals are checked for
 // current membership on every call.
 func (s *CLIServer) SetAuthorizationDB(db *sqlx.DB) {
 	s.authDB = db
 }
+
+// SetEntryAuthorizationDB separates platform policy from credential checks.
+func (s *CLIServer) SetEntryAuthorizationDB(db *sqlx.DB) { s.entryDB = db }
 
 func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *deviceauth.Identity) error {
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -274,6 +279,17 @@ func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *devi
 	}
 	if revoked {
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
+	}
+	target := entryaccess.Target{}
+	if tc := tenant.ConfigFromContext(ctx); tc != nil {
+		target = entryaccess.Target{OrganizationID: tc.OrganizationID, OrganizationSlug: tc.OrgSlug, InstanceID: tc.InstanceID}
+	} else if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+		target = entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}
+	} else {
+		target.InstanceID = identity.InstanceID
+	}
+	if !entryaccess.Allowed(queryCtx, s.entryDB, membership.UserID, target, "cli_handler") {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
 	}
 	return nil
 }

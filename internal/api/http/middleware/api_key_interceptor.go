@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"net/http"
@@ -44,6 +45,7 @@ type APIKeyInterceptor struct {
 	cache        map[string]apiKeyCacheEntry
 	mu           sync.RWMutex
 	cacheTTL     time.Duration
+	entryDB      *sqlx.DB // authoritative platform policy DB, explicitly wired
 	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode
 	sessionCache sync.Map // map[token]sessionAuth
 	// lookups shares concurrent key lookups and briefly remembers failed
@@ -81,6 +83,7 @@ type apiKeyCacheEntry struct {
 // stop trusting the request body for tenant id, which is what caused the
 // 2026-05-06 cross-tenant leak.
 type sessionAuth struct {
+	instance  bool // selected tenant_config rather than a standalone org
 	valid     bool
 	userID    string
 	tenantID  string
@@ -680,6 +683,7 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyIn
 		cache:        make(map[string]apiKeyCacheEntry, 1024),
 		cacheTTL:     60 * time.Second,
 		sessionDB:    db,
+		entryDB:      db,
 		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 	interceptor.registerCacheInvalidation()
@@ -696,7 +700,21 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyIn
 // UI today reads `session.user.organizations[0]`, which is also ordered by
 // joined_at. A future "active org" concept (header / cookie field) would
 // override this; until then we mirror what the FE already does.
-func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) sessionAuth {
+func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) (authResult sessionAuth) {
+	defer func() {
+		if !authResult.valid {
+			return
+		}
+		target := entryaccess.Target{}
+		if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+			target = entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}
+		} else if authResult.instance {
+			target.InstanceID = authResult.tenantID
+		}
+		if !entryaccess.AllowedLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "http_cookie") {
+			authResult = sessionAuth{}
+		}
+	}()
 	// A hostname-selected instance changes the answer, so it is part of the
 	// cache key: the same cookie on tenant B's host must not reuse tenant A.
 	hostScope, hasHostScope := contextkeys.RequestInstanceScopeFromContext(ctx)
@@ -741,6 +759,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 	}
 
 	var tenantID, role string
+	resolvedInstance := false
 	if hasHostScope {
 		// The Host selected an instance: the session is valid for THAT
 		// instance only if the user is a member of its organization. Never
@@ -771,6 +790,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 	// tenant-scoped in the first place. Prefer instance_id from tenant_config
 	// (cloud multi-instance mode), deterministically ordered; fall back to
 	// organization_id for self-hosted (single-instance) deployments.
+	resolvedInstance = true
 	if err := i.sessionDB.QueryRowContext(queryCtx,
 		`SELECT tc.instance_id::text, COALESCE(om.role, '')
 		 FROM everstack.tenant_config tc
@@ -779,6 +799,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 		 ORDER BY om.joined_at ASC, tc.instance_id ASC
 		 LIMIT 1`, userID,
 	).Scan(&tenantID, &role); err != nil {
+		resolvedInstance = false
 		tenantID, role = "", ""
 		if err := i.sessionDB.QueryRowContext(queryCtx,
 			`SELECT organization_id::text, COALESCE(role, '') FROM everstack.organization_members
@@ -793,7 +814,10 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 		}
 	}
 
+	// The first lookup returns an instance; the fallback returns an org.
+
 	auth := sessionAuth{
+		instance:  resolvedInstance,
 		valid:     true,
 		userID:    userID,
 		tenantID:  tenantID,
@@ -851,3 +875,6 @@ func (i *APIKeyInterceptor) rateLimited(w http.ResponseWriter, ctx context.Conte
 	}
 	return false
 }
+
+// SetEntryAuthorizationDB separates Controls policy reads from local sessions.
+func (i *APIKeyInterceptor) SetEntryAuthorizationDB(db *sqlx.DB) { i.entryDB = db }
