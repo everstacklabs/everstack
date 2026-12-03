@@ -23,7 +23,6 @@ package sandbox
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -296,13 +295,14 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 		return nil, fmt.Errorf("load saved config: %w", err)
 	}
 	prevInst := m.findInstanceBySandboxID(sandboxID)
-	oldCPU, oldMemory := savedConfig.CPULimit, savedConfig.MemoryMB
+	if err := m.prepareWakeIdentity(ctx, sandboxID, savedConfig); err != nil {
+		return nil, err
+	}
 	inst, err := m.provisionRevive(ctx, sandboxID, snapshotRef, archiveRef, runner, allocationID, *savedConfig)
 	if err != nil {
 		return nil, err
 	}
 	savedConfig.CPULimit, savedConfig.MemoryMB = inst.Config.CPULimit, inst.Config.MemoryMB
-	sizeChanged := oldCPU != savedConfig.CPULimit || oldMemory != savedConfig.MemoryMB
 	// Preserve trooper metadata across revive.
 	if prevInst != nil {
 		inst.Persistent = prevInst.Persistent
@@ -333,16 +333,6 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 		_, _ = m.db.ExecContext(ctx, `
 			UPDATE troopers SET status = 'running', updated_at = NOW()
 			WHERE sandbox_id = $1 AND deleted_at IS NULL`, sandboxID)
-		if runner == "" && sizeChanged {
-			if configJSON, err := json.Marshal(*savedConfig); err == nil {
-				if _, err := m.db.ExecContext(ctx,
-					`UPDATE sandbox_instances SET config = $2 WHERE id = $1`,
-					sandboxID, configJSON); err != nil {
-					logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
-						Warn("sandbox_executor: failed to persist plan-clamped revive size")
-				}
-			}
-		}
 	}
 
 	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_executor: revive executed")

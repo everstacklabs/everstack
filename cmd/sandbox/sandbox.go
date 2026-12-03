@@ -30,6 +30,8 @@ func New() *cobra.Command {
 
 	cmd.AddCommand(newMachinesCmd())
 	cmd.AddCommand(newCreateCmd())
+	cmd.AddCommand(newForkCmd())
+	cmd.AddCommand(newCheckpointsCmd())
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newGetCmd())
 	cmd.AddCommand(newOverviewCmd())

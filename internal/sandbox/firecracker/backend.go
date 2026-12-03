@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
+	"github.com/google/uuid"
 )
 
 // FirecrackerBackend implements sandbox.Backend using Firecracker microVMs.
@@ -297,17 +298,20 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 	lock := b.allocationLock(id)
 	lock.Lock()
 	defer lock.Unlock()
-	return b.create(ctx, id, config)
+	return b.create(ctx, id, config, "")
 }
 
-func (b *FirecrackerBackend) create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
+func (b *FirecrackerBackend) create(ctx context.Context, id string, config sandbox.InstanceConfig, frozenRootfs string) (*sandbox.Instance, error) {
+	if err := validateVMID(id); err != nil {
+		return nil, err
+	}
 	b.mu.Lock()
 
 	// A gateway may have lost the original create response. The allocation ID
 	// and tenant survive agent restarts in the VM state file.
 	if vm := b.vms[id]; vm != nil && (config.AllocationID != "" || vm.Config.AllocationID != "") {
 		defer b.mu.Unlock()
-		if config.AllocationID != vm.Config.AllocationID || config.TenantID != vm.Config.TenantID || config.SessionID != vm.Config.SessionID {
+		if config.AllocationID != vm.Config.AllocationID || config.TenantID != vm.Config.TenantID || config.SessionID != vm.Config.SessionID || (config.OwnerRunID != "" && config.OwnerRunID != vm.Config.OwnerRunID) {
 			return nil, fmt.Errorf("sandbox id already allocated")
 		}
 		if err := writeVMState(vm); err != nil {
@@ -319,8 +323,25 @@ func (b *FirecrackerBackend) create(ctx context.Context, id string, config sandb
 		}, nil
 	}
 
+	if config.OwnerRunID == "" {
+		config.OwnerRunID = uuid.NewString()
+	}
+	if existing := b.vms[id]; existing != nil {
+		b.mu.Unlock()
+		if existing.Config.ProvisioningOperationID == config.ProvisioningOperationID && existing.Config.TenantID == config.TenantID && existing.Config.OwnerRunID == config.OwnerRunID {
+			return &sandbox.Instance{ID: id, ContainerID: fmt.Sprintf("fc-%s", id), Config: existing.Config, Status: existing.Status, CreatedAt: existing.CreatedAt, ExpiresAt: existing.ExpiresAt, Backend: b.Name()}, nil
+		}
+		return nil, fmt.Errorf("sandbox already exists")
+	}
+
 	// Try to acquire a warm VM from the pool
-	vm, err := b.pool.Acquire(ctx, id, config)
+	var vm *MicroVM
+	var err error
+	if frozenRootfs == "" {
+		vm, err = b.pool.Acquire(ctx, id, config)
+	} else {
+		vm, err = b.pool.acquireFromRootfs(ctx, id, config, frozenRootfs)
+	}
 	if err != nil {
 		b.mu.Unlock()
 		return nil, fmt.Errorf("failed to create VM: %w", err)
@@ -600,6 +621,7 @@ func (b *FirecrackerBackend) Status(ctx context.Context, id string) (*sandbox.In
 		ID:           id,
 		ContainerID:  fmt.Sprintf("fc-%s", vm.ID),
 		Status:       vm.Status,
+		Config:       sandbox.InstanceConfig{TenantID: vm.Config.TenantID, OwnerRunID: vm.Config.OwnerRunID},
 		Backend:      "firecracker",
 		CreatedAt:    vm.CreatedAt,
 		ExpiresAt:    vm.ExpiresAt,

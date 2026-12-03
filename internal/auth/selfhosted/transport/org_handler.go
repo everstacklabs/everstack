@@ -22,6 +22,10 @@ import (
 
 // OrgHandler implements the OrganizationService ConnectRPC interface
 type OrgHandler struct {
+	// Controls (roles, access, audit) is cloud-only: those RPCs answer
+	// Unimplemented on self-hosted, through the generated defaults.
+	orgconnect.UnimplementedOrganizationServiceHandler
+
 	authSvc *service.AuthService
 	orgSvc  *service.OrganizationService
 	cfg     *domain.InternalConfig
@@ -900,4 +904,26 @@ func protoWsRoleToDomain(role orgv1.WorkspaceMemberRole) string {
 // NewOrgConnectHandler creates an http.Handler for the OrganizationService
 func NewOrgConnectHandler(cfg *domain.InternalConfig, authSvc *service.AuthService, orgSvc *service.OrganizationService) (string, http.Handler) {
 	return orgconnect.NewOrganizationServiceHandler(NewOrgHandler(cfg, authSvc, orgSvc))
+}
+
+func (h *OrgHandler) SaveOrganizationIdentityConnection(context.Context, *connect.Request[orgv1.SaveOrganizationIdentityConnectionRequest]) (*connect.Response[orgv1.SaveOrganizationIdentityConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("organization connections are only available in Everstack Cloud"))
+}
+
+func (h *OrgHandler) VerifyOrganizationIdentityConnection(context.Context, *connect.Request[orgv1.VerifyOrganizationIdentityConnectionRequest]) (*connect.Response[orgv1.VerifyOrganizationIdentityConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("organization connections are only available in Everstack Cloud"))
+}
+
+func (h *OrgHandler) DeleteOrganizationIdentityConnection(context.Context, *connect.Request[orgv1.DeleteOrganizationIdentityConnectionRequest]) (*connect.Response[orgv1.DeleteOrganizationIdentityConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("organization connections are only available in Everstack Cloud"))
+}
+
+// Self-hosted has no cloud app: both data policy scopes are managed from the
+// instance dashboard through ConfigService.
+func (h *OrgHandler) GetOrganizationDataPolicy(context.Context, *connect.Request[orgv1.GetOrganizationDataPolicyRequest]) (*connect.Response[orgv1.GetOrganizationDataPolicyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("the organization data policy is managed from instance settings on self-hosted"))
+}
+
+func (h *OrgHandler) UpdateOrganizationDataPolicy(context.Context, *connect.Request[orgv1.UpdateOrganizationDataPolicyRequest]) (*connect.Response[orgv1.UpdateOrganizationDataPolicyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("the organization data policy is managed from instance settings on self-hosted"))
 }

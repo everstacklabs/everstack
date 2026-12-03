@@ -81,7 +81,7 @@ func (b *FirecrackerBackend) assignedVM(id string, cfg sandbox.InstanceConfig) (
 	if cfg.AllocationID == "" || cfg.TenantID == "" || cfg.SessionID == "" {
 		return nil, errors.New("missing allocation identity")
 	}
-	if vm != nil && (vm.Config.AllocationID != cfg.AllocationID || vm.Config.TenantID != cfg.TenantID || vm.Config.SessionID != cfg.SessionID) {
+	if vm != nil && (vm.Config.AllocationID != cfg.AllocationID || vm.Config.TenantID != cfg.TenantID || vm.Config.SessionID != cfg.SessionID || (cfg.OwnerRunID != "" && vm.Config.OwnerRunID != cfg.OwnerRunID)) {
 		return nil, errors.New("sandbox has a different allocation")
 	}
 	return vm, nil
@@ -130,7 +130,7 @@ func (b *FirecrackerBackend) ReviveAssigned(ctx context.Context, id string, cfg 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	inst, err := b.create(ctx, id, cfg)
+	inst, err := b.create(ctx, id, cfg, "")
 	if err != nil {
 		return nil, err
 	}

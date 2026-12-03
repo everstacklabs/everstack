@@ -21,12 +21,21 @@ type ApiKeyCommandHandler struct{}
 
 func NewApiKeyCommandHandler() *ApiKeyCommandHandler { return &ApiKeyCommandHandler{} }
 
-func (h *ApiKeyCommandHandler) CommandType() string { return "CreateApiKey|RevokeApiKey" }
+func (h *ApiKeyCommandHandler) CommandType() string { return "CreateApiKey|RevokeApiKey|UpdateApiKey" }
 
 func (h *ApiKeyCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
 	switch c := cmd.(type) {
 	case *CreateApiKeyCommand:
 		return h.handleCreate(ctx, c)
+	case *UpdateApiKeyCommand:
+		if err := c.Validate(); err != nil {
+			return nil, err
+		}
+		data, err := json.Marshal(c)
+		if err != nil {
+			return nil, err
+		}
+		return []database.Event{{ID: uuid.NewString(), Type: "api.key.updated", Stream: "api-keys", Payload: data, CreatedAt: time.Now().Unix()}}, nil
 	case *RevokeApiKeyCommand:
 		return h.handleRevoke(ctx, c)
 	default:
@@ -72,6 +81,9 @@ func (h *ApiKeyCommandHandler) handleCreate(ctx context.Context, cmd *CreateApiK
 		"created_at":     now.Format(time.RFC3339),
 		"updated_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
+	}
+	if cmd.ExpiresAt != nil {
+		payload["expires_at"] = cmd.ExpiresAt.UTC().Format(time.RFC3339Nano)
 	}
 	data, _ := json.Marshal(payload)
 	return []database.Event{{

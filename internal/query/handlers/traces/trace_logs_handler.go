@@ -11,6 +11,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/query/handlers/logtenant"
 )
 
 // GetTraceLogsQuery retrieves the OTLP log records correlated to a trace.
@@ -44,7 +45,7 @@ func (q GetTraceLogsQuery) Validate() error {
 
 // TraceLogsHandler answers GetTraceLogsQuery from the otel_logs table. It is a
 // generic, per-record view (unlike the gateway-specific LogsQueryHandler), so it
-// works for any OTLP log source — including coding agents like Claude Code whose
+// works for any OTLP log source, including coding agents like Claude Code whose
 // log events carry no correlation_id and aren't tagged log_category=operational.
 type TraceLogsHandler struct {
 	conn clickhouse.Conn
@@ -66,33 +67,28 @@ func (h *TraceLogsHandler) Handle(ctx context.Context, q query.Query) (interface
 		return nil, fmt.Errorf("invalid query type for TraceLogsHandler")
 	}
 
-	// Logs are tenant-private. Fail closed: without a resolved tenant we return
-	// nothing rather than risk a cross-tenant read via trace-id collision. The
-	// OTLP logs receiver stamps the tenant onto LogAttributes['tenant.id'] (dot),
-	// so that — not the gateway logger's 'tenant_id' (underscore) — is the key.
+	// Logs are tenant-private. A missing tenant must never match unscoped logs.
 	tenantID := database.TenantSchemaFromContext(ctx)
 	if tenantID == "" {
 		return []query.TraceLogReadModel{}, nil
 	}
 
-	// Primary correlation: the receiver copies the OTLP record's TraceId
-	// verbatim, so any SDK that propagates trace context onto its log records
-	// (gateway, OTel GenAI) matches directly.
-	where := "LogAttributes['tenant.id'] = ? AND TraceId = ?"
-	args := []interface{}{tenantID, lq.TraceID}
+	tenantClause, tenantArgs := logtenant.Predicate(tenantID)
+	matches := "TraceId = ?"
+	args := append(tenantArgs, lq.TraceID)
 
-	// Fallback for SDKs that emit logs without trace context: match the trace's
-	// session id, bounded to the trace's time window so we don't pull the whole
-	// session's logs across unrelated traces.
-	if lq.SessionID != "" {
-		if from, to, ok := h.traceWindow(ctx, lq.TraceID, tenantID); ok {
-			where = "LogAttributes['tenant.id'] = ? AND (" +
-				"TraceId = ? OR (" +
-				"(LogAttributes['session.id'] = ? OR LogAttributes['session_id'] = ? OR LogAttributes['gen_ai.conversation.id'] = ?)" +
-				" AND Timestamp BETWEEN ? AND ?))"
-			args = []interface{}{tenantID, lq.TraceID, lq.SessionID, lq.SessionID, lq.SessionID, from, to}
-		}
+	// Legacy correlation and session matches must have no explicit trace id
+	// and fall within this trace's window, since either id can be reused.
+	from, to, correlationID, hasWindow := h.traceMetadata(ctx, lq.TraceID, tenantID)
+	if correlationID != "" && hasWindow {
+		matches += " OR (TraceId = '' AND LogAttributes['correlation_id'] = ? AND Timestamp BETWEEN fromUnixTimestamp64Nano(?) AND fromUnixTimestamp64Nano(?))"
+		args = append(args, correlationID, from.UnixNano(), to.UnixNano())
 	}
+	if lq.SessionID != "" && hasWindow {
+		matches += " OR (TraceId = '' AND (LogAttributes['session.id'] = ? OR LogAttributes['session_id'] = ? OR LogAttributes['gen_ai.conversation.id'] = ?) AND Timestamp BETWEEN fromUnixTimestamp64Nano(?) AND fromUnixTimestamp64Nano(?))"
+		args = append(args, lq.SessionID, lq.SessionID, lq.SessionID, from.UnixNano(), to.UnixNano())
+	}
+	where := tenantClause + " AND (" + matches + ")"
 
 	sqlQuery := fmt.Sprintf(`
 		SELECT Timestamp, SeverityText, SeverityNumber, Body, SpanId, ScopeName, ServiceName, LogAttributes
@@ -138,20 +134,21 @@ func (h *TraceLogsHandler) Handle(ctx context.Context, q query.Query) (interface
 	return out, nil
 }
 
-// traceWindow returns the trace's span time range, padded by a minute on each
-// side, to bound the session-id log fallback. ok is false when the trace has no
-// spans for this tenant (in which case we keep the strict TraceId-only match).
-func (h *TraceLogsHandler) traceWindow(ctx context.Context, traceID, tenantID string) (from, to time.Time, ok bool) {
+// traceMetadata returns the root span's correlation id and the trace's time
+// range padded by five minutes for the legacy fallbacks. Missing spans or failed
+// lookups leave only the direct TraceId match enabled.
+func (h *TraceLogsHandler) traceMetadata(ctx context.Context, traceID, tenantID string) (from, to time.Time, correlationID string, ok bool) {
 	clause, targs := tenantBridgeFilter(tenantID)
-	sqlQuery := fmt.Sprintf("SELECT min(Timestamp), max(Timestamp) FROM otel_traces WHERE TraceId = ? AND %s", clause)
+	correlation := correlationSQL()
+	sqlQuery := fmt.Sprintf("SELECT min(Timestamp), max(addNanoseconds(Timestamp, toInt64(Duration))), argMaxIf(%s, Timestamp, ParentSpanId = '' AND %s != '') FROM otel_traces WHERE TraceId = ? AND %s HAVING count() > 0", correlation, correlation, clause)
 	args := append([]interface{}{traceID}, targs...)
 
 	row := h.conn.QueryRow(ctx, sqlQuery, args...)
-	if err := row.Scan(&from, &to); err != nil {
-		return time.Time{}, time.Time{}, false
+	if err := row.Scan(&from, &to, &correlationID); err != nil {
+		return time.Time{}, time.Time{}, "", false
 	}
 	if from.IsZero() || to.IsZero() {
-		return time.Time{}, time.Time{}, false
+		return time.Time{}, time.Time{}, correlationID, false
 	}
-	return from.Add(-time.Minute), to.Add(time.Minute), true
+	return from.Add(-5 * time.Minute), to.Add(5 * time.Minute), correlationID, true
 }

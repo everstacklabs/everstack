@@ -266,15 +266,16 @@ func (p *VMPool) TrackedIDs() []string {
 // Release returns a VM to the pool or destroys it.
 // Sandboxes are ephemeral per session, so VMs are always destroyed (not reused).
 func (p *VMPool) Release(ctx context.Context, vm *MicroVM) {
-	p.mu.Lock()
-	p.active--
-	p.mu.Unlock()
-
 	// Sandboxes modify the rootfs, so VMs cannot be reused.
+	// Destroy may wait for an in-progress capture. Keep its compute slot
+	// reserved until teardown returns, rather than admitting overlapping VMs.
 	if err := vm.Destroy(ctx); err != nil {
 		logger.WithFields("vm_id", vm.ID, "error", err.Error()).
 			Warn("vm_pool: failed to destroy released VM")
 	}
+	p.mu.Lock()
+	p.active--
+	p.mu.Unlock()
 }
 
 // reserveWarmSlot accounts for an in-flight warm boot before releasing the

@@ -146,6 +146,9 @@ func TestRecoveredAndBootingVMsSharePoolCapacity(t *testing.T) {
 	if _, err := p.Acquire(context.Background(), "cold", sandbox.InstanceConfig{NetworkMode: sandbox.NetworkDeny}); err == nil || !strings.Contains(err.Error(), "pool exhausted") {
 		t.Fatalf("cold boot claimed a reserved slot: %v", err)
 	}
+	if _, err := p.acquireFromRootfs(context.Background(), "checkpoint-child", sandbox.InstanceConfig{}, "frozen-rootfs"); err == nil || !strings.Contains(err.Error(), "pool exhausted") {
+		t.Fatalf("checkpoint restore claimed a reserved slot: %v", err)
+	}
 	p.warming--
 	p.warm = append(p.warm, &MicroVM{ID: "warm", Network: &NetworkConfig{}})
 	vm, err := p.Acquire(context.Background(), "assigned", sandbox.InstanceConfig{NetworkMode: sandbox.NetworkAllow})

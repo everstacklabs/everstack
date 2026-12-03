@@ -8,6 +8,7 @@ import { ExecutionHistory } from './execution-history'
 import { ExecutionDetail } from './execution-detail'
 import { NodeExecutionDetails } from './node-execution-details'
 import { BrowserRunPanel } from './browser-run-panel'
+import { WorkflowTriggers } from './workflow-triggers'
 import { useStudioStore } from '@/stores/studio-store'
 
 interface ChatPanelContentProps {
@@ -25,6 +26,7 @@ const TAB_ICONS: Record<StudioTab, string> = {
   trace: 'lucide:activity',
   nodes: 'lucide:layers',
   runs: 'lucide:history',
+  triggers: 'lucide:zap',
 }
 
 const TAB_LABELS: Record<StudioTab, string> = {
@@ -33,6 +35,7 @@ const TAB_LABELS: Record<StudioTab, string> = {
   trace: 'Trace',
   nodes: 'Nodes',
   runs: 'Runs',
+  triggers: 'Triggers',
 }
 
 function ChatAudioPlayer({

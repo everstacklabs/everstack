@@ -130,7 +130,7 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 		}
 	} else {
 		err = s.db.QueryRowContext(ctx,
-			`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL`,
+			`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL AND `+apikeylib.NotExpiredSQL,
 			keyHash,
 		).Scan(&result.UserID, &result.OrgID)
 	}

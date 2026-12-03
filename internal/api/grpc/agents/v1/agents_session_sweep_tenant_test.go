@@ -101,7 +101,10 @@ func TestSubmitReviewRequiresOwnedReview(t *testing.T) {
 			calls++
 			return nil
 		}}
-		_, err := s.SubmitReview(sessionSweepContext(bus), connect.NewRequest(&agentspb.SubmitReviewRequest{ReviewId: "foreign-review"}))
+		_, err := s.SubmitReview(sessionSweepContext(bus), connect.NewRequest(&agentspb.SubmitReviewRequest{
+			ReviewId: "foreign-review",
+			Action:   agentspb.ApprovalAction_APPROVAL_ACTION_APPROVE,
+		}))
 		wantNotFound(t, "SubmitReview", err)
 		if calls != 0 {
 			t.Fatalf("submit calls = %d", calls)
@@ -115,10 +118,29 @@ func TestSubmitReviewRequiresOwnedReview(t *testing.T) {
 			calls++
 			return nil
 		}}
-		if _, err := s.SubmitReview(sessionSweepContext(bus), connect.NewRequest(&agentspb.SubmitReviewRequest{ReviewId: "review-1"})); err != nil {
+		if _, err := s.SubmitReview(sessionSweepContext(bus), connect.NewRequest(&agentspb.SubmitReviewRequest{
+			ReviewId: "review-1",
+			Action:   agentspb.ApprovalAction_APPROVAL_ACTION_APPROVE,
+		})); err != nil {
 			t.Fatalf("owner SubmitReview: %v", err)
 		}
 		if calls != 1 {
+			t.Fatalf("submit calls = %d", calls)
+		}
+	})
+
+	t.Run("unspecified action is invalid", func(t *testing.T) {
+		bus := &sessionSweepQueryBus{}
+		calls := 0
+		s := &Server{sessionMgr: &agentrt.SessionManager{}, submitReview: func(context.Context, string, string, agentrt.ApprovalDecision) error {
+			calls++
+			return nil
+		}}
+		_, err := s.SubmitReview(sessionSweepContext(bus), connect.NewRequest(&agentspb.SubmitReviewRequest{ReviewId: "review-1"}))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("SubmitReview error = %v, want invalid_argument", err)
+		}
+		if calls != 0 {
 			t.Fatalf("submit calls = %d", calls)
 		}
 	})

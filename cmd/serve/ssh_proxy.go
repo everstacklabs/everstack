@@ -16,6 +16,8 @@ import (
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
+	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 )
 
@@ -45,6 +47,17 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 		return err
 	}
 	defer closeDB()
+	policyDB := db
+	if dsn := strings.TrimSpace(os.Getenv("EVS_PLATFORM_DSN")); dsn != "" {
+		platform, err := database.Open(ctx, database.Config{Type: database.TypePostgres, DSN: dsn})
+		if err != nil {
+			return fmt.Errorf("ssh-proxy: policy database unavailable: %w", err)
+		}
+		defer platform.Close(context.Background())
+		policyDB = platform.RW
+	}
+	retention.SetResolver(policyStore.Resolve, policyStore.AnyEnabled)
+	logger.InstallRetentionLogging()
 
 	var sandboxCfg *validator.SandboxFeaturesConfig
 	if config != nil && config.Features != nil {

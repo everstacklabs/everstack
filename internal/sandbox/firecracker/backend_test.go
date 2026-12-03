@@ -67,7 +67,7 @@ func TestListReturnsRunningVMs(t *testing.T) {
 }
 
 func TestAssignedCreateReplayUsesOwnedVM(t *testing.T) {
-	cfg := sandbox.InstanceConfig{TenantID: "tenant", SessionID: "session", AllocationID: "allocation"}
+	cfg := sandbox.InstanceConfig{TenantID: "tenant", SessionID: "session", AllocationID: "allocation", OwnerRunID: "live-run"}
 	b := &FirecrackerBackend{vms: map[string]*MicroVM{"sandbox": {ID: "vm", Config: cfg, Status: sandbox.StatusRunning, workDir: t.TempDir()}}}
 	inst, err := b.Create(context.Background(), "sandbox", cfg)
 	if err != nil || inst.ContainerID != "fc-vm" {
@@ -76,6 +76,7 @@ func TestAssignedCreateReplayUsesOwnedVM(t *testing.T) {
 	for _, other := range []sandbox.InstanceConfig{
 		{TenantID: "other", SessionID: "session", AllocationID: "allocation"},
 		{TenantID: "tenant", SessionID: "session", AllocationID: "another"},
+		{TenantID: "tenant", SessionID: "session", AllocationID: "allocation", OwnerRunID: "previous-run"},
 		{TenantID: "tenant", SessionID: "session"},
 	} {
 		if _, err := b.Create(context.Background(), "sandbox", other); err == nil {

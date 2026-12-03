@@ -80,9 +80,9 @@ func TestEqualsRejectsUnknownStatus(t *testing.T) {
 	}
 }
 
-func TestIsUnsetMatchesBothSpellingsAndNothingElse(t *testing.T) {
+func TestIsUnsetMatchesEmptyAndBothSpellingsAndNothingElse(t *testing.T) {
 	clause := IsUnset(Column)
-	for _, want := range []string{"Unset", "STATUS_CODE_UNSET"} {
+	for _, want := range []string{"", "Unset", "STATUS_CODE_UNSET"} {
 		if !matches(t, clause, want) {
 			t.Errorf("IsUnset must match %q", want)
 		}
@@ -101,5 +101,15 @@ func TestIsNotUnsetIsExactComplementOfIsUnset(t *testing.T) {
 		if matches(t, unset, status) == matches(t, notUnset, status) {
 			t.Errorf("IsNotUnset must be the complement of IsUnset for %q", status)
 		}
+	}
+}
+
+func TestUnsetFilterMatchesEmptyStatusShownByBadge(t *testing.T) {
+	clause, err := Equals(Column, Canonical(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !matches(t, clause, "") {
+		t.Fatalf("UNSET filter must include empty stored status: %s", clause)
 	}
 }

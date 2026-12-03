@@ -82,13 +82,8 @@ func (a *Aggregator) run(ctx context.Context) {
 func (a *Aggregator) runAll(ctx context.Context) {
 	start := time.Now()
 
-	if err := a.RunSessionAggregation(ctx); err != nil {
-		logger.WithFields("error", err.Error()).Error("session aggregation failed")
-	}
-
-	if err := a.RunUserAggregation(ctx); err != nil {
-		logger.WithFields("error", err.Error()).Error("user aggregation failed")
-	}
+	// Sessions and users now read live request samples. Do not schedule the
+	// legacy rollup writers. See docs/design/observability-consistency.md, 1b.
 
 	// NOTE: RunMetricsBackfill is NOT called here. The materialized view
 	// (mv_trace_metrics) handles all new data automatically on INSERT.

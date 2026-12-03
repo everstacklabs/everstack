@@ -23,6 +23,7 @@ import (
 	"time"
 
 	runtimesandbox "github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/recovery"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -568,8 +569,9 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    container_id        = $5,
 		    agent_target        = $6,
 		    config = CASE WHEN $2::text = 'running' AND $16::text <> ''
-		        THEN si.config || jsonb_build_object('cpu_limit', $17::double precision, 'memory_mb', $18::bigint)
-		        ELSE si.config END,
+		        THEN COALESCE($20::jsonb, si.config) || jsonb_build_object('cpu_limit', $17::double precision, 'memory_mb', $18::bigint)
+		        WHEN si.lifecycle_state IN ('creating','reviving') AND $2::text='running' THEN COALESCE($20::jsonb, si.config)
+			        ELSE si.config END,
 		    revive_runner       = CASE WHEN $2::text = 'reviving' AND si.lifecycle_state = 'reviving' THEN COALESCE(NULLIF(si.revive_runner, ''), $16::text) ELSE '' END,
 		    create_runner       = CASE WHEN si.create_runner = '' OR si.lifecycle_state = 'reviving' THEN $15 ELSE si.create_runner END,
 		    error               = $7,
@@ -623,13 +625,29 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		next.ReconcileAfter,
 		next.WorkspaceSnapshotRef, next.WorkspaceArchiveRef,
 		leaderID, next.BillingStartedAt, next.Notice, next.OverrideDesired, next.CreateRunner, next.ReviveRunner,
-		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID,
+		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config,
 	).Scan(&committedState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrLeaseLost
 	}
 	if err != nil {
 		return fmt.Errorf("ApplyTransition: %w", err)
+	}
+	// Provisioning and its successful-work meter commit with the lifecycle
+	// lease. A stale executor cannot complete or bill a second restore.
+	var recoveryConfig runtimesandbox.InstanceConfig
+	if json.Unmarshal(next.Config, &recoveryConfig) == nil && recoveryConfig.ProvisioningOperationID != "" {
+		if next.LifecycleState == StateRunning {
+			_, err = tx.ExecContext(ctx, `WITH completed AS (
+ UPDATE sandbox_checkpoint_operations SET state='completed',updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND child_sandbox_id=$3 AND state='queued' RETURNING id,tenant_id,kind,reserved_bytes)
+ INSERT INTO sandbox_recovery_usage(operation_id,tenant_id,meter,quantity,price_version)
+ SELECT id,tenant_id,'restored_bytes',reserved_bytes,$4 FROM completed WHERE kind='restore' ON CONFLICT DO NOTHING`, recoveryConfig.ProvisioningOperationID, next.TenantID, next.ID, recovery.PriceVersion)
+		} else if committedState == StateError || committedState == StateTerminated {
+			_, err = tx.ExecContext(ctx, `UPDATE sandbox_checkpoint_operations SET state='failed',updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND child_sandbox_id=$3 AND state='queued'`, recoveryConfig.ProvisioningOperationID, next.TenantID, next.ID)
+		}
+		if err != nil {
+			return fmt.Errorf("ApplyTransition: recovery operation: %w", err)
+		}
 	}
 
 	// Issue-9: derive agent lifecycle from sandbox lifecycle. Best-

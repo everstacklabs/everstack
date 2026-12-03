@@ -39,7 +39,7 @@ export interface ChatMessage {
   audioContentType?: string // e.g. 'audio/wav'
 }
 
-export type StudioTab = 'chat' | 'browser' | 'trace' | 'nodes' | 'runs'
+export type StudioTab = 'chat' | 'browser' | 'trace' | 'nodes' | 'runs' | 'triggers'
 type PanelPosition = 'right' | 'bottom'
 
 interface ExecutionState {

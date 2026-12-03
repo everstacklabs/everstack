@@ -159,6 +159,7 @@ func (ex *wakeExecutor) ExecuteAssignedRevive(_ context.Context, id, snapshotRef
 	if ex.attempts == 1 {
 		return nil, sandbox.ErrCreateOutcomeUnknown
 	}
+	return &sandbox.Instance{ID: id, RunnerNode: runner, AgentTarget: "runner-b:9090", BillingStartedAt: ex.ready, Config: sandbox.InstanceConfig{TenantID: sbxOrgA, OwnerRunID: "confirmed-run", MachineClass: sandbox.LinuxCPUClass, CPULimit: 2, MemoryMB: 2048}}, nil
 }
 
 func TestPGAssignedReviveReplayWithConcurrentSleep(t *testing.T) {
@@ -217,7 +218,7 @@ func TestPGAssignedReviveReplayWithConcurrentSleep(t *testing.T) {
 		t.Fatalf("committed after replay: %+v, selections %d dispatches %d, %v", row, ex.selections, ex.attempts, err)
 	}
 	var cfg sandbox.InstanceConfig
-	if err := json.Unmarshal(row.Config, &cfg); err != nil || cfg.MemoryMB != 2048 || cfg.CPULimit != 2 || cfg.MachineClass != sandbox.LinuxCPUClass {
+	if err := json.Unmarshal(row.Config, &cfg); err != nil || cfg.OwnerRunID != "confirmed-run" || cfg.MemoryMB != 2048 || cfg.CPULimit != 2 || cfg.MachineClass != sandbox.LinuxCPUClass {
 		t.Fatalf("metered size after wake: %+v %v", cfg, err)
 	}
 	if err := seed.ApplyTransition(ctx, "", ack); !errors.Is(err, ErrLeaseLost) {

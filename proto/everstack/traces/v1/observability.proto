@@ -357,8 +357,16 @@ message OutcomeDashboard {
   double loop_health_rate = 4;         // 1 - rate_true(loop_health.looping)
   double iteration_efficiency = 5;     // avg(task_completion.efficiency)
   double sandbox_success_rate = 6;     // avg(sandbox_hygiene.exit_code_rate)
-  int64  total_evaluations = 7;        // total score records in window
+  int64  total_evaluations = 7;        // distinct scored traces in window
   int64  unique_sessions = 8;          // distinct session count
+  // Samples behind each rate above. A rate with 0 samples has no value: it
+  // reads 0 (1 for loop health), which the console must show as no data.
+  int64  task_completion_samples = 9;
+  int64  tool_success_samples = 10;
+  int64  policy_compliance_samples = 11;
+  int64  loop_health_samples = 12;
+  int64  iteration_efficiency_samples = 13;
+  int64  sandbox_success_samples = 14;
 }
 
 // OutcomeScoreSummary provides stats for a single score name.

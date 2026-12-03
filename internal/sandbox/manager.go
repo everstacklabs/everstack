@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/semaphore"
@@ -974,6 +975,8 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	}
 
 	instanceConfig := InstanceConfig{
+		Fork:           config.Fork,
+		OwnerRunID:     uuid.NewString(),
 		Image:          image,
 		CPULimit:       config.CPULimit,
 		MemoryMB:       config.MemoryMB,
@@ -1676,6 +1679,8 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	}
 
 	instanceConfig := InstanceConfig{
+		Fork:              config.Fork,
+		OwnerRunID:        uuid.NewString(),
 		Image:             image,
 		CPULimit:          config.CPULimit,
 		MemoryMB:          config.MemoryMB,
@@ -1898,6 +1903,22 @@ func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID st
 	}
 	if config.MachineClass != "" && !m.SupportsMachineClass(config.MachineClass) {
 		return nil, fmt.Errorf("%w: machine class %s", ErrUnsupportedBackend, config.MachineClass)
+	}
+	if config.OwnerRunID == "" {
+		config.OwnerRunID = uuid.NewString()
+	}
+	if config.Restore != nil {
+		return m.restoreCheckpoint(ctx, sandboxID, config)
+	}
+	if spec := config.Fork; spec != nil {
+		forker, ok := m.backend.(FilesystemForker)
+		if !ok {
+			return nil, ErrUnsupportedBackend
+		}
+		config.OwnerRunID = spec.ChildRunID
+		config.ProvisioningOperationID = spec.OperationID
+		config.Fork = nil
+		return forker.ForkFilesystem(ctx, spec.SourceID, spec.SourceRunID, sandboxID, config, spec.RequireReflink)
 	}
 	return m.backend.Create(ctx, sandboxID, config)
 }
@@ -3512,14 +3533,16 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 // ShellBySandboxID opens an interactive shell using the sandbox ID (not session ID).
 // shellSessionID is optional — see Shell for semantics.
 func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string, cmd []string, shellSessionID string) (*ShellSession, error) {
-	inst, ok := m.GetBySandboxID(sandboxID)
-	if !ok {
-		return nil, fmt.Errorf("no sandbox with id %s", sandboxID)
+	// The SSH proxy authenticates and authorizes this exact sandbox ID before
+	// calling us. A dedicated proxy has no local entry for a sandbox created
+	// by a gateway, so recover the persisted instance just as lifecycle ops do.
+	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
+	if err != nil {
+		return nil, fmt.Errorf("no sandbox with id %s: %w", sandboxID, err)
 	}
-
 	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
-	m.TouchActivity(inst.Config.SessionID, "ssh_shell_open")
+	m.TouchActivityBySandboxID(sandboxID, "ssh_shell_open")
 	sess, err := m.openShell(ctx, sandboxID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
@@ -3527,7 +3550,7 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	sess.Conn = &activityConn{
 		ReadWriteCloser: sess.Conn,
 		touch: func() {
-			m.TouchActivity(inst.Config.SessionID, "ssh_shell_input")
+			m.TouchActivityBySandboxID(sandboxID, "ssh_shell_input")
 		},
 	}
 	return sess, nil

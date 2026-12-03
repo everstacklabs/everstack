@@ -9,7 +9,7 @@ import {
   type Connection,
 } from '@xyflow/react'
 import type { StudioNode, StudioEdge, StudioNodeType, StudioNodeData, NodeConfig } from '@/components/deployments/studio/types'
-import { NODE_REGISTRY, getDefaultConfig } from '@/components/deployments/studio/node-registry'
+import { NODE_REGISTRY, getDefaultConfig, pruneEdgesForNodeHandles } from '@/components/deployments/studio/node-registry'
 
 interface HistorySnapshot {
   nodes: StudioNode[]
@@ -244,12 +244,18 @@ export const useStudioStore = create<StudioState>()(
       updateNodeConfig: (id, config) => {
         const state = get()
         state.pushHistory()
+        const node = state.nodes.find((n) => n.id === id)
         set({
           nodes: state.nodes.map((n) =>
             n.id === id
               ? { ...n, data: { ...n.data, config, isConfigured: true } }
               : n
           ),
+          // A config change can swap a node's output handles (State: Out vs
+          // Changed/Unchanged); drop edges left on a handle that no longer exists.
+          edges: node
+            ? pruneEdgesForNodeHandles(state.edges, id, node.data.nodeType, config)
+            : state.edges,
           future: [],
         })
       },

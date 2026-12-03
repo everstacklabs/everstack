@@ -1,3 +1,4 @@
+import { isSpanError, isSpanOk } from '@/utils/span-status'
 import { Route } from '@/routes/observability/traces'
 import { replayMask } from '@/lib/replay-privacy'
 import {
@@ -872,7 +873,7 @@ function traceMetadataJson(summary: TraceSummary, spans: Span[]) {
       startTime: timestampJson(root.timestamp),
       durationNs: durationNumber(summary.latency),
       spanCount: spans.length,
-      errorCount: spans.filter((s) => s.statusCode?.toUpperCase() === 'ERROR')
+      errorCount: spans.filter((s) => isSpanError(s.statusCode))
         .length,
     },
     modelResolution: {
@@ -1555,7 +1556,7 @@ function ErrorDeepDivePanel({ span }: { span: Span }) {
   const errorCode =
     getAttr(span, 'error.code') || getAttr(span, 'http.status_code')
 
-  if (span.statusCode !== 'ERROR' && span.statusCode?.toUpperCase() !== 'ERROR')
+  if (!isSpanError(span.statusCode))
     return null
   if (!statusMessage && !errorType) return null
 
@@ -1911,7 +1912,7 @@ function TraceExecutionSummary({
     )
   }
 
-  const isError = summary.status?.toUpperCase() === 'ERROR'
+  const isError = isSpanError(summary.status)
 
   // Detect if this is an embedding trace (the main request, not internal cache operations)
   // Only check the root span (gateway.embeddings) to distinguish from chat completions that use semantic cache
@@ -2269,7 +2270,7 @@ function TraceExecutionSummary({
                         label="Error Count"
                         value={String(
                           spans.filter(
-                            (s) => s.statusCode?.toUpperCase() === 'ERROR',
+                            (s) => isSpanError(s.statusCode),
                           ).length,
                         )}
                       />

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"net/http"
 	"strconv"
 	"strings"
@@ -98,6 +99,7 @@ const sessionCacheTTL = sessionlive.MaxCacheTTL
 
 // WithAPIKeyValidation wraps an http.Handler with API key validation
 func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler {
+	protected := retention.WrapHTTP(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
@@ -131,7 +133,13 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"path":           path,
 					"correlation_id": correlationID,
 				}).Debug("Bypassing API key validation per policy")
-				next.ServeHTTP(w, r)
+				if anonHosting {
+					// Anonymous publication still belongs to this local instance.
+					// It must not bypass the instance's content-persistence policy.
+					protected.ServeHTTP(w, r)
+				} else {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 		}
@@ -156,7 +164,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				}
 				r = r.WithContext(ctx)
 			}
-			next.ServeHTTP(w, r)
+			protected.ServeHTTP(w, r)
 			return
 		}
 
@@ -175,7 +183,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				auth := i.resolveSession(r.Context(), cookie.Value)
 				if auth.valid {
 					r = applySessionAuth(r, auth)
-					next.ServeHTTP(w, r)
+					protected.ServeHTTP(w, r)
 					return
 				}
 				sessionUnavailable = sessionUnavailable || auth.unavailable
@@ -206,7 +214,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				ctx = database.WithTenantSchema(ctx, tid)
 			}
 			r = r.WithContext(ctx)
-			next.ServeHTTP(w, r)
+			protected.ServeHTTP(w, r)
 			return
 		}
 
@@ -350,7 +358,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					return
 				}
 				r = r.WithContext(authCtx)
-				next.ServeHTTP(w, r)
+				protected.ServeHTTP(w, r)
 				return
 			}
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
@@ -383,6 +391,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 		var resolvedOrgID, resolvedKeyID, resolvedUserID string
+		var keyExpiresAt *time.Time
 		var surfaces []string
 		var rpm *int
 		if qr, ok := resp.(*query.Response); ok {
@@ -393,6 +402,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			}
 			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
 				resolvedKeyID = rm.ID
+				keyExpiresAt = rm.ExpiresAt
 				if rm.UserID != nil {
 					resolvedUserID = *rm.UserID
 				}
@@ -420,7 +430,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces, rpm) {
+			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces, keyExpiresAt, rpm) {
 				i.writeErrorResponse(w, http.StatusUnauthorized, "API key changed; retry request", correlationID)
 				return
 			}
@@ -467,7 +477,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		}).Debug("API key validation profiling (cache miss)")
 
 		// Call the next handler
-		next.ServeHTTP(w, r)
+		protected.ServeHTTP(w, r)
 	})
 }
 
@@ -543,9 +553,12 @@ func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, []string, 
 }
 
 func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) {
-	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces, rateLimits...)
+	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces, nil, rateLimits...)
 }
-func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) bool {
+
+// rememberCacheAt caches a lookup answer. keyExpiresAt, when set, caps how
+// long a valid answer is reused so a key stops working as it expires.
+func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string, keyExpiresAt *time.Time, rateLimits ...*int) bool {
 	var rpm *int
 	if len(rateLimits) > 0 {
 		rpm = rateLimits[0]
@@ -553,7 +566,7 @@ func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid 
 	return apikeylib.WithCacheRevision(revision, func() {
 		i.mu.Lock()
 		defer i.mu.Unlock()
-		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, rateLimitRPM: rpm, expiresAt: time.Now().Add(apikeylib.CacheTTL(surfaces, i.cacheTTL))}
+		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, rateLimitRPM: rpm, expiresAt: apikeylib.CacheUntil(time.Now(), apikeylib.CacheTTL(surfaces, i.cacheTTL), keyExpiresAt)}
 	})
 }
 func (i *APIKeyInterceptor) registerCacheInvalidation() {

@@ -215,8 +215,10 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	if qr, ok := resp.(*query.Response); ok {
 		resp = qr.Data
 	}
+	var keyExpiresAt *time.Time
 	if rm, ok := resp.(apikeyq.APIKeyReadModel); qerr == nil && ok {
 		valid = true
+		keyExpiresAt = rm.ExpiresAt
 		keyID = rm.ID
 		surfaces = rm.Surfaces
 		rpm = rm.RateLimitRPM
@@ -247,7 +249,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 			keyID:        keyID,
 			surfaces:     surfaces,
 			rateLimitRPM: rpm,
-			expiresAt:    time.Now().Add(apikeylib.CacheTTL(surfaces, cacheExpiration)),
+			expiresAt:    apikeylib.CacheUntil(time.Now(), apikeylib.CacheTTL(surfaces, cacheExpiration), keyExpiresAt),
 		})
 	}) {
 		return "", "", nil, nil, false, nil
@@ -511,6 +513,7 @@ var cliBearerOrgAdminProcedures = map[string]bool{
 	// `evs keys create|revoke`.
 	api_keyconnect.ApiKeyServiceCreateApiKeyProcedure: true,
 	api_keyconnect.ApiKeyServiceDeleteApiKeyProcedure: true,
+	api_keyconnect.ApiKeyServiceUpdateApiKeyProcedure: true,
 }
 
 // orgAdminWriteAllowed is the role check for credential and routing writes,

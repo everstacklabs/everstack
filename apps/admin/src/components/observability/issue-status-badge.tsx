@@ -1,35 +1,47 @@
 import { IssueStatus, IssueCategory } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import { cn } from '@everstack/utils/functions/cn'
 
-// Issues follow Sentry's restraint: the feed is near-monochrome. Colour is
-// reserved for one small status dot/label; everything else is neutral gray so
-// the data, not the palette, carries the page.
+// The feed stays near-monochrome: colour is reserved for the small status
+// dot and label, so the data, not the palette, carries the page. These four
+// labels are the only names a status goes by anywhere in the console.
 
-type StatusFeed = { label: string; dot: string; text: string }
+type StatusMeta = { label: string; dot: string; text: string }
 
-const STATUS_FEED: Record<number, StatusFeed> = {
-  [IssueStatus.UNRESOLVED]: { label: 'Ongoing', dot: 'bg-white/30 light:bg-black/30', text: 'text-white/45 light:text-black/45' },
-  [IssueStatus.REGRESSED]: { label: 'Regressed', dot: 'bg-warning-solid/60', text: 'text-warning/75' },
-  [IssueStatus.RESOLVED]: { label: 'Resolved', dot: 'bg-success-solid/50', text: 'text-success/70' },
-  [IssueStatus.IGNORED]: { label: 'Ignored', dot: 'bg-white/15 light:bg-black/15', text: 'text-white/30 light:text-black/30' },
+const STATUS_META: Record<number, StatusMeta> = {
+  [IssueStatus.UNRESOLVED]: {
+    label: 'Unresolved',
+    dot: 'bg-white/45 light:bg-black/45',
+    text: 'text-white/60 light:text-black/60',
+  },
+  [IssueStatus.REGRESSED]: { label: 'Regressed', dot: 'bg-warning-solid', text: 'text-warning' },
+  [IssueStatus.RESOLVED]: { label: 'Resolved', dot: 'bg-success-solid', text: 'text-success' },
+  [IssueStatus.IGNORED]: {
+    label: 'Ignored',
+    dot: 'bg-white/20 light:bg-black/20',
+    text: 'text-white/40 light:text-black/40',
+  },
 }
 
-export function statusFeed(status: IssueStatus): StatusFeed {
-  return STATUS_FEED[status] ?? STATUS_FEED[IssueStatus.UNRESOLVED]
+export function statusMeta(status: IssueStatus): StatusMeta {
+  return STATUS_META[status] ?? STATUS_META[IssueStatus.UNRESOLVED]!
 }
 
-// Small filled level dot — the one bit of colour in a feed row.
-export function IssueLevelDot({ status }: { status: IssueStatus }) {
-  return <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusFeed(status).dot}`} aria-hidden />
+export function issueStatusLabel(status: IssueStatus): string {
+  return statusMeta(status).label
 }
 
-// Status badge for the detail header — neutral pill with a muted status dot.
+/** Status pill: neutral chip with the status dot and label. */
 export function IssueStatusBadge({ status, className = '' }: { status: IssueStatus; className?: string }) {
-  const meta = statusFeed(status)
+  const meta = statusMeta(status)
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-800/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${meta.text} ${className}`}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium',
+        meta.text,
+        className,
+      )}
     >
-      <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+      <span className={cn('size-1.5 rounded-full', meta.dot)} aria-hidden />
       {meta.label}
     </span>
   )
@@ -51,13 +63,73 @@ export function categoryLabel(category: IssueCategory): string {
   return CATEGORY_LABEL[category] ?? 'Other'
 }
 
-// Neutral category tag (Sentry-style project/tag chip) — no per-category colour.
+/** Neutral category chip, with no per-category colour. */
 export function IssueCategoryBadge({ category, className = '' }: { category: IssueCategory; className?: string }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium text-white/50 light:text-black/50${className} light:text-black/50`}
+      className={cn(
+        'inline-flex shrink-0 items-center whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium text-white/50 light:text-black/50',
+        className,
+      )}
     >
       {categoryLabel(category)}
+    </span>
+  )
+}
+
+type SignalMeta = { label: string; dot: string; text: string; hint: string }
+
+const SIGNAL_META: Record<'new' | 'regressed' | 'spiking', SignalMeta> = {
+  new: {
+    label: 'New',
+    dot: 'bg-info-solid',
+    text: 'text-info',
+    hint: 'First seen inside this window (looking back over 30 days of retention).',
+  },
+  regressed: {
+    label: 'Regressed',
+    dot: 'bg-warning-solid',
+    text: 'text-warning',
+    hint: 'Resolved, then seen again.',
+  },
+  spiking: {
+    label: 'Spiking',
+    dot: 'bg-danger-solid',
+    text: 'text-danger',
+    hint: 'At least 10 events, and at least 3x the previous window of the same length.',
+  },
+}
+
+export function signalMeta(signal: 'new' | 'regressed' | 'spiking'): SignalMeta {
+  return SIGNAL_META[signal]
+}
+
+/**
+ * A triage signal: New, Regressed or Spiking. Same chip as the status badge,
+ * so the two never compete; `detail` adds a short suffix ("2h ago").
+ */
+export function IssueSignalBadge({
+  signal,
+  detail,
+  className = '',
+}: {
+  signal: 'new' | 'regressed' | 'spiking'
+  detail?: string
+  className?: string
+}) {
+  const meta = SIGNAL_META[signal]
+  return (
+    <span
+      title={meta.hint}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium',
+        meta.text,
+        className,
+      )}
+    >
+      <span className={cn('size-1.5 rounded-full', meta.dot)} aria-hidden />
+      {meta.label}
+      {detail && <span className="font-normal text-white/45 light:text-black/45">{detail}</span>}
     </span>
   )
 }
