@@ -171,6 +171,18 @@ function Dot({ state }: { state: 'ok' | 'off' | 'bad' | 'warn' }) {
   )
 }
 
+/**
+ * A row's trailing dot, in a 20px slot: the size of a group label's trailing
+ * control (Your stack's +), so the dots centre under it.
+ */
+function RowDot({ state }: { state: 'ok' | 'off' | 'bad' | 'warn' }) {
+  return (
+    <span className="grid w-5 shrink-0 place-items-center">
+      <Dot state={state} />
+    </span>
+  )
+}
+
 function ActionButton({
   action,
   variant,
@@ -271,7 +283,7 @@ function AssistantRow({
     <>
       <ToneTile tone={item.tone} icon={item.icon} />
       <span className="min-w-0 flex-1 truncate">{item.title}</span>
-      {item.critical && <Dot state={item.tone === 'bad' ? 'bad' : 'warn'} />}
+      {item.critical && <RowDot state={item.tone === 'bad' ? 'bad' : 'warn'} />}
       {touch && (
         <Iconify.Icon
           icon="lucide:chevron-down"
@@ -478,7 +490,7 @@ function StackSection({
                 )}
               />
               <span className="min-w-0 flex-1 truncate">{item.name}</span>
-              <Dot state={stackDot(item)} />
+              <RowDot state={stackDot(item)} />
             </RowLink>
           )
           const key = `${item.kind}:${item.id}`
