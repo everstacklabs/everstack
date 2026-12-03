@@ -630,12 +630,35 @@ function ProductRow({
 
 /* ── Expanded sidebar ───────────────────────────────────────────────────── */
 
+/** One box for asking the assistant and jumping to a page (⌘K). */
+function AskBox({ onAsk }: { onAsk: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onAsk}
+      aria-keyshortcuts="Meta+K"
+      className="es-control mb-1.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 max-md:h-10 max-md:text-base"
+    >
+      <Iconify.Icon
+        icon="lucide:sparkles"
+        className="size-4 shrink-0 text-brand-secondary-500"
+      />
+      <span className="min-w-0 flex-1 truncate text-left">Ask or go to…</span>
+      <kbd className="hidden font-mono text-[11px] text-brand-main-400 md:inline">
+        ⌘K
+      </kbd>
+    </button>
+  )
+}
+
 export function ExpandedSidebar({
   nav,
+  onAsk,
   touch = false,
   onNavigate,
 }: {
   nav: ConsoleNav
+  onAsk: () => void
   touch?: boolean
   onNavigate?: () => void
 }) {
@@ -650,21 +673,7 @@ export function ExpandedSidebar({
       aria-label="Main"
       className="flex h-full min-h-0 w-60 flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
     >
-      <RowLink
-        to="/chat"
-        on={nav.inChat}
-        onNavigate={onNavigate}
-        className="shrink-0"
-      >
-        <Iconify.Icon
-          icon="lucide:message-circle"
-          className={cn(
-            'size-4 shrink-0',
-            nav.inChat ? 'text-brand-main-50' : 'text-brand-main-400',
-          )}
-        />
-        <span className="min-w-0 flex-1 truncate">Chat</span>
-      </RowLink>
+      <AskBox onAsk={onAsk} />
       <div className="-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
         <AssistantSection touch={touch} onNavigate={onNavigate} />
         {nav.inChat ? (
@@ -839,7 +848,13 @@ function RailProduct({
   )
 }
 
-export function RailSidebar({ nav }: { nav: ConsoleNav }) {
+export function RailSidebar({
+  nav,
+  onAsk,
+}: {
+  nav: ConsoleNav
+  onAsk: () => void
+}) {
   const { items } = useStack()
   const agentListed =
     !!nav.agentId &&
@@ -852,23 +867,21 @@ export function RailSidebar({ nav }: { nav: ConsoleNav }) {
       <HoverPanel
         panel={
           <span className="font-head text-base font-semibold text-brand-main-50">
-            Chat
+            Ask or go to{' '}
+            <kbd className="font-mono text-xs text-brand-main-400">⌘K</kbd>
           </span>
         }
         sideOffset={8}
       >
-        <Link
-          to="/chat"
-          search={{ session: undefined, model: undefined }}
-          aria-current={nav.inChat ? 'page' : undefined}
-          className={cn(
-            RAIL_BTN,
-            nav.inChat && 'bg-[var(--es-press)] text-brand-main-50',
-          )}
+        <button
+          type="button"
+          onClick={onAsk}
+          aria-keyshortcuts="Meta+K"
+          className={cn(RAIL_BTN, 'es-control text-brand-secondary-500')}
         >
-          <span className="sr-only">Chat</span>
-          <Iconify.Icon icon="lucide:message-circle" className="size-4.5" />
-        </Link>
+          <span className="sr-only">Ask or go to</span>
+          <Iconify.Icon icon="lucide:sparkles" className="size-4.5" />
+        </button>
       </HoverPanel>
       <RailAssistant />
       <hr className="my-1 w-6 border-0 border-t border-[var(--es-edge)]" />
