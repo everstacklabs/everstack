@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Iconify } from '@everstack/ui/icons'
 import { listSessions } from '@/server/agents'
 import { useAgents } from '@/hooks/deployments/use-agents'
+import { shortAge } from '@/lib/short-age'
 import {
   HOME_ROW,
   HomeEmpty,
@@ -11,23 +12,6 @@ import {
 } from './home-layout'
 
 const SHOWN = 4
-
-/** "now", "5m", "3h", "2d", then the date. */
-function shortAge(seconds: bigint | undefined): string {
-  if (!seconds) return ''
-  const ms = Number(seconds) * 1000
-  const mins = Math.floor((Date.now() - ms) / 60_000)
-  if (mins < 1) return 'now'
-  if (mins < 60) return `${mins}m`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d`
-  return new Date(ms).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  })
-}
 
 /**
  * The latest conversations, across agents. The assistant's own sessions
