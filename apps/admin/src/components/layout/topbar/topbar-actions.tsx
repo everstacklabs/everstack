@@ -21,7 +21,16 @@ import { useFeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
 import { usePermissions } from '@/hooks/auth'
 
-export function TopbarActions() {
+/**
+ * The page's own actions (search, filters, create buttons) and its title.
+ * The shell draws them as a row under the product tabs; `hideTitle` drops
+ * the title when the tab already names the page. The route's dialogs stay
+ * mounted either way.
+ */
+export function TopbarActions({
+  hideTitle = false,
+  rowClassName,
+}: { hideTitle?: boolean; rowClassName?: string } = {}) {
   const { pathname } = useLocation()
   const search = useSearch({
     strict: false,
@@ -153,7 +162,7 @@ export function TopbarActions() {
         {/* Title and Search/Filters section */}
         <div className="flex items-center justify-between gap-4 flex-1">
           {/* Page title */}
-          {visibleGroups[0]?.title && (
+          {!hideTitle && visibleGroups[0]?.title && (
             <div className="flex items-center ml-2 pt-0.5 text-lg font-semibold text-white light:text-brand-main-50">
               {visibleGroups[0].title}
             </div>
@@ -191,11 +200,14 @@ export function TopbarActions() {
         </div>
       </div>
     )
-  }, [visibleGroups, renderAction])
+  }, [visibleGroups, renderAction, hideTitle])
+
+  const hasRow =
+    visibleGroups.some((g) => (g.actions?.length ?? 0) > 0) || (!hideTitle && !!visibleGroups[0]?.title)
 
   return (
-    <div className={cn('flex items-center justify-end w-full')}>
-      {renderActionGroups}
+    <>
+      {hasRow && <div className={cn('flex w-full items-center justify-end', rowClassName)}>{renderActionGroups}</div>}
 
       {/* Global dialogs */}
       {pathname === '/vault/llm-providers' && <CatalogSyncSettings />}
@@ -252,6 +264,6 @@ export function TopbarActions() {
           onOpenChange={setIsCreateDialogOpen}
         />
       )}
-    </div>
+    </>
   )
 }

@@ -1,0 +1,409 @@
+/**
+ * The admin console's shell, matched to the cloud console: a slim top bar
+ * (sidebar toggle, the organization, where you are, help and the account
+ * menu), the sidebar on the ground colour, and the page in a raised frame
+ * whose header is the open product's tabs. Page actions (search, filters,
+ * create buttons) sit in a row under the tabs.
+ */
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PropsWithChildren,
+  type RefObject,
+} from 'react'
+import { Link } from '@tanstack/react-router'
+import { ui, useMediaQuery } from '@everstack/ui'
+import { useSlidingEdges, SLIDING_MARK } from '@everstack/ui/hooks'
+import { Iconify } from '@everstack/ui/icons'
+import { cn } from '@/lib/utils'
+import { EverstackLogo } from '@/components/brand/everstack-logo'
+import { useSession } from '@/hooks/auth'
+import { useLicenseStatus } from '@/hooks/license/use-license-status'
+import { useTrialStatus } from '@/hooks/license/use-trial-status'
+import { useSidebarStore } from '@/stores/sidebar-store'
+import { TopbarActions } from '../topbar/topbar-actions'
+import { UserMenu } from '../sidebar/user-menu'
+import { HelpMenu } from '../sidebar/help-menu'
+import { ExpandedSidebar, RailSidebar } from './sidebar'
+import { pageIsOn } from './products'
+import { useConsoleNav, type ConsoleNav } from './use-console-nav'
+import { replayMask } from '@/lib/replay-privacy'
+
+const {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} = ui
+
+/** A trigger in the top bar: quiet until hovered or open. Same as cloud's. */
+export const BAR_TRIGGER =
+  'flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm font-medium text-brand-main-50 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 data-[state=open]:bg-[var(--es-hover)]'
+export const MENU_ITEM =
+  'cursor-pointer gap-2.5 rounded-md px-2 py-1.5 text-sm text-brand-main-50 focus:bg-[var(--es-hover)]'
+
+function Slash() {
+}
+
+/* ── Top bar ────────────────────────────────────────────────────────────── */
+
+function editionLabel(license: ReturnType<typeof useLicenseStatus>['data']) {
+  const edition = license?.gateway?.edition
+  const tier = license?.license?.tier
+  if (edition === 'ce') return 'Community Edition'
+  if (edition === 'dev') return 'Development build'
+  if (tier)
+    return `${tier.charAt(0).toUpperCase()}${tier.slice(1).toLowerCase()} plan`
+  return 'Enterprise Edition'
+}
+
+function OrgMark({ name }: { name: string }) {
+  return (
+    <span
+      aria-hidden
+      className="grid size-6 shrink-0 place-items-center rounded-md bg-brand-secondary-200 font-head text-xs font-semibold text-brand-secondary-950 shadow-[var(--es-shadow-control)]"
+    >
+      {name.trim().slice(0, 1).toUpperCase() || 'E'}
+    </span>
+  )
+}
+
+/** The one organization: its edition, plan usage and settings. Admin has no other org to switch to. */
+function OrgMenu({ nav }: { nav: ConsoleNav }) {
+  const { data: session } = useSession()
+  const { data: license } = useLicenseStatus()
+  const { data: trial } = useTrialStatus()
+  const name = session?.user?.organizations?.[0]?.name || 'Everstack'
+  const trialActive = trial?.mode === 'trial' && trial.active === true
+  const used = trialActive
+    ? Number(trial.tokensUsed ?? 0n)
+    : (license?.usage?.total_tokens ?? 0)
+  const limit = trialActive
+    ? Number(trial.tokenLimit ?? 0n)
+    : (license?.license?.usage_limits?.find((l) => l.type === 'TOKENS')
+        ?.limit ?? 0)
+  const freePlan =
+    trialActive ||
+    (license?.license?.active === true && license.license.is_paid === false)
+  const pct = limit > 0 ? Math.min(100, (used / limit) * 100) : 0
+  const settingsPages = nav.settings.pages.filter((p) =>
+    [
+      '/settings/general',
+      '/settings/members',
+      '/settings/billing',
+      '/license/status-and-usage',
+    ].includes(p.href),
+  )
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className={BAR_TRIGGER} {...replayMask}>
+          <OrgMark name={name} />
+          <span className="max-w-48 truncate">{name}</span>
+          <Iconify.Icon
+            icon="lucide:chevrons-up-down"
+            className="size-3.5 shrink-0 text-brand-main-400"
+          />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={6} className="w-64 p-1.5">
+        <DropdownMenuLabel className="px-2 pb-2 pt-1.5 font-normal">
+          <span className="block truncate text-sm font-medium text-brand-main-50">
+            {name}
+          </span>
+          <span className="block truncate text-xs text-brand-main-400">
+            {editionLabel(license)}
+          </span>
+          {freePlan && limit > 0 && (
+            <span className="mt-2 block">
+              <span className="flex justify-between text-xs text-brand-main-400">
+                <span>Tokens</span>
+                <span className="font-mono">
+                  {Intl.NumberFormat('en', { notation: 'compact' }).format(
+                    used,
+                  )}{' '}
+                  of{' '}
+                  {Intl.NumberFormat('en', { notation: 'compact' }).format(
+                    limit,
+                  )}
+                </span>
+              </span>
+              <span className="mt-1 block h-1 overflow-hidden rounded-full bg-[var(--es-press)]">
+                <span
+                  className={cn(
+                    'block h-full rounded-full',
+                    pct >= 80
+                      ? 'bg-[var(--es-warn)]'
+                      : 'bg-brand-secondary-500',
+                  )}
+                  style={{ width: `${pct}%` }}
+                />
+              </span>
+            </span>
+          )}
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator className="my-1 bg-[var(--es-edge)]" />
+        {settingsPages.map((p) => (
+          <DropdownMenuItem key={p.href} asChild className={MENU_ITEM}>
+            <Link to={p.href as never}>
+              <Iconify.Icon
+                icon={p.icon}
+                className="size-4 text-brand-main-400"
+              />
+              {p.label}
+            </Link>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function WhereYouAre({ nav }: { nav: ConsoleNav }) {
+  const label = nav.inChat ? 'Chat' : nav.current?.label
+  if (!label) return null
+  const to = nav.inChat ? '/chat' : nav.current!.pages[0].href
+  return (
+    <span className="flex min-w-0 items-center gap-2 max-md:hidden">
+      <Slash />
+      <Link to={to as never} className={BAR_TRIGGER}>
+        <span className="truncate">{label}</span>
+      </Link>
+    </span>
+  )
+}
+
+function TopBar({
+  nav,
+  collapsed,
+  onToggleCollapse,
+  onOpenDrawer,
+}: {
+  nav: ConsoleNav
+  collapsed: boolean
+  onToggleCollapse: () => void
+  onOpenDrawer: () => void
+}) {
+  const { isMobile } = useMediaQuery()
+  return (
+    <header className="flex h-13 shrink-0 items-center gap-2 px-2.5 md:pr-4">
+      <button
+        type="button"
+        onClick={() => (isMobile ? onOpenDrawer() : onToggleCollapse())}
+        aria-label={
+          isMobile
+            ? 'Open navigation'
+            : collapsed
+              ? 'Expand sidebar'
+              : 'Collapse sidebar'
+        }
+        aria-keyshortcuts="Meta+Backslash"
+        className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 md:size-8"
+      >
+        <Iconify.Icon
+          icon={
+            isMobile
+              ? 'lucide:menu'
+              : collapsed
+                ? 'lucide:panel-left-open'
+                : 'lucide:panel-left-close'
+          }
+          className="size-4.5 md:size-4"
+        />
+      </button>
+      <Link
+        to="/"
+        aria-label="Home"
+        className="grid size-8 shrink-0 place-items-center"
+      >
+        <EverstackLogo size="sm" />
+      </Link>
+      <Slash />
+      <OrgMenu nav={nav} />
+      <WhereYouAre nav={nav} />
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <HelpMenu />
+        <UserMenu />
+      </div>
+    </header>
+  )
+}
+
+/* ── Frame ──────────────────────────────────────────────────────────────── */
+
+function TabIndicator({
+  navRef,
+  watch,
+}: {
+  navRef: RefObject<HTMLElement | null>
+  watch: string
+}) {
+  const style = useSlidingEdges(navRef, '[data-tab-on]', watch)
+  if (!style) return null
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        SLIDING_MARK,
+        'bottom-0 h-0.5 rounded-full bg-brand-main-50',
+      )}
+      style={style}
+    />
+  )
+}
+
+function ProductTabs({ nav }: { nav: ConsoleNav }) {
+  const ref = useRef<HTMLElement>(null)
+  const product = nav.current!
+  return (
+    <div className="relative z-10 flex shrink-0 items-center px-4 es-rule-b">
+      <nav
+        ref={ref}
+        aria-label="Pages"
+        className="relative flex min-w-0 flex-1 items-end gap-5 overflow-x-auto scrollbar-hide"
+      >
+        {product.pages.map((page) => {
+          const on =
+            nav.page?.href === page.href ||
+            (!nav.page && pageIsOn(page, nav.pathname))
+          return (
+            <Link
+              key={page.href}
+              to={page.href as never}
+              aria-current={on ? 'page' : undefined}
+              data-tab-on={on || undefined}
+              className={cn(
+                'relative flex items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm outline-none transition-colors focus-visible:text-brand-main-50',
+                on
+                  ? 'font-medium text-brand-main-50'
+                  : 'text-brand-main-300 hover:text-brand-main-50 light:text-brand-main-450',
+              )}
+            >
+              {page.label}
+              {page.badge && (
+                <span className="rounded-sm bg-[var(--es-press)] px-1.5 text-xs leading-5 font-medium text-brand-main-400">
+                  {page.badge}
+                </span>
+              )}
+            </Link>
+          )
+        })}
+        <TabIndicator
+          navRef={ref}
+          watch={`${nav.pathname}|${nav.page?.href ?? ''}`}
+        />
+      </nav>
+    </div>
+  )
+}
+
+/* ── Shell ──────────────────────────────────────────────────────────────── */
+
+export function ConsoleShell({ children }: PropsWithChildren) {
+  const nav = useConsoleNav()
+  const { isMobile } = useMediaQuery()
+  const saved = useSidebarStore((s) => s.collapsed)
+  const toggleSaved = useSidebarStore((s) => s.toggle)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  // Studio canvases collapse on their own. Expanding one there lasts until
+  // you leave the page, and never changes the saved choice.
+  const [studioExpanded, setStudioExpanded] = useState(false)
+  useEffect(() => setStudioExpanded(false), [nav.pathname])
+  const collapsed = nav.studioEditor ? !studioExpanded : saved
+  const toggleCollapse = () =>
+    nav.studioEditor ? setStudioExpanded((v) => !v) : toggleSaved()
+
+  // Close the drawer after following a link; stop the page scrolling under it.
+  useEffect(() => setDrawerOpen(false), [nav.pathname])
+  useEffect(() => {
+    document.body.style.overflow = drawerOpen && isMobile ? 'hidden' : ''
+  }, [drawerOpen, isMobile])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      if (e.key === '\\') {
+        e.preventDefault()
+        toggleCollapse()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  const showTabs =
+    !!nav.current && !nav.agentId && !nav.studioEditor && !nav.isHome
+  const showActions = !nav.studioEditor && !nav.isHome
+  // The tab says which page this is; the actions row keeps its title only
+  // on pages below a tab (a run, an issue) and on pages without tabs.
+  const hideTitle =
+    showTabs && !!nav.page && nav.pathname.replace(/\/$/, '') === nav.page.href
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
+      <TopBar
+        nav={nav}
+        collapsed={collapsed}
+        onToggleCollapse={toggleCollapse}
+        onOpenDrawer={() => setDrawerOpen(true)}
+      />
+      <div className="flex min-h-0 flex-1">
+        {!isMobile && (
+          <aside className="flex shrink-0">
+            {collapsed ? (
+              <RailSidebar nav={nav} />
+            ) : (
+              <ExpandedSidebar nav={nav} />
+            )}
+          </aside>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col md:pb-2 md:pr-2">
+          <div className="es-raised flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
+            {showTabs && <ProductTabs nav={nav} />}
+            {showActions && (
+              <TopbarActions
+                hideTitle={hideTitle}
+                rowClassName="relative z-10 flex shrink-0 items-center px-2 py-1.5 es-rule-b"
+              />
+            )}
+            {children}
+          </div>
+        </div>
+      </div>
+
+      {isMobile && drawerOpen && (
+        <div className="fixed inset-0 z-50">
+          <button
+            type="button"
+            aria-label="Close navigation"
+            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <div className="absolute inset-y-0 left-0 flex w-[min(20rem,85vw)] flex-col bg-brand-main-950 pt-2 shadow-[var(--es-shadow-floating)] light:bg-brand-main-900">
+            <div className="flex h-12 shrink-0 items-center gap-2 px-3">
+              <EverstackLogo size="sm" />
+              <button
+                type="button"
+                aria-label="Close navigation"
+                onClick={() => setDrawerOpen(false)}
+                className="ml-auto grid size-10 place-items-center rounded-md text-brand-main-400 hover:bg-[var(--es-hover)]"
+              >
+                <Iconify.Icon icon="lucide:x" className="size-5" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">
+              <ExpandedSidebar
+                nav={nav}
+                touch
+                onNavigate={() => setDrawerOpen(false)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
