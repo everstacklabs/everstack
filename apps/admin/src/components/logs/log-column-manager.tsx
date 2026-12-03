@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
-import { Settings2, Trash2, Plus } from 'lucide-react'
+import { Columns3, Trash2, Plus } from 'lucide-react'
+import { QUIET_ICON_BUTTON } from '@/components/traces/saved-views'
 import {
     listLogColumns,
     upsertLogColumn,
@@ -19,6 +20,8 @@ const {
     Button,
     Input,
     Label,
+    Tooltip,
+    TooltipProvider,
 } = ui
 
 export const LOG_COLUMNS_QUERY_KEY = ['log-custom-columns'] as const
@@ -80,17 +83,23 @@ export function LogColumnManager() {
 
     return (
         <>
-            <Button
-                variant='outline'
-                className='h-8 gap-1.5 text-xs'
-                onClick={() => setOpen(true)}
-            >
-                <Settings2 className='size-3.5' />
-                Columns
-                {columns.length > 0 && (
-                    <span className='text-white/50 light:text-black/50'>({columns.length})</span>
-                )}
-            </Button>
+            <TooltipProvider>
+                <Tooltip content='Custom columns'>
+                    <button
+                        type='button'
+                        aria-label='Custom columns'
+                        className={`relative ${QUIET_ICON_BUTTON}`}
+                        onClick={() => setOpen(true)}
+                    >
+                        <Columns3 className='size-3.5' />
+                        {columns.length > 0 && (
+                            <span className='absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-[var(--es-press)] px-0.5 text-[9px] leading-none font-medium text-brand-main-200 shadow-[0_0_0_0.5px_var(--es-edge-strong)]'>
+                                {columns.length}
+                            </span>
+                        )}
+                    </button>
+                </Tooltip>
+            </TooltipProvider>
 
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className='max-w-lg'>

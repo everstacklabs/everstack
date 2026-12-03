@@ -28,6 +28,10 @@ import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deplo
 import { AgentLifecycleMode } from '@/server/agents'
 import { TopbarActions } from '../topbar/topbar-actions'
 import { PageToolbarProvider, usePageToolbarSlot } from './page-toolbar'
+import {
+  PageTabsTrailingProvider,
+  usePageTabsTrailingSlot,
+} from './page-tabs-trailing'
 import { UserMenu } from '../sidebar/user-menu'
 import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
@@ -408,7 +412,14 @@ function FrameTabs({
   )
 }
 
-function ProductTabs({ nav }: { nav: ConsoleNav }) {
+function ProductTabs({
+  nav,
+  trailingRef,
+}: {
+  nav: ConsoleNav
+  /** Mounts the PageTabsTrailing slot at the right of the tabs. */
+  trailingRef?: (node: HTMLElement | null) => void
+}) {
   const tabs = nav.current!.pages.map((page) => ({
     href: page.href,
     label: page.label,
@@ -418,7 +429,18 @@ function ProductTabs({ nav }: { nav: ConsoleNav }) {
       (!nav.page && pageIsOn(page, nav.pathname)),
   }))
   return (
-    <FrameTabs tabs={tabs} watch={`${nav.pathname}|${nav.page?.href ?? ''}`} />
+    <FrameTabs
+      tabs={tabs}
+      watch={`${nav.pathname}|${nav.page?.href ?? ''}`}
+      trailing={
+        trailingRef && (
+          <div
+            ref={trailingRef}
+            className="flex shrink-0 items-center gap-1.5 py-1.5 empty:hidden"
+          />
+        )
+      }
+    />
   )
 }
 
@@ -493,6 +515,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const hideTitle =
     showTabs && !!nav.page && nav.pathname.replace(/\/$/, '') === nav.page.href
   const toolbar = usePageToolbarSlot(showActions)
+  const tabsTrailing = usePageTabsTrailingSlot(showTabs)
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
@@ -513,7 +536,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
         )}
         <div className="flex min-w-0 flex-1 flex-col md:pb-2 md:pr-2">
           <div className="es-raised flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
-            {showTabs && <ProductTabs nav={nav} />}
+            {showTabs && (
+              <ProductTabs nav={nav} trailingRef={tabsTrailing.setTarget} />
+            )}
             {nav.agentId && !nav.studioEditor && (
               <AgentTabs nav={nav} agentId={nav.agentId} />
             )}
@@ -526,7 +551,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
               />
             )}
             <PageToolbarProvider value={toolbar.slot}>
-              {children}
+              <PageTabsTrailingProvider value={tabsTrailing.slot}>
+                {children}
+              </PageTabsTrailingProvider>
             </PageToolbarProvider>
           </div>
         </div>

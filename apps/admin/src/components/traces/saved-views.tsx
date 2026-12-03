@@ -71,9 +71,15 @@ interface SavedViewsProps {
     /** Apply a saved view's search params back to the URL. */
     onApply: (search: Record<string, unknown>) => void
     className?: string
+    /** Bare icon buttons, for a page's controls in the tab row. */
+    quiet?: boolean
 }
 
-export function SavedViews({ path, search, onApply, className }: SavedViewsProps) {
+/** A bare icon button: no face until hovered. */
+export const QUIET_ICON_BUTTON =
+    'inline-grid size-7 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-press)] data-[state=open]:text-brand-main-50'
+
+export function SavedViews({ path, search, onApply, className, quiet = false }: SavedViewsProps) {
     const queryClient = useQueryClient()
     const [pendingName, setPendingName] = useState('')
     const [copied, setCopied] = useState(false)
@@ -133,21 +139,33 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
         <TooltipProvider>
             <div className={cn('flex items-center gap-1', className)}>
                 <Tooltip content="Copy a shareable link to this view">
-                    <Button
-                        variant="outline"
-                        className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50"
-                        onClick={copyLink}
-                    >
-                        {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <LinkIcon className="h-3.5 w-3.5" />}
-                    </Button>
+                    {quiet ? (
+                        <button type="button" aria-label="Copy link to this view" className={QUIET_ICON_BUTTON} onClick={copyLink}>
+                            {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <LinkIcon className="h-3.5 w-3.5" />}
+                        </button>
+                    ) : (
+                        <Button
+                            variant="outline"
+                            className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50"
+                            onClick={copyLink}
+                        >
+                            {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <LinkIcon className="h-3.5 w-3.5" />}
+                        </Button>
+                    )}
                 </Tooltip>
 
                 <Popover>
                     <Tooltip content="Saved views">
                         <PopoverTrigger asChild>
-                            <Button variant="outline" className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50">
-                                <Bookmark className="h-3.5 w-3.5" />
-                            </Button>
+                            {quiet ? (
+                                <button type="button" aria-label="Saved views" className={QUIET_ICON_BUTTON}>
+                                    <Bookmark className="h-3.5 w-3.5" />
+                                </button>
+                            ) : (
+                                <Button variant="outline" className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50">
+                                    <Bookmark className="h-3.5 w-3.5" />
+                                </Button>
+                            )}
                         </PopoverTrigger>
                     </Tooltip>
                     <PopoverContent
