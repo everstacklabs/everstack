@@ -12,13 +12,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-	"golang.org/x/time/rate"
-
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/jmoiron/sqlx"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/time/rate"
 )
 
 // ProxyConfig holds configuration for the SSH proxy server.
@@ -27,6 +28,7 @@ type ProxyConfig struct {
 	HostKeySigner         ssh.Signer
 	KeyStore              *KeyStore
 	SandboxManager        *sandbox.SandboxManager
+	AuthorizationDB       *sqlx.DB // nil on standalone self-hosted
 	MaxSessionsPerSandbox int
 	ConnRatePerIP         int // connections per minute per IP
 }
@@ -646,6 +648,11 @@ func (p *Proxy) authorizePublicKeySandbox(
 		return nil, fmt.Errorf("auth failed")
 	}
 
+	// API-key principals have a separate grant model. Their historical
+	// hash-derived aliases and stable IDs are not human user identities.
+	if entryaccess.HumanPrincipal(sshKey.UserID) && (p.config.AuthorizationDB != nil || entryaccess.Managed(ctx)) && !entryaccess.Allowed(ctx, p.config.AuthorizationDB, sshKey.UserID, entryaccess.Target{InstanceID: tenantID}, "ssh_user_key") {
+		return nil, fmt.Errorf("auth failed")
+	}
 	go p.config.KeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
 	p.logSSHAudit("ssh_key_auth_succeeded",
 		"user", idOrName,
@@ -779,6 +786,16 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 		return nil, fmt.Errorf("auth failed")
 	}
 
+	// Resolve the organization from the server's instance row, never from the
+	// token's organization field. Recheck the human creator at every use.
+	entryInstanceID := inst.InstanceID
+	if entryInstanceID == "" {
+		entryInstanceID = inst.Config.TenantID
+	}
+	if entryaccess.HumanPrincipal(token.CreatedBy) && (p.config.AuthorizationDB != nil || entryaccess.Managed(ctx)) &&
+		!entryaccess.Allowed(ctx, p.config.AuthorizationDB, token.CreatedBy, entryaccess.Target{InstanceID: entryInstanceID}, "ssh_temporary_token") {
+		return nil, fmt.Errorf("auth failed")
+	}
 	remoteIP, _, _ := net.SplitHostPort(connMeta.RemoteAddr().String())
 	go p.config.KeyStore.TouchSandboxSSHToken(context.Background(), token.ID, remoteIP)
 	p.logSSHAudit("ssh_token_auth_succeeded",

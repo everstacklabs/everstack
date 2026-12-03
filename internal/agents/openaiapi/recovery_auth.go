@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -29,6 +30,9 @@ func (a *PostgresRecoveryAuthorizer) AuthorizeRecovery(ctx context.Context, o Ow
 		return Ownership{}, ErrUnavailable
 	}
 	if n != 1 {
+		return Ownership{}, ErrForbidden
+	}
+	if !entryaccess.Allowed(ctx, a.db, o.PrincipalID, entryaccess.Target{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, "openai_recovery") {
 		return Ownership{}, ErrForbidden
 	}
 	o.Role = role

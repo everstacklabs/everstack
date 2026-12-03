@@ -74,6 +74,7 @@ import (
 	otlphttp "github.com/everstacklabs/everstack/internal/api/http/otlp"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
 	"github.com/everstacklabs/everstack/internal/bots"
@@ -777,6 +778,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
+	}
+
+	entryaccess.LogMode()
+	if managedGateway {
+		ctx = entryaccess.WithAuthorizationDB(ctx, retentionPolicyDB)
 	}
 
 	// Owner-managed policy is read from shared platform metadata. Each request
@@ -1716,6 +1722,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// exists in no database. The HTTP router's equivalent was fixed in #449;
 	// this is the second injector.
 	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
+	serviceRegistry.SetEntryAuthorizationDB(retentionPolicyDB)
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
 		// Wire the central ReBAC enforcement point. No-op (nil) unless
@@ -2014,7 +2021,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var cliServer *clisvc.CLIServer
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cliServer = clisvc.NewCLIServer(initRes.Primary.RW, cliDeviceTokens)
-		cliServer.SetAuthorizationDB(cookieSessionAuthDB)
+		cliServer.SetAuthorizationDB(retentionPolicyDB)
 		if err := apis.RegisterService(ctx, cliServer); err != nil {
 			return nil, err
 		}
@@ -2076,6 +2083,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		agentsRedis = redisClient.Client()
 	}
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
+	if managedGateway {
+		agentsServer.SetEntryAuthorizationDB(retentionPolicyDB)
+	}
 	agentsServer.SetStorageCredentialStore(storageCredentialStore)
 	agentsServer.SetProviderRefresher(gwServer)
 	agentsServer.SetWorkflowService(workflowsServer)
@@ -3078,11 +3088,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					if err != nil {
 						logger.WithError(err).Error("ssh: failed to generate/load gateway host key")
 					} else {
+						var sshAuthorizationDB *sqlx.DB
+						if managedGateway {
+							sshAuthorizationDB = retentionPolicyDB
+						}
 						proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
-							ListenAddr:     sshCfg.ListenAddr,
-							HostKeySigner:  hostKeySigner,
-							KeyStore:       sshKeyStore,
-							SandboxManager: sandboxMgr,
+							ListenAddr:      sshCfg.ListenAddr,
+							HostKeySigner:   hostKeySigner,
+							KeyStore:        sshKeyStore,
+							AuthorizationDB: sshAuthorizationDB,
+							SandboxManager:  sandboxMgr,
 						})
 						if pausedTenants != nil {
 							proxy.SetTenantActiveFn(pausedTenants.ActiveFn())
@@ -3793,6 +3808,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				SessionSameSite:   sessionSameSite,
 				ExternalURL:       authExternalURL(config.Server),
 				DeviceTokens:      cliDeviceTokens,
+				AuthorizationDB:   retentionPolicyDB,
 			}
 			if authConfig.EmailSender == nil {
 				// Worth saying out loud: without this, magic-link and invitation

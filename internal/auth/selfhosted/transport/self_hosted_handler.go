@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/auth/oauthserver"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
@@ -23,6 +24,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/jmoiron/sqlx"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -38,6 +40,7 @@ type SelfHostedAuthHandler struct {
 	deviceTokens    *deviceauth.TokenManager
 	externalAuthURL string
 	oauthHandler    http.Handler
+	entryDB         *sqlx.DB
 
 	// limiter guards the endpoints that accept or mint credentials. The
 	// gateway serves these routes on instance hosts, where nothing else
@@ -214,6 +217,8 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 		}
 	}
 
+	localSession := user != nil
+
 	// 1b. Explicit instance sign-out short-circuits every fallback below.
 	//     The browser still holds the cloud's parent-domain cookie, so
 	//     without this the cloud-relay paths re-authenticate the user on the
@@ -265,6 +270,20 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 		return nil
 	}
 
+	{
+		target := entryaccess.FromContext(ctx)
+		// Existing cloud middleware already verifies membership. Local sessions
+		// are also rechecked by the shared decision against the platform DB.
+		allowed := true
+		if localSession {
+			allowed = entryaccess.AllowedCloudIdentity(ctx, h.entryDB, user.User.ExternalID, target, "local_session")
+		} else {
+			allowed = entryaccess.Allowed(ctx, h.entryDB, cloudUID, target, "local_session")
+		}
+		if !allowed {
+			return nil
+		}
+	}
 	// 3b. Managed gateway: the platform is the only authority on membership.
 	//     cookieSessionAuthMiddleware verified this user against the
 	//     host-selected instance's organization in the platform DB and put

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"net/http"
 	"strings"
 	"time"
@@ -112,6 +113,14 @@ func WithDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, db 
 			if !hasHostScope {
 				requestCtx = contextkeys.WithRequestInstanceScope(requestCtx, contextkeys.RequestInstanceScope{InstanceID: identity.InstanceID, OrganizationID: identity.OrganizationID, OrganizationSlug: identity.OrganizationSlug})
 			}
+		}
+		target := entryaccess.Target{InstanceID: identity.InstanceID}
+		if hasHostScope {
+			target.OrganizationID = hostScope.OrganizationID
+		}
+		if !entryaccess.Allowed(ctx, db, member.UserID, target, "openai_bearer") {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
 		}
 		requestCtx = contextkeys.WithUserID(requestCtx, member.UserID)
 		requestCtx = contextkeys.WithCloudUserID(requestCtx, member.UserID)

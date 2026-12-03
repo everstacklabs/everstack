@@ -18,6 +18,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -274,6 +275,17 @@ func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *devi
 	}
 	if revoked {
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
+	}
+	target := entryaccess.Target{}
+	if tc := tenant.ConfigFromContext(ctx); tc != nil {
+		target = entryaccess.Target{OrganizationID: tc.OrganizationID, OrganizationSlug: tc.OrgSlug, InstanceID: tc.InstanceID}
+	} else if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+		target = entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}
+	} else {
+		target.InstanceID = identity.InstanceID
+	}
+	if !entryaccess.Allowed(queryCtx, s.authDB, membership.UserID, target, "cli_handler") {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
 	}
 	return nil
 }

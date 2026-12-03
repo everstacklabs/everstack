@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"github.com/everstacklabs/everstack/internal/retention"
 	"io"
 	"net/http"
 	"sort"
@@ -15,9 +14,6 @@ import (
 
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
-	"github.com/gorilla/mux"
-	"github.com/jmoiron/sqlx"
-
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
@@ -30,6 +26,7 @@ import (
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	"github.com/everstacklabs/everstack/internal/enterprise"
@@ -38,8 +35,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/gorilla/mux"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/jmoiron/sqlx"
 	"google.golang.org/grpc"
 )
 
@@ -163,6 +163,12 @@ func NewAPI(
 		// For self-hosted: use DB-backed session validation so session cookies work behind reverse proxies
 		if db, ok := ctx.Value(contextkeys.PrimaryDB).(*sqlx.DB); ok && db != nil {
 			interceptor := httpmw.NewAPIKeyInterceptorWithSessionDB(false, db)
+			// The explicitly opened platform pool owns Controls; PrimaryDB owns
+			// gateway-local sessions and must not authorize cloud Controls.
+			platformDB, configured := entryaccess.AuthorizationDBFromContext(ctx)
+			if configured || enterprise.ManagedGateway() {
+				interceptor.SetEntryAuthorizationDB(platformDB)
+			}
 			handler = interceptor.WithAPIKeyValidation(handler)
 		} else {
 			handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key

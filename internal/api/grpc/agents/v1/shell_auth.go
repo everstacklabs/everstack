@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"math"
 	"net/http"
 	"strconv"
@@ -171,10 +172,12 @@ func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID string)
 		return fmt.Errorf("SSH signature verification failed")
 	}
 
-	// Auth passed: the user holds a registered key in this tenant and the
-	// signature is cryptographically valid. This is sufficient for shell access.
-	// The SSH proxy also enforces per-sandbox ACLs for direct SSH, but for
-	// WebSocket shells the tenant-scoped key registration is the access control.
+	// The sandbox's persisted tenant selects the instance; query its owning
+	// organization on the platform, exactly as the direct SSH proxy does.
+	if entryaccess.HumanPrincipal(sshKey.UserID) && (s.entryAuthorizationDB != nil || entryaccess.Managed(ctx)) &&
+		!entryaccess.Allowed(ctx, s.entryAuthorizationDB, sshKey.UserID, entryaccess.Target{InstanceID: tenantID}, "ssh_shell_signature") {
+		return fmt.Errorf("SSH signature verification failed")
+	}
 
 	// Update last-used timestamp (background, non-blocking).
 	go s.sshKeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)

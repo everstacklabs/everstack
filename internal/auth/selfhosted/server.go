@@ -40,6 +40,7 @@ type Config struct {
 	SessionSameSite   string
 	ExternalURL       string
 	DeviceTokens      *deviceauth.TokenManager
+	AuthorizationDB   *sqlx.DB // platform DB, separate from gateway-local users
 
 	// EmailSender delivers magic-link and invitation mail. Nil in builds with
 	// no email provider configured, in which case those flows fall back to
@@ -152,6 +153,7 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 			ExternalURL:   cfg.ExternalURL,
 		},
 	)
+	selfHostedHandler.SetEntryAuthorizationDB(cfg.AuthorizationDB)
 	selfHostedHandler.ConfigureOAuth(oauthserver.NewPostgresStore(db), deviceTokens)
 	orgHandler := transport.NewOrgHandler(internalCfg, selfHostedSvc.AuthService, orgSvc)
 

@@ -21,6 +21,7 @@ import (
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/surfaceauth"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -71,6 +72,8 @@ type APIKeyConnectInterceptor struct {
 	allowMissing bool
 	policy       *apilic.Policy
 	cache        sync.Map // map[string]cacheEntry
+	entryDB      *sqlx.DB // authoritative platform policy DB, explicitly wired
+	entryDBSet   bool
 	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode (nil = disabled)
 	sessionCache sync.Map // map[token]sessionAuth (session validation cache)
 	cliTokens    *deviceauth.TokenManager
@@ -115,6 +118,7 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, policy *apilic.Policy,
 		allowMissing: allowMissing,
 		policy:       policy,
 		sessionDB:    db,
+		entryDB:      db,
 		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 
@@ -712,6 +716,19 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	if revoked {
 		return reject()
 	}
+	target := entryaccess.Target{}
+	if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+		target = entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}
+	} else if tenantID != identity.OrganizationID {
+		target.InstanceID = tenantID
+	}
+	entryDB := i.entryDB
+	if entryDB == nil && !i.entryDBSet {
+		entryDB = authDB
+	}
+	if !entryaccess.Allowed(queryCtx, entryDB, membership.UserID, target, "connect_cli") {
+		return reject()
+	}
 	// The token is valid and the user is a member. Credential and routing
 	// writes additionally need an owner or admin.
 	// Two cases where a role must not be trusted for those writes: the
@@ -767,6 +784,7 @@ func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, toke
 
 // sessionAuth is the cached result of a session-cookie lookup.
 type sessionAuth struct {
+	instance  bool // selected tenant_config rather than a standalone org
 	valid     bool
 	userID    string
 	tenantID  string
@@ -880,7 +898,21 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 // lookupSession validates a session token against the sessions table and
 // resolves the user's primary organisation id. Mirrors the HTTP middleware's
 // resolveSession; see that comment for the org-selection rationale.
-func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token string) sessionAuth {
+func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token string) (authResult sessionAuth) {
+	defer func() {
+		if !authResult.valid {
+			return
+		}
+		target := entryaccess.Target{}
+		if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+			target = entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}
+		} else if authResult.instance {
+			target.InstanceID = authResult.tenantID
+		}
+		if !entryaccess.AllowedLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "connect_cookie") {
+			authResult = sessionAuth{}
+		}
+	}()
 	// A hostname-selected instance changes the answer, so it is part of the
 	// cache key: the same cookie on tenant B's host must not reuse tenant A.
 	hostScope, hasHostScope := contextkeys.RequestInstanceScopeFromContext(ctx)
@@ -922,6 +954,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 	}
 
 	var tenantID, role string
+	resolvedInstance := false
 	if hasHostScope {
 		// The Host selected an instance: the session is valid for THAT
 		// instance only if the user is a member of its organization. Never
@@ -946,6 +979,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 	// No hostname-selected instance. Prefer instance_id from tenant_config
 	// (cloud multi-instance mode), deterministically ordered; fall back to
 	// organization_id for self-hosted (single-instance) deployments.
+	resolvedInstance = true
 	if err := i.sessionDB.QueryRowContext(queryCtx,
 		`SELECT tc.instance_id::text, COALESCE(om.role, '')
 		 FROM everstack.tenant_config tc
@@ -956,6 +990,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 	).Scan(&tenantID, &role); err != nil {
 		// Reset so a partial scan from the failed first query cannot leak a stale
 		// tenant/role into the fallback result.
+		resolvedInstance = false
 		tenantID, role = "", ""
 		if err := i.sessionDB.QueryRowContext(queryCtx,
 			`SELECT organization_id::text, COALESCE(role, '') FROM everstack.organization_members
@@ -967,7 +1002,9 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 		}
 	}
 
+	// The first lookup returns an instance; the fallback returns an org.
 	auth := sessionAuth{
+		instance:  resolvedInstance,
 		valid:     true,
 		userID:    userID,
 		tenantID:  tenantID,
@@ -1047,4 +1084,10 @@ func admitInference(ctx context.Context, key, tenant string, surfaces []string, 
 		return ctx, err
 	}
 	return ctx, nil
+}
+
+// SetEntryAuthorizationDB separates Controls policy reads from local sessions.
+func (i *APIKeyConnectInterceptor) SetEntryAuthorizationDB(db *sqlx.DB) {
+	i.entryDB = db
+	i.entryDBSet = true
 }
