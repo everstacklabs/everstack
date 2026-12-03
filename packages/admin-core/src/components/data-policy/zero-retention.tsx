@@ -130,7 +130,7 @@ export function ZeroRetentionStatus({
       }`}
     >
       <StatusIcon
-        className={`mt-0.5 size-5 shrink-0 ${on ? "text-success" : POLICY_MUTED}`}
+        className={`size-5 shrink-0 ${on ? "text-success" : POLICY_MUTED}`}
         strokeWidth={1.5}
         aria-hidden
       />
