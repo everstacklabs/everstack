@@ -40,6 +40,7 @@ import {
   tracesSearch,
   type OutcomeGranularity,
 } from '@/components/observability/outcomes/window'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const { Tabs, TabsList, TabsTrigger, TooltipProvider } = ui
 
@@ -181,8 +182,8 @@ function OutcomesPage() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-2">
-        <div className="flex items-center justify-between gap-3">
+        <PageToolbar>
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
           <Tabs
             value={tab}
             onValueChange={(value) => updateSearch({ tab: value as OutcomesTab })}
@@ -231,6 +232,8 @@ function OutcomesPage() {
             onExport={exportData}
           />
         </div>
+        </PageToolbar>
+        <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-4 py-2">
         <div className="flex items-center justify-between gap-3">
           <AgentFilter
             value={search.agent}

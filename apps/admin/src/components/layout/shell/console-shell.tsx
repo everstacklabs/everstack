@@ -27,6 +27,7 @@ import { useAgent, useAgents } from '@/hooks/deployments/use-agents'
 import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deployments'
 import { AgentLifecycleMode } from '@/server/agents'
 import { TopbarActions } from '../topbar/topbar-actions'
+import { PageToolbarProvider, usePageToolbarSlot } from './page-toolbar'
 import { UserMenu } from '../sidebar/user-menu'
 import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
@@ -439,7 +440,7 @@ function AgentTabs({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
       tabs={tabs}
       watch={nav.pathname}
       trailing={
-        <TopbarActions hideTitle rowClassName="w-auto shrink-0 [&>div]:pr-0" />
+        <TopbarActions hideTitle rowClassName="w-auto shrink-0" />
       }
     />
   )
@@ -491,6 +492,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   // on pages below a tab (a run, an issue) and on pages without tabs.
   const hideTitle =
     showTabs && !!nav.page && nav.pathname.replace(/\/$/, '') === nav.page.href
+  const toolbar = usePageToolbarSlot(showActions)
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
@@ -518,10 +520,14 @@ export function ConsoleShell({ children }: PropsWithChildren) {
             {showActions && (
               <TopbarActions
                 hideTitle={hideTitle}
-                rowClassName="relative z-10 flex shrink-0 items-center px-2 py-1.5 es-rule-b"
+                toolbarRef={toolbar.setTarget}
+                toolbarClaimed={toolbar.claimed}
+                rowClassName="relative z-10 shrink-0 px-4 py-1.5 es-rule-b"
               />
             )}
-            {children}
+            <PageToolbarProvider value={toolbar.slot}>
+              {children}
+            </PageToolbarProvider>
           </div>
         </div>
       </div>

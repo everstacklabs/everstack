@@ -16,6 +16,7 @@ import {
     DetailOverview,
     SandboxProvider,
 } from '@/components/deployments/sandbox'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
 

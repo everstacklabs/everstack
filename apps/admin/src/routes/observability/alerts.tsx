@@ -36,6 +36,7 @@ import { AlertRuleSheet, NotificationTargetSheet } from '@/components/layout/top
 import { useChannels } from '@/hooks/deployments/use-channels'
 import { IssueAlertsCard } from '@/components/observability/issues/issue-alerts-card'
 import { isIssueRule, issueEventCount, issueEventHeadline, issuePath, sortIssueRules } from '@/components/observability/issues/issue-alerts'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const PLATFORM_ICONS: Record<number, { icon: string; label: string }> = {
     1: { icon: 'simple-icons:discord', label: 'Discord' },
@@ -191,7 +192,7 @@ function AlertsPageContent() {
                 onValueChange={(value) => navigate({ search: { tab: value as 'rules' | 'history' | 'targets' } })}
                 className="flex-1 flex flex-col overflow-hidden"
             >
-                <div className="px-3 pt-2">
+                <PageToolbar>
                     <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
                         <TabsTrigger className={TAB_TRIGGER_CLASS} value="rules">
                             Rules
@@ -211,7 +212,7 @@ function AlertsPageContent() {
                         </TabsTrigger>
                         <TabsTrigger className={TAB_TRIGGER_CLASS} value="targets">Targets</TabsTrigger>
                     </TabsList>
-                </div>
+                </PageToolbar>
 
                 <div className="flex-1 overflow-hidden">
                     <TabsContent value="rules" className="h-full overflow-hidden flex flex-col">

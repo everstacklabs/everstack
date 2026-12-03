@@ -49,6 +49,7 @@ import {
   type IssuesContext,
 } from '@/components/observability/issues/model'
 import { IssueStatus, type Issue } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 dayjs.extend(relativeTime)
 
@@ -352,8 +353,8 @@ function IssuesPage() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-2">
-        <div className="flex items-center justify-between gap-3">
+        <PageToolbar>
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
           <IssuesStatusTabs
             status={search.status}
             counts={counts}
@@ -370,6 +371,8 @@ function IssuesPage() {
             onRefresh={refresh}
           />
         </div>
+        </PageToolbar>
+        <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-4 py-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <IssuesSearchInput value={search.q ?? ''} onChange={(q) => filter({ q: q || undefined })} />

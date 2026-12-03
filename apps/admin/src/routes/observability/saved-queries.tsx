@@ -15,6 +15,7 @@ import {
     type SavedQuery,
 } from '@/stores/esql-queries-store'
 import { describeEsql, esqlToSearchParams, parseEsql } from '@/utils/esql'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const { Tabs, TabsList, TabsTrigger, TabsContent, Button } = ui
 
@@ -275,7 +276,7 @@ function SavedQueriesPage() {
                 }
                 className="flex min-h-0 w-full flex-1 flex-col"
             >
-                <div className="flex shrink-0 items-center gap-3 border-b border-brand-main-700/40 px-4 py-2.5">
+                <PageToolbar>
                     <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1 light:border-brand-main-700 light:bg-white">
                         <TabsTrigger className={TAB_TRIGGER_CLASS} value="saved">
                             Saved
@@ -290,12 +291,12 @@ function SavedQueriesPage() {
                         <Button
                             variant="outline"
                             onClick={clearHistory}
-                            className="ml-auto text-white/60 hover:text-danger"
+                            className="text-white/60 hover:text-danger"
                         >
                             Clear history
                         </Button>
                     )}
-                </div>
+                </PageToolbar>
 
                 <TabsContent value="saved" className="min-h-0 flex-1 overflow-hidden">
                     <ResponsiveTable
