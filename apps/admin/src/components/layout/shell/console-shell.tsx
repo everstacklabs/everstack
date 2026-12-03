@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type PropsWithChildren,
+  type ReactNode,
   type RefObject,
 } from 'react'
 import { Link } from '@tanstack/react-router'
@@ -22,6 +23,9 @@ import { useSession } from '@/hooks/auth'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
 import { useTrialStatus } from '@/hooks/license/use-trial-status'
 import { useSidebarStore } from '@/stores/sidebar-store'
+import { useAgent, useAgents } from '@/hooks/deployments/use-agents'
+import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deployments'
+import { AgentLifecycleMode } from '@/server/agents'
 import { TopbarActions } from '../topbar/topbar-actions'
 import { UserMenu } from '../sidebar/user-menu'
 import { HelpMenu } from '../sidebar/help-menu'
@@ -162,7 +166,119 @@ function OrgMenu({ nav }: { nav: ConsoleNav }) {
   )
 }
 
+/** An agent's pages, in tab order. Settings exists only for persistent agents. */
+const AGENT_TABS = [
+  { seg: 'chat', label: 'Chat' },
+  { seg: 'overview', label: 'Overview' },
+  { seg: 'settings', label: 'Settings', persistentOnly: true },
+  { seg: 'memory', label: 'Memory' },
+  { seg: 'automations', label: 'Automations' },
+  { seg: 'api', label: 'API' },
+  { seg: 'a2a', label: 'A2A' },
+] as const
+
+/** Which agent tab the path is on, or null below one (e.g. a session). */
+function agentTabInPath(pathname: string, agentId: string) {
+  const rest = pathname
+    .replace(/\/$/, '')
+    .slice(`/deployments/agents/${encodeURIComponent(agentId)}`.length)
+  const seg = rest.split('/').filter(Boolean)[0] ?? 'chat'
+  return AGENT_TABS.some((t) => t.seg === seg) ? seg : null
+}
+
+function agentDot(on: boolean) {
+  return on
+    ? 'bg-[var(--es-ok)]'
+    : 'shadow-[inset_0_0_0_1.5px_var(--color-brand-main-400)]'
+}
+
+/** The open agent, named in the top bar with a switcher, like an instance in cloud. */
+function AgentSwitcher({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
+  const { data: agent } = useAgent(agentId)
+  const { data: agents } = useAgents()
+  const deployed = useActiveDeploymentAgentIds()
+  const live = (id: string, enabled?: boolean) =>
+    enabled !== false && deployed.has(id)
+  // Switching keeps you on the same tab of the other agent.
+  const seg = agentTabInPath(nav.pathname, agentId) ?? 'chat'
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className={cn(BAR_TRIGGER, 'gap-1.5')}
+          {...replayMask}
+        >
+          <span
+            aria-hidden
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              agentDot(live(agentId, agent?.enabled)),
+            )}
+          />
+          <span className="max-w-48 truncate">{agent?.name || 'Agent'}</span>
+          <Iconify.Icon
+            icon="lucide:chevrons-up-down"
+            className="size-3.5 shrink-0 text-brand-main-400"
+          />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={6} className="w-64 p-1.5">
+        <DropdownMenuLabel className="px-2 pb-1 pt-1.5 text-xs font-normal text-brand-main-400">
+          Agents
+        </DropdownMenuLabel>
+        <div className="max-h-72 overflow-y-auto" {...replayMask}>
+          {(agents ?? []).map((a) => (
+            <DropdownMenuItem key={a.id} asChild className={MENU_ITEM}>
+              <Link
+                to={
+                  `/deployments/agents/${a.id}/${seg === 'settings' ? 'overview' : seg}` as never
+                }
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    'size-2 shrink-0 rounded-full',
+                    agentDot(live(a.id, a.enabled)),
+                  )}
+                />
+                <span className="min-w-0 flex-1 truncate">
+                  {a.name || 'Untitled agent'}
+                </span>
+                {a.id === agentId && (
+                  <Iconify.Icon
+                    icon="lucide:check"
+                    className="size-4 text-brand-secondary-600"
+                  />
+                )}
+              </Link>
+            </DropdownMenuItem>
+          ))}
+        </div>
+        <DropdownMenuSeparator className="my-1 bg-[var(--es-edge)]" />
+        <DropdownMenuItem asChild className={MENU_ITEM}>
+          <Link to="/deployments/agents">
+            <Iconify.Icon
+              icon="lucide:list"
+              className="size-4 text-brand-main-400"
+            />
+            All agents
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 function WhereYouAre({ nav }: { nav: ConsoleNav }) {
+  if (nav.agentId) {
+    return (
+      <span className="flex min-w-0 items-center gap-2 max-md:hidden">
+        <Slash />
+        <AgentSwitcher nav={nav} agentId={nav.agentId} />
+      </span>
+    )
+  }
   const label = nav.inChat ? 'Chat' : nav.current?.label
   if (!label) return null
   const to = nav.inChat ? '/chat' : nav.current!.pages[0].href
@@ -255,48 +371,89 @@ function TabIndicator({
   )
 }
 
-function ProductTabs({ nav }: { nav: ConsoleNav }) {
+type FrameTab = { href: string; label: string; badge?: string; on: boolean }
+
+/** The frame's header: underline tabs, with page actions at the right. */
+function FrameTabs({
+  tabs,
+  watch,
+  trailing,
+}: {
+  tabs: FrameTab[]
+  watch: string
+  trailing?: ReactNode
+}) {
   const ref = useRef<HTMLElement>(null)
-  const product = nav.current!
   return (
-    <div className="relative z-10 flex shrink-0 items-center px-4 es-rule-b">
+    <div className="relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b">
       <nav
         ref={ref}
         aria-label="Pages"
         className="relative flex min-w-0 flex-1 items-end gap-5 overflow-x-auto scrollbar-hide"
       >
-        {product.pages.map((page) => {
-          const on =
-            nav.page?.href === page.href ||
-            (!nav.page && pageIsOn(page, nav.pathname))
-          return (
-            <Link
-              key={page.href}
-              to={page.href as never}
-              aria-current={on ? 'page' : undefined}
-              data-tab-on={on || undefined}
-              className={cn(
-                'relative flex items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm outline-none transition-colors focus-visible:text-brand-main-50',
-                on
-                  ? 'font-medium text-brand-main-50'
-                  : 'text-brand-main-300 hover:text-brand-main-50 light:text-brand-main-450',
-              )}
-            >
-              {page.label}
-              {page.badge && (
-                <span className="rounded-sm bg-[var(--es-press)] px-1.5 text-xs leading-5 font-medium text-brand-main-400">
-                  {page.badge}
-                </span>
-              )}
-            </Link>
-          )
-        })}
-        <TabIndicator
-          navRef={ref}
-          watch={`${nav.pathname}|${nav.page?.href ?? ''}`}
-        />
+        {tabs.map((tab) => (
+          <Link
+            key={tab.href}
+            to={tab.href as never}
+            aria-current={tab.on ? 'page' : undefined}
+            data-tab-on={tab.on || undefined}
+            className={cn(
+              'relative flex items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm outline-none transition-colors focus-visible:text-brand-main-50',
+              tab.on
+                ? 'font-medium text-brand-main-50'
+                : 'text-brand-main-300 hover:text-brand-main-50 light:text-brand-main-450',
+            )}
+          >
+            {tab.label}
+            {tab.badge && (
+              <span className="rounded-sm bg-[var(--es-press)] px-1.5 text-xs leading-5 font-medium text-brand-main-400">
+                {tab.badge}
+              </span>
+            )}
+          </Link>
+        ))}
+        <TabIndicator navRef={ref} watch={watch} />
       </nav>
+      {trailing}
     </div>
+  )
+}
+
+function ProductTabs({ nav }: { nav: ConsoleNav }) {
+  const tabs = nav.current!.pages.map((page) => ({
+    href: page.href,
+    label: page.label,
+    badge: page.badge,
+    on:
+      nav.page?.href === page.href ||
+      (!nav.page && pageIsOn(page, nav.pathname)),
+  }))
+  return (
+    <FrameTabs tabs={tabs} watch={`${nav.pathname}|${nav.page?.href ?? ''}`} />
+  )
+}
+
+/** An open agent's pages as the frame's tabs; its actions (Edit) sit at the right. */
+function AgentTabs({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
+  const { data: agent } = useAgent(agentId)
+  const persistent = agent?.lifecycleMode === AgentLifecycleMode.PERSISTENT
+  const current = agentTabInPath(nav.pathname, agentId)
+  const base = `/deployments/agents/${encodeURIComponent(agentId)}`
+  const tabs = AGENT_TABS.filter(
+    (t) => !('persistentOnly' in t) || persistent,
+  ).map((t) => ({
+    href: `${base}/${t.seg}`,
+    label: t.label,
+    on: current === t.seg,
+  }))
+  return (
+    <FrameTabs
+      tabs={tabs}
+      watch={nav.pathname}
+      trailing={
+        <TopbarActions hideTitle rowClassName="w-auto shrink-0 [&>div]:pr-0" />
+      }
+    />
   )
 }
 
@@ -336,7 +493,8 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
   const showTabs =
     !!nav.current && !nav.agentId && !nav.studioEditor && !nav.isHome
-  const showActions = !nav.studioEditor && !nav.isHome
+  // On an agent the actions sit at the right of its tabs instead.
+  const showActions = !nav.studioEditor && !nav.isHome && !nav.agentId
   // The tab says which page this is; the actions row keeps its title only
   // on pages below a tab (a run, an issue) and on pages without tabs.
   const hideTitle =
@@ -363,6 +521,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
         <div className="flex min-w-0 flex-1 flex-col md:pb-2 md:pr-2">
           <div className="es-raised flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
             {showTabs && <ProductTabs nav={nav} />}
+            {nav.agentId && !nav.studioEditor && (
+              <AgentTabs nav={nav} agentId={nav.agentId} />
+            )}
             {showActions && (
               <TopbarActions
                 hideTitle={hideTitle}
