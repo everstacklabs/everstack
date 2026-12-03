@@ -1,11 +1,15 @@
 /**
- * What the sidebar's Assistant knows about the workspace, from hooks the
- * console already has. Nothing here is invented: every item maps to a real
- * state, and the sidebar shows nothing for a state it cannot read.
+ * What the sidebar knows about the workspace, from hooks the console already
+ * has. Nothing here is invented: every item maps to a real state, and the
+ * sidebar shows nothing for a state it cannot read.
  *
- * At most two items, ranked. A locked gateway, a paused gateway and an
- * banners and the onboarding checklist the old sidebar stacked above its
- * footer.
+ * Assistant: at most two items, ranked. A locked gateway, a paused gateway
+ * and an expired free plan always show, whatever the cap. Together these
+ * replace the banners and the onboarding checklist the old sidebar stacked
+ * above its footer.
+ *
+ * Your stack: the agents and providers you made, and the setup steps not
+ * done yet as outlined rows.
  */
 import { useMemo, useState } from 'react'
 import {
@@ -24,6 +28,10 @@ import { useFeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
 import { useAlertsSummary } from '@/hooks/observability/use-alerts'
 import { useIssues } from '@/hooks/observability/use-issues'
+import { useAgents } from '@/hooks/deployments/use-agents'
+import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deployments'
+import { useConfiguredProviders } from '@/hooks/vault/use-providers'
+import { isUsableProvider } from '@/lib/first-request'
 
 export type Tone = 'bad' | 'warn' | 'info'
 
@@ -84,7 +92,6 @@ export function useAssistantItems(): { shown: AssistantItem[]; total: number } {
   const { isLocked, isSpendBlocked } = useLicenseInfo()
   const { data: license } = useLicenseStatus()
   const { data: trial } = useTrialStatus()
-  const isCE = useIsCommunityEdition()
   const featureSet = useFeatureSet()
   const version = useVersionCheck()
   const onboarding = useOnboarding()
@@ -199,7 +206,7 @@ export function useAssistantItems(): { shown: AssistantItem[]; total: number } {
         items.push({
           id: `onboarding-${next.id}`,
           tone: 'info',
-          icon: next.icon || 'lucide:circle-dashed',
+          icon: stepIcon(next),
           title: next.label,
           text: next.description,
           facts: [
@@ -290,18 +297,6 @@ export function useAssistantItems(): { shown: AssistantItem[]; total: number } {
       }
     }
 
-    if (isCE) {
-      items.push({
-        id: 'ce',
-        tone: 'info',
-        icon: 'lucide:zap',
-        title: 'Community Edition',
-        primary: {
-          href: 'https://everstack.ai/pricing',
-        },
-      })
-    }
-
     const critical = items.filter((i) => i.critical)
     const rest = items.filter((i) => !i.critical)
     const shown = [
@@ -321,6 +316,92 @@ export function useAssistantItems(): { shown: AssistantItem[]; total: number } {
     dismissOnboarding,
     issues,
     license,
-    isCE,
   ])
+}
+
+export type StackItem =
+  | {
+      kind: 'agent'
+      id: string
+      name: string
+      model: string
+      description: string
+      enabled: boolean
+      deployed: boolean
+    }
+  | {
+      kind: 'provider'
+      id: string
+      name: string
+      active: boolean
+      models: number
+      available: number
+    }
+
+const MAX_AGENTS = 4
+const MAX_PROVIDERS = 2
+
+/** Setup steps in the sidebar's icon set (the home page keeps its own). */
+const STEP_ICON: Record<string, string> = {
+  provider: 'lucide:plug',
+  agent: 'lucide:bot',
+  sandbox: 'lucide:box',
+  'api-key': 'lucide:key-round',
+  test: 'lucide:send',
+}
+
+export function stepIcon(step: { id: string; icon?: string }) {
+  return STEP_ICON[step.id] ?? step.icon ?? 'lucide:circle-dashed'
+}
+
+export function useStack() {
+  const { data: agents } = useAgents()
+  const deployed = useActiveDeploymentAgentIds()
+  const { data: providers } = useConfiguredProviders()
+  const onboarding = useOnboarding()
+
+  return useMemo(() => {
+    const allAgents = agents ?? []
+    const sorted = [...allAgents].sort(
+      (a, b) =>
+        Number(b.updatedAt?.seconds ?? 0n) - Number(a.updatedAt?.seconds ?? 0n),
+    )
+    const agentItems: StackItem[] = sorted.slice(0, MAX_AGENTS).map((a) => ({
+      kind: 'agent',
+      id: a.id,
+      name: a.name || 'Untitled agent',
+      model: a.model,
+      description: a.description,
+      enabled: a.enabled,
+      deployed: deployed.has(a.id),
+    }))
+    const usable = (providers?.providers ?? []).filter(isUsableProvider)
+    const providerItems: StackItem[] = usable
+      .slice(0, MAX_PROVIDERS)
+      .map((p) => ({
+        kind: 'provider',
+        id: p.catalog?.name ?? p.catalog?.displayName ?? 'provider',
+        name: p.catalog?.displayName || p.catalog?.name || 'Provider',
+        active: p.isActive === true,
+        models: p.configuredModelsCount ?? 0,
+        available: p.availableModelsCount ?? 0,
+      }))
+
+    // Setup steps not done yet, except the next one: the assistant offers it.
+    const pending = onboarding.isVisible
+      ? onboarding.launchSteps
+          .filter((s) => !s.complete)
+          .slice(1)
+          .map((s) => ({ ...s, icon: stepIcon(s) }))
+      : []
+
+    return {
+      items: [...agentItems, ...providerItems],
+      moreAgents: Math.max(0, allAgents.length - MAX_AGENTS),
+      setup: pending,
+      setupProgress: onboarding.isVisible
+        ? `${onboarding.launchCompletedCount} of ${onboarding.launchSteps.length}`
+        : null,
+    }
+  }, [agents, deployed, providers, onboarding])
 }

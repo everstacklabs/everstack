@@ -1,5 +1,5 @@
 /**
- * The admin sidebar: Assistant, Products, then Settings. Every row is one
+ * The admin sidebar: Assistant, Your stack, Products, then Settings. Every row is one
  * line; the detail opens in a panel beside it on hover or focus, and the open
  * product's pages are the tabs at the top of the frame. Collapsed, the same
  * items become a 56px rail with the same panels. On a phone it is a drawer,
@@ -22,8 +22,10 @@ import {
 import { pageIsOn, type Product } from './products'
 import {
   useAssistantItems,
+  useStack,
   type AssistantAction,
   type AssistantItem,
+  type StackItem,
   type Tone,
 } from './signals'
 import type { ConsoleNav } from './use-console-nav'
@@ -36,7 +38,7 @@ export const ROW_IDLE =
   'text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50 active:bg-[var(--es-press)]'
 export const ROW_ON = 'bg-[var(--es-press)] font-medium text-brand-main-50'
 export const LABEL =
-  'flex h-7 items-end gap-2 px-2 pb-1 text-xs text-brand-main-400'
+  'flex h-[26px] items-center gap-2 px-2 pt-1.5 text-xs text-brand-main-400'
 export const RAIL_BTN =
   'relative grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors duration-150 hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50'
 
@@ -151,13 +153,17 @@ function ToneTile({
   )
 }
 
-function Dot({ tone }: { tone: 'bad' | 'warn' }) {
+function Dot({ state }: { state: 'ok' | 'off' | 'bad' | 'warn' }) {
   return (
     <span
       aria-hidden
       className={cn(
-        'size-1.5 shrink-0 rounded-full',
-        tone === 'bad' ? 'bg-[var(--es-bad)]' : 'bg-[var(--es-warn)]',
+        'size-[7px] shrink-0 rounded-full',
+        state === 'ok' && 'bg-[var(--es-ok)]',
+        state === 'bad' && 'bg-[var(--es-bad)]',
+        state === 'warn' && 'bg-[var(--es-warn)]',
+        state === 'off' &&
+          'shadow-[inset_0_0_0_1.5px_var(--color-brand-main-400)]',
       )}
     />
   )
@@ -263,7 +269,7 @@ function AssistantRow({
     <>
       <ToneTile tone={item.tone} icon={item.icon} />
       <span className="min-w-0 flex-1 truncate">{item.title}</span>
-      {item.critical && <Dot tone={item.tone === 'bad' ? 'bad' : 'warn'} />}
+      {item.critical && <Dot state={item.tone === 'bad' ? 'bad' : 'warn'} />}
       {touch && (
         <Iconify.Icon
           icon="lucide:chevron-down"
@@ -316,7 +322,7 @@ function AssistantSection({
       <Label
         trailing={
           total > shown.length ? (
-            <span className="font-mono">{total}</span>
+            <span className="tabular-nums text-brand-main-500">{total}</span>
           ) : undefined
         }
       >
@@ -330,6 +336,183 @@ function AssistantSection({
             touch={touch}
             onNavigate={onNavigate}
           />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/* ── Your stack ─────────────────────────────────────────────────────────── */
+
+const AGENT_ICON = 'lucide:bot'
+const PROVIDER_ICON = 'lucide:plug'
+
+function stackHome(item: StackItem) {
+  return item.kind === 'agent'
+    ? `/deployments/agents/${item.id}/chat`
+    : '/vault/llm-providers'
+}
+
+function stackDot(item: StackItem): 'ok' | 'off' {
+  if (item.kind === 'agent') return item.enabled && item.deployed ? 'ok' : 'off'
+  return item.active ? 'ok' : 'off'
+}
+
+function StackPanel({ item }: { item: StackItem }) {
+  if (item.kind === 'agent') {
+    const state = !item.enabled
+      ? 'Disabled'
+      : item.deployed
+        ? 'Deployed'
+        : 'Not deployed'
+    const base = `/deployments/agents/${item.id}`
+    return (
+      <>
+        <PanelHeader
+          lead={
+            <Iconify.Icon
+              icon={AGENT_ICON}
+              className="size-4 text-brand-main-400"
+            />
+          }
+          title={item.name}
+          chip={
+            <span className="flex items-center gap-1.5">
+              <Dot state={stackDot(item)} />
+              <Chip>{state}</Chip>
+            </span>
+          }
+        />
+        {item.description && <PanelText>{item.description}</PanelText>}
+        {item.model && <PanelFacts facts={[['Model', item.model]]} />}
+        <PanelActions>
+          <Button asChild size="xs" className="px-2.5">
+            <Link to={`${base}/chat` as never}>Chat</Link>
+          </Button>
+          <Button asChild size="xs" variant="outline" className="px-2.5">
+            <Link to={`${base}/overview` as never}>Overview</Link>
+          </Button>
+          <Button asChild size="xs" variant="outline" className="px-2.5">
+            <Link to={`${base}/automations` as never}>Automations</Link>
+          </Button>
+        </PanelActions>
+      </>
+    )
+  }
+  return (
+    <>
+      <PanelHeader
+        lead={
+          <Iconify.Icon
+            icon={PROVIDER_ICON}
+            className="size-4 text-brand-main-400"
+          />
+        }
+        title={item.name}
+        chip={
+          <span className="flex items-center gap-1.5">
+            <Dot state={stackDot(item)} />
+            <Chip>{item.active ? 'Active' : 'Inactive'}</Chip>
+          </span>
+        }
+      />
+      <PanelFacts
+        facts={[['Models on', `${item.models} of ${item.available}`]]}
+      />
+      <PanelActions>
+        <Button asChild size="xs" variant="outline" className="px-2.5">
+          <Link to="/vault/llm-providers">Providers</Link>
+        </Button>
+      </PanelActions>
+    </>
+  )
+}
+
+function StackSection({
+  nav,
+  touch,
+  onNavigate,
+}: {
+  nav: ConsoleNav
+  touch: boolean
+  onNavigate?: () => void
+}) {
+  const { items, moreAgents, setup, setupProgress } = useStack()
+  if (items.length === 0 && setup.length === 0) return null
+  // Agent and provider names are customer content.
+  return (
+    <section aria-label="Your stack" {...replayMask}>
+      <Label
+        trailing={
+          setupProgress ? (
+            <span className="tabular-nums text-brand-main-500">
+              {setupProgress}
+            </span>
+          ) : (
+            <Link
+              to="/deployments/agents"
+              search={{ createTab: 'basics' } as never}
+              className="-my-1 grid size-5 place-items-center rounded text-brand-main-400 hover:bg-[var(--es-hover)] hover:text-brand-main-50"
+              onClick={onNavigate}
+            >
+              <span className="sr-only">Create an agent</span>
+              <Iconify.Icon icon="lucide:plus" className="size-3.5" />
+            </Link>
+          )
+        }
+      >
+        Your stack
+      </Label>
+      <div className="flex flex-col gap-px">
+        {items.map((item) => {
+          const on = item.kind === 'agent' && nav.agentId === item.id
+          const row = (
+            <RowLink to={stackHome(item)} on={on} onNavigate={onNavigate}>
+              <Iconify.Icon
+                icon={item.kind === 'agent' ? AGENT_ICON : PROVIDER_ICON}
+                className={cn(
+                  'size-4 shrink-0',
+                  on ? 'text-brand-main-50' : 'text-brand-main-400',
+                )}
+              />
+              <span className="min-w-0 flex-1 truncate">{item.name}</span>
+              <Dot state={stackDot(item)} />
+            </RowLink>
+          )
+          const key = `${item.kind}:${item.id}`
+          return touch ? (
+            <div key={key}>{row}</div>
+          ) : (
+            <HoverPanel key={key} panel={<StackPanel item={item} />}>
+              {row}
+            </HoverPanel>
+          )
+        })}
+        {moreAgents > 0 && (
+          <RowLink
+            to="/deployments/agents"
+            onNavigate={onNavigate}
+            className="text-brand-main-400"
+          >
+            <span className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">
+              {moreAgents === 1 ? '1 more agent' : `${moreAgents} more agents`}
+            </span>
+          </RowLink>
+        )}
+        {setup.map((step) => (
+          <RowLink
+            key={step.id}
+            to={step.href}
+            onNavigate={onNavigate}
+            className="text-brand-main-400 shadow-[inset_0_0_0_1px_var(--es-edge)] hover:shadow-none"
+          >
+            <Iconify.Icon
+              icon={step.icon || 'lucide:circle-dashed'}
+              className="size-4 shrink-0 text-brand-main-400"
+            />
+            <span className="min-w-0 flex-1 truncate">{step.label}</span>
+          </RowLink>
         ))}
       </div>
     </section>
@@ -375,15 +558,18 @@ function ProductPanel({
 function ProductRow({
   product,
   nav,
+  dim = false,
   touch,
   onNavigate,
 }: {
   product: Product
   nav: ConsoleNav
+  /** Another row (the open agent in Your stack) holds the selection. */
+  dim?: boolean
   touch: boolean
   onNavigate?: () => void
 }) {
-  const on = nav.current?.id === product.id
+  const on = nav.current?.id === product.id && !dim
   const [open, setOpen] = useState(on)
   const icon = (
     <Iconify.Icon
@@ -453,6 +639,12 @@ export function ExpandedSidebar({
   touch?: boolean
   onNavigate?: () => void
 }) {
+  // An agent in Your stack carries the selection itself, like an instance
+  // in cloud; the Agents product only lights up when the agent isn't listed.
+  const { items } = useStack()
+  const agentListed =
+    !!nav.agentId &&
+    items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
   return (
     <nav
       aria-label="Main"
@@ -475,7 +667,7 @@ export function ExpandedSidebar({
       </RowLink>
       <div className="-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
         <AssistantSection touch={touch} onNavigate={onNavigate} />
-        {nav.inChat && (
+        {nav.inChat ? (
           <section
             aria-label="Chats"
             className="flex min-h-48 flex-col"
@@ -483,6 +675,8 @@ export function ExpandedSidebar({
           >
             <ChatSessionsList />
           </section>
+        ) : (
+          <StackSection nav={nav} touch={touch} onNavigate={onNavigate} />
         )}
         <section aria-label="Products">
           <Label>Products</Label>
@@ -492,6 +686,7 @@ export function ExpandedSidebar({
                 key={p.id}
                 product={p}
                 nav={nav}
+                dim={agentListed && p.id === 'agents'}
                 touch={touch}
                 onNavigate={onNavigate}
               />
@@ -510,6 +705,61 @@ export function ExpandedSidebar({
 }
 
 /* ── Rail ───────────────────────────────────────────────────────────────── */
+
+function initials(name: string) {
+  const parts = name
+    .replace(/[-_.]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+  return (
+    (
+      (parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? parts[0]?.[1] ?? '')
+    ).toUpperCase() || '?'
+  )
+}
+
+/** Your agents on the rail, as initials; a green mark when deployed. */
+function RailStack({ nav }: { nav: ConsoleNav }) {
+  const { items } = useStack()
+  const agents = items.filter((i) => i.kind === 'agent')
+  if (agents.length === 0) return null
+  return (
+    <>
+      {agents.map((item) => {
+        const on = nav.agentId === item.id
+        return (
+          <HoverPanel
+            key={item.id}
+            panel={<StackPanel item={item} />}
+            sideOffset={8}
+          >
+            <Link
+              to={stackHome(item) as never}
+              aria-current={on ? 'page' : undefined}
+              className={cn(
+                RAIL_BTN,
+                on && 'bg-[var(--es-press)] text-brand-main-50',
+              )}
+              {...replayMask}
+            >
+              <span className="sr-only">{item.name}</span>
+              <span
+                aria-hidden
+                className="es-control relative grid size-7 place-items-center rounded-md text-xs font-semibold text-brand-main-200"
+              >
+                {initials(item.name)}
+                {stackDot(item) === 'ok' && (
+                  <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-[var(--es-ok)] shadow-[0_0_0_2px_var(--color-brand-main-950)] light:shadow-[0_0_0_2px_var(--color-brand-main-900)]" />
+                )}
+              </span>
+            </Link>
+          </HoverPanel>
+        )
+      })}
+      <hr className="my-1 w-6 border-0 border-t border-[var(--es-edge)]" />
+    </>
+  )
+}
 
 /** The assistant on the rail: a bell with a count, its items in the panel. */
 function RailAssistant() {
@@ -554,8 +804,16 @@ function RailAssistant() {
   )
 }
 
-function RailProduct({ product, nav }: { product: Product; nav: ConsoleNav }) {
-  const on = nav.current?.id === product.id
+function RailProduct({
+  product,
+  nav,
+  dim = false,
+}: {
+  product: Product
+  nav: ConsoleNav
+  dim?: boolean
+}) {
+  const on = nav.current?.id === product.id && !dim
   const panel =
     product.pages.length > 1 ? (
       <ProductPanel product={product} pathname={nav.pathname} />
@@ -582,6 +840,10 @@ function RailProduct({ product, nav }: { product: Product; nav: ConsoleNav }) {
 }
 
 export function RailSidebar({ nav }: { nav: ConsoleNav }) {
+  const { items } = useStack()
+  const agentListed =
+    !!nav.agentId &&
+    items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
   return (
     <nav
       aria-label="Main"
@@ -611,8 +873,14 @@ export function RailSidebar({ nav }: { nav: ConsoleNav }) {
       <RailAssistant />
       <hr className="my-1 w-6 border-0 border-t border-[var(--es-edge)]" />
       <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide">
+        <RailStack nav={nav} />
         {nav.products.map((p) => (
-          <RailProduct key={p.id} product={p} nav={nav} />
+          <RailProduct
+            key={p.id}
+            product={p}
+            nav={nav}
+            dim={agentListed && p.id === 'agents'}
+          />
         ))}
       </div>
       <RailProduct product={nav.settings} nav={nav} />
