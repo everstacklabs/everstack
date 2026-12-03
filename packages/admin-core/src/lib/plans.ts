@@ -184,6 +184,13 @@ const LIMIT_LABELS: Record<string, { label: string; tooltip: string }> = {
     tooltip:
       "Object storage for datasets, artifacts, uploads, and evaluation results",
   },
+  HOSTING_STORAGE_BYTES: {
+    label: "Hosting storage",
+  },
+  HOSTED_SITES: {
+    label: "Hosted sites",
+    tooltip: "Sites you can host at the same time",
+  },
   DATASET_ITEMS: {
     label: "Dataset items",
     tooltip: "Total items across all datasets",
@@ -298,6 +305,11 @@ export function formatUsageLimit(limit: PlanUsageLimit): string {
   }
   if (limit.value === -1) {
     return `Unlimited ${label.toLowerCase()}`;
+  }
+  // suffix, so a new *_BYTES or *_MB limit formats without a change here.
+  if (limit.type.endsWith("_BYTES")) {
+  }
+  if (limit.type.endsWith("_MB")) {
   }
   if (limit.type === "BROWSER_SESSION_MAX_SECONDS") {
     const hours = limit.value / 3600;
