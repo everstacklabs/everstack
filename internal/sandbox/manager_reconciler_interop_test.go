@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -95,5 +96,38 @@ func TestPersistRunningReplacementResetsTerminalDesiredState(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet SQL expectations: %v", err)
+	}
+}
+
+func TestShutdownRetainsAssignedRemoteSandboxes(t *testing.T) {
+	t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", "true")
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	m := &SandboxManager{db: sqlx.NewDb(rawDB, "sqlmock"), backend: namedBackend{name: "firecracker-agent"}}
+	classified := &Instance{ID: "known", Config: InstanceConfig{MachineClass: LinuxCPUClass}}
+	recovered := &Instance{ID: "recovered"}
+	legacy := &Instance{ID: "legacy"}
+	mock.ExpectQuery("SELECT id FROM sandbox_instances").WithArgs(`{"recovered","legacy"}`, LinuxCPUClass).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(recovered.ID))
+	cleanup, err := m.shutdownInstances(context.Background(), []*Instance{classified, recovered, legacy})
+	if err != nil || len(cleanup) != 1 || cleanup[0] != legacy {
+		t.Fatalf("cleanup: %v, %v", cleanup, err)
+	}
+	mock.ExpectQuery("SELECT id FROM sandbox_instances").WillReturnError(errors.New("unavailable"))
+	if cleanup, err = m.shutdownInstances(context.Background(), []*Instance{recovered}); err == nil || len(cleanup) != 0 {
+		t.Fatalf("uncertain ownership: %v, %v", cleanup, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Exercise graceful shutdown with an active allocation. The backend test
+	// double has no destroy method implementation, so teardown would panic.
+	m.instances = map[string]*Instance{"session": classified}
+	if err := m.DestroyAll(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }

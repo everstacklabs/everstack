@@ -22,6 +22,7 @@ import (
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/semaphore"
 )
@@ -2535,7 +2536,46 @@ func sandboxInstanceMatchesPrefix(inst *Instance, sessionID, prefix string) bool
 		strings.HasPrefix(inst.Config.Name, prefix)
 }
 
-// DestroyAll tears down all active sandboxes. Called during graceful shutdown.
+// shutdownInstances excludes classified remote VMs. The runner and reconciler
+// own their lifetime, including when this gateway is replaced mid-wake.
+// Instances recovered from runner inventory can have a partial config.
+func (m *SandboxManager) shutdownInstances(ctx context.Context, instances []*Instance) ([]*Instance, error) {
+	if len(instances) == 0 || !m.delegateLifecycleToReconciler() || m.BackendName() != "firecracker-agent" {
+		return instances, nil
+	}
+	candidates := make([]*Instance, 0, len(instances))
+	ids := make([]string, 0, len(instances))
+	for _, inst := range instances {
+		if inst.Config.MachineClass != LinuxCPUClass {
+			candidates = append(candidates, inst)
+			ids = append(ids, inst.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return candidates, nil
+	}
+
+	var assigned []string
+	err := m.db.SelectContext(ctx, &assigned, `SELECT id FROM sandbox_instances
+		WHERE id = ANY($1::text[]) AND backend = 'firecracker-agent' AND config->>'machine_class' = $2`,
+		pq.Array(ids), LinuxCPUClass)
+	if err != nil {
+		return nil, fmt.Errorf("check remote sandbox ownership during shutdown: %w", err)
+	}
+	preserve := make(map[string]bool, len(assigned))
+	for _, id := range assigned {
+		preserve[id] = true
+	}
+	cleanup := candidates[:0]
+	for _, inst := range candidates {
+		if !preserve[inst.ID] {
+			cleanup = append(cleanup, inst)
+		}
+	}
+	return cleanup, nil
+}
+
+// DestroyAll drains gateway-local state and releases the sandboxes it owns.
 func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 	m.mu.Lock()
 	instances := make([]*Instance, 0, len(m.instances))
@@ -2563,6 +2603,11 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 		m.lastUsedFlushStop()
 	}
 
+	var err error
+	instances, err = m.shutdownInstances(ctx, instances)
+	if err != nil {
+		return err
+	}
 	var lastErr error
 	stopped := 0
 	destroyed := 0
