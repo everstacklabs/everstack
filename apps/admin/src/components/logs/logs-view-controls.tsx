@@ -9,7 +9,7 @@
  */
 import dayjs from 'dayjs'
 import { ui } from '@everstack/ui'
-import { ChartColumn, Check, ChevronDown, Play, RefreshCw } from 'lucide-react'
+import { ChartColumn, ChevronDown, Play, RefreshCw } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { TIME_RANGE_LABELS, shouldBeLiveMode } from '@/lib/time-ranges'
 import type { TimeRangePreset } from '@/stores/logs-store'
@@ -148,41 +148,17 @@ export function LogsViewControls({
             </button>
           </PopoverTrigger>
         </div>
-        <PopoverContent
-          align="end"
-          sideOffset={6}
-          className="flex w-auto max-w-[calc(100vw-2rem)] flex-col gap-0 p-0 sm:flex-row"
-        >
-          <div
-            role="group"
-            aria-label="Presets"
-            className="flex flex-row flex-wrap gap-0.5 p-1.5 max-sm:es-rule-b sm:w-44 sm:flex-col sm:border-r sm:border-[var(--es-edge)]"
-          >
-            {PRESETS.map((preset) => {
-              const on = preset === range
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => pickPreset(preset)}
-                  className={cn(
-                    'flex h-8 items-center justify-between gap-2 rounded-md px-2 text-left text-sm transition-colors',
-                    on
-                      ? 'bg-[var(--es-press)] text-brand-main-50'
-                      : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50',
-                  )}
-                >
-                  {TIME_RANGE_LABELS[preset]}
-                  {on && <Check className="size-3.5" />}
-                </button>
-              )
-            })}
-          </div>
-          <div className="pt-3">
-            <p className="px-4 pb-1 text-xs text-brand-main-400">Custom range</p>
-            <DateTimePicker dateRange={custom} onDateRangeChange={pickCustom} onOpenChange={onRangeOpenChange} />
-          </div>
+        <PopoverContent align="end" sideOffset={6} className="w-auto max-w-[calc(100vw-2rem)] p-0">
+          <DateTimePicker
+            dateRange={custom}
+            onDateRangeChange={pickCustom}
+            onOpenChange={onRangeOpenChange}
+            presets={PRESETS.map((preset) => ({
+              label: TIME_RANGE_LABELS[preset],
+              active: preset === range,
+              onSelect: () => pickPreset(preset),
+            }))}
+          />
         </PopoverContent>
       </Popover>
 
@@ -191,6 +167,11 @@ export function LogsViewControls({
       <LogColumnManager />
       <SavedViews
         quiet
+        summary={[
+          isLive ? 'Live' : 'Paused',
+          rangePhrase(range, from, to),
+          ...(search.status === 'error' ? ['Failed only'] : []),
+        ]}
         path="/observability/logs"
         search={search}
         onApply={(s) => navigate({ search: s, replace: true })}

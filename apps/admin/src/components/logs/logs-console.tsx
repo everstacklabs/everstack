@@ -27,6 +27,9 @@ const { Badge } = ui
 
 const EMPTY_CUSTOM_COLUMNS: LogCustomColumnDef[] = []
 
+// Previous / next log while the details sheet is open.
+const NAV_KEYS = ['ArrowUp', 'ArrowDown', 'k', 'j']
+
 // Format streaming metrics for display
 function formatTtft(ttftMs: bigint | number): string {
 	const num = typeof ttftMs === 'bigint' ? safeBigIntToNumber(ttftMs) : ttftMs
@@ -221,17 +224,20 @@ export const LogsConsole = ({
 
 	// Keyboard navigation
 	useKeyboardKeys(
-		['ArrowUp', 'ArrowDown'],
-		(key) => {
-			if (key === 'ArrowUp') {
+		NAV_KEYS,
+		(key, event) => {
+			const el = event.target as HTMLElement | null
+			if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+			if (event.metaKey || event.ctrlKey || event.altKey) return
+			event.preventDefault()
+			if (key === 'ArrowUp' || key === 'k') {
 				handlePrevious()
-			} else if (key === 'ArrowDown') {
+			} else {
 				handleNext()
 			}
 		},
 		{
-			enabled: isExpanded,
-			preventDefault: true
+			enabled: isExpanded
 		}
 	)
 
