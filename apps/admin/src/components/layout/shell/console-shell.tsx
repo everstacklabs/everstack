@@ -50,7 +50,10 @@ export const BAR_TRIGGER =
 export const MENU_ITEM =
   'cursor-pointer gap-2.5 rounded-md px-2 py-1.5 text-sm text-brand-main-50 focus:bg-[var(--es-hover)]'
 
-function Slash() {
+function Slash({ className }: { className?: string }) {
+  return (
+    <span className={cn('select-none text-brand-main-500', className)}>/</span>
+  )
 }
 
 /* ── Top bar ────────────────────────────────────────────────────────────── */
@@ -63,17 +66,6 @@ function editionLabel(license: ReturnType<typeof useLicenseStatus>['data']) {
   if (tier)
     return `${tier.charAt(0).toUpperCase()}${tier.slice(1).toLowerCase()} plan`
   return 'Enterprise Edition'
-}
-
-function OrgMark({ name }: { name: string }) {
-  return (
-    <span
-      aria-hidden
-      className="grid size-6 shrink-0 place-items-center rounded-md bg-brand-secondary-200 font-head text-xs font-semibold text-brand-secondary-950 shadow-[var(--es-shadow-control)]"
-    >
-      {name.trim().slice(0, 1).toUpperCase() || 'E'}
-    </span>
-  )
 }
 
 /** The one organization: its edition, plan usage and settings. Admin has no other org to switch to. */
@@ -106,7 +98,6 @@ function OrgMenu({ nav }: { nav: ConsoleNav }) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" className={BAR_TRIGGER} {...replayMask}>
-          <OrgMark name={name} />
           <span className="max-w-48 truncate">{name}</span>
           <Iconify.Icon
             icon="lucide:chevrons-up-down"
@@ -271,24 +262,30 @@ function AgentSwitcher({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
   )
 }
 
-function WhereYouAre({ nav }: { nav: ConsoleNav }) {
-  if (nav.agentId) {
-    return (
-      <span className="flex min-w-0 items-center gap-2 max-md:hidden">
-        <Slash />
-        <AgentSwitcher nav={nav} agentId={nav.agentId} />
-      </span>
-    )
-  }
+/**
+ * The product or agent you're in. Beside the open sidebar it starts on the
+ * frame's edge, so its name lines up with the tabs below; the slash sits in
+ * the gutter between the two.
+ */
+function WhereYouAre({ nav, pinned }: { nav: ConsoleNav; pinned: boolean }) {
   const label = nav.inChat ? 'Chat' : nav.current?.label
-  if (!label) return null
-  const to = nav.inChat ? '/chat' : nav.current!.pages[0].href
+  if (!nav.agentId && !label) return null
+  const to = nav.inChat ? '/chat' : nav.current?.pages[0].href
   return (
-    <span className="flex min-w-0 items-center gap-2 max-md:hidden">
-      <Slash />
-      <Link to={to as never} className={BAR_TRIGGER}>
-        <span className="truncate">{label}</span>
-      </Link>
+    <span
+      className={cn(
+        'flex min-w-0 items-center max-md:hidden',
+        !pinned && 'ml-2 gap-2',
+      )}
+    >
+      <Slash className={cn(pinned && 'w-2.5 shrink-0 text-center')} />
+      {nav.agentId ? (
+        <AgentSwitcher nav={nav} agentId={nav.agentId} />
+      ) : (
+        <Link to={to as never} className={BAR_TRIGGER}>
+          <span className="truncate">{label}</span>
+        </Link>
+      )}
     </span>
   )
 }
@@ -296,51 +293,52 @@ function WhereYouAre({ nav }: { nav: ConsoleNav }) {
 function TopBar({
   nav,
   collapsed,
-  onToggleCollapse,
   onOpenDrawer,
 }: {
   nav: ConsoleNav
   collapsed: boolean
-  onToggleCollapse: () => void
   onOpenDrawer: () => void
 }) {
   const { isMobile } = useMediaQuery()
+  // The bar's left part sits over the sidebar: the logo centred on its icons,
+  // the organization's name on its labels. Over the rail the logo centres on
+  // the rail's icons instead. ⌘\ collapses the sidebar.
+  const pinned = !isMobile && !collapsed
   return (
-    <header className="flex h-13 shrink-0 items-center gap-2 px-2.5 md:pr-4">
-      <button
-        type="button"
-        onClick={() => (isMobile ? onOpenDrawer() : onToggleCollapse())}
-        aria-label={
-          isMobile
-            ? 'Open navigation'
-            : collapsed
-              ? 'Expand sidebar'
-              : 'Collapse sidebar'
-        }
-        aria-keyshortcuts="Meta+Backslash"
-        className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 md:size-8"
+    <header
+      className={cn(
+        'flex h-13 shrink-0 items-center pr-2.5 md:pr-2',
+        !isMobile && collapsed ? 'pl-3' : 'pl-2.5',
+      )}
+    >
+      <div
+        className={cn(
+          'flex min-w-0 items-center',
+          pinned && 'w-57.5 shrink-0',
+        )}
       >
-        <Iconify.Icon
-          icon={
-            isMobile
-              ? 'lucide:menu'
-              : collapsed
-                ? 'lucide:panel-left-open'
-                : 'lucide:panel-left-close'
-          }
-          className="size-4.5 md:size-4"
-        />
-      </button>
-      <Link
-        to="/"
-        aria-label="Home"
-        className="grid size-8 shrink-0 place-items-center"
-      >
-        <EverstackLogo size="sm" />
-      </Link>
-      <Slash />
-      <OrgMenu nav={nav} />
-      <WhereYouAre nav={nav} />
+        {isMobile && (
+          <button
+            type="button"
+            onClick={onOpenDrawer}
+            aria-label="Open navigation"
+            className="mr-1 grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50"
+          >
+            <Iconify.Icon icon="lucide:menu" className="size-4.5" />
+          </button>
+        )}
+        <Link
+          to="/"
+          aria-label="Home"
+          className="grid size-8 shrink-0 place-items-center"
+        >
+          <EverstackLogo size="sm" />
+        </Link>
+        <span className="-ml-1 flex min-w-0">
+          <OrgMenu nav={nav} />
+        </span>
+      </div>
+      <WhereYouAre nav={nav} pinned={pinned} />
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <HelpMenu />
         <UserMenu />
@@ -510,7 +508,6 @@ export function ConsoleShell({ children }: PropsWithChildren) {
       <TopBar
         nav={nav}
         collapsed={collapsed}
-        onToggleCollapse={toggleCollapse}
         onOpenDrawer={() => setDrawerOpen(true)}
       />
       <div className="flex min-h-0 flex-1">
