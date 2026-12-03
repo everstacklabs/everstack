@@ -30,7 +30,16 @@ import { usePermissions } from '@/hooks/auth'
 export function TopbarActions({
   hideTitle = false,
   rowClassName,
-}: { hideTitle?: boolean; rowClassName?: string } = {}) {
+  toolbarRef,
+  toolbarClaimed = false,
+}: {
+  hideTitle?: boolean
+  rowClassName?: string
+  /** Mounts the PageToolbar slot at the left of the row. */
+  toolbarRef?: (node: HTMLElement | null) => void
+  /** A page has put its switcher in the slot: draw the row even without actions. */
+  toolbarClaimed?: boolean
+} = {}) {
   const { pathname } = useLocation()
   const search = useSearch({
     strict: false,
@@ -153,61 +162,49 @@ export function TopbarActions({
     [setIsCreateDialogOpen],
   )
 
-  // Memoized render function for action groups
-  const renderActionGroups = useMemo(() => {
-    if (visibleGroups.length === 0) return null
-
-    return (
-      <div className={cn('flex items-center gap-4 pr-2 w-full')}>
-        {/* Title and Search/Filters section */}
-        <div className="flex items-center justify-between gap-4 flex-1">
-          {/* Page title */}
-          {!hideTitle && visibleGroups[0]?.title && (
-            <div className="flex items-center ml-2 pt-0.5 text-lg font-semibold text-white light:text-brand-main-50">
-              {visibleGroups[0].title}
-            </div>
-          )}
-
-          {/* Search and Filter actions */}
-          <div className="flex items-center gap-3">
-            {visibleGroups
-              .flatMap(
-                (group) =>
-                  group &&
-                  group.actions &&
-                  group?.actions?.filter(
-                    (action) =>
-                      action.type === 'search' || action.type === 'filter',
-                  ),
-              )
-              .map((action) => action && renderAction(action))}
-          </div>
-        </div>
-
-        {/* Button actions */}
-        <div className="flex items-center gap-2">
-          {visibleGroups
-            .flatMap(
-              (group) =>
-                group &&
-                group.actions &&
-                group?.actions?.filter(
-                  (action) =>
-                    action.type === 'button' || action.type === 'custom',
-                ),
-            )
-            .map((action) => action && renderAction(action))}
-        </div>
-      </div>
-    )
-  }, [visibleGroups, renderAction, hideTitle])
+  const actionsOfType = (...types: TopbarAction['type'][]) =>
+    visibleGroups
+      .flatMap((group) => group?.actions ?? [])
+      .filter((action) => types.includes(action.type))
+  const title = !hideTitle ? visibleGroups[0]?.title : undefined
+  const searchActions = actionsOfType('search', 'filter')
+  const buttonActions = actionsOfType('button', 'custom')
 
   const hasRow =
-    visibleGroups.some((g) => (g.actions?.length ?? 0) > 0) || (!hideTitle && !!visibleGroups[0]?.title)
+    toolbarClaimed ||
+    visibleGroups.some((g) => (g.actions?.length ?? 0) > 0) ||
+    !!title
 
   return (
     <>
-      {hasRow && <div className={cn('flex w-full items-center justify-end', rowClassName)}>{renderActionGroups}</div>}
+      {hasRow && (
+        <div className={cn('flex w-full items-center gap-4', rowClassName)}>
+          <div className="flex min-w-0 flex-1 items-center gap-4">
+            {title && (
+              <div className="flex shrink-0 items-center pt-0.5 text-lg font-semibold text-white light:text-brand-main-50">
+                {title}
+              </div>
+            )}
+            {/* The page's own switcher (see PageToolbar) lands here. */}
+            {toolbarRef && (
+              <div
+                ref={toolbarRef}
+                className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto scrollbar-hide empty:hidden"
+              />
+            )}
+            {searchActions.length > 0 && (
+              <div className="ml-auto flex shrink-0 items-center gap-3">
+                {searchActions.map(renderAction)}
+              </div>
+            )}
+          </div>
+          {buttonActions.length > 0 && (
+            <div className="flex shrink-0 items-center gap-2">
+              {buttonActions.map(renderAction)}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Global dialogs */}
       {pathname === '/vault/llm-providers' && <CatalogSyncSettings />}

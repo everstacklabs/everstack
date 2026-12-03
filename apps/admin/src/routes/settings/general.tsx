@@ -19,6 +19,7 @@ import {
   persistInterfaceDensity,
   readStoredInterfaceDensity,
 } from '@/lib/interface-density'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const {
   Input,
@@ -318,7 +319,7 @@ function GeneralSettingsPage() {
     <div className="flex h-full w-full flex-col bg-brand-main-950">
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
         <Tabs defaultValue="profile" className="w-full">
-          <div className="-mx-1 overflow-x-auto px-1">
+          <PageToolbar>
             <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1 light:border-brand-main-700 light:bg-white">
               <TabsTrigger className={TAB_TRIGGER_CLASS} value="profile">
                 Profile
@@ -339,7 +340,7 @@ function GeneralSettingsPage() {
                 Danger
               </TabsTrigger>
             </TabsList>
-          </div>
+          </PageToolbar>
 
           <TabsContent value="profile" className="mt-4">
             {/* ── Instance Profile ── */}
