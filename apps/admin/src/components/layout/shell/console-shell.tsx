@@ -295,9 +295,8 @@ function TopBar({
   onOpenDrawer: () => void
 }) {
   const { isMobile } = useMediaQuery()
-  // The logo centres on the sidebar's icons (the rail's when collapsed);
-  // the organization and the page follow it, like cloud's bar. ⌘\
-  // collapses the sidebar.
+  // Cloud's bar: logo / organization / page, with the logo centred on the
+  // sidebar's icons (the rail's when collapsed). ⌘\ collapses the sidebar.
   return (
     <header
       className={cn(
@@ -305,13 +304,13 @@ function TopBar({
         !isMobile && collapsed ? 'pl-3' : 'pl-2.5',
       )}
     >
-      <div className="flex min-w-0 items-center">
+      <div className="flex min-w-0 items-center gap-2">
         {isMobile && (
           <button
             type="button"
             onClick={onOpenDrawer}
             aria-label="Open navigation"
-            className="mr-1 grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50"
+            className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50"
           >
             <Iconify.Icon icon="lucide:menu" className="size-4.5" />
           </button>
@@ -319,11 +318,12 @@ function TopBar({
         <Link
           to="/"
           aria-label="Home"
-          className="grid size-8 shrink-0 place-items-center"
+          className="mr-1 grid size-8 shrink-0 place-items-center"
         >
           <EverstackLogo size="sm" />
         </Link>
-        <span className="-ml-1 flex min-w-0">
+        <Slash />
+        <span className="flex min-w-0">
           <OrgMenu nav={nav} />
         </span>
       </div>
