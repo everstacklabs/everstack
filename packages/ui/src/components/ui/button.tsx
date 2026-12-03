@@ -54,6 +54,9 @@ function Button({
   return (
     <Comp
       data-slot="button"
+      // Kept when asChild hands the element to a trigger that sets its own
+      // data-slot, so app styles can still find every button.
+      data-button=""
       data-variant={variant ?? "default"}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
