@@ -30,6 +30,7 @@ import { TopbarActions } from '../topbar/topbar-actions'
 import { UserMenu } from '../sidebar/user-menu'
 import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
+import { AskPalette } from './ask-palette'
 import { pageIsOn } from './products'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
 import { replayMask } from '@/lib/replay-privacy'
@@ -465,6 +466,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const saved = useSidebarStore((s) => s.collapsed)
   const toggleSaved = useSidebarStore((s) => s.toggle)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [askOpen, setAskOpen] = useState(false)
   // Studio canvases collapse on their own. Expanding one there lasts until
   // you leave the page, and never changes the saved choice.
   const [studioExpanded, setStudioExpanded] = useState(false)
@@ -482,7 +484,10 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
-      if (e.key === '\\') {
+      if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault()
+        setAskOpen((o) => !o)
+      } else if (e.key === '\\') {
         e.preventDefault()
         toggleCollapse()
       }
@@ -512,9 +517,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
         {!isMobile && (
           <aside className="flex shrink-0">
             {collapsed ? (
-              <RailSidebar nav={nav} />
+              <RailSidebar nav={nav} onAsk={() => setAskOpen(true)} />
             ) : (
-              <ExpandedSidebar nav={nav} />
+              <ExpandedSidebar nav={nav} onAsk={() => setAskOpen(true)} />
             )}
           </aside>
         )}
@@ -559,12 +564,23 @@ export function ConsoleShell({ children }: PropsWithChildren) {
               <ExpandedSidebar
                 nav={nav}
                 touch
+                onAsk={() => {
+                  setDrawerOpen(false)
+                  setAskOpen(true)
+                }}
                 onNavigate={() => setDrawerOpen(false)}
               />
             </div>
           </div>
         </div>
       )}
+
+      <AskPalette
+        open={askOpen}
+        onOpenChange={setAskOpen}
+        products={nav.products}
+        settings={nav.settings}
+      />
     </div>
   )
 }
