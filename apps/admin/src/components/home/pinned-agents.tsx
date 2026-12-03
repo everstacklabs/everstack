@@ -1,77 +1,81 @@
-import { useNavigate } from '@tanstack/react-router'
+import { useMemo } from 'react'
+import { Link } from '@tanstack/react-router'
+import { Iconify } from '@everstack/ui/icons'
 import { useAgents } from '@/hooks/deployments/use-agents'
-import { Bot } from 'lucide-react'
-import type { AgentDefinition } from '@everstack/proto/everstack/agents/v1/agents_pb'
+import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deployments'
+import {
+  HOME_ROW,
+  HomeEmpty,
+  HomeRowsLoading,
+  HomeSection,
+} from './home-layout'
 
+const SHOWN = 4
+
+/** The agents worked on most recently, each with where it stands. */
 export function PinnedAgents() {
-  const navigate = useNavigate()
-  const { data: agents, isLoading } = useAgents({ enabled: true, limit: 3 })
+  // Unfiltered: `enabled` is a status filter on the server, and a disabled
+  // agent is still one the user may want to open.
+  const { data: agents, isLoading } = useAgents()
+  const deployed = useActiveDeploymentAgentIds()
 
-  if (isLoading) {
-    return (
-      <div className="space-y-1.5">
-        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40 light:text-black/40">
-          Agents
-        </h3>
-        {[1, 2, 3].map((i) => (
-          <div
-            key={i}
-            className="h-8 animate-pulse rounded bg-brand-main-800/30"
-          />
-        ))}
-      </div>
-    )
-  }
-
-  if (!agents?.length) {
-    return (
-      <div className="space-y-1.5">
-        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40 light:text-black/40">
-          Agents
-        </h3>
-        <p className="text-xs text-white/30 light:text-black/30">
-          No agents yet.
-        </p>
-      </div>
-    )
-  }
-
-  return (
-    <div className="space-y-1.5">
-      <h3 className="text-xs font-medium uppercase tracking-wider text-white/40 light:text-black/40">
-        Agents
-      </h3>
-      <div className="space-y-0.5">
-        {agents.map((agent) => (
-          <AgentRow
-            key={agent.id}
-            agent={agent}
-            onClick={() =>
-              navigate({ to: `/deployments/agents/${agent.id}/chat` })
-            }
-          />
-        ))}
-      </div>
-    </div>
+  const recent = useMemo(
+    () =>
+      [...(agents ?? [])]
+        .sort(
+          (a, b) =>
+            Number(b.updatedAt?.seconds ?? 0n) -
+            Number(a.updatedAt?.seconds ?? 0n),
+        )
+        .slice(0, SHOWN),
+    [agents],
   )
-}
 
-function AgentRow({
-  agent,
-  onClick,
-}: {
-  agent: AgentDefinition
-  onClick: () => void
-}) {
   return (
-    <button
-      onClick={onClick}
-      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-brand-main-800/60 group"
+    <HomeSection
+      title="Agents"
+      action={{ label: 'View all', to: '/deployments/agents' }}
     >
-      <Bot className="size-3.5 shrink-0 text-white/20 light:text-black/20 group-hover:text-white/35 light:group-hover:text-black/35" />
-      <p className="text-xs text-white/60 light:text-black/60 group-hover:text-white/80 light:group-hover:text-black/80 truncate">
-        {agent.name}
-      </p>
-    </button>
+      {isLoading ? (
+        <HomeRowsLoading rows={SHOWN} />
+      ) : recent.length === 0 ? (
+        <HomeEmpty>No agents yet. Ask the assistant to make one.</HomeEmpty>
+      ) : (
+        recent.map((agent) => {
+          const state = !agent.enabled
+            ? 'Disabled'
+            : deployed.has(agent.id)
+              ? 'Deployed'
+              : 'Not deployed'
+          return (
+            <Link
+              key={agent.id}
+              to="/deployments/agents/$agentId/chat"
+              params={{ agentId: agent.id }}
+              className={HOME_ROW}
+            >
+              <Iconify.Icon
+                icon="lucide:bot"
+                className="size-4 shrink-0 text-brand-main-400 group-hover:text-brand-main-300"
+              />
+              <span className="min-w-0 flex-1 truncate text-brand-main-50">
+                {agent.name || 'Untitled agent'}
+              </span>
+              <span className="flex shrink-0 items-center gap-1.5 text-xs text-brand-main-400">
+                <span
+                  aria-hidden
+                  className={
+                    state === 'Deployed'
+                      ? 'size-1.5 rounded-full bg-[var(--es-ok)]'
+                      : 'size-1.5 rounded-full bg-brand-main-500'
+                  }
+                />
+                {state}
+              </span>
+            </Link>
+          )
+        })
+      )}
+    </HomeSection>
   )
 }

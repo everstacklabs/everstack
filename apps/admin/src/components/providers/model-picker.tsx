@@ -90,7 +90,8 @@ export function ModelPicker({
         className={cn(
           'flex items-center gap-1.5 font-medium transition-colors',
           isCompact
-            ? 'h-7 rounded px-2 text-[11px] border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600'
+            ? // Matches COMPOSER_CHIP (home-layout): text until hovered.
+            'h-7 rounded-md px-2 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50'
             : 'rounded px-3 py-1.5 text-xs border border-brand-main-600 bg-brand-main-900/50 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-800',
           className,
         )}
