@@ -14,6 +14,7 @@ import { Icon } from '@iconify/react'
 import { InterfaceDensityCards } from '@/components/common/interface-density-cards'
 import { SettingsSection as Section } from '@/components/settings/settings-section'
 import {
+  DEFAULT_INTERFACE_DENSITY,
   type InterfaceDensity,
   persistInterfaceDensity,
   readStoredInterfaceDensity,
@@ -70,7 +71,7 @@ const DEFAULT_PREFS: GeneralPrefs = {
   locale: 'en-US',
   landingPage: '/observability/logs',
   tablePageSize: '25',
-  density: 'compact',
+  density: DEFAULT_INTERFACE_DENSITY,
   notifyProductUpdates: true,
   notifySystemAlerts: true,
   notifyWeeklySummary: false,

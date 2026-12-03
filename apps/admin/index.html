@@ -20,7 +20,9 @@
               : 'dark'
         } catch (e) {}
         document.documentElement.setAttribute('data-theme', theme)
-        var density = 'compact'
+        // Same default as cloud: the standard type scale (14px body). A stored
+        // 'compact' still turns on the [data-density="compact"] token block.
+        var density = 'comfortable'
         try {
           var storedDensity = localStorage.getItem('everstack-density')
           if (storedDensity === 'comfortable' || storedDensity === 'compact')
@@ -44,7 +46,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
     <title>Everstack by Everstack Labs</title>
