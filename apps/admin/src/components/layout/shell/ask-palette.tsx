@@ -4,10 +4,12 @@
  * text to the platform assistant as a new chat, the same way the home page
  * does.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
+import { cn } from '@everstack/utils/functions/cn'
+import { Iconify } from '@everstack/ui/icons'
 import { toast } from '@everstack/ui/components'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useAgents } from '@/hooks/deployments/use-agents'
@@ -31,6 +33,7 @@ const {
   CommandEmpty,
   CommandGroup,
   CommandItem,
+  commandDefaultFilter,
 } = ui
 
 // The shadcn Command (cmdk) does the filtering and the keyboard: arrows,
@@ -44,6 +47,68 @@ const ITEM =
   'h-9 gap-2.5 rounded-lg px-3 py-0 text-sm font-medium text-brand-main-50 data-[selected=true]:bg-[var(--es-press)] data-[selected=true]:text-brand-main-50'
 const HINT = 'shrink-0 font-normal text-brand-main-400'
 
+// The Ask row scores a fixed middle value: never filtered out, below a page
+// that matches well ("logs"), above everything for a question that matches
+// nothing. (forceMount would take it out of cmdk's sort and pin it on top.)
+const ASK_VALUE = '__ask__'
+const ASK_SCORE = 0.3
+function askFirst(value: string, search: string, keywords?: string[]) {
+  return value === ASK_VALUE
+    ? ASK_SCORE
+    : commandDefaultFilter(value, search, keywords)
+}
+
+function AskRow({
+  query,
+  status,
+  onAsk,
+  onSetUp,
+}: {
+  query: string
+  status: AskStatus
+  onAsk: () => void
+  onSetUp: () => void
+}) {
+  const text = query.trim()
+  if (status === 'no-provider') {
+    return (
+      <CommandItem value={ASK_VALUE} onSelect={onSetUp} className={ITEM}>
+        <Iconify.Icon icon="lucide:sparkles" className="size-4 text-brand-secondary-500" />
+        <span className="min-w-0 truncate">Connect a model provider to ask</span>
+        <span className={HINT}>Set up</span>
+      </CommandItem>
+    )
+  }
+  return (
+    // Empty, the row only says what typing does; the first page stays selected.
+    <CommandItem
+      value={ASK_VALUE}
+      disabled={!text}
+      onSelect={onAsk}
+      className={cn(ITEM, 'data-[disabled=true]:opacity-100')}
+    >
+      <Iconify.Icon icon="lucide:sparkles" className="size-4 text-brand-secondary-500" />
+      {text ? (
+        <>
+          <span className="min-w-0 truncate" {...replayMask}>
+            {text}
+          </span>
+          <span className={HINT}>Ask the assistant</span>
+          <kbd className="ml-auto shrink-0 font-sans text-xs font-normal text-brand-main-400">
+            ↵
+          </kbd>
+        </>
+      ) : (
+        <span className="min-w-0 truncate font-normal text-brand-main-400">
+          Type a question to ask the assistant
+        </span>
+      )}
+    </CommandItem>
+  )
+}
+
+export type AskStatus = 'ready' | 'loading' | 'no-provider' | 'unavailable'
+
 /** Starts a chat with the platform assistant and opens it. */
 export function useAskAssistant() {
   const { data: session } = useSession()
@@ -51,7 +116,11 @@ export function useAskAssistant() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   // Same key and gate as the home page and /chat, so they share one request.
-  const { data: platformAgent, error } = useQuery({
+  const {
+    data: platformAgent,
+    error,
+    isLoading,
+  } = useQuery({
     queryKey: ['platform-agent', orgId],
     queryFn: getOrCreatePlatformAgent,
     enabled: !!orgId,
@@ -59,7 +128,15 @@ export function useAskAssistant() {
     retry: (count, err) => !(err instanceof NoModelProviderError) && count < 2,
   })
 
-  return useCallback(
+  const status: AskStatus = platformAgent?.id
+    ? 'ready'
+    : error instanceof NoModelProviderError
+      ? 'no-provider'
+      : isLoading || !orgId
+        ? 'loading'
+        : 'unavailable'
+
+  const ask = useCallback(
     async (text: string) => {
       const prompt = text.trim()
       if (!prompt) return
@@ -95,6 +172,8 @@ export function useAskAssistant() {
     },
     [platformAgent, orgId, navigate, queryClient, error],
   )
+
+  return { ask, status }
 }
 
 export function AskPalette({
@@ -110,17 +189,46 @@ export function AskPalette({
 }) {
   const [query, setQuery] = useState('')
   const navigate = useNavigate()
-  const ask = useAskAssistant()
+  const { ask, status } = useAskAssistant()
   const { data: agents } = useAgents({ enabled: open })
 
   useEffect(() => {
     if (!open) setQuery('')
   }, [open])
 
+  // cmdk sorts rows inside a group but leaves groups in render order, so
+  // the palette ranks Ask itself: after pages and agents when one of them
+  // matches better than Ask's fixed score, first otherwise.
+  const pagesFirst = useMemo(() => {
+    const text = query.trim()
+    if (!text) return false
+    const values = [
+      ...[...products, settings].flatMap((p) =>
+        p.pages.map((page) => `${p.label} ${page.label}`),
+      ),
+      ...(agents ?? []).slice(0, 30).map((a) => `agent ${a.name} ${a.id}`),
+    ]
+    return values.some((v) => commandDefaultFilter(v, text) >= ASK_SCORE)
+  }, [query, products, settings, agents])
+
   const go = (to: string) => {
     onOpenChange(false)
     navigate({ to: to as never })
   }
+
+  const assistantGroup = (
+    <CommandGroup heading="Assistant" className={GROUP}>
+      <AskRow
+        query={query}
+        status={status}
+        onAsk={() => {
+          onOpenChange(false)
+          void ask(query)
+        }}
+        onSetUp={() => go('/vault/llm-providers')}
+      />
+    </CommandGroup>
+  )
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -134,7 +242,7 @@ export function AskPalette({
         <DialogDescription className="sr-only">
           Ask the assistant, or jump to a page or an agent.
         </DialogDescription>
-        <Command className="rounded-none bg-transparent text-brand-main-50 [&_[data-slot=command-input-wrapper]]:h-13 [&_[data-slot=command-input-wrapper]]:border-0 [&_[data-slot=command-input-wrapper]]:px-4.5 [&_[data-slot=command-input-wrapper]>svg]:hidden">
+        <Command filter={askFirst} className="rounded-none bg-transparent text-brand-main-50 [&_[data-slot=command-input-wrapper]]:h-13 [&_[data-slot=command-input-wrapper]]:border-0 [&_[data-slot=command-input-wrapper]]:px-4.5 [&_[data-slot=command-input-wrapper]>svg]:hidden">
           <CommandInput
             value={query}
             onValueChange={setQuery}
@@ -145,23 +253,7 @@ export function AskPalette({
             <CommandEmpty className="py-8 text-center text-sm text-brand-main-400">
               Nothing matches.
             </CommandEmpty>
-            {query.trim() && (
-              <CommandGroup heading="Assistant" className={GROUP}>
-                <CommandItem
-                  value={`ask ${query}`}
-                  onSelect={() => {
-                    onOpenChange(false)
-                    void ask(query)
-                  }}
-                  className={ITEM}
-                >
-                  <span className="min-w-0 truncate" {...replayMask}>
-                    {query.trim()}
-                  </span>
-                  <span className={HINT}>Ask the assistant</span>
-                </CommandItem>
-              </CommandGroup>
-            )}
+            {!pagesFirst && assistantGroup}
             <CommandGroup heading="Pages" className={GROUP}>
               {[...products, settings].flatMap((p) =>
                 p.pages.map((page) => (
@@ -202,6 +294,7 @@ export function AskPalette({
                 ))}
               </CommandGroup>
             )}
+            {pagesFirst && assistantGroup}
           </CommandList>
         </Command>
       </DialogContent>
