@@ -14,17 +14,19 @@ const QUICK_TOPICS = [
   },
   {
     label: 'Observability',
-    icon: 'hugeicons:telescope-02',
+    icon: 'lucide:telescope',
     to: '/observability/traces',
   },
-  { label: 'Gateway', icon: 'mingcute:route-line', to: '/gateway' },
+  { label: 'Gateway', icon: 'lucide:route', to: '/gateway' },
   { label: 'Evaluations', icon: 'lucide:flask-conical', to: '/evaluations' },
-  { label: 'Vault', icon: 'stash:vault', to: '/vault/api-keys' },
+  { label: 'Vault', icon: 'lucide:key-round', to: '/vault/api-keys' },
   { label: 'Sandbox', icon: 'lucide:box', to: '/deployments/sandboxes' },
 ] as const
 
+// Icons match the sidebar's Products. One row on desktop: navigation is
+// plain chips, so no arrow is needed to tell them from the prompt.
 const PILL =
-  'flex items-center gap-1.5 rounded-full border border-brand-main-600 bg-brand-main-800/40 px-3 py-1.5 text-xs text-white/50 light:text-black/50 transition-colors hover:border-brand-main-500 hover:text-white/70 light:hover:text-black/70 hover:bg-brand-main-800/60'
+  'es-control inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-brand-main-300 transition-colors hover:text-brand-main-50 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-brand-secondary-500/50'
 
 export function QuickTopics({
   onPrompt,
@@ -33,7 +35,7 @@ export function QuickTopics({
   onPrompt: (prompt: string) => void
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-center gap-2">
+    <div className="flex flex-wrap items-center justify-center gap-1.5">
       {QUICK_TOPICS.map((topic) =>
         'prompt' in topic ? (
           <button
@@ -42,7 +44,7 @@ export function QuickTopics({
             onClick={() => onPrompt(topic.prompt)}
             className={PILL}
           >
-            <Iconify.Icon icon={topic.icon} className="size-3.5" />
+            <Iconify.Icon icon={topic.icon} className="size-3.5 text-brand-main-400" />
             {topic.label}
           </button>
         ) : (
@@ -51,12 +53,8 @@ export function QuickTopics({
             to={topic.to}
             className={PILL}
           >
-            <Iconify.Icon icon={topic.icon} className="size-3.5" />
+            <Iconify.Icon icon={topic.icon} className="size-3.5 text-brand-main-400" />
             {topic.label}
-            <Iconify.Icon
-              icon="lucide:arrow-up-right"
-              className="size-3 opacity-60"
-            />
           </Link>
         ),
       )}

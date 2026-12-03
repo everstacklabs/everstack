@@ -1,9 +1,8 @@
 import { useState, useCallback, useRef } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSession } from '@/hooks/auth/use-auth'
-import { Button } from '@everstack/ui/components'
 import { ModelPicker } from '@/components/providers/model-picker'
 import {
   MentionComposerInput,
@@ -21,7 +20,12 @@ import { createSession } from '@/server/agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
 import { LaunchCenter } from '@/components/onboarding/launch-center'
 import { useOnboarding } from '@/hooks/use-onboarding'
-import { EverstackLogo } from '@/components/brand/everstack-logo'
+import {
+  COMPOSER_FRAME,
+  HomeColumn,
+  HomeHero,
+  SendButton,
+} from './home-layout'
 
 export function HomePage() {
   const { data: session } = useSession()
@@ -132,7 +136,7 @@ export function HomePage() {
   if (!onboardingHydrated) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-white/40 light:text-black/40" />
+        <Loader2 className="size-5 animate-spin text-brand-main-400" />
       </div>
     )
   }
@@ -149,21 +153,14 @@ export function HomePage() {
   const resolving = !agentId && (assistantLoading || !orgId)
 
   return (
-    <div className="flex h-full flex-col items-center justify-center overflow-y-auto scrollbar-macos">
-      <div className="w-full max-w-2xl px-6 space-y-6 -mt-8">
-        {/* Logo + greeting */}
-        <div className="text-center space-y-2">
-          <EverstackLogo className="mx-auto mb-4" />
-          <h1 className="text-2xl font-semibold text-white light:text-brand-main-50">
-            {userName ? `Hello ${userName}` : 'How can I help you?'}
-          </h1>
-          <p className="text-sm text-white/40 light:text-black/40">
-            Create and manage agents by chat, or jump to any part of the platform.
-          </p>
-        </div>
+    <HomeColumn>
+      <HomeHero
+        title={userName ? `Hello ${userName}` : 'How can I help you?'}
+        subtitle="Create and manage agents by chat, or jump to any part of the platform."
+      />
 
-        {/* Prompt bar */}
-        <div className="w-full rounded-lg border border-brand-main-600 bg-brand-main-800/60 transition-colors focus-within:border-brand-main-500 focus-within:ring-1 focus-within:ring-brand-secondary-500/30">
+      <div className="space-y-3">
+        <div className={COMPOSER_FRAME}>
           <MentionComposerInput
             ref={composerRef}
             value={userInput}
@@ -172,21 +169,14 @@ export function HomePage() {
             placeholder="Ask a question or / for commands"
             className="min-h-16"
           />
-          <div className="flex items-center justify-end gap-1.5 px-3 pb-2.5">
-            <ModelPicker value={model} onChange={setModel} variant="compact" />
-            <Button
-              variant={userInput.trim() ? 'default' : 'ghost'}
-              onClick={handleSubmit}
+          <div className="flex items-center justify-end gap-1.5 px-2.5 pb-2.5">
+            <ModelPicker value={model} onChange={setModel} variant="chip" />
+            <SendButton
+              ready={!!userInput.trim()}
+              busy={sending || resolving}
               disabled={!userInput.trim() || sending || !agentId}
-              aria-busy={sending || resolving || undefined}
-              className="h-6 w-6"
-            >
-              {sending || resolving ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <ArrowRight className="size-4" />
-              )}
-            </Button>
+              onClick={handleSubmit}
+            />
           </div>
         </div>
 
@@ -203,15 +193,17 @@ export function HomePage() {
           </p>
         ) : null}
 
-        {/* Quick topic pills */}
         <QuickTopics onPrompt={seedPrompt} />
-
-        {/* Agents + Recent sessions */}
-        <div className="grid grid-cols-2 gap-6 pt-2 max-w-lg mx-auto">
-          <PinnedAgents />
-          <RecentSessions />
-        </div>
       </div>
-    </div>
+
+      <div className="grid gap-6 sm:grid-cols-2">
+        <PinnedAgents />
+        <RecentSessions
+          platformAgentId={platformAgent?.id}
+          // Until the assistant resolves, its sessions can't be told apart.
+          resolving={assistantLoading}
+        />
+      </div>
+    </HomeColumn>
   )
 }
