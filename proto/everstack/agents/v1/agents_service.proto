@@ -333,6 +333,10 @@ service AgentsService {
     option (google.api.http) = {post: "/v1/sandbox/recreate" body: "*"};
   }
 
+  rpc ListSandboxMachines(ListSandboxMachinesRequest) returns (ListSandboxMachinesResponse) {
+    option (google.api.http) = {get: "/v1/sandbox/catalog/machines"};
+  }
+
   // Sandbox Templates (read-only catalog)
   rpc ListSandboxTemplates(ListSandboxTemplatesRequest) returns (ListSandboxTemplatesResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {

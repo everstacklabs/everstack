@@ -252,13 +252,18 @@ func runPreflight(
 	gate *readyGate,
 ) {
 	backoff := preflightInitialBackoff
+	var backend *firecracker.FirecrackerBackend
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		results, err := firecracker.Preflight(cfg)
 		if err == nil {
-			break
+			backend, err = firecracker.NewRecovered(ctx, cfg)
+			if err == nil {
+				break
+			}
+			log.Printf("firecracker-agent: backend initialization failed: %v", err)
 		}
 		for _, r := range results {
 			if !r.OK {
@@ -278,26 +283,6 @@ func runPreflight(
 			}
 		}
 	}
-
-	backend, err := firecracker.New(cfg)
-	if err != nil {
-		// Should be impossible — Preflight already ran the same
-		// validators. Still: don't crash the agent. Stay NOT_SERVING
-		// and let the re-check loop try again on the next tick.
-		log.Printf("firecracker-agent: preflight passed but backend init failed: %v", err)
-		return
-	}
-
-	// Re-attach to Firecracker processes that remain after an agent restart.
-	// With hostPID=true, VMs can outlive the agent process while b.vms remains
-	// in memory. Recover reads <workdir>/<id>/state.json and rebuilds b.vms
-	// before the gRPC server accepts requests. Recovery is best-effort: failures
-	// are logged and the agent continues serving the VMs it can track.
-	recoverCtx, recoverCancel := context.WithTimeout(ctx, 30*time.Second)
-	if err := backend.Recover(recoverCtx); err != nil {
-		log.Printf("firecracker-agent: recovery scan failed: %v", err)
-	}
-	recoverCancel()
 
 	// Reap function-environment VMs that Recover re-attached to. They are
 	// ephemeral and their in-memory registry starts empty on restart, so

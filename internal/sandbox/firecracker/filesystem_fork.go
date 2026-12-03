@@ -175,7 +175,7 @@ func (p *VMPool) acquireFromRootfs(ctx context.Context, id string, cfg sandbox.I
 		return nil, err
 	}
 	p.mu.Lock()
-	if len(p.warm)+p.active >= p.config.Pool.MaxTotal {
+	if len(p.warm)+p.warming+p.active >= p.config.Pool.MaxTotal {
 		p.mu.Unlock()
 		return nil, errors.New("VM pool exhausted")
 	}

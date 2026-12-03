@@ -1001,6 +1001,14 @@ func (g *GrpcServer) RecreateSandbox(ctx context.Context, req *agentspb.Recreate
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) ListSandboxMachines(ctx context.Context, req *agentspb.ListSandboxMachinesRequest) (*agentspb.ListSandboxMachinesResponse, error) {
+	resp, err := g.base.ListSandboxMachines(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	return resp.Msg, nil
+}
+
 func (g *GrpcServer) ListSandboxTemplates(ctx context.Context, req *agentspb.ListSandboxTemplatesRequest) (*agentspb.ListSandboxTemplatesResponse, error) {
 	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)

@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"sync"
 	"testing"
@@ -10,6 +11,13 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	runtimesandbox "github.com/everstacklabs/everstack/internal/sandbox"
 )
+
+// sandbox_instances as on the production gateway DB (pg_dump --schema-only,
+// 2026-10-06), minus the notify trigger and the snapshot foreign key, plus
+// the sandbox_workspace_incarnation migration.
+//
+//go:embed testdata/sandbox_instances.sql
+var sandboxInstancesDDL string
 
 const (
 	sbxOrgA  = "aaaaaaaa-0000-4000-8000-00000000000a"
