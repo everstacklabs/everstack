@@ -58,7 +58,7 @@ function SpanGraphNode({ data }: NodeProps) {
       <Handle type="target" position={Position.Top} className="!bg-white/30 !border-0 !w-1.5 !h-1.5" />
       <div className="flex items-center gap-1.5">
         <Iconify.Icon icon={iconName} className={`h-3 w-3 shrink-0 ${colors.text}`} />
-        <span className={`text-[11px] font-medium truncate ${colors.text}`}>{d.title}</span>
+        <span className='text-[11px] font-medium truncate text-brand-main-100'>{d.title}</span>
         {d.looping && <AlertTriangle className="h-3 w-3 text-warning shrink-0 ml-auto" />}
       </div>
       <div className="mt-0.5 flex items-center justify-between text-[9px] text-brand-main-50 light:text-black">

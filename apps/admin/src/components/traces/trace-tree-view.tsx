@@ -377,7 +377,7 @@ function SpanRow({
                                 {sharePct != null && (
                                     <span className='mt-1.5 h-1 overflow-hidden rounded-[2px] bg-[var(--es-control-bg)]'>
                                         <span
-                                            className={cn('block h-full rounded-[2px]', failed ? meaningTint.error.bar : BAR_TONE_CLASS[kind.tone])}
+                                            className={cn('block h-full rounded-[2px]', BAR_TONE_CLASS[kind.tone])}
                                             style={{ width: `${Math.min(100, sharePct)}%` }}
                                         />
                                     </span>

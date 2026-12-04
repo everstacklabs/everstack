@@ -75,7 +75,7 @@ export function Chip({
             data-tone={t}
             className={cn(
                 'inline-flex h-5 shrink-0 items-center gap-1 self-center rounded-[5px] px-1.5 text-[11.5px] font-medium whitespace-nowrap',
-                t === 'neutral' ? `${meaningTint.neutral.soft} text-brand-main-300` : meaningBadge(t),
+                t === 'neutral' ? `${meaningTint.neutral.soft} text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]` : meaningBadge(t),
                 className,
             )}
         >

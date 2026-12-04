@@ -99,7 +99,7 @@ export const meaningTint = {
     neutral: {
         text: 'text-brand-main-300',
         tile: 'bg-[var(--es-control-bg)] text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]',
-        soft: 'bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)]',
+        soft: 'bg-[var(--es-control-bg)]',
         bar: 'bg-brand-main-400/55 light:bg-brand-main-400/45',
         dot: 'bg-brand-main-400',
         rule: 'before:bg-[var(--es-edge-strong)]',
