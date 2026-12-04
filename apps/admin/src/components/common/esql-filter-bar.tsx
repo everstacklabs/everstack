@@ -170,10 +170,16 @@ export function EsqlFilterBar({
         [committed],
     )
 
+    // Quick filters only render in the row layout.
+    const quickKey = row ? quickFilters.join(',') : ''
+    const onToolbar = useMemo(() => new Set(quickKey ? (quickKey.split(',') as PresetId[]) : []), [quickKey])
+
     const suggestions: Suggestion[] = useMemo(() => {
         if (!open) return []
         const frag = currentFragment(draft).toLowerCase()
         const presets: Suggestion[] = (Object.keys(PRESETS) as PresetId[])
+            // Lenses already on the toolbar as quick filters aren't offered twice.
+            .filter((id) => !onToolbar.has(id))
             .filter((id) => !frag || id.startsWith(frag) || PRESETS[id].label.toLowerCase().includes(frag))
             .map((id) => ({ kind: 'preset', id, label: PRESETS[id].label }))
         const fields: Suggestion[] = FAMILIES.flatMap((fam) =>
@@ -187,7 +193,7 @@ export function EsqlFilterBar({
                 .map((f) => ({ kind: 'field' as const, field: f, group: fam.label })),
         )
         return [...presets, ...fields]
-    }, [open, draft])
+    }, [open, draft, onToolbar])
 
     // Reset highlight to "none" as the draft/menu changes — no preselection.
     useEffect(() => setActive(-1), [draft, open])
