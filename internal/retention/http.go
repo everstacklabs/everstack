@@ -55,6 +55,15 @@ func AllowedPath(method, path string) bool {
 		return operation == "GetDataRetention" || operation == "UpdateDataRetention"
 	case "everstack.health.v1.HealthService":
 		return operation == "Health" || operation == "GetSystemInfo"
+	case "everstack.modelmetrics.v1.PublicModelMetricsService":
+		// Public, unauthenticated, read-only catalog aggregates for everstack.ai.
+		// They carry no caller identity, so policy resolution always fails closed
+		// for them, and they return k-anonymous counts across tenants, never any
+		// one organization's content.
+		switch operation {
+		case "GetReport", "Compare", "GetProviderModelBreakdown":
+			return true
+		}
 	case "everstack.auth.v1.AuthService":
 		switch operation {
 		case "GetSession", "GetAuthURL", "Authenticate", "SignOut", "RefreshSession",
