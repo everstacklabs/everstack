@@ -1,14 +1,15 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ui } from '@everstack/ui'
-import { Plus, Tag, X } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { useIssueLabelMutation, useIssueLabels } from '@/hooks/observability/use-issues'
 import { MAX_LABELS, labelSuggestions, normalizeLabel } from './model'
+import { QUIET_LINK } from './pane-ui'
 
 const { Input, Popover, PopoverContent, PopoverTrigger, Tooltip } = ui
 
 const CHIP =
-  'inline-flex h-5 max-w-44 items-center gap-1 rounded border border-brand-main-600 bg-brand-main-800/60 px-1.5 font-mono text-[10px] text-white/70 light:text-black/70'
+  'inline-flex h-[22px] max-w-44 items-center gap-1 rounded-md bg-[var(--es-hover)] px-1.5 font-mono text-xs text-brand-main-200'
 
 /**
  * A workspace label. With onRemove it carries its own remove button.
@@ -36,7 +37,7 @@ export function LabelChip({
           type="button"
           onClick={onRemove}
           disabled={disabled}
-          className="-mr-0.5 shrink-0 rounded text-white/40 hover:text-white/80 disabled:opacity-40 light:text-black/40 light:hover:text-black/80"
+          className="-mr-0.5 shrink-0 rounded text-brand-main-450 hover:text-brand-main-50 disabled:opacity-40"
         >
           <X className="size-3" aria-hidden />
           <span className="sr-only">Remove label {label}</span>
@@ -52,24 +53,8 @@ export function LabelChip({
   )
 }
 
-/** Labels on a list row: the first few, then "+N". */
-export function RowLabels({ labels, max = 3 }: { labels: readonly string[]; max?: number }) {
-  if (!labels.length) return null
-  const shown = labels.slice(0, max)
-  return (
-    <Tooltip content={labels.join(', ')} side="bottom" align="start">
-      <span className="flex min-w-0 shrink items-center gap-1">
-        {shown.map((l) => (
-          <LabelChip key={l} label={l} tooltip={false} />
-        ))}
-        {labels.length > max && <span className="shrink-0 text-[10px] text-white/35 light:text-black/35">+{labels.length - max}</span>}
-      </span>
-    </Tooltip>
-  )
-}
-
 /**
- * The detail header's labels: chips with remove, and "Add label" opening a
+ * The issue's labels in Details: chips with remove, and "Add label" opening a
  * field that autocompletes from the workspace's labels (most used first).
  * Enter adds the highlighted suggestion, or the typed text when it is a
  * valid label.
@@ -124,7 +109,7 @@ export function IssueLabelsEditor({ fingerprint, labels }: { fingerprint: string
 
   return (
     <div className="flex flex-wrap items-center gap-1.5" aria-label="Labels">
-      <Tag className="size-3 text-white/35 light:text-black/35" />
+      {labels.length === 0 && <span className="text-brand-main-450">None</span>}
       {labels.map((l) => (
         <LabelChip
           key={l}
@@ -148,10 +133,10 @@ export function IssueLabelsEditor({ fingerprint, labels }: { fingerprint: string
             type="button"
             disabled={full}
             title={full ? 'An issue can have at most 10 labels' : undefined}
-            className="inline-flex h-5 items-center gap-1 rounded border border-dashed border-brand-main-600 px-1.5 text-[10px] text-white/45 hover:border-brand-main-500 hover:text-white/75 disabled:opacity-40 light:text-black/45 light:hover:text-black/75"
+            className={cn(QUIET_LINK, labels.length > 0 && 'ml-0.5')}
           >
-            <Plus className="size-3" />
-            {labels.length ? 'Label' : 'Add label'}
+            <Plus />
+            {labels.length ? 'Add' : 'Add label'}
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64 border-brand-main-600 bg-brand-main-900 p-2">

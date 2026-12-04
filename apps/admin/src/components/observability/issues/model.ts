@@ -138,6 +138,17 @@ export const issuesContextSchema = z.object({
 
 export type IssuesContext = z.infer<typeof issuesContextSchema>
 
+/**
+ * The list route's own search: the shared context plus the issue open beside
+ * the list (its fingerprint). Kept out of the shared schema so the full-page
+ * issue route never reads it, and `contextSearch` never carries it there.
+ */
+export const issuesListSchema = issuesContextSchema.extend({
+  issue: z.string().optional().catch(undefined),
+})
+
+export type IssuesListSearch = z.infer<typeof issuesListSchema>
+
 /** The search params that carry list context to another Issues page. */
 export function contextSearch(s: IssuesContext): IssuesContext {
   return {
@@ -210,6 +221,45 @@ export function changeVsPrevious(
   return { kind: pct > 0 ? 'up' : 'down', pct: Math.abs(pct) }
 }
 
+/**
+ * The impact line's comparison with the previous window: the figure that
+ * moved (drawn apart, red while spiking) and the words around it. `period`
+ * is the window in short form ("24h"), or "window" for a custom range.
+ */
+export function impactComparison(
+  change: Change,
+  period: string,
+  o: { isNew: boolean; previousComplete: boolean },
+): { delta: string; text: string } {
+  switch (change.kind) {
+    case 'none':
+      if (o.isNew) return { delta: '', text: 'nothing to compare yet' }
+      if (!o.previousComplete) return { delta: '', text: 'the previous window is past the 30 days kept' }
+      return { delta: '', text: '' }
+    case 'from-zero':
+      return { delta: '', text: `up from none in the previous ${period}` }
+    case 'flat':
+      return { delta: '', text: `the same as the previous ${period}` }
+    default:
+      return { delta: changeLabel(change), text: `on the previous ${period}` }
+  }
+}
+
+/**
+ * Sums a series into at most `max` equal groups, oldest first, for the small
+ * trend beside the impact line. The server picks the trend's bucket from the
+ * window (up to a few hundred points), which is more than the bars can show.
+ */
+export function rebucket(values: readonly number[], max = 24): number[] {
+  if (values.length <= max) return [...values]
+  const out = new Array<number>(max).fill(0)
+  values.forEach((v, i) => {
+    const slot = Math.min(max - 1, Math.floor((i * max) / values.length))
+    out[slot] = (out[slot] ?? 0) + v
+  })
+  return out
+}
+
 /** Short text for a change: "+240%", "-35%", "3.2x", "up from 0". */
 export function changeLabel(change: Change): string {
   switch (change.kind) {
@@ -240,6 +290,43 @@ export function issueSignals(issue: { isNew: boolean; isSpiking: boolean; status
   if (issue.status === IssueStatus.REGRESSED) out.push('regressed')
   if (issue.isSpiking) out.push('spiking')
   return out
+}
+
+/**
+ * The one number a list row shows: what the list is ordered by. Users for
+ * the users order; events for every other order (newest and last seen are
+ * times, and the row's context line already carries them). Null when users
+ * could not be counted.
+ */
+export function rowNumber(
+  issue: { users: bigint | number; count: bigint | number },
+  sort: SortKey,
+  usersUnavailable: boolean,
+): { value: number | null; unit: 'users' | 'events' } {
+  if (sort === 'users') return { value: usersUnavailable ? null : Number(issue.users), unit: 'users' }
+  return { value: Number(issue.count), unit: 'events' }
+}
+
+/**
+ * A time in the list's short form: "now", "2m ago", "19h ago", "6d ago".
+ * The list's context line is one line in a narrow column, so it cannot
+ * afford "19 hours ago". Empty when there is no time.
+ */
+export function shortAgo(ms: number | null | undefined, now = Date.now()): string {
+  if (!ms || ms <= 0) return ''
+  const s = Math.max(0, Math.floor((now - ms) / 1000))
+  if (s < 60) return 'now'
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86_400) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86_400)}d ago`
+}
+
+/** What the sort control calls each order, short enough to head the number column. */
+export const SORT_SHORT_LABELS: Record<SortKey, string> = {
+  users: 'Users',
+  events: 'Events',
+  newest: 'Newest',
+  recent: 'Last seen',
 }
 
 export type StatusCounts = {
@@ -345,50 +432,6 @@ export function intervalMs(interval: string | undefined): number {
   }
 }
 
-export type TrendAxis = {
-  starts: number[]
-  stepMs: number
-  min: number
-  max: number
-  windowMs: number
-}
-
-type TrendPointLike = { timestamp?: { seconds?: bigint | number; nanos?: number }; count: bigint | number }
-
-/**
- * The detail trend as drawn: the server already zero-fills it across the
- * window in the bucket it chose, so the points are laid out as returned and
- * never re-bucketed. The axis runs from the first bucket to the window end.
- */
-export function trendSeries(
-  trend: readonly TrendPointLike[],
-  interval: string | undefined,
-  window: { start: string; end: string },
-): { axis: TrendAxis; points: Array<{ timestamp: number; value: number }> } | null {
-  const points = trend
-    .map((p) => {
-      const ts = p.timestamp
-      if (!ts || ts.seconds === undefined) return null
-      const ms = Number(ts.seconds) * 1000 + Math.floor((ts.nanos ?? 0) / 1_000_000)
-      return Number.isFinite(ms) ? { timestamp: ms, value: Number(p.count) } : null
-    })
-    .filter((p): p is { timestamp: number; value: number } => p !== null)
-  if (points.length === 0) return null
-  const start = Date.parse(window.start)
-  const end = Date.parse(window.end)
-  const starts = points.map((p) => p.timestamp)
-  return {
-    axis: {
-      starts,
-      stepMs: intervalMs(interval),
-      min: starts[0]!,
-      max: Math.max(end, starts[starts.length - 1]!),
-      windowMs: Math.max(0, end - start),
-    },
-    points,
-  }
-}
-
 export type DetailView = 'loading' | 'error' | 'unknown' | 'ready'
 
 /**
@@ -440,4 +483,24 @@ export function whereLine(title: string, where: string | undefined): string {
     if (next === '' || next === ' ' || next === ':' || next === '(') return ''
   }
   return w
+}
+
+/**
+ * Where an arrow, Home or End key moves a tab list's selection, wrapping at
+ * the ends; null for any other key.
+ */
+export function tabKeyTarget(key: string, index: number, count: number): number | null {
+  if (count <= 0) return null
+  switch (key) {
+    case 'ArrowRight':
+      return (index + 1) % count
+    case 'ArrowLeft':
+      return (Math.max(index, 0) - 1 + count) % count
+    case 'Home':
+      return 0
+    case 'End':
+      return count - 1
+    default:
+      return null
+  }
 }

@@ -1,9 +1,8 @@
 import { IssueStatus, IssueCategory } from '@everstack/proto/everstack/issues/v1/issues_pb'
-import { cn } from '@everstack/utils/functions/cn'
 
-// The feed stays near-monochrome: colour is reserved for the small status
-// dot and label, so the data, not the palette, carries the page. These four
-// labels are the only names a status goes by anywhere in the console.
+// The names and hints a status, a category and a triage signal go by
+// everywhere in the console. The Issues pages draw them as plain text;
+// colour is reserved for the signals that mean something.
 
 type StatusMeta = { label: string; dot: string; text: string }
 
@@ -30,23 +29,6 @@ export function issueStatusLabel(status: IssueStatus): string {
   return statusMeta(status).label
 }
 
-/** Status pill: neutral chip with the status dot and label. */
-export function IssueStatusBadge({ status, className = '' }: { status: IssueStatus; className?: string }) {
-  const meta = statusMeta(status)
-  return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium',
-        meta.text,
-        className,
-      )}
-    >
-      <span className={cn('size-1.5 rounded-full', meta.dot)} aria-hidden />
-      {meta.label}
-    </span>
-  )
-}
-
 const CATEGORY_LABEL: Record<number, string> = {
   [IssueCategory.RATE_LIMIT]: 'Rate limit',
   [IssueCategory.CONTEXT_LENGTH]: 'Context length',
@@ -61,20 +43,6 @@ const CATEGORY_LABEL: Record<number, string> = {
 
 export function categoryLabel(category: IssueCategory): string {
   return CATEGORY_LABEL[category] ?? 'Other'
-}
-
-/** Neutral category chip, with no per-category colour. */
-export function IssueCategoryBadge({ category, className = '' }: { category: IssueCategory; className?: string }) {
-  return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium text-white/50 light:text-black/50',
-        className,
-      )}
-    >
-      {categoryLabel(category)}
-    </span>
-  )
 }
 
 type SignalMeta = { label: string; dot: string; text: string; hint: string }
@@ -102,34 +70,4 @@ const SIGNAL_META: Record<'new' | 'regressed' | 'spiking', SignalMeta> = {
 
 export function signalMeta(signal: 'new' | 'regressed' | 'spiking'): SignalMeta {
   return SIGNAL_META[signal]
-}
-
-/**
- * A triage signal: New, Regressed or Spiking. Same chip as the status badge,
- * so the two never compete; `detail` adds a short suffix ("2h ago").
- */
-export function IssueSignalBadge({
-  signal,
-  detail,
-  className = '',
-}: {
-  signal: 'new' | 'regressed' | 'spiking'
-  detail?: string
-  className?: string
-}) {
-  const meta = SIGNAL_META[signal]
-  return (
-    <span
-      title={meta.hint}
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium',
-        meta.text,
-        className,
-      )}
-    >
-      <span className={cn('size-1.5 rounded-full', meta.dot)} aria-hidden />
-      {meta.label}
-      {detail && <span className="font-normal text-white/45 light:text-black/45">{detail}</span>}
-    </span>
-  )
 }

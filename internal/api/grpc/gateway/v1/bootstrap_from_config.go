@@ -28,6 +28,7 @@ func (s *Server) bootstrapFromConfig() {
 	reg := gw.NewRegistry()
 	modelMap := map[string]string{}
 	modelRoutes := map[string]gw.ModelRoute{}
+	var configuredModels []gw.ConfiguredModel
 
 	// Load whitelisted models from catalog service
 	var allowed map[string]map[string]struct{}
@@ -130,6 +131,11 @@ func (s *Server) bootstrapFromConfig() {
 			if f, ok := factory.Default.Get(prov); ok {
 				if p, err := f(*in); err == nil && p != nil {
 					reg.Register(p)
+					// Use the registered runtime name (e.g. google -> gemini),
+					// while preserving the configured model order per provider.
+					for _, model := range in.Models {
+						configuredModels = append(configuredModels, gw.ConfiguredModel{ProviderName: prov, RuntimeProviderName: p.Name(), ModelName: model})
+					}
 				}
 			}
 		}
@@ -137,6 +143,7 @@ func (s *Server) bootstrapFromConfig() {
 
 	router := gw.NewRouter(reg, modelMap)
 	router.SetModelRoutes(modelRoutes)
+	router.SetConfiguredModels(configuredModels)
 	// YAML config is the boot-time / single-tenant path: the resulting
 	// bundle becomes the process-wide default. Shared multi-tenant mode
 	// will overwrite it per-tenant via bootstrapFromDatabase as requests
@@ -303,6 +310,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	reg := gw.NewRegistry()
 	modelMap := map[string]string{}
 	modelRoutes := map[string]gw.ModelRoute{}
+	var configuredModels []gw.ConfiguredModel
 	aggregated := make(map[string]*factory.AggregatedInput)
 	dbProviderDefaults := make(map[string]modelRequestDefaults)
 	dbModelDefaults := make(map[string]modelRequestDefaults)
@@ -465,6 +473,11 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		if f, ok := factory.Default.Get(prov); ok {
 			if p, err := f(*in); err == nil && p != nil {
 				reg.Register(p)
+				// Use the registered runtime name (e.g. google -> gemini),
+				// while preserving the configured model order per provider.
+				for _, model := range in.Models {
+					configuredModels = append(configuredModels, gw.ConfiguredModel{ProviderName: prov, RuntimeProviderName: p.Name(), ModelName: model})
+				}
 			} else if err != nil {
 				logger.Warnf("gateway: failed to create provider %s: %v", prov, err)
 			}
@@ -473,6 +486,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 
 	router := gw.NewRouter(reg, modelMap)
 	router.SetModelRoutes(modelRoutes)
+	router.SetConfiguredModels(configuredModels)
 
 	// Clear default model cache since provider configs changed. The cache
 	// is process-wide (model name string) and changing tenants can change

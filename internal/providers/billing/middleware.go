@@ -290,10 +290,19 @@ func (m *Middleware) failed(ctx context.Context, a *attempt, end attemptEnd) {
 	}
 }
 
+// PreDispatchError identifies a chat attempt refused before reaching the
+// provider. Callers can distinguish retryable admission failures from spent calls.
+// Unwrap preserves Connect codes/details and errors.Is/As for existing callers.
+type PreDispatchError struct{ Err error }
+
+func (e *PreDispatchError) Error() string { return e.Err.Error() }
+func (e *PreDispatchError) Unwrap() error { return e.Err }
+
 // Chat meters one unary chat attempt.
 func (m *Middleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	a, err := m.preDispatch(ctx, billingmeter.MetricChat, req.Model, func() estimateInput { return chatEstimate(req) })
 	if err != nil {
+		return gw.ChatCompletionResponse{}, &PreDispatchError{Err: err}
 	}
 	defer m.done(a)
 	resp, err := m.inner.Chat(ctx, req)

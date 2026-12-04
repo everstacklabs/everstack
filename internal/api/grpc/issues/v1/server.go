@@ -105,6 +105,26 @@ func (s *Server) RegisterGateway(_ context.Context, _ *gwruntime.ServeMux, _ str
 	return nil
 }
 
+func (s *Server) ExplainIssue(ctx context.Context, req *connect.Request[issuespb.ExplainIssueRequest]) (*connect.Response[issuespb.ExplainIssueResponse], error) {
+	if _, err := requireTenantID(ctx); err != nil {
+		return nil, err
+	}
+	for _, ts := range []*timestamppb.Timestamp{req.Msg.GetFrom(), req.Msg.GetTo()} {
+		if ts != nil && ts.CheckValid() != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("from and to must be valid timestamps"))
+		}
+	}
+	from, to, err := windowFromReq(req.Msg.GetFrom(), req.Msg.GetTo())
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.svc.ExplainIssue(ctx, req.Msg.GetFingerprint(), from, to)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&issuespb.ExplainIssueResponse{Diagnosis: toProtoDiagnosis(d)}), nil
+}
+
 // ─── RPCs ────────────────────────────────────────────────────────────
 
 func (s *Server) ListIssues(ctx context.Context, req *connect.Request[issuespb.ListIssuesRequest]) (*connect.Response[issuespb.ListIssuesResponse], error) {
@@ -457,6 +477,7 @@ func windowFromReq(from, to *timestamppb.Timestamp) (time.Time, time.Time, error
 
 func toProtoIssue(i issuepkg.Issue) *issuespb.Issue {
 	out := &issuespb.Issue{
+		Diagnosis:      toProtoDiagnosis(i.Diagnosis),
 		Fingerprint:    i.Fingerprint,
 		Title:          i.Title,
 		Signature:      i.Signature,
@@ -582,4 +603,19 @@ func categoryToProto(c string) issuespb.IssueCategory {
 	default:
 		return issuespb.IssueCategory_ISSUE_CATEGORY_UNSPECIFIED
 	}
+}
+
+func toProtoDiagnosis(d *issuepkg.Diagnosis) *issuespb.Diagnosis {
+	if d == nil {
+		return nil
+	}
+	out := &issuespb.Diagnosis{Rule: d.Rule, Source: issuespb.DiagnosisSource_DIAGNOSIS_SOURCE_RULE,
+		Headline: d.Headline, WhatHappened: d.WhatHappened, LikelyCause: d.LikelyCause, CauseNote: d.CauseNote, Fix: d.Fix, Model: d.Model}
+	if d.Source == "AI" {
+		out.Source = issuespb.DiagnosisSource_DIAGNOSIS_SOURCE_AI
+	}
+	for _, a := range d.Actions {
+		out.Actions = append(out.Actions, &issuespb.DiagnosisAction{Kind: a.Kind, Label: a.Label, Params: a.Params})
+	}
+	return out
 }

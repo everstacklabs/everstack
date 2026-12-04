@@ -46,6 +46,36 @@ enum IssueSort {
   ISSUE_SORT_RECENT = 4;
 }
 
+enum DiagnosisSource {
+  DIAGNOSIS_SOURCE_UNSPECIFIED = 0;
+  DIAGNOSIS_SOURCE_RULE = 1;
+  DIAGNOSIS_SOURCE_AI = 2;
+}
+
+message DiagnosisAction {
+  // Stable kind the client maps to a destination:
+  //   "change_agent_model"  params: agent_id (required), agent_name
+  //   "provider_keys"       params: provider          (console page for provider keys)
+  //   "gateway_fallback"    params: none               (/gateway/config?tab=load_balancer)
+  //   "guardrails"          params: none
+  //   "external"            params: url               (server only ever sets known provider console URLs)
+  string kind = 1;
+  string label = 2;                 // button text, e.g. "Change agent model"
+  map<string, string> params = 3;
+}
+
+message Diagnosis {
+  string rule = 1;            // stable rule id, e.g. "provider.model_not_found"; "ai" for AI output
+  DiagnosisSource source = 2;
+  string headline = 3;        // only what the error proves; never a guess
+  string what_happened = 4;   // fact, from the error
+  string likely_cause = 5;    // the inference; UI marks it as "likely"
+  string cause_note = 6;      // optional muted aside, e.g. why it is only "likely"
+  string fix = 7;
+  repeated DiagnosisAction actions = 8;
+  string model = 9;           // AI only: the model that wrote it
+}
+
 // ─── Resources ───────────────────────────────────────────────────────
 
 // Issue is a group of recurring failures sharing one normalized signature.
@@ -105,6 +135,7 @@ message Issue {
   // else its most recently linked one. Unset when it has none. As stored;
   // list reads never call GitHub.
   GitHubLink github = 24;
+  Diagnosis diagnosis = 25;
 }
 
 // Occurrence is a single failure instance belonging to an issue.
@@ -638,3 +669,14 @@ message UnlinkGitHubIssueRequest {
 }
 
 message UnlinkGitHubIssueResponse {}
+
+// ExplainIssueRequest identifies an issue with events in the requested window.
+// The server uses its latest event and span chain to generate an AI diagnosis.
+message ExplainIssueRequest {
+  string fingerprint = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+}
+message ExplainIssueResponse {
+  Diagnosis diagnosis = 1;
+}

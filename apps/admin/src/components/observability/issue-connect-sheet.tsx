@@ -1,69 +1,78 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Check, Code } from 'lucide-react'
 import { ui } from '@everstack/ui'
+import { cn } from '@everstack/utils/functions/cn'
 import { IssueSort, IssueStatus } from '@everstack/proto/everstack/issues/v1/issues_pb'
-import { useIssues } from '@/hooks/observability/use-issues'
+import { useIssues, writeErrorMessage } from '@/hooks/observability/use-issues'
 import { getApiBaseUrl } from '@/lib/api-url'
+import { QUIET_ICON_BUTTON } from '@/components/traces/saved-views'
+import { CopyButton, QUIET_LINK, TextTabs } from './issues/pane-ui'
 import { nodeSnippets, otelSnippets, pythonSnippets, type Snippet } from './issue-connect-snippets'
-import { Button, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
 
-const {
-  Sheet,
-  SheetTrigger,
-  SheetContent,
-  SheetHeader,
-  SheetBody,
-  SheetTitle,
-  SheetDescription,
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  TabsContent,
-} = ui
+const { Button, Sheet, SheetTrigger, SheetContent, SheetHeader, SheetBody, SheetTitle, SheetDescription, Tooltip, TooltipProvider } = ui
 
 // Issues are auto-detected from error spans, not created by hand. This sheet
 // documents the ways an error reaches the Issues feed and checks that the
 // first SDK error arrived. The snippets live in issue-connect-snippets.ts.
 
-function CodeBlock({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false)
-  const copy = () => {
-    navigator.clipboard.writeText(code).then(
-      () => {
-        setCopied(true)
-        toast.success('Copied to clipboard')
-        setTimeout(() => setCopied(false), 1500)
-      },
-      () => toast.error('Could not copy'),
-    )
-  }
+const LANGUAGES = [
+  { key: 'python', label: 'Python', snippets: pythonSnippets },
+  { key: 'node', label: 'Node', snippets: nodeSnippets },
+  { key: 'otel', label: 'OpenTelemetry', snippets: otelSnippets },
+] as const
+type Language = (typeof LANGUAGES)[number]['key']
+
+function CodeBlock({ code, lang }: { code: string; lang: string }) {
   return (
-    <div className="group relative">
-      <pre className="overflow-x-auto rounded border border-brand-main-700 bg-brand-main-900/70 p-3 font-mono text-[11px] leading-relaxed text-white/80 light:text-black/80">
+    <div className="relative">
+      <pre
+        className={cn(
+          'rounded-lg bg-[var(--es-hover)] py-2.5 pr-10 pl-3.5 font-mono text-[11.5px] leading-[1.65] text-brand-main-100',
+          // Shell lines are one value each: wrap them, so a long endpoint is
+          // read in full. Code keeps its line breaks and scrolls if it must.
+          lang === 'bash' ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-x-auto',
+        )}
+      >
         {code}
       </pre>
-      <button
-        type="button"
-        onClick={copy}
-        aria-label="Copy code"
-        className="absolute right-2 top-2 rounded border border-brand-main-700 bg-brand-main-800 p-1.5 text-white/50 opacity-0 transition hover:text-white/90 light:text-black/50 light:hover:text-black/90 group-hover:opacity-100 focus-visible:opacity-100"
-      >
-        <Iconify.Icon icon={copied ? 'lucide:check' : 'lucide:copy'} className="size-3.5" />
-      </button>
+      <CopyButton value={code} label="Copy code" className="absolute top-1.5 right-1.5" />
     </div>
   )
 }
 
-function SnippetList({ snippets }: { snippets: Snippet[] }) {
+/** A step is a titled snippet and the untitled ones that follow it. */
+function steps(snippets: Snippet[]): { title: string; parts: Snippet[] }[] {
+  const out: { title: string; parts: Snippet[] }[] = []
+  for (const s of snippets) {
+    const last = out[out.length - 1]
+    if (s.title || !last) out.push({ title: s.title ?? '', parts: [s] })
+    else last.parts.push(s)
+  }
+  return out
+}
+
+function Steps({ snippets }: { snippets: Snippet[] }) {
   return (
-    <div className="space-y-4">
-      {snippets.map((s) => (
-        <div key={s.label} className="space-y-1.5">
-          <div className="text-[11px] font-medium uppercase tracking-wide text-white/40 light:text-black/40">{s.label}</div>
-          <CodeBlock code={s.code} />
-        </div>
+    <ol className="space-y-6">
+      {steps(snippets).map((step, i) => (
+        <li key={step.title} className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
+          <span aria-hidden className="font-mono text-xs leading-5 text-brand-main-450 tabular-nums">
+            {i + 1}
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-[13px] leading-5 font-medium text-brand-main-50">{step.title}</h3>
+            {step.parts.map((part, j) => (
+              <div key={j} className={j > 0 ? 'mt-3.5' : undefined}>
+                <p className="text-[12.5px] leading-[18px] text-brand-main-400">{part.note}</p>
+                <div className="mt-2">
+                  <CodeBlock code={part.code} lang={part.lang} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </li>
       ))}
-    </div>
+    </ol>
   )
 }
 
@@ -72,10 +81,10 @@ const VERIFY_POLL_MS = 5_000
 const HOUR_MS = 60 * 60 * 1000
 
 /**
- * The verify step: SDK-captured errors in the last hour, re-read while the
+ * The verify line: SDK-captured errors in the last hour, re-read while the
  * sheet is open, so wiring up the snippet shows up here without a reload.
  */
-function VerifyStatus({ open }: { open: boolean }) {
+function VerifyStatus({ open, onSeeIssues }: { open: boolean; onSeeIssues: () => void }) {
   // The window is re-resolved on each poll so it keeps ending at "now".
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -92,80 +101,89 @@ function VerifyStatus({ open }: { open: boolean }) {
   const received = (check.data?.issues ?? []).reduce((n, i) => n + Number(i.count), 0)
   const truncated = (check.data?.total ?? 0) > (check.data?.issues.length ?? 0)
 
-  let icon = 'lucide:loader-circle'
-  let tone = 'text-white/55 light:text-black/55'
-  let text = 'Waiting for your first error...'
-  let sub = 'Run your code with one of the snippets below. This checks every few seconds.'
-  if (check.isError && !check.data) {
-    icon = 'lucide:circle-alert'
-    tone = 'text-danger'
-    text = 'Could not check for errors'
-    sub = check.error?.message ?? 'Try again in a moment.'
-  } else if (received > 0) {
-    icon = 'lucide:circle-check'
-    tone = 'text-success'
-    text = `Received ${received.toLocaleString('en-US')}${truncated ? '+' : ''} ${received === 1 ? 'error' : 'errors'} from your code in the last hour`
-    sub = 'They are grouped into issues on this page.'
-  }
   return (
-    <div className="flex items-start gap-2.5 rounded border border-brand-main-700 bg-brand-main-800/40 px-3 py-2.5" role="status" aria-live="polite">
-      <Iconify.Icon icon={icon} className={`mt-0.5 size-4 shrink-0 ${tone} ${received === 0 && !check.isError ? 'animate-spin' : ''}`} />
-      <div className="min-w-0">
-        <div className={`text-xs font-medium ${tone}`}>{text}</div>
-        <div className="mt-0.5 text-[11px] text-white/45 light:text-black/45">{sub}</div>
-      </div>
+    <div role="status" aria-live="polite" className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-5">
+      {check.isError && !check.data ? (
+        <span className="text-danger">Could not check for errors: {writeErrorMessage(check.error)}</span>
+      ) : received > 0 ? (
+        <>
+          <Check className="size-3.5 shrink-0 text-success" aria-hidden />
+          <span className="text-brand-main-50">
+            Received {received.toLocaleString('en-US')}
+            {truncated ? '+' : ''} {received === 1 ? 'error' : 'errors'} from your code in the last hour
+          </span>
+          <button type="button" className={cn(QUIET_LINK, 'underline decoration-[var(--es-edge-strong)] underline-offset-[3px]')} onClick={onSeeIssues}>
+            See issues
+          </button>
+        </>
+      ) : (
+        <>
+          <span aria-hidden className="relative mx-[3px] grid size-2 shrink-0 place-items-center">
+            <span className="absolute inset-0 animate-ping rounded-full bg-brand-main-300 opacity-40 motion-reduce:hidden" />
+            <span className="size-1.5 rounded-full bg-brand-main-200" />
+          </span>
+          <span className="text-brand-main-100">Waiting for your first error</span>
+          <span className="text-brand-main-450">checks every 5 seconds</span>
+        </>
+      )}
     </div>
   )
 }
 
-export function IssueConnectSheet({ variant = 'cta' }: { variant?: 'topbar' | 'cta' }) {
+/**
+ * `icon` is the quiet button in the tab row beside the time range; `cta` is
+ * the primary button of the page's empty state.
+ */
+export function IssueConnectSheet({ variant = 'cta' }: { variant?: 'icon' | 'cta' }) {
   const [open, setOpen] = useState(false)
+  const [language, setLanguage] = useState<Language>('python')
   const baseUrl = getApiBaseUrl()
+  const current = LANGUAGES.find((l) => l.key === language) ?? LANGUAGES[0]
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
-        {variant === 'topbar' ? (
-          <Button size="sm" variant="outline" className="h-8 gap-1.5">
-            <Iconify.Icon icon="lucide:code" className="size-3.5" />
-            Connect SDK
-          </Button>
-        ) : (
-          <Button size="sm" className="gap-1.5">
-            <Iconify.Icon icon="lucide:code" className="size-3.5" />
+      {variant === 'icon' ? (
+        <Tooltip content="Connect SDK">
+          <SheetTrigger asChild>
+            <button type="button" aria-label="Connect SDK" className={QUIET_ICON_BUTTON}>
+              <Code className="size-3.5" />
+            </button>
+          </SheetTrigger>
+        </Tooltip>
+      ) : (
+        <SheetTrigger asChild>
+          <Button size="sm" className="h-8 gap-1.5">
+            <Code className="size-3.5" />
             Connect the SDK
           </Button>
-        )}
-      </SheetTrigger>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 sm:min-w-[560px]">
+        </SheetTrigger>
+      )}
+      <SheetContent side="right" className="flex w-full flex-col gap-0 sm:w-[600px] sm:max-w-[600px]">
         {/* The header row holds the title alone: it lays its children out in
-            a row beside the close button, which squeezed the title into a
-            one-word column next to the description. */}
+            a row beside the close button. */}
         <SheetHeader className="min-w-0 flex-1 py-2.5">
           <SheetTitle>Send errors from your code</SheetTitle>
         </SheetHeader>
-        <SheetBody className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-          <SheetDescription className="text-xs leading-relaxed text-white/60 light:text-black/60">
-            Failed LLM calls you proxy through the Everstack gateway already show up here. For code that does not go
-            through the gateway, report errors with the SDK. Recurring failures with the same error signature become
-            one tracked issue.
-          </SheetDescription>
-          <VerifyStatus open={open} />
-          <Tabs defaultValue="python" className="w-full">
-            <TabsList className="mb-4 grid w-full grid-cols-3">
-              <TabsTrigger value="python">Python</TabsTrigger>
-              <TabsTrigger value="node">Node</TabsTrigger>
-              <TabsTrigger value="otel">OpenTelemetry</TabsTrigger>
-            </TabsList>
-            <TabsContent value="python">
-              <SnippetList snippets={pythonSnippets(baseUrl)} />
-            </TabsContent>
-            <TabsContent value="node">
-              <SnippetList snippets={nodeSnippets(baseUrl)} />
-            </TabsContent>
-            <TabsContent value="otel">
-              <SnippetList snippets={otelSnippets(baseUrl)} />
-            </TabsContent>
-          </Tabs>
+        <SheetBody className="flex-1 overflow-y-auto px-5 pt-4 pb-8">
+          <TooltipProvider>
+            <SheetDescription className="text-[13px] leading-5 !text-brand-main-300">
+              Calls through the Everstack gateway already show up here. For everything else, report errors with the SDK.
+            </SheetDescription>
+            <div className="mt-4">
+              <VerifyStatus open={open} onSeeIssues={() => setOpen(false)} />
+            </div>
+            <TextTabs
+              label="Language"
+              className="mt-6 -ml-2"
+              idPrefix="connect-tab"
+              panelId="connect-tabpanel"
+              value={language}
+              onChange={setLanguage}
+              tabs={LANGUAGES.map((l) => ({ key: l.key, label: l.label }))}
+            />
+            <div role="tabpanel" id="connect-tabpanel" aria-labelledby={`connect-tab-${current.key}`} className="mt-4">
+              <Steps snippets={current.snippets(baseUrl)} />
+            </div>
+          </TooltipProvider>
         </SheetBody>
       </SheetContent>
     </Sheet>

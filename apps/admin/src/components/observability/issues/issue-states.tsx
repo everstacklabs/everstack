@@ -2,10 +2,11 @@ import type { ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { RotateCw } from 'lucide-react'
+import { cn } from '@everstack/utils/functions/cn'
 
 const { Button } = ui
 
-/** A centred page-level state: empty, filtered to nothing, failed, unknown. */
+/** A centred state for the list or the pane: empty, filtered to nothing, failed, unknown. */
 export function IssuesPageState({
   icon,
   title,
@@ -21,26 +22,26 @@ export function IssuesPageState({
 }) {
   return (
     <div className="flex h-full min-h-[320px] flex-col items-center justify-center px-6 py-12 text-center">
-      <div
-        className={
-          tone === 'danger'
-            ? 'mb-4 rounded border border-danger-border bg-danger-surface p-3'
-            : 'mb-4 rounded border border-brand-main-700 bg-brand-main-800/60 p-3'
-        }
-      >
-        <Iconify.Icon
-          icon={icon}
-          className={tone === 'danger' ? 'size-6 text-danger' : 'size-6 text-white/40 light:text-black/40'}
-        />
-      </div>
-      <h3 className="mb-1.5 text-sm font-medium text-white/90 light:text-black/90">{title}</h3>
-      {body && <p className="mb-4 max-w-md text-sm leading-relaxed text-white/45 light:text-black/45">{body}</p>}
-      {children && <div className="flex items-center gap-2">{children}</div>}
+      <Iconify.Icon icon={icon} className={cn('mb-3.5 size-5', tone === 'danger' ? 'text-danger' : 'text-brand-main-450')} />
+      <h3 className="mb-1.5 text-sm font-medium text-brand-main-50">{title}</h3>
+      {body && <p className="mb-4 max-w-md text-[13px] leading-relaxed text-brand-main-400">{body}</p>}
+      {children && <div className="flex flex-wrap items-center justify-center gap-2">{children}</div>}
     </div>
   )
 }
 
-export function IssuesErrorState({ title, error, onRetry }: { title: string; error?: Error | null; onRetry: () => void }) {
+export function IssuesErrorState({
+  title,
+  error,
+  onRetry,
+  children,
+}: {
+  title: string
+  error?: Error | null
+  onRetry: () => void
+  /** Further actions beside Retry: the split view's way out of a failed issue. */
+  children?: ReactNode
+}) {
   return (
     <IssuesPageState
       icon="lucide:circle-alert"
@@ -52,23 +53,22 @@ export function IssuesErrorState({ title, error, onRetry }: { title: string; err
         <RotateCw className="size-3.5" />
         Retry
       </Button>
+      {children}
     </IssuesPageState>
   )
 }
 
 /** Row placeholders shaped like the issue list, shown until the first page loads. */
-export function IssuesListSkeleton({ rows = 10 }: { rows?: number }) {
+export function IssuesListSkeleton({ rows = 9 }: { rows?: number }) {
   return (
-    <div className="divide-y divide-brand-main-800/60" aria-busy="true" aria-label="Loading issues">
+    <div className="px-1.5 py-1" aria-busy="true" aria-label="Loading issues">
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="flex items-center gap-4 px-4 py-3.5">
-          <div className="flex-1 space-y-2">
-            <div className="h-3 w-2/3 animate-pulse rounded bg-brand-main-700/70" />
-            <div className="h-2.5 w-1/3 animate-pulse rounded bg-brand-main-800" />
+        <div key={i} className="flex items-start gap-3.5 py-2.5 pr-2.5 pl-3">
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="h-3.5 animate-pulse rounded bg-[var(--es-skel)]" style={{ width: `${72 - (i % 4) * 11}%` }} />
+            <div className="h-3 w-2/5 animate-pulse rounded bg-[var(--es-skel)]" />
           </div>
-          <div className="h-3 w-16 animate-pulse rounded bg-brand-main-800" />
-          <div className="h-7 w-40 animate-pulse rounded bg-brand-main-800" />
-          <div className="h-4 w-10 animate-pulse rounded bg-brand-main-800" />
+          <div className="h-3.5 w-7 animate-pulse rounded bg-[var(--es-skel)]" />
         </div>
       ))}
     </div>

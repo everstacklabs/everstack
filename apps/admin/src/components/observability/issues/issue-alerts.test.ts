@@ -4,6 +4,7 @@ import {
   isIssueRule,
   issueEventCount,
   issueEventHeadline,
+  issueAlertsSummary,
   issueEventKind,
   issuePath,
   parseSpikeThreshold,
@@ -45,5 +46,22 @@ describe('issue alerts', () => {
     expect(parseSpikeThreshold('10')).toBe(10)
     expect(parseSpikeThreshold(' 3 ')).toBe(3)
     for (const bad of ['0', '-1', '1.5', 'ten', '', '99999999']) expect(parseSpikeThreshold(bad)).toBeNull()
+  })
+
+  it('says which issue alerts are on and off in words', () => {
+    const rule = (metric: string, enabled: boolean) => ({ metric, enabled })
+    expect(issueAlertsSummary([rule('issue.new', false), rule('issue.regressed', false), rule('issue.spike', false)])).toEqual({
+      on: '',
+      off: 'Off for new, regressed and spiking',
+    })
+    expect(issueAlertsSummary([rule('issue.new', false), rule('issue.regressed', false), rule('issue.spike', true)])).toEqual({
+      on: 'Spiking',
+      off: 'new and regressed off',
+    })
+    expect(issueAlertsSummary([rule('issue.new', true), rule('issue.regressed', true), rule('issue.spike', true)])).toEqual({
+      on: 'New, regressed and spiking',
+      off: '',
+    })
+    expect(issueAlertsSummary([])).toEqual({ on: '', off: 'Off' })
   })
 })

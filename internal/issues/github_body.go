@@ -139,6 +139,7 @@ func shortTraceID(id string) string {
 // no line break, and no fence line, is ever removed.
 func scrubText(s string) string {
 	s = strings.ToValidUTF8(s, "")
+	s = urlSecretParam.ReplaceAllString(s, "${1}[redacted]")
 	lines := strings.Split(secretlog.ScrubCredentials(s), "\n")
 	for i, line := range lines {
 		line = redact.Redact(line).Text
@@ -151,7 +152,10 @@ func scrubText(s string) string {
 }
 
 var (
-	ipv4Re = regexp.MustCompile(`\b(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}\b`)
+	// Query names are case insensitive; preserve names and non-secret SAS
+	// fields such as se (expiry). Scrub before other passes can split a value.
+	urlSecretParam = regexp.MustCompile(`(?i)([?&](?:sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|token|access_token|refresh_token|id_token|api_key|apikey|key|code|client_secret|password)=)[^&#\s"'<>\x60]*`)
+	ipv4Re         = regexp.MustCompile(`\b(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}\b`)
 	// Phone numbers with separators: +1 415 555 0100, (415) 555-0100,
 	// 415.555.0100. Bare digit runs are left to the card-number pass.
 	phoneRe = regexp.MustCompile(`(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)[ .-]?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b`)

@@ -3404,7 +3404,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Derives issue groups from error spans in the trace store; triage
 		// state lives in Postgres (agentsDB). Needs the eval ClickHouse conn.
 		if evalClickHouseConn != nil {
-			issuesSvc := issuepkg.NewService(evalClickHouseConn, agentsDB)
+			issuesSvc := issuepkg.NewService(evalClickHouseConn, agentsDB).WithProviderSource(gwServer)
+			if cat, ok := ctx.Value(contextkeys.CatalogService).(*catalogsvc.Service); ok && cat != nil {
+				issuesSvc.WithModelCatalog(cat.GetCache())
+			}
 			// The timeline names people from their user ids, read from the
 			// platform DB (everstack.users and organization_members) that
 			// the session check uses, never from what a request claims.

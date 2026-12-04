@@ -2,6 +2,7 @@ package issues
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -374,6 +375,113 @@ func TestCHStore_ClickHouse(t *testing.T) {
 		!other[0].FirstSeen.Equal(t0.Add(-72*time.Hour)) {
 		t.Fatalf("t2 groups %+v err %v", other, err)
 	}
+	// Exercise diagnosis facts against both sides of the UNION, with an older
+	// previous-window row that must not affect the homogeneity guard.
+	for _, sdk := range []bool{false, true} {
+		branch := "native"
+		if sdk {
+			branch = "sdk"
+		}
+		t.Run("diagnosis facts "+branch, func(t *testing.T) {
+			tenant := "diagnosis-" + branch
+			write := func(ts time.Time, id, msg, model string, attrs map[string]string) {
+				t.Helper()
+				if !sdk {
+					attrs["llm.model"] = model
+					span(ts, "facts-"+branch, id, "agent", "provider.openai.chat", tenant, "STATUS_CODE_ERROR", msg, attrs)
+					return
+				}
+				metadata, e := json.Marshal(attrs)
+				if e != nil {
+					t.Fatal(e)
+				}
+				b, e := conn.PrepareBatch(ctx, `INSERT INTO otel_custom_observations
+      (TenantId, ObservationId, TraceId, ParentObservationId, Name, StartTime, Duration, Level, StatusMessage, Model, Metadata)`)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = b.Append(tenant, id, "facts-"+branch, "", "provider.openai.chat", ts, uint64(0), "ERROR", msg, model, string(metadata)); e != nil {
+					t.Fatal(e)
+				}
+				if e = b.Send(); e != nil {
+					t.Fatal(e)
+				}
+			}
+			oldMsg := "openai returned 429: diagnosis fact failure 1 (code=rate_limit_exceeded)"
+			latestMsg := "openai returned 500: diagnosis fact failure 2 (code=rate_limit_exceeded)"
+			old := map[string]string{"llm.provider": "older-provider", "http.status_code": "403", "error.type": "older-type", "error.retryable": "false"}
+			write(t0.Add(-time.Hour), "prev", "openai returned 400: diagnosis fact failure 0 (code=rate_limit_exceeded)", "prev-model", old)
+			write(t0.Add(time.Minute), "old", oldMsg, "old-model", old)
+			write(t0.Add(2*time.Minute), "latest", latestMsg, "latest-model", map[string]string{"llm.provider": "openai", "http.response.status_code": "503", "error.type": "latest-type", "error.retryable": "true", "provider.api_key_name": "key-latest"})
+			overloaded := `anthropic chat error: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`
+			auth := `anthropic chat error: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`
+			write(t0.Add(3*time.Minute), "json-old", overloaded, "claude", map[string]string{"http.status_code": "529"})
+			write(t0.Add(4*time.Minute), "json-new", auth, "claude", map[string]string{"http.status_code": "401"})
+			// Identical body type/status and normalized signature, but different
+			// messages: text-keyed rules must not describe the entire group.
+			contextMsg := `LLM call failed: anthropic chat error: {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}`
+			parameterMsg := `LLM call failed: anthropic chat error: {"type":"error","error":{"type":"invalid_request_error","message":"unsupported parameter temperature"}}`
+			write(t0.Add(5*time.Minute), "text-old", parameterMsg, "claude", map[string]string{})
+			write(t0.Add(6*time.Minute), "text-new", contextMsg, "claude", map[string]string{})
+			googleAuth := `google error: {"error":{"code":401,"status":"UNAUTHENTICATED","message":"invalid key"}}`
+			googleQuota := `google error: {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"quota exhausted, retry in 30 seconds"}}`
+			write(t0.Add(7*time.Minute), "google-old", googleAuth, "gemini", map[string]string{})
+			write(t0.Add(8*time.Minute), "google-new", googleQuota, "gemini", map[string]string{})
+
+			got, e := store.ListIssues(ctx, tenant, q)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if len(got) != 4 {
+				t.Fatalf("want 4 groups, got %+v", got)
+			}
+			for _, a := range got {
+				if a.Title == latestMsg {
+					if a.Provider != "openai" || a.Model != "latest-model" || a.Where != "provider.openai.chat" || a.HTTPStatus != "503" || a.ErrorType != "latest-type" || a.Retryable != "true" || a.UniqueStatuses != 2 || a.UniqueErrorTypes != 1 || a.Count != 2 {
+						t.Fatalf("latest facts: %+v", a)
+					}
+				} else if a.Title == auth {
+					if a.UniqueStatuses != 2 || a.UniqueErrorTypes != 2 {
+						t.Fatalf("mixed JSON facts: %+v", a)
+					}
+				} else if a.Title == contextMsg {
+					if a.UniqueStatuses != 1 || a.UniqueErrorTypes != 1 || a.UniqueMessages != 2 {
+						t.Fatalf("mixed Anthropic messages: %+v", a)
+					}
+				} else if a.Title == googleQuota {
+					if a.UniqueStatuses != 2 || a.UniqueErrorTypes != 2 || a.UniqueMessages != 2 {
+						t.Fatalf("mixed Google facts: %+v", a)
+					}
+
+				} else {
+					t.Fatalf("wrong latest title: %+v", a)
+				}
+				if d := Diagnose(issueDiagnosisInput(mergeIssue(a, nil)), nil); d != nil {
+					t.Fatalf("mixed group diagnosed: %+v", d)
+				}
+			}
+			if !sdk {
+				span(t0, "facts-"+branch, "agent", "", "agent.session", tenant, "STATUS_CODE_OK", "", map[string]string{"agent.id": "agent-id", "agent.name": "Agent Name"})
+				crumbs, e := store.Breadcrumbs(ctx, tenant, "facts-"+branch)
+				if e != nil {
+					t.Fatal(e)
+				}
+				seenAgent, seenKey := false, false
+				for _, c := range crumbs {
+					if c.SpanID == "agent" {
+						seenAgent = c.AgentID == "agent-id" && c.AgentName == "Agent Name"
+					}
+					if c.SpanID == "latest" {
+						seenKey = c.KeyName == "key-latest"
+					}
+				}
+				if !seenAgent || !seenKey {
+					t.Fatalf("missing breadcrumb facts %+v", crumbs)
+				}
+			}
+		})
+	}
+
 }
 
 func keys(m map[string]IssueAgg) []string {

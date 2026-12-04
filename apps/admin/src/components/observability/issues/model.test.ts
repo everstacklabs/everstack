@@ -12,12 +12,17 @@ import {
   detailView,
   formatTotal,
   issuesContextSchema,
+  issuesListSchema,
+  impactComparison,
+  rebucket,
+  rowNumber,
+  shortAgo,
   listView,
   pageInfo,
   statusTabCount,
   triageActions,
-  trendSeries,
   whereLine,
+  tabKeyTarget,
 } from './model'
 
 const counts = { unresolved: 143, regressed: 2, resolved: 20, ignored: 11 }
@@ -101,27 +106,6 @@ describe('triageActions', () => {
     expect(triageActions(IssueStatus.IGNORED)).toEqual(['unignore'])
     expect(triageActions(IssueStatus.REGRESSED)).toEqual(['resolve', 'ignore'])
     expect(triageActions(IssueStatus.UNRESOLVED)).toEqual(['resolve', 'ignore'])
-  })
-})
-
-describe('trendSeries', () => {
-  const ts = (ms: number) => ({ seconds: BigInt(ms / 1000), nanos: 0 })
-  const DAY = 86_400_000
-
-  it('lays the returned points out as-is with the server interval', () => {
-    const start = Date.UTC(2026, 10, 23)
-    const trend = [0, 1, 2].map((i) => ({ timestamp: ts(start + i * DAY), count: BigInt(i * 3) }))
-    const window = { start: new Date(start + 3_600_000).toISOString(), end: new Date(start + 3 * DAY).toISOString() }
-    const out = trendSeries(trend, 'day', window)!
-    expect(out.axis.stepMs).toBe(DAY)
-    expect(out.axis.starts).toEqual([start, start + DAY, start + 2 * DAY])
-    expect(out.axis.min).toBe(start)
-    expect(out.axis.max).toBe(start + 3 * DAY)
-    expect(out.points.map((p) => p.value)).toEqual([0, 3, 6])
-  })
-
-  it('is null without points', () => {
-    expect(trendSeries([], 'hour', { start: new Date(0).toISOString(), end: new Date(1).toISOString() })).toBeNull()
   })
 })
 
@@ -252,5 +236,106 @@ describe('whereLine', () => {
   it('is empty without a span name', () => {
     expect(whereLine('card declined', '')).toBe('')
     expect(whereLine('card declined', undefined)).toBe('')
+  })
+})
+
+describe('issuesListSchema', () => {
+  it('reads the open issue on the list route only', () => {
+    expect(issuesListSchema.parse({ issue: '4d6a36d7763d6557' }).issue).toBe('4d6a36d7763d6557')
+    expect(issuesListSchema.parse({}).issue).toBeUndefined()
+    expect('issue' in issuesContextSchema.parse({ issue: '4d6a36d7763d6557' })).toBe(false)
+  })
+
+  it('never carries the open issue into another Issues page', () => {
+    const search = issuesListSchema.parse({ issue: '4d6a36d7763d6557', status: 'resolved', q: 'timeout', range: '7d' })
+    const carried = contextSearch(search)
+    expect('issue' in carried).toBe(false)
+    expect(carried).toMatchObject({ status: 'resolved', q: 'timeout', range: '7d' })
+  })
+})
+
+describe('rowNumber', () => {
+  const issue = { users: 612n, count: 8300n }
+  it('shows what the list is ordered by', () => {
+    expect(rowNumber(issue, 'users', false)).toEqual({ value: 612, unit: 'users' })
+    expect(rowNumber(issue, 'events', false)).toEqual({ value: 8300, unit: 'events' })
+    expect(rowNumber(issue, 'newest', false)).toEqual({ value: 8300, unit: 'events' })
+    expect(rowNumber(issue, 'recent', false)).toEqual({ value: 8300, unit: 'events' })
+  })
+
+  it('has no users figure when users could not be counted', () => {
+    expect(rowNumber(issue, 'users', true)).toEqual({ value: null, unit: 'users' })
+  })
+})
+
+describe('impactComparison', () => {
+  const known = { isNew: false, previousComplete: true }
+  it('draws the figure apart from the words', () => {
+    expect(impactComparison({ kind: 'up', pct: 340 }, '24h', known)).toEqual({ delta: '+340%', text: 'on the previous 24h' })
+    expect(impactComparison({ kind: 'down', pct: 35 }, '7d', known)).toEqual({ delta: '-35%', text: 'on the previous 7d' })
+  })
+
+  it('says why there is nothing to compare', () => {
+    expect(impactComparison({ kind: 'none' }, '24h', { isNew: true, previousComplete: true }).text).toBe('nothing to compare yet')
+    expect(impactComparison({ kind: 'none' }, '30d', { isNew: false, previousComplete: false }).text).toContain('30 days')
+    expect(impactComparison({ kind: 'none' }, '24h', known)).toEqual({ delta: '', text: '' })
+  })
+
+  it('words a flat window and a rise from nothing', () => {
+    expect(impactComparison({ kind: 'flat' }, '24h', known).text).toBe('the same as the previous 24h')
+    expect(impactComparison({ kind: 'from-zero' }, 'window', known).text).toBe('up from none in the previous window')
+  })
+})
+
+describe('rebucket', () => {
+  it('leaves a short series alone', () => {
+    expect(rebucket([0, 1, 0], 24)).toEqual([0, 1, 0])
+  })
+
+  it('sums a long series into equal groups, keeping the total', () => {
+    const series = Array.from({ length: 168 }, (_, i) => (i === 167 ? 5 : 1))
+    const out = rebucket(series, 24)
+    expect(out).toHaveLength(24)
+    expect(out.reduce((a, b) => a + b, 0)).toBe(172)
+    expect(out[0]).toBe(7)
+    expect(out[23]).toBe(11)
+  })
+})
+
+describe('shortAgo', () => {
+  const now = Date.UTC(2026, 11, 5, 12, 0, 0)
+  it('keeps a time to a few characters', () => {
+    expect(shortAgo(now - 20_000, now)).toBe('now')
+    expect(shortAgo(now - 2 * 60_000, now)).toBe('2m ago')
+    expect(shortAgo(now - 19 * 3_600_000, now)).toBe('19h ago')
+    expect(shortAgo(now - 6 * 86_400_000, now)).toBe('6d ago')
+  })
+
+  it('is empty without a time and never negative for a clock ahead', () => {
+    expect(shortAgo(null, now)).toBe('')
+    expect(shortAgo(0, now)).toBe('')
+    expect(shortAgo(now + 5_000, now)).toBe('now')
+  })
+})
+
+describe('tabKeyTarget', () => {
+  it('moves with the arrows and wraps at the ends', () => {
+    expect(tabKeyTarget('ArrowRight', 0, 5)).toBe(1)
+    expect(tabKeyTarget('ArrowRight', 4, 5)).toBe(0)
+    expect(tabKeyTarget('ArrowLeft', 0, 5)).toBe(4)
+    expect(tabKeyTarget('ArrowLeft', 3, 5)).toBe(2)
+  })
+
+  it('jumps with Home and End, and ignores other keys', () => {
+    expect(tabKeyTarget('Home', 3, 5)).toBe(0)
+    expect(tabKeyTarget('End', 1, 5)).toBe(4)
+    expect(tabKeyTarget('j', 1, 5)).toBeNull()
+    expect(tabKeyTarget('ArrowDown', 1, 5)).toBeNull()
+    expect(tabKeyTarget('ArrowRight', 0, 0)).toBeNull()
+  })
+
+  it('starts from the first tab when none is selected', () => {
+    expect(tabKeyTarget('ArrowRight', -1, 3)).toBe(0)
+    expect(tabKeyTarget('ArrowLeft', -1, 3)).toBe(2)
   })
 })
