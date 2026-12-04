@@ -984,20 +984,27 @@ function AiPanel({
     if (state.phase === 'writing') {
         return (
             <div className="px-2.5 pt-2 pb-2.5" aria-live="polite">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-baseline gap-2.5">
                     <span aria-hidden className="text-[12px] text-brand-main-450">
                         ✦
                     </span>
-                    <span className="text-[13px] text-brand-main-100">Writing a filter…</span>
-                    <span className="truncate text-[11.5px] text-brand-main-450">{usageNote(picked)}</span>
-                    <button
-                        type="button"
-                        className="ml-auto text-[11.5px] text-brand-main-450 outline-none hover:text-brand-main-200"
-                        onMouseDown={keep}
-                        onClick={onCancel}
-                    >
-                        esc to cancel
-                    </button>
+                    {/* Text and the usage note share one left edge, right of the icon. */}
+                    <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline gap-3">
+                            <span className="whitespace-nowrap text-[13px] text-brand-main-100">Writing a filter…</span>
+                            <button
+                                type="button"
+                                className="ml-auto shrink-0 whitespace-nowrap text-[11.5px] text-brand-main-450 outline-none hover:text-brand-main-200"
+                                onMouseDown={keep}
+                                onClick={onCancel}
+                            >
+                                esc to cancel
+                            </button>
+                        </div>
+                        <p data-slot="ai-usage-note" className="mt-0.5 truncate text-[11.5px] text-brand-main-450">
+                            {usageNote(picked)}
+                        </p>
+                    </div>
                 </div>
                 <div aria-hidden className="mt-2.5 flex gap-1.5">
                     {[88, 120, 72].map((w) => (
@@ -1061,7 +1068,7 @@ function AiPanel({
                 <button type="button" className={button(false)} onMouseDown={keep} onClick={onRetry}>
                     Try again
                 </button>
-                <span className="ml-auto text-[11.5px] text-brand-main-450">esc to dismiss</span>
+                <span className="ml-auto whitespace-nowrap text-[11.5px] text-brand-main-450">esc to dismiss</span>
             </div>
             <p data-slot="ai-usage-note" className="mt-2 truncate text-[11.5px] text-brand-main-450">
                 {picked ? `Written by ${picked.model} on your ${PROVIDER_NAMES[picked.provider.toLowerCase()] ?? picked.provider} key, using your tokens` : usageNote(picked)}
