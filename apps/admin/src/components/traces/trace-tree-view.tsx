@@ -57,6 +57,9 @@ const COST_COL = 58 + DETAIL_GUTTER
 const CONNECTOR = 'bg-[var(--es-edge-strong)]'
 const CONNECTOR_RADIUS = 6
 const CONNECTOR_GAP = 3
+/** Where a 14px chevron's stroke starts and ends inside its 16px slot, so lines meet it. */
+const CHEVRON_INSET = 4
+const CHEVRON_TIP = 3
 
 /** The name line's height, and the metadata line's under it. */
 const NAME_LINE_H = SPAN_ROW_H - 8
@@ -211,6 +214,7 @@ function SpanRow({
     laneWidth,
     indent,
     continues,
+    childrenBelow,
     cost,
     showDuration,
     showMetadata,
@@ -232,6 +236,8 @@ function SpanRow({
     indent: number
     /** continues[k]: a later visible row sits at depth k under the same ancestor. */
     continues: readonly boolean[]
+    /** The next visible row is this span's child. */
+    childrenBelow: boolean
     /** This span's cost plus its descendants'. */
     cost: number
     showDuration: boolean
@@ -287,20 +293,35 @@ function SpanRow({
                     return below ? <span key={level} aria-hidden data-guide className={cn('absolute inset-y-0 w-px', CONNECTOR)} style={{ left: x }} /> : null
                 }
                 // Into the chevron, or the icon when there is none.
-                const end = DETAIL_GUTTER + depth * indent + (hasChildren ? 1 : SPAN_INDENT + 4) - CONNECTOR_GAP
+                const end = DETAIL_GUTTER + depth * indent + (hasChildren ? CHEVRON_INSET : SPAN_INDENT + 4 - CONNECTOR_GAP)
                 const reach = Math.max(4, end - x)
+                const radius = Math.min(CONNECTOR_RADIUS, reach)
                 return (
                     <Fragment key={level}>
                         <span
                             aria-hidden
                             data-elbow
-                            className='absolute top-0 border-b border-l border-[var(--es-edge-strong)]'
-                            style={{ left: x, width: reach, height: elbowY + 0.5, borderBottomLeftRadius: Math.min(CONNECTOR_RADIUS, reach) }}
+                            className='absolute border-b border-l border-[var(--es-edge-strong)]'
+                            // With a trunk under it, draw only the corner: the edge colour is
+                            // translucent, so a full-height overlap would show a brighter line.
+                            style={{ left: x, width: reach, top: below ? elbowY - radius : 0, height: below ? radius + 0.5 : elbowY + 0.5, borderBottomLeftRadius: radius }}
                         />
-                        {below && <span aria-hidden data-guide className={cn('absolute bottom-0 w-px', CONNECTOR)} style={{ left: x, top: elbowY }} />}
+                        {/* A sibling follows: the trunk runs the full row, unbroken, and the
+                            elbow peels off it. Starting it at the elbow left a gap where the
+                            corner curves away. */}
+                        {below && <span aria-hidden data-guide className={cn('absolute inset-y-0 w-px', CONNECTOR)} style={{ left: x }} />}
                     </Fragment>
                 )
             })}
+            {/* An open parent: its children's line starts at the chevron's tip. */}
+            {childrenBelow && (
+                <span
+                    aria-hidden
+                    data-guide
+                    className={cn('absolute bottom-0 w-px', CONNECTOR)}
+                    style={{ left: DETAIL_GUTTER + depth * indent + SPAN_INDENT / 2, top: elbowY + CHEVRON_TIP }}
+                />
+            )}
 
             <div
                 data-slot='span-name'
@@ -582,6 +603,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
                                     laneWidth={laneWidth}
                                     indent={indent}
                                     continues={continues[item.index] ?? []}
+                                    childrenBelow={(rows[item.index + 1]?.depth ?? -1) > row.depth}
                                     cost={costs.get(row.spanId) ?? 0}
                                     showDuration={showDuration}
                                     showMetadata={showMetadata}
