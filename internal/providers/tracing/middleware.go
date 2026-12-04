@@ -127,6 +127,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	// Start child span for provider call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	// Propagate tenant.id to provider span for metrics aggregation
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
@@ -305,6 +306,7 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	// Start child span for provider stream call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	// Propagate tenant.id to provider span for metrics aggregation
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
@@ -549,6 +551,7 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	// Start child span for provider embedding call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
 		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))

@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/everstacklabs/everstack/internal/lib/outboundguard"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -58,6 +59,9 @@ var (
 		"no ec2 imds role", "failed to refresh cached credentials",
 		"api key not provided", "could not find default credentials",
 		"missing credentials",
+		// Configuration the caller owns: a base URL that cannot work, our
+		// own spend limit on their key.
+		"base_url must", "spend limit",
 	}
 )
 
@@ -71,15 +75,28 @@ func ErrorOrigin(ctx context.Context, err error, callbackFailed bool) string {
 	if callbackFailed {
 		return OriginCaller
 	}
-	if ctx != nil && ctx.Err() != nil {
-		// The caller cancelled or its own deadline passed. A gateway-side
-		// upstream timeout uses the HTTP client's timeout, not this context.
-		return OriginCaller
+	if ctx != nil {
+		switch ctxErr := ctx.Err(); {
+		case errors.Is(ctxErr, context.Canceled):
+			// The client went away (cancellation reaches the attempt
+			// context from the inbound request).
+			return OriginCaller
+		case errors.Is(ctxErr, context.DeadlineExceeded):
+			// The gateway's own step or first-byte timeout fired: the
+			// provider did not answer in time. A client-set deadline lands
+			// here too; it is rare and a slow provider is the likelier cause.
+			return OriginProvider
+		}
 	}
 	if errors.Is(err, context.Canceled) {
 		return OriginCaller
 	}
 	if status, ok := upstreamStatus(err); ok {
+		return statusOrigin(status)
+	}
+	// Adapters that fold the response body into a plain error lose the
+	// status; the instrumented transport recorded it on the way in.
+	if status := attrs.UpstreamStatusFrom(ctx); status >= 400 {
 		return statusOrigin(status)
 	}
 	if errors.Is(err, outboundguard.ErrBlocked) || errors.Is(err, outboundguard.ErrRedirect) {

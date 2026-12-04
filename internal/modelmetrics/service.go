@@ -136,8 +136,13 @@ type BreakdownQuery struct {
 // Metrics is the additive representation stored in the internal hourly fact
 // table. Ratios and averages are derived only after aggregation.
 type Metrics struct {
-	Requests             uint64
-	Errors               uint64
+	Requests uint64
+	Errors   uint64
+	// ProviderErrors and CallerErrors split Errors by whose fault the
+	// failure was; the rest of Errors had no evidence either way. See
+	// internal/providers/tracing/error_origin.go.
+	ProviderErrors       uint64
+	CallerErrors         uint64
 	InputTokens          uint64
 	OutputTokens         uint64
 	ReasoningTokens      uint64
@@ -328,6 +333,18 @@ type PublicMetrics struct {
 	AvgTTFTMS        *float64 `json:"avg_ttft_ms,omitempty"`
 	AvgThroughputTPS *float64 `json:"avg_throughput_tps,omitempty"`
 	SuccessRate      float64  `json:"success_rate"`
+	// ProviderErrors are failures the provider caused (5xx, overload, a cut
+	// stream, a timeout). CallerErrors are the caller's own (bad key, bad
+	// request, their rate limit, a client that left). UnclassifiedErrors
+	// had no evidence either way.
+	ProviderErrors     uint64 `json:"provider_errors"`
+	CallerErrors       uint64 `json:"caller_errors"`
+	UnclassifiedErrors uint64 `json:"unclassified_errors"`
+	// Uptime is the share of judged requests the provider served:
+	// successes / (successes + provider errors). Caller errors and
+	// unclassified errors are not judged. Nil when nothing was judged, which
+	// is not the same as down.
+	Uptime *float64 `json:"uptime,omitempty"`
 }
 
 type Point struct {
@@ -490,6 +507,7 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 			float64(cumulativeSuccesses),
 			float64(cumulative.Requests),
 		)
+		cumulativePublic.Uptime = uptimeOf(cumulativeSuccesses, cumulative.ProviderErrors)
 		result.Points = append(result.Points, Point{
 			Timestamp:  bucket.Period.UTC(),
 			Increment:  increment,
@@ -943,6 +961,8 @@ func addMetrics(a, b Metrics) Metrics {
 	return Metrics{
 		Requests:             a.Requests + b.Requests,
 		Errors:               a.Errors + b.Errors,
+		ProviderErrors:       a.ProviderErrors + b.ProviderErrors,
+		CallerErrors:         a.CallerErrors + b.CallerErrors,
 		InputTokens:          a.InputTokens + b.InputTokens,
 		OutputTokens:         a.OutputTokens + b.OutputTokens,
 		ReasoningTokens:      a.ReasoningTokens + b.ReasoningTokens,
@@ -990,7 +1010,32 @@ func derivePublicMetrics(metrics Metrics) PublicMetrics {
 		AvgTTFTMS:                avgTTFT,
 		AvgThroughputTPS:         avgThroughput,
 		SuccessRate:              safeRatio(float64(successes), float64(metrics.Requests)),
+		ProviderErrors:           metrics.ProviderErrors,
+		CallerErrors:             metrics.CallerErrors,
+		UnclassifiedErrors:       unclassifiedErrors(metrics),
+		Uptime:                   uptimeOf(successes, metrics.ProviderErrors),
 	}
+}
+
+// unclassifiedErrors is the part of Errors with no origin. The fact table
+// writes all three counts from the same span, so the split never exceeds the
+// total; the clamp only guards against a hand-edited row.
+func unclassifiedErrors(metrics Metrics) uint64 {
+	classified := metrics.ProviderErrors + metrics.CallerErrors
+	if classified >= metrics.Errors {
+		return 0
+	}
+	return metrics.Errors - classified
+}
+
+// uptimeOf is successes over the requests the provider can be judged on.
+func uptimeOf(successes, providerErrors uint64) *float64 {
+	judged := successes + providerErrors
+	if judged == 0 {
+		return nil
+	}
+	value := float64(successes) / float64(judged)
+	return &value
 }
 
 // streamAverages derives the two streaming-only averages, or nil for either

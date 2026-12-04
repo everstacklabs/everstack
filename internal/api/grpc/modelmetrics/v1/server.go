@@ -268,9 +268,15 @@ func metricValuesProto(values modelmetrics.PublicMetrics) *modelmetricspb.Public
 		// straight through so a suppressed figure is omitted from the JSON
 		// instead of being flattened to a zero the client would read as a
 		// measurement.
-		AvgTtftMs:        values.AvgTTFTMS,
-		AvgThroughputTps: values.AvgThroughputTPS,
-		SuccessRate:      values.SuccessRate,
+		AvgTtftMs:          values.AvgTTFTMS,
+		AvgThroughputTps:   values.AvgThroughputTPS,
+		SuccessRate:        values.SuccessRate,
+		ProviderErrors:     values.ProviderErrors,
+		CallerErrors:       values.CallerErrors,
+		UnclassifiedErrors: values.UnclassifiedErrors,
+		// Uptime is optional on the wire for the same reason: nothing judged
+		// is not the same as down.
+		Uptime: values.Uptime,
 	}
 }
 

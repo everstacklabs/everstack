@@ -33,6 +33,18 @@ message PublicMetricValues {
   optional double avg_ttft_ms = 13;
   optional double avg_throughput_tps = 14;
   double success_rate = 15;
+  // Failures split by whose fault they were. provider_errors: 5xx, overload,
+  // a cut stream, an upstream timeout. caller_errors: bad key, bad request,
+  // the caller's own rate limit, a client that left. unclassified_errors: no
+  // evidence either way. They add up to errors.
+  uint64 provider_errors = 16;
+  uint64 caller_errors = 17;
+  uint64 unclassified_errors = 18;
+  // successes / (successes + provider_errors): the share of requests the
+  // provider could be judged on that it served. Unset when nothing was
+  // judged, which is not the same as down. Only calls to a provider's
+  // official API count toward any public metric.
+  optional double uptime = 19;
 }
 
 message PublicMetricPoint {

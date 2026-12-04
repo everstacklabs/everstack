@@ -21,6 +21,8 @@ func TestOrigin(t *testing.T) {
 		{"webhook catcher", "https://webhook.site/abc/chat/completions", openai, custom},
 		{"loopback", "http://127.0.0.1:8080", openai, custom},
 		{"metadata address", "http://169.254.169.254/v1", openai, custom},
+		{"userinfo trick", "https://api.openai.com@evil.example/v1", openai, custom},
+		{"regional official host", "https://eu.api.openai.com/v1", openai, official},
 		{"lookalike", "https://api.openai.com.evil.example", openai, custom},
 		{"suffix without a dot", "https://notopenai.com", openai, custom},
 		{"aggregator", "https://openrouter.ai/api/v1", openai, custom},

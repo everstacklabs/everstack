@@ -5,14 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/outboundguard"
 	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
+
+type statusTransport int
+
+func (s statusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: int(s), Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+}
 
 type timeoutError struct{}
 
@@ -25,6 +34,18 @@ func TestErrorOrigin(t *testing.T) {
 	live := context.Background()
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
+	timedOut, stop := context.WithTimeout(context.Background(), 0)
+	defer stop()
+	<-timedOut.Done()
+	recorded := func(status int) context.Context {
+		ctx, _ := attrs.WithUpstreamStatus(context.Background())
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example", nil)
+		transport := attrs.NewInstrumentedTransport(statusTransport(status), "gemini")
+		if resp, err := transport.RoundTrip(req); err == nil {
+			resp.Body.Close()
+		}
+		return ctx
+	}
 
 	for _, tc := range []struct {
 		name     string
@@ -36,6 +57,10 @@ func TestErrorOrigin(t *testing.T) {
 		{"no error", live, nil, false, ""},
 		{"client refused a chunk", live, errors.New("write: broken pipe"), true, OriginCaller},
 		{"caller cancelled", cancelled, errors.New("anything"), false, OriginCaller},
+		{"gateway step timeout: the provider hung", timedOut, errors.New("anything"), false, OriginProvider},
+		{"gemini 503 folded into text", recorded(503), errors.New(`google error: {"error":{"status":"UNAVAILABLE"}}`), false, OriginProvider},
+		{"gemini 400 folded into text", recorded(400), errors.New(`google error: {"error":{"status":"INVALID_ARGUMENT"}}`), false, OriginCaller},
+		{"200 then a bad body", recorded(200), errors.New("invalid character 'T' looking for beginning of value"), false, OriginUnknown},
 		{"bad key", live, gw.NewUpstreamError("openai", 401, []byte(`{"error":{"message":"Incorrect API key"}}`)), false, OriginCaller},
 		{"rate limited on their key", live, gw.NewUpstreamError("openai", 429, nil), false, OriginCaller},
 		{"bad request", live, gw.NewUpstreamError("openai", 400, nil), false, OriginCaller},
@@ -51,6 +76,7 @@ func TestErrorOrigin(t *testing.T) {
 		{"stream cut", live, fmt.Errorf("read: %w", io.ErrUnexpectedEOF), false, OriginProvider},
 		{"upstream timeout", live, fmt.Errorf("Post: %w", timeoutError{}), false, OriginProvider},
 		{"gateway deadline", live, fmt.Errorf("Post: %w", context.DeadlineExceeded), false, OriginProvider},
+		{"unusable base url", live, errors.New(`vertex-ai base_url must be a concrete Vertex AI project/location root, got ""`), false, OriginCaller},
 		{"undecodable 200", live, errors.New("invalid character 'T' looking for beginning of value"), false, OriginUnknown},
 	} {
 		if got := ErrorOrigin(tc.ctx, tc.err, tc.callback); got != tc.want {
