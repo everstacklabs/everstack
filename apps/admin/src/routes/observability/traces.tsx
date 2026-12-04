@@ -502,6 +502,21 @@ function Traces() {
         : { live: 'true', range: '15m', from: undefined, to: undefined },
     )
 
+  // AI-written filters may map words onto the model and provider ids of the
+  // loaded traces. Only those typed columns: never users, sessions, tags,
+  // names, metadata or content. Read at generate time, so a ref keeps it fresh.
+  const tracesRef = useRef(traces)
+  tracesRef.current = traces
+  const aiFilters = useMemo(
+    () => ({
+      context: () => ({
+        models: tracesRef.current.flatMap((t) => [t.requestedModel, t.servedModel, t.llmModel]),
+        providers: tracesRef.current.map((t) => t.provider),
+      }),
+    }),
+    [],
+  )
+
   return (
     <TooltipProvider>
       <div
@@ -538,6 +553,7 @@ function Traces() {
           navigate={navigate}
           placeholder="Filter traces: status:error, duration>2s, model:gpt-4o, or any text"
           quickFilters={QUICK_FILTERS}
+          aiFilters={aiFilters}
         />
         {timelineOpen && (
           <LogTimeline

@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { Code2, Search, X } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import { EsqlEditor } from './esql-editor'
 import { useEsqlQueriesStore } from '@/stores/esql-queries-store'
+import { filterCompletion, getFilterModel } from '@/server/filter-assistant'
+import { isPlainWords, MAX_REQUEST_CHARS, writeFilter, type AiFilterContext } from '@/utils/esql/ai-filter'
 import {
     clearedEsqlParams,
+    describeEsql,
     esqlFromLegacyParams,
     ESQL_FIELDS,
     esqlToSearchParams,
@@ -74,6 +79,24 @@ type Suggestion =
     | { kind: 'preset'; id: PresetId; label: string }
     | { kind: 'field'; field: EsqlField; group: string }
 
+/** A menu row: a suggestion, or one of the AI-written-filter rows around them. */
+type MenuItem = Suggestion | { kind: 'ai' } | { kind: 'text-search' }
+
+/** AI-written filter flow: plain words -> model -> parsed preview -> apply. */
+type AiState =
+    | { phase: 'idle' }
+    | { phase: 'writing'; text: string }
+    | { phase: 'preview'; text: string; esql: string; query: EsqlQuery }
+    | { phase: 'failed'; text: string; message: string }
+
+const AI_MODEL_KEY = ['filter-assistant-model'] as const
+const PROVIDERS_HREF = '/vault/llm-providers'
+
+// Neutral control surfaces from the console, shared by the AI preview.
+const CONTROL = 'bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)]'
+const PRESSED = 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
+const KBD = 'rounded bg-[var(--es-control-bg)] px-1 py-px font-sans text-[10.5px] text-brand-main-450 shadow-[0_0_0_0.5px_var(--es-edge)]'
+
 function currentFragment(draft: string): string {
     const m = draft.match(/(\S*)$/)
     return m ? m[1] : ''
@@ -140,6 +163,7 @@ export function EsqlFilterBar({
     className,
     variant = 'boxed',
     quickFilters = [],
+    aiFilters,
 }: {
     search: Record<string, any>
     navigate: (options: any) => void
@@ -149,6 +173,12 @@ export function EsqlFilterBar({
     variant?: 'boxed' | 'row'
     /** Presets offered as one-click toggles at the end of the row. */
     quickFilters?: PresetId[]
+    /**
+     * Offer "Write a filter for …" when the draft is plain words. `context`
+     * returns the model/provider ids the model may map words onto; it is read
+     * at generate time only.
+     */
+    aiFilters?: { context?: () => AiFilterContext }
 }) {
     const row = variant === 'row'
     const [draft, setDraft] = useState('')
@@ -159,6 +189,8 @@ export function EsqlFilterBar({
     const [error, setError] = useState<string | null>(null)
     const [suggestion, setSuggestion] = useState<string | null>(null)
     const inputRef = useRef<HTMLInputElement>(null)
+    // The bar and its menu: a pointerdown outside it dismisses the AI panel.
+    const rootRef = useRef<HTMLDivElement>(null)
     // Set while Escape is backing out, so the blur handler doesn't re-commit.
     const escapingRef = useRef(false)
     // Committed query comes from the canonical `?q=` ESQL string when present
@@ -194,6 +226,120 @@ export function EsqlFilterBar({
         )
         return [...presets, ...fields]
     }, [open, draft, onToolbar])
+
+    // ── AI-written filters ────────────────────────────────────────────────
+    const queryClient = useQueryClient()
+    const [ai, setAi] = useState<AiState>({ phase: 'idle' })
+    // Read by the blur timeout, which closes over a stale render.
+    const aiRef = useRef(ai)
+    aiRef.current = ai
+    const abortRef = useRef<AbortController | null>(null)
+    const runRef = useRef(0)
+    const plainWords = !!aiFilters && isPlainWords(draft)
+    // Fetched lazily (first time plain words show up) and cached; never per keystroke.
+    const modelQuery = useQuery({
+        queryKey: AI_MODEL_KEY,
+        queryFn: getFilterModel,
+        enabled: plainWords && open,
+        staleTime: 5 * 60_000,
+        retry: false,
+    })
+    // Only a successful, empty model list means "no provider". A failed lookup
+    // keeps the row; generating then falls back to text search.
+    const noProvider = modelQuery.isSuccess && modelQuery.data === null
+    const showAiRow = plainWords && open && ai.phase === 'idle'
+
+    // While the AI panel is up, only the panel is visible, so nothing in the
+    // suggestion list is navigable.
+    const items: MenuItem[] = useMemo(() => {
+        if (ai.phase !== 'idle') return []
+        if (!showAiRow) return suggestions
+        return [...(noProvider ? [] : [{ kind: 'ai' } as const]), ...suggestions, { kind: 'text-search' }]
+    }, [ai.phase, showAiRow, noProvider, suggestions])
+    // The model sees at most MAX_REQUEST_CHARS; the row and preview say so.
+    const aiText = draft.trim().slice(0, MAX_REQUEST_CHARS)
+    const aiTruncated = draft.trim().length > MAX_REQUEST_CHARS
+    const suggestionOffset = items[0]?.kind === 'ai' ? 1 : 0
+
+    const cancelAi = () => {
+        runRef.current += 1
+        abortRef.current?.abort()
+        abortRef.current = null
+        setAi({ phase: 'idle' })
+    }
+
+    // Abort an in-flight completion when the bar unmounts.
+    useEffect(() => () => abortRef.current?.abort(), [])
+
+    const generate = async () => {
+        const text = aiText
+        if (!aiFilters || !isPlainWords(text) || noProvider) return
+        abortRef.current?.abort()
+        const controller = new AbortController()
+        abortRef.current = controller
+        const run = ++runRef.current
+        const stale = () => run !== runRef.current || controller.signal.aborted
+        setAi({ phase: 'writing', text })
+        setOpen(true)
+        setActive(-1)
+        try {
+            const picked =
+                modelQuery.data !== undefined
+                    ? modelQuery.data
+                    : await queryClient.fetchQuery({ queryKey: AI_MODEL_KEY, queryFn: getFilterModel, staleTime: 5 * 60_000 })
+            if (stale()) return
+            if (!picked) {
+                setAi({ phase: 'failed', text, message: 'Writing filters needs a connected model provider.' })
+                return
+            }
+            const result = await writeFilter({
+                text,
+                complete: filterCompletion(picked.model),
+                context: aiFilters.context?.(),
+                signal: controller.signal,
+            })
+            if (stale()) return
+            setAi(
+                result.ok
+                    ? { phase: 'preview', text, esql: result.esql, query: result.query }
+                    : { phase: 'failed', text, message: 'Couldn’t write a filter for that' },
+            )
+        } catch {
+            if (stale()) return
+            setAi({ phase: 'failed', text, message: 'Couldn’t reach the model' })
+        } finally {
+            if (abortRef.current === controller) abortRef.current = null
+        }
+    }
+
+    // While the AI panel is up, Escape works even after focus left the bar.
+    const aiBusy = ai.phase !== 'idle'
+    useEffect(() => {
+        if (!aiBusy) return
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || document.activeElement === inputRef.current) return
+            e.preventDefault()
+            cancelAi()
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [aiBusy])
+
+    // A pointerdown outside the bar and its menu dismisses the AI panel (and
+    // cancels a write in flight). It never commits the draft.
+    useEffect(() => {
+        if (!aiBusy) return
+        const onPointerDown = (e: PointerEvent) => {
+            if (rootRef.current?.contains(e.target as Node)) return
+            // This pointerdown is about to blur the input; like Escape, mark that
+            // blur as handled so it doesn't commit the plain words as text.
+            if (document.activeElement === inputRef.current) escapingRef.current = true
+            cancelAi()
+            setOpen(false)
+        }
+        document.addEventListener('pointerdown', onPointerDown)
+        return () => document.removeEventListener('pointerdown', onPointerDown)
+    }, [aiBusy])
 
     // Reset highlight to "none" as the draft/menu changes — no preselection.
     useEffect(() => setActive(-1), [draft, open])
@@ -236,8 +382,44 @@ export function EsqlFilterBar({
     }
 
     const commitDraft = () => {
+        // Any commit ends an AI attempt (e.g. Enter on the failed panel).
+        setAi({ phase: 'idle' })
         const merged = [serializeEsql(committed), draft].filter((s) => s.trim()).join(' ')
         if (apply(merged)) setDraft('')
+    }
+
+    /** Commit the previewed filter in place of the plain-words draft. */
+    const applyAi = () => {
+        if (ai.phase !== 'preview') return
+        const merged = [serializeEsql(committed), ai.esql].filter((x) => x.trim()).join(' ')
+        setAi({ phase: 'idle' })
+        if (apply(merged)) {
+            setDraft('')
+            setOpen(false)
+        }
+        inputRef.current?.focus()
+    }
+
+    /** Put the previewed filter in the draft for tweaking. */
+    const editAi = () => {
+        if (ai.phase !== 'preview') return
+        setDraft(`${ai.esql} `)
+        setAi({ phase: 'idle' })
+        setOpen(true)
+        requestAnimationFrame(() => inputRef.current?.focus())
+    }
+
+    /** The plain-words fallback: run the draft exactly as Enter does today. */
+    const searchText = () => {
+        setAi({ phase: 'idle' })
+        commitDraft()
+        setOpen(false)
+    }
+
+    const chooseItem = (item: MenuItem) => {
+        if (item.kind === 'ai') void generate()
+        else if (item.kind === 'text-search') searchText()
+        else chooseSuggestion(item)
     }
 
     const removeChip = (index: number) => {
@@ -254,6 +436,7 @@ export function EsqlFilterBar({
     }
 
     const clearAll = () => {
+        cancelAi()
         apply('')
         setDraft('')
         inputRef.current?.focus()
@@ -274,7 +457,7 @@ export function EsqlFilterBar({
     const hasContent = chips.length > 0 || draft.length > 0
 
     return (
-        <div className={cn('relative', row && 'shrink-0 border-b border-[var(--es-edge)]', className)}>
+        <div ref={rootRef} className={cn('relative', row && 'shrink-0 border-b border-[var(--es-edge)]', className)}>
             <div
                 className={cn(
                     row
@@ -336,17 +519,62 @@ export function EsqlFilterBar({
                     ref={inputRef}
                     value={draft}
                     onChange={(e) => {
+                        if (ai.phase !== 'idle') cancelAi()
                         setDraft(e.target.value)
                         setOpen(true)
                         if (error) setError(null)
                     }}
                     onFocus={() => setOpen(true)}
                     onKeyDown={(e) => {
-                        if (open && suggestions.length > 0) {
+                        if (ai.phase === 'writing') {
+                            // Typing cancels via onChange; Enter/Tab do nothing mid-write.
+                            if (e.key === 'Escape') {
+                                e.preventDefault()
+                                cancelAi()
+                            } else if (e.key === 'Enter' || e.key === 'Tab') {
+                                e.preventDefault()
+                            }
+                            return
+                        }
+                        if (ai.phase === 'preview') {
+                            if (e.key === 'Enter') {
+                                e.preventDefault()
+                                applyAi()
+                                return
+                            }
+                            if (e.key === 'Tab') {
+                                e.preventDefault()
+                                editAi()
+                                return
+                            }
+                            if (e.key === 'Escape') {
+                                e.preventDefault()
+                                cancelAi()
+                                return
+                            }
+                        }
+                        if (ai.phase === 'failed') {
+                            if (e.key === 'Escape') {
+                                e.preventDefault()
+                                cancelAi()
+                                return
+                            }
+                            // Suggestions are hidden behind the panel: don't move or pick them.
+                            if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Tab') {
+                                e.preventDefault()
+                                return
+                            }
+                        }
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && plainWords && !noProvider) {
+                            e.preventDefault()
+                            void generate()
+                            return
+                        }
+                        if (open && items.length > 0) {
                             if (e.key === 'ArrowDown') {
                                 e.preventDefault()
                                 // From -1 (none) step into the list; stop at the end.
-                                setActive((a) => Math.min(a + 1, suggestions.length - 1))
+                                setActive((a) => Math.min(a + 1, items.length - 1))
                                 return
                             }
                             if (e.key === 'ArrowUp') {
@@ -355,10 +583,16 @@ export function EsqlFilterBar({
                                 setActive((a) => Math.max(a - 1, -1))
                                 return
                             }
-                            if (e.key === 'Tab') {
-                                // Tab completes the highlighted item, or the top match.
+                            if (e.key === 'Tab' && suggestions.length > 0 && ai.phase === 'idle') {
+                                // Tab completes the highlighted suggestion, or the top
+                                // match; it never lands on the generate row.
                                 e.preventDefault()
-                                chooseSuggestion(suggestions[active >= 0 ? active : 0])
+                                const highlighted = items[active]
+                                const pick =
+                                    highlighted && highlighted.kind !== 'ai' && highlighted.kind !== 'text-search'
+                                        ? highlighted
+                                        : suggestions[0]
+                                chooseSuggestion(pick)
                                 return
                             }
                         }
@@ -366,8 +600,8 @@ export function EsqlFilterBar({
                             e.preventDefault()
                             // Only take a suggestion when one is highlighted; otherwise
                             // Enter runs exactly what was typed.
-                            if (open && active >= 0 && suggestions[active]) {
-                                chooseSuggestion(suggestions[active])
+                            if (open && active >= 0 && items[active]) {
+                                chooseItem(items[active])
                             } else {
                                 commitDraft()
                                 setOpen(false)
@@ -398,6 +632,11 @@ export function EsqlFilterBar({
                     }}
                     onBlur={() => {
                         window.setTimeout(() => {
+                            // Writing or previewing: keep the menu, never commit the
+                            // plain words as text behind the user's back.
+                            const phase = aiRef.current.phase
+                            if (phase === 'writing' || phase === 'preview') return
+                            if (phase === 'failed') setAi({ phase: 'idle' })
                             setOpen(false)
                             // Escape already handled this blur — don't re-commit.
                             if (escapingRef.current) {
@@ -536,15 +775,67 @@ export function EsqlFilterBar({
             )}
 
             {/* Autocomplete menu: Lenses + grouped facet families, on the console's floating surface. */}
-            {!editorOpen && open && suggestions.length > 0 && (
+            {!editorOpen && open && (ai.phase !== 'idle' || showAiRow || suggestions.length > 0) && (
                 <div
                     className={cn(
                         'absolute top-full z-30 mt-1.5 max-h-[380px] overflow-auto rounded-lg bg-[var(--es-raised-bg)] p-1 shadow-[var(--es-shadow-floating)] scrollbar-macos',
                         row ? 'left-4 w-[min(520px,calc(100%-2rem))]' : 'left-0 w-full',
                     )}
                 >
+                    {ai.phase !== 'idle' ? (
+                        <AiPanel
+                            state={ai}
+                            onCancel={cancelAi}
+                            onApply={applyAi}
+                            onEdit={editAi}
+                            onRetry={() => void generate()}
+                            onSearchText={searchText}
+                        />
+                    ) : (
+                    <>
+                    {showAiRow &&
+                        (noProvider ? (
+                            <div className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px]">
+                                <span aria-hidden className="text-[12px] text-brand-main-500">
+                                    ✦
+                                </span>
+                                <span className="truncate text-brand-main-400">
+                                    Writing filters needs a connected model provider.
+                                </span>
+                                <Link
+                                    to={PROVIDERS_HREF}
+                                    className="ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-[12.5px] text-brand-main-100 outline-none hover:bg-[var(--es-hover)]"
+                                    onMouseDown={(e) => e.preventDefault()}
+                                >
+                                    Add provider
+                                </Link>
+                            </div>
+                        ) : (
+                            // No onMouseEnter highlight here: a resting pointer plus
+                            // Enter must not call the model. CSS hover only.
+                            <button
+                                type="button"
+                                className={cn(
+                                    'flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors hover:bg-[var(--es-hover)]',
+                                    active === 0 && 'bg-[var(--es-hover)]',
+                                )}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => void generate()}
+                            >
+                                <span aria-hidden className="text-[12px] text-brand-main-450">
+                                    ✦
+                                </span>
+                                <span className="truncate text-[13px] text-brand-main-100">
+                                    Write a filter for “{aiText}”
+                                </span>
+                                {aiTruncated && (
+                                    <span className="shrink-0 text-[12px] text-brand-main-450">(first {MAX_REQUEST_CHARS} characters)</span>
+                                )}
+                                <kbd className={cn(KBD, 'ml-auto shrink-0')}>⌘↵</kbd>
+                            </button>
+                        ))}
                     {suggestions.some((s) => s.kind === 'preset') && (
-                        <div className="px-2.5 pt-1.5 pb-2">
+                        <div className={cn('px-2.5 pt-1.5 pb-2', showAiRow && 'mt-1 border-t border-[var(--es-edge)]')}>
                             <div className={MENU_LABEL}>Lenses</div>
                             <div className="flex flex-wrap gap-1">
                                 {suggestions.map((s, i) =>
@@ -554,12 +845,12 @@ export function EsqlFilterBar({
                                             type="button"
                                             className={cn(
                                                 'h-7 rounded-md px-2.5 text-[13px] whitespace-nowrap outline-none transition-colors',
-                                                i === active
+                                                i + suggestionOffset === active
                                                     ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
                                                     : 'bg-[var(--es-control-bg)] text-brand-main-200 shadow-[inset_0_0_0_0.5px_var(--es-edge)]',
                                             )}
                                             onMouseDown={(e) => e.preventDefault()}
-                                            onMouseEnter={() => setActive(i)}
+                                            onMouseEnter={() => setActive(i + suggestionOffset)}
                                             onClick={() => chooseSuggestion(s)}
                                         >
                                             {s.label}
@@ -575,7 +866,7 @@ export function EsqlFilterBar({
                             .filter(({ s }) => s.kind === 'field' && s.group === fam.label)
                         if (rows.length === 0) return null
                         return (
-                            <div key={fam.label} className={cn('pb-1', (f > 0 || suggestions.some((s) => s.kind === 'preset')) && 'border-t border-[var(--es-edge)] pt-1')}>
+                            <div key={fam.label} className={cn('pb-1', (f > 0 || showAiRow || suggestions.some((s) => s.kind === 'preset')) && 'border-t border-[var(--es-edge)] pt-1')}>
                                 <div className={cn(MENU_LABEL, 'px-2.5 pt-1.5')}>{fam.label}</div>
                                 {rows.map(({ s, i }) =>
                                     s.kind === 'field' ? (
@@ -584,10 +875,10 @@ export function EsqlFilterBar({
                                             type="button"
                                             className={cn(
                                                 'flex h-8 w-full items-center gap-3 rounded-md px-2.5 text-left outline-none transition-colors',
-                                                i === active && 'bg-[var(--es-hover)]',
+                                                i + suggestionOffset === active && 'bg-[var(--es-hover)]',
                                             )}
                                             onMouseDown={(e) => e.preventDefault()}
-                                            onMouseEnter={() => setActive(i)}
+                                            onMouseEnter={() => setActive(i + suggestionOffset)}
                                             onClick={() => chooseSuggestion(s)}
                                         >
                                             <span className="truncate text-[13px] text-brand-main-100">{s.field.label}</span>
@@ -601,6 +892,26 @@ export function EsqlFilterBar({
                             </div>
                         )
                     })}
+                    {showAiRow && (
+                        <div className="mt-1 border-t border-[var(--es-edge)] pt-1">
+                            <button
+                                type="button"
+                                className={cn(
+                                    'flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors',
+                                    active === items.length - 1 && 'bg-[var(--es-hover)]',
+                                )}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onMouseEnter={() => setActive(items.length - 1)}
+                                onClick={searchText}
+                            >
+                                <Search aria-hidden className="size-3.5 shrink-0 text-brand-main-450" />
+                                <span className="truncate text-[13px] text-brand-main-100">Search all text instead</span>
+                                <kbd className={cn(KBD, 'ml-auto shrink-0')}>↵</kbd>
+                            </button>
+                        </div>
+                    )}
+                    </>
+                    )}
                 </div>
             )}
 
@@ -624,6 +935,115 @@ export function EsqlFilterBar({
                     )}
                 </div>
             )}
+        </div>
+    )
+}
+
+/** The menu body while a filter is being written, previewed, or has failed. */
+function AiPanel({
+    state,
+    onCancel,
+    onApply,
+    onEdit,
+    onRetry,
+    onSearchText,
+}: {
+    state: Exclude<AiState, { phase: 'idle' }>
+    onCancel: () => void
+    onApply: () => void
+    onEdit: () => void
+    onRetry: () => void
+    onSearchText: () => void
+}) {
+    const button = (pressed: boolean) =>
+        cn(
+            'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+            pressed ? PRESSED : cn(CONTROL, 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50'),
+        )
+    // Buttons keep focus in the input so the blur handler never fires.
+    const keep = (e: { preventDefault: () => void }) => e.preventDefault()
+
+    if (state.phase === 'writing') {
+        return (
+            <div className="px-2.5 pt-2 pb-2.5" aria-live="polite">
+                <div className="flex items-center gap-2.5">
+                    <span aria-hidden className="text-[12px] text-brand-main-450">
+                        ✦
+                    </span>
+                    <span className="text-[13px] text-brand-main-100">Writing a filter…</span>
+                    <button
+                        type="button"
+                        className="ml-auto text-[11.5px] text-brand-main-450 outline-none hover:text-brand-main-200"
+                        onMouseDown={keep}
+                        onClick={onCancel}
+                    >
+                        esc to cancel
+                    </button>
+                </div>
+                <div aria-hidden className="mt-2.5 flex gap-1.5">
+                    {[88, 120, 72].map((w) => (
+                        <span key={w} className={cn('h-6 animate-pulse rounded-md', CONTROL)} style={{ width: w }} />
+                    ))}
+                </div>
+            </div>
+        )
+    }
+
+    if (state.phase === 'failed') {
+        return (
+            <div className="px-2.5 pt-2 pb-2.5" aria-live="polite">
+                <div className="flex items-center gap-2.5">
+                    <span aria-hidden className="text-[12px] text-brand-main-450">
+                        ✦
+                    </span>
+                    <span className="text-[13px] text-brand-main-100">{state.message}</span>
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    <button type="button" className={button(true)} onMouseDown={keep} onClick={onSearchText}>
+                        <Search aria-hidden className="size-3.5" />
+                        Search all text instead
+                        <kbd className={KBD}>↵</kbd>
+                    </button>
+                    <button type="button" className={button(false)} onMouseDown={keep} onClick={onRetry}>
+                        Try again
+                    </button>
+                </div>
+            </div>
+        )
+    }
+
+    const tokens = state.query.nodes.map(chipToken)
+    return (
+        <div className="px-2.5 pt-1.5 pb-2.5" aria-live="polite">
+            <div className={cn(MENU_LABEL, 'truncate')}>Filter for “{state.text}”</div>
+            <div className="flex flex-wrap gap-1">
+                {tokens.map((token, i) => (
+                    <span
+                        key={`${token}-${i}`}
+                        className={cn('inline-flex h-6 items-center rounded-md px-2 font-mono text-[12px] text-brand-main-100', CONTROL)}
+                    >
+                        {token}
+                    </span>
+                ))}
+            </div>
+            <p className="mt-2 text-[12.5px] text-brand-main-300">
+                <span className="text-brand-main-450">Matches: </span>
+                {describeEsql(state.query)}
+            </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <button type="button" className={button(true)} onMouseDown={keep} onClick={onApply}>
+                    Apply
+                    <kbd className={KBD}>↵</kbd>
+                </button>
+                <button type="button" className={button(false)} onMouseDown={keep} onClick={onEdit}>
+                    Edit
+                    <kbd className={KBD}>⇥</kbd>
+                </button>
+                <button type="button" className={button(false)} onMouseDown={keep} onClick={onRetry}>
+                    Try again
+                </button>
+                <span className="ml-auto text-[11.5px] text-brand-main-450">esc to dismiss</span>
+            </div>
         </div>
     )
 }
