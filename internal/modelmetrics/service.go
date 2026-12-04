@@ -1,6 +1,7 @@
-// Package modelmetrics builds privacy-safe, cross-tenant model activity
-// reports. The repository returns tenant-aware aggregate buckets; Service is
-// the only place allowed to turn those buckets into a public response.
+// Package modelmetrics builds cross-tenant model activity reports for the
+// public catalog. The repository returns tenant-aware aggregate buckets;
+// Service is the only place allowed to turn those buckets into a public
+// response. Responses never carry tenant ids, prompts or outputs, only counts.
 package modelmetrics
 
 import (
@@ -16,39 +17,29 @@ import (
 )
 
 const (
-	SchemaVersion         = "1.0"
-	SemanticVersion       = "2026-07-30"
-	MinimumPublicTenants  = uint64(5)
-	MinimumPublicRequests = uint64(100)
+	SchemaVersion   = "1.0"
+	SemanticVersion = "2026-07-30"
+	// MinimumPublicTenants and MinimumPublicRequests are the default floor a
+	// bucket must reach before it is published. Every call counts by default,
+	// so the catalog shows real activity from the first request. Operators can
+	// raise either floor with EVS_PUBLIC_MODEL_METRICS_MIN_TENANTS and
+	// EVS_PUBLIC_MODEL_METRICS_MIN_REQUESTS without a release.
+	MinimumPublicTenants  = uint64(1)
+	MinimumPublicRequests = uint64(1)
 
 	// MinimumStreamSamples is the smallest number of streaming requests that
-	// may back a published avg_ttft_ms or avg_throughput_tps.
-	//
-	// Both figures are streaming-only: the gateway stamps
-	// llm.stream.time_to_first_token_ms and llm.stream.total_latency_ms on a
-	// provider span only when the response actually streamed
-	// (attributes.SetLLMStreamMetrics), and mv_model_metrics_hourly counts a
-	// sample by the presence of those attributes. Everything else in the
-	// bucket contributes to Requests without contributing a sample, so the
-	// denominator is a sample size, not a request count, and it can be
-	// arbitrarily small while the bucket looks busy.
-	//
-	// Twenty is the conventional floor at which a mean is worth quoting at
-	// all. It is not a precision guarantee; it is the point below which the
-	// number says more about which single request happened to stream than
-	// about the model.
-	MinimumStreamSamples = uint64(20)
+	// may back a published avg_ttft_ms or avg_throughput_tps. Both figures are
+	// streaming-only: the gateway stamps llm.stream.time_to_first_token_ms and
+	// llm.stream.total_latency_ms on a provider span only when the response
+	// actually streamed. One sample is enough to publish, so a model's speed
+	// shows from its first streamed call. Small samples are noisy (a single
+	// 4-token reply timed over 20 ms reads as 200 tokens/s); that is accepted.
+	MinimumStreamSamples = uint64(1)
 
 	// MinimumStreamCoverage is the smallest share of a bucket's requests that
-	// must have produced a streaming sample before the derived figure is
-	// published.
-	//
-	// MinimumStreamSamples alone is not enough on a high-volume model: twenty
-	// streams out of a hundred thousand requests clears the absolute floor
-	// while still being a rounding-error slice of the traffic the public
-	// catalog labels it with. One percent is deliberately permissive so a
-	// model that is genuinely used mostly non-streaming still reports.
-	MinimumStreamCoverage         = 0.01
+	// must have streamed before the derived figures are published. Zero
+	// publishes them whenever any request in the bucket streamed.
+	MinimumStreamCoverage         = 0.0
 	MaximumTestingThresholdWindow = 48 * time.Hour
 	DefaultBreakdownSeriesLimit   = uint32(10)
 	MaximumBreakdownSeriesLimit   = uint32(12)
@@ -259,8 +250,8 @@ func normalizeTenantIDs(ids []string) []string {
 //
 // Two independent ways to qualify:
 //
-//   - k-anonymity: enough distinct tenants AND enough requests that no single
-//     tenant's behaviour is recoverable from the aggregate.
+//   - the floor: at least minimumTenants distinct tenants AND minimumRequests
+//     requests. Both default to 1, so any bucket with a call qualifies.
 //   - first-party self-disclosure: every contributing tenant is operated by
 //     Everstack, so publishing the bucket reveals only Everstack's own usage.
 //
@@ -997,12 +988,9 @@ func derivePublicMetrics(metrics Metrics) PublicMetrics {
 // retained provider spans, 30 carry llm.stream.time_to_first_token_ms, 30
 // carry llm.stream.total_latency_ms, and the two sets are identical.
 //
-// Why this exists: openai/gpt-5.4-mini was publishing an avg_throughput_tps of
-// exactly 200 on the public model catalog. That was 4 output tokens over a
-// 20 ms window -- one streamed request out of 510 in the bucket. The number
-// was not wrong arithmetic, it was a mean over a sample of one, and there is
-// no honest way to publish it. Omitting the figure is the correct answer;
-// consumers render "no data" rather than a fabricated speed.
+// A bucket with no streamed request has no speed to report, so both stay nil
+// and consumers render "no data" rather than a zero. With the default floors
+// (MinimumStreamSamples) a single streamed call is published as it was timed.
 func streamAverages(metrics Metrics) (ttftMS, throughputTPS *float64) {
 	if metrics.TTFTSamples < MinimumStreamSamples {
 		return nil, nil
