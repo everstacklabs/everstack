@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/google/uuid"
 )
@@ -292,6 +293,7 @@ func EnsureIssueRules(ctx context.Context, store AlertStore, tenantID string) (i
 }
 
 func seedRules(ctx context.Context, store AlertStore, tenantID string, rules []BuiltinRule) (int32, error) {
+	ctx = WithEntitlementPass(ctx)
 	var seeded int32
 
 	for _, b := range rules {
@@ -317,6 +319,16 @@ func seedRules(ctx context.Context, store AlertStore, tenantID string, rules []B
 			DurationSeconds: b.DurationSeconds,
 			Filters:         []byte("{}"),
 			Enabled:         !b.Disabled,
+		}
+
+		if record.Enabled {
+			if err := CheckRuleCapacity(ctx, store, tenantID); err != nil {
+				var capErr *RuleCapError
+				if !errors.As(err, &capErr) {
+					return seeded, err
+				}
+				record.Enabled = false
+			}
 		}
 
 		// Concurrent seeds (two console tabs, the alerts page's own

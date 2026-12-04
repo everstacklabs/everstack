@@ -72,6 +72,7 @@ func (e *Evaluator) TestNotificationTarget(ctx context.Context, target *Notifica
 }
 
 func (e *Evaluator) evaluateAll(ctx context.Context) {
+	ctx = WithEntitlementPass(ctx)
 	rules, err := e.store.ListAllEnabledRules(ctx)
 	if err != nil {
 		logger.WithError(err).Warn("alerts: failed to list enabled rules")
@@ -95,6 +96,14 @@ func (e *Evaluator) evaluateAll(ctx context.Context) {
 			if !ok {
 				continue
 			}
+		}
+		effective, err := RuleEffective(ctx, e.store, rule)
+		if err != nil {
+			logger.WithError(err).Warn("alerts: entitlement lookup failed; skipping rule")
+			continue
+		}
+		if !effective {
+			continue
 		}
 		if err := e.evaluateRule(ctx, rule); err != nil {
 			logger.WithFields("rule", rule.Name).WithError(err).Warn("alerts: evaluation failed")

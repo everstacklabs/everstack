@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/alerts"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
@@ -139,6 +140,12 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 		Enabled:         msg.Enabled,
 	}
 
+	ctx = alerts.WithEntitlementPass(ctx)
+	if record.Enabled {
+		if err := alerts.CheckRuleCapacity(ctx, s.store, tenantID); err != nil {
+			return nil, ruleWriteError(err)
+		}
+	}
 	if err := s.store.CreateAlertRule(ctx, record, msg.TargetIds...); err != nil {
 		return nil, ruleWriteError(err)
 	}
@@ -186,6 +193,12 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
+	ctx = alerts.WithEntitlementPass(ctx)
+	if msg.Enabled != nil && *msg.Enabled && !existing.Enabled {
+		if err := alerts.CheckRuleCapacity(ctx, s.store, tenantID); err != nil {
+			return nil, ruleWriteError(err)
+		}
+	}
 	if msg.Name != nil {
 		existing.Name = *msg.Name
 	}
@@ -294,6 +307,9 @@ func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Requ
 		return nil, err
 	}
 	msg := req.Msg
+	if err := alerts.CheckTargetType(ctx, tenantID, targetTypeToString(msg.TargetType)); err != nil {
+		return nil, targetPolicyError(err)
+	}
 	if err := validateWebhookURL(msg.WebhookUrl); err != nil {
 		return nil, err
 	}
@@ -361,11 +377,16 @@ func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("notification target not found"))
 	}
 
+	targetType := existing.TargetType
+	if msg.TargetType != nil {
+		targetType = targetTypeToString(*msg.TargetType)
+	}
+	if err := alerts.CheckTargetType(ctx, tenantID, targetType); err != nil {
+		return nil, targetPolicyError(err)
+	}
+	existing.TargetType = targetType
 	if msg.Name != nil {
 		existing.Name = *msg.Name
-	}
-	if msg.TargetType != nil {
-		existing.TargetType = targetTypeToString(*msg.TargetType)
 	}
 	if msg.ChannelConfigId != nil {
 		existing.ChannelConfigID = optionalStringToNullString(msg.ChannelConfigId)
@@ -562,7 +583,21 @@ func (s *Server) eventAfterChange(ctx context.Context, id, tenantID string, chan
 	return found, nil
 }
 
+func targetPolicyError(err error) error {
+	if errors.Is(err, alerts.ErrTargetTypeUnavailable) {
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	}
+	return ruleWriteError(err)
+}
+
 func ruleWriteError(err error) error {
+	var capErr *alerts.RuleCapError
+	if errors.As(err, &capErr) {
+		return connect.NewError(connect.CodeResourceExhausted, err)
+	}
+	if errors.Is(err, enterprise.ErrPlanLookupUnavailable) {
+		return connect.NewError(connect.CodeUnavailable, errors.New("Unable to check your alert plan. Please try again."))
+	}
 	if errors.Is(err, alerts.ErrForeignTarget) {
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	}

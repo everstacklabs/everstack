@@ -37,6 +37,9 @@ func (s *PostgresStore) CreateAlertRule(ctx context.Context, rule *AlertRuleReco
 		return err
 	}
 	defer tx.Rollback()
+	if err := checkEnabledWrite(ctx, tx, rule, false, false); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, query,
 		rule.ID, rule.TenantID, rule.Name, rule.Description, rule.Category, rule.Severity, rule.BuiltinKey,
 		rule.Metric, rule.Operator, rule.Threshold, rule.DurationSeconds, rule.Filters, rule.Enabled, rule.MutedUntil,
@@ -76,6 +79,9 @@ func (s *PostgresStore) UpdateAlertRule(ctx context.Context, rule *AlertRuleReco
 		return err
 	}
 	defer tx.Rollback()
+	if err := checkEnabledWrite(ctx, tx, rule, true, false); err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx, query,
 		rule.Name, rule.Description, rule.Category, rule.Severity,
 		rule.Metric, rule.Operator, rule.Threshold, rule.DurationSeconds,
@@ -150,8 +156,16 @@ func (s *PostgresStore) GetAlertRuleByBuiltinKey(ctx context.Context, tenantID, 
 }
 
 func (s *PostgresStore) CreateBuiltinRuleIfMissing(ctx context.Context, rule *AlertRuleRecord) (bool, error) {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if err := checkEnabledWrite(ctx, tx, rule, false, true); err != nil {
+		return false, err
+	}
 	var id string
-	err := s.db.GetContext(ctx, &id, `
+	err = tx.GetContext(ctx, &id, `
 		INSERT INTO alert_rules (
 			id, tenant_id, name, description, category, severity, builtin_key,
 			metric, operator, threshold, duration_seconds, filters, enabled, muted_until
@@ -164,7 +178,13 @@ func (s *PostgresStore) CreateBuiltinRuleIfMissing(ctx context.Context, rule *Al
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *PostgresStore) ListEnabledRulesByMetricPrefix(ctx context.Context, tenantID, prefix string) ([]*AlertRuleRecord, error) {

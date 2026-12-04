@@ -20,7 +20,10 @@ import (
 
 // Re-export the rich-parameter structs so callers can construct them without
 // reaching into the internal/service package directly.
-type ()
+type (
+	AlertParams = service.AlertParams
+	AlertField  = service.AlertField
+)
 
 type ()
 
@@ -32,6 +35,7 @@ type Sender interface {
 	SendEmailVerification(ctx context.Context, to, code, expiresIn string) error
 	SendInvitation(ctx context.Context, to, orgName, inviterName, inviterEmail, inviteLink, role string, expiresAt time.Time) error
 	SendWelcome(ctx context.Context, to, userName string) error
+	SendAlert(ctx context.Context, p AlertParams) error
 }
 
 // NewSenderFromEnv builds a Sender from EVS_* environment variables.

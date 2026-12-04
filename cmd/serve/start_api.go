@@ -532,6 +532,7 @@ func authModeStartupError(mode string, injectedProvider, primaryDB bool) error {
 }
 
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router, runtime *GatewayAPIRuntime) (*api.API, error) {
+	emailSender := email.NewSenderFromEnv()
 	// Refuse an auth mode that cannot authenticate before anything starts.
 	if config != nil && config.Auth != nil {
 		if err := authModeStartupError(config.Auth.Mode, true, true); err != nil {
@@ -3362,6 +3363,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr, alertDashboardURL)
+		alertNotifier.SetEmailSender(emailSender)
 		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
 
 		// The alerts feature check. Applied inside the handlers with
@@ -3818,6 +3820,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				ExternalURL:       authExternalURL(config.Server),
 				DeviceTokens:      cliDeviceTokens,
 				AuthorizationDB:   retentionPolicyDB,
+			}
+			// Reuse the sender constructed from this gateway's environment.
+			// The gateway runs as its own binary on instance hosts.
+			if emailSender != nil {
+				authConfig.EmailSender = emailSender
 			}
 			if authConfig.EmailSender == nil {
 				// Worth saying out loud: without this, magic-link and invitation

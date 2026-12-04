@@ -50,6 +50,8 @@ func gateFor(monitor enterprise.LicenseMonitor, edition string) alerts.TenantGat
 }
 
 // The loop's per-tenant gate is the alerts RPC gate, run as the tenant: on a
+// managed gateway the tenant's own Cloud plan decides (all Cloud plans have
+// alerts), and a failed plan lookup skips the tenant; on a
 // self-hosted gateway the license decides; dev builds allow everything.
 func TestGateFromCheck_Editions(t *testing.T) {
 	ctx := context.Background()
@@ -75,7 +77,7 @@ func TestGateFromCheck_Editions(t *testing.T) {
 		t.Cleanup(func() { enterprise.SetManagedGateway(false); enterprise.SetPlanTierResolver(nil) })
 		gate := gateFor(nil, "ee")
 		for tenant, want := range map[string]bool{
-			"t-free": false, "t-basic": false, "t-orphan": false,
+			"t-free": true, "t-basic": true, "t-orphan": true,
 			"t-pro": true, "t-ent": true, "t-internal": true,
 		} {
 			ok, err := gate(ctx, tenant)
