@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"io"
 	"net/http"
 	"strings"
@@ -30,11 +31,17 @@ type Provider struct {
 
 // NewProvider creates a new Cohere provider
 func NewProvider(cfg Config) *Provider {
+	// The instrumented transport records the upstream status on the span,
+	// which the public uptime needs: this adapter's errors carry only the
+	// body.
 	cli := clientx.Default()
+	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "cohere")
+	unary := clientx.Unary()
+	unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, "cohere")
 	return &Provider{
 		cfg:         cfg,
 		client:      cli,
-		unaryClient: clientx.Unary(),
+		unaryClient: unary,
 	}
 }
 

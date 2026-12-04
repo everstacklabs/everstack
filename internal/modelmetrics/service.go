@@ -91,8 +91,13 @@ const (
 )
 
 type Query struct {
-	Kind     Kind
-	Key      string
+	Kind Kind
+	Key  string
+	// Provider narrows a model's report to one serving provider. It is only
+	// accepted with KindModel. Provider is a dimension of every fact row, so
+	// the narrowed report is a sum of whole rows and a model's providers add
+	// up to the model.
+	Provider string
 	Window   Window
 	Interval Interval
 
@@ -131,8 +136,13 @@ type BreakdownQuery struct {
 // Metrics is the additive representation stored in the internal hourly fact
 // table. Ratios and averages are derived only after aggregation.
 type Metrics struct {
-	Requests             uint64
-	Errors               uint64
+	Requests uint64
+	Errors   uint64
+	// ProviderErrors and CallerErrors split Errors by whose fault the
+	// failure was; the rest of Errors had no evidence either way. See
+	// internal/providers/tracing/error_origin.go.
+	ProviderErrors       uint64
+	CallerErrors         uint64
 	InputTokens          uint64
 	OutputTokens         uint64
 	ReasoningTokens      uint64
@@ -323,6 +333,18 @@ type PublicMetrics struct {
 	AvgTTFTMS        *float64 `json:"avg_ttft_ms,omitempty"`
 	AvgThroughputTPS *float64 `json:"avg_throughput_tps,omitempty"`
 	SuccessRate      float64  `json:"success_rate"`
+	// ProviderErrors are failures the provider caused (5xx, overload, a cut
+	// stream, a timeout). CallerErrors are the caller's own (bad key, bad
+	// request, their rate limit, a client that left). UnclassifiedErrors
+	// had no evidence either way.
+	ProviderErrors     uint64 `json:"provider_errors"`
+	CallerErrors       uint64 `json:"caller_errors"`
+	UnclassifiedErrors uint64 `json:"unclassified_errors"`
+	// Uptime is the share of judged requests the provider served:
+	// successes / (successes + provider errors). Caller errors and
+	// unclassified errors are not judged. Nil when nothing was judged, which
+	// is not the same as down.
+	Uptime *float64 `json:"uptime,omitempty"`
 }
 
 type Point struct {
@@ -344,6 +366,8 @@ type Coverage struct {
 }
 
 type Report struct {
+	// Provider is the serving provider the report was narrowed to, if any.
+	Provider        string        `json:"provider,omitempty"`
 	SchemaVersion   string        `json:"schema_version"`
 	SemanticVersion string        `json:"semantic_version"`
 	GeneratedAt     time.Time     `json:"generated_at"`
@@ -424,6 +448,7 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 		Status:          StatusInsufficientData,
 		Kind:            resolved.Kind,
 		Key:             resolved.Key,
+		Provider:        resolved.Provider,
 		Window:          resolved.Window,
 		Interval:        resolved.Interval,
 		Points:          make([]Point, 0, len(raw.Buckets)),
@@ -482,6 +507,7 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 			float64(cumulativeSuccesses),
 			float64(cumulative.Requests),
 		)
+		cumulativePublic.Uptime = uptimeOf(cumulativeSuccesses, cumulative.ProviderErrors)
 		result.Points = append(result.Points, Point{
 			Timestamp:  bucket.Period.UTC(),
 			Increment:  increment,
@@ -836,6 +862,15 @@ func resolveQuery(query Query, now time.Time) (Query, error) {
 	default:
 		return Query{}, fmt.Errorf("unsupported metrics kind %q", query.Kind)
 	}
+	query.Provider = strings.TrimSpace(query.Provider)
+	if query.Provider != "" {
+		if query.Kind != KindModel {
+			return Query{}, errors.New("a provider can only narrow a model report")
+		}
+		if err := validatePublicKey(query.Provider); err != nil {
+			return Query{}, fmt.Errorf("invalid provider: %w", err)
+		}
+	}
 	switch query.Interval {
 	case IntervalHour, IntervalDay, IntervalMonth:
 	default:
@@ -926,6 +961,8 @@ func addMetrics(a, b Metrics) Metrics {
 	return Metrics{
 		Requests:             a.Requests + b.Requests,
 		Errors:               a.Errors + b.Errors,
+		ProviderErrors:       a.ProviderErrors + b.ProviderErrors,
+		CallerErrors:         a.CallerErrors + b.CallerErrors,
 		InputTokens:          a.InputTokens + b.InputTokens,
 		OutputTokens:         a.OutputTokens + b.OutputTokens,
 		ReasoningTokens:      a.ReasoningTokens + b.ReasoningTokens,
@@ -973,7 +1010,32 @@ func derivePublicMetrics(metrics Metrics) PublicMetrics {
 		AvgTTFTMS:                avgTTFT,
 		AvgThroughputTPS:         avgThroughput,
 		SuccessRate:              safeRatio(float64(successes), float64(metrics.Requests)),
+		ProviderErrors:           metrics.ProviderErrors,
+		CallerErrors:             metrics.CallerErrors,
+		UnclassifiedErrors:       unclassifiedErrors(metrics),
+		Uptime:                   uptimeOf(successes, metrics.ProviderErrors),
 	}
+}
+
+// unclassifiedErrors is the part of Errors with no origin. The fact table
+// writes all three counts from the same span, so the split never exceeds the
+// total; the clamp only guards against a hand-edited row.
+func unclassifiedErrors(metrics Metrics) uint64 {
+	classified := metrics.ProviderErrors + metrics.CallerErrors
+	if classified >= metrics.Errors {
+		return 0
+	}
+	return metrics.Errors - classified
+}
+
+// uptimeOf is successes over the requests the provider can be judged on.
+func uptimeOf(successes, providerErrors uint64) *float64 {
+	judged := successes + providerErrors
+	if judged == 0 {
+		return nil
+	}
+	value := float64(successes) / float64(judged)
+	return &value
 }
 
 // streamAverages derives the two streaming-only averages, or nil for either

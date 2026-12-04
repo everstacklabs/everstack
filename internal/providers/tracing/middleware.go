@@ -32,6 +32,16 @@ type TracingMiddleware struct {
 	selectedKeyID     string
 	selectedKeyName   string
 	selectedKeySource string
+	// endpoint is EndpointOfficial or EndpointCustom, set by the factory
+	// from the configured base URL. Empty means the factory did not say.
+	endpoint string
+}
+
+// SetEndpoint records whether this provider calls its own official API or a
+// base URL the tenant configured (see providers/endpoint). Public model
+// metrics count only official calls.
+func (m *TracingMiddleware) SetEndpoint(endpoint string) {
+	m.endpoint = endpoint
 }
 
 // SetCostCalculator sets the cost calculator for the middleware
@@ -117,6 +127,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	// Start child span for provider call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	// Propagate tenant.id to provider span for metrics aggregation
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
@@ -174,6 +185,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			attribute.String("error", err.Error()))
 
 		telemetry.RecordError(span, err)
+		recordErrorOrigin(ctx, span, err, time.Since(start), false)
 		telemetry.SetObservationLevel(span, telemetry.ObservationLevelError)
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -294,6 +306,7 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	// Start child span for provider stream call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	// Propagate tenant.id to provider span for metrics aggregation
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
@@ -345,6 +358,8 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	// payload can be attached to the span after the stream completes.
 	assembled := map[int]*strings.Builder{}
 	finishReasons := map[int]string{}
+
+	callbackFailed := false
 
 	// Wrap callback to track chunks
 	wrappedCallback := func(chunk gw.ChatResponseChunk) error {
@@ -404,7 +419,13 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			chunkSpan.End()
 		}
 
-		return withKeySource(chunk)
+		if cbErr := withKeySource(chunk); cbErr != nil {
+			// The client side refused the chunk (it went away, or its
+			// writer failed). Whatever the adapter returns next is ours.
+			callbackFailed = true
+			return cbErr
+		}
+		return nil
 	}
 
 	// Add stream start event
@@ -481,6 +502,7 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 
 	if err != nil {
 		telemetry.RecordError(span, err)
+		recordErrorOrigin(ctx, span, err, time.Since(start), callbackFailed)
 		return err
 	}
 
@@ -529,6 +551,7 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	// Start child span for provider embedding call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
 		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
@@ -581,6 +604,7 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 			attribute.String("error", err.Error()))
 
 		telemetry.RecordError(span, err)
+		recordErrorOrigin(ctx, span, err, time.Since(start), false)
 		return gw.EmbeddingsResponse{}, err
 	}
 
@@ -652,6 +676,9 @@ func (m *TracingMiddleware) setModelMetricsIdentity(span trace.Span, ctx context
 		publisher,
 		canonicalModelID,
 	)
+	if m.endpoint != "" {
+		span.SetAttributes(attribute.String(AttrEndpoint, m.endpoint))
+	}
 	span.SetAttributes(
 		attribute.String(attrs.TrafficKind, trafficKind),
 		attribute.String(attrs.ModelPublisher, identity.Publisher),

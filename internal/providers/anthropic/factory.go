@@ -9,6 +9,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/compact"
 	"github.com/everstacklabs/everstack/internal/providers/billing"
+	"github.com/everstacklabs/everstack/internal/providers/endpoint"
 	"github.com/everstacklabs/everstack/internal/providers/factory"
 	"github.com/everstacklabs/everstack/internal/providers/logging"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
@@ -66,6 +67,8 @@ func init() {
 
 		// Wrap with tracing middleware (innermost) - with cost calculation if catalog available
 		tracedProvider := tracing.NewMiddlewareWithKey(billing.Wrap(baseProvider, in.BillingConfig(selectedKeyID)), in.CatalogCache, selectedKeyID, selectedKeyName, selectedKeySource)
+		// Public model metrics count only calls to the official API.
+		endpoint.Mark(tracedProvider, endpoint.Origin(in.BaseURL, endpoint.DefaultRule(DefaultSpec().BaseURL)))
 
 		// Wrap with compact middleware (between tracing and logging)
 		// so the logging layer sees the post-compaction view sent to
