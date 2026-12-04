@@ -125,7 +125,7 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
     return (
         <TooltipProvider>
             <ResizablePanelGroup direction='horizontal' className='mt-3.5 min-h-0 flex-1 border-t border-[var(--es-edge)]'>
-                <ResizablePanel defaultSize={54} minSize={34} maxSize={72} className='flex min-w-0 flex-col'>
+                <ResizablePanel defaultSize={50} minSize={34} maxSize={72} className='flex min-w-0 flex-col'>
                     <div
                         data-slot='trace-pane-bar'
                         className='flex shrink-0 items-center gap-2 border-b border-[var(--es-edge)]'
@@ -196,7 +196,7 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
                     </div>
                 </ResizablePanel>
                 <ResizableHandle className='bg-[var(--es-edge)] after:bg-[var(--es-edge-strong)]' />
-                <ResizablePanel minSize={28} className='flex min-w-0 flex-col'>
+                <ResizablePanel defaultSize={50} minSize={28} className='flex min-w-0 flex-col'>
                     {!isContentReady ? (
                         <PaneLoading label='Preparing trace' />
                     ) : (
