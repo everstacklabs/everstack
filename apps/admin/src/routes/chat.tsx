@@ -318,7 +318,7 @@ function NewChatView({
               />
             </div>
             <div className="flex items-center gap-1.5">
-              <ModelPicker value={model} onChange={setModel} variant="compact" />
+              <ModelPicker value={model} onChange={setModel} variant="chip" />
               <SendButton
                 ready={!!userInput.trim()}
                 busy={sending}

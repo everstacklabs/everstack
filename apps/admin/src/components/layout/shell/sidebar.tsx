@@ -685,17 +685,13 @@ export function ExpandedSidebar({
   return (
     <nav
       aria-label="Main"
-      className="flex h-full min-h-0 w-60 flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
+      className="flex h-full min-h-0 w-[var(--es-sidebar-w,15rem)] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
     >
       <AskBox onAsk={onAsk} />
       <div className="-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
         <AssistantSection touch={touch} onNavigate={onNavigate} />
         {nav.inChat ? (
-          <section
-            aria-label="Chats"
-            className="flex min-h-48 flex-col"
-            {...replayMask}
-          >
+          <section aria-label="Chats" {...replayMask}>
             <ChatSessionsList />
           </section>
         ) : (

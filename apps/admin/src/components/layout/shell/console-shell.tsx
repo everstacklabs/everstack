@@ -9,6 +9,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type PropsWithChildren,
   type ReactNode,
   type RefObject,
@@ -36,6 +37,7 @@ import { UserMenu } from '../sidebar/user-menu'
 import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
 import { AskPalette } from './ask-palette'
+import { SidebarResizer } from './sidebar-resizer'
 import { pageIsOn } from './products'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
 import { replayMask } from '@/lib/replay-privacy'
@@ -475,6 +477,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const { isMobile } = useMediaQuery()
   const saved = useSidebarStore((s) => s.collapsed)
   const toggleSaved = useSidebarStore((s) => s.toggle)
+  const sidebarWidth = useSidebarStore((s) => s.width)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [askOpen, setAskOpen] = useState(false)
   // Studio canvases collapse on their own. Expanding one there lasts until
@@ -526,11 +529,17 @@ export function ConsoleShell({ children }: PropsWithChildren) {
       />
       <div className="flex min-h-0 flex-1">
         {!isMobile && (
-          <aside className="flex shrink-0">
+          <aside
+            className="relative flex shrink-0"
+            style={{ '--es-sidebar-w': `${sidebarWidth}px` } as CSSProperties}
+          >
             {collapsed ? (
               <RailSidebar nav={nav} onAsk={() => setAskOpen(true)} />
             ) : (
-              <ExpandedSidebar nav={nav} onAsk={() => setAskOpen(true)} />
+              <>
+                <ExpandedSidebar nav={nav} onAsk={() => setAskOpen(true)} />
+                <SidebarResizer onCollapse={toggleCollapse} />
+              </>
             )}
           </aside>
         )}
