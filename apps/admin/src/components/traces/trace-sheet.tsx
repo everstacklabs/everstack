@@ -9,7 +9,7 @@
  * carries the timeline inline.
  */
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Search, X } from 'lucide-react'
+import { Search, SlidersHorizontal, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
@@ -21,8 +21,9 @@ import { TraceTreeView, type TraceTreeViewRef } from './trace-tree-view'
 import { TraceSheetSkeleton } from './trace-sheet-skeleton'
 import { DETAIL_GUTTER, PANE_BAR_H } from './trace-detail-layout'
 import { Segmented } from './trace-detail-parts'
+import { useTracesStore } from '@/stores/traces-store'
 
-const { ResizablePanel, ResizablePanelGroup, ResizableHandle, TooltipProvider } = ui
+const { ResizablePanel, ResizablePanelGroup, ResizableHandle, TooltipProvider, Switch, Popover, PopoverContent, PopoverTrigger } = ui
 
 const AgentGraph = lazy(() => import('./agent-graph').then((module) => ({ default: module.AgentGraph })))
 const TraceOverview = lazy(() => import('./trace-overview').then((module) => ({ default: module.TraceOverview })))
@@ -159,6 +160,7 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
                                         </>
                                     )}
                                 </label>
+                                <RowDetailsMenu />
                                 <button
                                     type='button'
                                     onClick={() => (allExpanded ? treeViewRef.current?.collapseAll() : treeViewRef.current?.expandAll())}
@@ -207,3 +209,37 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
         </TooltipProvider>
     )
 })
+
+/** "Row details": master's per-row options (metadata line, duration label). */
+function RowDetailsMenu() {
+    const { showMetadata, showDuration, setShowMetadata, setShowDuration } = useTracesStore()
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <button
+                    type='button'
+                    className='flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] text-brand-main-300 transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50'
+                >
+                    <SlidersHorizontal className='size-3.5' aria-hidden />
+                    Row details
+                </button>
+            </PopoverTrigger>
+            <PopoverContent side='bottom' align='end' className='w-56 p-1'>
+                {(
+                    [
+                        { id: 'row-details-metadata', label: 'Show metadata', hint: 'Kind, node, type, status, share', on: showMetadata, set: setShowMetadata },
+                        { id: 'row-details-duration', label: 'Show duration', hint: 'Duration label beside each bar', on: showDuration, set: setShowDuration },
+                    ] as const
+                ).map((o) => (
+                    <label key={o.id} htmlFor={o.id} className='flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 hover:bg-[var(--es-hover)]'>
+                        <span className='flex min-w-0 flex-1 flex-col'>
+                            <span className='text-[12.5px] text-brand-main-50'>{o.label}</span>
+                            <span className='text-[11px] text-brand-main-400'>{o.hint}</span>
+                        </span>
+                        <Switch id={o.id} checked={o.on} onCheckedChange={o.set} />
+                    </label>
+                ))}
+            </PopoverContent>
+        </Popover>
+    )
+}

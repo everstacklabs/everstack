@@ -25,3 +25,9 @@ export const PANE_BAR_H = 44
 
 /** Height of the time ruler above the span rows. */
 export const RULER_H = 26
+
+/**
+ * The one left (and right) edge of the right-hand pane: section headers, the
+ * metrics card, message cards and tab panels all start on it.
+ */
+export const PANE_PAD = { paddingLeft: DETAIL_GUTTER, paddingRight: DETAIL_GUTTER } as const

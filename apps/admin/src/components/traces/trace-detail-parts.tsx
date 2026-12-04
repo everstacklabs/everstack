@@ -188,7 +188,7 @@ export function Fold({ children, max, more = 'Show full text' }: { children: Rea
 }
 
 export const PROSE =
-    'prose prose-sm prose-invert max-w-none text-[13px] leading-[1.55] break-words text-brand-main-200 light:prose-neutral prose-p:my-1.5 prose-headings:text-brand-main-50 prose-strong:text-brand-main-50 prose-code:before:content-none prose-code:after:content-none prose-code:rounded prose-code:bg-[var(--es-control-bg)] prose-code:px-1 prose-code:py-px prose-code:text-[12px] prose-code:font-normal prose-code:text-brand-main-200 prose-pre:my-2 prose-thead:border-[var(--es-edge-strong)] prose-tr:border-[var(--es-edge)] prose-table:my-2 prose-table:text-[12.5px] prose-th:font-medium prose-th:text-brand-main-400 prose-td:py-1.5'
+    'prose prose-sm prose-invert max-w-none text-[13px] leading-[1.55] break-words text-brand-main-200 light:prose-neutral prose-p:my-1.5 prose-headings:text-brand-main-50 prose-strong:text-brand-main-50 prose-code:before:content-none prose-code:after:content-none prose-code:rounded prose-code:bg-[var(--es-control-bg)] prose-code:px-1 prose-code:py-px prose-code:text-[12px] prose-code:font-normal prose-code:text-brand-main-200 prose-pre:my-2 prose-pre:rounded-lg [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-[12px] prose-thead:border-[var(--es-edge-strong)] prose-tr:border-[var(--es-edge)] prose-table:my-2 prose-table:text-[12.5px] prose-th:font-medium prose-th:text-brand-main-400 prose-td:py-1.5'
 
 export function MarkdownText({ text }: { text: string }) {
     return (

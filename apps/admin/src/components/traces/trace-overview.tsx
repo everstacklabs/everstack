@@ -1,11 +1,10 @@
-import { isSpanError, isSpanOk } from '@/utils/span-status'
+import { isSpanError } from '@/utils/span-status'
 import { Route } from '@/routes/observability/traces'
 import { replayMask } from '@/lib/replay-privacy'
 import {
   getSpanDisplayConfig,
   humanizeSpanName,
 } from '@/utils/span-title-name-map'
-import { SpanTypeSummaryCard } from './span-type-summary-card'
 import { extractTraceSummary } from '@/utils/trace-summary'
 import {
   getAttr,
@@ -17,10 +16,31 @@ import {
 } from '@/utils/traces-common'
 import { getSpanCostUSD, getSpanTokens, getSpanTtftMs } from '@/utils/span-metrics'
 import { TONE_CLASS, kindStyle, traceKindStyle } from '@/utils/trace-kind-style'
-import { fmtCost, fmtDuration } from './trace-grid'
+import { fmtCost, fmtDuration, fmtTokens } from './trace-grid'
 import { QUIET_ICON_BUTTON } from './saved-views'
-import { DETAIL_GUTTER } from './trace-detail-layout'
-import { MetaDot, Segmented, StatusChip, UnderlineTabs } from './trace-detail-parts'
+import { DETAIL_GUTTER, PANE_PAD } from './trace-detail-layout'
+import { MarkdownText, Segmented, UnderlineTabs } from './trace-detail-parts'
+import {
+  Chip,
+  ErrorSection,
+  IOSection,
+  KeyValueTree,
+  MetricsGrid,
+  NEUTRAL_JSON,
+  ProviderLogo,
+  QuietLink,
+  ShowAll,
+  SpanStatusChip,
+  Unit,
+  useSectionMode,
+  type FoldSignal,
+  type MetricCell,
+} from './trace-detail-sections'
+import { traceFacts } from './trace-facts'
+import { getProviderName, getSpanModelName, providerDisplayName } from '@/utils/extract-provider-name'
+import { canonicalSpanStatus } from '@/utils/span-status'
+import { spanTypeSummary } from '@/utils/span-type-summary'
+import type { ReactNode } from 'react'
 import {
   summarizeGuardrails,
   type GuardrailCheck,
@@ -53,22 +73,19 @@ import {
   Play,
   ChevronRight,
   Search,
-  XCircle,
-  RotateCcw,
   ArrowRight,
   Gauge,
   Tag,
-  Hash,
   Radio,
   PanelTopClose,
+  ArrowUpRight,
+  ArrowDownRight,
+  Plus,
 } from 'lucide-react'
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 
 import { JsonViewer } from '@/ui/json-viewer'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import { MARKDOWN_COMPONENTS } from './markdown-code'
 import {
   formatDuration,
   formatCost,
@@ -92,13 +109,12 @@ import {
   vizTrack,
   statusTint,
   statusBadge,
-  roleBadge,
-  costBadgeCls,
 } from './trace-viz'
 import { GenerationPlayback, isPlaybackable } from './generation-playback'
 import { TokenHighlight, isTokenHighlightable } from './token-highlight'
 import {
   ConversationView,
+  conversationShape,
   hasStructuredConversation,
 } from './conversation-view'
 import { AgentRunSummary } from './agent-run-summary'
@@ -109,9 +125,6 @@ import {
   sortAttributeKeys,
 } from '@/utils/attribute-formatter'
 
-// GFM (tables, strikethrough, task lists, autolinks) — bare react-markdown is
-// CommonMark only. Module-level so the array reference stays stable across renders.
-const REMARK_PLUGINS = [remarkGfm]
 
 const {
   Badge,
@@ -133,6 +146,7 @@ interface TraceOverviewProps {
 }
 
 type IOViewMode = 'formatted' | 'json'
+
 type TraceSummary = NonNullable<ReturnType<typeof extractTraceSummary>>
 
 // --- Formatters ---
@@ -215,10 +229,6 @@ function getDisplayIOPayloads(span: Span) {
   }
 }
 
-function sourceLabel(source?: SpanIOPayload): string | undefined {
-  if (!source) return undefined
-  return source.scope === 'trace' ? 'trace payload' : 'span payload'
-}
 
 // --- Components ---
 
@@ -1181,7 +1191,8 @@ function JsonTabPanel({
   return (
     <div
       data-slot="detail-pane-tab-panel"
-      className={cn('h-full overflow-auto px-4 py-3 pb-6', className)}
+      className={cn('py-3 pb-6', NEUTRAL_JSON, className)}
+      style={PANE_PAD}
     >
       <JsonViewer data={data} />
     </div>
@@ -1242,16 +1253,84 @@ function PromptTextBlock({ text }: { text: string }) {
   )
 }
 
+type EmbeddingSummary = {
+  formatted?: string
+  dimension?: number
+  magnitude?: number
+  isNormalized?: boolean
+  hash?: string
+  minValue?: number
+  maxValue?: number
+  meanValue?: number
+}
+
+/** Dimension, magnitude, normalisation and range from an embedding output. */
+function extractEmbeddingSummary(data: unknown): EmbeddingSummary | null {
+  if (!data) return null
+  let parsed: any = data
+  if (typeof data === 'string') {
+    const parsedData = safeJsonParse<any>(data, null)
+    if (parsedData === null) {
+      return data.includes('dim') || data.includes('Embedding') ? { formatted: data } : null
+    }
+    parsed = parsedData
+  }
+  if (typeof parsed === 'string' && (parsed.includes('dim') || parsed.includes('Embedding'))) {
+    return { formatted: parsed }
+  }
+  if (parsed && (parsed.dimension || parsed.magnitude || parsed.hash)) {
+    return {
+      dimension: parsed.dimension,
+      magnitude: parsed.magnitude,
+      isNormalized: parsed.is_normalized ?? parsed.isNormalized,
+      hash: parsed.hash,
+      minValue: parsed.min_value ?? parsed.minValue,
+      maxValue: parsed.max_value ?? parsed.maxValue,
+      meanValue: parsed.mean_value ?? parsed.meanValue,
+    }
+  }
+  return null
+}
+
+function EmbeddingSummaryView({ rawData }: { rawData: unknown }) {
+  const summary = extractEmbeddingSummary(rawData)
+  if (summary?.formatted) {
+    return <div className="px-3 py-2.5 font-mono text-[12px] text-brand-main-50">{summary.formatted}</div>
+  }
+  if (summary) {
+    const num = (v?: number, digits = 4) => (typeof v === 'number' ? v.toFixed(digits) : undefined)
+    const cells: MetricCell[] = []
+    if (summary.dimension) cells.push({ label: 'Dimension', value: summary.dimension.toLocaleString() })
+    if (summary.magnitude !== undefined) cells.push({ label: 'Magnitude', value: num(summary.magnitude) })
+    if (summary.isNormalized !== undefined) cells.push({ label: 'Normalised', value: summary.isNormalized ? 'Yes' : 'No' })
+    if (summary.minValue !== undefined || summary.maxValue !== undefined)
+      cells.push({ label: 'Range', value: `[${num(summary.minValue) ?? '?'}, ${num(summary.maxValue) ?? '?'}]` })
+    if (summary.meanValue !== undefined) cells.push({ label: 'Mean', value: num(summary.meanValue) })
+    if (summary.hash) cells.push({ label: 'Hash', value: summary.hash })
+    return (
+      <div className="p-3">
+        <MetricsGrid cells={cells} />
+      </div>
+    )
+  }
+  if (typeof rawData === 'string' && rawData) {
+    return <div className="px-3 py-2.5 text-[13px] break-words whitespace-pre-wrap text-brand-main-50">{rawData}</div>
+  }
+  return <div className="px-3 py-2.5 text-[12.5px] text-brand-main-450">No embedding data captured</div>
+}
+
 function IOViewer({
   title,
-  icon: Icon,
+  icon,
   rawData,
   formattedText,
   viewMode,
   isEmbedding = false,
+  side,
   allSpans,
   onSelectSpan,
   source,
+  finishShownElsewhere = false,
 }: {
   title: string
   icon: any
@@ -1259,399 +1338,115 @@ function IOViewer({
   formattedText?: string
   viewMode: IOViewMode
   isEmbedding?: boolean
+  /** Which half of the payload this is. Decides the embedding summary, not the title text. */
+  side?: 'input' | 'output'
   allSpans?: Span[]
   onSelectSpan?: (spanId: string) => void
   source?: SpanIOPayload
+  /** The span's metrics card already shows the finish reason. */
+  finishShownElsewhere?: boolean
 }) {
-  // For formatted view, use pre-extracted text or extract from raw data
+  const [mode, setMode] = useSectionMode(viewMode)
+  const [foldSignal, setFoldSignal] = useState<FoldSignal | undefined>(undefined)
+
   const formattedContent = formattedText
     ? [{ text: formattedText }]
     : extractFormattedContent(rawData, { includeJsonFallback: false })
-  const hasContent =
-    formattedContent.length > 0 && formattedContent.some((c) => c.text)
-  const role = formattedContent.find((c) => c.role)?.role
-  const roleColor = roleBadge(role)
-
+  const hasContent = formattedContent.length > 0 && formattedContent.some((c) => c.text)
   const parsedJson = parsePayload(rawData)
+  const isEmbeddingOutput = isEmbedding && side === 'output'
+  const conversation = !formattedText && !isEmbedding && hasStructuredConversation(rawData)
+  const shape = conversation ? conversationShape(rawData) : undefined
+  const role = shape ? shape.role : formattedContent.find((c) => c.role)?.role
+  // A payload stored as JSON text is shown as its parsed tree, and says so.
+  const wasParsed =
+    !conversation && typeof rawData === 'string' && typeof parsedJson === 'object' && parsedJson !== null
 
-  // Helper to extract embedding summary from data
-  const extractEmbeddingSummary = (data: any) => {
-    if (!data) return null
-
-    let parsed = data
-    if (typeof data === 'string') {
-      const parsedData = safeJsonParse<any>(data, null)
-      if (parsedData === null) {
-        // If it's already a formatted embedding summary string, just display it
-        if (data.includes('dim') || data.includes('Embedding')) {
-          return { formatted: data }
-        }
-        return null
-      }
-      parsed = parsedData
-    }
-
-    // Check if this is a formatted embedding summary string
-    if (
-      typeof parsed === 'string' &&
-      (parsed.includes('dim') || parsed.includes('Embedding'))
-    ) {
-      return { formatted: parsed }
-    }
-
-    // Extract embedding metadata from response structure
-    if (parsed.dimension || parsed.magnitude || parsed.hash) {
-      return {
-        dimension: parsed.dimension,
-        magnitude: parsed.magnitude,
-        isNormalized: parsed.is_normalized || parsed.isNormalized,
-        hash: parsed.hash,
-        minValue: parsed.min_value || parsed.minValue,
-        maxValue: parsed.max_value || parsed.maxValue,
-        meanValue: parsed.mean_value || parsed.meanValue,
-      }
-    }
-
-    return null
-  }
-
-  const renderEmbeddingFormatted = () => {
-    const summary = extractEmbeddingSummary(rawData)
-
-    if (summary?.formatted) {
-      return (
-        <div className="text-sm text-zinc-200 bg-zinc-800/50 p-3 rounded">
-          {summary.formatted}
-        </div>
-      )
-    }
-
-    if (summary) {
-      return (
-        <div className="space-y-2">
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="bg-zinc-800/50 p-2 rounded">
-              <span className="text-zinc-400">Dimension:</span>
-              <span className="ml-2 text-zinc-200 ">
-                {summary.dimension || 'N/A'}
-              </span>
-            </div>
-            <div className="bg-zinc-800/50 p-2 rounded">
-              <span className="text-zinc-400">Magnitude:</span>
-              <span className="ml-2 text-zinc-200 ">
-                {summary.magnitude || 'N/A'}
-              </span>
-            </div>
-            {summary.isNormalized !== undefined && (
-              <div className="bg-zinc-800/50 p-2 rounded">
-                <span className="text-zinc-400">Normalized:</span>
-                <span
-                  className={cn(
-                    'ml-2 ',
-                    summary.isNormalized
-                      ? statusTint.success.text
-                      : statusTint.warning.text,
-                  )}
-                >
-                  {summary.isNormalized ? 'Yes' : 'No'}
-                </span>
-              </div>
-            )}
-            {summary.hash && (
-              <div className="bg-zinc-800/50 p-2 rounded">
-                <span className="text-zinc-400">Hash:</span>
-                <span className="ml-2 text-zinc-200 text-[10px]">
-                  {summary.hash}
-                </span>
-              </div>
-            )}
-          </div>
-          {(summary.minValue !== undefined ||
-            summary.maxValue !== undefined) && (
-            <div className="bg-zinc-800/30 p-2 rounded text-xs">
-              <span className="text-zinc-400">Range:</span>
-              <span className="ml-2 text-zinc-200 ">
-                [{summary.minValue?.toFixed(4) ?? 'N/A'},{' '}
-                {summary.maxValue?.toFixed(4) ?? 'N/A'}]
-              </span>
-              {summary.meanValue !== undefined && (
-                <>
-                  <span className="ml-4 text-zinc-400">Mean:</span>
-                  <span className="ml-2 text-zinc-200 ">
-                    {summary.meanValue?.toFixed(4)}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      )
-    }
-
-    // Fallback to displaying the raw content as text
-    if (typeof rawData === 'string') {
-      return (
-        <div className="text-sm text-zinc-200 bg-zinc-800/50 p-3 rounded whitespace-pre-wrap">
-          {rawData}
-        </div>
-      )
-    }
-
-    return (
-      <span className="text-xs text-zinc-500">No embedding data captured</span>
-    )
-  }
+  const copyText = typeof rawData === 'string' ? rawData : rawData ? JSON.stringify(rawData, null, 2) : ''
 
   const renderFormatted = () => {
-    // For embedding outputs, use special formatting
-    if (isEmbedding && title.includes('Output')) {
-      return renderEmbeddingFormatted()
-    }
-
-    // Structured conversation view (chat roles, tool calls linked to their
-    // results, multimodal images) when the payload is message-shaped. Falls
-    // back to the flat text view below.
-    if (!formattedText && !isEmbedding && hasStructuredConversation(rawData)) {
+    if (isEmbeddingOutput) return <EmbeddingSummaryView rawData={rawData} />
+    if (conversation) {
       return (
-        <ConversationView
-          rawData={rawData}
-          allSpans={allSpans}
-          onSelectSpan={onSelectSpan}
-        />
-      )
-    }
-
-    if (hasContent) {
-      return (
-        <div className="space-y-3 h-full w-full">
-          {formattedContent.map((item, idx) => (
-            <div key={idx}>
-              {shouldUsePromptBlock(item.text) ? (
-                <PromptTextBlock text={item.text} />
-              ) : (
-                <div className="text-xs prose prose-sm w-full max-w-none prose-invert prose-p:m-0 prose-strong:text-brand-main-50 text-brand-main-50 light:text-brand-main-50">
-                  <Markdown
-                    remarkPlugins={REMARK_PLUGINS}
-                    components={MARKDOWN_COMPONENTS}
-                  >
-                    {item.text}
-                  </Markdown>
-                </div>
-              )}
-            </div>
-          ))}
+        <div className="py-1">
+          <ConversationView
+            rawData={rawData}
+            allSpans={allSpans}
+            onSelectSpan={onSelectSpan}
+            foldSignal={foldSignal}
+            finishShownElsewhere={finishShownElsewhere}
+          />
         </div>
       )
     }
-
-    if (
-      !formattedText &&
-      typeof parsedJson === 'object' &&
-      parsedJson !== null
-    ) {
-      return <JsonViewer data={parsedJson} />
+    if (hasContent) {
+      return (
+        <div className="space-y-3 px-3 py-2.5">
+          <ShowAll>
+            {formattedContent.map((item, idx) =>
+              shouldUsePromptBlock(item.text) ? (
+                <PromptTextBlock key={idx} text={item.text} />
+              ) : (
+                <MarkdownText key={idx} text={item.text} />
+              ),
+            )}
+          </ShowAll>
+        </div>
+      )
     }
-
-    if (!hasContent) {
-      return <span className="text-xs text-zinc-500">No content captured</span>
+    if (!formattedText && typeof parsedJson === 'object' && parsedJson !== null) {
+      return (
+        <div className="px-3 py-2.5">
+          <ShowAll>
+            <KeyValueTree data={parsedJson} />
+          </ShowAll>
+        </div>
+      )
     }
+    return <div className="px-3 py-2.5 text-[12.5px] text-brand-main-450">No content captured</div>
   }
 
   const renderJson = () => {
-    if (!rawData) {
-      return <span className="text-xs text-zinc-500">No data captured</span>
-    }
-
-    // If it's an object, use JsonViewer for interactive display
+    if (!rawData) return <div className="px-3 py-2.5 text-[12.5px] text-brand-main-450">No data captured</div>
     if (typeof parsedJson === 'object' && parsedJson !== null) {
-      return <JsonViewer data={parsedJson} />
+      return (
+        <div className={cn('px-3 py-2.5', NEUTRAL_JSON)}>
+          <JsonViewer data={parsedJson} />
+        </div>
+      )
     }
-
-    // Fallback for non-object data
     return (
-      <pre className="text-xs prose text-zinc-300 whitespace-pre-wrap break-all">
+      <pre className="px-3 py-2.5 font-mono text-[12px] break-all whitespace-pre-wrap text-brand-main-100">
         {String(rawData)}
       </pre>
     )
   }
 
-  const sourceBadge = sourceLabel(source)
-
-  return (
-    <div
-      data-slot="trace-details-frame"
-      className="overflow-hidden rounded border border-brand-main-500 bg-brand-main-900/35 light:bg-white/70"
-    >
-      <div
-        data-slot="trace-details-card-header"
-        className="flex min-h-10 items-center gap-2 border-b border-brand-main-600 bg-brand-main-800/45 px-3 light:bg-white/60"
-      >
-        <Icon className="h-4 w-4 text-brand-main-200" />
-        <span className="font-medium text-sm text-zinc-200 light:text-brand-main-50">
-          {title}
-        </span>
-        {isEmbedding && title.includes('Output') && (
-          <Badge
-            variant="outline"
-            className={cn(
-              'text-[10px] uppercase tracking-wider px-1.5 py-0',
-              statusBadge('neutral'),
-            )}
-          >
-            vector
-          </Badge>
-        )}
-        {role && !isEmbedding && (
-          <Badge
-            variant="outline"
-            className={cn(
-              'text-[10px] uppercase tracking-wider px-1.5 py-0',
-              roleColor,
-            )}
-          >
-            {role}
-          </Badge>
-        )}
-        {sourceBadge && (
-          <div className="ml-auto flex min-w-0 items-center gap-1.5">
-            <Badge
-              variant="outline"
-              className={cn(
-                'shrink-0 text-[10px] uppercase tracking-wider px-1.5 py-0',
-                source?.scope === 'trace'
-                  ? statusBadge('warning')
-                  : statusBadge('neutral'),
-              )}
-            >
-              {sourceBadge}
-            </Badge>
-            <span
-              className="min-w-0 truncate text-[10px] text-brand-main-50 light:text-black"
-            >
-              {source?.key}
-            </span>
-          </div>
-        )}
-      </div>
-      <div data-slot="trace-details-card-body" {...replayMask} className="overflow-auto p-3">
-        {viewMode === 'formatted' ? renderFormatted() : renderJson()}
-      </div>
-    </div>
+  const badges = (
+    <>
+      {isEmbeddingOutput && <Chip>vector</Chip>}
+      {shape && shape.count > 1 && !shape.role && <Chip>{shape.count} messages</Chip>}
+      {role && !isEmbedding && <Chip>{role}</Chip>}
+      {wasParsed && mode === 'formatted' && <Chip>parsed</Chip>}
+    </>
   )
-}
-
-// --- Error Panel ---
-
-function ErrorDeepDivePanel({ span }: { span: Span }) {
-  const statusMessage = span.statusMessage || getAttr(span, 'error.message')
-  const errorType = getAttr(span, 'error.type')
-  const errorRetryable = getAttr(span, 'error.retryable')
-  const errorProvider = getAttr(span, 'error.provider')
-  const errorCode =
-    getAttr(span, 'error.code') || getAttr(span, 'http.status_code')
-
-  if (!isSpanError(span.statusCode))
-    return null
-  if (!statusMessage && !errorType) return null
-
-  // Error categories collapse to two severities — hard failures vs. transient
-  // (retryable) — so colour signals "can this recover?" instead of painting a
-  // rainbow of nearly-identical reds. The category name still shows in the label.
-  const errorTypeStatus: Record<string, 'error' | 'warning' | 'info'> = {
-    network: 'warning',
-    auth: 'error',
-    authentication: 'error',
-    rate_limit: 'warning',
-    'rate-limit': 'warning',
-    timeout: 'warning',
-    validation: 'info',
-    server: 'error',
-    client: 'warning',
-  }
-
-  const typeColorClass = errorType
-    ? statusBadge(errorTypeStatus[errorType.toLowerCase()] ?? 'error')
-    : ''
+  const sourceText = source ? `${source.scope === 'trace' ? 'trace' : 'span'} · ${source.key}` : undefined
 
   return (
-    <div
-      className={cn(
-        'rounded p-4 border',
-        statusTint.error.bg,
-        statusTint.error.border,
-      )}
+    <IOSection
+      icon={icon}
+      title={title}
+      badges={badges}
+      source={sourceText && <span {...replayMask}>{sourceText}</span>}
+      mode={mode}
+      onModeChange={setMode}
+      onFoldAll={conversation && mode === 'formatted' ? (open) => setFoldSignal((s) => ({ open, n: (s?.n ?? 0) + 1 })) : undefined}
+      copyText={copyText || undefined}
     >
-      <div className="flex items-center gap-2 mb-3">
-        <XCircle className={cn('h-4 w-4', statusTint.error.text)} />
-        <span className={cn('font-medium text-sm', statusTint.error.text)}>
-          Error Details
-        </span>
+      <div data-slot="trace-details-card-body" {...replayMask}>
+        {mode === 'formatted' ? renderFormatted() : renderJson()}
       </div>
-      {statusMessage && (
-        <div
-          className={cn(
-            'rounded p-3 mb-3 border',
-            statusTint.error.bg,
-            statusTint.error.border,
-          )}
-        >
-          <pre
-            className={cn(
-              'text-xs whitespace-pre-wrap break-all',
-              statusTint.error.text,
-            )}
-          >
-            {statusMessage}
-          </pre>
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        {errorType && (
-          <Badge
-            variant="outline"
-            className={cn(
-              'text-[10px] uppercase tracking-wider gap-1',
-              typeColorClass,
-            )}
-          >
-            <AlertCircle className="h-3 w-3" />
-            {errorType}
-          </Badge>
-        )}
-        {errorCode && (
-          <Badge
-            variant="outline"
-            className={cn('text-[10px] gap-1', statusBadge('error'))}
-          >
-            <Hash className="h-3 w-3" />
-            {errorCode}
-          </Badge>
-        )}
-        {errorRetryable !== undefined && errorRetryable !== null && (
-          <Badge
-            variant="outline"
-            className={cn(
-              'text-[10px] gap-1',
-              errorRetryable === 'true'
-                ? statusBadge('warning')
-                : statusBadge('neutral'),
-            )}
-          >
-            <RotateCcw className="h-3 w-3" />
-            {errorRetryable === 'true' ? 'Retryable' : 'Non-retryable'}
-          </Badge>
-        )}
-        {errorProvider && (
-          <Badge
-            variant="outline"
-            className={cn('text-[10px] gap-1', statusBadge('neutral'))}
-          >
-            <Server className="h-3 w-3" />
-            {errorProvider}
-          </Badge>
-        )}
-      </div>
-    </div>
+    </IOSection>
   )
 }
 
@@ -1665,32 +1460,10 @@ function SpanCostBadges({ span }: { span: Span }) {
   if (costTotal === 0 && costInput === 0 && costOutput === 0) return null
 
   return (
-    <div className="flex items-center gap-2">
-      {costTotal > 0 && (
-        <Badge
-          variant="outline"
-          className={cn('text-[10px] gap-1', costBadgeCls)}
-        >
-          <DollarSign className="h-3 w-3" />
-          {formatCost(costTotal)}
-        </Badge>
-      )}
-      {costInput > 0 && (
-        <Badge
-          variant="outline"
-          className={cn('text-[10px] gap-1', costBadgeCls)}
-        >
-          Input {formatCost(costInput)}
-        </Badge>
-      )}
-      {costOutput > 0 && (
-        <Badge
-          variant="outline"
-          className={cn('text-[10px] gap-1', costBadgeCls)}
-        >
-          Output {formatCost(costOutput)}
-        </Badge>
-      )}
+    <div className="flex items-center gap-1.5">
+      {costTotal > 0 && <Chip className="tabular-nums">{formatCost(costTotal)}</Chip>}
+      {costInput > 0 && <Chip className="tabular-nums">in {formatCost(costInput)}</Chip>}
+      {costOutput > 0 && <Chip className="tabular-nums">out {formatCost(costOutput)}</Chip>}
     </div>
   )
 }
@@ -1702,74 +1475,24 @@ function StreamingMetricsCard({ span }: { span: Span }) {
   if (chunkCount === 0) return null
 
   const ttft = Number(getAttr(span, 'llm.stream.time_to_first_token') || 0)
-  const tokensPerSec = Number(
-    getAttr(span, 'llm.stream.tokens_per_second') || 0,
-  )
+  const tokensPerSec = Number(getAttr(span, 'llm.stream.tokens_per_second') || 0)
   const avgChunkSize = Number(getAttr(span, 'llm.stream.avg_chunk_size') || 0)
 
-  const ttftMs = ttft / 1_000_000 // convert ns to ms
-  const ttftColor =
-    ttftMs < 200
-      ? statusTint.success.text
-      : ttftMs < 500
-        ? statusTint.warning.text
-        : statusTint.error.text
-  const ttftBg =
-    ttftMs < 200
-      ? statusTint.success.bar
-      : ttftMs < 500
-        ? statusTint.warning.bar
-        : statusTint.error.bar
+  const rows: [string, string, string][] = [
+    ...(ttft > 0 ? [['Time to first token', 'llm.stream.time_to_first_token', `${(ttft / 1_000_000).toFixed(0)}ms`] as [string, string, string]] : []),
+    ...(tokensPerSec > 0 ? [['Throughput', 'llm.stream.tokens_per_second', `${tokensPerSec.toFixed(1)} tok/s`] as [string, string, string]] : []),
+    ['Chunks', 'llm.stream.chunk_count', chunkCount.toLocaleString()],
+    ...(avgChunkSize > 0 ? [['Avg chunk size', 'llm.stream.avg_chunk_size', `${avgChunkSize.toFixed(1)} tokens`] as [string, string, string]] : []),
+  ]
 
   return (
-    <div className="bg-brand-main-600/20 rounded p-4 border border-brand-main-500">
-      <div className="flex items-center gap-2 mb-3">
-        <Radio className="h-4 w-4 text-brand-main-200" />
-        <span className="font-medium text-sm text-zinc-200">
-          Streaming Metrics
-        </span>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        {ttft > 0 && (
-          <div>
-            <span className="text-xs text-zinc-400">Time to First Token</span>
-            <div className="flex items-center gap-2 mt-1">
-              <div className="flex-1 h-2 bg-brand-main-700 rounded-full overflow-hidden">
-                <div
-                  className={cn('h-full rounded-full', ttftBg)}
-                  style={{ width: `${Math.min((ttftMs / 1000) * 100, 100)}%` }}
-                />
-              </div>
-              <span className={cn('text-xs ', ttftColor)}>
-                {ttftMs.toFixed(0)}ms
-              </span>
-            </div>
-          </div>
-        )}
-        {tokensPerSec > 0 && (
-          <div>
-            <span className="text-xs text-zinc-400">Throughput</span>
-            <p className="text-sm text-zinc-200 mt-1">
-              {tokensPerSec.toFixed(1)} tok/s
-            </p>
-          </div>
-        )}
-        <div>
-          <span className="text-xs text-zinc-400">Chunks</span>
-          <p className="text-sm text-zinc-200 mt-1">
-            {chunkCount.toLocaleString()}
-          </p>
-        </div>
-        {avgChunkSize > 0 && (
-          <div>
-            <span className="text-xs text-zinc-400">Avg Chunk Size</span>
-            <p className="text-sm text-zinc-200 mt-1">
-              {avgChunkSize.toFixed(1)} tokens
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
+    <MetricGroupFrame title="Streaming" icon={Radio} count={rows.length}>
+      {rows.map(([label, key, value]) => (
+        <MetricRow key={key} label={label} attrKey={key}>
+          <span className="text-[12.5px] tabular-nums text-brand-main-50">{value}</span>
+        </MetricRow>
+      ))}
+    </MetricGroupFrame>
   )
 }
 
@@ -1813,7 +1536,7 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
             variant="outline"
             className={cn(
               'text-[10px] gap-1',
-              isHit ? statusBadge('success') : statusBadge('warning'),
+              statusBadge('neutral'),
             )}
           >
             {isHit ? 'HIT' : 'MISS'}
@@ -1876,10 +1599,12 @@ function IOViewModeToggle({
 }
 
 function TraceExecutionSummary({
+  trace,
   spans,
   ioViewMode,
   onIOViewModeChange,
 }: {
+  trace?: Trace
   spans: Span[]
   ioViewMode: IOViewMode
   onIOViewModeChange: (mode: IOViewMode) => void
@@ -1905,9 +1630,10 @@ function TraceExecutionSummary({
   const rootSpan = spans.find(
     (s) => !s.parentSpanId || !spans.find((p) => p.spanId === s.parentSpanId),
   )
-  const isEmbedding =
-    rootSpan?.spanName === 'gateway.embeddings' ||
-    (rootSpan && getAttr(rootSpan, 'gateway.command.type') === 'Embeddings')
+  const facts = traceFacts(trace, spans)
+  const isEmbedding = facts.isEmbedding
+  const summaryKind = traceKindStyle(rootSpan?.spanName ?? '', trace?.traceKinds)
+  const SummaryKindIcon = summaryKind.icon
 
   // Find the primary span for I/O extraction. Tool-call spans are GENERATION-
   // typed too but carry no message payload, so prefer the LAST generation span
@@ -1946,15 +1672,58 @@ function TraceExecutionSummary({
         data-slot="trace-details-view"
         className="w-full overflow-hidden flex flex-col h-full scrollbar-macos"
       >
-        {/* The title, meta and headline numbers sit above the split view;
-            this pane only says what it is and how to drill in. */}
+        {/* Provider, model, status and the four headline numbers, from the
+            same facts as the header's meta line and stat strip. */}
         <div data-slot="detail-pane-header" className="shrink-0 pt-3.5" style={PANE_PAD}>
-          <div className="flex items-center gap-2 text-[14.5px] font-medium text-brand-main-50">
-            Trace summary
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              data-slot="detail-pane-icon"
+              className={cn('grid size-5 shrink-0 place-items-center self-center rounded-[5px]', TONE_CLASS[summaryKind.tone])}
+            >
+              <SummaryKindIcon className="size-3" strokeWidth={2.2} aria-hidden />
+            </span>
+            <ProviderLogo provider={facts.provider} />
+            <h2 data-slot="detail-pane-title" className="shrink-0 text-[14.5px] font-medium text-brand-main-50">
+              {facts.provider ? providerDisplayName(facts.provider) : 'Trace summary'}
+            </h2>
+            {facts.model && (
+              <span className="min-w-0 truncate font-mono text-[12px] text-brand-main-400" {...replayMask}>
+                {facts.model}
+              </span>
+            )}
+            {facts.failed ? (
+              <SpanStatusChip statusCode="ERROR" />
+            ) : (
+              <SpanStatusChip statusCode={trace?.status || rootSpan?.statusCode || summary.status} />
+            )}
+            {isEmbedding && (
+              <Chip>
+                <Database className="size-3" aria-hidden />
+                Embedding
+              </Chip>
+            )}
           </div>
-          <div className="mt-1 text-xs text-brand-main-400">
-            Pick a span to read its conversation, attributes and events.
+          <div className="mt-1 pl-7 text-xs text-brand-main-400">
+            Pick a span to read its messages, attributes and events.
           </div>
+          <MetricsGrid
+            className="mt-3"
+            columns={4}
+            cells={[
+              { label: 'Duration', value: facts.durationMs > 0 ? fmtDuration(facts.durationMs) : '0ms' },
+              { label: 'Total tokens', value: fmtTokens(facts.totalTokens) },
+              { label: 'Cost', value: fmtCost(facts.cost) },
+              {
+                label: 'Spans',
+                value: (
+                  <>
+                    {facts.spanCount}
+                    {facts.errorCount > 0 && <Unit>· {facts.errorCount} failed</Unit>}
+                  </>
+                ),
+              },
+            ]}
+          />
         </div>
 
         {/* Tabs */}
@@ -1983,7 +1752,6 @@ function TraceExecutionSummary({
             <TabsContent value="io" className="m-0 h-full overflow-hidden">
               {ioViewMode === 'json' ? (
                 <JsonTabPanel
-                  className="px-5"
                   data={traceOverviewJson({
                     summary,
                     spans,
@@ -1997,16 +1765,18 @@ function TraceExecutionSummary({
               ) : (
                 <div
                   data-slot="detail-pane-tab-panel"
-                  className="h-full space-y-3 overflow-auto px-5 py-3 pb-6"
+                  className="h-full space-y-3 overflow-auto py-3 pb-6"
+                  style={PANE_PAD}
                 >
                   {isError && rootSpan && (
-                    <ErrorDeepDivePanel span={rootSpan} />
+                    <ErrorSection span={rootSpan} />
                   )}
                   <IOViewer
                     title={isEmbedding ? 'Input Text' : 'Input'}
-                    icon={MessageSquare}
+                    icon={ArrowUpRight}
                     rawData={inputRaw}
                     viewMode={ioViewMode}
+                    side="input"
                     allSpans={spans}
                     onSelectSpan={(spanId) =>
                       navigate({
@@ -2016,10 +1786,11 @@ function TraceExecutionSummary({
                   />
                   <IOViewer
                     title={isEmbedding ? 'Embedding Output' : 'Output'}
-                    icon={isEmbedding ? Database : Sparkles}
+                    icon={isEmbedding ? Database : ArrowDownRight}
                     rawData={outputRawJson}
                     viewMode={ioViewMode}
                     isEmbedding={isEmbedding}
+                    side="output"
                     allSpans={spans}
                     onSelectSpan={(spanId) =>
                       navigate({
@@ -2036,13 +1807,13 @@ function TraceExecutionSummary({
             <TabsContent value="metadata" className="m-0 h-full overflow-auto">
               {ioViewMode === 'json' ? (
                 <JsonTabPanel
-                  className="px-5"
                   data={traceMetadataJson(summary, spans)}
                 />
               ) : (
                 <div
                   data-slot="detail-pane-tab-panel"
-                  className="space-y-3 px-5 py-3 pb-6"
+                  className="space-y-3 py-3 pb-6"
+                  style={PANE_PAD}
                 >
                   {/* Trace Info */}
                   <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
@@ -2408,13 +2179,13 @@ function TraceExecutionSummary({
             <TabsContent value="tokens" className="m-0 h-full overflow-auto">
               {ioViewMode === 'json' ? (
                 <JsonTabPanel
-                  className="px-5"
                   data={traceTokensJson(summary, spans)}
                 />
               ) : (
                 <div
                   data-slot="detail-pane-tab-panel"
-                  className="space-y-3 px-5 py-3 pb-6"
+                  className="space-y-3 py-3 pb-6"
+                  style={PANE_PAD}
                 >
                   {/* Token Summary */}
                   <div className="grid grid-cols-4 gap-2">
@@ -2464,9 +2235,9 @@ function TraceExecutionSummary({
 
             <TabsContent value="cost" className="m-0 h-full overflow-auto">
               {ioViewMode === 'json' ? (
-                <JsonTabPanel className="px-5" data={traceCostJson(spans)} />
+                <JsonTabPanel data={traceCostJson(spans)} />
               ) : (
-                <div data-slot="detail-pane-tab-panel" className="px-5 py-3 pb-6">
+                <div data-slot="detail-pane-tab-panel" className="py-3 pb-6" style={PANE_PAD}>
                   <TraceCostBreakdown
                     spans={spans}
                     onSelectSpan={(spanId) =>
@@ -2481,7 +2252,7 @@ function TraceExecutionSummary({
             </TabsContent>
 
             <TabsContent value="scores" className="m-0 h-full overflow-auto">
-              <div data-slot="detail-pane-tab-panel" className="px-5 py-3 pb-6">
+              <div data-slot="detail-pane-tab-panel" className="py-3 pb-6" style={PANE_PAD}>
                 <ScoresPanel traceId={traceId} viewMode={ioViewMode} />
                 <AnnotationsPanel traceId={traceId} viewMode={ioViewMode} />
               </div>
@@ -2666,66 +2437,73 @@ function formatMetricNumber(key: string, value: unknown): string | null {
 
 function MetricValue({ attrKey, value }: { attrKey: string; value: unknown }) {
   const jsonValue = metricJsonValue(value)
-  if (jsonValue !== null) {
-    return (
-      <div className="min-w-0 rounded border border-brand-main-500 bg-brand-main-900/40 p-2">
-        <JsonViewer data={jsonValue} collapsed showControls={false} />
-      </div>
-    )
-  }
+  if (jsonValue !== null) return <div className="text-left"><KeyValueTree data={jsonValue} openDepth={1} /></div>
 
   const booleanValue = metricBooleanValue(value)
   if (booleanValue !== null) {
-    return (
-      <span
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium',
-          booleanValue
-            ? 'border-success-border bg-success-surface text-success'
-            : 'border-zinc-500/25 bg-zinc-500/10 text-zinc-300',
-        )}
-      >
-        {booleanValue ? (
-          <CheckCircle2 className="size-3" />
-        ) : (
-          <XCircle className="size-3" />
-        )}
-        {booleanValue ? 'True' : 'False'}
-      </span>
-    )
+    return <span className="font-mono text-[12px] text-brand-main-50">{booleanValue ? 'true' : 'false'}</span>
   }
 
-  if (value == null) {
-    return (
-      <span className="rounded border border-brand-main-500 bg-brand-main-600/20 px-2 py-1 text-[11px] text-zinc-500">
-        null
-      </span>
-    )
-  }
+  if (value == null) return <span className="font-mono text-[12px] text-brand-main-450">null</span>
 
   const formattedNumber = formatMetricNumber(attrKey, value)
   if (formattedNumber) {
-    return (
-      <span className="inline-flex max-w-full items-center rounded border border-brand-main-400/30 bg-brand-main-500/20 px-2 py-1 text-[11px] font-medium text-zinc-100">
-        {formattedNumber}
-      </span>
-    )
+    return <span className="text-[12.5px] tabular-nums text-brand-main-50">{formattedNumber}</span>
   }
 
   const text = String(value)
   if (text.length > 80 || text.includes('\n')) {
     return (
-      <div className="max-h-32 min-w-0 overflow-auto rounded border border-brand-main-500 bg-brand-main-900/40 px-2.5 py-2 text-[11px] leading-5 text-zinc-200">
+      <div className="max-h-32 min-w-0 overflow-auto text-[12px] leading-5 whitespace-pre-wrap break-words text-brand-main-50">
         {text}
       </div>
     )
   }
+  return <span className="block truncate text-[12.5px] text-brand-main-50">{text}</span>
+}
 
+/** One labelled group inside the span's Metrics card; groups are separated by a hairline. */
+function MetricGroupFrame({
+  title,
+  icon: Icon,
+  count,
+  children,
+}: {
+  title: string
+  icon: React.ElementType
+  count: number
+  children: React.ReactNode
+}) {
+  return (
+    <section data-slot="detail-pane-card" className="shadow-[inset_0_0.5px_0_var(--es-edge)] first:shadow-none">
+      <div className="flex h-8 items-center gap-1.5 px-[11px] text-[11.5px] text-brand-main-400">
+        <Icon className="size-3.5" aria-hidden />
+        <span className="font-medium text-brand-main-200">{title}</span>
+        <span className="tabular-nums">{count}</span>
+      </div>
+      <div>{children}</div>
+    </section>
+  )
+}
+
+function MetricRow({ label, attrKey, children }: { label: string; attrKey: string; children: React.ReactNode }) {
+  return (
+    <div
+      data-slot="trace-details-metric-row"
+      className="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)] items-start gap-x-3 px-[11px] py-2 shadow-[inset_0_0.5px_0_var(--es-edge)]"
+    >
+      <div className="min-w-0">
+        <div className="truncate text-xs font-medium text-brand-main-100">{label}</div>
+        <div className="truncate font-mono text-[10.5px] text-brand-main-400">{attrKey}</div>
+      </div>
+      <div className="min-w-0 text-right [&>*]:ml-auto">{children}</div>
+    </div>
+  )
 }
 
 function MetricsCard({
   title,
-  icon: Icon,
+  icon,
   metrics,
 }: {
   title: string
@@ -2733,41 +2511,14 @@ function MetricsCard({
   metrics: Record<string, unknown>
 }) {
   const metricKeys = sortAttributeKeys(Object.keys(metrics))
-
   return (
-    <div
-      data-slot="detail-pane-card"
-      className="rounded border border-brand-main-500 bg-brand-main-600/20 p-3"
-    >
-      <div className="flex items-center gap-2 mb-3">
-        <Icon className="h-4 w-4 text-brand-main-200" />
-        <span className="font-medium text-sm text-zinc-200">{title}</span>
-        <span className="rounded border border-brand-main-500 bg-brand-main-900/30 px-1.5 py-0.5 text-[10px] text-zinc-400">
-          {metricKeys.length}
-        </span>
-      </div>
-      <div className="overflow-hidden rounded border border-brand-main-500 bg-brand-main-900/25">
-        {metricKeys.map((key) => (
-          <div
-            data-slot="trace-details-metric-row"
-            key={key}
-            className="grid gap-2 border-b border-brand-main-500 p-3 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_minmax(220px,auto)] sm:items-start"
-          >
-            <div className="min-w-0">
-              <div className="truncate text-xs font-medium text-zinc-200">
-                {normalizeMetricKey(key)}
-              </div>
-              <div className="mt-0.5 truncate text-[10px] text-zinc-500">
-                {key}
-              </div>
-            </div>
-            <div className="min-w-0 sm:justify-self-end sm:text-right">
-              <MetricValue attrKey={key} value={metrics[key]} />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+    <MetricGroupFrame title={title} icon={icon} count={metricKeys.length}>
+      {metricKeys.map((key) => (
+        <MetricRow key={key} label={normalizeMetricKey(key)} attrKey={key}>
+          <MetricValue attrKey={key} value={metrics[key]} />
+        </MetricRow>
+      ))}
+    </MetricGroupFrame>
   )
 }
 
@@ -2951,7 +2702,8 @@ function SpanEventRow({
   } catch {
     rel = ''
   }
-  const abs = formatTimestamp(event.timestamp).split(' ')[1] ?? ''
+  // formatTimestamp gives "MMM D, YYYY HH:mm:ss.SSS"; the clock is the last part.
+  const abs = formatTimestamp(event.timestamp).split(' ').at(-1) ?? ''
 
   return (
     <div className="relative pl-7">
@@ -2960,15 +2712,15 @@ function SpanEventRow({
       <span
         aria-hidden
         className={cn(
-          'absolute left-[7px] top-3 size-2.5 rounded-full border ring-4 ring-brand-main-900',
+          'absolute left-[7px] top-3 size-2.5 rounded-full border ring-4 ring-[var(--es-sheet-bg)]',
           tint.bg,
           tint.border,
         )}
       />
       <div
         className={cn(
-          'rounded border bg-brand-main-800/40 transition-colors',
-          'border-brand-main-500/70 hover:bg-brand-main-700/30',
+          'rounded-[9px] shadow-[0_0_0_0.5px_var(--es-edge-strong)] transition-colors',
+          'hover:bg-[var(--es-hover)]',
         )}
       >
         <button
@@ -2978,12 +2730,12 @@ function SpanEventRow({
           className="flex w-full items-center gap-2.5 px-3 py-2 text-left disabled:cursor-default"
         >
           <Icon className={cn('size-3.5 shrink-0', tint.text)} />
-          <span className="truncate text-[13px] font-medium text-zinc-100">
+          <span className="truncate text-[13px] text-brand-main-100">
             {humanizeSpanName(event.name)}
           </span>
           <span className="ml-auto flex items-center gap-2.5 pl-2">
             {attrCount > 0 && (
-              <span className="text-[10px] text-brand-main-50 light:text-black">
+              <span className="text-[11px] text-brand-main-450">
                 {attrCount} attr
               </span>
             )}
@@ -2992,7 +2744,7 @@ function SpanEventRow({
             >
               {rel}
             </span>
-            <span className="text-[10px] tabular-nums text-brand-main-50 light:text-black">
+            <span className="text-[11px] tabular-nums text-brand-main-450">
               {abs}
             </span>
             {attrCount > 0 && (
@@ -3006,7 +2758,7 @@ function SpanEventRow({
           </span>
         </button>
         {open && attrCount > 0 && (
-          <div className="border-t border-brand-main-500/60 px-3 py-2">
+          <div className="border-t border-[var(--es-edge)] px-3 py-2">
             {Object.entries(event.attributes!).map(([k, v]) => (
               <AttributeDisplay key={k} attrKey={k} value={v} />
             ))}
@@ -3019,33 +2771,91 @@ function SpanEventRow({
 
 type SpanTab = 'conversation' | 'attributes' | 'events' | 'resource'
 
-const PANE_PAD = { paddingLeft: DETAIL_GUTTER, paddingRight: DETAIL_GUTTER }
-
 function spanStartMs(span: Span): number {
   return timestampToMs(span.timestamp)
 }
 
-/** Earliest span start in the trace, for "starts +X". */
-function traceStartFromSpans(spans: Span[] | undefined): number {
+/** Earliest span start and latest end in the trace, for offsets and shares. */
+function traceWindowFromSpans(spans: Span[] | undefined): { start: number; total: number } {
   let start = Infinity
+  let end = 0
   for (const s of spans ?? []) {
     const ms = spanStartMs(s)
-    if (ms > 0 && ms < start) start = ms
+    if (ms > 0) {
+      start = Math.min(start, ms)
+      end = Math.max(end, ms + Number(s.duration) / 1_000_000)
+    }
   }
-  return start === Infinity ? 0 : start
+  return start === Infinity ? { start: 0, total: 0 } : { start, total: Math.max(0, end - start) }
 }
+
+const REASONING_TOKEN_KEYS = [
+  'llm.tokens.reasoning',
+  'gen_ai.usage.reasoning_tokens',
+  'llm.token_count.reasoning',
+  'reasoning_tokens',
+] as const
+
+function spanReasoningTokens(span: Span): number {
+  for (const key of REASONING_TOKEN_KEYS) {
+    const n = Number(getAttr(span, key) || 0)
+    if (n > 0) return n
+  }
+  return 0
+}
+
+/** The finish reason from attributes, else from the first output choice. */
+function spanFinishReason(span: Span, output: string): string | undefined {
+  const direct = getAttr(span, 'llm.response.finish_reason') || getAttr(span, 'gen_ai.response.finish_reason')
+  if (direct) return direct
+  const list = getAttr(span, 'gen_ai.response.finish_reasons')
+  if (list) {
+    const parsed = safeJsonParse<unknown>(list, null)
+    if (Array.isArray(parsed) && typeof parsed[0] === 'string') return parsed[0]
+    return list
+  }
+  if (!output) return undefined
+  const data = safeJsonParse<any>(output, null)
+  const choice = Array.isArray(data) ? data[0] : data?.choices?.[0]
+  const reason = choice?.finish_reason ?? choice?.stop_reason ?? data?.stop_reason
+  return typeof reason === 'string' ? reason : undefined
+}
+
+/**
+ * The model call that asked for this tool: the latest earlier generation
+ * span under the same parent whose payload names the tool.
+ */
+function findCallingSpan(span: Span, allSpans: Span[] | undefined): Span | undefined {
+  if (!allSpans?.length) return undefined
+  const toolName = getAttr(span, 'tool.name') || getAttr(span, 'gen_ai.tool.name')
+  if (!toolName) return undefined
+  const start = spanStartMs(span)
+  let best: Span | undefined
+  for (const s of allSpans) {
+    if (s.spanId === span.spanId || s.parentSpanId !== span.parentSpanId) continue
+    const isGeneration = getAttr(s, 'observation.type') === 'GENERATION' || s.spanName.startsWith('provider.')
+    if (!isGeneration || spanStartMs(s) > start) continue
+    const out = getSpanOutput(s) || ''
+    if (!out.includes(toolName)) continue
+    if (!best || spanStartMs(s) > spanStartMs(best)) best = s
+  }
+  return best
+}
+
+const LONG_VALUE = 26
 
 function SpanDetailView({
   span,
   allSpans,
-  tab,
+  preferredTab,
   onTabChange,
   ioViewMode,
   onIOViewModeChange,
 }: {
   span: Span
   allSpans?: Span[]
-  tab: SpanTab
+  /** The tab picked last; used while it still applies to this span. */
+  preferredTab?: SpanTab
   onTabChange: (tab: SpanTab) => void
   ioViewMode: IOViewMode
   onIOViewModeChange: (mode: IOViewMode) => void
@@ -3063,6 +2873,7 @@ function SpanDetailView({
       ? traceKindStyle(span.spanName)
       : kindStyle(displayConfig.category)
   const KindIcon = kind.icon
+  const provider = getProviderName(span)
 
   // Group attributes
   const groupedAttributes = groupSpanAttributes(span.spanAttributes)
@@ -3092,8 +2903,8 @@ function SpanDetailView({
   const isGen =
     getAttr(span, 'observation.type') === 'GENERATION' ||
     span.spanName?.startsWith('provider.')
-  const actionModel =
-    getAttr(span, 'llm.model') || getAttr(span, 'gen_ai.response.model') || getAttr(span, 'llm.request.model')
+  const model = getSpanModelName(span)
+  const actionModel = getAttr(span, 'llm.model') || getAttr(span, 'gen_ai.response.model') || getAttr(span, 'llm.request.model') || model
   // Span-level I/O, coalesced across native / OTel GenAI / OpenInference keys.
   // Root-like spans may show trace.input/output; child spans only show payloads
   // recorded on that span so the detail panel does not repeat the root data.
@@ -3106,22 +2917,125 @@ function SpanDetailView({
   const spanOutput = spanOutputPayload?.value || ''
   const hasIO = !!(spanInput || spanOutput)
 
-  // Meta line: duration, offset into the trace, tokens, cost, first token.
+  // Default tab: Conversation when there is I/O, else Attributes. The last
+  // picked tab sticks only while it still applies to this span.
+  const applies = (t: SpanTab | undefined) =>
+    t === 'attributes' || t === 'resource' || (t === 'conversation' && hasIO) || (t === 'events' && events.length > 0)
+  const tab: SpanTab = applies(preferredTab) ? preferredTab! : hasIO ? 'conversation' : 'attributes'
+
+  // ---- metrics card ----
   const tokens = getSpanTokens(span)
+  const reasoning = spanReasoningTokens(span)
   const cost = getSpanCostUSD(span)
+  const costIn = Number(getAttr(span, 'llm.cost.input') || 0)
+  const costOut = Number(getAttr(span, 'llm.cost.output') || 0)
   const ttft = getSpanTtftMs(span)
-  const traceStart = traceStartFromSpans(allSpans)
-  const offset = traceStart > 0 ? Math.max(0, spanStartMs(span) - traceStart) : -1
-  const failed = isSpanError(span.statusCode)
-  const ok = isSpanOk(span.statusCode)
-  const meta: React.ReactNode[] = [fmtDuration(Number(span.duration) / 1_000_000)]
-  if (offset >= 0) meta.push(offset < 1 ? 'starts at 0' : `starts +${fmtDuration(offset)}`)
+  const win = traceWindowFromSpans(allSpans)
+  const ms = Number(span.duration) / 1_000_000
+  const offset = win.start > 0 ? Math.max(0, spanStartMs(span) - win.start) : -1
+  const finishReason = isGen ? spanFinishReason(span, spanOutput) : undefined
+  const httpStatus = getAttr(span, 'http.status_code') || getAttr(span, 'http.response.status_code')
+  const typeFields = spanTypeSummary(span, displayConfig.category)
+
+  const cells: MetricCell[] = [
+    {
+      label: 'Duration',
+      value: (
+        <>
+          {fmtDuration(ms)}
+          {win.total > 0 && <Unit>{Math.round(Math.min(1, ms / win.total) * 100)}% of trace</Unit>}
+        </>
+      ),
+    },
+  ]
+  if (offset >= 0) cells.push({ label: 'Starts', value: offset < 1 ? 'at 0' : `+${fmtDuration(offset)}` })
+  if (ttft > 0) cells.push({ label: 'Time to first token', value: fmtDuration(ttft) })
+  if (model)
+    cells.push({
+      label: 'Model',
+      value: (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ProviderLogo provider={provider} size={12} />
+          <Tooltip content={model}>
+            <span className="truncate">{model}</span>
+          </Tooltip>
+        </span>
+      ),
+    })
   if (tokens.input > 0 || tokens.output > 0)
-    meta.push(`${tokens.input.toLocaleString()} in · ${tokens.output.toLocaleString()} out`)
-  else if (tokens.total > 0) meta.push(`${tokens.total.toLocaleString()} tokens`)
-  if (cost > 0) meta.push(fmtCost(cost))
-  if (ttft > 0) meta.push(`first token ${fmtDuration(ttft)}`)
-  if (isCached) meta.push(<span className="text-brand-secondary-300">cached</span>)
+    cells.push({
+      label: 'Tokens',
+      value: (
+        <>
+          {tokens.input > 0 && (
+            <>
+              {fmtTokens(tokens.input)} <Unit>in</Unit>
+            </>
+          )}
+          {tokens.input > 0 && tokens.output > 0 && ' · '}
+          {tokens.output > 0 && (
+            <>
+              {fmtTokens(tokens.output)} <Unit>out</Unit>
+            </>
+          )}
+        </>
+      ),
+    })
+  else if (tokens.total > 0) cells.push({ label: 'Tokens', value: fmtTokens(tokens.total) })
+  if (tokens.cacheRead > 0 || reasoning > 0)
+    cells.push({
+      label: tokens.cacheRead > 0 && reasoning > 0 ? 'Cached · Reasoning' : tokens.cacheRead > 0 ? 'Cached tokens' : 'Reasoning tokens',
+      // The label names both numbers, so the value carries no units and fits a narrow cell.
+      value: [tokens.cacheRead > 0 && fmtTokens(tokens.cacheRead), reasoning > 0 && fmtTokens(reasoning)]
+        .filter(Boolean)
+        .join(' · '),
+    })
+  if (cost > 0 || costIn > 0 || costOut > 0)
+    cells.push({
+      label: 'Cost',
+      value: (
+        <>
+          {fmtCost(cost || costIn + costOut)}
+          {(costIn > 0 || costOut > 0) && (
+            <Unit>
+              {fmtCost(costIn)} in · {fmtCost(costOut)} out
+            </Unit>
+          )}
+        </>
+      ),
+    })
+  if (finishReason) cells.push({ label: 'Finish reason', value: finishReason })
+  for (const f of typeFields) {
+    const text = String(f.value ?? '')
+    if (!text) continue
+    cells.push({
+      label: f.label,
+      value: text,
+      wide: text.length > LONG_VALUE,
+      danger: /status|exit/i.test(f.label) && Number(text) >= (/exit/i.test(f.label) ? 1 : 400),
+    })
+  }
+  if (httpStatus && !typeFields.some((f) => /status/i.test(f.label)))
+    cells.push({ label: 'HTTP status', value: httpStatus, danger: Number(httpStatus) >= 400 })
+  if (cells.length < 3) cells.push({ label: 'Status', value: canonicalSpanStatus(span.statusCode) === 'UNSET' ? 'Unset' : canonicalSpanStatus(span.statusCode) === 'OK' ? 'OK' : 'Failed', danger: isSpanError(span.statusCode) })
+  // Short cells first so the grid packs; full-width ones (commands, URLs) after.
+  const orderedCells = [...cells.filter((c) => !c.wide), ...cells.filter((c) => c.wide)]
+
+  // ---- header subtitle: raw name when it differs, model, caller, status code ----
+  const title = displayConfig.title || span.spanName || 'unnamed span'
+  const caller = displayConfig.category === 'tool' ? findCallingSpan(span, allSpans) : undefined
+  const subtitleBits: ReactNode[] = []
+  // The raw name is also in the title's tooltip; repeat it here only when the title hides it.
+  if (span.spanName && !title.includes(span.spanName)) subtitleBits.push(span.spanName)
+  if (
+    displayConfig.subtitle &&
+    !span.spanName.includes(displayConfig.subtitle) &&
+    !title.includes(displayConfig.subtitle) &&
+    displayConfig.subtitle !== model
+  )
+    subtitleBits.push(displayConfig.subtitle)
+  if (canonicalSpanStatus(span.statusCode) !== 'OK' && span.statusCode) subtitleBits.push(`status ${span.statusCode}`)
+  subtitleBits.push(`span ${span.spanId.slice(-8)}`)
 
   const attrCount = Object.keys(span.spanAttributes ?? {}).length
   const tabs = [
@@ -3136,72 +3050,111 @@ function SpanDetailView({
     payload: SpanIOPayload | undefined,
     title: string,
     icon: any,
+    side: 'input' | 'output',
     embedding = false,
-  ) =>
-    !embedding && hasStructuredConversation(raw) ? (
-      <ConversationView rawData={raw} allSpans={allSpans} onSelectSpan={selectSpan} />
-    ) : (
-      <IOViewer
-        title={title}
-        icon={icon}
-        rawData={raw}
-        viewMode={ioViewMode}
-        isEmbedding={embedding}
-        source={payload}
-        allSpans={allSpans}
-        onSelectSpan={selectSpan}
-      />
-    )
+  ) => (
+    <IOViewer
+      title={title}
+      icon={icon}
+      rawData={raw}
+      viewMode={ioViewMode}
+      isEmbedding={embedding}
+      side={side}
+      source={payload}
+      allSpans={allSpans}
+      onSelectSpan={selectSpan}
+      finishShownElsewhere={!!finishReason}
+    />
+  )
+
+  const actionLabel = 'hidden @min-[22rem]:inline'
 
   return (
     <div
       data-slot="trace-details-view"
       className="flex h-full min-h-0 w-full flex-col overflow-hidden"
     >
-      <div data-slot="detail-pane-header" className="shrink-0 pt-3.5" style={PANE_PAD}>
+      <div data-slot="detail-pane-header" className="@container shrink-0 pt-3.5" style={PANE_PAD}>
         <div className="flex min-w-0 items-center gap-2">
           <span
             data-slot="detail-pane-icon"
-            className={cn('grid size-5 shrink-0 place-items-center rounded-[5px]', TONE_CLASS[kind.tone])}
+            className={cn('grid size-5 shrink-0 place-items-center self-center rounded-[5px]', TONE_CLASS[kind.tone])}
           >
             <KindIcon className="size-3" strokeWidth={2.2} aria-hidden />
           </span>
-          <h2
-            data-slot="detail-pane-title"
-            className="min-w-0 truncate text-[14.5px] font-medium text-brand-main-50"
+          <ProviderLogo provider={provider} />
+          <Tooltip content={span.spanName || title}>
+            <h2
+              data-slot="detail-pane-title"
+              className={cn('min-w-0 truncate text-[14.5px] font-medium', isSpanError(span.statusCode) ? 'text-danger' : 'text-brand-main-50')}
+              {...replayMask}
+            >
+              {title}
+            </h2>
+          </Tooltip>
+          <Chip>{kind.label}</Chip>
+          <SpanStatusChip statusCode={span.statusCode} />
+          {isCached && (
+            <Chip>
+              <Zap className="size-3" aria-hidden />
+              Cached
+            </Chip>
+          )}
+          <span className="ml-auto flex shrink-0 items-center pl-1">
+            <Tooltip content="Back to the trace summary">
+              <button type="button" aria-label="Back to the trace summary" className={QUIET_ICON_BUTTON} onClick={showTraceSummary}>
+                <PanelTopClose className="size-4" />
+              </button>
+            </Tooltip>
+          </span>
+        </div>
+        <div className="mt-1 flex min-w-0 items-center gap-2">
+          <span
+            data-slot="detail-pane-subtitle"
+            className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden pl-7 font-mono text-[11.5px] whitespace-nowrap text-brand-main-450"
             {...replayMask}
           >
-            {span.spanName || displayConfig.title}
-          </h2>
-          {(failed || ok) && <StatusChip failed={failed} />}
-          <span className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
-            {isGen && spanInput && (
-              <Tooltip content="Add to dataset">
-                <button
-                  type="button"
-                  aria-label="Add to dataset"
-                  className={QUIET_ICON_BUTTON}
-                  onClick={() =>
-                  setDatasetPayload({
-                    input: attrToJsonObject(spanInput, 'messages'),
-                    expectedOutput: spanOutput
-                      ? attrToJsonObject(spanOutput, 'output')
-                      : undefined,
-                    metadata: actionModel ? { model: actionModel } : undefined,
-                    sourceTraceId: span.traceId,
-                    sourceObservationId: span.spanId,
-                  })
-                }
-                >
-                  <Database className="size-4" />
-                </button>
-              </Tooltip>
+            <span className="min-w-0 truncate">{subtitleBits.join(' · ')}</span>
+            {caller && (
+              <>
+                <span className="shrink-0">·</span>
+                <span className="shrink-0 font-sans">called by</span>
+                <QuietLink onClick={() => selectSpan(caller.spanId)} className="min-w-0 font-sans text-[11.5px]">
+                  <span className="truncate">{getSpanDisplayConfig(caller).title || caller.spanName}</span>
+                  <ArrowUpRight className="size-3 shrink-0" aria-hidden />
+                </QuietLink>
+              </>
             )}
-            {isGen && (
+          </span>
+          {isGen && (
+            <span className="flex shrink-0 items-center gap-1.5">
+              {spanInput && (
+                <Tooltip content="Add to dataset">
+                  <button
+                    type="button"
+                    aria-label="Add to dataset"
+                    className={DETAIL_ACTION}
+                    onClick={() =>
+                      setDatasetPayload({
+                        input: attrToJsonObject(spanInput, 'messages'),
+                        expectedOutput: spanOutput
+                          ? attrToJsonObject(spanOutput, 'output')
+                          : undefined,
+                        metadata: actionModel ? { model: actionModel } : undefined,
+                        sourceTraceId: span.traceId,
+                        sourceObservationId: span.spanId,
+                      })
+                    }
+                  >
+                    <Plus className="size-3" aria-hidden />
+                    <span className={actionLabel}>Add to dataset</span>
+                  </button>
+                </Tooltip>
+              )}
               <Tooltip content="Re-run in playground">
                 <Link
                   aria-label="Re-run in playground"
-                  className={QUIET_ICON_BUTTON}
+                  className={DETAIL_ACTION}
                   to="/evaluations/playground"
                   search={{
                     model: actionModel,
@@ -3210,27 +3163,12 @@ function SpanDetailView({
                     fromSpan: span.spanId,
                   }}
                 >
-                  <Play className="size-4" />
+                  <Play className="size-3" aria-hidden />
+                  <span className={actionLabel}>Re-run in playground</span>
                 </Link>
               </Tooltip>
-            )}
-            <Tooltip content="Back to the trace summary">
-              <button type="button" aria-label="Back to the trace summary" className={QUIET_ICON_BUTTON} onClick={showTraceSummary}>
-                <PanelTopClose className="size-4" />
-              </button>
-            </Tooltip>
-          </span>
-        </div>
-        <div
-          className="mt-1 flex min-w-0 items-baseline gap-2 overflow-hidden text-xs whitespace-nowrap text-brand-main-400 tabular-nums"
-          {...replayMask}
-        >
-          {meta.map((m, i) => (
-            <Fragment key={i}>
-              {i > 0 && <MetaDot />}
-              <span className="shrink-0">{m}</span>
-            </Fragment>
-          ))}
+            </span>
+          )}
         </div>
       </div>
 
@@ -3241,17 +3179,26 @@ function SpanDetailView({
         sourceLabel="trace span"
       />
 
-      <div className="mt-3">
-        <UnderlineTabs
-          value={tab}
-          tabs={tabs}
-          onChange={onTabChange}
-          gutter={DETAIL_GUTTER}
-          aside={<IOViewModeToggle mode={ioViewMode} onChange={onIOViewModeChange} />}
-        />
-      </div>
+      <div data-slot="detail-pane-scroll" className="min-h-0 flex-1 overflow-auto scrollbar-macos">
+        {/* Above the tabs, on every tab and in both modes: metrics, the error,
+            then playback and token confidence when the span records them. */}
+        <div data-slot="detail-pane-above-tabs" className="flex flex-col gap-3 pt-3" style={PANE_PAD}>
+          <MetricsGrid cells={orderedCells} />
+          <ErrorSection span={span} />
+          {isPlaybackable(span) && <GenerationPlayback span={span} />}
+          {isTokenHighlightable(span) && <TokenHighlight span={span} />}
+        </div>
 
-      <div className="min-h-0 flex-1 overflow-auto scrollbar-macos">
+        <div className="sticky top-0 z-20 mt-3 bg-[var(--es-sheet-bg)]">
+          <UnderlineTabs
+            value={tab}
+            tabs={tabs}
+            onChange={onTabChange}
+            gutter={DETAIL_GUTTER}
+            aside={<IOViewModeToggle mode={ioViewMode} onChange={onIOViewModeChange} />}
+          />
+        </div>
+
         {tab === 'conversation' &&
           (ioViewMode === 'json' ? (
             <JsonTabPanel
@@ -3264,23 +3211,22 @@ function SpanDetailView({
               })}
             />
           ) : (
-            <div data-slot="detail-pane-tab-panel" className="flex flex-col gap-2 pt-3 pb-6" style={PANE_PAD}>
-              <ErrorDeepDivePanel span={span} />
-              <SpanTypeSummaryCard span={span} category={displayConfig.category} />
+            <div data-slot="detail-pane-tab-panel" className="flex flex-col gap-3 pt-3 pb-6" style={PANE_PAD}>
               {hasSuppressedTracePayload && (
-                <div className="rounded-[9px] bg-warning-surface/60 px-3 py-2 text-xs text-warning shadow-[0_0_0_0.5px_var(--es-edge)]">
+                <div className="rounded-[9px] bg-[var(--es-control-bg)] px-3 py-2 text-xs text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
                   Trace-level payload omitted on this child span to avoid repeating the root input and output.
                 </div>
               )}
               {hasIO ? (
                 <>
-                  {spanInput && ioBlock(spanInput, spanInputPayload, 'Input', MessageSquare)}
+                  {spanInput && ioBlock(spanInput, spanInputPayload, 'Input', ArrowUpRight, 'input', displayConfig.category === 'embedding')}
                   {spanOutput &&
                     ioBlock(
                       spanOutput,
                       spanOutputPayload,
                       displayConfig.category === 'embedding' ? 'Embedding output' : 'Output',
-                      displayConfig.category === 'embedding' ? Database : Sparkles,
+                      displayConfig.category === 'embedding' ? Database : ArrowDownRight,
+                      'output',
                       displayConfig.category === 'embedding',
                     )}
                 </>
@@ -3301,8 +3247,6 @@ function SpanDetailView({
                   </p>
                 </div>
               )}
-              {isPlaybackable(span) && <GenerationPlayback span={span} />}
-              {isTokenHighlightable(span) && <TokenHighlight span={span} />}
             </div>
           ))}
 
@@ -3311,24 +3255,32 @@ function SpanDetailView({
             <JsonTabPanel data={{ attributes: span.spanAttributes || {}, metrics: spanMetricsJson(span, groupedAttributes) }} />
           ) : (
             <div data-slot="detail-pane-tab-panel" className="pb-6" style={PANE_PAD}>
-              {(metricGroups.length > 0 || hasStreamingMetrics) && (
-                <div className="grid gap-2 pt-3">
+              <div data-slot="span-metrics-card" className="mt-3 rounded-[9px] shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
+                <div className="flex h-9 items-center gap-2 px-[11px] shadow-[inset_0_-0.5px_0_var(--es-edge)]">
+                  <Gauge className="size-3.5 text-brand-main-400" aria-hidden />
+                  <b className="text-[12.5px] font-medium text-brand-main-50">Metrics</b>
                   <SpanCostBadges span={span} />
-                  {metricGroups.map((group) => (
-                    <MetricsCard
-                      key={group.id}
-                      title={group.title}
-                      icon={group.icon}
-                      metrics={group.metrics}
-                    />
-                  ))}
-                  <StreamingMetricsCard span={span} />
                 </div>
-              )}
+                {metricGroups.length > 0 || hasStreamingMetrics ? (
+                  <div>
+                    {metricGroups.map((group) => (
+                      <MetricsCard
+                        key={group.id}
+                        title={group.title}
+                        icon={group.icon}
+                        metrics={group.metrics}
+                      />
+                    ))}
+                    <StreamingMetricsCard span={span} />
+                  </div>
+                ) : (
+                  <div className="px-[11px] py-3 text-[12.5px] text-brand-main-450">No metrics recorded</div>
+                )}
+              </div>
               {/* Filter attributes by key or value for fast scanning. */}
               <div
-                className="sticky top-0 z-10 bg-[var(--es-sheet-bg)] py-2.5"
-                style={{ marginLeft: -DETAIL_GUTTER, marginRight: -DETAIL_GUTTER, ...PANE_PAD }}
+                className="sticky z-10 bg-[var(--es-sheet-bg)] py-2.5"
+                style={{ top: TAB_BAR_H, marginLeft: -DETAIL_GUTTER, marginRight: -DETAIL_GUTTER, ...PANE_PAD }}
               >
                 <label className="flex h-8 items-center gap-1.5 rounded-lg bg-[var(--es-control-bg)] px-2.5 text-[12.5px] shadow-[0_0_0_0.5px_var(--es-edge-strong)] focus-within:shadow-[0_0_0_1px_var(--es-focus)]">
                   <Search className="size-3.5 shrink-0 text-brand-main-450" aria-hidden />
@@ -3372,7 +3324,7 @@ function SpanDetailView({
                     type="multiple"
                     // When searching, expand every matching group so hits are visible.
                     value={q ? groups.map(([g]) => g) : undefined}
-                    defaultValue={['LLM', 'Gen AI', 'HTTP', 'General']}
+                    defaultValue={['LLM', 'Gen AI', 'HTTP', 'General', 'Error', 'Exception']}
                     className="space-y-2"
                   >
                     {groups.map(([groupName, entries]) => {
@@ -3383,11 +3335,11 @@ function SpanDetailView({
                         <AccordionItem
                           key={groupName}
                           value={groupName}
-                          className="overflow-hidden rounded-[9px] border-0 shadow-[0_0_0_0.5px_var(--es-edge-strong)]"
+                          className="overflow-hidden rounded-[9px] border-0 shadow-[inset_0_0_0_0.5px_var(--es-edge)]"
                         >
-                          <AccordionTrigger className="h-8 px-3 py-0 hover:no-underline data-[state=open]:border-b data-[state=open]:border-[var(--es-edge)]">
+                          <AccordionTrigger className="h-9 px-[11px] py-0 hover:no-underline data-[state=open]:shadow-[inset_0_-0.5px_0_var(--es-edge)]">
                             <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                              <span className="text-[12.5px] font-medium text-brand-main-100">{groupName}</span>
+                              <span className="text-[12.5px] font-medium text-brand-main-50">{groupName}</span>
                               <span className="text-[11.5px] text-brand-main-450 tabular-nums">{entries.length}</span>
                               {description && (
                                 <span className="truncate text-[11.5px] font-normal text-brand-main-450">
@@ -3396,7 +3348,7 @@ function SpanDetailView({
                               )}
                             </span>
                           </AccordionTrigger>
-                          <AccordionContent className="px-3 py-1.5">
+                          <AccordionContent className="px-[11px] py-1">
                             {keys.map((key) => (
                               <AttributeDisplay key={key} attrKey={key} value={byKey[key]} />
                             ))}
@@ -3443,15 +3395,16 @@ function SpanDetailView({
             <JsonTabPanel data={spanResourcesJson(span)} />
           ) : (
             <div data-slot="detail-pane-tab-panel" className="space-y-3 pt-3 pb-6" style={PANE_PAD}>
-              <div data-slot="detail-pane-card" className="rounded-[9px] px-3 py-2 shadow-[0_0_0_0.5px_var(--es-edge-strong)]">
+              <div data-slot="detail-pane-card" className="rounded-[9px] px-3 py-2 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
                 <h4 className="mb-1 text-xs font-medium text-brand-main-400">Span</h4>
                 <AttributeRow label="Span ID" value={span.spanId} />
                 <AttributeRow label="Parent Span ID" value={span.parentSpanId || '—'} />
                 <AttributeRow label="Service Name" value={span.serviceName} />
                 <AttributeRow label="Span Kind" value={span.spanKind} />
+                <AttributeRow label="Status Code" value={span.statusCode || '—'} />
               </div>
               {Object.keys(span.resourceAttributes || {}).length > 0 && (
-                <div data-slot="detail-pane-card" className="rounded-[9px] px-3 py-2 shadow-[0_0_0_0.5px_var(--es-edge-strong)]">
+                <div data-slot="detail-pane-card" className="rounded-[9px] px-3 py-2 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
                   <h4 className="mb-1 text-xs font-medium text-brand-main-400">Resource attributes</h4>
                   {Object.entries(span.resourceAttributes || {}).map(([key, value]) => (
                     <AttributeRow key={key} label={key} value={safeToString(value)} />
@@ -3465,11 +3418,18 @@ function SpanDetailView({
   )
 }
 
-export function TraceOverview({ selectedSpan, allSpans }: TraceOverviewProps) {
+/** Labelled action button in the span header (labels drop on narrow panes). */
+const DETAIL_ACTION =
+  'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] bg-[var(--es-control-bg)] px-2 text-[12px] text-brand-main-100 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50'
+
+/** Height of the sticky tab bar, so the attribute filter docks under it. */
+const TAB_BAR_H = 38
+
+export function TraceOverview({ trace, selectedSpan, allSpans }: TraceOverviewProps) {
   const [ioViewMode, setIoViewMode] = useState<IOViewMode>('formatted')
-  // The tab stays put while stepping through spans, so comparing the same
-  // view across spans is one click per span.
-  const [tab, setTab] = useState<SpanTab>('conversation')
+  // The last picked tab; each span falls back to its own default when this
+  // tab doesn't apply to it (no I/O, no events).
+  const [tab, setTab] = useState<SpanTab | undefined>(undefined)
 
   if (selectedSpan) {
     return (
@@ -3477,7 +3437,7 @@ export function TraceOverview({ selectedSpan, allSpans }: TraceOverviewProps) {
         key={selectedSpan.spanId}
         span={selectedSpan}
         allSpans={allSpans}
-        tab={tab}
+        preferredTab={tab}
         onTabChange={setTab}
         ioViewMode={ioViewMode}
         onIOViewModeChange={setIoViewMode}
@@ -3489,6 +3449,7 @@ export function TraceOverview({ selectedSpan, allSpans }: TraceOverviewProps) {
   // scores and annotations).
   return (
     <TraceExecutionSummary
+      trace={trace}
       spans={allSpans || []}
       ioViewMode={ioViewMode}
       onIOViewModeChange={setIoViewMode}

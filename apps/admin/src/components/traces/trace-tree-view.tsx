@@ -6,7 +6,7 @@
  * SPAN_INDENT per level; indent guides run through the centre of each
  * ancestor's chevron slot, so guides and chevrons share one x per level.
  */
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
@@ -15,14 +15,22 @@ import { cn } from '@everstack/utils/functions/cn'
 import { getTraceTree } from '@/server/traces'
 import { Route } from '@/routes/observability/traces'
 import { replayMask } from '@/lib/replay-privacy'
-import { isSpanError } from '@/utils/span-status'
+import { canonicalSpanStatus, isSpanError } from '@/utils/span-status'
 import { flattenSpanTree } from '@/utils/trace-tree-flatten'
 import { collectSearchMatches } from '@/utils/trace-search'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
-import { TONE_CLASS, kindStyle, traceKindStyle, type KindStyle, type KindTone } from '@/utils/trace-kind-style'
-import { fmtDuration } from './trace-grid'
+import { TONE_CLASS, kindStyle, traceKindStyle, type KindStyle } from '@/utils/trace-kind-style'
+import { getProviderName } from '@/utils/extract-provider-name'
+import { getSpanCostUSD } from '@/utils/span-metrics'
+import { categoryLabels } from '@/utils/span-display-helpers'
+import { useTracesStore } from '@/stores/traces-store'
+import { ui } from '@everstack/ui'
+import { ProviderLogo } from './trace-detail-sections'
+import { fmtCost, fmtDuration } from './trace-grid'
 import { DETAIL_GUTTER, RULER_H, SPAN_BAR_H, SPAN_INDENT, SPAN_NAME_COL, SPAN_ROW_H } from './trace-detail-layout'
+
+const { Tooltip } = ui
 
 export interface TraceTreeViewRef {
     expandAll: () => void
@@ -42,16 +50,16 @@ interface TraceTreeViewProps {
 // behind a collapsed ancestor. Module-level for a stable reference.
 const NO_COLLAPSE: Map<string, boolean> = new Map()
 
-/** Bar fill per tone; failed spans are always red. */
-const BAR_TONE: Record<KindTone, string> = {
-    model: 'bg-brand-secondary-500/80',
-    action: 'bg-amber-400/65 light:bg-amber-500/70',
-    data: 'bg-teal-400/65 light:bg-teal-500/70',
-    check: 'bg-emerald-400/65 light:bg-emerald-500/70',
-    plain: 'bg-brand-main-400/70',
-}
+/** One neutral bar colour; failed spans are red. Kind is the tile's job. */
+const BAR_FILL = 'bg-brand-main-400/55 light:bg-brand-main-400/45'
 
-const ROW_GRID: CSSProperties = { gridTemplateColumns: `${SPAN_NAME_COL}px minmax(0, 1fr)` }
+/** Width of the cost column at the right of each row. */
+const COST_COL = 58 + DETAIL_GUTTER
+
+/** Row height when "Show metadata" adds a second line under the name. */
+const SPAN_ROW_H_META = 46
+
+const ROW_GRID: CSSProperties = { gridTemplateColumns: `${SPAN_NAME_COL}px minmax(0, 1fr) ${COST_COL}px` }
 
 const toNum = (v: number | bigint | undefined | null) => (v == null ? 0 : typeof v === 'bigint' ? safeBigIntToNumber(v) : v)
 
@@ -103,11 +111,29 @@ function spanKind(span: Span, isRoot: boolean): KindStyle {
     return kindStyle(category)
 }
 
-/** The model a model call ran on, when the span name does not already say it. */
-function modelSuffix(span: Span): string | undefined {
+/**
+ * The muted text after a row's title: the model on model calls (unless the
+ * title already says it), else the raw span name when it differs.
+ */
+function rowSubtitle(span: Span, title: string): string | undefined {
     const cfg = getSpanDisplayConfig(span)
-    if (cfg.category !== 'provider' || !cfg.subtitle) return undefined
-    return span.spanName.includes(cfg.subtitle) ? undefined : cfg.subtitle
+    if (cfg.category === 'provider' && cfg.subtitle && !title.includes(cfg.subtitle)) return cfg.subtitle
+    // The raw name stays in the row tooltip; repeat it only when the title hides it.
+    if (span.spanName && !title.includes(span.spanName)) return span.spanName
+    return cfg.subtitle && !title.includes(cfg.subtitle) ? cfg.subtitle : undefined
+}
+
+/** Own cost plus every descendant's, by span id. */
+function rollUpCosts(root: SpanTreeNode | null | undefined): Map<string, number> {
+    const out = new Map<string, number>()
+    const walk = (node: SpanTreeNode): number => {
+        let total = node.span ? getSpanCostUSD(node.span as Span) : 0
+        for (const child of node.children ?? []) total += walk(child)
+        if (node.span?.spanId) out.set(node.span.spanId, total)
+        return total
+    }
+    if (root) walk(root)
+    return out
 }
 
 // ---- ruler ------------------------------------------------------------------
@@ -125,7 +151,7 @@ function Ruler({ total }: { total: number }) {
             <span className='pb-1.5' style={{ paddingLeft: DETAIL_GUTTER }}>
                 Span
             </span>
-            <div data-slot='span-lane' className='relative h-full' style={{ marginRight: DETAIL_GUTTER }}>
+            <div data-slot='span-lane' className='relative h-full'>
                 {total > 0 &&
                     ticks.map((t) => (
                         <span
@@ -138,11 +164,34 @@ function Ruler({ total }: { total: number }) {
                     ))}
                 {total > 0 && <span className='absolute right-0 bottom-1.5'>{fmtDuration(total)}</span>}
             </div>
+            <span className='pb-1.5 text-right' style={{ paddingRight: DETAIL_GUTTER }}>
+                Cost
+            </span>
         </div>
     )
 }
 
 // ---- row --------------------------------------------------------------------
+
+const LABEL_GAP = 6
+/** Width of an 11px tabular duration label, slightly generous. */
+const labelPx = (text: string) => text.length * 6.6 + 2
+
+/**
+ * Where a bar's duration fits: after the bar, else before it, else inside a
+ * bar wide enough to hold it, else nowhere. Never over the name column.
+ */
+function labelPlacement(text: string, leftPct: number, widthPct: number, lane: number): 'after' | 'before' | 'inside' | null {
+    // A bar spanning the lane is the whole window; the ruler already says how long.
+    if (lane <= 0 || widthPct >= 96) return null
+    const need = labelPx(text) + LABEL_GAP
+    const start = (leftPct / 100) * lane
+    const bar = (widthPct / 100) * lane
+    if (lane - start - bar >= need) return 'after'
+    if (start >= need) return 'before'
+    if (bar >= need + LABEL_GAP) return 'inside'
+    return null
+}
 
 function SpanRow({
     span,
@@ -153,6 +202,12 @@ function SpanRow({
     dim,
     windowStart,
     windowTotal,
+    laneWidth,
+    indent,
+    cost,
+    showDuration,
+    showMetadata,
+    rowHeight,
     onToggle,
     onSelect,
 }: {
@@ -164,18 +219,34 @@ function SpanRow({
     dim: boolean
     windowStart: number
     windowTotal: number
+    /** Measured lane width in px, to place the duration label where it fits. */
+    laneWidth: number
+    /** Step per depth level; SPAN_INDENT unless the tree is too deep to fit. */
+    indent: number
+    /** This span's cost plus its descendants'. */
+    cost: number
+    showDuration: boolean
+    showMetadata: boolean
+    rowHeight: number
     onToggle: () => void
     onSelect: () => void
 }) {
     const failed = isSpanError(span.statusCode)
     const kind = spanKind(span, depth === 0)
     const Icon = kind.icon
-    const suffix = modelSuffix(span)
+    const cfg = getSpanDisplayConfig(span)
+    const title = cfg.title || span.spanName || 'unnamed span'
+    const subtitle = rowSubtitle(span, title)
+    const provider = cfg.category === 'provider' || cfg.category === 'embedding' ? getProviderName(span) : undefined
     const ms = spanMs(span)
 
     const left = windowTotal > 0 ? Math.max(0, ((spanStartMs(span) - windowStart) / windowTotal) * 100) : 0
     const width = windowTotal > 0 ? Math.min(100 - left, (ms / windowTotal) * 100) : 0
-    const labelAfter = left + width <= 80
+    const label = fmtDuration(ms)
+    const placement = showDuration ? labelPlacement(label, left, width, laneWidth) : null
+    const share = windowTotal > 0 ? `${Math.max(0.1, Math.round((ms / windowTotal) * 1000) / 10)}% of trace` : undefined
+    const nodeName = span.spanAttributes?.['span.node']
+    const observationType = span.spanAttributes?.['observation.type']
 
     return (
         <div
@@ -189,11 +260,11 @@ function SpanRow({
             className={cn(
                 'relative grid cursor-pointer items-center transition-colors',
                 selected
-                    ? 'bg-white/[0.05] shadow-[inset_2px_0_0_var(--color-brand-secondary-500)] light:bg-black/[0.04]'
+                    ? 'bg-white/[0.05] shadow-[inset_2px_0_0_var(--color-brand-main-300)] light:bg-black/[0.04]'
                     : 'hover:bg-[var(--es-hover)]',
                 dim && !selected && 'opacity-50',
             )}
-            style={{ ...ROW_GRID, height: SPAN_ROW_H }}
+            style={{ ...ROW_GRID, height: rowHeight }}
         >
             {/* Indent guides: one per ancestor level, through its chevron's centre. */}
             {Array.from({ length: depth }, (_, level) => (
@@ -202,75 +273,127 @@ function SpanRow({
                     aria-hidden
                     data-guide
                     className='absolute inset-y-0 w-px bg-[var(--es-edge)]'
-                    style={{ left: DETAIL_GUTTER + level * SPAN_INDENT + SPAN_INDENT / 2 }}
+                    style={{ left: DETAIL_GUTTER + level * indent + SPAN_INDENT / 2 }}
                 />
             ))}
 
             <div
                 data-slot='span-name'
-                className='flex h-full min-w-0 items-center gap-1 whitespace-nowrap'
-                style={{ paddingLeft: DETAIL_GUTTER + depth * SPAN_INDENT }}
+                className='flex h-full min-w-0 flex-col justify-center overflow-hidden whitespace-nowrap'
+                style={{ paddingLeft: DETAIL_GUTTER + depth * indent }}
                 {...replayMask}
             >
-                {hasChildren ? (
-                    <button
-                        type='button'
-                        aria-label='Expand or collapse'
-                        data-chevron
-                        onClick={(e) => {
-                            e.stopPropagation()
-                            onToggle()
-                        }}
-                        className='grid h-full shrink-0 place-items-center text-brand-main-450 outline-none hover:text-brand-main-50 focus-visible:text-brand-main-50'
-                        style={{ width: SPAN_INDENT }}
-                    >
-                        {expanded ? <ChevronDown className='size-3.5' /> : <ChevronRight className='size-3.5' />}
-                    </button>
-                ) : (
-                    <span aria-hidden className='shrink-0' style={{ width: SPAN_INDENT }} />
-                )}
-                <span data-icon className={cn('grid size-[18px] shrink-0 place-items-center rounded-[5px]', TONE_CLASS[kind.tone])}>
-                    <Icon className='size-[11px]' strokeWidth={2.2} aria-hidden />
-                </span>
-                <span className='ml-1 flex min-w-0 items-baseline gap-1.5 pr-3 text-[13px]'>
-                    <span className={cn('truncate', failed ? 'text-danger' : selected ? 'text-brand-main-50' : 'text-brand-main-200')}>
-                        {span.spanName || 'unnamed span'}
+                <div className='flex min-w-0 items-center gap-1' style={{ height: SPAN_ROW_H - 8 }}>
+                    {hasChildren ? (
+                        <button
+                            type='button'
+                            aria-label='Expand or collapse'
+                            data-chevron
+                            onClick={(e) => {
+                                e.stopPropagation()
+                                onToggle()
+                            }}
+                            className='grid h-full shrink-0 place-items-center text-brand-main-450 outline-none hover:text-brand-main-50 focus-visible:text-brand-main-50'
+                            style={{ width: SPAN_INDENT }}
+                        >
+                            {expanded ? <ChevronDown className='size-3.5' /> : <ChevronRight className='size-3.5' />}
+                        </button>
+                    ) : (
+                        <span aria-hidden className='shrink-0' style={{ width: SPAN_INDENT }} />
+                    )}
+                    <span data-icon className={cn('grid size-[18px] shrink-0 place-items-center self-center rounded-[5px]', TONE_CLASS[kind.tone])}>
+                        <Icon className='size-[11px]' strokeWidth={2.2} aria-hidden />
                     </span>
-                    {suffix && <span className='shrink truncate font-mono text-[11.5px] text-brand-main-450'>{suffix}</span>}
-                </span>
+                    {provider && <ProviderLogo provider={provider} className='ml-0.5' />}
+                    <Tooltip
+                        content={
+                            <span className='flex flex-col gap-0.5'>
+                                <span className='font-mono text-[11.5px]'>{span.spanName || title}</span>
+                                <span className='text-[11px] opacity-70'>
+                                    {categoryLabels[cfg.category] ?? kind.label} · {label}
+                                    {share ? ` · ${share}` : ''}
+                                </span>
+                            </span>
+                        }
+                    >
+                        <span className='ml-1 flex min-w-0 items-baseline gap-1.5 pr-3 text-[13px]'>
+                            <span className={cn('max-w-full shrink-0 truncate', failed ? 'text-danger' : selected ? 'text-brand-main-50' : 'text-brand-main-200')}>
+                                {title}
+                            </span>
+                            {subtitle && (
+                                <span className='min-w-0 truncate font-mono text-[11.5px] text-brand-main-450'>{subtitle}</span>
+                            )}
+                        </span>
+                    </Tooltip>
+                </div>
+                {showMetadata && (
+                    <div
+                        data-slot='span-meta'
+                        className='min-w-0 truncate pr-3 text-[11px] text-brand-main-450 tabular-nums'
+                        style={{ paddingLeft: SPAN_INDENT + 4 + 18 + 4 }}
+                    >
+                        {categoryLabels[cfg.category] ?? kind.label}
+                        {nodeName && ` · ${nodeName}`}
+                        {observationType && observationType.toLowerCase() !== String(categoryLabels[cfg.category] ?? kind.label).toLowerCase() && ` · ${observationType}`}
+                        {' · '}
+                        <span className={cn(failed && 'text-danger')}>{canonicalSpanStatus(span.statusCode)}</span>
+                        {share && ` · ${share}`}
+                    </div>
+                )}
             </div>
 
-            <div data-slot='span-lane' className='relative h-full' style={{ marginRight: DETAIL_GUTTER }}>
+            <div data-slot='span-lane' className='relative h-full overflow-hidden'>
                 {windowTotal > 0 && (
                     <>
                         <span
                             data-bar
-                            className={cn(
-                                'absolute top-1/2 -translate-y-1/2 rounded-[3px]',
-                                failed ? 'bg-danger-solid/85' : BAR_TONE[kind.tone],
-                            )}
+                            className={cn('absolute top-1/2 -translate-y-1/2 rounded-[3px]', failed ? 'bg-danger-solid/85' : BAR_FILL)}
                             style={{ left: `${left}%`, width: `max(2px, ${width}%)`, height: SPAN_BAR_H }}
                         />
-                        {width < 96 && (
+                        {placement && (
                             <span
-                                className='absolute top-1/2 -translate-y-1/2 text-[11px] whitespace-nowrap text-brand-main-450 tabular-nums'
+                                data-duration
+                                className={cn(
+                                    'absolute top-1/2 -translate-y-1/2 text-[11px] whitespace-nowrap tabular-nums',
+                                    placement === 'inside' ? 'font-medium text-brand-main-50' : 'text-brand-main-450',
+                                )}
                                 style={
-                                    labelAfter
-                                        ? { left: `calc(${left + width}% + 6px)` }
-                                        : { right: `calc(${100 - left}% + 6px)` }
+                                    placement === 'after'
+                                        ? { left: `calc(${left + width}% + ${LABEL_GAP}px)` }
+                                        : placement === 'before'
+                                          ? { right: `calc(${100 - left}% + ${LABEL_GAP}px)` }
+                                          : { right: `calc(${100 - left - width}% + ${LABEL_GAP}px)` }
                                 }
                             >
-                                {fmtDuration(ms)}
+                                {label}
                             </span>
                         )}
                     </>
                 )}
             </div>
+
+            <span
+                data-slot='span-cost'
+                className={cn('text-right text-[11.5px] tabular-nums', cost > 0 ? 'text-brand-main-300' : 'text-brand-main-500')}
+                style={{ paddingRight: DETAIL_GUTTER }}
+            >
+                {cost > 0 ? fmtCost(cost) : '–'}
+            </span>
         </div>
     )
 }
 
 // ---- tree -------------------------------------------------------------------
+
+/** Room the deepest row keeps for its chevron, icon, provider logo and some of its name. */
+const MIN_NAME_ROOM = SPAN_INDENT + 4 + 18 + 2 + 14 + 4 + 72
+
+/** Full indent until the deepest visible row would run out of name room. */
+function indentFor(maxDepth: number): number {
+    if (maxDepth <= 0) return SPAN_INDENT
+    const fit = Math.floor((SPAN_NAME_COL - DETAIL_GUTTER - MIN_NAME_ROOM) / maxDepth)
+    return Math.max(4, Math.min(SPAN_INDENT, fit))
+}
 
 function collectParentIds(node: SpanTreeNode | null | undefined, out: string[] = []): string[] {
     if (!node) return out
@@ -283,7 +406,23 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
     ({ traceId, searchQuery, onAllExpandedChange }, ref) => {
         const navigate = Route.useNavigate()
         const selectedSpanId = Route.useSearch({ select: (s) => s.span as string | undefined })
-        const scrollRef = useRef<HTMLDivElement>(null)
+        const scrollRef = useRef<HTMLDivElement | null>(null)
+        const [laneWidth, setLaneWidth] = useState(0)
+        const observerRef = useRef<ResizeObserver | null>(null)
+        // Lane width = scroller width minus the name column and the right gutter.
+        const setScroller = useCallback((el: HTMLDivElement | null) => {
+            scrollRef.current = el
+            observerRef.current?.disconnect()
+            if (!el) return
+            const measure = () => setLaneWidth(Math.max(0, el.clientWidth - SPAN_NAME_COL - COST_COL))
+            measure()
+            observerRef.current = new ResizeObserver(measure)
+            observerRef.current.observe(el)
+        }, [])
+        useEffect(() => () => observerRef.current?.disconnect(), [])
+
+        const { showMetadata, showDuration } = useTracesStore()
+        const rowHeight = showMetadata ? SPAN_ROW_H_META : SPAN_ROW_H
 
         const { data: treeRoot, isLoading, error } = useQuery({
             queryKey: ['trace-tree', traceId],
@@ -313,19 +452,30 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
         const searchActive = query.length > 0
         const { matchIds, visibleIds } = useMemo(() => collectSearchMatches(treeRoot, query), [treeRoot, query])
         const win = useMemo(() => traceWindow(treeRoot), [treeRoot])
+        const costs = useMemo(() => rollUpCosts(treeRoot), [treeRoot])
 
         const rows = useMemo(() => {
             const all = flattenSpanTree(treeRoot, searchActive ? NO_COLLAPSE : expandedMap)
             return searchActive ? all.filter((r) => visibleIds.has(r.spanId)) : all
         }, [treeRoot, expandedMap, searchActive, visibleIds])
 
+        const indent = useMemo(() => indentFor(rows.reduce((m, r) => Math.max(m, r.depth), 0)), [rows])
+
         const virtualizer = useVirtualizer({
             count: rows.length,
             getScrollElement: () => scrollRef.current,
-            estimateSize: () => SPAN_ROW_H,
+            estimateSize: () => rowHeight,
             overscan: 16,
             scrollMargin: RULER_H,
+            // The ruler is sticky: keep scrolled-to rows below it.
+            scrollPaddingStart: RULER_H,
         })
+
+        // Row height changes with "Show metadata": re-measure every row.
+        useEffect(() => {
+            virtualizer.measure()
+            // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, [rowHeight])
 
         // Keep the selected span in view when it changes from elsewhere
         // (the graph, a tool-call link, a deep link).
@@ -365,7 +515,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
         }
 
         return (
-            <div ref={scrollRef} className='min-h-0 flex-1 overflow-auto scrollbar-macos' role='tree' aria-label='Spans'>
+            <div ref={setScroller} className='min-h-0 flex-1 overflow-auto scrollbar-macos' role='tree' aria-label='Spans' data-indent={indent}>
                 <Ruler total={win.total} />
                 <div className='relative w-full' style={{ height: virtualizer.getTotalSize() }}>
                     {virtualizer.getVirtualItems().map((item) => {
@@ -386,6 +536,12 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
                                     dim={searchActive && !matchIds.has(row.spanId)}
                                     windowStart={win.start}
                                     windowTotal={win.total}
+                                    laneWidth={laneWidth}
+                                    indent={indent}
+                                    cost={costs.get(row.spanId) ?? 0}
+                                    showDuration={showDuration}
+                                    showMetadata={showMetadata}
+                                    rowHeight={rowHeight}
                                     onToggle={() =>
                                         setExpandedMap((prev) => {
                                             const next = new Map(prev)

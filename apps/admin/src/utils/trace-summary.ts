@@ -1,7 +1,7 @@
 import { canonicalSpanStatus } from '@/utils/span-status'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getAttr } from './traces-common'
-import { getProviderName } from './extract-provider-name'
+import { getProviderName, getSpanModelName } from './extract-provider-name'
 import { getSpanCostUSD, getSpanTokens, isGenerationSpan } from './span-metrics'
 
 // A trace's token/cost-bearing spans are its LLM generations, whatever SDK
@@ -156,6 +156,7 @@ export function extractTraceSummary(spans: Span[]): TraceSummary | null {
     getAttr(primarySpan, 'gen_ai.request.model') ||
     getAttr(primarySpan, 'gen_ai.response.model') ||
     getAttr(primarySpan, 'model') || // coding-agent (Claude Code) bare key
+    getSpanModelName(primarySpan) ||
     'unknown'
 
   // Extract status

@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import { replayBlock } from '@/lib/replay-privacy'
 import { ui } from '@everstack/ui'
-import { Check, Copy, ExternalLink, CheckCircle, XCircle } from 'lucide-react'
+import { Check, Copy, ExternalLink } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { toast } from '@everstack/ui/components'
@@ -14,8 +14,8 @@ import {
   formatAttributeName,
   detectAttributeType,
 } from '@/utils/attribute-formatter'
-import { safeJsonParse, formatNumber } from '@/utils/trace-formatters'
-import { JsonViewer } from '@/ui/json-viewer'
+import { formatNumber } from '@/utils/trace-formatters'
+import { Chip, KeyValueTree, parseJsonString } from './trace-detail-sections'
 import { statusTint } from './trace-viz'
 import {
   ConversationView,
@@ -80,24 +80,25 @@ export function AttributeDisplay({
       case 'json': {
         if (isConversationPayload) {
           return (
-            <div className="max-h-[34rem] overflow-auto rounded border border-brand-main-500/50 bg-brand-main-900/40 p-2.5 light:bg-white/60">
+            <div className="max-h-[34rem] overflow-auto rounded-[8px] bg-[var(--es-raised-bg)] py-1 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
               <ConversationView rawData={valueText} />
             </div>
           )
         }
 
-        const parsed = isStructuredValue(value)
-          ? value
-          : safeJsonParse<any>(valueText, null)
+        // A string that holds JSON renders as the tree it encodes, marked "parsed".
+        const parsedFromString = isStructuredValue(value) ? undefined : parseJsonString(valueText)
+        const parsed = isStructuredValue(value) ? value : parsedFromString
         if (parsed) {
           return (
-            <div className="max-w-full overflow-x-auto">
-              <JsonViewer data={parsed} />
+            <div className="min-w-0">
+              {parsedFromString && <Chip className="mb-1.5 h-4 px-1 text-[10.5px]">parsed</Chip>}
+              <KeyValueTree data={parsed} openDepth={1} />
             </div>
           )
         }
         return (
-          <pre className="text-xs text-brand-main-50 whitespace-pre-wrap break-words light:text-black">
+          <pre className="rounded-[7px] bg-[var(--es-control-bg)] px-2.5 py-1.5 font-mono text-[12px] whitespace-pre-wrap break-words text-brand-main-50">
             {valueText}
           </pre>
         )
@@ -110,40 +111,15 @@ export function AttributeDisplay({
             href={valueText}
             target="_blank"
             rel="noopener noreferrer"
-            className={cn(
-              'text-xs underline flex items-center gap-1 break-all',
-              statusTint.info.text,
-            )}
+            className="flex items-center gap-1 text-xs break-all text-brand-main-50 underline-offset-2 hover:underline"
           >
             {valueText}
             <ExternalLink className="w-3 h-3 flex-shrink-0" />
           </a>
         )
 
-      case 'boolean': {
-        const isTrue = valueText === 'true'
-        return (
-          <div className="flex items-center gap-2">
-            {isTrue ? (
-              <>
-                <CheckCircle
-                  className={cn('w-4 h-4', statusTint.success.text)}
-                />
-                <span className={cn('text-xs', statusTint.success.text)}>
-                  True
-                </span>
-              </>
-            ) : (
-              <>
-                <XCircle className={cn('w-4 h-4', statusTint.error.text)} />
-                <span className={cn('text-xs', statusTint.error.text)}>
-                  False
-                </span>
-              </>
-            )}
-          </div>
-        )
-      }
+      case 'boolean':
+        return <span className="font-mono text-xs text-brand-main-50">{valueText === 'true' ? 'true' : 'false'}</span>
 
       case 'number':
         return (
@@ -204,20 +180,16 @@ export function AttributeDisplay({
   return (
     <div
       className={cn(
-        'group grid grid-cols-[minmax(0,11rem)_1fr] items-start gap-x-3 gap-y-1 border-b border-brand-main-500/25 py-2',
+        'group grid grid-cols-[minmax(0,11rem)_1fr] items-start gap-x-3 gap-y-1 border-b border-[var(--es-edge)] py-2 last:border-b-0',
         className,
       )}
     >
       {/* Key column: formatted name over the raw dotted key. */}
       <div className="min-w-0">
-        <div
-          className="truncate text-xs font-medium text-brand-main-50 light:text-black"
-        >
+        <div className="truncate text-xs font-medium text-brand-main-100">
           {formattedName}
         </div>
-        <div
-          className="truncate text-[10px] text-brand-main-50 light:text-black"
-        >
+        <div className="truncate font-mono text-[10.5px] text-brand-main-400">
           {attrKey}
         </div>
       </div>
@@ -232,8 +204,9 @@ export function AttributeDisplay({
         <div className="min-w-0 flex-1">{renderValue()}</div>
         <button
           onClick={handleCopy}
-          className="shrink-0 rounded p-0.5 text-brand-main-50 opacity-0 transition-opacity hover:text-brand-main-50 group-hover:opacity-100 light:text-black light:hover:text-black"
+          className="shrink-0 rounded p-0.5 text-brand-main-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-brand-main-50 focus-visible:opacity-100"
           title="Copy value"
+          aria-label="Copy value"
         >
           {copied ? (
             <Check className={cn('h-3 w-3', statusTint.success.text)} />

@@ -13,8 +13,6 @@ import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { replayMask } from '@/lib/replay-privacy'
 import { isSpanError } from '@/utils/span-status'
-import { safeBigIntToNumber } from '@/utils/trace-formatters'
-import { inferProviderFromModel } from '@/utils/infer-provider-from-model'
 import { TONE_CLASS, traceKindStyle } from '@/utils/trace-kind-style'
 import { ProviderDisplay } from '../providers/provider-icon'
 import { QUIET_ICON_BUTTON } from './saved-views'
@@ -28,16 +26,16 @@ import {
     fmtTokens,
     llmCalls,
     llmMs,
-    modelOf,
     toolCalls,
     traceStartMs,
 } from './trace-grid'
 import { DETAIL_GUTTER } from './trace-detail-layout'
 import { CopyButton, Kbd, MetaDot, StatusChip } from './trace-detail-parts'
+import { ProviderLogo } from './trace-detail-sections'
+import { traceFacts, useCachedTraceSpans, type TraceFacts } from './trace-facts'
 
 const { Button, Tooltip } = ui
 
-const toNum = (v: number | bigint | undefined | null) => (v == null ? 0 : typeof v === 'bigint' ? safeBigIntToNumber(v) : v)
 
 const gutter = { paddingLeft: DETAIL_GUTTER, paddingRight: DETAIL_GUTTER }
 
@@ -120,9 +118,10 @@ function Small({ children }: { children: ReactNode }) {
 type Stat = { label: string; value: ReactNode }
 
 /** Only the numbers this trace actually has; nothing is shown as a dash. */
-export function traceStats(trace: Trace): Stat[] {
+export function traceStats(trace: Trace, facts: TraceFacts = traceFacts(trace, undefined)): Stat[] {
     const stats: Stat[] = []
-    const ms = durationMs(trace)
+    // Trace-row numbers with span-derived fallbacks (shared with the summary pane).
+    const ms = facts.durationMs
     if (ms > 0) stats.push({ label: 'Duration', value: fmtDuration(ms) })
 
     const llm = llmMs(trace)
@@ -137,12 +136,12 @@ export function traceStats(trace: Trace): Stat[] {
         })
     }
 
-    if (trace.totalCost > 0) stats.push({ label: 'Cost', value: fmtCost(trace.totalCost) })
+    if (facts.cost > 0) stats.push({ label: 'Cost', value: fmtCost(facts.cost) })
 
-    const total = toNum(trace.tokenBreakdown?.totalTokens)
+    const total = facts.totalTokens
     if (total > 0) {
-        const input = toNum(trace.tokenBreakdown?.inputTokens)
-        const output = toNum(trace.tokenBreakdown?.outputTokens)
+        const input = facts.inputTokens
+        const output = facts.outputTokens
         stats.push({
             label: 'Tokens',
             value: (
@@ -179,12 +178,12 @@ export function traceStats(trace: Trace): Stat[] {
                 </>
             ),
         })
-    } else if (trace.spanCount > 0) {
+    } else if (facts.spanCount > 0) {
         stats.push({
             label: 'Calls',
             value: (
                 <>
-                    {trace.spanCount} <Small>{trace.spanCount === 1 ? 'span' : 'spans'}</Small>
+                    {facts.spanCount} <Small>{facts.spanCount === 1 ? 'span' : 'spans'}</Small>
                 </>
             ),
         })
@@ -201,9 +200,13 @@ export function TraceDetailSummary({ trace }: { trace: Trace }) {
     const start = traceStartMs(trace)
     const end = start + durationMs(trace)
     const sameDay = dayjs(start).isSame(dayjs(end), 'day')
-    const model = modelOf(trace)
-    const provider = trace.provider || inferProviderFromModel(model)
-    const stats = traceStats(trace)
+    // Provider, model and the numbers come from the same facts the summary
+    // pane uses, so the meta line, the stat strip and the pane agree.
+    const spans = useCachedTraceSpans(trace.traceId)
+    const facts = traceFacts(trace, spans)
+    const model = facts.model
+    const provider = facts.provider
+    const stats = traceStats(trace, facts)
 
     return (
         <div className='shrink-0 pt-4' style={gutter}>
@@ -229,12 +232,12 @@ export function TraceDetailSummary({ trace }: { trace: Trace }) {
                         {end > start && <> → {dayjs(end).format(sameDay ? 'HH:mm:ss' : 'MMM D, HH:mm:ss')}</>}
                     </span>
                 )}
-                {trace.spanCount > 0 && (
+                {facts.spanCount > 0 && (
                     <>
                         <MetaDot />
                         <span className='shrink-0'>
-                            {trace.spanCount} {trace.spanCount === 1 ? 'span' : 'spans'}
-                            {trace.errorCount > 0 && <span className='text-danger'>, {trace.errorCount} failed</span>}
+                            {facts.spanCount} {facts.spanCount === 1 ? 'span' : 'spans'}
+                            {facts.errorCount > 0 && <span className='text-danger'>, {facts.errorCount} failed</span>}
                         </span>
                     </>
                 )}
@@ -243,9 +246,7 @@ export function TraceDetailSummary({ trace }: { trace: Trace }) {
                         <MetaDot />
                         <span className='flex min-w-0 items-baseline gap-1.5'>
                             {provider && (
-                                <span className='grid size-4 shrink-0 place-items-center self-center overflow-hidden rounded-[4px]'>
-                                    <ProviderDisplay providerName={provider} isActive={false} useImage size='sm' />
-                                </span>
+                                <ProviderLogo provider={provider} />
                             )}
                             <span className='truncate font-mono text-[12px] text-brand-main-200'>{model}</span>
                         </span>

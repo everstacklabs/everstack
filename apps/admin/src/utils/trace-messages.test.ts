@@ -111,4 +111,22 @@ describe('parseConversation', () => {
     const msgs = parseConversation(raw)
     expect(msgs[0].content[0]).toEqual({ type: 'audio', url: 'data:audio/wav;base64,AAAA', format: 'wav' })
   })
+
+  it('keeps a chat turn whose content is empty, so the view can say so', () => {
+    const msgs = parseConversation(
+      JSON.stringify([
+        { role: 'user', content: 'Hi' },
+        { role: 'assistant', content: '' },
+        { role: 'assistant', content: null },
+      ]),
+    )
+    expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant', 'assistant'])
+    expect(msgs[1].content).toEqual([])
+  })
+
+  it('does not treat an object with a non-chat role as a conversation', () => {
+    expect(hasStructuredConversation(JSON.stringify({ role: 'admin', id: 'u_1' }))).toBe(false)
+    expect(hasStructuredConversation(JSON.stringify([{ role: 'owner', name: 'x' }]))).toBe(false)
+    expect(hasStructuredConversation(JSON.stringify({ role: 'user', id: 'u_1' }))).toBe(false)
+  })
 })
