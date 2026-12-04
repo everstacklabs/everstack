@@ -3,6 +3,7 @@ import { replayBlock } from '@/lib/replay-privacy'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { MARKDOWN_COMPONENTS } from './markdown-code'
+import { MessageCard, PROSE } from './trace-detail-parts'
 
 // GFM (tables, strikethrough, task lists, autolinks) — bare react-markdown is
 // CommonMark only. Module-level so the array reference stays stable across renders.
@@ -18,7 +19,6 @@ import {
 } from 'lucide-react'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 
-import { ToolCallCard } from '../deployments/agents/tool-call-card'
 import {
   parseConversation,
   messageText,
@@ -27,7 +27,6 @@ import {
   type ContentPart,
 } from '@/utils/trace-messages'
 import { getAttr } from '@/utils/traces-common'
-import { cn } from '@/lib/utils'
 
 // Each role is distinguished by a coloured left accent + label only (no card
 // fill/border) since the conversation already sits inside the IOViewer card.
@@ -75,7 +74,7 @@ function ContentParts({ parts }: { parts: ContentPart[] }) {
           return (
             <div
               key={i}
-              className="prose prose-invert prose-sm max-w-none text-sm text-zinc-200 break-words"
+              className={PROSE}
             >
               <Markdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
                 {part.text}
@@ -186,30 +185,41 @@ function ReasoningBlock({ text }: { text: string }) {
   )
 }
 
-function truncateInline(value: string, max = 140): string {
-  const compact = value.replace(/\s+/g, ' ').trim()
-  if (!compact) return ''
-  return compact.length > max ? `${compact.slice(0, max - 1)}…` : compact
-}
+// Text that reads as markdown gets the Rendered/Raw toggle; plain prose
+// renders as-is, the way it was written.
+const MARKDOWN_HINT = /(^|\n)(#{1,6} |[-*] |\d+\. |> )|```|\*\*|`[^`\n]+`|\[[^\]]+\]\(|\n\|.*\|/
 
-function messageSummary(msg: ChatMessage): string {
-  const pieces: string[] = []
-  const text = truncateInline(messageText(msg))
-  if (text) pieces.push(text)
-  if (msg.reasoning)
-    pieces.push(`${msg.reasoning.length.toLocaleString()} reasoning chars`)
-  if (msg.toolCalls?.length) {
-    pieces.push(
-      `${msg.toolCalls.length} tool call${msg.toolCalls.length === 1 ? '' : 's'}`,
-    )
+/** Tool-call arguments as compact JSON, with keys and strings tinted. */
+function ToolCallText({ name, args }: { name: string; args: unknown }) {
+  let text: string
+  if (typeof args === 'string') {
+    try {
+      text = JSON.stringify(JSON.parse(args), null, 1).replace(/\n\s*/g, ' ')
+    } catch {
+      text = args
+    }
+  } else {
+    text = JSON.stringify(args ?? {}, null, 1).replace(/\n\s*/g, ' ')
   }
-  const images = msg.content.filter((part) => part.type === 'image').length
-  if (images) pieces.push(`${images} image${images === 1 ? '' : 's'}`)
-  const audio = msg.content.filter((part) => part.type === 'audio').length
-  if (audio) pieces.push(`${audio} audio`)
-  const json = msg.content.filter((part) => part.type === 'json').length
-  if (json) pieces.push(`${json} JSON block${json === 1 ? '' : 's'}`)
-  return pieces.join(' · ') || 'No content'
+  const parts = text.split(/("(?:\\.|[^"\\])*")(\s*:)?/g)
+  const out: React.ReactNode[] = []
+  for (let i = 0; i < parts.length; i += 3) {
+    if (parts[i]) out.push(parts[i])
+    const str = parts[i + 1]
+    if (str === undefined) continue
+    const isKey = parts[i + 2] !== undefined
+    out.push(
+      <span key={i} className={isKey ? 'text-brand-secondary-300' : 'text-emerald-300 light:text-emerald-700'}>
+        {isKey ? str.slice(1, -1) : str}
+      </span>,
+    )
+    if (isKey) out.push(parts[i + 2])
+  }
+  return (
+    <div className="px-3 py-2 font-mono text-[12px] leading-[1.6] break-words whitespace-pre-wrap text-brand-main-200">
+      <span className="text-brand-secondary-300">{name}</span>({out})
+    </div>
+  )
 }
 
 function MessageRow({
@@ -222,10 +232,59 @@ function MessageRow({
   onSelectSpan?: (spanId: string) => void
 }) {
   const meta = ROLE_META[msg.role]
-  const Icon = meta.icon
-  const [open, setOpen] = useState(true)
-  const summary = messageSummary(msg)
+  const text = messageText(msg)
+  const onlyText = msg.content.every((part) => part.type === 'text')
+  const finish =
+    msg.finishReason && !['stop', 'end_turn', 'tool_calls', 'tool_use'].includes(msg.finishReason)
+      ? msg.finishReason
+      : undefined
 
+  return (
+    <>
+      {(msg.content.length > 0 || msg.reasoning) && (
+        <MessageCard
+          role={meta.label}
+          meta={msg.name}
+          text={text || undefined}
+          markdown={onlyText && !msg.reasoning && MARKDOWN_HINT.test(text)}
+          trailing={finish && <span className="pr-1 text-brand-main-450">{finish}</span>}
+        >
+          {onlyText && !msg.reasoning ? undefined : (
+            <div className="px-3 pt-2 pb-2.5">
+              {msg.reasoning && <ReasoningBlock text={msg.reasoning} />}
+              {msg.content.length > 0 && <ContentParts parts={msg.content} />}
+            </div>
+          )}
+        </MessageCard>
+      )}
+
+      {msg.toolCalls?.map((tc, i) => {
+        const spanId = findToolSpanId(allSpans, tc.name)
+        const argsStr = typeof tc.args === 'string' ? tc.args : JSON.stringify(tc.args)
+        return (
+          <MessageCard
+            key={tc.id || i}
+            role="Assistant"
+            meta="tool call"
+            text={`${tc.name}(${argsStr})`}
+            trailing={
+              spanId && onSelectSpan ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectSpan(spanId)}
+                  className="rounded px-1.5 py-px text-brand-secondary-300 hover:text-brand-secondary-200"
+                >
+                  Open span
+                </button>
+              ) : undefined
+            }
+          >
+            <ToolCallText name={tc.name} args={tc.args} />
+          </MessageCard>
+        )
+      })}
+    </>
+  )
 }
 
 /**
@@ -248,7 +307,7 @@ export function ConversationView({
   if (messages.length === 0) return null
 
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-2">
       {messages.map((msg, i) => (
         <MessageRow
           key={i}

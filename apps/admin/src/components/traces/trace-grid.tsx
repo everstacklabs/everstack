@@ -35,10 +35,10 @@ const SLOW_MS = (() => {
 // Reserved custom-column keys the backend injects (see withDerivedColumns in
 // the traces gRPC server): the trace's display name and, for coding agents,
 // the client key whose logo stands in for the kind icon.
-const RESERVED_CLIENT_KEY = '__everstack_client'
-const RESERVED_TRACE_NAME_KEY = '__everstack_trace_name'
+export const RESERVED_CLIENT_KEY = '__everstack_client'
+export const RESERVED_TRACE_NAME_KEY = '__everstack_trace_name'
 
-const CLIENT_TO_PROVIDER: Record<string, string> = {
+export const CLIENT_TO_PROVIDER: Record<string, string> = {
     'claude-code': 'claude',
     codex: 'openai',
     'gemini-cli': 'google',
@@ -59,7 +59,7 @@ export function traceStartMs(trace: Trace): number {
     return toNum(ts.seconds) * 1000 + Math.floor(Number(ts.nanos || 0) / 1_000_000)
 }
 
-const durationMs = (trace: Trace) => toNum(trace.totalDuration) / 1_000_000
+export const durationMs = (trace: Trace) => toNum(trace.totalDuration) / 1_000_000
 
 function metaNumber(trace: Trace, keys: string[]): number | undefined {
     for (const key of keys) {
@@ -73,17 +73,17 @@ function metaNumber(trace: Trace, keys: string[]): number | undefined {
 }
 
 /** Time in model calls, when the app reports it (metadata), in ms. */
-function llmMs(trace: Trace): number | undefined {
+export function llmMs(trace: Trace): number | undefined {
     const ns = metaNumber(trace, ['llm_duration_ns', 'llm.duration_ns', 'llm.duration', 'llm.latency_ns'])
     if (ns !== undefined) return ns / 1_000_000
     return metaNumber(trace, ['llm_duration_ms', 'llm.duration_ms', 'llm.latency_ms'])
 }
 
-const llmCalls = (t: Trace) => metaNumber(t, ['llm_calls', 'llm.calls', 'llm_call_count', 'llm.call_count'])
-const toolCalls = (t: Trace) =>
+export const llmCalls = (t: Trace) => metaNumber(t, ['llm_calls', 'llm.calls', 'llm_call_count', 'llm.call_count'])
+export const toolCalls = (t: Trace) =>
     metaNumber(t, ['tool_calls', 'tool_call_count', 'agent.total_tool_calls', 'agent.turn.tool_calls'])
 
-const modelOf = (t: Trace) => t.servedModel || t.llmModel || t.requestedModel || ''
+export const modelOf = (t: Trace) => t.servedModel || t.llmModel || t.requestedModel || ''
 
 export function fmtDuration(ms: number): string {
     if (ms <= 0) return '—'
@@ -95,14 +95,14 @@ export function fmtDuration(ms: number): string {
     return `${m}m ${String(s).padStart(2, '0')}s`
 }
 
-function fmtTokens(n: number): string {
+export function fmtTokens(n: number): string {
     if (n <= 0) return '—'
     if (n < 1000) return String(n)
     if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`
     return `${(n / 1_000_000).toFixed(1)}M`
 }
 
-function fmtCost(v: number): string {
+export function fmtCost(v: number): string {
     if (!v || v <= 0) return '—'
     if (v < 0.0001) return '<$0.0001'
     return `$${v.toFixed(4)}`
