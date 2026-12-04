@@ -24,9 +24,11 @@ import { BAR_TONE_CLASS, TONE_CLASS, kindStyle, traceKindStyle, type KindStyle }
 import { getProviderName } from '@/utils/extract-provider-name'
 import { getSpanCostUSD } from '@/utils/span-metrics'
 import { categoryLabels } from '@/utils/span-display-helpers'
+import { getAttr } from '@/utils/traces-common'
 import { useTracesStore } from '@/stores/traces-store'
 import { ui } from '@everstack/ui'
 import { ProviderLogo } from './trace-detail-sections'
+import { meaningTint } from './trace-viz'
 import { fmtCost, fmtDuration } from './trace-grid'
 import { DETAIL_GUTTER, RULER_H, SPAN_BAR_H, SPAN_INDENT, SPAN_NAME_COL, SPAN_ROW_H } from './trace-detail-layout'
 
@@ -259,7 +261,10 @@ function SpanRow({
     const width = windowTotal > 0 ? Math.min(100 - left, (ms / windowTotal) * 100) : 0
     const label = fmtDuration(ms)
     const placement = showDuration ? labelPlacement(label, left, width, laneWidth) : null
-    const share = windowTotal > 0 ? `${Math.max(0.1, Math.round((ms / windowTotal) * 1000) / 10)}% of trace` : undefined
+    const sharePct = windowTotal > 0 ? Math.max(0.1, Math.round((ms / windowTotal) * 1000) / 10) : undefined
+    const share = sharePct != null ? `${sharePct}% of trace` : undefined
+    const kindLabel = kind.label
+    const errorText = failed ? span.statusMessage || getAttr(span, 'error.message') || 'Failed' : undefined
     // The name line's centre: the row's centre, or higher when a metadata line sits under it.
     const elbowY = showMetadata ? (rowHeight - NAME_LINE_H - META_LINE_H) / 2 + NAME_LINE_H / 2 : rowHeight / 2
     const nodeName = span.spanAttributes?.['span.node']
@@ -353,12 +358,36 @@ function SpanRow({
                     {provider && <ProviderLogo provider={provider} className='ml-0.5' />}
                     <Tooltip
                         content={
-                            <span className='flex flex-col gap-0.5'>
-                                <span className='font-mono text-[11.5px]'>{span.spanName || title}</span>
-                                <span className='text-[11px] opacity-70'>
-                                    {categoryLabels[cfg.category] ?? kind.label} · {label}
-                                    {share ? ` · ${share}` : ''}
+                            // The kind's tile and label in its colour, a bar for its share
+                            // of the trace, and a red line when it failed.
+                            <span data-slot='span-tooltip' className='flex min-w-52 max-w-xs flex-col px-2.5 py-2 text-white light:text-brand-main-50'>
+                                <span className='flex min-w-0 items-center gap-1.5'>
+                                    <span className={cn('grid size-[18px] shrink-0 place-items-center rounded-[5px]', TONE_CLASS[kind.tone])}>
+                                        <Icon className='size-[11px]' strokeWidth={2.2} aria-hidden />
+                                    </span>
+                                    <span className='min-w-0 truncate font-mono text-[11.5px]'>{span.spanName || title}</span>
                                 </span>
+                                <span className='mt-1.5 text-[11px]'>
+                                    <span className={cn('font-medium', meaningTint[kind.tone].text)}>{kindLabel}</span>
+                                    <span className='opacity-70'>
+                                        {subtitle ? ` · ${subtitle}` : ''} · {label}
+                                        {share ? ` · ${share}` : ''}
+                                    </span>
+                                </span>
+                                {sharePct != null && (
+                                    <span className='mt-1.5 h-1 overflow-hidden rounded-[2px] bg-[var(--es-control-bg)]'>
+                                        <span
+                                            className={cn('block h-full rounded-[2px]', failed ? meaningTint.error.bar : BAR_TONE_CLASS[kind.tone])}
+                                            style={{ width: `${Math.min(100, sharePct)}%` }}
+                                        />
+                                    </span>
+                                )}
+                                {errorText && (
+                                    <span className={cn('mt-1.5 flex min-w-0 items-center gap-1.5 text-[11px]', meaningTint.error.text)}>
+                                        <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', meaningTint.error.dot)} />
+                                        <span className='line-clamp-2 break-words'>{errorText}</span>
+                                    </span>
+                                )}
                             </span>
                         }
                     >
@@ -393,7 +422,7 @@ function SpanRow({
                     <>
                         <span
                             data-bar
-                            className={cn('absolute top-1/2 -translate-y-1/2 rounded-[3px]', failed ? 'bg-danger-solid/85' : BAR_TONE_CLASS[kind.tone])}
+                            className={cn('absolute top-1/2 -translate-y-1/2 rounded-[3px]', failed ? meaningTint.error.bar : BAR_TONE_CLASS[kind.tone])}
                             style={{ left: `${left}%`, width: `max(3px, ${width}%)`, height: SPAN_BAR_H }}
                         />
                         {placement && (

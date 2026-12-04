@@ -153,7 +153,7 @@ function NameCell({ trace }: { trace: Trace }) {
     return (
         <span className='flex min-w-0 items-baseline gap-2.5'>
             {client ? (
-                <span className={cn('grid size-5 shrink-0 place-items-center self-center rounded-md', TONE_CLASS.plain)}>
+                <span className={cn('grid size-5 shrink-0 place-items-center self-center rounded-md', TONE_CLASS.neutral)}>
                     <ProviderDisplay providerName={CLIENT_TO_PROVIDER[client] ?? client} isActive={false} useImage size='sm' />
                 </span>
             ) : (
