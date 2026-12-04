@@ -67,6 +67,13 @@ func (n *NotificationRouter) sendEmail(ctx context.Context, target *Notification
 		}
 	}
 	if sendErr != nil {
+		if sent {
+			// Some recipients got it. Returning an error would make the caller
+			// retry the whole target and email the successful recipients again
+			// under a new minute bucket, so log the partial failure instead.
+			logger.WithError(sendErr).Warnf("alerts: email delivery failed for some recipients of target %s", target.ID)
+			return nil
+		}
 		return sendErr
 	}
 	if !sent {
