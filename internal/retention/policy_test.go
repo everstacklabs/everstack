@@ -48,3 +48,18 @@ func TestPolicyLookupFailureIsClosedAndSettingsRemainReachable(t *testing.T) {
 		}
 	}
 }
+
+// The public model catalog charts call these with no caller identity, so the
+// policy lookup fails closed for every request. They must stay reachable.
+func TestPublicModelMetricsReachableWithoutIdentity(t *testing.T) {
+	SetResolver(func(context.Context) (bool, error) { return false, errors.New("no verified organization") })
+	t.Cleanup(func() { SetResolver(nil) })
+	for _, method := range []string{"GetReport", "Compare", "GetProviderModelBreakdown"} {
+		if !AllowedPath("POST", "/everstack.modelmetrics.v1.PublicModelMetricsService/"+method) {
+			t.Fatalf("public model metrics %s blocked", method)
+		}
+	}
+	if AllowedPath("POST", "/everstack.modelmetrics.v1.PublicModelMetricsService/Other") {
+		t.Fatal("unlisted model metrics method allowed")
+	}
+}

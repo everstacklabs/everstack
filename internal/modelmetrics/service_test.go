@@ -93,7 +93,39 @@ func TestServiceAllowsThresholdsDuringExplicitTestingWindow(t *testing.T) {
 	}
 }
 
-func TestServiceRestoresPrivacyFloorsAfterTestingWindow(t *testing.T) {
+// Every call is public by default: one tenant making one request is enough
+// for the bucket to appear on the catalog.
+func TestServicePublishesASingleCallByDefault(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.July, 29, 12, 0, 0, 0, time.UTC)
+	report, err := NewService(stubRepository{report: RawReport{
+		Buckets: []Bucket{{
+			Period:      now.Add(-time.Hour),
+			TenantCount: 1,
+			Metrics:     Metrics{Requests: 1},
+		}},
+	}}, Config{Now: func() time.Time { return now }}).Report(context.Background(), Query{
+		Kind:     KindModel,
+		Key:      "openai/gpt-test",
+		Window:   Window7Days,
+		Interval: IntervalHour,
+	})
+	if err != nil {
+		t.Fatalf("Report() error = %v", err)
+	}
+	if report.Status != StatusAvailable || len(report.Points) != 1 || report.Summary.Requests != 1 {
+		t.Fatalf("status = %q points = %d requests = %d, want one published call",
+			report.Status, len(report.Points), report.Summary.Requests)
+	}
+	if report.Coverage.MinimumTenants != 1 || report.Coverage.MinimumRequests != 1 {
+		t.Fatalf("coverage = %#v, want floors of 1", report.Coverage)
+	}
+}
+
+// An operator can still raise the floor through configuration, and once the
+// testing window lapses it is the configured floor that applies.
+func TestServiceRestoresConfiguredFloorsAfterTestingWindow(t *testing.T) {
 	t.Parallel()
 
 	startedAt := time.Date(2026, time.July, 29, 12, 0, 0, 0, time.UTC)
@@ -105,8 +137,8 @@ func TestServiceRestoresPrivacyFloorsAfterTestingWindow(t *testing.T) {
 			Metrics:     Metrics{Requests: 1},
 		}},
 	}}, Config{
-		MinimumTenants:         1,
-		MinimumRequests:        1,
+		MinimumTenants:         5,
+		MinimumRequests:        100,
 		TestingThresholdsUntil: startedAt.Add(time.Hour),
 		Now:                    func() time.Time { return now },
 	})
@@ -124,9 +156,8 @@ func TestServiceRestoresPrivacyFloorsAfterTestingWindow(t *testing.T) {
 	if report.Status != StatusInsufficientData {
 		t.Fatalf("status = %q, want %q", report.Status, StatusInsufficientData)
 	}
-	if report.Coverage.MinimumTenants != MinimumPublicTenants ||
-		report.Coverage.MinimumRequests != MinimumPublicRequests {
-		t.Fatalf("coverage = %#v, want restored public floors", report.Coverage)
+	if report.Coverage.MinimumTenants != 5 || report.Coverage.MinimumRequests != 100 {
+		t.Fatalf("coverage = %#v, want the configured floors", report.Coverage)
 	}
 }
 
@@ -569,12 +600,10 @@ func TestResolveQueryAllowsAllTimeMonthlyReports(t *testing.T) {
 	}
 }
 
-// TestDerivePublicMetricsSuppressesThroughputFromASampleOfOne reproduces the
-// exact production shape that made this fix necessary: openai/gpt-5.4-mini
-// published an avg_throughput_tps of exactly 200 -- 4 streamed output tokens
-// over a 20 ms generation window, one streamed request out of 510 in the
-// bucket. The arithmetic was right and the number was meaningless.
-func TestDerivePublicMetricsSuppressesThroughputFromASampleOfOne(t *testing.T) {
+// A single streamed call is published as it was timed, even when it is a
+// small slice of the bucket: 4 output tokens over a 20 ms generation window is
+// 200 tokens/s. Non-streaming figures are unaffected.
+func TestDerivePublicMetricsPublishesASampleOfOne(t *testing.T) {
 	t.Parallel()
 
 	public := derivePublicMetrics(Metrics{
@@ -588,46 +617,27 @@ func TestDerivePublicMetricsSuppressesThroughputFromASampleOfOne(t *testing.T) {
 		GenerationDurationMS: 20,
 	})
 
-	if public.AvgThroughputTPS != nil {
-		t.Fatalf(
-			"avg_throughput_tps = %v from a sample of 1 over 510 requests, want suppressed",
-			*public.AvgThroughputTPS,
-		)
+	if public.AvgThroughputTPS == nil || *public.AvgThroughputTPS != 200 {
+		t.Fatalf("avg_throughput_tps = %v, want 200", public.AvgThroughputTPS)
 	}
-	if public.AvgTTFTMS != nil {
-		t.Fatalf(
-			"avg_ttft_ms = %v from a sample of 1 over 510 requests, want suppressed",
-			*public.AvgTTFTMS,
-		)
+	if public.AvgTTFTMS == nil || *public.AvgTTFTMS != 1_263 {
+		t.Fatalf("avg_ttft_ms = %v, want 1263", public.AvgTTFTMS)
 	}
-	// Everything not derived from the streaming sample must survive.
 	if public.Requests != 510 || public.AvgLatencyMS != 1_000 {
-		t.Fatalf(
-			"suppression leaked into non-streaming metrics: requests=%d avg_latency_ms=%v",
-			public.Requests, public.AvgLatencyMS,
-		)
+		t.Fatalf("requests=%d avg_latency_ms=%v, want 510 and 1000",
+			public.Requests, public.AvgLatencyMS)
 	}
 }
 
-func TestDerivePublicMetricsSuppressesBelowStreamCoverageOnHighVolume(t *testing.T) {
+// With no streamed call in the bucket there is no speed to report, so both
+// figures stay nil rather than reading as zero.
+func TestDerivePublicMetricsOmitsSpeedWithoutAStreamedCall(t *testing.T) {
 	t.Parallel()
 
-	// Clears MinimumStreamSamples outright, but 25 streams out of 100k
-	// requests is a rounding-error slice of the traffic the figure is
-	// labelled with.
-	public := derivePublicMetrics(Metrics{
-		Requests:             100_000,
-		TTFTTotalMS:          25_000,
-		TTFTSamples:          25,
-		StreamOutputTokens:   2_500,
-		GenerationDurationMS: 25_000,
-	})
+	public := derivePublicMetrics(Metrics{Requests: 100_000, LatencyTotalMS: 100_000, LatencySamples: 100_000})
 
 	if public.AvgTTFTMS != nil || public.AvgThroughputTPS != nil {
-		t.Fatalf(
-			"streaming averages published at %.4f%% coverage, want suppressed",
-			100*float64(25)/float64(100_000),
-		)
+		t.Fatalf("ttft=%v throughput=%v, want both omitted", public.AvgTTFTMS, public.AvgThroughputTPS)
 	}
 }
 
@@ -683,12 +693,12 @@ func TestDerivePublicMetricsSuppressesThroughputWithoutAGenerationWindow(t *test
 	}
 }
 
-// TestCompareReportsInsufficientDataForASuppressedStreamingMetric pins the
+// TestCompareReportsInsufficientDataForAMetricWithNoStreamedCall pins the
 // wire behaviour of the comparison endpoint: ComparisonPoint carries a plain
 // double, so a suppressed metric would chart as a real zero. The series status
 // carries the distinction instead, and the compare view already renders
 // "insufficient_data" per series.
-func TestCompareReportsInsufficientDataForASuppressedStreamingMetric(t *testing.T) {
+func TestCompareReportsInsufficientDataForAMetricWithNoStreamedCall(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, time.September, 1, 12, 0, 0, 0, time.UTC)
@@ -699,19 +709,13 @@ func TestCompareReportsInsufficientDataForASuppressedStreamingMetric(t *testing.
 			Period:      dayStart.AddDate(0, 0, -1),
 			TenantCount: 6,
 			Metrics: Metrics{
-				Requests:             510,
-				LatencyTotalMS:       510_000,
-				LatencySamples:       510,
-				TTFTTotalMS:          1_263,
-				TTFTSamples:          1,
-				StreamOutputTokens:   4,
-				GenerationDurationMS: 20,
+				Requests:       510,
+				LatencyTotalMS: 510_000,
+				LatencySamples: 510,
 			},
 		}},
 	}}, Config{
-		MinimumTenants:  5,
-		MinimumRequests: 100,
-		Now:             func() time.Time { return now },
+		Now: func() time.Time { return now },
 	})
 
 	comparison, err := service.Compare(context.Background(), CompareQuery{

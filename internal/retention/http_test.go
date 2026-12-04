@@ -2,6 +2,7 @@ package retention
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -80,5 +81,34 @@ func TestZeroRetentionPreflight(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if !reached || w.Code != 204 {
 		t.Fatal("supported CORS preflight rejected")
+	}
+}
+
+// The public catalog charts reach the Connect interceptor with no caller
+// identity, so the policy lookup errors and fails closed. The interceptor must
+// still let the listed metrics reads through, and nothing else on that service.
+func TestInterceptorPassesPublicModelMetricsWithoutIdentity(t *testing.T) {
+	SetResolver(func(context.Context) (bool, error) { return false, errors.New("no verified organization") })
+	t.Cleanup(func() { SetResolver(nil) })
+	const service = "/everstack.modelmetrics.v1.PublicModelMetricsService/"
+	for method, wantReached := range map[string]bool{"GetReport": true, "Compare": true, "GetProviderModelBreakdown": true, "Other": false} {
+		t.Run(method, func(t *testing.T) {
+			reached := false
+			mux := http.NewServeMux()
+			mux.Handle(service+method, connect.NewUnaryHandler(service+method, func(_ context.Context, r *connect.Request[wrapperspb.StringValue]) (*connect.Response[wrapperspb.StringValue], error) {
+				reached = true
+				return connect.NewResponse(r.Msg), nil
+			}, connect.WithInterceptors(Interceptor{})))
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			client := connect.NewClient[wrapperspb.StringValue, wrapperspb.StringValue](server.Client(), server.URL+service+method)
+			_, err := client.CallUnary(t.Context(), connect.NewRequest(wrapperspb.String("q")))
+			if reached != wantReached {
+				t.Fatalf("reached=%v want %v (err %v)", reached, wantReached, err)
+			}
+			if !wantReached && connect.CodeOf(err) != connect.CodeFailedPrecondition {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 }
