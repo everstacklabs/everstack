@@ -14,6 +14,30 @@ import (
 )
 
 func TestAlertEmailVariants(t *testing.T) {
+	for _, tc := range []struct{ variant, headline, subject string }{
+		{"firing", "Alert triggered", "Everstack alert triggered"}, {"resolved", "Alert recovered", "Everstack alert recovered"},
+		{"details", "New issue", "Everstack alert"}, {"test", "Test notification", "Everstack alert test"},
+	} {
+		t.Run(tc.variant, func(t *testing.T) {
+			p := AlertParams{Variant: tc.variant, AlertName: "Production errors", Severity: "critical", Headline: "New issue", Subject: "The request failed.", ConsoleURL: "https://console.example.com/observability/alerts", Fields: []AlertField{{Name: "Events", Value: "42"}}}
+			preview, err := RenderPreview(config.DefaultConfig(), Preview{Type: types.EmailTypeAlert, Data: alertData(p)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Rule and issue names are tenant-controlled, so they never reach the subject.
+			if preview.Subject != tc.subject {
+				t.Fatal(preview.Subject)
+			}
+			for _, want := range []string{tc.headline, "Production errors", "Critical", "Events", "42", "The request failed.", p.ConsoleURL} {
+				if !strings.Contains(preview.HTML, want) {
+					t.Errorf("missing %q", want)
+				}
+			}
+			if preview.From != config.DefaultConfig().Senders.Alerts.FromAddress() {
+				t.Fatal(preview.From)
+			}
+		})
+	}
 }
 
 func TestAlertEmailCustomerCopy(t *testing.T) {

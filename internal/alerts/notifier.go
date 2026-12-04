@@ -109,6 +109,9 @@ func (n *NotificationRouter) NotifyFiring(ctx context.Context, rule *AlertRuleRe
 	delivered := 0
 
 	for _, target := range targets {
+		if target.TargetType == "email" && emailSkipped(ctx) {
+			continue
+		}
 		if err := CheckTargetType(ctx, rule.TenantID, target.TargetType); err != nil {
 			continue
 		}
