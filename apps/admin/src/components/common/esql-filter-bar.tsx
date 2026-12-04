@@ -6,6 +6,7 @@ import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import { EsqlEditor } from './esql-editor'
 import { useEsqlQueriesStore } from '@/stores/esql-queries-store'
+import type { PickedModel } from '@/utils/model-picker'
 import { filterCompletion, getFilterModel } from '@/server/filter-assistant'
 import { isPlainWords, MAX_REQUEST_CHARS, writeFilter, type AiFilterContext } from '@/utils/esql/ai-filter'
 import {
@@ -96,6 +97,15 @@ const PROVIDERS_HREF = '/vault/llm-providers'
 const CONTROL = 'bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)]'
 const PRESSED = 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
 const KBD = 'rounded bg-[var(--es-control-bg)] px-1 py-px font-sans text-[10.5px] text-brand-main-450 shadow-[0_0_0_0.5px_var(--es-edge)]'
+
+const PROVIDER_NAMES: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', gemini: 'Google', vertex_ai: 'Vertex AI', bedrock: 'Bedrock', azure: 'Azure', mistral: 'Mistral', groq: 'Groq', xai: 'xAI' }
+
+/** Who pays for an AI-written filter: the org's own provider key. Said every time. */
+function usageNote(picked: PickedModel | null | undefined): string {
+    if (!picked) return "Runs on your connected model provider and uses your tokens"
+    const provider = PROVIDER_NAMES[picked.provider.toLowerCase()] ?? picked.provider
+    return `Runs ${picked.model} on your ${provider} key and uses your tokens`
+}
 
 function currentFragment(draft: string): string {
     const m = draft.match(/(\S*)$/)
@@ -790,6 +800,7 @@ export function EsqlFilterBar({
                             onEdit={editAi}
                             onRetry={() => void generate()}
                             onSearchText={searchText}
+                            picked={modelQuery.data}
                         />
                     ) : (
                     <>
@@ -834,6 +845,11 @@ export function EsqlFilterBar({
                                 <kbd className={cn(KBD, 'ml-auto shrink-0')}>⌘↵</kbd>
                             </button>
                         ))}
+                    {showAiRow && !noProvider && (
+                        <p data-slot="ai-usage-note" className="truncate px-2.5 pb-1 pl-[30px] text-[11.5px] text-brand-main-450">
+                            {usageNote(modelQuery.data)}
+                        </p>
+                    )}
                     {suggestions.some((s) => s.kind === 'preset') && (
                         <div className={cn('px-2.5 pt-1.5 pb-2', showAiRow && 'mt-1 border-t border-[var(--es-edge)]')}>
                             <div className={MENU_LABEL}>Lenses</div>
@@ -947,7 +963,9 @@ function AiPanel({
     onEdit,
     onRetry,
     onSearchText,
+    picked,
 }: {
+    picked: PickedModel | null | undefined
     state: Exclude<AiState, { phase: 'idle' }>
     onCancel: () => void
     onApply: () => void
@@ -971,6 +989,7 @@ function AiPanel({
                         ✦
                     </span>
                     <span className="text-[13px] text-brand-main-100">Writing a filter…</span>
+                    <span className="truncate text-[11.5px] text-brand-main-450">{usageNote(picked)}</span>
                     <button
                         type="button"
                         className="ml-auto text-[11.5px] text-brand-main-450 outline-none hover:text-brand-main-200"
@@ -1044,6 +1063,9 @@ function AiPanel({
                 </button>
                 <span className="ml-auto text-[11.5px] text-brand-main-450">esc to dismiss</span>
             </div>
+            <p data-slot="ai-usage-note" className="mt-2 truncate text-[11.5px] text-brand-main-450">
+                {picked ? `Written by ${picked.model} on your ${PROVIDER_NAMES[picked.provider.toLowerCase()] ?? picked.provider} key, using your tokens` : usageNote(picked)}
+            </p>
         </div>
     )
 }

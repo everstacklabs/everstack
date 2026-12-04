@@ -12,6 +12,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, CircleCheck, CircleX, Copy } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
+import { SLIDING_MARK, useSlidingEdges } from '@everstack/ui/hooks'
 import { MARKDOWN_COMPONENTS } from './markdown-code'
 import { QUIET_ICON_BUTTON } from './saved-views'
 
@@ -104,7 +105,8 @@ export function Segmented<T extends string>({
     )
 }
 
-/** Tab strip with an underline on the active tab; counts sit after the label. */
+/** Tab strip with an underline on the active tab; counts sit after the label.
+ * The underline slides between tabs with the console's direction-aware motion. */
 export function UnderlineTabs<T extends string>({
     value,
     tabs,
@@ -118,10 +120,13 @@ export function UnderlineTabs<T extends string>({
     gutter: number
     aside?: ReactNode
 }) {
+    const ref = useRef<HTMLDivElement>(null)
+    const mark = useSlidingEdges(ref, '[data-tab-on]', value)
     return (
         <div
+            ref={ref}
             role='tablist'
-            className='flex shrink-0 items-end gap-4 border-b border-[var(--es-edge)] text-[13px]'
+            className='relative flex shrink-0 items-end gap-4 border-b border-[var(--es-edge)] text-[13px]'
             style={{ paddingLeft: gutter, paddingRight: gutter }}
         >
             {tabs.map((t) => {
@@ -132,6 +137,7 @@ export function UnderlineTabs<T extends string>({
                         type='button'
                         role='tab'
                         aria-selected={on}
+                        data-tab-on={on || undefined}
                         onClick={() => onChange(t.value)}
                         className={cn(
                             'relative flex items-baseline gap-1 pt-2 pb-2.5 outline-none transition-colors focus-visible:text-brand-main-50',
@@ -142,11 +148,11 @@ export function UnderlineTabs<T extends string>({
                         {t.count !== undefined && t.count > 0 && (
                             <span className='text-[12px] text-brand-main-450 tabular-nums'>{t.count}</span>
                         )}
-                        {on && <span aria-hidden className='absolute inset-x-0 -bottom-px h-[1.5px] rounded-full bg-brand-main-50' />}
                     </button>
                 )
             })}
             {aside && <span className='ml-auto flex items-center gap-1 self-center'>{aside}</span>}
+            {mark && <span aria-hidden className={cn(SLIDING_MARK, '-bottom-px h-[1.5px] rounded-full bg-brand-main-50')} style={mark} />}
         </div>
     )
 }
