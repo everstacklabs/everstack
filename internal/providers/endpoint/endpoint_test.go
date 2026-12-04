@@ -40,6 +40,8 @@ func TestOrigin(t *testing.T) {
 		{"generic compatible, default", "", nil, custom},
 		{"generic compatible", "https://llm.internal", nil, custom},
 		{"template default", "", DefaultRule("https://{resource}.openai.azure.com"), custom},
+		{"customer subdomain on the provider's domain", "https://acme-llm.chutes.ai/v1", DefaultRule("https://llm.chutes.ai/v1"), custom},
+		{"another api host of the same company", "https://platform.openai.com/v1", openai, custom},
 	} {
 		if got := Origin(tc.configured, tc.rule); got != tc.want {
 			t.Errorf("%s: Origin(%q) = %q, want %q", tc.name, tc.configured, got, tc.want)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/outboundguard"
@@ -37,6 +38,16 @@ func TestErrorOrigin(t *testing.T) {
 	timedOut, stop := context.WithTimeout(context.Background(), 0)
 	defer stop()
 	<-timedOut.Done()
+	withStatus := func(parent context.Context, status int) context.Context {
+		ctx, _ := attrs.WithUpstreamStatus(parent)
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://api.example", nil)
+		req = req.WithContext(ctx)
+		transport := attrs.NewInstrumentedTransport(statusTransport(status), "gemini")
+		if resp, err := transport.RoundTrip(req); err == nil {
+			resp.Body.Close()
+		}
+		return ctx
+	}
 	recorded := func(status int) context.Context {
 		ctx, _ := attrs.WithUpstreamStatus(context.Background())
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example", nil)
@@ -53,33 +64,44 @@ func TestErrorOrigin(t *testing.T) {
 		err      error
 		callback bool
 		want     string
+		elapsed  time.Duration
 	}{
-		{"no error", live, nil, false, ""},
-		{"client refused a chunk", live, errors.New("write: broken pipe"), true, OriginCaller},
-		{"caller cancelled", cancelled, errors.New("anything"), false, OriginCaller},
-		{"gateway step timeout: the provider hung", timedOut, errors.New("anything"), false, OriginProvider},
-		{"gemini 503 folded into text", recorded(503), errors.New(`google error: {"error":{"status":"UNAVAILABLE"}}`), false, OriginProvider},
-		{"gemini 400 folded into text", recorded(400), errors.New(`google error: {"error":{"status":"INVALID_ARGUMENT"}}`), false, OriginCaller},
-		{"200 then a bad body", recorded(200), errors.New("invalid character 'T' looking for beginning of value"), false, OriginUnknown},
-		{"bad key", live, gw.NewUpstreamError("openai", 401, []byte(`{"error":{"message":"Incorrect API key"}}`)), false, OriginCaller},
-		{"rate limited on their key", live, gw.NewUpstreamError("openai", 429, nil), false, OriginCaller},
-		{"bad request", live, gw.NewUpstreamError("openai", 400, nil), false, OriginCaller},
-		{"provider 503", live, gw.NewUpstreamError("openai", 503, nil), false, OriginProvider},
-		{"wrapped provider 500", live, fmt.Errorf("call: %w", gw.NewUpstreamError("groq", 500, nil)), false, OriginProvider},
-		{"status in text", live, errors.New("cohere returned 502: bad gateway"), false, OriginProvider},
-		{"status 4xx in text", live, errors.New("openai returned 401: Incorrect API key"), false, OriginCaller},
-		{"guard refusal", live, fmt.Errorf("Post: %w", outboundguard.ErrBlocked), false, OriginCaller},
-		{"guard dns", live, errors.New(`Post "http://postgres:5432": outbound guard: resolve "postgres": no such host`), false, OriginCaller},
-		{"no bedrock credentials", live, errors.New("get credentials: failed to refresh cached credentials, no EC2 IMDS role found"), false, OriginCaller},
-		{"anthropic overloaded", live, errors.New(`anthropic chat error: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`), false, OriginProvider},
-		{"anthropic bad request", live, errors.New(`anthropic chat error: {"type":"error","error":{"type":"invalid_request_error"}}`), false, OriginCaller},
-		{"stream cut", live, fmt.Errorf("read: %w", io.ErrUnexpectedEOF), false, OriginProvider},
-		{"upstream timeout", live, fmt.Errorf("Post: %w", timeoutError{}), false, OriginProvider},
-		{"gateway deadline", live, fmt.Errorf("Post: %w", context.DeadlineExceeded), false, OriginProvider},
-		{"unusable base url", live, errors.New(`vertex-ai base_url must be a concrete Vertex AI project/location root, got ""`), false, OriginCaller},
-		{"undecodable 200", live, errors.New("invalid character 'T' looking for beginning of value"), false, OriginUnknown},
+		{"no error", live, nil, false, "", 0},
+		{"client refused a chunk", live, errors.New("write: broken pipe"), true, OriginCaller, 0},
+		{"caller cancelled", cancelled, errors.New("anything"), false, OriginCaller, 0},
+		{"gateway step timeout: the provider hung", timedOut, errors.New("anything"), false, OriginProvider, 0},
+		{"gemini 503 folded into text", recorded(503), errors.New(`google error: {"error":{"status":"UNAVAILABLE"}}`), false, OriginProvider, 0},
+		{"gemini 400 folded into text", recorded(400), errors.New(`google error: {"error":{"status":"INVALID_ARGUMENT"}}`), false, OriginCaller, 0},
+		{"200 then a bad body", recorded(200), errors.New("invalid character 'T' looking for beginning of value"), false, OriginUnknown, 0},
+		{"bad key", live, gw.NewUpstreamError("openai", 401, []byte(`{"error":{"message":"Incorrect API key"}}`)), false, OriginCaller, 0},
+		{"rate limited on their key", live, gw.NewUpstreamError("openai", 429, nil), false, OriginCaller, 0},
+		{"bad request", live, gw.NewUpstreamError("openai", 400, nil), false, OriginCaller, 0},
+		{"provider 503", live, gw.NewUpstreamError("openai", 503, nil), false, OriginProvider, 0},
+		{"wrapped provider 500", live, fmt.Errorf("call: %w", gw.NewUpstreamError("groq", 500, nil)), false, OriginProvider, 0},
+		{"status in text", live, errors.New("cohere returned 502: bad gateway"), false, OriginProvider, 0},
+		{"status 4xx in text", live, errors.New("openai returned 401: Incorrect API key"), false, OriginCaller, 0},
+		{"guard refusal", live, fmt.Errorf("Post: %w", outboundguard.ErrBlocked), false, OriginCaller, 0},
+		{"guard dns", live, errors.New(`Post "http://postgres:5432": outbound guard: resolve "postgres": no such host`), false, OriginCaller, 0},
+		{"no bedrock credentials", live, errors.New("get credentials: failed to refresh cached credentials, no EC2 IMDS role found"), false, OriginCaller, 0},
+		{"anthropic overloaded", live, errors.New(`anthropic chat error: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`), false, OriginProvider, 0},
+		{"anthropic bad request", live, errors.New(`anthropic chat error: {"type":"error","error":{"type":"invalid_request_error"}}`), false, OriginCaller, 0},
+		{"stream cut", live, fmt.Errorf("read: %w", io.ErrUnexpectedEOF), false, OriginProvider, 0},
+		{"upstream timeout", live, fmt.Errorf("Post: %w", timeoutError{}), false, OriginProvider, 0},
+		{"gateway deadline", live, fmt.Errorf("Post: %w", context.DeadlineExceeded), false, OriginProvider, 0},
+		{"our spend limit", live, errors.New("resource_exhausted: This API key has reached its daily inference spend limit of $0.01."), false, OriginCaller, 0},
+		{"unusable base url", live, errors.New(`vertex-ai base_url must be a concrete Vertex AI project/location root, got ""`), false, OriginCaller, 0},
+		{"a tenant's 1 ms step timeout is not an outage", timedOut, errors.New("anything"), false, OriginUnknown, time.Millisecond},
+		{"a recorded 401 beats an expired deadline", withStatus(timedOut, 401), errors.New("anything"), false, OriginCaller, 0},
+		{"recorded 404 beats a status quoted in the body", recorded(404), errors.New(`model x returned 500 y`), false, OriginCaller, 0},
+		{"adapter stream error wrapping a caller body", live, errors.New(`openai responses stream error: {"code":"context_length_exceeded"}`), false, OriginUnknown, 0},
+		{"http2 reset", live, errors.New("stream error: stream ID 3; INTERNAL_ERROR"), false, OriginProvider, 0},
+		{"undecodable 200", live, errors.New("invalid character 'T' looking for beginning of value"), false, OriginUnknown, 0},
 	} {
-		if got := ErrorOrigin(tc.ctx, tc.err, tc.callback); got != tc.want {
+		elapsed := tc.elapsed
+		if elapsed == 0 {
+			elapsed = time.Minute
+		}
+		if got := ErrorOrigin(tc.ctx, tc.err, elapsed, tc.callback); got != tc.want {
 			t.Errorf("%s: ErrorOrigin = %q, want %q", tc.name, got, tc.want)
 		}
 	}

@@ -174,11 +174,17 @@ WHERE SpanName LIKE 'provider.%'
 -- destination, missing credentials or a cancelled request is the caller's;
 -- anything else is unknown and is never judged.
 --
--- The view above sees only spans inserted after it exists, so this copies
--- everything older than now(). A span inserted in the moment between the two
--- statements could be counted twice; the window is milliseconds against
--- hourly buckets. The guard makes a re-run a no-op: once v2 holds any hour
--- older than the previous one, the seed has happened.
+-- A timeout counts against the provider only after 20 seconds, as in the
+-- gateway: step timeouts are tenant configuration with no minimum.
+--
+-- The cutover is the view's creation time, read back from system.tables, so
+-- a re-run after a failed boot copies the same spans as the first attempt
+-- would have. The only overlap is a span already in flight at that moment
+-- (timestamped before it, inserted after), a few seconds of traffic against
+-- hourly buckets. The guard makes a re-run
+-- after a successful seed a no-op: the view itself never writes an hour more
+-- than one before its own creation (that would take a single call over an
+-- hour long), so any such row means the seed already happened.
 INSERT INTO model_metrics_hourly_v2
 WITH
     custom_pairs AS (
@@ -265,7 +271,8 @@ WITH
         failure_status >= 500, 'provider',
         failure_status >= 400, 'caller',
         match(failure_text, 'context canceled|outbound guard:|no ec2 imds role|failed to refresh cached credentials|api key not provided|could not find default credentials|missing credentials|base_url must|spend limit|"(authentication_error|invalid_request_error|permission_error|not_found_error|rate_limit_error|request_too_large|billing_error)"'), 'caller',
-        match(failure_text, '"(overloaded_error|api_error)"|unexpected eof|connection reset by peer|stream error|client.timeout exceeded|i/o timeout|deadline exceeded'), 'provider',
+        match(failure_text, '"(overloaded_error|api_error)"|unexpected eof|connection reset by peer|stream error: stream id|http2: server sent goaway'), 'provider',
+        match(failure_text, 'client.timeout exceeded|i/o timeout|deadline exceeded') AND Duration >= 20000000000, 'provider',
         'unknown'
     ) AS error_origin,
     greatest(coalesce(
@@ -355,9 +362,17 @@ WHERE SpanName LIKE 'provider.%'
   AND serving_provider != ''
   AND served_model != ''
   AND canonical_id != ''
-  AND Timestamp < now()
+  AND Timestamp < (
+      SELECT max(metadata_modification_time)
+      FROM system.tables
+      WHERE database = currentDatabase() AND name = 'mv_model_metrics_hourly_v2'
+  )
   AND (
       SELECT count()
       FROM model_metrics_hourly_v2
-      WHERE period < toStartOfHour(now()) - INTERVAL 1 HOUR
+      WHERE period < toStartOfHour((
+          SELECT max(metadata_modification_time)
+          FROM system.tables
+          WHERE database = currentDatabase() AND name = 'mv_model_metrics_hourly_v2'
+      )) - INTERVAL 1 HOUR
   ) = 0;

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/outboundguard"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -65,38 +66,48 @@ var (
 	}
 )
 
+// TimeoutFloor is the shortest wait after which a timeout counts against the
+// provider. Step and first-byte timeouts are tenant configuration with no
+// minimum, so a deadline that fired sooner says more about the setting than
+// about the provider, and is unknown.
+const TimeoutFloor = 20 * time.Second
+
 // ErrorOrigin decides whose fault a failed provider call was. ctx is the
-// request context the call ran under; callbackFailed is true when our own
-// stream callback (the client side) returned the error.
-func ErrorOrigin(ctx context.Context, err error, callbackFailed bool) string {
+// context the call ran under, elapsed how long the call took, and
+// callbackFailed is true when our own stream callback (the client side)
+// returned the error.
+//
+// Evidence is taken in order of how much it can be trusted: the client's own
+// actions, then the status the upstream actually sent, then a timeout, then
+// the error text.
+func ErrorOrigin(ctx context.Context, err error, elapsed time.Duration, callbackFailed bool) string {
 	if err == nil {
 		return ""
 	}
 	if callbackFailed {
 		return OriginCaller
 	}
+	var ctxErr error
 	if ctx != nil {
-		switch ctxErr := ctx.Err(); {
-		case errors.Is(ctxErr, context.Canceled):
-			// The client went away (cancellation reaches the attempt
-			// context from the inbound request).
-			return OriginCaller
-		case errors.Is(ctxErr, context.DeadlineExceeded):
-			// The gateway's own step or first-byte timeout fired: the
-			// provider did not answer in time. A client-set deadline lands
-			// here too; it is rare and a slow provider is the likelier cause.
-			return OriginProvider
-		}
+		ctxErr = ctx.Err()
 	}
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(ctxErr, context.Canceled) || (ctxErr == nil && errors.Is(err, context.Canceled)) {
+		// The client went away (cancellation reaches the attempt context
+		// from the inbound request).
 		return OriginCaller
 	}
-	if status, ok := upstreamStatus(err); ok {
+	// The status the transport recorded is what the upstream sent; error
+	// text can quote anything, including another status.
+	if status := attrs.UpstreamStatusFrom(ctx); status >= 400 {
 		return statusOrigin(status)
 	}
-	// Adapters that fold the response body into a plain error lose the
-	// status; the instrumented transport recorded it on the way in.
-	if status := attrs.UpstreamStatusFrom(ctx); status >= 400 {
+	if status, ok := typedStatus(err); ok {
+		return statusOrigin(status)
+	}
+	if errors.Is(ctxErr, context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return timeoutOrigin(elapsed)
+	}
+	if status, ok := textStatus(err); ok {
 		return statusOrigin(status)
 	}
 	if errors.Is(err, outboundguard.ErrBlocked) || errors.Is(err, outboundguard.ErrRedirect) {
@@ -124,27 +135,45 @@ func ErrorOrigin(ctx context.Context, err error, callbackFailed bool) string {
 		}
 	}
 
-	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
 		return OriginProvider
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return OriginProvider
+		return timeoutOrigin(elapsed)
 	}
-	for _, marker := range []string{"unexpected eof", "connection reset by peer", "stream error", "client.timeout exceeded"} {
+	// Transport failures only: HTTP/2 resets and cut connections. Adapter
+	// messages such as "<provider> stream error: {...}" wrap an upstream body
+	// and say nothing about whose fault it was.
+	for _, marker := range []string{"unexpected eof", "connection reset by peer", "stream error: stream id", "http2: server sent goaway"} {
 		if strings.Contains(lower, marker) {
 			return OriginProvider
+		}
+	}
+	for _, marker := range []string{"client.timeout exceeded", "i/o timeout"} {
+		if strings.Contains(lower, marker) {
+			return timeoutOrigin(elapsed)
 		}
 	}
 	return OriginUnknown
 }
 
-func upstreamStatus(err error) (int, bool) {
+func timeoutOrigin(elapsed time.Duration) string {
+	if elapsed >= TimeoutFloor {
+		return OriginProvider
+	}
+	return OriginUnknown
+}
+
+func typedStatus(err error) (int, bool) {
 	var se httpStatusError
 	if errors.As(err, &se) && se.HTTPStatusCode() > 0 {
 		return se.HTTPStatusCode(), true
 	}
+	return 0, false
+}
+
+func textStatus(err error) (int, bool) {
 	if match := returnedStatus.FindStringSubmatch(err.Error()); match != nil {
 		if status, convErr := strconv.Atoi(match[1]); convErr == nil {
 			return status, true
@@ -168,8 +197,8 @@ func statusOrigin(status int) string {
 }
 
 // recordErrorOrigin stamps a failed provider span with ErrorOrigin.
-func recordErrorOrigin(ctx context.Context, span trace.Span, err error, callbackFailed bool) {
-	if origin := ErrorOrigin(ctx, err, callbackFailed); origin != "" {
+func recordErrorOrigin(ctx context.Context, span trace.Span, err error, elapsed time.Duration, callbackFailed bool) {
+	if origin := ErrorOrigin(ctx, err, elapsed, callbackFailed); origin != "" {
 		span.SetAttributes(attribute.String(AttrErrorOrigin, origin))
 	}
 }

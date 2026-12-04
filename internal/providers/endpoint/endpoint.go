@@ -36,16 +36,18 @@ func Matching(pattern *regexp.Regexp) Rule {
 	return func(host string) bool { return pattern.MatchString(host) }
 }
 
-// DefaultRule derives a rule from a provider's default base URL: its
-// registrable domain (last two labels), so regional and versioned hosts of the
-// same provider count as official. It is only right for providers that own
-// that domain outright; shared cloud domains need an explicit Matching rule.
+// DefaultRule derives a rule from a provider's default base URL: that host and
+// its subdomains (api.openai.com, eu.api.openai.com). It deliberately does not
+// trust the whole registrable domain: several providers (Chutes, Baseten) give
+// customers their own subdomains, which must not pass as the provider's API.
+// An official host outside the default is judged custom, which only loses
+// data. Shared cloud domains need an explicit Matching rule.
 func DefaultRule(defaultBaseURL string) Rule {
 	host := hostOf(defaultBaseURL)
 	if host == "" || strings.Contains(host, "{") {
 		return nil
 	}
-	return Under(registrable(host))
+	return Under(host)
 }
 
 // Origin classifies a configured base URL against rule. An empty base URL
@@ -108,12 +110,4 @@ func hostOf(raw string) string {
 		return ""
 	}
 	return strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
-}
-
-func registrable(host string) string {
-	labels := strings.Split(host, ".")
-	if len(labels) <= 2 {
-		return host
-	}
-	return strings.Join(labels[len(labels)-2:], ".")
 }

@@ -185,7 +185,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			attribute.String("error", err.Error()))
 
 		telemetry.RecordError(span, err)
-		recordErrorOrigin(ctx, span, err, false)
+		recordErrorOrigin(ctx, span, err, time.Since(start), false)
 		telemetry.SetObservationLevel(span, telemetry.ObservationLevelError)
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -502,7 +502,7 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 
 	if err != nil {
 		telemetry.RecordError(span, err)
-		recordErrorOrigin(ctx, span, err, callbackFailed)
+		recordErrorOrigin(ctx, span, err, time.Since(start), callbackFailed)
 		return err
 	}
 
@@ -604,7 +604,7 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 			attribute.String("error", err.Error()))
 
 		telemetry.RecordError(span, err)
-		recordErrorOrigin(ctx, span, err, false)
+		recordErrorOrigin(ctx, span, err, time.Since(start), false)
 		return gw.EmbeddingsResponse{}, err
 	}
 
