@@ -27,6 +27,7 @@ import (
 
 // AlertStore is what the loop needs from the alerts store.
 type AlertStore interface {
+	alerts.RuleLister
 	ListEnabledRulesByMetricPrefix(ctx context.Context, tenantID, prefix string) ([]*alerts.AlertRuleRecord, error)
 	GetAlertRule(ctx context.Context, id, tenantID string) (*alerts.AlertRuleRecord, error)
 	RecordDelivery(ctx context.Context, eventID string, delivered int, metricValue float64) error
@@ -168,6 +169,7 @@ func (l *Loop) RunOnce(ctx context.Context) error {
 }
 
 func (l *Loop) runTenant(ctx context.Context, tenant string, scan bool, now time.Time) error {
+	ctx = alerts.WithEntitlementPass(ctx)
 	scanCtx, cancel := context.WithTimeout(ctx, l.TickTimeout)
 	defer cancel()
 	allowed, err := l.gate(scanCtx, tenant)
@@ -184,17 +186,34 @@ func (l *Loop) runTenant(ctx context.Context, tenant string, scan bool, now time
 	return errors.Join(err, l.deliver(sendCtx, tenant))
 }
 
-func (l *Loop) processTenant(ctx context.Context, tenantID string, now time.Time) error {
-	ch, pg := l.svc.CH(), l.svc.PG()
+// activeIssueRules applies the plan selection across all categories before
+// selecting the issue metrics used for discovery and queued delivery.
+func (l *Loop) activeIssueRules(ctx context.Context, tenantID string) (map[string]*alerts.AlertRuleRecord, error) {
 	rules, err := l.alerts.ListEnabledRulesByMetricPrefix(ctx, tenantID, alerts.IssueMetricPrefix)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	byMetric := map[string]*alerts.AlertRuleRecord{}
 	for _, r := range rules {
+		effective, err := alerts.RuleEffective(ctx, l.alerts, r)
+		if err != nil {
+			return nil, err
+		}
+		if !effective {
+			continue
+		}
 		if r.TenantID == tenantID && r.BuiltinKey.Valid && r.BuiltinKey.String == strings.Replace(r.Metric, ".", "_", 1) {
 			byMetric[r.Metric] = r
 		}
+	}
+	return byMetric, nil
+}
+
+func (l *Loop) processTenant(ctx context.Context, tenantID string, now time.Time) error {
+	ch, pg := l.svc.CH(), l.svc.PG()
+	byMetric, err := l.activeIssueRules(ctx, tenantID)
+	if err != nil {
+		return err
 	}
 	window := l.Lookback + l.IngestLag
 	from := now.Add(-window)
@@ -442,6 +461,10 @@ func (l *Loop) send(ctx context.Context, tenantID string, ev *alerts.IssueDelive
 	defer cancel()
 	rule, err := l.alerts.GetAlertRule(attempt, ev.AlertRuleID, tenantID)
 	if err != nil || rule == nil || !rule.Enabled || (rule.MutedUntil.Valid && rule.MutedUntil.Time.After(l.Now())) {
+		return err
+	}
+	effective, err := alerts.RuleEffective(attempt, l.alerts, rule)
+	if err != nil || !effective {
 		return err
 	}
 	var d alerts.Details

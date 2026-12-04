@@ -61,3 +61,13 @@ export function reportOwnKeyAdded(
 ): void {
   safely(capture, 'own_key_added', { provider })
 }
+
+/** A plan prompt was visible or its billing action was selected. */
+export function reportLimitPrompt(
+  action: 'shown' | 'clicked',
+  limit: string,
+  plan: string,
+  capture: Capture = captureEvent,
+): void {
+  safely(capture, `limit_prompt_${action}`, { limit, plan })
+}

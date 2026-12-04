@@ -101,6 +101,7 @@ func signedIn(tenantID string) context.Context {
 	return contextkeys.WithTenantAuthenticated(ctx)
 }
 
+// Every Cloud plan can list alerts, including the disabled issue built-ins.
 func TestAlertsRPCFollowsTheCloudPlan(t *testing.T) {
 	if enterprise.IsDev() {
 		t.Skip("dev builds open every gate")
@@ -130,12 +131,8 @@ func TestAlertsRPCFollowsTheCloudPlan(t *testing.T) {
 		t.Fatalf("issue rules listed = %d, want 3", issueRules)
 	}
 
-	_, err = s.ListAlertRules(signedIn("t-free"), connect.NewRequest(&alertspb.ListAlertRulesRequest{}))
-	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Fatalf("free: err = %v, want FailedPrecondition", err)
-	}
-	if _, err := s.GetAlertsSummary(signedIn("t-free"), connect.NewRequest(&alertspb.GetAlertsSummaryRequest{})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Fatalf("free summary: err = %v, want FailedPrecondition", err)
+	if _, err := s.ListAlertRules(signedIn("t-free"), connect.NewRequest(&alertspb.ListAlertRulesRequest{})); err != nil {
+		t.Fatalf("free alerts: %v", err)
 	}
 }
 

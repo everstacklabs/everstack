@@ -34,6 +34,7 @@ export interface Plan {
   description?: string;
   trial_duration_days?: number;
   pricing: {
+    display?: string;
     monthly: string;
     yearly: string;
     discounted?: string;

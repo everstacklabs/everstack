@@ -138,6 +138,7 @@ function EventsContent({ maxRange, gate }: { maxRange?: string; gate: ReturnType
         <div className="flex flex-col h-screen w-full overflow-hidden">
             {gate.tier === 'pro' && (
                 <FeatureGateInfoBanner
+                    featureName={FeatureKey.AUDIT_LOGS}
                     message="Scale shows the last 24 hours of events. Upgrade to Enterprise for full history."
                     upgradeUrl={gate.upgradeUrl}
                 />
