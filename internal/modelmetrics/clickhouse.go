@@ -157,6 +157,10 @@ func buildReportSQL(query Query) (string, []any, error) {
 		conditions = append(conditions, dimension+" = ?")
 		args = append(args, query.Key)
 	}
+	if query.Provider != "" {
+		conditions = append(conditions, "provider = ?")
+		args = append(args, query.Provider)
+	}
 
 	externalExpr, externalArgs := externalTenantExpr(query.FirstPartyTenants)
 	// The expression sits in the SELECT list, so its bind parameters must come

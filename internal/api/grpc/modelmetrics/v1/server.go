@@ -65,6 +65,7 @@ func (s *Server) GetReport(
 	query := modelmetrics.Query{
 		Kind:     modelmetrics.Kind(req.Msg.GetKind()),
 		Key:      req.Msg.GetKey(),
+		Provider: req.Msg.GetProvider(),
 		Window:   modelmetrics.Window(req.Msg.GetWindow()),
 		Interval: modelmetrics.Interval(req.Msg.GetInterval()),
 	}
@@ -150,6 +151,7 @@ func reportProto(report modelmetrics.Report) *modelmetricspb.GetPublicModelMetri
 		Status:          string(report.Status),
 		Kind:            string(report.Kind),
 		Key:             report.Key,
+		Provider:        report.Provider,
 		Window:          string(report.Window),
 		Interval:        string(report.Interval),
 		Summary:         metricValuesProto(report.Summary),

@@ -91,8 +91,13 @@ const (
 )
 
 type Query struct {
-	Kind     Kind
-	Key      string
+	Kind Kind
+	Key  string
+	// Provider narrows a model's report to one serving provider. It is only
+	// accepted with KindModel. Provider is a dimension of every fact row, so
+	// the narrowed report is a sum of whole rows and a model's providers add
+	// up to the model.
+	Provider string
 	Window   Window
 	Interval Interval
 
@@ -344,6 +349,8 @@ type Coverage struct {
 }
 
 type Report struct {
+	// Provider is the serving provider the report was narrowed to, if any.
+	Provider        string        `json:"provider,omitempty"`
 	SchemaVersion   string        `json:"schema_version"`
 	SemanticVersion string        `json:"semantic_version"`
 	GeneratedAt     time.Time     `json:"generated_at"`
@@ -424,6 +431,7 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 		Status:          StatusInsufficientData,
 		Kind:            resolved.Kind,
 		Key:             resolved.Key,
+		Provider:        resolved.Provider,
 		Window:          resolved.Window,
 		Interval:        resolved.Interval,
 		Points:          make([]Point, 0, len(raw.Buckets)),
@@ -835,6 +843,15 @@ func resolveQuery(query Query, now time.Time) (Query, error) {
 	case KindModel, KindProvider, KindPublisher:
 	default:
 		return Query{}, fmt.Errorf("unsupported metrics kind %q", query.Kind)
+	}
+	query.Provider = strings.TrimSpace(query.Provider)
+	if query.Provider != "" {
+		if query.Kind != KindModel {
+			return Query{}, errors.New("a provider can only narrow a model report")
+		}
+		if err := validatePublicKey(query.Provider); err != nil {
+			return Query{}, fmt.Errorf("invalid provider: %w", err)
+		}
 	}
 	switch query.Interval {
 	case IntervalHour, IntervalDay, IntervalMonth:

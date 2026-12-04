@@ -85,6 +85,12 @@ message GetPublicModelMetricsReportRequest {
       "month"
     ]
   }];
+  // Optional, and only with kind "model": the serving provider to narrow the
+  // model's report to. Empty means every provider that serves the model.
+  string provider = 5 [(validate.rules).string = {
+    max_bytes: 256
+    pattern: "^[^\\x00-\\x1F\\x7F]*$"
+  }];
 }
 
 message GetPublicModelMetricsReportResponse {
@@ -102,6 +108,8 @@ message GetPublicModelMetricsReportResponse {
   PublicMetricValues summary = 11;
   repeated PublicMetricPoint points = 12;
   PublicMetricsCoverage coverage = 13;
+  // The serving provider the report was narrowed to, when one was asked for.
+  string provider = 14;
 }
 
 message ComparePublicModelMetricsRequest {
