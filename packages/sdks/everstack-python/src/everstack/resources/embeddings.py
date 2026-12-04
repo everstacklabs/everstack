@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Union
 
-from .._transport import Transport, AsyncTransport
+from .._transport import AsyncTransport, Transport
 from .._types import EmbeddingsResponse
 
 
@@ -39,7 +39,7 @@ class Embeddings:
             body["dimensions"] = dimensions
         body.update(kwargs)
 
-        data = self._transport.request("POST", "/v1/embeddings", json_body=body)
+        data = self._transport.request("POST", "/openai/v1/embeddings", json_body=body)
         return EmbeddingsResponse.model_validate(data)
 
 
@@ -66,5 +66,5 @@ class AsyncEmbeddings:
             body["dimensions"] = dimensions
         body.update(kwargs)
 
-        data = await self._transport.request("POST", "/v1/embeddings", json_body=body)
+        data = await self._transport.request("POST", "/openai/v1/embeddings", json_body=body)
         return EmbeddingsResponse.model_validate(data)

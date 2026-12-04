@@ -1,6 +1,6 @@
 {
   "name": "@everstack/node",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "description": "Everstack Node.js SDK - OpenAI-style API for the Everstack AI Gateway",
   "type": "module",
   "license": "MIT",
@@ -46,7 +46,7 @@
     "clean": "rm -rf dist .turbo node_modules",
     "typecheck": "tsc --noEmit",
     "lint": "eslint \"src/**/*.ts\"",
-    "test": "node --import tsx --test src/**/*.test.ts",
+    "test": "node --import tsx --test src/*.test.ts src/**/*.test.ts",
     "example:test-sdk": "tsx examples/test-sdk.ts",
     "example:test-all": "tsx examples/test-all.ts",
     "example:agents": "tsx examples/agents-basic.ts",

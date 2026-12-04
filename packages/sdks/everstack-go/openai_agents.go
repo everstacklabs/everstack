@@ -392,6 +392,11 @@ func (r *OpenAIAgentApprovalsResource) Resolve(ctx context.Context, id string, d
 // openAIRequest deliberately performs one mutation attempt and rejects all
 // redirects because the request carries Everstack credentials.
 func openAIRequest(t *Transport, ctx context.Context, method, path string, body, out any) error {
+	if err := t.checkBaseURL(); err != nil {
+		return err
+	}
+	ctx, cancel := t.requestContext(ctx)
+	defer cancel()
 	var rd io.Reader
 	if body != nil {
 		b, e := json.Marshal(body)
@@ -428,6 +433,11 @@ func openAIRequest(t *Transport, ctx context.Context, method, path string, body,
 	return nil
 }
 func openAIRaw(t *Transport, ctx context.Context, path string) ([]byte, error) {
+	if err := t.checkBaseURL(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := t.requestContext(ctx)
+	defer cancel()
 	req, e := http.NewRequestWithContext(ctx, http.MethodGet, t.baseURL+path, nil)
 	if e != nil {
 		return nil, e

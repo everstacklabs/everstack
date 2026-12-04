@@ -8,16 +8,16 @@ import (
 
 // AgentsResource provides agent operations.
 type AgentsResource struct {
-	Sessions   *AgentSessionsResource
-	Reviews    *AgentReviewsResource
-	Sandboxes  *AgentSandboxesResource
-	Lifecycle  *AgentLifecycleResource
-	Memories   *AgentMemoriesResource
+	Sessions    *AgentSessionsResource
+	Reviews     *AgentReviewsResource
+	Sandboxes   *AgentSandboxesResource
+	Lifecycle   *AgentLifecycleResource
+	Memories    *AgentMemoriesResource
 	Deployments *AgentDeploymentsResource
-	Triggers   *AgentTriggersResource
-	Links      *AgentLinksResource
-	Channels   *AgentChannelsResource
-	t          *Transport
+	Triggers    *AgentTriggersResource
+	Links       *AgentLinksResource
+	Channels    *AgentChannelsResource
+	t           *Transport
 }
 
 func newAgentsResource(t *Transport) *AgentsResource {

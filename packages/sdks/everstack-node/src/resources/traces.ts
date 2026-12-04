@@ -32,6 +32,7 @@
  * ```
  */
 
+import { restFetch, type RestFetchOptions } from "../env.js";
 import type { Client } from "@connectrpc/connect";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
@@ -46,7 +47,7 @@ import { OtelSpan, type OtelSpanOptions } from "../tracing/otel-span.js";
  * `/v1/traces` receiver (separate from the Connect/gRPC transport used for the
  * query and overlay APIs).
  */
-export interface TraceEmitConfig {
+export interface TraceEmitConfig extends RestFetchOptions {
   baseUrl: string;
   apiKey: string;
   headers?: Record<string, string>;
@@ -334,7 +335,7 @@ export class Traces {
   private emitSpan = async (span: OtelSpan): Promise<void> => {
     const cfg = this.emitConfig!;
     const url = `${cfg.baseUrl.replace(/\/+$/, "")}/v1/traces`;
-    const res = await fetch(url, {
+    const res = await restFetch(cfg, url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

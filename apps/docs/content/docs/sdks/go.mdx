@@ -11,7 +11,7 @@ OpenAI-managed sessions are available through `client.OpenAIAgents`, including c
 ## Installation
 
 ```bash
-go get github.com/everstacklabs/everstack-go
+go get github.com/everstacklabs/everstack/packages/sdks/everstack-go
 ```
 
 Requires Go 1.22+.
@@ -19,10 +19,14 @@ Requires Go 1.22+.
 ## Initialize the client
 
 ```go
-import everstack "github.com/everstacklabs/everstack-go"
+import everstack "github.com/everstacklabs/everstack/packages/sdks/everstack-go"
 
-client := everstack.NewClient("pk_...")
+client := everstack.NewClient("pk_...",
+    everstack.WithBaseURL("https://{instance}.{region}.everstack.ai"),
+)
 ```
+
+With `EVERSTACK_API_KEY` and `EVERSTACK_BASE_URL` set in the environment, `everstack.NewClient("")` needs no options.
 
 With options:
 
@@ -37,13 +41,13 @@ client := everstack.NewClient("pk_...",
 
 Available options:
 
-- `WithBaseURL(url)` -- gateway URL (defaults to `https://{instance}.{region}.everstack.ai`)
+- `WithBaseURL(url)` -- your gateway URL, e.g. `https://{instance}.{region}.everstack.ai` or your self-hosted host. Defaults to `EVERSTACK_BASE_URL`; with neither set, calls fail with `everstack.ErrNoBaseURL`. An empty API key passed to `NewClient` falls back to `EVERSTACK_API_KEY`.
 - `WithProvider(provider)` -- default provider for routing
 - `WithOrgID(orgID)` -- organization ID for multi-tenant setups
 - `WithUserID(userID)` -- user ID for tracking
 - `WithHeaders(headers)` -- additional default headers
 - `WithHTTPClient(client)` -- custom `*http.Client`
-- `WithTimeout(duration)` -- request timeout (default: 60s)
+- `WithTimeout(duration)` -- timeout for non-streaming calls and for the first response of a stream (default: 60s; streams are not cut off once they start)
 
 ## Gateway APIs
 
@@ -298,5 +302,5 @@ client.Observability.Outcomes.GetDashboard(), .GetTimeSeries()
 
 ## Resources
 
-- [Go SDK source](https://github.com/everstacklabs/everstack-go)
-- [pkg.go.dev](https://pkg.go.dev/github.com/everstacklabs/everstack-go)
+- [Go SDK source](https://github.com/everstacklabs/everstack/packages/sdks/everstack-go)
+- [pkg.go.dev](https://pkg.go.dev/github.com/everstacklabs/everstack/packages/sdks/everstack-go)

@@ -171,3 +171,27 @@ test("a non-streaming create returns the final snapshot", async () => {
   assert.equal(res.output[0]!.content![0]!.text, "done");
   assert.equal(res.delta, undefined);
 });
+
+test("a plain string input and string content become user text parts", async () => {
+  const sent: unknown[] = [];
+  const raw = {
+    async *createResponse(req: unknown) {
+      sent.push(req);
+      yield snapshot("completed", [message("ok")]);
+    },
+  } as unknown as ConstructorParameters<typeof Responses>[0];
+  const responses = new Responses(raw);
+
+  await responses.create({ model: "gpt-5.5", input: "say hi" });
+  await responses.create({
+    model: "gpt-5.5",
+    input: [{ role: "system", content: "be brief" }],
+  });
+
+  const parts = (req: unknown) =>
+    (req as { input: { content: { data: { case: string; value: string } }[] }[] }).input.map((i) =>
+      i.content.map((c) => c.data.value),
+    );
+  assert.deepEqual(parts(sent[0]), [["say hi"]]);
+  assert.deepEqual(parts(sent[1]), [["be brief"]]);
+});

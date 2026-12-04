@@ -13,6 +13,7 @@
  *       const res = await client.agents.definitions.create({ tenantId: "...", ... });
  */
 
+import { restFetch, type RestFetchOptions } from "../env.js";
 import type { Client } from "@connectrpc/connect";
 import type { JsonObject } from "@bufbuild/protobuf";
 import { AgentsService } from "@everstack/proto/everstack/agents/v1/agents_service_pb.js";
@@ -610,7 +611,7 @@ type MethodOutput<K extends keyof AgentsClient> = Awaited<
 >;
 
 /** REST transport options for the non-RPC sandbox surfaces. */
-export interface AgentsRestOptions {
+export interface AgentsRestOptions extends RestFetchOptions {
   baseUrl: string;
   apiKey: string;
   tenantId?: string;
@@ -1242,7 +1243,7 @@ export class Agents {
       headers["Content-Type"] = "application/octet-stream";
       body = opts.rawBody as unknown as BodyInit;
     }
-    const res = await fetch(`${this._rest.baseUrl}${path}`, { method, headers, body });
+    const res = await restFetch(this._rest, `${this._rest.baseUrl}${path}`, { method, headers, body });
     if (!res.ok) {
       let detail = "";
       try {
