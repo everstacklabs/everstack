@@ -29,6 +29,10 @@ type capStore struct {
 	writes int
 }
 
+func (s *capStore) ListNotificationTargets(context.Context, string, *string, int32, int32) ([]*alerts.NotificationTargetRecord, int32, error) {
+	return nil, 0, nil
+}
+
 func (s *capStore) ListAlertRules(_ context.Context, tenant string, _ *string, enabled *bool, _, _ int32) ([]*alerts.AlertRuleRecord, int32, error) {
 	var out []*alerts.AlertRuleRecord
 	for _, r := range s.rules {

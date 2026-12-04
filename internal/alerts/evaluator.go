@@ -178,7 +178,13 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 				return fmt.Errorf("claim renotify: %w", err)
 			}
 			if claimed {
-				delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
+				nctx := ctx
+				if activeEvent.NotificationCount > 0 {
+					// Email goes out when an alert fires and when it
+					// resolves, not every renotify interval.
+					nctx = WithoutEmail(ctx)
+				}
+				delivered := e.notifier.NotifyFiring(nctx, rule, metricValue)
 				if err := e.store.RecordDelivery(ctx, activeEvent.ID, delivered, metricValue); err != nil {
 					return fmt.Errorf("update event: %w", err)
 				}

@@ -313,6 +313,14 @@ func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Requ
 	if err := validateWebhookURL(msg.WebhookUrl); err != nil {
 		return nil, err
 	}
+	if targetTypeToString(msg.TargetType) == "email" {
+		if err := alerts.CheckEmailRecipients(ctx, tenantID, msg.EmailAddresses); err != nil {
+			return nil, targetPolicyError(err)
+		}
+		if err := alerts.CheckEmailTargetCapacity(ctx, s.store, tenantID); err != nil {
+			return nil, targetPolicyError(err)
+		}
+	}
 
 	webhookHeaders := []byte("{}")
 	if msg.WebhookHeaders != nil {
@@ -405,6 +413,9 @@ func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Requ
 		existing.WebhookHeaders = b
 	}
 	if len(msg.EmailAddresses) > 0 {
+		if err := alerts.CheckEmailRecipients(ctx, tenantID, msg.EmailAddresses); err != nil {
+			return nil, targetPolicyError(err)
+		}
 		existing.EmailAddresses = msg.EmailAddresses
 	}
 	if msg.MinSeverity != nil {
@@ -476,6 +487,11 @@ func (s *Server) TestNotificationTarget(ctx context.Context, req *connect.Reques
 	}
 	if target == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("notification target not found"))
+	}
+	if target.TargetType == "email" {
+		if err := alerts.AllowTestEmail(tenantID); err != nil {
+			return connect.NewResponse(&alertspb.TestNotificationTargetResponse{Success: false, Message: err.Error()}), nil
+		}
 	}
 
 	if s.evaluator != nil {
@@ -584,7 +600,8 @@ func (s *Server) eventAfterChange(ctx context.Context, id, tenantID string, chan
 }
 
 func targetPolicyError(err error) error {
-	if errors.Is(err, alerts.ErrTargetTypeUnavailable) {
+	if errors.Is(err, alerts.ErrTargetTypeUnavailable) || errors.Is(err, alerts.ErrEmailRecipientLimit) ||
+		errors.Is(err, alerts.ErrEmailTargetLimit) || errors.Is(err, alerts.ErrTooManyRecipients) {
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	}
 	return ruleWriteError(err)

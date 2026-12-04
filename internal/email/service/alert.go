@@ -62,8 +62,20 @@ func alertData(p AlertParams) map[string]interface{} {
 	} else if alertUUID.MatchString(link) {
 		link = u.Scheme + "://" + u.Host + "/observability/alerts"
 	}
+	// The subject is fixed per variant: rule, target and issue names are
+	// tenant-controlled and stay in the body.
+	subjectLine := "Everstack alert"
+	switch p.Variant {
+	case "firing":
+		subjectLine = "Everstack alert triggered"
+	case "resolved":
+		subjectLine = "Everstack alert recovered"
+	case "test":
+		subjectLine = "Everstack alert test"
+	}
 	return map[string]interface{}{
-		"alert_name": alertText(p.AlertName), "severity": severity,
+		"subject_line": subjectLine,
+		"alert_name":   alertText(p.AlertName), "severity": severity,
 		"headline": alertText(headline), "subject": alertText(p.Subject),
 		"fields": fields, "console_url": link,
 		"test": p.Variant == "test",

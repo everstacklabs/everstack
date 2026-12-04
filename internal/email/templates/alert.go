@@ -4,6 +4,7 @@ import "github.com/everstacklabs/everstack/internal/email/types"
 
 var alertTemplates = map[types.EmailType]*EmailTemplate{
 	types.EmailTypeAlert: {
+		Subject: `{{.subject_line}}`,
 		HTMLTemplate: noticeLayout(notice{
 			Title:   "Alert notification",
 			Heading: `{{.headline}}`,

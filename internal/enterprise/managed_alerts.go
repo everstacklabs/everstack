@@ -36,6 +36,9 @@ func ManagedAlertEntitlements(ctx context.Context) (plans.AlertEntitlements, boo
 			}
 			tier = normalizeTier(org.Tier)
 		case errors.Is(err, billingidentity.ErrNoOrganization), errors.Is(err, billingidentity.ErrContestedTenant):
+			// A tenant with no organization (a deleted instance) or a
+			// contested one has nobody to manage its alerts: run none.
+			return plans.AlertEntitlements{MaxEnabledRules: 0}, true, nil
 		default:
 			return plans.AlertEntitlements{}, true, fmt.Errorf("%w: %v", ErrPlanLookupUnavailable, err)
 		}
