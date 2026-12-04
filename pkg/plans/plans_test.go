@@ -364,3 +364,33 @@ func TestEmbeddedExtraInstancePrice(t *testing.T) {
 		t.Fatalf("extra_instance_per_month = %+v, want 10.0", cfg.CreditPricing)
 	}
 }
+
+func TestBackupEntitlementsLadder(t *testing.T) {
+	cfg, err := plans.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	free, tier := cfg.BackupsForTier("free")
+	if tier != "free" || free.ScheduleAllowed || free.MaxPointsPerInstance != 3 || free.MaxRetentionDays != 7 {
+		t.Fatalf("free backups = %+v (%s)", free, tier)
+	}
+	if got, tier := cfg.BackupsForTier("no-such-tier"); tier != "free" || got != free {
+		t.Fatalf("unknown tier must fail closed to free, got %+v (%s)", got, tier)
+	}
+	prev := free
+	for _, name := range []string{"basic", "pro"} {
+		b, _ := cfg.BackupsForTier(name)
+		if !b.ScheduleAllowed || b.MaxRetentionDays < prev.MaxRetentionDays || b.MaxPointsPerOrg < prev.MaxPointsPerOrg || b.MaxStorageBytesPerOrg < prev.MaxStorageBytesPerOrg {
+			t.Fatalf("%s backups go backwards: %+v after %+v", name, b, prev)
+		}
+		prev = b
+	}
+	for _, p := range cfg.GetAllPlans() {
+		if p.Backups == nil {
+			t.Fatalf("plan %s has no backups block", p.Tier)
+		}
+		if p.Backups.MaxRetentionDays < 1 || p.Backups.MaxRetentionDays > 90 {
+			t.Fatalf("plan %s retention %d outside 1-90", p.Tier, p.Backups.MaxRetentionDays)
+		}
+	}
+}

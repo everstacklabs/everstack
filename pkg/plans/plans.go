@@ -102,12 +102,40 @@ type Plan struct {
 	Highlight     bool         `json:"highlight"`
 	SeatLimit     int          `json:"seat_limit"`
 	InstanceLimit int          `json:"instance_limit"`
-	Features      []Feature    `json:"features"`
-	UsageLimits   []UsageLimit `json:"usage_limits"`
+	// Backups are the plan's application-backup caps. Plan fields rather
+	// than usage_limits: license activation rejects unknown hard-cap types.
+	Backups     *BackupEntitlements `json:"backups,omitempty"`
+	Features    []Feature           `json:"features"`
+	UsageLimits []UsageLimit        `json:"usage_limits"`
 
 	CreditGrantUSD  float64 `json:"credit_grant_usd,omitempty"`
 	InferenceCapUSD float64 `json:"inference_cap_usd,omitempty"`
 	CreditRollover  bool    `json:"credit_rollover,omitempty"`
+}
+
+// BackupEntitlements caps application backups for a plan
+// (docs/design/backups-2026-11-30/pricing.md). -1 is unlimited.
+// MaxPointsPerInstance 0 means only the organization caps apply.
+type BackupEntitlements struct {
+	ScheduleAllowed         bool  `json:"schedule_allowed"`
+	ManualPerInstancePerDay int   `json:"manual_per_instance_per_day"`
+	MaxRetentionDays        int   `json:"max_retention_days"`
+	MaxPointsPerInstance    int   `json:"max_points_per_instance"`
+	MaxPointsPerOrg         int   `json:"max_points_per_org"`
+	MaxStorageBytesPerOrg   int64 `json:"max_storage_bytes_per_org"`
+}
+
+// BackupsForTier returns the backup caps for tier and the tier they came
+// from. It fails closed: an unknown tier, or a plan without a backups
+// block, gets the free plan's caps.
+func (pc *PlansConfig) BackupsForTier(tier string) (BackupEntitlements, string) {
+	if p, ok := pc.GetPlan(tier); ok && p.Backups != nil {
+		return *p.Backups, p.Tier
+	}
+	if p, ok := pc.GetPlan("free"); ok && p.Backups != nil {
+		return *p.Backups, p.Tier
+	}
+	return BackupEntitlements{ManualPerInstancePerDay: 1, MaxRetentionDays: 1, MaxPointsPerInstance: 1, MaxPointsPerOrg: 1, MaxStorageBytesPerOrg: 32 << 20}, "free"
 }
 
 // Feature represents a feature flag for a plan.
