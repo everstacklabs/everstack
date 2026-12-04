@@ -104,9 +104,11 @@ type Plan struct {
 	InstanceLimit int          `json:"instance_limit"`
 	// Backups are the plan's application-backup caps. Plan fields rather
 	// than usage_limits: license activation rejects unknown hard-cap types.
-	Backups     *BackupEntitlements `json:"backups,omitempty"`
-	Features    []Feature           `json:"features"`
-	UsageLimits []UsageLimit        `json:"usage_limits"`
+	Backups *BackupEntitlements `json:"backups,omitempty"`
+	// Alerts are plan fields because license activation rejects unknown usage limit types.
+	Alerts      *AlertEntitlements `json:"alerts,omitempty"`
+	Features    []Feature          `json:"features"`
+	UsageLimits []UsageLimit       `json:"usage_limits"`
 
 	CreditGrantUSD  float64 `json:"credit_grant_usd,omitempty"`
 	InferenceCapUSD float64 `json:"inference_cap_usd,omitempty"`
@@ -136,6 +138,37 @@ func (pc *PlansConfig) BackupsForTier(tier string) (BackupEntitlements, string) 
 		return *p.Backups, p.Tier
 	}
 	return BackupEntitlements{ManualPerInstancePerDay: 1, MaxRetentionDays: 1, MaxPointsPerInstance: 1, MaxPointsPerOrg: 1, MaxStorageBytesPerOrg: 32 << 20}, "free"
+}
+
+// AlertEntitlements defines enabled rule caps and permitted notification targets.
+// MaxEnabledRules is -1 for unlimited rules.
+type AlertEntitlements struct {
+	MaxEnabledRules int      `json:"max_enabled_rules"`
+	TargetTypes     []string `json:"target_types"`
+}
+
+// Unlimited reports whether the plan allows unlimited enabled rules.
+func (a AlertEntitlements) Unlimited() bool { return a.MaxEnabledRules == -1 }
+
+// AllowsTargetType reports whether the notification target type is permitted.
+func (a AlertEntitlements) AllowsTargetType(t string) bool {
+	for _, allowed := range a.TargetTypes {
+		if allowed == t {
+			return true
+		}
+	}
+	return false
+}
+
+// AlertsForTier fails closed to the free plan for unknown or unconfigured tiers.
+func (pc *PlansConfig) AlertsForTier(tier string) AlertEntitlements {
+	if p, ok := pc.GetPlan(tier); ok && p.Alerts != nil {
+		return *p.Alerts
+	}
+	if p, ok := pc.GetPlan("free"); ok && p.Alerts != nil {
+		return *p.Alerts
+	}
+	return AlertEntitlements{MaxEnabledRules: 1, TargetTypes: []string{"email"}}
 }
 
 // Feature represents a feature flag for a plan.
@@ -181,6 +214,7 @@ func (l UsageLimit) IsAllowance() bool {
 
 // Pricing represents plan pricing for the supported billing periods.
 type Pricing struct {
+	Display    string          `json:"display,omitempty"`
 	Monthly    string          `json:"monthly"`
 	Yearly     string          `json:"yearly"`
 	Discounted string          `json:"discounted,omitempty"`

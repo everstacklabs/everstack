@@ -25,6 +25,9 @@ func TestEmbeddedReturnsCachedCanonicalPlans(t *testing.T) {
 	if !ok {
 		t.Fatal("embedded plans have no free tier")
 	}
+	if free.SeatLimit != 3 || free.InstanceLimit != 1 {
+		t.Fatalf("free limits = seats %d, instances %d; want 3, 1", free.SeatLimit, free.InstanceLimit)
+	}
 	if first.SandboxComputePricing == nil {
 		t.Fatal("embedded plans have no sandbox_compute_pricing")
 	}
@@ -133,6 +136,8 @@ func TestEmbeddedPlanNamesAndPrices(t *testing.T) {
 		yearly  string
 	}{
 		{tier: "free", name: "Starter", monthly: "$0", yearly: "$0"},
+		{tier: "basic", name: "Build", monthly: "$29", yearly: "$290"},
+		{tier: "pro", name: "Scale", monthly: "$249", yearly: "$2,490"},
 	}
 
 	for _, test := range tests {
@@ -392,5 +397,47 @@ func TestBackupEntitlementsLadder(t *testing.T) {
 		if p.Backups.MaxRetentionDays < 1 || p.Backups.MaxRetentionDays > 90 {
 			t.Fatalf("plan %s retention %d outside 1-90", p.Tier, p.Backups.MaxRetentionDays)
 		}
+	}
+}
+
+func TestOptionBSeatsAndPricingMetadata(t *testing.T) {
+	cfg, err := plans.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []string{"free", "basic", "pro", "enterprise"} {
+		p, _ := cfg.GetPlan(tier)
+		wantSeats := 0
+		if tier == "free" {
+			wantSeats = 3
+		}
+		if p.SeatLimit != wantSeats || p.Pricing.PerSeat != nil {
+			t.Errorf("%s seats = %d, per-seat = %+v", tier, p.SeatLimit, p.Pricing.PerSeat)
+		}
+		if p.Highlight != (tier == "basic") {
+			t.Errorf("%s highlight = %v", tier, p.Highlight)
+		}
+		if tier == "basic" || tier == "pro" {
+			if p.Pricing.Discounted != p.Pricing.Yearly {
+				t.Errorf("%s discounted price differs from yearly", tier)
+			}
+			wantConcurrency := int64(50)
+			if tier == "basic" {
+				wantConcurrency = 25
+			}
+			limits := cfg.GetPlanLimits(tier)
+			if got, _ := limits.GetUsageLimit("CONCURRENT_SANDBOXES"); got != wantConcurrency {
+				t.Errorf("%s concurrency = %d, want %d", tier, got, wantConcurrency)
+			}
+			for _, l := range p.UsageLimits {
+				if l.Type == "TOKENS" && l.SubText != "" {
+					t.Errorf("%s still advertises token overage", tier)
+				}
+			}
+		}
+	}
+	enterprise, _ := cfg.GetPlan("enterprise")
+	if enterprise.Pricing.Display != "from $2,000/mo" || enterprise.Pricing.Monthly != "Custom" || enterprise.Pricing.Yearly != "Custom" {
+		t.Fatalf("enterprise pricing = %+v", enterprise.Pricing)
 	}
 }
