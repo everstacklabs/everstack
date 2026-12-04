@@ -37,6 +37,29 @@ export function issueRuleSummary(metric: string): string {
   }
 }
 
+const METRIC_WORD: Record<string, string> = { 'issue.new': 'new', 'issue.regressed': 'regressed', 'issue.spike': 'spiking' }
+
+function wordList(words: readonly string[]): string {
+  if (words.length <= 1) return words[0] ?? ''
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
+}
+
+/**
+ * The issue's Alerts line: which issue alerts are on and which are off, in
+ * words ("Spiking" on, "new and regressed off"). With none on it reads
+ * "Off for new, regressed and spiking".
+ */
+export function issueAlertsSummary(rules: readonly { metric: string; enabled: boolean }[]): { on: string; off: string } {
+  const words = (enabled: boolean) => [
+    ...new Set(rules.filter((r) => r.enabled === enabled && METRIC_WORD[r.metric]).map((r) => METRIC_WORD[r.metric]!)),
+  ]
+  const on = words(true)
+  const off = words(false).filter((w) => !on.includes(w))
+  if (on.length === 0) return { on: '', off: off.length ? `Off for ${wordList(off)}` : 'Off' }
+  const onText = wordList(on)
+  return { on: onText.charAt(0).toUpperCase() + onText.slice(1), off: off.length ? `${wordList(off)} off` : '' }
+}
+
 /** The kind of issue alert an event subject records, or null for any other event. */
 export function issueEventKind(subject: string): 'new' | 'regressed' | 'spike' | null {
   const kind = subject.split(':', 1)[0]

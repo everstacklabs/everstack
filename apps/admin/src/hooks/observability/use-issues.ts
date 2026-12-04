@@ -1,5 +1,5 @@
-import { useCallback, useSyncExternalStore } from 'react'
 import {
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -10,6 +10,7 @@ import { ConnectError } from '@everstack/client'
 import {
   listIssues,
   getIssue,
+  explainIssue,
   updateIssueStatus,
   addIssueLabel,
   removeIssueLabel,
@@ -22,7 +23,7 @@ import {
   type UpdateIssueStatusParams,
 } from '@/server/issues'
 import { cleanWriteError } from '@/components/observability/issues/timeline'
-import type { ListIssuesResponse, GetIssueResponse } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import type { Diagnosis, ListIssuesResponse, GetIssueResponse } from '@everstack/proto/everstack/issues/v1/issues_pb'
 
 export const ISSUES_KEY = ['issues'] as const
 
@@ -109,29 +110,6 @@ export function useIssue(
   })
 }
 
-/**
- * The detail the page is currently showing for an issue. The topbar reads
- * this instead of resolving a window of its own: the page owns the clock, and
- * two clocks drift apart and split the cache. Only active (observed) queries
- * count: status depends on the window (regressed means seen after resolving
- * within it), so a cached detail for another window could offer the wrong
- * triage action.
- */
-export function useCachedIssue(fingerprint: string): GetIssueResponse | undefined {
-  const qc = useQueryClient()
-  const cache = qc.getQueryCache()
-  const subscribe = useCallback((onChange: () => void) => cache.subscribe(onChange), [cache])
-  const read = useCallback(() => {
-    let best: { at: number; data: GetIssueResponse } | undefined
-    for (const q of cache.findAll({ queryKey: detailKey(fingerprint), type: 'active' })) {
-      const data = q.state.data as GetIssueResponse | undefined
-      if (data && (!best || q.state.dataUpdatedAt > best.at)) best = { at: q.state.dataUpdatedAt, data }
-    }
-    return best?.data
-  }, [cache, fingerprint])
-  return useSyncExternalStore(subscribe, read, read)
-}
-
 export function useUpdateIssueStatus() {
   const qc = useQueryClient()
   return useMutation({
@@ -153,6 +131,51 @@ export function useUpdateIssueStatus() {
 export function writeErrorMessage(err: unknown): string {
   if (err instanceof ConnectError) return cleanWriteError(err.rawMessage)
   return err instanceof Error ? err.message : String(err)
+}
+
+// AI explanations live outside ISSUES_KEY on purpose: every triage change,
+// label and Refresh invalidates that prefix, and an explanation is neither
+// refetched nor thrown away by those. It is kept for the session, so closing
+// an issue and opening it again shows the explanation without a second call.
+const explainKey = (fingerprint: string) => ['issue-explanation', fingerprint] as const
+
+/** The AI explanation already fetched for an issue this session, if any. */
+export function useIssueExplanation(fingerprint: string): Diagnosis | undefined {
+  const { data } = useQuery<Diagnosis | null>({
+    queryKey: explainKey(fingerprint),
+    // Never fetched on its own: it spends the customer's tokens, so only the
+    // mutation below fills it.
+    queryFn: () => null,
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  })
+  return data ?? undefined
+}
+
+/**
+ * "Explain with AI" for one issue. A click runs it; nothing else does. The
+ * result is cached per fingerprint (see useIssueExplanation). Errors are not
+ * toasted: the caller shows `error` inline with writeErrorMessage. `isPending`
+ * follows the request across a remount, so leaving the issue and coming back
+ * mid-request does not offer the button again.
+ */
+export function useExplainIssue(fingerprint: string) {
+  const qc = useQueryClient()
+  const mutationKey = explainKey(fingerprint)
+  const mutation = useMutation({
+    mutationKey,
+    mutationFn: async (vars: { from?: Date; to?: Date }) => {
+      const diagnosis = await explainIssue(fingerprint, vars)
+      if (!diagnosis) throw new Error('No explanation came back. Try again.')
+      return diagnosis
+    },
+    onSuccess: (diagnosis) => {
+      qc.setQueryData<Diagnosis | null>(explainKey(fingerprint), diagnosis)
+    },
+  })
+  const running = useIsMutating({ mutationKey }) > 0
+  return { explain: mutation.mutate, isPending: running, error: mutation.error, reset: mutation.reset }
 }
 
 const LABELS_KEY = [...ISSUES_KEY, 'labels'] as const

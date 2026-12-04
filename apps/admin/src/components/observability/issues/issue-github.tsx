@@ -54,17 +54,16 @@ const {
   Textarea,
 } = ui
 
-const ACTION_BUTTON =
-  'h-7 w-full justify-center border-brand-main-600 bg-brand-main-800 text-xs text-brand-main-100 hover:bg-brand-main-700'
-const MUTED = 'text-[11px] leading-relaxed text-white/50 light:text-black/50'
+const ACTION_BUTTON = 'h-7 px-2.5 text-xs'
+const MUTED = 'text-[13px] leading-relaxed text-brand-main-400'
 
-/** A GitHub link's state as a small chip: Open, Closed or Merged. */
+/** A GitHub link's state as a dot and a word: Open, Closed or Merged. */
 export function GitHubStateBadge({ link, className }: { link: Pick<GitHubLink, 'state'>; className?: string }) {
   const meta = linkStateMeta(link.state)
   return (
     <span
       className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium',
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs',
         meta.text,
         className,
       )}
@@ -80,8 +79,8 @@ export function GitHubRowMark({ link }: { link?: GitHubLink }) {
   if (!link) return null
   const meta = linkStateMeta(link.state)
   return (
-    <span {...replayBlock} className="flex shrink-0 items-center gap-1 text-[11px] text-white/45 light:text-black/45" title={linkSummary(link)}>
-      <Iconify.Icon icon="mdi:github" className="size-3.5 text-white/55 light:text-black/55" />
+    <span {...replayBlock} className="inline-flex shrink-0 items-center gap-1 align-[-2px] text-xs text-brand-main-450" title={linkSummary(link)}>
+      <Iconify.Icon icon="mdi:github" className="size-3.5 text-brand-main-400" />
       <span className={cn('size-1.5 rounded-full', meta.dot)} aria-hidden />
       <span className={meta.text}>{meta.label}</span>
     </span>
@@ -94,7 +93,7 @@ function CheckAgain({ onClick, pending }: { onClick: () => void; pending: boolea
       type="button"
       onClick={onClick}
       disabled={pending}
-      className="inline-flex items-center gap-1 text-[11px] text-white/45 hover:text-white/75 disabled:opacity-50 light:text-black/45 light:hover:text-black/75"
+      className="inline-flex items-center gap-1 text-xs text-brand-main-400 outline-none transition-colors hover:text-brand-main-50 focus-visible:text-brand-main-50 disabled:opacity-50"
     >
       <RefreshCw className={cn('size-3', pending && 'animate-spin')} />
       {pending ? 'Checking…' : 'Check again'}
@@ -151,14 +150,14 @@ function LinkedItem({ link, canWrite }: { link: GitHubLink; canWrite: boolean })
   const unlink = useUnlinkGitHubIssue()
   const [confirming, setConfirming] = useState(false)
   const href = safeGitHubURL(link.url)
-  const ref = 'min-w-0 font-mono text-[11px] text-white/75 light:text-black/75'
+  const ref = 'min-w-0 font-mono text-xs text-brand-main-100'
   return (
     <li className="group flex items-start gap-2">
       <Iconify.Icon icon={linkIcon(link)} className={cn('mt-0.5 size-3.5 shrink-0', linkStateMeta(link.state).text)} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           {href ? (
-            <a {...replayBlock} href={href} target="_blank" rel="noopener noreferrer" className={cn(ref, 'flex hover:text-white hover:underline light:hover:text-black')}>
+            <a {...replayBlock} href={href} target="_blank" rel="noopener noreferrer" className={cn(ref, 'flex hover:text-brand-main-50 hover:underline')}>
               <RefLabel url={link.url} />
             </a>
           ) : (
@@ -169,10 +168,10 @@ function LinkedItem({ link, canWrite }: { link: GitHubLink; canWrite: boolean })
           <GitHubStateBadge link={link} />
         </div>
         {link.stateReason === 'moved' && (
-          <div className="mt-0.5 text-[10px] text-warning">Moved on GitHub; this link no longer updates.</div>
+          <div className="mt-0.5 text-xs text-warning">Moved on GitHub; this link no longer updates.</div>
         )}
         {link.title && (
-          <div {...replayBlock} className="mt-0.5 truncate text-[11px] text-white/50 light:text-black/50" title={link.title}>
+          <div {...replayBlock} className="mt-0.5 truncate text-xs text-brand-main-400" title={link.title}>
             {link.title}
           </div>
         )}
@@ -183,7 +182,7 @@ function LinkedItem({ link, canWrite }: { link: GitHubLink; canWrite: boolean })
           type="button"
           onClick={() => setConfirming(true)}
           aria-label={`Unlink ${githubRef(link.url)}`}
-          className="mt-0.5 shrink-0 rounded text-white/30 opacity-0 hover:text-white/75 focus:opacity-100 group-hover:opacity-100 light:text-black/30 light:hover:text-black/75"
+          className="mt-0.5 shrink-0 rounded text-brand-main-450 opacity-0 hover:text-brand-main-50 focus:opacity-100 group-hover:opacity-100"
         >
           <X className="size-3.5" />
         </button>
@@ -223,7 +222,7 @@ function LinkExistingForm({ fingerprint, onDone }: { fingerprint: string; onDone
   }
   return (
     <form onSubmit={submit} className="space-y-1.5">
-      <Label htmlFor="github-link-url" className="text-[11px] text-white/60 light:text-black/60">
+      <Label htmlFor="github-link-url" className="text-xs text-brand-main-400">
         Issue or pull request URL
       </Label>
       <div className="flex gap-1.5">
@@ -241,7 +240,7 @@ function LinkExistingForm({ fingerprint, onDone }: { fingerprint: string; onDone
         </Button>
       </div>
       {url.trim() !== '' && !valid && (
-        <p className="text-[10px] text-white/40 light:text-black/40">A github.com issue or pull request URL, with nothing after the number.</p>
+        <p className="text-xs text-brand-main-450">A github.com issue or pull request URL, with nothing after the number.</p>
       )}
     </form>
   )
@@ -260,8 +259,8 @@ export function IssueGitHubPanel({ fingerprint, links }: { fingerprint: string; 
   const canWrite = access.data?.canWrite ?? false
 
   return (
-    <div className="space-y-3">
-      {access.isPending && <div className="h-4 w-2/3 animate-pulse rounded bg-brand-main-800/60" aria-busy="true" />}
+    <div className="w-full max-w-[520px] space-y-2.5 py-1">
+      {access.isPending && <div className="h-4 w-40 animate-pulse rounded bg-[var(--es-skel)]" aria-busy="true" />}
       {access.isError && (
         <div className="space-y-1">
           <p className={MUTED}>Could not check GitHub access.</p>
@@ -274,7 +273,7 @@ export function IssueGitHubPanel({ fingerprint, links }: { fingerprint: string; 
       {state?.kind === 'ready' && (
         <div className="space-y-2">
           {canWrite ? (
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
               <Button variant="outline" size="sm" className={ACTION_BUTTON} onClick={() => setCreating(true)}>
                 Create GitHub issue
               </Button>
@@ -295,7 +294,7 @@ export function IssueGitHubPanel({ fingerprint, links }: { fingerprint: string; 
           ))}
         </ul>
       ) : (
-        state?.kind === 'ready' && <p className="text-[11px] text-white/35 light:text-black/35">No linked GitHub issues yet.</p>
+        state?.kind === 'ready' && <p className="text-[13px] text-brand-main-450">No linked GitHub issues yet.</p>
       )}
       {state?.kind === 'ready' && creating && (
         <CreateGitHubIssueDialog

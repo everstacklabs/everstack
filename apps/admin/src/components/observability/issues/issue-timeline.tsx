@@ -27,10 +27,15 @@ dayjs.extend(relativeTime)
 const { Button, Textarea } = ui
 
 const TEXTAREA =
-  'min-h-16 resize-y border-brand-main-600 bg-brand-main-900/60 text-xs leading-relaxed text-white placeholder:text-white/35 focus-visible:border-brand-secondary-500 focus-visible:ring-[1px] focus-visible:ring-brand-secondary-500/40 light:bg-white light:text-brand-main-50 light:placeholder:text-black/35'
+  'min-h-9 resize-none text-[13px] leading-relaxed text-brand-main-50 placeholder:text-brand-main-450 [field-sizing:content] max-h-60'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 const SEND_HINT = isMac ? '⌘ Enter' : 'Ctrl Enter'
+/** The same shortcut as keys, for the composer at rest. */
+const SEND_KEYS = isMac ? '⌘↵' : 'Ctrl ↵'
+
+const TIME = 'shrink-0 pt-px text-xs whitespace-nowrap text-brand-main-450'
+const QUIET = 'text-xs text-brand-main-450 outline-none transition-colors hover:text-brand-main-50 focus-visible:text-brand-main-50'
 
 function when(ms: number | null) {
   if (!ms || ms <= 0) return { rel: '', abs: undefined }
@@ -44,15 +49,20 @@ function LengthHint({ body }: { body: string }) {
   const n = commentLength(body)
   if (n < MAX_COMMENT_LENGTH - 500) return null
   return (
-    <span className={cn('font-mono text-[10px]', n > MAX_COMMENT_LENGTH ? 'text-danger' : 'text-white/40 light:text-black/40')}>
+    <span className={cn('font-mono text-[11px]', n > MAX_COMMENT_LENGTH ? 'text-danger' : 'text-brand-main-450')}>
       {n.toLocaleString('en-US')}/{MAX_COMMENT_LENGTH.toLocaleString('en-US')}
     </span>
   )
 }
 
-/** Posts a comment. Cmd/Ctrl+Enter sends. */
+/**
+ * Posts a comment. At rest it is one quiet line with the send shortcut; with
+ * focus or a draft it opens into a text area with the hint and the button.
+ * Cmd/Ctrl+Enter sends.
+ */
 function Composer({ fingerprint, canComment }: { fingerprint: string; canComment: boolean }) {
   const [body, setBody] = useState('')
+  const [focused, setFocused] = useState(false)
   const add = useAddIssueComment()
   const sendable = commentSendable(body) && !add.isPending
   const send = () => {
@@ -60,36 +70,63 @@ function Composer({ fingerprint, canComment }: { fingerprint: string; canComment
     add.mutate({ fingerprint, body }, { onSuccess: () => setBody('') })
   }
   if (!canComment) {
-    return (
-      <div className="rounded border border-brand-main-800 px-2.5 py-2 text-[11px] text-white/40 light:text-black/40">
-        Sign in to the console to comment.
-      </div>
-    )
+    return <p className="mt-3 text-[13px] text-brand-main-450">Sign in to the console to comment.</p>
   }
+  const open = focused || body !== ''
   return (
-    <div className="space-y-1.5">
-      <Textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => {
-          if (isSendShortcut(e)) {
-            e.preventDefault()
-            send()
-          }
-        }}
-        placeholder="Leave a comment"
-        aria-label="Comment"
-        className={TEXTAREA}
-      />
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] text-white/30 light:text-black/30">Plain text. {SEND_HINT} to send.</span>
-        <div className="flex items-center gap-2">
-          <LengthHint body={body} />
-          <Button size="sm" className="h-7 px-3 text-xs" disabled={!sendable} onClick={send}>
-            {add.isPending ? 'Posting…' : 'Comment'}
-          </Button>
-        </div>
+    <div
+      className={cn(
+        'mt-2.5 rounded-lg bg-[var(--es-control-bg)] transition-shadow',
+        open ? 'shadow-[0_0_0_0.5px_var(--es-edge-strong)]' : 'shadow-[0_0_0_0.5px_var(--es-edge)]',
+      )}
+    >
+      <div className="flex items-start">
+        <textarea
+          rows={1}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => {
+            if (isSendShortcut(e)) {
+              e.preventDefault()
+              send()
+            }
+          }}
+          placeholder="Leave a comment…"
+          aria-label="Comment"
+          className={cn(
+            'block min-w-0 flex-1 resize-none bg-transparent py-[7px] pr-2 pl-3 text-[13px] leading-5 text-brand-main-50 outline-none placeholder:text-brand-main-400',
+            open ? 'max-h-60 min-h-[68px] [field-sizing:content]' : 'h-[34px] overflow-hidden',
+          )}
+        />
+        {!open && (
+          <kbd
+            aria-hidden
+            className="mt-[8px] mr-2 shrink-0 rounded px-1.5 py-px font-mono text-[10.5px] text-brand-main-450 shadow-[0_0_0_0.5px_var(--es-edge-strong)]"
+          >
+            {SEND_KEYS}
+          </kbd>
+        )}
       </div>
+      {open && (
+        <div className="flex items-center justify-between gap-2 pr-1.5 pb-1.5 pl-3">
+          <span className="text-xs text-brand-main-450">Plain text. {SEND_HINT} to send.</span>
+          <div className="flex items-center gap-2">
+            <LengthHint body={body} />
+            <Button
+              size="sm"
+              className="h-7 px-3 text-xs"
+              disabled={!sendable}
+              // Keep the field's focus, so an empty draft does not fold away under the pointer.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={send}
+            >
+              {add.isPending ? 'Posting…' : 'Comment'}
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -103,7 +140,7 @@ function CommentEditor({ entry, onDone }: { entry: TimelineEntry; onDone: () => 
     save.mutate({ id: entry.commentId, body }, { onSuccess: onDone })
   }
   return (
-    <div className="mt-1 space-y-1.5">
+    <div className="mt-1.5 space-y-2">
       <Textarea
         autoFocus
         value={body}
@@ -122,10 +159,10 @@ function CommentEditor({ entry, onDone }: { entry: TimelineEntry; onDone: () => 
       />
       <div className="flex items-center justify-end gap-2">
         <LengthHint body={body} />
-        <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={onDone} disabled={save.isPending}>
+        <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={onDone} disabled={save.isPending}>
           Cancel
         </Button>
-        <Button size="sm" className="h-6 px-2.5 text-[11px]" onClick={submit} disabled={!sendable}>
+        <Button size="sm" className="h-7 px-2.5 text-xs" onClick={submit} disabled={!sendable}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>
       </div>
@@ -141,64 +178,58 @@ function CommentEntry({ entry }: { entry: TimelineEntry }) {
 
   if (entry.deleted) {
     return (
-      <div className="min-w-0 text-[11px] text-white/35 light:text-black/35">
+      <>
         {/* The author or an admin may have deleted it, so say whose it was, not who removed it. */}
-        <span className="italic">{deletedCommentText(entry.actorDisplay)}</span>
-        <div className="text-[10px] not-italic text-white/30 light:text-black/30" title={at.abs}>
+        <div className="min-w-0 text-brand-main-450">{deletedCommentText(entry.actorDisplay)}</div>
+        <span className={TIME} title={at.abs}>
           {at.rel}
-        </div>
-      </div>
+        </span>
+      </>
     )
   }
   return (
-    <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-2 text-[11px]">
-        <span className="truncate font-medium text-white/80 light:text-black/80">{entry.actorDisplay}</span>
-        <span className="shrink-0 text-[10px] text-white/30 light:text-black/30" title={at.abs}>
-          {at.rel}
-          {entry.edited && ' (edited)'}
-        </span>
+    <>
+      <div className="min-w-0">
+        <div>
+          <span className="font-medium text-brand-main-100">{entry.actorDisplay}</span> commented
+          {entry.edited && <span className="text-brand-main-450"> (edited)</span>}
+        </div>
+        {editing ? (
+          <CommentEditor entry={entry} onDone={() => setEditing(false)} />
+        ) : (
+          // Plain text: React escapes it, and pre-wrap keeps the line breaks.
+          <div className="mt-1.5 leading-normal break-words whitespace-pre-wrap text-brand-main-100">{entry.body}</div>
+        )}
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          heading="Delete this comment?"
+          body="The text is removed for good. The timeline keeps a note that a comment was deleted."
+          confirmLabel="Delete"
+          pendingLabel="Deleting…"
+          pending={del.isPending}
+          destructive
+          onConfirm={() => del.mutate({ id: entry.commentId }, { onSettled: () => setConfirming(false) })}
+        />
+      </div>
+      <span className="flex shrink-0 items-center gap-3">
         {!editing && entry.editable && (
-          <span className="ml-auto flex shrink-0 items-center gap-2 text-[10px]">
+          <>
             {entry.canEdit && (
-              <button
-                type="button"
-                onClick={() => setEditing(true)}
-                className="text-white/40 hover:text-white/80 light:text-black/40 light:hover:text-black/80"
-              >
+              <button type="button" onClick={() => setEditing(true)} className={QUIET}>
                 Edit
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setConfirming(true)}
-              className="text-white/40 hover:text-danger light:text-black/40"
-            >
+            <button type="button" onClick={() => setConfirming(true)} className={cn(QUIET, 'hover:text-danger focus-visible:text-danger')}>
               Delete
             </button>
-          </span>
+          </>
         )}
-      </div>
-      {editing ? (
-        <CommentEditor entry={entry} onDone={() => setEditing(false)} />
-      ) : (
-        // Plain text: React escapes it, and pre-wrap keeps the line breaks.
-        <div className="mt-1 whitespace-pre-wrap break-words rounded border border-brand-main-800 bg-brand-main-900/60 px-2.5 py-1.5 text-xs leading-relaxed text-white/80 light:text-black/80">
-          {entry.body}
-        </div>
-      )}
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        heading="Delete this comment?"
-        body="The text is removed for good. The timeline keeps a note that a comment was deleted."
-        confirmLabel="Delete"
-        pendingLabel="Deleting…"
-        pending={del.isPending}
-        destructive
-        onConfirm={() => del.mutate({ id: entry.commentId }, { onSettled: () => setConfirming(false) })}
-      />
-    </div>
+        <span className={TIME} title={at.abs}>
+          {at.rel}
+        </span>
+      </span>
+    </>
   )
 }
 
@@ -215,12 +246,12 @@ function GitHubRefLink({ url }: { url: string }) {
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="font-mono text-white/70 hover:text-white hover:underline light:text-black/70 light:hover:text-black"
+          className="font-mono text-xs text-brand-main-100 hover:text-brand-main-50 hover:underline"
         >
           {label}
         </a>
       ) : (
-        <span className="font-mono text-white/70 light:text-black/70">{label}</span>
+        <span className="font-mono text-xs text-brand-main-100">{label}</span>
       )}
     </>
   )
@@ -230,41 +261,36 @@ function EventEntry({ entry }: { entry: TimelineEntry }) {
   const at = when(timestampToMillis(entry.at))
   const derived = isDerived(entry)
   return (
-    <div className="min-w-0 text-[11px]">
-      {derived ? (
-        <span className={entry.kind === TimelineKind.REGRESSED ? 'text-warning' : 'text-white/60 light:text-black/60'}>
-          {timelineText(entry)}
-        </span>
-      ) : (
-        <>
-          <span className="text-white/75 light:text-black/75">{entry.actorDisplay}</span>{' '}
-          <span className="text-white/50 light:text-black/50">{timelineText(entry)}</span>
-          {entry.kind === TimelineKind.GITHUB && entry.url && <GitHubRefLink url={entry.url} />}
-          {entry.kind === TimelineKind.ALERT && (
-            <>
-              {' '}
-              <Link
-                to="/observability/alerts"
-                search={{ tab: 'history' }}
-                className="text-white/70 hover:text-white hover:underline light:text-black/70 light:hover:text-black"
-              >
-                View alerts
-              </Link>
-            </>
-          )}
-        </>
-      )}
-      <div className="text-[10px] text-white/30 light:text-black/30" title={at.abs}>
-        {at.rel}
+    <>
+      <div className="min-w-0">
+        {derived ? (
+          <span className={entry.kind === TimelineKind.REGRESSED ? 'text-warning' : undefined}>{timelineText(entry)}</span>
+        ) : (
+          <>
+            <span className="font-medium text-brand-main-100">{entry.actorDisplay}</span> {timelineText(entry)}
+            {entry.kind === TimelineKind.GITHUB && entry.url && <GitHubRefLink url={entry.url} />}
+            {entry.kind === TimelineKind.ALERT && (
+              <>
+                {' '}
+                <Link to="/observability/alerts" search={{ tab: 'history' }} className="text-brand-main-100 hover:text-brand-main-50 hover:underline">
+                  View alerts
+                </Link>
+              </>
+            )}
+          </>
+        )}
       </div>
-    </div>
+      <span className={TIME} title={at.abs}>
+        {at.rel}
+      </span>
+    </>
   )
 }
 
 /**
- * The issue's timeline: a comment composer, then status changes,
- * assignments, labels, comments and the derived first seen and regressed
- * events, newest first.
+ * The issue's activity: status changes, assignments, labels, comments and
+ * the derived first seen and regressed events, newest first, then the
+ * comment composer.
  */
 export function IssueTimeline({
   fingerprint,
@@ -279,33 +305,27 @@ export function IssueTimeline({
   canComment: boolean
 }) {
   return (
-    <div className="space-y-3">
-      <Composer fingerprint={fingerprint} canComment={canComment} />
-      {!entries.some((e) => !isDerived(e)) && (
-        <div className="text-[11px] text-white/35 light:text-black/35">No comments or triage changes yet.</div>
-      )}
+    <div>
       {entries.length > 0 && (
-        <ol className="space-y-3">
-          {entries.map((e) => {
-            const comment = e.kind === TimelineKind.COMMENT
-            return (
-              <li key={e.id} className="flex items-start gap-2">
+        <ol>
+          {entries.map((e) => (
+            <li key={e.id} className="grid grid-cols-[18px_minmax(0,1fr)_auto] items-start gap-x-3 py-1.5 text-[13px] leading-[18px] text-brand-main-200">
+              <span className="grid size-[18px] place-items-center">
                 <Iconify.Icon
                   icon={timelineIcon(e)}
-                  className={cn(
-                    'mt-0.5 size-3 shrink-0',
-                    e.kind === TimelineKind.REGRESSED ? 'text-warning' : 'text-white/40 light:text-black/40',
-                  )}
+                  className={cn('size-3.5', e.kind === TimelineKind.REGRESSED ? 'text-warning' : 'text-brand-main-400')}
                 />
-                {comment ? <CommentEntry entry={e} /> : <EventEntry entry={e} />}
-              </li>
-            )
-          })}
+              </span>
+              {e.kind === TimelineKind.COMMENT ? <CommentEntry entry={e} /> : <EventEntry entry={e} />}
+            </li>
+          ))}
         </ol>
       )}
-      {hasMore && (
-        <div className="text-[10px] text-white/30 light:text-black/30">Showing the latest 200 entries.</div>
+      {!entries.some((e) => !isDerived(e)) && (
+        <p className="py-1.5 text-[13px] text-brand-main-450">No comments or triage changes yet.</p>
       )}
+      {hasMore && <p className="py-1.5 text-xs text-brand-main-450">Showing the latest 200 entries.</p>}
+      <Composer fingerprint={fingerprint} canComment={canComment} />
     </div>
   )
 }

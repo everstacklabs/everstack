@@ -18,6 +18,7 @@ import type {
   PreviewGitHubIssueResponse,
   LinkGitHubIssueResponse,
   GitHubLink,
+  Diagnosis,
 } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import {
   ListIssuesRequestSchema,
@@ -35,6 +36,7 @@ import {
   CreateGitHubIssueRequestSchema,
   LinkGitHubIssueRequestSchema,
   UnlinkGitHubIssueRequestSchema,
+  ExplainIssueRequestSchema,
 } from '@everstack/proto/everstack/issues/v1/issues_pb'
 
 const env = ((typeof import.meta !== 'undefined'
@@ -112,6 +114,25 @@ export async function getIssue(
     interval: params.interval ?? '',
   })
   return issuesClient.getIssue(req)
+}
+
+/**
+ * Asks for an AI explanation of an issue no rule matched. It runs one call
+ * on the workspace's own model provider, so it is only ever sent on a click.
+ * The window is the page's, so the server reads the same events.
+ */
+export async function explainIssue(
+  fingerprint: string,
+  params: { from?: Date; to?: Date } = {},
+): Promise<Diagnosis | undefined> {
+  const res = await issuesClient.explainIssue(
+    create(ExplainIssueRequestSchema, {
+      fingerprint,
+      from: params.from ? timestampFromDate(params.from) : undefined,
+      to: params.to ? timestampFromDate(params.to) : undefined,
+    }),
+  )
+  return res.diagnosis
 }
 
 export type UpdateIssueStatusParams = {
