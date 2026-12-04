@@ -30,7 +30,7 @@ const EMPTY_COLUMNS: LogCustomColumnDef[] = []
 /** A stable key from the label ("Region" -> "region"), unique among the
  * existing columns since saving an existing key replaces that column. Keys
  * are letters, digits and underscores, at most 64. */
-function columnKey(source: string, existing: LogCustomColumnDef[]): string {
+export function columnKey(source: string, existing: readonly { key: string }[]): string {
     const base = source
         .trim()
         .toLowerCase()
@@ -155,7 +155,7 @@ export function LogColumnManager() {
                                     <span className='min-w-0 truncate font-mono text-xs text-brand-main-400'>{c.attrKey}</span>
                                     <button
                                         type='button'
-                                        aria-label={`Remove ${c.label}`}
+                                        aria-label='Remove column'
                                         disabled={remove.isPending}
                                         onClick={() => remove.mutate(c.key)}
                                         className={`ml-auto ${QUIET_ICON_BUTTON} size-[26px] hover:text-danger`}

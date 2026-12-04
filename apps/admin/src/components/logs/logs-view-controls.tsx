@@ -8,6 +8,7 @@
  * live; a custom range is live only while it reaches the present.
  */
 import dayjs from 'dayjs'
+import type { ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { ChartColumn, ChevronDown, Play, RefreshCw } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
@@ -53,6 +54,9 @@ export function LogsViewControls({
   onTimelineToggle,
   rangeOpen,
   onRangeOpenChange,
+  path = '/observability/logs',
+  tools,
+  summary,
 }: {
   search: Search
   navigate: Navigate
@@ -63,6 +67,12 @@ export function LogsViewControls({
   onTimelineToggle: () => void
   rangeOpen: boolean
   onRangeOpenChange: (open: boolean) => void
+  /** Where saved views of this page live. */
+  path?: string
+  /** The page's own view tools, before saved views (Logs: custom columns). */
+  tools?: ReactNode
+  /** What a saved view will keep, in words; defaults to the Logs filters. */
+  summary?: string[]
 }) {
   const range = ((search.range as TimeRangePreset | undefined) ?? '15m') as TimeRangePreset
   const from = typeof search.from === 'string' ? search.from : undefined
@@ -164,15 +174,17 @@ export function LogsViewControls({
 
       <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-[var(--es-edge-strong)]" />
 
-      <LogColumnManager />
+      {tools ?? <LogColumnManager />}
       <SavedViews
         quiet
-        summary={[
-          isLive ? 'Live' : 'Paused',
-          rangePhrase(range, from, to),
-          ...(search.status === 'error' ? ['Failed only'] : []),
-        ]}
-        path="/observability/logs"
+        summary={
+          summary ?? [
+            isLive ? 'Live' : 'Paused',
+            rangePhrase(range, from, to),
+            ...(search.status === 'error' ? ['Failed only'] : []),
+          ]
+        }
+        path={path}
         search={search}
         onApply={(s) => navigate({ search: s, replace: true })}
       />

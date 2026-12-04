@@ -41,6 +41,7 @@ export function LogTimeline({
   isLive,
   partial,
   onZoom,
+  noun = ['request', 'requests'],
 }: {
   points: TimelinePoint[]
   /** Window start and end, epoch ms. */
@@ -50,6 +51,8 @@ export function LogTimeline({
   /** Older requests in the window are not loaded yet. */
   partial: boolean
   onZoom: (range: { start: Date; end: Date }) => void
+  /** What a bar counts, singular and plural. */
+  noun?: [string, string]
 }) {
   const { ref, width } = useWidth<HTMLDivElement>()
   const count = Math.max(MIN_BARS, Math.min(MAX_BARS, Math.floor(width / PX_PER_BAR) || MIN_BARS))
@@ -97,11 +100,13 @@ export function LogTimeline({
           {sel
             ? `${label(from + sel.lo * span)} – ${label(from + sel.hi * span)} · release to zoom`
             : hovered && hover !== null
-              ? `${label(from + hover * step)} · ${hovered.total} ${hovered.total === 1 ? 'request' : 'requests'}${hovered.errors ? `, ${hovered.errors} failed` : ''}`
+              ? `${label(from + hover * step)} · ${hovered.total} ${hovered.total === 1 ? noun[0] : noun[1]}${hovered.errors ? `, ${hovered.errors} failed` : ''}`
               : 'Drag across the chart to zoom in'}
         </span>
         <span>
-          {partial ? 'From the requests loaded so far · errors in red' : 'Requests over time · errors in red'}
+          {partial
+            ? `From the ${noun[1]} loaded so far · errors in red`
+            : `${noun[1][0].toUpperCase()}${noun[1].slice(1)} over time · errors in red`}
         </span>
       </div>
       <div

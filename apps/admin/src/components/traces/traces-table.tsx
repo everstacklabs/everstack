@@ -18,7 +18,7 @@ import { NavigationButtons } from '../common/navigation-buttons'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 import { useQuery } from '@tanstack/react-query'
 import { getTrace, listCustomColumns } from '@/server/traces'
-import { CUSTOM_COLUMNS_QUERY_KEY } from './custom-column-manager'
+import { CUSTOM_COLUMNS_QUERY_KEY } from './trace-setup'
 import { TraceSheetSkeleton } from './trace-sheet-skeleton'
 import {
     formatDuration,

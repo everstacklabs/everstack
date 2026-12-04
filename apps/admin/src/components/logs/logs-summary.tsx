@@ -34,6 +34,10 @@ export function LogsSummary({
   onLiveToggle,
   onLoadMore,
   isFetchingMore,
+  noun = ['request', 'requests'],
+  spent,
+  filterCount = 0,
+  onClearFilters,
 }: {
   total: number
   failed: number
@@ -50,6 +54,13 @@ export function LogsSummary({
   /** Load older logs by hand; set while the list is filtered. */
   onLoadMore?: () => void
   isFetchingMore?: boolean
+  /** What a row is, singular and plural. */
+  noun?: [string, string]
+  /** Total spend over the rows, already formatted ("$0.14"). */
+  spent?: string
+  /** Filters narrowing the list; the sentence says so and offers to clear them. */
+  filterCount?: number
+  onClearFilters?: () => void
 }) {
   const preset = rangeText.startsWith('Last ')
   return (
@@ -62,9 +73,17 @@ export function LogsSummary({
       <p className="min-w-0 truncate">
         <span className="font-medium text-brand-main-200">
           {n(total)}
-          {partial ? '+' : ''} {total === 1 ? 'request' : 'requests'}
+          {partial ? '+' : ''} {total === 1 ? noun[0] : noun[1]}
           {partial ? ' loaded' : ''}
         </span>{' '}
+        {filterCount > 0 && (
+          <>
+            matching{' '}
+            <span className="font-medium text-brand-main-200">
+              {filterCount} {filterCount === 1 ? 'filter' : 'filters'}
+            </span>{' '}
+          </>
+        )}
         {preset ? 'in the ' : 'from '}
         <button type="button" onClick={onRangeClick} className={PHRASE}>
           {preset ? rangeText.toLowerCase() : rangeText}
@@ -92,6 +111,12 @@ export function LogsSummary({
             <span className="font-medium text-brand-main-200">{ms(p50)}</span>
           </>
         )}
+        {spent && (
+          <>
+            {', '}
+            <span className="font-medium text-brand-main-200">{spent}</span> spent
+          </>
+        )}
         {' · '}
         <button
           type="button"
@@ -106,9 +131,14 @@ export function LogsSummary({
         </button>
       </p>
       <span className="ml-auto flex shrink-0 items-center gap-3">
-        {errorsOnly && (
+        {errorsOnly && !onClearFilters && (
           <button type="button" onClick={onErrorsToggle} className={PHRASE}>
             Show all
+          </button>
+        )}
+        {onClearFilters && filterCount > 0 && (
+          <button type="button" onClick={onClearFilters} className={PHRASE}>
+            Clear filters
           </button>
         )}
         {errorsOnly && partial && onLoadMore && (

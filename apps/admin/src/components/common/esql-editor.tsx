@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { replayMask } from '@/lib/replay-privacy'
-import { CornerDownLeft, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, CornerDownLeft, X } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import { describeEsql, parseEsql } from '@/utils/esql'
+import { EDITOR_EXAMPLES as EXAMPLES, EDITOR_FIELDS as FIELD_HINTS } from '@/utils/esql/examples'
 
 /**
  * Freeform ESQL editor (Surface 2). A textarea with a syntax-highlight overlay,
@@ -25,6 +26,9 @@ const KEYWORDS = new Set([
 ])
 
 type Tok = { text: string; cls: string }
+
+const KBD =
+    'grid h-5 min-w-5 place-items-center rounded bg-[var(--es-control-bg)] px-1 font-sans text-[10.5px] text-brand-main-300 shadow-[0_0_0_0.5px_var(--es-edge)]'
 
 const LEX = /(\s+)|("(?:\\.|[^"])*"|'(?:\\.|[^'])*')|(->|<=|>=|!=|[:=<>()])|([^\s:=<>()]+)/g
 
@@ -61,11 +65,14 @@ export function EsqlEditor({
     onApply,
     onClose,
     className,
+    variant = 'compact',
 }: {
     initialValue: string
     onApply: (esql: string) => boolean
     onClose: () => void
     className?: string
+    /** compact: the editor alone. rich: with the field list and examples beside it. */
+    variant?: 'compact' | 'rich'
 }) {
     const [value, setValue] = useState(initialValue)
     const overlayRef = useRef<HTMLDivElement>(null)
@@ -78,6 +85,145 @@ export function EsqlEditor({
 
     const run = () => {
         if (onApply(value)) onClose()
+    }
+
+    const insert = (text: string) => {
+        const ta = taRef.current
+        const start = ta?.selectionStart ?? value.length
+        const end = ta?.selectionEnd ?? value.length
+        const before = value.slice(0, start)
+        const pad = before && !/\s$/.test(before) ? ' ' : ''
+        const next = `${before}${pad}${text}${value.slice(end)}`
+        setValue(next)
+        requestAnimationFrame(() => {
+            if (!ta) return
+            const at = start + pad.length + text.length
+            ta.focus()
+            ta.setSelectionRange(at, at)
+        })
+    }
+
+    const editor = (
+        <>
+            <div
+                ref={overlayRef}
+                aria-hidden="true"
+                {...replayMask}
+                className="pointer-events-none absolute inset-0 overflow-auto whitespace-pre-wrap break-words px-3 py-3 font-mono text-[13px] leading-[1.7]"
+            >
+                {tokens.map((t, i) => (
+                    <span key={i} className={t.cls}>
+                        {t.text}
+                    </span>
+                ))}
+                {'​'}
+            </div>
+            <textarea
+                ref={taRef}
+                value={value}
+                spellCheck={false}
+                autoFocus
+                aria-label="Query"
+                onScroll={(e) => {
+                    if (overlayRef.current) {
+                        overlayRef.current.scrollTop = e.currentTarget.scrollTop
+                        overlayRef.current.scrollLeft = e.currentTarget.scrollLeft
+                    }
+                }}
+                onChange={(e) => setValue(e.target.value)}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault()
+                        run()
+                    }
+                    if (e.key === 'Escape') onClose()
+                }}
+                className="absolute inset-0 resize-none overflow-auto whitespace-pre-wrap break-words bg-transparent px-3 py-3 font-mono text-[13px] leading-[1.7] text-transparent caret-brand-secondary-500 outline-none"
+            />
+        </>
+    )
+
+    if (variant === 'rich') {
+        return (
+            <div
+                className={cn(
+                    'absolute top-full z-30 mt-1.5 overflow-hidden rounded-xl bg-[var(--es-sheet-bg,var(--color-brand-main-900))] shadow-[0_0_0_0.5px_var(--es-edge-strong),0_18px_48px_-12px_rgba(0,0,0,0.6)]',
+                    className,
+                )}
+            >
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,340px)]">
+                    <div className="min-w-0 p-4">
+                        <div className="relative h-28 rounded-lg bg-[var(--es-control-bg)] shadow-[0_0_0_1px_var(--color-brand-secondary-500)]">
+                            {editor}
+                        </div>
+                        <p
+                            className={cn(
+                                'mt-2.5 flex items-start gap-2 text-[13px] leading-5',
+                                errors.length > 0 ? 'text-danger' : 'text-brand-main-200',
+                            )}
+                        >
+                            {errors.length > 0 ? (
+                                <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                            ) : (
+                                <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-success" aria-hidden />
+                            )}
+                            {errors.length > 0 ? (
+                                <span>{errors.join(' · ')}</span>
+                            ) : (
+                                <span>
+                                    <span className="text-brand-main-450">Matches</span>{' '}
+                                    {explanation ? explanation[0].toLowerCase() + explanation.slice(1) : null}
+                                </span>
+                            )}
+                        </p>
+                    </div>
+                    <div className="min-w-0 border-l border-[var(--es-edge)] p-4">
+                        <div className="text-xs text-brand-main-450">Fields</div>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                            {FIELD_HINTS.map((f) => (
+                                <button
+                                    key={f}
+                                    type="button"
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => insert(`${f}:`)}
+                                    className="h-6 rounded-md bg-[var(--es-control-bg)] px-1.5 font-mono text-[12px] text-brand-main-200 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+                                >
+                                    {f}
+                                </button>
+                            ))}
+                        </div>
+                        <div className="mt-4 text-xs text-brand-main-450">Examples</div>
+                        <ul className="mt-1.5 flex flex-col">
+                            {EXAMPLES.map((ex) => (
+                                <li key={ex.q}>
+                                    <button
+                                        type="button"
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => setValue(ex.q)}
+                                        className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 -mx-1.5 text-left outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+                                    >
+                                        <code className="truncate font-mono text-[12px] text-brand-main-100">{ex.q}</code>
+                                        <span className="shrink-0 text-xs text-brand-main-450">{ex.note}</span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                </div>
+                <div className="flex h-12 items-center gap-2 border-t border-[var(--es-edge)] px-4 text-xs text-brand-main-450">
+                    <kbd className={KBD}>⏎</kbd> run
+                    <kbd className={cn(KBD, 'ml-2')}>⇧⏎</kbd> new line
+                    <kbd className={cn(KBD, 'ml-2')}>esc</kbd> close
+                    <span className="flex-1" />
+                    <Button variant="transparent" size="sm" onMouseDown={(e) => e.preventDefault()} onClick={onClose}>
+                        Cancel
+                    </Button>
+                    <Button size="sm" disabled={errors.length > 0} onMouseDown={(e) => e.preventDefault()} onClick={run}>
+                        Run query
+                    </Button>
+                </div>
+            </div>
+        )
     }
 
     return (
@@ -101,42 +247,7 @@ export function EsqlEditor({
                 </Button>
             </div>
 
-            <div className="relative h-40">
-                <div
-                    ref={overlayRef}
-                    aria-hidden="true"
-                    {...replayMask}
-                    className="pointer-events-none absolute inset-0 overflow-auto whitespace-pre-wrap break-words px-3 py-3 font-mono text-[13px] leading-[1.7]"
-                >
-                    {tokens.map((t, i) => (
-                        <span key={i} className={t.cls}>
-                            {t.text}
-                        </span>
-                    ))}
-                    {'​'}
-                </div>
-                <textarea
-                    ref={taRef}
-                    value={value}
-                    spellCheck={false}
-                    autoFocus
-                    onScroll={(e) => {
-                        if (overlayRef.current) {
-                            overlayRef.current.scrollTop = e.currentTarget.scrollTop
-                            overlayRef.current.scrollLeft = e.currentTarget.scrollLeft
-                        }
-                    }}
-                    onChange={(e) => setValue(e.target.value)}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault()
-                            run()
-                        }
-                        if (e.key === 'Escape') onClose()
-                    }}
-                    className="absolute inset-0 resize-none overflow-auto whitespace-pre-wrap break-words bg-transparent px-3 py-3 font-mono text-[13px] leading-[1.7] text-transparent caret-brand-secondary-500 outline-none"
-                />
-            </div>
+            <div className="relative h-40">{editor}</div>
 
             {errors.length > 0 ? (
                 <div className="flex items-start gap-2 border-t border-brand-main-700/70 bg-danger-surface/60 px-3 py-2 text-[12px] text-danger">

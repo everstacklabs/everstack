@@ -13,6 +13,7 @@ import type { TimeRangePreset } from '@/stores/logs-store'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
+import { useNow, useTimelinePreference } from '@/hooks/use-timeline-preference'
 
 // URL search params schema
 const logsSearchSchema = z.object({
@@ -27,38 +28,6 @@ const logsSearchSchema = z.object({
 
 const PAGE_SIZE = 500
 const TIMELINE_KEY = 'evs.logs.timeline'
-
-/** Whether the timeline is shown: a per-browser preference, off by default. */
-function useTimelinePreference() {
-    const [open, setOpen] = useState(() => {
-        try {
-            return window.localStorage.getItem(TIMELINE_KEY) === '1'
-        } catch {
-            return false
-        }
-    })
-    const toggle = () =>
-        setOpen((v) => {
-            try {
-                window.localStorage.setItem(TIMELINE_KEY, v ? '0' : '1')
-            } catch {
-                // storage unavailable: the choice lasts for this visit
-            }
-            return !v
-        })
-    return [open, toggle] as const
-}
-
-/** Ticks while live so "now" moves on a quiet stream. */
-function useNow(active: boolean, stepMs = 5000) {
-    const [now, setNow] = useState(() => Date.now())
-    useEffect(() => {
-        if (!active) return
-        const id = window.setInterval(() => setNow(Date.now()), stepMs)
-        return () => window.clearInterval(id)
-    }, [active, stepMs])
-    return now
-}
 
 function logMs(log: RequestLog): number {
     const s = log.timestamp?.seconds
@@ -226,7 +195,7 @@ function Logs() {
     // Only show loading if we're fetching AND don't have any data (prevents flash with cached data)
     const showLoading = !isLiveMode && (isLoading || isFetching) && logs.length === 0
 
-    const [timelineOpen, toggleTimeline] = useTimelinePreference()
+    const [timelineOpen, toggleTimeline] = useTimelinePreference(TIMELINE_KEY)
     const [rangeOpen, setRangeOpen] = useState(false)
     const clock = useNow(isLiveMode && timelineOpen)
     const errorsOnly = search.status === 'error'
