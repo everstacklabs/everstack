@@ -37,14 +37,6 @@ const SIGNAL_TEXT: Record<Signal, string> = {
   new: 'text-[var(--es-info)]',
 }
 
-/**
- * With the page to itself the list keeps a reading measure, so a row's
- * headline, context and number stay one unit instead of the number sitting
- * across the whole panel. The header and footer keep the same measure, so
- * the sort label still heads the number column.
- */
-const WIDE_MEASURE = 'w-full max-w-[1000px]'
-
 function Dot() {
   return <span aria-hidden> · </span>
 }
@@ -238,10 +230,10 @@ export function IssueList({
         wide ? 'flex-1' : 'w-[416px] shrink-0 shadow-[0.5px_0_0_0_var(--es-edge)] max-lg:hidden',
       )}
     >
-      <div className={cn('shrink-0 px-2.5 pt-2.5 pb-1.5', wide && WIDE_MEASURE)}>{header}</div>
+      <div className={'shrink-0 px-2.5 pt-2.5 pb-1.5'}>{header}</div>
       <div className="min-h-0 flex-1 overflow-auto px-1.5 py-1">
         {state ?? (
-          <ul className={cn('space-y-px', wide && WIDE_MEASURE)}>
+          <ul className={'space-y-px'}>
             {issues.map((row) => (
               <Row
                 key={row.fingerprint}
@@ -263,10 +255,7 @@ export function IssueList({
       </div>
       {!state && (
         <div
-          className={cn(
-            'flex h-[38px] shrink-0 items-center justify-between gap-3 pr-2.5 pl-[18px] text-xs text-brand-main-450 tabular-nums',
-            wide && WIDE_MEASURE,
-          )}
+          className="flex h-[38px] shrink-0 items-center justify-between gap-3 pr-2.5 pl-[18px] text-xs text-brand-main-450 tabular-nums"
         >
           <span className="min-w-0 truncate">
             {usersUnavailable

@@ -114,7 +114,12 @@ export function IssuePane({
 
   const period = RANGE_PRESETS.find((p) => p.key === context.range)?.label ?? 'window'
   const back = contextSearch(context)
-  const frame = cn('@container min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]', mode === 'split' ? 'pt-2.5 pr-3 pb-10 pl-10 max-md:pl-4' : 'px-10 pt-4 pb-12 max-md:px-4')
+  // relative: the frame is the containing block for anything absolutely
+  // positioned inside it (sr-only labels, copy buttons). Without it they
+  // resolve against the viewport, escape every overflow clip, and make the
+  // document itself taller than the window, so scrolling past the end of the
+  // pane scrolls the whole console up under the top bar.
+  const frame = cn('@container relative min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]', mode === 'split' ? 'pt-2.5 pr-3 pb-10 pl-10 max-md:pl-4' : 'px-10 pt-4 pb-12 max-md:px-4')
   const column = mode === 'page' ? 'mx-auto max-w-[860px]' : 'max-w-[800px]'
 
   if (view !== 'ready' || !data?.issue) {
