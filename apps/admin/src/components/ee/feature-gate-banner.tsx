@@ -1,3 +1,4 @@
+import { useLimitPrompt } from '@/hooks/use-limit-prompt'
 import { Button } from '@everstack/ui/components'
 import { Lock, ArrowUpRight } from '@everstack/ui/icons'
 
@@ -20,6 +21,7 @@ export function FeatureGateBanner({
     upgradeUrl,
     isCE,
 }: FeatureGateBannerProps) {
+    const onUpgrade = useLimitPrompt(featureName)
     const isExternal = upgradeUrl.startsWith('http')
 
     return (
@@ -48,14 +50,14 @@ export function FeatureGateBanner({
             </div>
 
             {isExternal ? (
-                <a href={upgradeUrl} target="_blank" rel="noopener noreferrer">
+                <a href={upgradeUrl} onClick={onUpgrade} target="_blank" rel="noopener noreferrer">
                     <Button className="gap-2">
                         Upgrade Now
                         <ArrowUpRight className="size-4" />
                     </Button>
                 </a>
             ) : (
-                <a href={upgradeUrl}>
+                <a href={upgradeUrl} onClick={onUpgrade}>
                     <Button className="gap-2">
                         Upgrade Plan
                         <ArrowUpRight className="size-4" />
@@ -67,6 +69,7 @@ export function FeatureGateBanner({
 }
 
 interface FeatureGateInfoBannerProps {
+    featureName: string
     message: string
     upgradeUrl: string
 }
@@ -75,7 +78,8 @@ interface FeatureGateInfoBannerProps {
  * Inline banner for tier-limited features (e.g. Pro tier with 24h limit).
  * Shows at the top of the page, not a full-page block.
  */
-export function FeatureGateInfoBanner({ message, upgradeUrl }: FeatureGateInfoBannerProps) {
+export function FeatureGateInfoBanner({ featureName, message, upgradeUrl }: FeatureGateInfoBannerProps) {
+    const onUpgrade = useLimitPrompt(featureName)
     const isExternal = upgradeUrl.startsWith('http')
 
     return (
@@ -84,14 +88,14 @@ export function FeatureGateInfoBanner({ message, upgradeUrl }: FeatureGateInfoBa
                 {message}
             </p>
             {isExternal ? (
-                <a href={upgradeUrl} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                <a href={upgradeUrl} onClick={onUpgrade} target="_blank" rel="noopener noreferrer" className="shrink-0">
                     <Button variant="outline" size="sm" className="h-7 gap-1 text-xs border-warning-border text-warning hover:bg-warning-surface">
                         Upgrade
                         <ArrowUpRight className="size-3" />
                     </Button>
                 </a>
             ) : (
-                <a href={upgradeUrl} className="shrink-0">
+                <a href={upgradeUrl} onClick={onUpgrade} className="shrink-0">
                     <Button variant="outline" size="sm" className="h-7 gap-1 text-xs border-warning-border text-warning hover:bg-warning-surface">
                         Upgrade
                         <ArrowUpRight className="size-3" />

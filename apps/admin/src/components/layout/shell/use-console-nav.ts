@@ -83,7 +83,7 @@ export function useConsoleNav() {
         canManageBilling,
         badges: {
           metrics: badge(FeatureKey.ADVANCED_ANALYTICS, 'Pro'),
-          alerts: badge(FeatureKey.ALERTS, 'Pro'),
+          alerts: undefined,
           evaluations: badge(FeatureKey.EVALUATIONS, 'Pro'),
           voice: badge(FeatureKey.VOICE, 'Pro'),
           sshKeys: badge(FeatureKey.SANDBOX_SSH, 'Pro'),

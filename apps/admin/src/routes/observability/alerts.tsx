@@ -1,3 +1,4 @@
+import { showAlertPlanError } from '@/lib/alert-plan-error'
 import { useState, useMemo } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
@@ -170,7 +171,7 @@ function AlertsPage() {
             <FeatureGateBanner
                 featureName="Alerts"
                 description="Alert evaluation and routing for production monitoring."
-                requiredTier="Pro"
+                requiredTier="Build"
                 upgradeUrl={gate.upgradeUrl}
                 isCE={gate.isCE}
             />
@@ -291,7 +292,8 @@ function RulesTab() {
             await updateRule.mutateAsync({ id: rule.id, enabled: !rule.enabled })
             toast.success(`Alert rule ${rule.enabled ? 'disabled' : 'enabled'} successfully`)
             refetch()
-        } catch {
+        } catch (error) {
+            if (showAlertPlanError(error, 'rule')) return
             toast.error('Failed to update alert rule')
         }
     }
