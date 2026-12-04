@@ -3,7 +3,7 @@
  * Provides consistent icons and colors for each span category
  */
 
-import { meaningHex, meaningTint } from '@/components/traces/trace-viz'
+import { meaningHex, meaningTint, type ChartMode, type TimelineColor } from '@/components/traces/trace-viz'
 import { categoryFromSpanName, type SpanCategory } from './traces-common'
 import { categoryTone } from './trace-kind-style'
 
@@ -140,12 +140,17 @@ export const categoryLabels: Record<SpanCategory, string> = {
 }
 
 /**
- * Timeline (gantt) bar colours per category, as hex for inline styles: the same
- * meaning as the category's tree tile, from the colour key's hex twin.
+ * Timeline (gantt) bar colours per theme and category, as hex for inline
+ * styles: the same meaning, colour and opacity as the category's tree bar, from
+ * the colour key's hex twin. Read with the chart mode:
+ * `categoryTimelineColors[ui.useChartMode()][category]`.
  */
 export const categoryTimelineColors = Object.fromEntries(
-    SPAN_CATEGORIES.map((c) => [c, meaningHex[categoryTone(c)]]),
-) as Record<SpanCategory, { fill: string; border: string }>
+    (['dark', 'light'] as const).map((mode) => [
+        mode,
+        Object.fromEntries(SPAN_CATEGORIES.map((c) => [c, meaningHex[mode][categoryTone(c)]])),
+    ]),
+) as Record<ChartMode, Record<SpanCategory, TimelineColor>>
 
 /**
  * A colourful, boxed badge for a trace/root **name** (the Trace Name column and

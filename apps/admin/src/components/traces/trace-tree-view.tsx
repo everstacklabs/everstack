@@ -264,6 +264,9 @@ function SpanRow({
     const sharePct = windowTotal > 0 ? Math.max(0.1, Math.round((ms / windowTotal) * 1000) / 10) : undefined
     const share = sharePct != null ? `${sharePct}% of trace` : undefined
     const kindLabel = kind.label
+    const tipName = span.spanName || title
+    // The tooltip already leads with the raw name, so skip a subtitle that only repeats it.
+    const tipSubtitle = subtitle && subtitle !== tipName ? subtitle : undefined
     const errorText = failed ? span.statusMessage || getAttr(span, 'error.message') || 'Failed' : undefined
     // The name line's centre: the row's centre, or higher when a metadata line sits under it.
     const elbowY = showMetadata ? (rowHeight - NAME_LINE_H - META_LINE_H) / 2 + NAME_LINE_H / 2 : rowHeight / 2
@@ -361,16 +364,17 @@ function SpanRow({
                             // The kind's tile and label in its colour, a bar for its share
                             // of the trace, and a red line when it failed.
                             <span data-slot='span-tooltip' className='flex min-w-52 max-w-xs flex-col px-2.5 py-2 text-white light:text-brand-main-50'>
-                                <span className='flex min-w-0 items-center gap-1.5'>
+                                <span className='flex min-w-0 items-start gap-1.5'>
                                     <span className={cn('grid size-[18px] shrink-0 place-items-center rounded-[5px]', TONE_CLASS[kind.tone])}>
                                         <Icon className='size-[11px]' strokeWidth={2.2} aria-hidden />
                                     </span>
-                                    <span className='min-w-0 truncate font-mono text-[11.5px]'>{span.spanName || title}</span>
+                                    {/* Wraps rather than truncates: the row already truncates, so hover is the only place to read the full name. */}
+                                    <span className='min-w-0 pt-px font-mono text-[11.5px] leading-4 wrap-anywhere'>{tipName}</span>
                                 </span>
                                 <span className='mt-1.5 text-[11px]'>
                                     <span className={cn('font-medium', meaningTint[kind.tone].text)}>{kindLabel}</span>
                                     <span className='opacity-70'>
-                                        {subtitle ? ` · ${subtitle}` : ''} · {label}
+                                        {tipSubtitle ? ` · ${tipSubtitle}` : ''} · {label}
                                         {share ? ` · ${share}` : ''}
                                     </span>
                                 </span>

@@ -41,8 +41,11 @@ export type MeaningTint = {
 
 export const meaningTint = {
     model: {
-        text: 'text-brand-secondary-300 light:text-brand-secondary-700',
-        tile: 'bg-brand-secondary-500/14 text-brand-secondary-300 light:text-brand-secondary-700',
+        // No `light:` text step: the shared light guardrail (packages/tailwind-config
+        // shared-styles.css) forces every text-brand-secondary-50..700 to 800 with
+        // `!important`, so 800 is what renders on light and a declared step would be dead.
+        text: 'text-brand-secondary-300',
+        tile: 'bg-brand-secondary-500/14 text-brand-secondary-300',
         soft: 'bg-brand-secondary-500/14',
         bar: 'bg-brand-secondary-400/70 light:bg-brand-secondary-500/60',
         dot: 'bg-brand-secondary-400 light:bg-brand-secondary-500',
@@ -59,8 +62,11 @@ export const meaningTint = {
         border: 'border-sky-500/25',
     },
     tool: {
-        // `dark:` rather than a bare step: the light theme pins `.text-amber-300` to
-        // amber-700, too faint on the grey tooltip surface.
+        // `dark:` rather than a bare step on purpose: the shared light guardrail
+        // (packages/tailwind-config shared-styles.css) pins `.text-amber-300` to
+        // amber-700 with `!important`, which is too faint on the grey tooltip
+        // surface. Scoping the 300 step to dark keeps the class out of that rule so
+        // `light:text-amber-800` can apply.
         text: 'dark:text-amber-300 light:text-amber-800',
         tile: 'bg-amber-400/12 text-amber-300 light:bg-amber-500/14 light:text-amber-700',
         soft: 'bg-amber-400/12 light:bg-amber-500/12',
@@ -91,7 +97,10 @@ export const meaningTint = {
         text: 'text-danger',
         tile: 'bg-danger-surface text-danger',
         soft: 'bg-danger-surface',
-        bar: 'bg-danger-solid/85',
+        // Opaque, with a 1px edge in the lighter danger text colour: amber at 60% is
+        // brighter than danger-solid, so without the edge a healthy tool bar would
+        // outshine a failed span. Mirrored in `meaningHex.*.error`.
+        bar: 'bg-danger-solid shadow-[inset_0_0_0_1px_var(--color-danger)]',
         dot: 'bg-danger-solid',
         rule: 'before:bg-danger-solid/70',
         border: 'border-danger-border',
@@ -112,20 +121,51 @@ export function meaningBadge(m: Meaning): string {
     return `${meaningTint[m].text} ${meaningTint[m].soft}`
 }
 
+export type ChartMode = 'dark' | 'light'
+
+/** A gantt bar painted with inline styles: the tree bar's fill, its edge, and the legend dot. */
+export type TimelineColor = {
+    /** The bar fill, alpha included, so it composites like the tree's `bar` class. */
+    fill: string
+    /** The bar's 1px edge. Transparent except on errors, where it lifts the bar. */
+    border: string
+    /** The opaque step, for dots and labels (the `dot` class). */
+    solid: string
+}
+
 /**
- * The key as raw colours, for the few surfaces that paint inline styles (the
- * gantt bars, which take hex fills). Kept beside the classes above so the two
- * stay in step: each is the hex of the palette step the classes use (the
- * 400 step for the fill, 300 for the edge; violet is the brand scale).
+ * The key as raw colours, for the surfaces that paint inline styles (the
+ * playground run grid's waterfalls and the gantt). Each value is the computed
+ * colour of the palette step the classes above use, per theme, with the bar's
+ * opacity baked into the alpha byte: dark bars are the 400 step at 60%
+ * (violet 70%), light bars the 500 step at 60%, so a run grid bar composites
+ * to the same colour as the trace tree bar of the same kind. Violet, green,
+ * rose and the neutral grey are theme tokens that differ per theme; sky,
+ * amber and teal are Tailwind's own steps. Measured with getComputedStyle; if
+ * a token above changes, re-measure and update these.
+ *
+ * Errors are the one bar drawn opaque with a lighter edge, so a failed span
+ * stays the loudest bar even beside full-strength amber.
  */
-export const meaningHex: Record<Meaning, { fill: string; border: string }> = {
-    model: { fill: '#8b7cf0', border: '#a99cf7' },
-    user: { fill: '#38bdf8', border: '#7dd3fc' },
-    tool: { fill: '#fbbf24', border: '#fcd34d' },
-    data: { fill: '#2dd4bf', border: '#5eead4' },
-    ok: { fill: '#34d399', border: '#6ee7b7' },
-    error: { fill: '#fb7185', border: '#fda4af' },
-    neutral: { fill: '#6b6b76', border: '#9595a3' },
+export const meaningHex: Record<ChartMode, Record<Meaning, TimelineColor>> = {
+    dark: {
+        model: { fill: '#998af8b3', border: 'transparent', solid: '#998af8' },
+        user: { fill: '#00bcff99', border: 'transparent', solid: '#00bcff' },
+        tool: { fill: '#ffb90099', border: 'transparent', solid: '#ffb900' },
+        data: { fill: '#00d5be99', border: 'transparent', solid: '#00d5be' },
+        ok: { fill: '#55bd7db3', border: 'transparent', solid: '#55bd7d' },
+        error: { fill: '#c04c4a', border: '#f69b98', solid: '#c04c4a' },
+        neutral: { fill: '#4247558c', border: 'transparent', solid: '#424755' },
+    },
+    light: {
+        model: { fill: '#9a85f799', border: 'transparent', solid: '#9a85f7' },
+        user: { fill: '#00a6f499', border: 'transparent', solid: '#00a6f4' },
+        tool: { fill: '#fe9a0099', border: 'transparent', solid: '#fe9a00' },
+        data: { fill: '#00bba799', border: 'transparent', solid: '#00bba7' },
+        ok: { fill: '#117555b3', border: 'transparent', solid: '#117555' },
+        error: { fill: '#b8474a', border: '#9f393c', solid: '#b8474a' },
+        neutral: { fill: '#5d576773', border: 'transparent', solid: '#5d5767' },
+    },
 }
 
 // ---- message roles ----------------------------------------------------------
@@ -215,8 +255,8 @@ export type VizTint = {
 /**
  * Tokens follow the key: input is what the user sent (sky), output is what the
  * model wrote (violet), cached prompt tokens come from the cache (teal, data).
- * Reasoning is model output too, so it is a softer violet rather than a new
- * hue; audio is media (teal).
+ * Reasoning and audio output are model output too, so they are softer
+ * violets rather than new hues (teal already means cached on the same panel).
  */
 export const tokenTint = {
     input: meaningTint.user,
@@ -227,7 +267,12 @@ export const tokenTint = {
         dot: 'bg-brand-secondary-400/45 light:bg-brand-secondary-500/40',
         text: meaningTint.model.text,
     },
-    audio: meaningTint.data,
+    audio: {
+        // Between reasoning (35%) and text (70%) so the three output series stay apart.
+        bar: 'bg-brand-secondary-400/50 light:bg-brand-secondary-500/45',
+        dot: 'bg-brand-secondary-400/65 light:bg-brand-secondary-500/60',
+        text: meaningTint.model.text,
+    },
 } as const satisfies Record<string, VizTint>
 
 /** Neutral track behind every proportional bar. */
@@ -245,13 +290,13 @@ export const costBadgeCls = `${meaningTint.model.text} ${meaningTint.model.soft}
 
 /**
  * Status colours for timeline bars drawn with inline fills (the playground run
- * grid). Raw hex because they are applied as inline styles.
+ * grid, the gantt): the key's own ok / error / neutral, so there is one error
+ * red for bars whether they are drawn with classes or inline styles.
  */
-export const timelineStatusColors = {
-    OK: { fill: '#3f9e7f', border: '#5cb89a' },
-    ERROR: { fill: '#d4566a', border: '#e27d8d' },
-    UNSET: { fill: '#647488', border: '#93a3b6' },
-} as const
+export const timelineStatusColors: Record<ChartMode, Record<'OK' | 'ERROR' | 'UNSET', TimelineColor>> = {
+    dark: { OK: meaningHex.dark.ok, ERROR: meaningHex.dark.error, UNSET: meaningHex.dark.neutral },
+    light: { OK: meaningHex.light.ok, ERROR: meaningHex.light.error, UNSET: meaningHex.light.neutral },
+}
 
 /**
  * Semantic status tints. Colour here means something (error / warning / pass)

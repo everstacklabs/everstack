@@ -44,8 +44,9 @@ import { getTraceByID } from '@/server/traces'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { formatDuration as formatTraceDuration } from '@/utils/trace-formatters'
 import { categoryTimelineColors, categoryLabels } from '@/utils/span-display-helpers'
+import type { SpanCategory } from '@/utils/traces-common'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
-import { timelineStatusColors } from '@/components/traces/trace-viz'
+import { timelineStatusColors, type ChartMode, type TimelineColor } from '@/components/traces/trace-viz'
 import { ScorerPicker } from './scorer-picker'
 
 const {
@@ -1373,6 +1374,7 @@ function TraceWaterfall({ spans, compact = false }: { spans: Span[]; compact?: b
 
 function MiniTraceWaterfall({ spans }: { spans: Span[] }) {
     const rows = useMemo(() => buildWaterfallRows(spans).slice(0, 5), [spans])
+    const mode = ui.useChartMode()
     if (!rows.length) return null
     const startNs = rows.reduce((min, row) => (row.startNs < min ? row.startNs : min), rows[0].startNs)
     const endNs = rows.reduce((max, row) => (row.endNs > max ? row.endNs : max), rows[0].endNs)
@@ -1384,7 +1386,7 @@ function MiniTraceWaterfall({ spans }: { spans: Span[] }) {
                 const left = waterfallPercent(row.startNs - startNs, totalNs)
                 const width = Math.min(100 - left, Math.max(2, waterfallPercent(row.durationNs, totalNs)))
                 const config = getSpanDisplayConfig(row.span)
-                const colors = spanWaterfallColors(row.span, config.category)
+                const colors = spanWaterfallColors(row.span, config.category, mode)
 
                 return (
                     <div key={row.span.spanId} className="grid grid-cols-[1fr_42px] items-center gap-2">
@@ -1395,6 +1397,7 @@ function MiniTraceWaterfall({ spans }: { spans: Span[] }) {
                                     left: `${left}%`,
                                     width: `${width}%`,
                                     backgroundColor: colors.fill,
+                                    boxShadow: `inset 0 0 0 1px ${colors.border}`,
                                 }}
                             />
                         </div>
@@ -1420,7 +1423,8 @@ function WaterfallSpanRow({
     compact: boolean
 }) {
     const config = getSpanDisplayConfig(row.span)
-    const colors = spanWaterfallColors(row.span, config.category)
+    const mode = ui.useChartMode()
+    const colors = spanWaterfallColors(row.span, config.category, mode)
     const left = waterfallPercent(row.startNs - traceStartNs, traceTotalNs)
     const width = Math.min(
         100 - left,
@@ -1436,7 +1440,7 @@ function WaterfallSpanRow({
             >
                 <span
                     className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: colors.fill }}
+                    style={{ backgroundColor: colors.solid }}
                 />
                 <span className="min-w-0 flex-1 truncate text-white/65 light:text-black/65">
                     {config.title}
@@ -1456,7 +1460,7 @@ function WaterfallSpanRow({
                         left: `${left}%`,
                         width: `${width}%`,
                         backgroundColor: colors.fill,
-                        border: `1px solid ${colors.border}`,
+                        boxShadow: `inset 0 0 0 1px ${colors.border}`,
                     }}
                     title={`${categoryLabels[config.category]} · ${formatTraceDuration(row.durationNs)}`}
                 />
@@ -1574,13 +1578,11 @@ function safeBigIntNumber(value: bigint): number {
     return Number(value)
 }
 
-function spanWaterfallColors(
-    span: Span,
-    category: keyof typeof categoryTimelineColors,
-): { fill: string; border: string } {
+/** The trace tree's bar for this span in the current theme; failed spans take the key's error bar. */
+function spanWaterfallColors(span: Span, category: SpanCategory, mode: ChartMode): TimelineColor {
     return isSpanError(span.statusCode)
-        ? timelineStatusColors.ERROR
-        : categoryTimelineColors[category]
+        ? timelineStatusColors[mode].ERROR
+        : categoryTimelineColors[mode][category]
 }
 
 function OutputBlock({ cell }: { cell: CellState }) {

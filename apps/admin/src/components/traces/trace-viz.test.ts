@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { categoryColors, categoryTimelineColors } from '@/utils/span-display-helpers'
 import { BAR_TONE_CLASS, TONE_CLASS, kindStyle } from '@/utils/trace-kind-style'
-import { finishMeaning, meaningHex, meaningTint, roleMeaning, tokenTint } from './trace-viz'
+import { finishMeaning, meaningHex, meaningTint, roleMeaning, timelineStatusColors, tokenTint } from './trace-viz'
 
 describe('trace colour key', () => {
     it('gives each chat role its meaning', () => {
@@ -29,8 +29,25 @@ describe('trace colour key', () => {
         expect(BAR_TONE_CLASS.model).toBe(meaningTint.model.bar)
         expect(categoryColors.tool.text).toBe(meaningTint.tool.text)
         expect(categoryColors.retriever.bg).toBe(meaningTint.data.soft)
-        expect(categoryTimelineColors.provider).toEqual(meaningHex.model)
-        expect(categoryTimelineColors.workflow).toEqual(meaningHex.neutral)
+        for (const mode of ['dark', 'light'] as const) {
+            expect(categoryTimelineColors[mode].provider).toBe(meaningHex[mode].model)
+            expect(categoryTimelineColors[mode].tool).toBe(meaningHex[mode].tool)
+            expect(categoryTimelineColors[mode].workflow).toBe(meaningHex[mode].neutral)
+        }
+    })
+
+    it('uses one error red for bars, and only errors draw an edge', () => {
+        for (const mode of ['dark', 'light'] as const) {
+            expect(timelineStatusColors[mode].ERROR).toBe(meaningHex[mode].error)
+            expect(timelineStatusColors[mode].OK).toBe(meaningHex[mode].ok)
+            const edged = (Object.keys(meaningHex[mode]) as (keyof (typeof meaningHex)['dark'])[]).filter(
+                (m) => meaningHex[mode][m].border !== 'transparent',
+            )
+            expect(edged).toEqual(['error'])
+            // Errors are opaque; healthy bars carry the tree's alpha (8-digit hex).
+            expect(meaningHex[mode].error.fill).toMatch(/^#[0-9a-f]{6}$/)
+            expect(meaningHex[mode].tool.fill).toMatch(/^#[0-9a-f]{8}$/)
+        }
     })
 
     it('keeps green for "finished OK": checks are neutral', () => {
@@ -42,5 +59,8 @@ describe('trace colour key', () => {
         expect(tokenTint.input).toBe(meaningTint.user)
         expect(tokenTint.output).toBe(meaningTint.model)
         expect(tokenTint.cached).toBe(meaningTint.data)
+        // Audio output is model output: the model family, never teal (cached).
+        expect(tokenTint.audio.text).toBe(meaningTint.model.text)
+        expect(tokenTint.audio.bar).toContain('brand-secondary')
     })
 })

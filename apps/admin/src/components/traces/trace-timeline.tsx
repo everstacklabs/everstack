@@ -10,7 +10,7 @@ import { Route } from '@/routes/observability/traces'
 import { formatDuration } from '@/utils/trace-formatters'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { categoryTimelineColors, categoryLabels } from '@/utils/span-display-helpers'
-import { timelineStatusColors } from './trace-viz'
+import { timelineStatusColors, type ChartMode, type TimelineColor } from './trace-viz'
 
 const { Tooltip, TooltipProvider, Button } = ui
 
@@ -22,16 +22,8 @@ interface TraceTimelineProps {
 
 // Muted status colours (green = ok, rose = error, slate = unset) come from the
 // shared trace-viz palette so no raw hex lives in the component.
-function statusColorSet(statusCode: string): { fill: string; border: string } {
-    return timelineStatusColors[canonicalSpanStatus(statusCode)]
-}
-
-function getStatusColor(statusCode: string): string {
-    return statusColorSet(statusCode).fill
-}
-
-function getStatusBorderColor(statusCode: string): string {
-    return statusColorSet(statusCode).border
+function statusColorSet(statusCode: string, mode: ChartMode): TimelineColor {
+    return timelineStatusColors[mode][canonicalSpanStatus(statusCode)]
 }
 
 // Build hierarchical structure from flat span list
@@ -89,7 +81,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
 
     // Get display configuration for this span
     const displayConfig = useMemo(() => getSpanDisplayConfig(span), [span])
-    const timelineColors = categoryTimelineColors[displayConfig.category]
+    const timelineColors = categoryTimelineColors[chartMode][displayConfig.category]
 
     // Calculate position and width as percentages
     const totalDuration = Number(endTime - startTime)
@@ -128,8 +120,11 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
 
     // Use category-based colors for timeline bars, but override with status for errors
     const isError = isSpanError(span.statusCode)
-    const color = isError ? getStatusColor(span.statusCode) : timelineColors.fill
-    const borderColor = isError ? getStatusBorderColor(span.statusCode) : timelineColors.border
+    const barColors = isError ? statusColorSet(span.statusCode, chartMode) : timelineColors
+    const color = barColors.fill
+    // The fill carries the tree's alpha; the selection edge and glow use the opaque step.
+    const borderColor = isError ? barColors.border : barColors.solid
+    const glow = barColors.solid
 
     // Extract enhanced observability data
     const nodeName = span.spanAttributes?.['span.node']
@@ -244,7 +239,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                     {/* Category indicator */}
                     <span
                         className="inline-flex items-center justify-center w-1.5 h-1.5 rounded-full flex-shrink-0"
-                        style={{ backgroundColor: timelineColors.fill }}
+                        style={{ backgroundColor: timelineColors.solid }}
                     />
 
                     {/* Span name (formatted) */}
@@ -275,10 +270,9 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                             <div className="flex items-center gap-1 text-xs">
                                 <span
                                     className="inline-flex items-center justify-center w-2 h-2 rounded-full"
-                                    style={{ backgroundColor: timelineColors.fill }}
+                                    style={{ backgroundColor: timelineColors.solid }}
                                 />
-                                {/* The pale border tone reads well on the dark tooltip; on light, use the deeper fill tone. */}
-                                <span style={{ color: chartMode ==='light' ? timelineColors.fill : timelineColors.border }}>{categoryLabels[displayConfig.category]}</span>
+                                <span>{categoryLabels[displayConfig.category]}</span>
                             </div>
                             {nodeName && (
                                 <div className="text-xs text-brand-main-50 light:text-black">Node: {nodeName}</div>
@@ -304,7 +298,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                                 height: '24px',
                                 backgroundColor: color,
                                 border: isSelected ? `1px solid ${borderColor}` : '1px solid transparent',
-                                boxShadow: isSelected ? `0 0 12px ${color}40` : isHovered ? `0 0 8px ${color}30` : 'none',
+                                boxShadow: isSelected ? `0 0 12px ${glow}40` : isHovered ? `0 0 8px ${glow}30` : 'none',
                             }}
                             onMouseEnter={() => {
                                 setIsHovered(true)
@@ -526,15 +520,15 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
                 {/* Legend */}
                 <div className="flex items-center gap-3 text-[10px]">
                     <div className="flex items-center gap-1.5">
-                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getStatusColor('OK') }} />
+                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: statusColorSet('OK', chartMode).solid }} />
                         <span className="text-brand-main-50 light:text-black">Success</span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getStatusColor('ERROR') }} />
+                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: statusColorSet('ERROR', chartMode).solid }} />
                         <span className="text-brand-main-50 light:text-black">Error</span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getStatusColor('UNSET') }} />
+                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: statusColorSet('UNSET', chartMode).solid }} />
                         <span className="text-brand-main-50 light:text-black">Unset</span>
                     </div>
                 </div>
