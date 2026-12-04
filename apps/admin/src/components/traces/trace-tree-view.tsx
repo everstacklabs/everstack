@@ -3,10 +3,10 @@
  * trace size: each row is one CSS grid (name column, then the timing lane),
  * shared with the time ruler above it, at one fixed height, so the tree cell,
  * its bar and the ruler ticks line up by construction. Depth is an indent of
- * SPAN_INDENT per level; indent guides run through the centre of each
- * ancestor's chevron slot, so guides and chevrons share one x per level.
+ * SPAN_INDENT per level; connector lines run through the centre of each
+ * ancestor's chevron slot and turn into each child with a rounded elbow.
  */
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
@@ -20,7 +20,7 @@ import { flattenSpanTree } from '@/utils/trace-tree-flatten'
 import { collectSearchMatches } from '@/utils/trace-search'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
-import { TONE_CLASS, kindStyle, traceKindStyle, type KindStyle } from '@/utils/trace-kind-style'
+import { BAR_TONE_CLASS, TONE_CLASS, kindStyle, traceKindStyle, type KindStyle } from '@/utils/trace-kind-style'
 import { getProviderName } from '@/utils/extract-provider-name'
 import { getSpanCostUSD } from '@/utils/span-metrics'
 import { categoryLabels } from '@/utils/span-display-helpers'
@@ -50,11 +50,17 @@ interface TraceTreeViewProps {
 // behind a collapsed ancestor. Module-level for a stable reference.
 const NO_COLLAPSE: Map<string, boolean> = new Map()
 
-/** One neutral bar colour; failed spans are red. Kind is the tile's job. */
-const BAR_FILL = 'bg-brand-main-400/55 light:bg-brand-main-400/45'
-
 /** Width of the cost column at the right of each row. */
 const COST_COL = 58 + DETAIL_GUTTER
+
+/** Tree connector stroke, its elbow radius, and the gap before the chevron/icon. */
+const CONNECTOR = 'bg-[var(--es-edge-strong)]'
+const CONNECTOR_RADIUS = 6
+const CONNECTOR_GAP = 3
+
+/** The name line's height, and the metadata line's under it. */
+const NAME_LINE_H = SPAN_ROW_H - 8
+const META_LINE_H = 16.5
 
 /** Row height when "Show metadata" adds a second line under the name. */
 const SPAN_ROW_H_META = 46
@@ -204,6 +210,7 @@ function SpanRow({
     windowTotal,
     laneWidth,
     indent,
+    continues,
     cost,
     showDuration,
     showMetadata,
@@ -223,6 +230,8 @@ function SpanRow({
     laneWidth: number
     /** Step per depth level; SPAN_INDENT unless the tree is too deep to fit. */
     indent: number
+    /** continues[k]: a later visible row sits at depth k under the same ancestor. */
+    continues: readonly boolean[]
     /** This span's cost plus its descendants'. */
     cost: number
     showDuration: boolean
@@ -245,6 +254,8 @@ function SpanRow({
     const label = fmtDuration(ms)
     const placement = showDuration ? labelPlacement(label, left, width, laneWidth) : null
     const share = windowTotal > 0 ? `${Math.max(0.1, Math.round((ms / windowTotal) * 1000) / 10)}% of trace` : undefined
+    // The name line's centre: the row's centre, or higher when a metadata line sits under it.
+    const elbowY = showMetadata ? (rowHeight - NAME_LINE_H - META_LINE_H) / 2 + NAME_LINE_H / 2 : rowHeight / 2
     const nodeName = span.spanAttributes?.['span.node']
     const observationType = span.spanAttributes?.['observation.type']
 
@@ -266,16 +277,30 @@ function SpanRow({
             )}
             style={{ ...ROW_GRID, height: rowHeight }}
         >
-            {/* Indent guides: one per ancestor level, through its chevron's centre. */}
-            {Array.from({ length: depth }, (_, level) => (
-                <span
-                    key={level}
-                    aria-hidden
-                    data-guide
-                    className='absolute inset-y-0 w-px bg-[var(--es-edge)]'
-                    style={{ left: DETAIL_GUTTER + level * indent + SPAN_INDENT / 2 }}
-                />
-            ))}
+            {/* Connectors: each ancestor level's line runs through its chevron's
+                centre while that ancestor has more children below; the parent's
+                line turns into this row with a rounded elbow. */}
+            {Array.from({ length: depth }, (_, level) => {
+                const x = DETAIL_GUTTER + level * indent + SPAN_INDENT / 2
+                const below = continues[level + 1]
+                if (level < depth - 1) {
+                    return below ? <span key={level} aria-hidden data-guide className={cn('absolute inset-y-0 w-px', CONNECTOR)} style={{ left: x }} /> : null
+                }
+                // Into the chevron, or the icon when there is none.
+                const end = DETAIL_GUTTER + depth * indent + (hasChildren ? 1 : SPAN_INDENT + 4) - CONNECTOR_GAP
+                const reach = Math.max(4, end - x)
+                return (
+                    <Fragment key={level}>
+                        <span
+                            aria-hidden
+                            data-elbow
+                            className='absolute top-0 border-b border-l border-[var(--es-edge-strong)]'
+                            style={{ left: x, width: reach, height: elbowY + 0.5, borderBottomLeftRadius: Math.min(CONNECTOR_RADIUS, reach) }}
+                        />
+                        {below && <span aria-hidden data-guide className={cn('absolute bottom-0 w-px', CONNECTOR)} style={{ left: x, top: elbowY }} />}
+                    </Fragment>
+                )
+            })}
 
             <div
                 data-slot='span-name'
@@ -283,7 +308,7 @@ function SpanRow({
                 style={{ paddingLeft: DETAIL_GUTTER + depth * indent }}
                 {...replayMask}
             >
-                <div className='flex min-w-0 items-center gap-1' style={{ height: SPAN_ROW_H - 8 }}>
+                <div className='flex min-w-0 items-center gap-1' style={{ height: NAME_LINE_H }}>
                     {hasChildren ? (
                         <button
                             type='button'
@@ -347,8 +372,8 @@ function SpanRow({
                     <>
                         <span
                             data-bar
-                            className={cn('absolute top-1/2 -translate-y-1/2 rounded-[3px]', failed ? 'bg-danger-solid/85' : BAR_FILL)}
-                            style={{ left: `${left}%`, width: `max(2px, ${width}%)`, height: SPAN_BAR_H }}
+                            className={cn('absolute top-1/2 -translate-y-1/2 rounded-[3px]', failed ? 'bg-danger-solid/85' : BAR_TONE_CLASS[kind.tone])}
+                            style={{ left: `${left}%`, width: `max(3px, ${width}%)`, height: SPAN_BAR_H }}
                         />
                         {placement && (
                             <span
@@ -393,6 +418,23 @@ function indentFor(maxDepth: number): number {
     if (maxDepth <= 0) return SPAN_INDENT
     const fit = Math.floor((SPAN_NAME_COL - DETAIL_GUTTER - MIN_NAME_ROOM) / maxDepth)
     return Math.max(4, Math.min(SPAN_INDENT, fit))
+}
+
+/**
+ * For each visible row, which depths still have a sibling below it: a later
+ * row at depth k before any row shallower than k. Built from the visible rows,
+ * so collapsed or search-filtered branches end their lines where they should.
+ */
+function connectorRuns(rows: readonly { depth: number }[]): boolean[][] {
+    const out: boolean[][] = new Array(rows.length)
+    const seen: boolean[] = []
+    for (let i = rows.length - 1; i >= 0; i--) {
+        const d = rows[i].depth
+        out[i] = Array.from({ length: d + 1 }, (_, k) => k > 0 && !!seen[k])
+        seen[d] = true
+        seen.length = d + 1
+    }
+    return out
 }
 
 function collectParentIds(node: SpanTreeNode | null | undefined, out: string[] = []): string[] {
@@ -460,6 +502,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
         }, [treeRoot, expandedMap, searchActive, visibleIds])
 
         const indent = useMemo(() => indentFor(rows.reduce((m, r) => Math.max(m, r.depth), 0)), [rows])
+        const continues = useMemo(() => connectorRuns(rows), [rows])
 
         const virtualizer = useVirtualizer({
             count: rows.length,
@@ -538,6 +581,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
                                     windowTotal={win.total}
                                     laneWidth={laneWidth}
                                     indent={indent}
+                                    continues={continues[item.index] ?? []}
                                     cost={costs.get(row.spanId) ?? 0}
                                     showDuration={showDuration}
                                     showMetadata={showMetadata}

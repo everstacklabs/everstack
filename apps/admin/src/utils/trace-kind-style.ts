@@ -42,6 +42,15 @@ export const TONE_CLASS: Record<KindTone, string> = {
     plain: 'bg-[var(--es-control-bg)] text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]',
 }
 
+/** Waterfall bar fill per tone: the tile's hue, solid enough to read at a glance. */
+export const BAR_TONE_CLASS: Record<KindTone, string> = {
+    model: 'bg-brand-secondary-400/70 light:bg-brand-secondary-500/60',
+    action: 'bg-amber-400/60 light:bg-amber-500/60',
+    data: 'bg-teal-400/60 light:bg-teal-500/60',
+    check: 'bg-emerald-400/60 light:bg-emerald-500/60',
+    plain: 'bg-brand-main-400/55 light:bg-brand-main-400/45',
+}
+
 const KIND: Record<SpanCategory, { icon: LucideIcon; tone: KindTone; label: string }> = {
     provider: { icon: Sparkles, tone: 'model', label: 'LLM' },
     agent: { icon: Bot, tone: 'model', label: 'Agent' },
