@@ -114,13 +114,19 @@ export function ChatSessionsList() {
                 to="/chat"
                 search={{ session: session.id, model: activeModel }}
                 aria-current={on ? 'page' : undefined}
-                className={cn(ROW, on ? ROW_ON : ROW_IDLE)}
+                className={cn(
+                  ROW,
+                  on
+                    ? ROW_ON
+                    : // Hovered by the group, so pointing at the menu keeps the row lit.
+                      cn(ROW_IDLE, 'group-hover/chat:bg-[var(--es-hover)] group-hover/chat:text-brand-main-50 group-has-[[data-state=open]]/chat:bg-[var(--es-hover)]'),
+                )}
               >
                 <span {...replayMask} className="min-w-0 flex-1 truncate">
                   {preview}
                 </span>
                 {/* Gives way to the menu on hover, focus, or while it is open. */}
-                <span className="min-w-6 shrink-0 whitespace-nowrap text-right text-xs font-normal tabular-nums text-brand-main-500 group-hover/chat:invisible group-has-[:focus-visible]/chat:invisible group-has-[[data-state=open]]/chat:invisible">
+                <span className="min-w-6 shrink-0 whitespace-nowrap text-right text-xs font-normal tabular-nums text-brand-main-500 [@media(hover:hover)]:group-hover/chat:invisible group-has-[:focus-visible]/chat:invisible group-has-[[data-state=open]]/chat:invisible">
                   {age}
                 </span>
               </Link>
@@ -141,7 +147,7 @@ function ChatMenu({ sessionId }: { sessionId: string }) {
         <button
           type="button"
           aria-label="Chat actions"
-          className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-brand-main-400 opacity-0 outline-none transition-opacity hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 group-hover/chat:opacity-100 data-[state=open]:bg-[var(--es-hover)] data-[state=open]:opacity-100"
+          className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-brand-main-400 pointer-events-none opacity-0 outline-none transition-opacity [@media(hover:none)]:hidden hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 group-hover/chat:pointer-events-auto group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--es-hover)] data-[state=open]:opacity-100"
         >
           <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
         </button>

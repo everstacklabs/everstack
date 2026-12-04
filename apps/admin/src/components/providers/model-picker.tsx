@@ -58,7 +58,7 @@ export function ModelPicker({
   placeholder = 'Select model',
 }: ModelPickerProps) {
   const [open, setOpen] = useState(false)
-  const { data: providers, isLoading } = useGatewayModels()
+  const { data: providers, isLoading, isError } = useGatewayModels()
 
   const currentProvider = useMemo(() => {
     if (!providers || !value) return ''
@@ -73,7 +73,8 @@ export function ModelPicker({
     : placeholder
 
   const isCompact = variant === 'compact'
-  const noProviders = !isLoading && (providers?.length ?? 0) === 0
+  const failed = isError && !providers
+  const noProviders = !isLoading && !failed && (providers?.length ?? 0) === 0
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -102,7 +103,7 @@ export function ModelPicker({
         className="es-floating w-72 overflow-hidden rounded-xl border-0 p-0 text-brand-main-50"
       >
         <Command className="rounded-none bg-transparent text-brand-main-50 [&_[data-slot=command-input-wrapper]]:h-10 [&_[data-slot=command-input-wrapper]]:gap-2 [&_[data-slot=command-input-wrapper]]:border-[var(--es-edge)] [&_[data-slot=command-input-wrapper]]:px-3 [&_[data-slot=command-input-wrapper]>svg]:size-3.5 [&_[data-slot=command-input-wrapper]>svg]:text-brand-main-400 [&_[data-slot=command-input-wrapper]>svg]:opacity-100">
-          {!noProviders && (
+          {!noProviders && !failed && (
             <CommandInput
               placeholder="Search models"
               className="h-10 py-0 text-sm placeholder:text-brand-main-400"
@@ -111,6 +112,8 @@ export function ModelPicker({
           <CommandList className="max-h-72 scroll-py-1 px-1 py-1">
             {isLoading ? (
               <p className="py-6 text-center text-sm text-brand-main-400">Loading models…</p>
+            ) : failed ? (
+              <p className="py-6 text-center text-sm text-brand-main-400">Couldn't load models</p>
             ) : noProviders ? (
               <div className="space-y-1 py-6 text-center">
                 <p className="text-sm text-brand-main-400">No providers connected</p>
