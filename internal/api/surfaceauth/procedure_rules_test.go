@@ -365,3 +365,10 @@ func TestGatewayMountDrift(t *testing.T) {
 		}
 	}
 }
+
+func TestExplainIssueClassification(t *testing.T) {
+	rule, ok := procedureRules["/everstack.issues.v1.IssuesService/ExplainIssue"]
+	if !ok || rule.Access != "issues.write" || rule.Key != "" {
+		t.Fatalf("ExplainIssue rule: %+v, present %v", rule, ok)
+	}
+}

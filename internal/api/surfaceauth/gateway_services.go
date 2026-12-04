@@ -42,6 +42,7 @@ var GatewayServices = []string{
 
 // NotGatewayServices accounts for every other Connect service with a handler under internal/.
 var NotGatewayServices = map[string]string{
+	"everstack.backups.v1.BackupService":            "Mounted by services/cmd/serve.go behind the control-plane session interceptor, not the gateway.",
 	"everstack.controlplane.v1.ControlPlaneService": "Mounted by services/cmd/serve.go (buildControlPlaneHTTPServer), not cmd/serve/start_api.go.",
 	"everstack.moderation.v1.ModerationService":     "Mounted by services/cmd/serve.go (mountModerationService via moderation.Mount), not the gateway.",
 }

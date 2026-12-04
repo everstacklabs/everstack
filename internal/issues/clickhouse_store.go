@@ -23,16 +23,18 @@ func NewCHStore(conn clickhouse.Conn) *CHStore {
 // IssueAgg is one issue group as computed from the trace store (no triage
 // state; that is overlaid from Postgres by the service layer).
 type IssueAgg struct {
-	Fingerprint    string
-	Title          string
-	Signature      string
-	Category       string
-	Count          int64
-	FirstSeen      time.Time
-	LastSeen       time.Time
-	Provider       string
-	Model          string
-	SampleTraceIDs []string
+	HTTPStatus, ErrorType, Retryable                 string
+	UniqueStatuses, UniqueErrorTypes, UniqueMessages uint64
+	Fingerprint                                      string
+	Title                                            string
+	Signature                                        string
+	Category                                         string
+	Count                                            int64
+	FirstSeen                                        time.Time
+	LastSeen                                         time.Time
+	Provider                                         string
+	Model                                            string
+	SampleTraceIDs                                   []string
 	// Spark is a fixed-width occurrence histogram across the window (oldest to
 	// newest) for the inline list sparkline.
 	Spark []int32
@@ -187,7 +189,8 @@ func issueSourceOpts(tenantID string, from, to time.Time, o sourceOpts) (string,
 			toInt64(Duration) AS Duration, SpanAttributes,
 			` + chEnvironment + ` AS Env
 		FROM otel_traces
-		WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?`
+		WHERE ` + errorStatusClause + ` AND SpanAttributes['everstack.feature'] != 'issues.explain'
+			AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?`
 	args := make([]interface{}, 0, 2*len(tenantArgs)+7)
 	if !o.sdkOnly {
 		args = append(args, tenantArgs...)
@@ -202,7 +205,8 @@ func issueSourceOpts(tenantID string, from, to time.Time, o sourceOpts) (string,
 			AND (TraceId, SpanId, if(` + chRawMessage + ` = '', '\0', ` + chRawMessage + `)) NOT IN (
 				SELECT TraceId, ParentSpanId, arrayJoin([` + chRawMessage + `, '\0'])
 				FROM otel_traces
-				WHERE ` + errorStatusClause + ` AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
+				WHERE ` + errorStatusClause + ` AND SpanAttributes['everstack.feature'] != 'issues.explain'
+					AND ` + tenantClause + ` AND Timestamp >= ? AND Timestamp < ?
 					AND ParentSpanId != '')`
 			args = append(args, tenantArgs...)
 			args = append(args, from.Add(-propagationSlack), to.Add(propagationSlack))
@@ -379,30 +383,34 @@ func (s *CHStore) ListIssues(ctx context.Context, tenantID string, q AggQuery) (
 
 	sql := fmt.Sprintf(`
 		SELECT
-			w.fingerprint, w.title, w.signature, w.category, w.cnt, w.prev,
+			w.fingerprint, w.latest.1, w.signature, w.category, w.cnt, w.prev,
 			%s AS first_seen,
-			w.last_seen, w.provider, w.model, w.samples, w.spark, w.providers, w.envs, w.span_name
+			w.last_seen, w.latest.4, w.latest.5, w.samples, w.spark, w.providers, w.envs, w.latest.6,
+			w.latest.2, w.latest.3, w.latest.7, w.uniq_status, w.uniq_error, w.uniq_messages
 		FROM (
 			SELECT
 				fp AS fingerprint,
-				anyIf(msg, cur) AS title,
+				argMaxIf(tuple(msg, http_status, err_type, prov, mdl, SpanName, retryable), Timestamp, cur) AS latest,
 				anyIf(sig, cur) AS signature,
 				anyIf(cat, cur) AS category,
 				toInt64(countIf(cur)) AS cnt,
 				toInt64(countIf(NOT cur)) AS prev,
 				min(Timestamp) AS scan_first,
 				maxIf(Timestamp, cur) AS last_seen,
-				anyIf(prov, cur AND prov != '') AS provider,
-				anyIf(mdl, cur AND mdl != '') AS model,
 				groupUniqArrayIf(5)(TraceId, cur) AS samples,
 				%s AS spark,
 				arraySort(groupUniqArrayIf(prov, cur AND prov != '')) AS providers,
 				arraySort(groupUniqArrayIf(Env, cur AND Env != '')) AS envs,
-				anyIf(SpanName, cur AND SpanName != '') AS span_name
+				uniqIf(diagnosis_status, cur) AS uniq_status,
+				uniqIf(diagnosis_error, cur) AS uniq_error,
+				uniqIf(replaceRegexpAll(raw_message, '[0-9]+', '<n>'), cur) AS uniq_messages
 			FROM (
 				SELECT Timestamp, TraceId, Env, SpanName,
 					%s AS fp, %s AS msg, %s AS sig, %s AS cat, %s AS prov, %s AS mdl,
-					%s AS cur
+					%s AS cur,
+					%s AS http_status, %s AS err_type, SpanAttributes['error.retryable'] AS retryable,
+					%s AS diagnosis_status, %s AS diagnosis_error,
+					%s AS raw_message
 				FROM %s
 			)
 			WHERE %s
@@ -413,6 +421,7 @@ func (s *CHStore) ListIssues(ctx context.Context, tenantID string, q AggQuery) (
 		LIMIT ?`,
 		firstSeen, sparkExpr(q.From, q.To, "cur"),
 		chFingerprint, chErrorMessage, chSignature, chCategory, chProvider, chModel, cur,
+		chHTTPStatus, chErrorType, chDiagnosisStatus, chDiagnosisErrorType, chRawMessage,
 		src, where, join, order)
 	args = append(args, q.Limit)
 
@@ -429,7 +438,8 @@ func (s *CHStore) ListIssues(ctx context.Context, tenantID string, q AggQuery) (
 		var spark []uint32
 		if err := rows.Scan(&a.Fingerprint, &a.Title, &a.Signature, &a.Category, &a.Count, &a.PreviousCount,
 			&a.FirstSeen, &a.LastSeen, &a.Provider, &a.Model, &a.SampleTraceIDs, &spark,
-			&a.Providers, &a.Environments, &a.Where); err != nil {
+			&a.Providers, &a.Environments, &a.Where, &a.HTTPStatus, &a.ErrorType, &a.Retryable,
+			&a.UniqueStatuses, &a.UniqueErrorTypes, &a.UniqueMessages); err != nil {
 			return nil, fmt.Errorf("issues list scan: %w", err)
 		}
 		a.Spark = make([]int32, len(spark))
@@ -609,13 +619,14 @@ type EventDetail struct {
 
 // SpanCrumb is one span in the failing occurrence's trace (breadcrumb).
 type SpanCrumb struct {
-	SpanID        string
-	ParentSpanID  string
-	Name          string
-	StatusCode    string
-	StatusMessage string
-	Timestamp     time.Time
-	DurationMs    float64
+	KeyName, AgentName, AgentID string
+	SpanID                      string
+	ParentSpanID                string
+	Name                        string
+	StatusCode                  string
+	StatusMessage               string
+	Timestamp                   time.Time
+	DurationMs                  float64
 }
 
 // TagValue is one observed value of an attribute and its event count.
@@ -677,7 +688,8 @@ func (s *CHStore) Breadcrumbs(ctx context.Context, tenantID, traceID string) ([]
 	}
 	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
 	sql := `
-		SELECT SpanId, ParentSpanId, SpanName, toString(StatusCode), StatusMessage, Timestamp, toInt64(Duration)
+		SELECT SpanId, ParentSpanId, SpanName, toString(StatusCode), StatusMessage, Timestamp, toInt64(Duration),
+			SpanAttributes['provider.api_key_name'], SpanAttributes['agent.name'], SpanAttributes['agent.id']
 		FROM otel_traces
 		WHERE TraceId = ? AND ` + tenantClause + `
 		ORDER BY Timestamp ASC
@@ -695,7 +707,7 @@ func (s *CHStore) Breadcrumbs(ctx context.Context, tenantID, traceID string) ([]
 		var c SpanCrumb
 		// Duration is Int64 in otel_traces; scanning it as uint64 fails.
 		var durNs int64
-		if err := rows.Scan(&c.SpanID, &c.ParentSpanID, &c.Name, &c.StatusCode, &c.StatusMessage, &c.Timestamp, &durNs); err != nil {
+		if err := rows.Scan(&c.SpanID, &c.ParentSpanID, &c.Name, &c.StatusCode, &c.StatusMessage, &c.Timestamp, &durNs, &c.KeyName, &c.AgentName, &c.AgentID); err != nil {
 			return nil, fmt.Errorf("issues breadcrumbs scan: %w", err)
 		}
 		c.DurationMs = float64(durNs) / 1e6

@@ -49,6 +49,23 @@ const chErrorMessage = `if(` + chRawMessage + ` != '', ` + chRawMessage + `, con
 const chProvider = `coalesce(nullIf(SpanAttributes['llm.provider'], ''), nullIf(SpanAttributes['gen_ai.provider.name'], ''), nullIf(SpanAttributes['gen_ai.system'], ''), nullIf(SpanAttributes['provider'], ''), nullIf(SpanAttributes['model.provider'], ''), '')`
 const chModel = `coalesce(nullIf(SpanAttributes['llm.model'], ''), nullIf(SpanAttributes['gen_ai.response.model'], ''), nullIf(SpanAttributes['gen_ai.request.model'], ''), nullIf(SpanAttributes['llm.model_name'], ''), nullIf(SpanAttributes['llm.request.model'], ''), nullIf(SpanAttributes['model'], ''), '')`
 
+// Diagnosis-only facts. Keep these out of chSignature/chFingerprint: triage
+// state is keyed by the existing grouping. Both UNION branches expose the same
+// synthesized SpanAttributes map, so these expressions work for SDK errors too.
+const chDiagnosisBodyType = `coalesce(nullIf(extract(` + chRawMessage + `, 'type=([^, )]+)'), ''), nullIf(extract(` + chRawMessage + `, '"type"[[:space:]]*:[[:space:]]*"([a-zA-Z0-9_]*_error|request_too_large)"'), ''), nullIf(extract(` + chRawMessage + `, '"status"[[:space:]]*:[[:space:]]*"([A-Z_]+)"'), ''), '')`
+
+// Escape regex question marks for clickhouse-go's positional binder. Avoid
+// brace quantifiers here: its native-parameter detector reads {…:…} in regexes.
+var chDiagnosisReturned = `extract(` + chRawMessage + `, '` + strings.ReplaceAll(`(?i)^(?:LLM call failed: )?(?:(?:`+knownProviderPattern()+`) chat error: )?(?:`+knownProviderPattern()+`) returned ([0-9][0-9][0-9]):`, "?", `\?`) + `')`
+
+var chDiagnosisStatus = `coalesce(nullIf(` + chDiagnosisReturned + `, ''), nullIf(extract(` + chRawMessage + `, '"code"[[:space:]]*:[[:space:]]*([0-9][0-9][0-9])'), ''), nullIf(multiIf(` +
+	chDiagnosisBodyType + ` = 'rate_limit_error', '429', ` + chDiagnosisBodyType + ` = 'authentication_error', '401', ` +
+	chDiagnosisBodyType + ` = 'permission_error', '403', ` + chDiagnosisBodyType + ` = 'not_found_error', '404', ` +
+	chDiagnosisBodyType + ` = 'overloaded_error', '529', ` + chDiagnosisBodyType + ` = 'api_error', '500', ` +
+	chDiagnosisBodyType + ` = 'invalid_request_error', '400', ` + chDiagnosisBodyType + ` = 'request_too_large', '413', ''), ''), ` + chHTTPStatus + `)`
+
+const chDiagnosisErrorType = `coalesce(nullIf(extract(` + chRawMessage + `, 'code=([^, )]+)'), ''), nullIf(extract(` + chRawMessage + `, '"code"[[:space:]]*:[[:space:]]*"([^" ]+)"'), ''), nullIf(` + chDiagnosisBodyType + `, ''), ` + chErrorType + `)`
+
 // chNormalize mirrors NormalizeSignature: strip uuids, hex, numbers, paths and
 // quoted strings, collapse whitespace, lowercase. Order matters (uuid before
 // hex before numbers). Uses RE2 (ClickHouse) syntax.

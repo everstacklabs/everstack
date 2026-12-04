@@ -125,6 +125,9 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	// Start child span for provider call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	if feature := contextkeys.Feature(ctx); feature != "" {
+		span.SetAttributes(attribute.String("everstack.feature", feature))
+	}
 	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	// Propagate tenant.id to provider span for metrics aggregation

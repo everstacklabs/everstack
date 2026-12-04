@@ -51,6 +51,7 @@ var procedureRules = map[string]rule{
 	"/everstack.agents.v1.AgentsService/ListSandboxExecutions":       {Access: "sandboxes.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/GetSandboxStats":             {Access: "observability.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/RecreateSandbox":             {Access: "sandboxes.write", Key: "sandboxes.write"},
+	"/everstack.agents.v1.AgentsService/ListSandboxMachines":         {Access: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/ListSandboxTemplates":        {Access: "sandboxes.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/GetSandboxTemplate":          {Access: "sandboxes.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/GetSpawnTree":                {Access: "agents.read", Key: "agents.read"},
@@ -401,6 +402,7 @@ var procedureRules = map[string]rule{
 
 	// everstack.issues.v1.IssuesService (see proto/everstack/issues/v1/issues_service.proto).
 	"/everstack.issues.v1.IssuesService/ListIssues":        {Access: "issues.read"},
+	"/everstack.issues.v1.IssuesService/ExplainIssue":      {Access: "issues.write"},
 	"/everstack.issues.v1.IssuesService/GetIssue":          {Access: "issues.read"},
 	"/everstack.issues.v1.IssuesService/UpdateIssueStatus": {Access: "issues.write"},
 	"/everstack.issues.v1.IssuesService/AddIssueLabel":     {Access: "issues.write"},

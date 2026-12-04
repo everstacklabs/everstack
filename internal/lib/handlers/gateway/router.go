@@ -18,9 +18,18 @@ type CustomModelResolver interface {
 	ResolveCustomModel(ctx context.Context, modelName string) (providerName string, customModelName string, found bool, err error)
 }
 
+// ConfiguredModel identifies a model in configuration order and its registered
+// provider name. The two provider names can differ (google registers gemini).
+type ConfiguredModel struct {
+	ProviderName        string
+	ModelName           string
+	RuntimeProviderName string
+}
+
 // Router resolves a provider from a model name and configuration.
 type Router struct {
-	registry *Registry
+	configuredModels []ConfiguredModel
+	registry         *Registry
 	// modelToProvider can be filled from gateway.yaml: model -> provider name
 	modelToProvider map[string]string
 	// modelRoutes maps lower-cased public model alias to explicit route
@@ -45,6 +54,17 @@ func (r *Router) SetModelToProvider(modelToProvider map[string]string) {
 
 // SetModelRoutes configures explicit model routes (alias -> route).
 func (r *Router) SetModelRoutes(routes map[string]ModelRoute) { r.modelRoutes = routes }
+
+// SetConfiguredModels preserves configuration order within each provider.
+// Like the other route setters, it is called before publishing the bundle.
+func (r *Router) SetConfiguredModels(models []ConfiguredModel) {
+	r.configuredModels = append([]ConfiguredModel(nil), models...)
+}
+
+// ConfiguredModels returns a copy; callers cannot mutate the tenant's routes.
+func (r *Router) ConfiguredModels() []ConfiguredModel {
+	return append([]ConfiguredModel(nil), r.configuredModels...)
+}
 
 // SetFallbacks configures ordered fallback routes per alias.
 func (r *Router) SetFallbacks(fb map[string][]ModelRoute) { r.fallbacks = fb }

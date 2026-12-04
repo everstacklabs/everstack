@@ -16,21 +16,24 @@ const StatusRegressed = "regressed"
 
 // Issue is an issue group with its triage state overlaid.
 type Issue struct {
-	Fingerprint    string
-	Title          string
-	Signature      string
-	Category       string
-	Status         string
-	Count          int64
-	FirstSeen      time.Time
-	LastSeen       time.Time
-	Provider       string
-	Model          string
-	SampleTraceIDs []string
-	Assignee       *string
-	ResolvedAt     *time.Time
-	SnoozeUntil    *time.Time
-	Spark          []int32
+	Diagnosis                                        *Diagnosis
+	HTTPStatus, ErrorType, Retryable                 string
+	UniqueStatuses, UniqueErrorTypes, UniqueMessages uint64
+	Fingerprint                                      string
+	Title                                            string
+	Signature                                        string
+	Category                                         string
+	Status                                           string
+	Count                                            int64
+	FirstSeen                                        time.Time
+	LastSeen                                         time.Time
+	Provider                                         string
+	Model                                            string
+	SampleTraceIDs                                   []string
+	Assignee                                         *string
+	ResolvedAt                                       *time.Time
+	SnoozeUntil                                      *time.Time
+	Spark                                            []int32
 	// PreviousCount is the count in the previous window of equal length (0
 	// when that window is not fully inside the retention).
 	PreviousCount int64
@@ -188,22 +191,33 @@ func windowSignals(iss *Issue, from, to, retentionStart time.Time) {
 
 // Service composes the trace-store aggregation with the Postgres triage state.
 type Service struct {
-	ch    *CHStore
-	pg    *PGStore
-	now   func() time.Time
-	users *usersCache
+	explain        explainState
+	explainStore   explanationStore
+	providerSource ProviderSource
+	catalog        ModelCatalog
+	ch             *CHStore
+	pg             *PGStore
+	now            func() time.Time
+	users          *usersCache
 	// names resolves user ids to displays for the timeline; nil names
 	// nobody (timelines then read "A teammate").
 	names DisplayResolver
 }
 
 func NewService(conn clickhouse.Conn, db *sqlx.DB) *Service {
-	return &Service{ch: NewCHStore(conn), pg: NewPGStore(db), now: time.Now, users: newUsersCache(usersCacheSize, usersCacheTTL)}
+	ch := NewCHStore(conn)
+	return &Service{explainStore: ch, ch: ch, pg: NewPGStore(db), now: time.Now, users: newUsersCache(usersCacheSize, usersCacheTTL)}
 }
 
 // WithDisplayResolver sets how the timeline names people.
 func (s *Service) WithDisplayResolver(r DisplayResolver) *Service {
 	s.names = r
+	return s
+}
+
+// WithModelCatalog supplies the variant-aware model resolver for diagnoses.
+func (s *Service) WithModelCatalog(cat ModelCatalog) *Service {
+	s.catalog = cat
 	return s
 }
 
@@ -228,6 +242,8 @@ func deriveStatus(st *IssueState, lastSeen time.Time) (status string, assignee *
 func mergeIssue(a IssueAgg, st *IssueState) Issue {
 	status, assignee, resolvedAt, snooze := deriveStatus(st, a.LastSeen)
 	return Issue{
+		HTTPStatus: a.HTTPStatus, ErrorType: a.ErrorType, Retryable: a.Retryable,
+		UniqueStatuses: a.UniqueStatuses, UniqueErrorTypes: a.UniqueErrorTypes, UniqueMessages: a.UniqueMessages,
 		Fingerprint:    a.Fingerprint,
 		Title:          a.Title,
 		Signature:      a.Signature,
@@ -319,6 +335,7 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 			res.UsersUnavailable = true
 			s.attachGitHub(ctx, tenantID, res.Issues)
 		}
+		s.diagnoseList(res)
 		return res, err
 	}
 	uq := UsersQuery{From: p.From, To: p.To, Query: p.Query, SDKOnly: p.SDKOnly}
@@ -329,6 +346,7 @@ func (s *Service) ListIssues(ctx context.Context, tenantID string, p ListParams)
 	if err == nil {
 		s.attachGitHub(ctx, tenantID, res.Issues)
 	}
+	s.diagnoseList(res)
 	return res, err
 }
 
@@ -736,6 +754,7 @@ func (s *Service) GetIssue(ctx context.Context, tenantID string, caller Caller, 
 	one := []Issue{detail.Issue}
 	s.attachGitHub(ctx, tenantID, one)
 	detail.Issue.GitHub = one[0].GitHub
+	detail.Issue.Diagnosis = Diagnose(detailDiagnosisInput(detail), s.catalog)
 
 	return detail, nil
 }
@@ -834,6 +853,7 @@ func (s *Service) UpdateStatus(ctx context.Context, tenantID string, caller Call
 	if labels, err := s.pg.GetLabels(ctx, tenantID, []string{st.Fingerprint}); err == nil {
 		iss.Labels = labels[st.Fingerprint]
 	}
+	iss.Diagnosis = Diagnose(issueDiagnosisInput(iss), s.catalog)
 	return &iss, nil
 }
 
@@ -869,4 +889,80 @@ func sameStr(a, b *string) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+func issueDiagnosisInput(i Issue) DiagnoseInput {
+	return DiagnoseInput{Message: i.Title, Provider: i.Provider, Model: i.Model, SpanName: i.Where,
+		HTTPStatus: i.HTTPStatus, ErrorType: i.ErrorType, Retryable: i.Retryable == "true",
+		UniqueStatuses: i.UniqueStatuses, UniqueErrorTypes: i.UniqueErrorTypes, UniqueMessages: i.UniqueMessages}
+}
+
+// detailDiagnosisInput follows only the failing occurrence's ancestor chain.
+// For agent.session issues whose provider error propagated up, it also follows
+// a failing provider descendant. Sibling calls never supply a key or agent.
+func detailDiagnosisInput(detail *IssueDetail) DiagnoseInput {
+	in := issueDiagnosisInput(detail.Issue)
+	if detail.LatestEvent == nil {
+		return in
+	}
+	byID := make(map[string]SpanCrumb, len(detail.Breadcrumbs))
+	for _, c := range detail.Breadcrumbs {
+		byID[c.SpanID] = c
+	}
+	failing, ok := byID[detail.LatestEvent.SpanID]
+	if !ok {
+		return in
+	}
+	provider := failing
+	if !strings.HasPrefix(provider.Name, "provider.") {
+		for _, c := range detail.Breadcrumbs {
+			if !strings.HasPrefix(c.Name, "provider.") || !otelCrumbFailed(c) {
+				continue
+			}
+			// A descendant must carry this same error, not an unrelated failed call.
+			if c.StatusMessage == "" || !strings.Contains(detail.Issue.Title, c.StatusMessage) {
+				continue
+			}
+			seen := map[string]bool{}
+			cur := c
+			for cur.SpanID != "" && !seen[cur.SpanID] {
+				seen[cur.SpanID] = true
+				if cur.SpanID == failing.SpanID {
+					if provider.SpanID == failing.SpanID || c.Timestamp.After(provider.Timestamp) {
+						provider = c
+					}
+					break
+				}
+				cur = byID[cur.ParentSpanID]
+			}
+		}
+	}
+	seen := map[string]bool{}
+	cur := provider
+	for cur.SpanID != "" && !seen[cur.SpanID] {
+		seen[cur.SpanID] = true
+		if in.KeyName == "" && strings.HasPrefix(cur.Name, "provider.") && otelCrumbFailed(cur) {
+			in.KeyName = cur.KeyName
+		}
+		if strings.HasPrefix(cur.Name, "agent.") && cur.AgentID != "" {
+			in.AgentID = cur.AgentID
+			in.AgentName = cur.AgentName
+			break
+		}
+		cur = byID[cur.ParentSpanID]
+	}
+	return in
+}
+
+func otelCrumbFailed(c SpanCrumb) bool {
+	return c.StatusCode == "STATUS_CODE_ERROR" || strings.EqualFold(c.StatusCode, "error") || c.StatusCode == "2"
+}
+
+func (s *Service) diagnoseList(res *ListResult) {
+	if res == nil {
+		return
+	}
+	for i := range res.Issues {
+		res.Issues[i].Diagnosis = Diagnose(issueDiagnosisInput(res.Issues[i]), s.catalog)
+	}
 }

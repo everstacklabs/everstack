@@ -27,6 +27,16 @@ service IssuesService {
     option (google.api.http) = { get: "/v1/issues/{fingerprint}" };
   }
 
+  // ExplainIssue explains an issue on demand using the tenant's configured model
+  // provider. Requires issues.write and uses ordinary billable inference.
+  // Results are cached per tenant and fingerprint; calls are rate limited.
+  rpc ExplainIssue(ExplainIssueRequest) returns (ExplainIssueResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Explain an issue" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/explain" body: "*" };
+  }
+
   // UpdateIssueStatus changes an issue's triage state (resolve/ignore/reopen).
   rpc UpdateIssueStatus(UpdateIssueStatusRequest) returns (UpdateIssueStatusResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
