@@ -2,8 +2,6 @@ package tracing
 
 import (
 	"context"
-	"sort"
-	"strings"
 	"time"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -354,10 +352,9 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	var chunkLatencies []int64
 	var streamUsage *gw.Usage // Capture usage from final chunk
 	var streamModel string
-	// Accumulate streamed assistant content per choice index so the full response
-	// payload can be attached to the span after the stream completes.
-	assembled := map[int]*strings.Builder{}
-	finishReasons := map[int]string{}
+	// Rebuild the streamed assistant response (text and tool calls, per
+	// choice) so the full payload can be attached after the stream completes.
+	assembled := newStreamResponse()
 
 	callbackFailed := false
 
@@ -381,24 +378,9 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			streamModel = chunk.Model
 		}
 
-		// Track content length and accumulate the assistant text per choice so
-		// the full response payload can be reconstructed after the stream.
-		for _, choice := range chunk.Choices {
-			b := assembled[choice.Index]
-			if b == nil {
-				b = &strings.Builder{}
-				assembled[choice.Index] = b
-			}
-			for _, part := range choice.Delta.Content {
-				if part.Text != nil {
-					totalContentLength += len(*part.Text)
-					b.WriteString(*part.Text)
-				}
-			}
-			if choice.FinishReason != "" {
-				finishReasons[choice.Index] = choice.FinishReason
-			}
-		}
+		// Track content length and accumulate the assistant response per
+		// choice so the full payload can be reconstructed after the stream.
+		totalContentLength += assembled.add(chunk)
 
 		// Capture usage from final chunk (most providers send usage in the last chunk)
 		if chunk.Usage != nil {
@@ -507,25 +489,9 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	}
 
 	// Attach the assembled response payload so the streaming span carries the
-	// full output (llm.response.choices), matching the non-streaming path.
-	if len(assembled) > 0 {
-		indices := make([]int, 0, len(assembled))
-		for idx := range assembled {
-			indices = append(indices, idx)
-		}
-		sort.Ints(indices)
-		choices := make([]gw.Choice, 0, len(indices))
-		for _, idx := range indices {
-			text := assembled[idx].String()
-			choices = append(choices, gw.Choice{
-				Index: idx,
-				Message: gw.Message{
-					Role:    gw.RoleAssistant,
-					Content: []gw.ContentPart{{Type: "text", Text: &text}},
-				},
-				FinishReason: finishReasons[idx],
-			})
-		}
+	// full output (llm.response.choices), tool calls included, matching the
+	// non-streaming path's SetLLMResponsePayload(resp.Choices).
+	if choices := assembled.result(); len(choices) > 0 {
 		attrs.SetLLMResponsePayload(span, choices)
 	}
 
