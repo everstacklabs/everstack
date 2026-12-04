@@ -25,10 +25,13 @@ import {
  * (parseEsql -> compileToListTracesParams). Chips and text are the same query.
  */
 
-// Facet families for the autocomplete menu, agent-shaped.
+// Section heading inside the suggestions menu: sentence case, quiet.
+const MENU_LABEL = 'pb-1 text-[11.5px] font-medium text-brand-main-450'
+
 // Shorter names for the quick filters at the end of the row.
 const QUICK_LABELS: Partial<Record<PresetId, string>> = { tool_error: 'Tool errors' }
 
+// Facet families for the autocomplete menu, agent-shaped.
 const FAMILIES: { label: string; fieldIds: string[] }[] = [
     { label: 'Outcome', fieldIds: ['status', 'output'] },
     { label: 'AI', fieldIds: ['model', 'provider', 'cache.hit'] },
@@ -526,28 +529,28 @@ export function EsqlFilterBar({
                 />
             )}
 
-            {/* Autocomplete menu: Lenses + grouped facet families. */}
+            {/* Autocomplete menu: Lenses + grouped facet families, on the console's floating surface. */}
             {!editorOpen && open && suggestions.length > 0 && (
                 <div
                     className={cn(
-                        'absolute top-full z-30 mt-1 max-h-[380px] overflow-auto rounded border border-brand-main-600 bg-brand-main-900 shadow-xl',
-                        row ? 'left-4 w-[min(560px,calc(100%-2rem))]' : 'left-0 w-full',
+                        'absolute top-full z-30 mt-1.5 max-h-[380px] overflow-auto rounded-lg bg-[var(--es-raised-bg)] p-1 shadow-[var(--es-shadow-floating)] scrollbar-macos',
+                        row ? 'left-4 w-[min(520px,calc(100%-2rem))]' : 'left-0 w-full',
                     )}
                 >
                     {suggestions.some((s) => s.kind === 'preset') && (
-                        <div className="border-b border-brand-main-700/70 px-2 py-2">
-                            <div className="px-2 pb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Lenses</div>
-                            <div className="flex flex-wrap gap-1.5 px-1">
+                        <div className="px-2.5 pt-1.5 pb-2">
+                            <div className={MENU_LABEL}>Lenses</div>
+                            <div className="flex flex-wrap gap-1">
                                 {suggestions.map((s, i) =>
                                     s.kind === 'preset' ? (
                                         <button
                                             key={s.id}
                                             type="button"
                                             className={cn(
-                                                'rounded border px-2.5 py-1 text-xs transition-colors',
+                                                'h-7 rounded-md px-2.5 text-[13px] whitespace-nowrap outline-none transition-colors',
                                                 i === active
-                                                    ? 'border-brand-secondary-500/40 bg-brand-secondary-500/15 text-brand-secondary-200'
-                                                    : 'border-brand-main-600 bg-brand-main-800/60 text-white/80 hover:border-brand-secondary-500/30',
+                                                    ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
+                                                    : 'bg-[var(--es-control-bg)] text-brand-main-200 shadow-[inset_0_0_0_0.5px_var(--es-edge)]',
                                             )}
                                             onMouseDown={(e) => e.preventDefault()}
                                             onMouseEnter={() => setActive(i)}
@@ -560,29 +563,29 @@ export function EsqlFilterBar({
                             </div>
                         </div>
                     )}
-                    {FAMILIES.map((fam) => {
+                    {FAMILIES.map((fam, f) => {
                         const rows = suggestions
                             .map((s, i) => ({ s, i }))
                             .filter(({ s }) => s.kind === 'field' && s.group === fam.label)
                         if (rows.length === 0) return null
                         return (
-                            <div key={fam.label} className="py-1">
-                                <div className="px-4 pb-1 pt-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">{fam.label}</div>
+                            <div key={fam.label} className={cn('pb-1', (f > 0 || suggestions.some((s) => s.kind === 'preset')) && 'border-t border-[var(--es-edge)] pt-1')}>
+                                <div className={cn(MENU_LABEL, 'px-2.5 pt-1.5')}>{fam.label}</div>
                                 {rows.map(({ s, i }) =>
                                     s.kind === 'field' ? (
                                         <button
                                             key={s.field.id}
                                             type="button"
                                             className={cn(
-                                                'flex w-full items-center gap-3 px-4 py-1.5 text-left transition-colors',
-                                                i === active ? 'bg-brand-secondary-500/15' : 'hover:bg-brand-main-800',
+                                                'flex h-8 w-full items-center gap-3 rounded-md px-2.5 text-left outline-none transition-colors',
+                                                i === active && 'bg-[var(--es-hover)]',
                                             )}
                                             onMouseDown={(e) => e.preventDefault()}
                                             onMouseEnter={() => setActive(i)}
                                             onClick={() => chooseSuggestion(s)}
                                         >
-                                            <span className="text-[13px] text-white/90 light:text-black/90">{s.field.label}</span>
-                                            <span className="ml-auto rounded border border-brand-main-600 bg-brand-main-800 px-1.5 py-0.5 font-mono text-[11px] text-white/45">
+                                            <span className="truncate text-[13px] text-brand-main-100">{s.field.label}</span>
+                                            <span className="ml-auto shrink-0 font-mono text-[11.5px] text-brand-main-450">
                                                 {s.field.id}
                                                 {s.field.ops.includes('exists') ? ' exists' : s.field.type === 'number' || s.field.type === 'duration' ? ' >' : ':'}
                                             </span>
