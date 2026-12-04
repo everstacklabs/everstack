@@ -3,19 +3,29 @@
  * Renders attributes with type-aware formatting
  */
 
-import { useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { replayBlock } from '@/lib/replay-privacy'
 import { ui } from '@everstack/ui'
-import { Check, Copy, ExternalLink } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, ExternalLink } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { toast } from '@everstack/ui/components'
 import {
   formatAttributeName,
   detectAttributeType,
+  getGroupDescription,
+  sortAttributeKeys,
 } from '@/utils/attribute-formatter'
 import { formatNumber } from '@/utils/trace-formatters'
-import { Chip, KeyValueTree, parseJsonString } from './trace-detail-sections'
+import {
+  Chip,
+  KeyValueTree,
+  PANE_ROW_CLASS,
+  PANE_SECTION_CLASS,
+  PANE_SECTION_HEADER_CLASS,
+  PANE_SECTION_HEADER_OPEN_CLASS,
+  parseJsonString,
+} from './trace-detail-sections'
 import { statusTint } from './trace-viz'
 import {
   ConversationView,
@@ -178,12 +188,7 @@ export function AttributeDisplay({
   const isBlock = type === 'json' || isConversationPayload
 
   return (
-    <div
-      className={cn(
-        'group grid grid-cols-[minmax(0,11rem)_1fr] items-start gap-x-3 gap-y-1 border-b border-[var(--es-edge)] py-2 last:border-b-0',
-        className,
-      )}
-    >
+    <div data-slot="trace-details-attr-row" className={cn('group', PANE_ROW_CLASS, className)}>
       {/* Key column: formatted name over the raw dotted key. */}
       <div className="min-w-0">
         <div className="truncate text-xs font-medium text-brand-main-100">
@@ -215,6 +220,111 @@ export function AttributeDisplay({
           )}
         </button>
       </div>
+    </div>
+  )
+}
+
+/**
+ * One attribute group in the span pane: the same frame and 36px header as
+ * the Metrics and Input/Output sections. Collapsed, it is just its header.
+ */
+function AttributeSection({
+  name,
+  count,
+  description,
+  open,
+  onToggle,
+  children,
+}: {
+  name: string
+  count: number
+  description?: string
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  const bodyId = useId()
+  const Chevron = open ? ChevronDown : ChevronRight
+  return (
+    <section data-slot="attr-section" className={PANE_SECTION_CLASS}>
+      <button
+        type="button"
+        data-slot="attr-section-header"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={onToggle}
+        className={cn(
+          PANE_SECTION_HEADER_CLASS,
+          'group rounded-[9px] text-left outline-none',
+          open && cn('rounded-b-none', PANE_SECTION_HEADER_OPEN_CLASS),
+          'focus-visible:shadow-[inset_0_0_0_1px_var(--es-focus)]',
+        )}
+      >
+        <b className="shrink-0 text-[12.5px] font-medium text-brand-main-50">{name}</b>
+        <span className="shrink-0 text-[11.5px] tabular-nums text-brand-main-450">{count}</span>
+        {description && (
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-brand-main-450">{description}</span>
+        )}
+        <Chevron
+          className="ml-auto size-3.5 shrink-0 text-brand-main-400 group-hover:text-brand-main-50"
+          aria-hidden
+        />
+      </button>
+      {open && (
+        <div id={bodyId} data-slot="attr-section-body">
+          {children}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** Groups open on first view; the rest start collapsed. */
+const DEFAULT_OPEN_GROUPS = ['LLM', 'Gen AI', 'HTTP', 'General', 'Error', 'Exception']
+
+/**
+ * The span's attribute groups as a stack of sections, 8px apart. While a
+ * filter is active every matching group is forced open so hits are visible.
+ */
+export function AttributeSectionList({
+  groups,
+  forceOpen,
+}: {
+  groups: ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, unknown]>]>
+  forceOpen: boolean
+}) {
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set(DEFAULT_OPEN_GROUPS))
+  const toggle = (name: string) =>
+    setOpenGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
+
+  return (
+    <div data-slot="attr-section-list" className="flex flex-col gap-2">
+      {groups.map(([groupName, entries]) => {
+        const keys = sortAttributeKeys(entries.map(([k]) => k))
+        const byKey = Object.fromEntries(entries)
+        return (
+          <AttributeSection
+            key={groupName}
+            name={groupName}
+            count={entries.length}
+            description={getGroupDescription(groupName) || undefined}
+            open={forceOpen || openGroups.has(groupName)}
+            onToggle={() => {
+              // A filter holds every group open, as the accordion did.
+              if (!forceOpen) toggle(groupName)
+            }}
+          >
+            {keys.map((key) => (
+              <AttributeDisplay key={key} attrKey={key} value={byKey[key]} />
+            ))}
+          </AttributeSection>
+        )
+      })}
     </div>
   )
 }

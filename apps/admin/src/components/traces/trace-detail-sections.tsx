@@ -274,6 +274,22 @@ const MODE_OPTIONS = [
     { value: 'json', label: 'JSON' },
 ] as const
 
+/**
+ * The span pane's section frame (the Input/Output frame's look): a raised,
+ * hairline-edged card whose header is one 36px row with its title centred.
+ */
+export const PANE_SECTION_CLASS = 'rounded-[9px] bg-[var(--es-raised-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)]'
+export const PANE_SECTION_HEADER_CLASS = 'flex h-9 w-full min-w-0 items-center gap-2 px-3'
+/** Hairline under an open section's header. */
+export const PANE_SECTION_HEADER_OPEN_CLASS = 'shadow-[inset_0_-0.5px_0_var(--es-edge)]'
+/**
+ * Every key/value row in the span pane (metrics and attributes): one 12px
+ * inset and one label column, so values share an x across sections. Rows are
+ * divided by a hairline on top; the first row sits under the header's own.
+ */
+export const PANE_ROW_CLASS =
+    'grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)] items-start gap-x-3 gap-y-1 px-3 py-2 shadow-[inset_0_0.5px_0_var(--es-edge)] first:shadow-none'
+
 /** Expand-all / collapse-all broadcast: messages open or close when `n` changes. */
 export type FoldSignal = { open: boolean; n: number }
 

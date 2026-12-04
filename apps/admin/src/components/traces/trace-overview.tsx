@@ -27,6 +27,10 @@ import {
   KeyValueTree,
   MetricsGrid,
   NEUTRAL_JSON,
+  PANE_ROW_CLASS,
+  PANE_SECTION_CLASS,
+  PANE_SECTION_HEADER_CLASS,
+  PANE_SECTION_HEADER_OPEN_CLASS,
   ProviderLogo,
   QuietLink,
   ShowAll,
@@ -95,7 +99,7 @@ import {
   calculatePercentage,
   safeBigIntToNumber,
 } from '@/utils/trace-formatters'
-import { AttributeDisplay } from './attribute-display'
+import { AttributeDisplay, AttributeSectionList } from './attribute-display'
 import {
   AddToDatasetDialog,
   type AddToDatasetPayload,
@@ -121,7 +125,6 @@ import { AgentRunSummary } from './agent-run-summary'
 import {
   formatAttributeName,
   groupAttributes as groupAttributesByPrefix,
-  getGroupDescription,
   sortAttributeKeys,
 } from '@/utils/attribute-formatter'
 
@@ -131,10 +134,6 @@ const {
   Tabs,
   TabsContent,
   Button,
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
   TooltipProvider,
   Tooltip,
 } = ui
@@ -2437,7 +2436,7 @@ function formatMetricNumber(key: string, value: unknown): string | null {
 
 function MetricValue({ attrKey, value }: { attrKey: string; value: unknown }) {
   const jsonValue = metricJsonValue(value)
-  if (jsonValue !== null) return <div className="text-left"><KeyValueTree data={jsonValue} openDepth={1} /></div>
+  if (jsonValue !== null) return <KeyValueTree data={jsonValue} openDepth={1} />
 
   const booleanValue = metricBooleanValue(value)
   if (booleanValue !== null) {
@@ -2476,27 +2475,24 @@ function MetricGroupFrame({
 }) {
   return (
     <section data-slot="detail-pane-card" className="shadow-[inset_0_0.5px_0_var(--es-edge)] first:shadow-none">
-      <div className="flex h-8 items-center gap-1.5 px-[11px] text-[11.5px] text-brand-main-400">
-        <Icon className="size-3.5" aria-hidden />
-        <span className="font-medium text-brand-main-200">{title}</span>
-        <span className="tabular-nums">{count}</span>
+      <div data-slot="metric-group-header" className={cn(PANE_SECTION_HEADER_CLASS, 'text-brand-main-400')}>
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        <b className="shrink-0 text-[12.5px] font-medium text-brand-main-200">{title}</b>
+        <span className="shrink-0 text-[11.5px] tabular-nums text-brand-main-450">{count}</span>
       </div>
-      <div>{children}</div>
+      {children}
     </section>
   )
 }
 
 function MetricRow({ label, attrKey, children }: { label: string; attrKey: string; children: React.ReactNode }) {
   return (
-    <div
-      data-slot="trace-details-metric-row"
-      className="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)] items-start gap-x-3 px-[11px] py-2 shadow-[inset_0_0.5px_0_var(--es-edge)]"
-    >
+    <div data-slot="trace-details-metric-row" className={PANE_ROW_CLASS}>
       <div className="min-w-0">
         <div className="truncate text-xs font-medium text-brand-main-100">{label}</div>
         <div className="truncate font-mono text-[10.5px] text-brand-main-400">{attrKey}</div>
       </div>
-      <div className="min-w-0 text-right [&>*]:ml-auto">{children}</div>
+      <div className="min-w-0">{children}</div>
     </div>
   )
 }
@@ -2758,7 +2754,7 @@ function SpanEventRow({
           </span>
         </button>
         {open && attrCount > 0 && (
-          <div className="border-t border-[var(--es-edge)] px-3 py-2">
+          <div className="border-t border-[var(--es-edge)]">
             {Object.entries(event.attributes!).map(([k, v]) => (
               <AttributeDisplay key={k} attrKey={k} value={v} />
             ))}
@@ -3254,11 +3250,11 @@ function SpanDetailView({
           (ioViewMode === 'json' ? (
             <JsonTabPanel data={{ attributes: span.spanAttributes || {}, metrics: spanMetricsJson(span, groupedAttributes) }} />
           ) : (
-            <div data-slot="detail-pane-tab-panel" className="pb-6" style={PANE_PAD}>
-              <div data-slot="span-metrics-card" className="mt-3 rounded-[9px] shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
-                <div className="flex h-9 items-center gap-2 px-[11px] shadow-[inset_0_-0.5px_0_var(--es-edge)]">
-                  <Gauge className="size-3.5 text-brand-main-400" aria-hidden />
-                  <b className="text-[12.5px] font-medium text-brand-main-50">Metrics</b>
+            <div data-slot="detail-pane-tab-panel" className="pt-3 pb-6" style={PANE_PAD}>
+              <div data-slot="span-metrics-card" className={PANE_SECTION_CLASS}>
+                <div className={cn(PANE_SECTION_HEADER_CLASS, PANE_SECTION_HEADER_OPEN_CLASS)}>
+                  <Gauge className="size-3.5 shrink-0 text-brand-main-400" aria-hidden />
+                  <b className="shrink-0 text-[12.5px] font-medium text-brand-main-50">Metrics</b>
                   <SpanCostBadges span={span} />
                 </div>
                 {metricGroups.length > 0 || hasStreamingMetrics ? (
@@ -3274,12 +3270,13 @@ function SpanDetailView({
                     <StreamingMetricsCard span={span} />
                   </div>
                 ) : (
-                  <div className="px-[11px] py-3 text-[12.5px] text-brand-main-450">No metrics recorded</div>
+                  <div className="px-3 py-2.5 text-[12.5px] text-brand-main-450">No metrics recorded</div>
                 )}
               </div>
-              {/* Filter attributes by key or value for fast scanning. */}
+              {/* Filter attributes by key or value for fast scanning. Its 8px
+                  padding is the gap above and below, matching the gap between sections. */}
               <div
-                className="sticky z-10 bg-[var(--es-sheet-bg)] py-2.5"
+                className="sticky z-10 bg-[var(--es-sheet-bg)] py-2"
                 style={{ top: TAB_BAR_H, marginLeft: -DETAIL_GUTTER, marginRight: -DETAIL_GUTTER, ...PANE_PAD }}
               >
                 <label className="flex h-8 items-center gap-1.5 rounded-lg bg-[var(--es-control-bg)] px-2.5 text-[12.5px] shadow-[0_0_0_0.5px_var(--es-edge-strong)] focus-within:shadow-[0_0_0_1px_var(--es-focus)]">
@@ -3319,45 +3316,7 @@ function SpanDetailView({
                   )
                 }
 
-                return (
-                  <Accordion
-                    type="multiple"
-                    // When searching, expand every matching group so hits are visible.
-                    value={q ? groups.map(([g]) => g) : undefined}
-                    defaultValue={['LLM', 'Gen AI', 'HTTP', 'General', 'Error', 'Exception']}
-                    className="space-y-2"
-                  >
-                    {groups.map(([groupName, entries]) => {
-                      const description = getGroupDescription(groupName)
-                      const keys = sortAttributeKeys(entries.map(([k]) => k))
-                      const byKey = Object.fromEntries(entries)
-                      return (
-                        <AccordionItem
-                          key={groupName}
-                          value={groupName}
-                          className="overflow-hidden rounded-[9px] border-0 shadow-[inset_0_0_0_0.5px_var(--es-edge)]"
-                        >
-                          <AccordionTrigger className="h-9 px-[11px] py-0 hover:no-underline data-[state=open]:shadow-[inset_0_-0.5px_0_var(--es-edge)]">
-                            <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                              <span className="text-[12.5px] font-medium text-brand-main-50">{groupName}</span>
-                              <span className="text-[11.5px] text-brand-main-450 tabular-nums">{entries.length}</span>
-                              {description && (
-                                <span className="truncate text-[11.5px] font-normal text-brand-main-450">
-                                  {description}
-                                </span>
-                              )}
-                            </span>
-                          </AccordionTrigger>
-                          <AccordionContent className="px-[11px] py-1">
-                            {keys.map((key) => (
-                              <AttributeDisplay key={key} attrKey={key} value={byKey[key]} />
-                            ))}
-                          </AccordionContent>
-                        </AccordionItem>
-                      )
-                    })}
-                  </Accordion>
-                )
+                return <AttributeSectionList groups={groups} forceOpen={!!q} />
               })()}
             </div>
           ))}
