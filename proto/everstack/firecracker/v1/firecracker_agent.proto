@@ -198,6 +198,9 @@ message ExecRequest {
   string work_dir = 3;
   map<string, string> env = 4;
   int32 timeout_ms = 5;
+  // Keep this exec out of the sandbox's Logs tab: gateway plumbing such as
+  // process-session bookkeeping, the file browser and code search.
+  bool silent_log = 6;
 }
 
 message ExecResult {

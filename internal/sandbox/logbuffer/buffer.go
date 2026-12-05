@@ -25,7 +25,7 @@ type Buffer struct {
 	mu      sync.Mutex
 	entries []Entry
 	size    int          // approximate byte count of stored entries
-	subs    []chan Entry  // subscribers for Follow mode
+	subs    []chan Entry // subscribers for Follow mode
 	closed  bool
 }
 
@@ -38,6 +38,19 @@ func NewBuffer() *Buffer {
 func (b *Buffer) Append(e Entry) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.appendLocked(e)
+}
+
+// AppendAll adds entries as one unit: no other Append lands between them.
+func (b *Buffer) AppendAll(entries []Entry) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, e := range entries {
+		b.appendLocked(e)
+	}
+}
+
+func (b *Buffer) appendLocked(e Entry) {
 	if b.closed {
 		return
 	}

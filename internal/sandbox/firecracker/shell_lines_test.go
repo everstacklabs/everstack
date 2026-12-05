@@ -1,0 +1,166 @@
+package firecracker
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func feed(s *shellLines, chunks ...string) []string {
+	var out []string
+	for _, c := range chunks {
+		out = append(out, s.Write([]byte(c))...)
+	}
+	return out
+}
+
+func TestShellLines(t *testing.T) {
+	esc := "\x1b"
+	cases := []struct {
+		name   string
+		chunks []string
+		want   []string
+		flush  []string
+	}{
+		{
+			name:   "echoed keystrokes become one command line",
+			chunks: []string{"sandbox:/workspace$ ", "l", "s", "\r\n", "a.txt  b.txt\r\n", "sandbox:/workspace$ "},
+			want:   []string{"sandbox:/workspace$ ls", "a.txt  b.txt"},
+			flush:  []string{"sandbox:/workspace$"},
+		},
+		{
+			name:   "backspace and erase-in-line edit the line",
+			chunks: []string{"$ ecoh", "\b", esc + "[K", "\b" + esc + "[K", "ho hi\r\n"},
+			want:   []string{"$ echo hi"},
+		},
+		{
+			name:   "carriage return overwrites",
+			chunks: []string{"50%\r100%\r\n"},
+			want:   []string{"100%"},
+		},
+		{
+			name:   "escape sequence split across frames leaves no residue",
+			chunks: []string{"ok" + esc + "[3", "1mred" + esc + "[0m\r\n"},
+			want:   []string{"okred"},
+		},
+		{
+			name:   "osc title and private modes are dropped",
+			chunks: []string{esc + "]0;title\x07" + esc + "[?2004h" + "text\r\n"},
+			want:   []string{"text"},
+		},
+		{
+			name:   "utf-8 rune split across frames",
+			chunks: []string{"caf\xc3", "\xa9\r\n"},
+			want:   []string{"café"},
+		},
+		{
+			name: "repaint from home does not relog the screen",
+			chunks: []string{
+				"$ ls\r\na.txt\r\n$ ",
+				esc + "[H$ ls" + esc + "[K\r\na.txt" + esc + "[K\r\n$ " + esc + "[K",
+				"pwd\r\n/workspace\r\n",
+			},
+			want: []string{"$ ls", "a.txt", "$ pwd", "/workspace"},
+		},
+		{
+			name:   "clear logs what it wipes but not the empty screen",
+			chunks: []string{"$ echo hi\r\nhi\r\n$ clear", "\r\n" + esc + "[H" + esc + "[2J$ "},
+			want:   []string{"$ echo hi", "hi", "$ clear"},
+		},
+		{
+			// tmux at the bottom of the screen: scroll up, then move the
+			// cursor back onto the row being typed. The half-typed row must
+			// not be logged on its own.
+			name: "tmux scroll keeps the typed row together",
+			chunks: []string{
+				esc + "[1;3r" + esc + "[3;1H$ ",
+				"\r" + esc + "[2S" + esc + "[1;3Hecho x\r\nx" + esc + "[K\r\n" + esc + "[K$ ",
+			},
+			want:  []string{"$ echo x", "x"},
+			flush: []string{"$"},
+		},
+		{
+			name:   "long line without newline is bounded",
+			chunks: []string{strings.Repeat("a", maxShellLineRunes+100)},
+			flush:  []string{strings.Repeat("a", maxShellLineRunes)},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := newShellLines()
+			got := feed(s, c.chunks...)
+			if !reflect.DeepEqual(got, c.want) && !(len(got) == 0 && len(c.want) == 0) {
+				t.Errorf("lines = %q, want %q", got, c.want)
+			}
+			if f := s.Flush(); !reflect.DeepEqual(f, c.flush) && !(len(f) == 0 && len(c.flush) == 0) {
+				t.Errorf("flush = %q, want %q", f, c.flush)
+			}
+		})
+	}
+}
+
+// TestShellLinesTmuxCapture replays PTY output recorded from a real tmux
+// session (tmux 3.4, status off, bash with PS1='sandbox:\w$ ', as the guest
+// agent runs it): typing with echo, a typo fixed with backspace, a window
+// resize, clear, a carriage-return overwrite, 35 commands fast enough to make
+// tmux scroll with CSI S, history recall and exit.
+func TestShellLinesTmuxCapture(t *testing.T) {
+	raw, err := os.ReadFile("testdata/tmux_session_frames.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frames []string
+	if err := json.Unmarshal(raw, &frames); err != nil {
+		t.Fatal(err)
+	}
+	s := newShellLines()
+	var got []string
+	for _, f := range frames {
+		b, err := base64.StdEncoding.DecodeString(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, s.Write(b)...)
+	}
+	got = append(got, s.Flush()...)
+
+	const p = "sandbox:/workspace$"
+	want := []string{
+		p + " ls", "a.txt  b.txt",
+		p + " echo hello world", "hello world",
+		p + " eho fixed typo", "bash: eho: command not found",
+		p + " mkdir -p /workspace/preview-qa",
+		p + " for i in 1 2 3; do echo line $i; done", "line 1", "line 2", "line 3",
+		p + " clear",
+		p + ` printf "a\rb\n"`, "b",
+	}
+	for i := 0; i <= 24; i++ {
+		want = append(want, fmt.Sprintf("%s echo scroll%d", p, i), fmt.Sprintf("scroll%d", i))
+	}
+	for i := 25; i <= 34; i++ {
+		want = append(want, fmt.Sprintf("%s echo scroll%d", p, i), fmt.Sprintf("scroll%d", i))
+	}
+	want = append(want,
+		p+" echo scroll34", "scroll34", // recalled with the up arrow
+		p+" exit", "exit", "[exited]",
+	)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %d lines, want %d", len(got), len(want))
+		for i := 0; i < max(len(got), len(want)); i++ {
+			var g, w string
+			if i < len(got) {
+				g = got[i]
+			}
+			if i < len(want) {
+				w = want[i]
+			}
+			if g != w {
+				t.Errorf("line %d: got %q want %q", i, g, w)
+			}
+		}
+	}
+}

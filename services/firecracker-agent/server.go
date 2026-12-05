@@ -232,6 +232,9 @@ func (s *AgentServer) Exec(ctx context.Context, req *fcpb.ExecRequest) (*fcpb.Ex
 		WorkDir: req.WorkDir,
 		Env:     req.Env,
 		Timeout: time.Duration(req.TimeoutMs) * time.Millisecond,
+		// Without this the agent logged gateway plumbing (process-session
+		// bookkeeping, file browser, code search) into the user's Logs tab.
+		SilentLog: req.SilentLog,
 	})
 	if err != nil {
 		return nil, err

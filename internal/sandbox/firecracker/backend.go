@@ -434,16 +434,7 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 		return nil, fmt.Errorf("command is required")
 	}
 
-	sl := b.getOrCreateLogs(id)
-	now := time.Now()
-	if !req.SilentLog {
-		sl.Append(logbuffer.Entry{
-			Timestamp: now,
-			Stream:    "system",
-			Line:      fmt.Sprintf("$ %s", strings.Join(cmd, " ")),
-		})
-	}
-
+	start := time.Now()
 	result, err := vm.ToolboxExec(ctx, ExecCommand{
 		ID:        fmt.Sprintf("exec_%d", time.Now().UnixNano()),
 		Command:   cmd,
@@ -451,34 +442,23 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 		Env:       req.Env,
 		TimeoutMS: int(timeout.Milliseconds()),
 	})
+	// The exec is logged as one block once it finishes (command, output,
+	// exit) so concurrent execs don't interleave in the Logs tab.
+	if !req.SilentLog {
+		rec := logbuffer.ExecResult{Start: start, Command: cmd, ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}
+		if err != nil {
+			rec.Stderr = "exec failed: " + err.Error()
+		} else {
+			rec.Stdout, rec.Stderr = result.Stdout, result.Stderr
+			rec.ExitCode, rec.TimedOut = result.ExitCode, result.TimedOut
+			if result.DurationMs > 0 {
+				rec.DurationMs = result.DurationMs
+			}
+		}
+		b.getOrCreateLogs(id).AppendAll(logbuffer.ExecEntries(rec))
+	}
 	if err != nil {
-		if !req.SilentLog {
-			sl.Append(logbuffer.Entry{
-				Timestamp: time.Now(),
-				Stream:    "stderr",
-				Line:      "exec failed: " + err.Error(),
-			})
-		}
 		return nil, err
-	}
-
-	if out := strings.TrimRight(result.Stdout, "\n"); out != "" && !req.SilentLog {
-		for _, line := range strings.Split(out, "\n") {
-			sl.Append(logbuffer.Entry{
-				Timestamp: time.Now(),
-				Stream:    "stdout",
-				Line:      line,
-			})
-		}
-	}
-	if out := strings.TrimRight(result.Stderr, "\n"); out != "" && !req.SilentLog {
-		for _, line := range strings.Split(out, "\n") {
-			sl.Append(logbuffer.Entry{
-				Timestamp: time.Now(),
-				Stream:    "stderr",
-				Line:      line,
-			})
-		}
 	}
 
 	result.Stdout = truncateOutput(result.Stdout)

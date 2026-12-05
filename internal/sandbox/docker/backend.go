@@ -542,32 +542,29 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 	inspectCtx, inspectCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer inspectCancel()
 
-	// Capture exec output into the application log buffer, unless this is an
-	// internal introspection exec (SilentLog) whose plumbing would just be
-	// noise in the user-facing Logs tab.
-	if !req.SilentLog {
-		sl := b.getOrCreateLogs(id)
-		now := time.Now()
-		cmdStr := strings.Join(req.Command, " ")
-		sl.Append(logbuffer.Entry{Timestamp: now, Stream: "system", Line: fmt.Sprintf("$ %s", cmdStr)})
-		if s := stdout.String(); s != "" {
-			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stdout", Line: line})
-			}
+	// Capture the exec into the application log buffer as one block
+	// (command, output, exit), unless this is an internal introspection exec
+	// (SilentLog) whose plumbing would just be noise in the user-facing Logs
+	// tab.
+	logExec := func(exitCode int, durationMs int64, timedOut bool) {
+		if req.SilentLog {
+			return
 		}
-		if s := stderr.String(); s != "" {
-			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stderr", Line: line})
-			}
-		}
+		b.getOrCreateLogs(id).AppendAll(logbuffer.ExecEntries(logbuffer.ExecResult{
+			Start: start, Command: req.Command,
+			Stdout: stdout.String(), Stderr: stderr.String(),
+			ExitCode: exitCode, DurationMs: durationMs, TimedOut: timedOut,
+		}))
 	}
 
 	if timedOut {
+		durationMs := time.Since(start).Milliseconds()
+		logExec(-1, durationMs, true)
 		return &sandbox.ExecResult{
 			ExitCode:   -1,
 			Stdout:     truncateOutput(stdout.String()),
 			Stderr:     truncateOutput(stderr.String()),
-			DurationMs: time.Since(start).Milliseconds(),
+			DurationMs: durationMs,
 			TimedOut:   true,
 		}, nil
 	}
@@ -575,14 +572,17 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 	// Get exit code with a fresh context
 	inspectResp, err := b.client.ContainerExecInspect(inspectCtx, execResp.ID)
 	if err != nil {
+		logExec(-1, time.Since(start).Milliseconds(), false)
 		return nil, fmt.Errorf("failed to inspect exec: %w", err)
 	}
 
+	durationMs := time.Since(start).Milliseconds()
+	logExec(inspectResp.ExitCode, durationMs, false)
 	return &sandbox.ExecResult{
 		ExitCode:   inspectResp.ExitCode,
 		Stdout:     truncateOutput(stdout.String()),
 		Stderr:     truncateOutput(stderr.String()),
-		DurationMs: time.Since(start).Milliseconds(),
+		DurationMs: durationMs,
 		TimedOut:   false,
 	}, nil
 }
