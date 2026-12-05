@@ -171,7 +171,7 @@ export function SSHAccessPanel({
             <div className="w-32 space-y-1.5">
               <Label
                 htmlFor={`ssh-token-expiry-${sandboxId}`}
-                className="text-xs text-brand-main-200"
+                className="text-sm text-brand-main-200"
               >
                 Expires in
               </Label>
@@ -187,7 +187,7 @@ export function SSHAccessPanel({
                   }
                   className="pr-11 font-mono"
                 />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-brand-main-400">
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-brand-main-400">
                   min
                 </span>
               </div>
@@ -209,8 +209,8 @@ export function SSHAccessPanel({
 
         {createdCommand && (
           <div className="space-y-2 pt-1">
-            <p className="flex gap-2 text-xs leading-5 text-info">
-              <Iconify.Icon icon="lucide:info" className="mt-0.5 size-3.5 shrink-0" />
+            <p className="flex gap-2 text-sm leading-6 text-info">
+              <Iconify.Icon icon="lucide:info" className="mt-1 size-4 shrink-0" />
               Run the command, then paste the token when SSH asks for it. You
               won't see the token again.
             </p>
@@ -238,7 +238,7 @@ export function SSHAccessPanel({
             hint="Revoke a token once you're done with it."
           />
           {activeTokens.length > 0 && (
-            <span className="shrink-0 text-xs text-brand-main-400">
+            <span className="shrink-0 text-sm text-brand-main-400">
               {activeTokens.length} active
             </span>
           )}
@@ -252,10 +252,10 @@ export function SSHAccessPanel({
             {activeTokens.map((token) => (
               <li key={token.id} className="flex items-center gap-3 px-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-mono text-xs text-brand-main-100">
+                  <div className="truncate font-mono text-[13px] text-brand-main-100">
                     {token.tokenPrefix}…
                   </div>
-                  <div className="mt-0.5 text-xs text-brand-main-400">
+                  <div className="mt-0.5 text-sm text-brand-main-400">
                     Expires {formatTokenTime(token.expiresAt)}
                     {token.lastUsedAt
                       ? ` · used ${formatTokenTime(token.lastUsedAt)}`
@@ -293,13 +293,13 @@ export function SSHAccessPanel({
 }
 
 /** The quiet sentence a section shows in place of its controls. */
-const QUIET = 'text-xs leading-5 text-brand-main-400'
+const QUIET = 'text-sm leading-6 text-brand-main-400'
 
 function SectionHeading({ title, hint }: { title: string; hint: string }) {
   return (
     <div className="min-w-0">
-      <h3 className="text-sm font-medium text-brand-main-50">{title}</h3>
-      <p className="mt-0.5 text-xs leading-5 text-brand-main-300">{hint}</p>
+      <h3 className="text-[15px] font-medium text-brand-main-50">{title}</h3>
+      <p className="mt-0.5 text-sm leading-6 text-brand-main-300">{hint}</p>
     </div>
   )
 }
@@ -320,9 +320,9 @@ function CopyField({
 }) {
   return (
     <div className="flex items-start gap-2 rounded-lg border border-[var(--es-edge)] bg-brand-main-950/40 py-1.5 pl-3 pr-1.5">
-      <code className="min-w-0 flex-1 break-all py-1 font-mono text-xs leading-5 text-brand-main-100">
+      <code className="min-w-0 flex-1 break-all py-1 font-mono text-[13px] leading-6 text-brand-main-100">
         {prefix && <span className="mr-2 text-brand-main-400">{prefix}</span>}
-        {value}
+        {prefix ? <span className="text-brand-secondary-300">{value}</span> : <SSHCommand command={value} />}
       </code>
       <Button
         variant="ghost"
@@ -404,4 +404,24 @@ function formatSafeSSHCommand(sshInfo: {
 
 function formatSSHCommand(user: string, host: string, port?: number): string {
   return `ssh ${user}@${host}${port && port !== 22 ? ` -p ${port}` : ''}`
+}
+
+/**
+ * An SSH command, coloured like a shell prompt would show it: the program,
+ * the user, the host and any flags each in their own tone. Anything that
+ * isn't `ssh user@host [flags]` is shown as plain text.
+ */
+function SSHCommand({ command }: { command: string }) {
+  const match = command.match(/^(ssh)\s+([^\s@]+)@(\S+)(.*)$/)
+  if (!match) return <>{command}</>
+  const [, program, user, host, rest] = match
+  return (
+    <>
+      <span className="text-brand-secondary-300">{program}</span>{' '}
+      <span className="text-success">{user}</span>
+      <span className="text-brand-main-400">@</span>
+      <span className="text-info">{host}</span>
+      {rest && <span className="text-warning">{rest}</span>}
+    </>
+  )
 }
