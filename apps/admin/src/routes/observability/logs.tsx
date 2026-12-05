@@ -300,7 +300,7 @@ function Logs() {
                     isFetchingMore={isFetchingMore}
                 />
             </div>
-            {(sortedLogs.length > 0 || !showLoading) && hasInstanceData !== false && (
+            {(sortedLogs.length > 0 || (!showLoading && hasInstanceData !== false)) && (
                 <LogsSummary
                     total={matchingLogs.length}
                     failed={summary.failed}
