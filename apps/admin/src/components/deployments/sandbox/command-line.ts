@@ -123,6 +123,14 @@ export interface LinePart {
 const sizeParts = (cpu: LinePart, memory: LinePart, joiner: string, fixedSizes: boolean): LinePart[] =>
   fixedSizes ? [{ text: `${cpu.text}${joiner}${memory.text}`, field: 'size' }] : [cpu, { text: joiner }, memory]
 
+/** How each SDK call opens, shared with the full create page (create-request.ts). */
+export const NODE_IMPORT = 'import Everstack from "@everstack/node";\n\nconst client = new Everstack();\n'
+export const PYTHON_OPEN = 'from everstack import Everstack\n\nclient = Everstack()\nsandbox = client.agents.sandboxes.create('
+export const GO_OPEN =
+  'import everstack "github.com/everstacklabs/everstack/packages/sdks/everstack-go"\n\n' +
+  'client := everstack.NewClient(os.Getenv("EVERSTACK_API_KEY"))\n' +
+  'sandbox, err := client.Agents.Sandboxes.Create(context.Background(), map[string]any{'
+
 export function cliParts(draft: SandboxDraft, opts: { fixedSizes: boolean; machineClass?: string }): LinePart[] {
   return [
     { text: 'evs sandbox create --template ' },
@@ -142,7 +150,7 @@ export function cliParts(draft: SandboxDraft, opts: { fixedSizes: boolean; machi
 
 export function nodeParts(draft: SandboxDraft, opts: { fixedSizes: boolean; templateId: string }): LinePart[] {
   return [
-    { text: 'import Everstack from "@everstack/node";\n\nconst client = new Everstack();\nconst sandbox = await client.agents.createSandbox({\n  session_id: "",\n  template_id: ' },
+    { text: `${NODE_IMPORT}const sandbox = await client.agents.createSandbox({\n  session_id: "",\n  template_id: ` },
     { text: JSON.stringify(opts.templateId), field: 'template' },
     { text: ',\n  ' },
     ...sizeParts(
@@ -159,7 +167,7 @@ export function nodeParts(draft: SandboxDraft, opts: { fixedSizes: boolean; temp
 
 export function pythonParts(draft: SandboxDraft, opts: { fixedSizes: boolean; templateId: string }): LinePart[] {
   return [
-    { text: 'from everstack import Everstack\n\nclient = Everstack()\nsandbox = client.agents.sandboxes.create(\n    template_id=' },
+    { text: `${PYTHON_OPEN}\n    template_id=` },
     { text: JSON.stringify(opts.templateId), field: 'template' },
     { text: ',\n    ' },
     ...sizeParts(
@@ -176,12 +184,7 @@ export function pythonParts(draft: SandboxDraft, opts: { fixedSizes: boolean; te
 
 export function goParts(draft: SandboxDraft, opts: { fixedSizes: boolean; templateId: string }): LinePart[] {
   return [
-    {
-      text:
-        'import everstack "github.com/everstacklabs/everstack/packages/sdks/everstack-go"\n\n' +
-        'client := everstack.NewClient(os.Getenv("EVERSTACK_API_KEY"))\n' +
-        'sandbox, err := client.Agents.Sandboxes.Create(context.Background(), map[string]any{\n\t"template_id": ',
-    },
+    { text: `${GO_OPEN}\n\t"template_id": ` },
     { text: JSON.stringify(opts.templateId), field: 'template' },
     { text: ',\n\t' },
     ...sizeParts(
@@ -197,7 +200,7 @@ export function goParts(draft: SandboxDraft, opts: { fixedSizes: boolean; templa
 }
 
 /** The line as it is copied. */
-export const lineText = (parts: LinePart[]) => parts.map((part) => part.text).join('')
+export const lineText = (parts: { text: string }[]) => parts.map((part) => part.text).join('')
 
 // ─── The request ────────────────────────────────────────────────────
 

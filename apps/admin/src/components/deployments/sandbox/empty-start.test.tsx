@@ -17,8 +17,12 @@ vi.mock('./use-sandbox-draft', () => ({
 }))
 // Shiki needs a real engine; a stand-in that colours every character is
 // enough to show the SDK lines take their colours from it.
+const highlighted: string[] = []
 vi.mock('@/lib/shiki', () => ({
-  highlightColors: async (code: string) => Array.from(code, () => '#A6E3A1'),
+  highlightColors: async (code: string, _language: string, mode = 'dark') => {
+    highlighted.push(mode)
+    return Array.from(code, () => '#A6E3A1')
+  },
 }))
 
 import { EmptyStart } from './empty-start'
@@ -40,19 +44,39 @@ window.matchMedia ??= ((query: string) => ({
   dispatchEvent: () => false,
 })) as typeof window.matchMedia
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  document.documentElement.removeAttribute('data-theme')
+})
 
 const code = () => document.querySelector('.font-mono.text-\\[15px\\]') as HTMLElement
 const colorOf = (text: string) =>
   Array.from(code().querySelectorAll<HTMLElement>('span[style]')).find((span) => span.textContent === text)?.style.color
 
 describe('EmptyStart', () => {
-  it('colours the evs command: program, flags, numbers and values apart', () => {
+  it('colours the evs command with the terminal tokens, which follow the theme', () => {
     render(<EmptyStart />)
-    expect(colorOf('evs')).toBe('rgb(137, 180, 250)')
-    expect(colorOf('--cpu')).toBe('rgb(148, 226, 213)')
-    expect(colorOf('1024')).toBe('rgb(250, 179, 135)')
-    expect(colorOf('allow')).toBe('rgb(166, 227, 161)')
+    expect(colorOf('evs')).toBe('var(--term-blue)')
+    expect(colorOf('--cpu')).toBe('var(--term-cyan)')
+    expect(colorOf('1024')).toBe('var(--term-yellow)')
+    expect(colorOf('allow')).toBe('var(--term-green)')
+  })
+
+  it('asks for the light palette once the app is light, and the dark one again after', async () => {
+    highlighted.length = 0
+    render(<EmptyStart />)
+    await act(async () => {
+      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Node' }))
+    })
+    await waitFor(() => expect(highlighted.at(-1)).toBe('dark'))
+    await act(async () => {
+      document.documentElement.setAttribute('data-theme', 'light')
+    })
+    await waitFor(() => expect(highlighted.at(-1)).toBe('light'))
+    await act(async () => {
+      document.documentElement.setAttribute('data-theme', 'dark')
+    })
+    await waitFor(() => expect(highlighted.at(-1)).toBe('dark'))
   })
 
   it('offers the CLI and the Node, Python and Go SDKs', async () => {
