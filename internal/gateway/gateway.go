@@ -182,7 +182,7 @@ func (g *Gateway) serveRoute(w http.ResponseWriter, r *http.Request) {
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
-		subdomain := extractSubdomain(host, g.config.BaseDomain)
+		subdomain := extractSubdomain(strings.ToLower(host), strings.ToLower(g.config.BaseDomain))
 		if subdomain == "" || strings.Contains(subdomain, ".") {
 			ServeNotFound(w, r)
 			return

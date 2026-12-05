@@ -94,6 +94,8 @@ func defaultPort(tlsEnabled bool) string {
 }
 
 // Subdomain is shared by port registration and signed URL issuance.
+// Short codes are mixed case but browsers lowercase hosts, so the label is
+// always lowercase.
 func Subdomain(id, shortCode string, port int) string {
 	if shortCode == "" {
 		id = strings.ReplaceAll(id, "-", "")
@@ -102,5 +104,5 @@ func Subdomain(id, shortCode string, port int) string {
 		}
 		shortCode = "sbx-" + id
 	}
-	return fmt.Sprintf("%s-%d", shortCode, port)
+	return strings.ToLower(fmt.Sprintf("%s-%d", shortCode, port))
 }
