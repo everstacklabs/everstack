@@ -231,7 +231,6 @@ function SandboxBanner({
       {sessionId && (
         <Link
           to="/deployments/sandboxes"
-          search={{ tab: 'instances' }}
           target="_blank"
           className="ml-auto flex items-center gap-1 text-brand-secondary-400/70 hover:text-brand-secondary-300 transition-colors"
         >
