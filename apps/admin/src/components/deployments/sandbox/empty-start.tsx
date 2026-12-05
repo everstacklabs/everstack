@@ -19,6 +19,7 @@ import {
   cliParts,
   cpuChoices,
   draftFrom,
+  draftName,
   draftSearch,
   draftTemplate,
   DRAFT_AUTO_STOP_MINUTES,
@@ -91,7 +92,7 @@ function Token({
 
 function After({ term, children }: { term: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-3 border-b border-[var(--es-edge)] py-2.5 text-sm">
+    <div className="grid grid-cols-[4rem_minmax(0,1fr)] gap-3 text-sm leading-6">
       <dt className="text-brand-main-450">{term}</dt>
       <dd className="text-brand-main-200">{children}</dd>
     </div>
@@ -154,6 +155,8 @@ export function EmptyStart() {
   const diskMb = size?.diskMb ?? template?.diskMb
   const network = networkWords(draft.network)
   const includes = templateIncludes(draft.template)
+  // An example only: the start page picks the real name when it opens.
+  const exampleName = useMemo(() => draftName([]), [])
 
   const token = (part: LinePart, field: DraftField) => {
     switch (field) {
@@ -218,11 +221,11 @@ export function EmptyStart() {
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
-      <div className="max-w-3xl px-6 py-10 sm:px-14 sm:py-14">
-        <h1 className="font-head text-xl font-semibold text-brand-main-50">Start a sandbox</h1>
-        <p className="mt-1.5 text-base text-brand-main-400">
-          A private Linux machine with its own files, shells and network rules. Change any underlined value, then start
-          it here or run the same line anywhere.
+      <div className="max-w-[58rem] px-6 py-10 sm:px-14 sm:py-16">
+        <h1 className="font-head text-2xl font-semibold tracking-tight text-brand-main-50">Start a sandbox</h1>
+        <p className="mt-2 max-w-[34rem] text-base leading-7 text-brand-main-400">
+          A private Linux machine with its own files, network rules and shells that keep running when you close the tab.
+          Change any underlined value, then start it here or run the same line anywhere.
         </p>
 
         <div className="mt-8 rounded-lg border border-[var(--es-edge-strong)] bg-[var(--es-control-bg)]">
@@ -238,7 +241,7 @@ export function EmptyStart() {
           {/* The command wraps so every value stays in reach; the code keeps its own lines. */}
           <div
             className={cn(
-              'px-4 py-3.5 font-mono text-sm leading-6 text-brand-main-300',
+              'px-5 py-5 font-mono text-[15px] leading-7 text-brand-main-100',
               lang === 'cli' ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto whitespace-pre',
             )}
           >
@@ -250,7 +253,10 @@ export function EmptyStart() {
                 // A flag never breaks at its own hyphens when the command wraps.
                 <span key={index}>
                   {part.text.split(/(\s+)/).map((word, at) =>
-                    /\S/.test(word) ? <span key={at} className="whitespace-nowrap">{word}</span> : word,
+                    /\S/.test(word) ? (
+                      // Flags read quieter than the command and the values the person picks.
+                      <span key={at} className={cn('whitespace-nowrap', word.startsWith('--') && 'text-brand-main-450')}>{word}</span>
+                    ) : word,
                   )}
                 </span>
               ) : (
@@ -274,7 +280,8 @@ export function EmptyStart() {
               {diskMb ? `, ${memoryWords(diskMb)} disk` : ''}.
             </>
           )}{' '}
-          <b className="font-medium text-brand-main-100">{network.title}.</b>
+          <b className="font-medium text-brand-main-100">{network.title}.</b>{' '}
+          Named for you, like <span className="font-mono text-brand-main-200">{exampleName}</span>.
         </p>
 
         <div className={cn('mt-6 flex flex-wrap items-center gap-2', permissionsLoading && 'invisible')}>
@@ -288,33 +295,33 @@ export function EmptyStart() {
               Your role here can look at sandboxes but not start one. An owner or admin of this organization can.
             </span>
           )}
-          <Button variant="ghost" onClick={copy}>
+          <Button variant="transparent" className="text-brand-main-300" onClick={copy}>
             <Copy aria-hidden className="size-3.5" />
             Copy
           </Button>
           {canCreate && (
             <Button
-              variant="ghost"
-              className="text-brand-main-300"
+              variant="transparent"
+              className="text-brand-main-400"
+              title="A custom image, a git repository, environment variables or host rules"
               onClick={() => void navigate({ to: '/deployments/sandboxes/new', search: { advanced: true } })}
             >
               More options
             </Button>
           )}
         </div>
-        {canCreate && (
-          <p className="mt-2 text-xs text-brand-main-450">More options covers a custom image, a git repository, environment variables and host rules.</p>
-        )}
 
-        <dl className="mt-10 border-t border-[var(--es-edge)]">
-          <After term="Shell">Opens on this page as soon as the machine is up, next to its files.</After>
+        <dl className="mt-12 grid gap-x-12 gap-y-5 border-t border-[var(--es-edge)] pt-7 sm:grid-cols-2">
+          <After term="Shell">Opens on this page. Close the tab and it keeps running; come back and it resumes.</After>
           <After term="Files">
             <Mono>/workspace</Mono> is kept when it stops and comes back when it starts.
           </After>
           <After term="Stops">
-            After {idleWords(DRAFT_AUTO_STOP_MINUTES)} idle. Start it again from here or with <Mono>evs sandbox revive</Mono>.
+            After {idleWords(DRAFT_AUTO_STOP_MINUTES)} idle, your plan's default. Start it again from here or the CLI.
           </After>
-          <After term="SSH">The command for your own terminal is under its Settings once it has started.</After>
+          <After term="SSH">
+            <Mono>{`evs sandbox ssh ${exampleName}`}</Mono> from your own terminal.
+          </After>
         </dl>
 
         <AgentsLine />
