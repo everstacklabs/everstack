@@ -155,7 +155,9 @@ export function SSHAccessPanel({
     ) ?? []
 
   return (
-    <div className="space-y-3">
+    // min-w-0: inside a dialog this is a grid item, which otherwise grows to
+    // fit the longest command and pushes every card past the dialog's edge.
+    <div className="min-w-0 space-y-3">
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
@@ -183,7 +185,7 @@ export function SSHAccessPanel({
           )}
         </div>
         {keyBasedEnabled ? (
-          <code className="block overflow-x-auto whitespace-nowrap rounded-md border border-brand-main-700 bg-black/35 px-3 py-2.5 font-mono text-xs text-brand-secondary-200 scrollbar-macos">
+          <code className="block break-all rounded-md border border-brand-main-700 bg-black/35 px-3 py-2.5 font-mono text-xs text-brand-secondary-200 scrollbar-macos">
             {connStr}
           </code>
         ) : (
@@ -270,7 +272,7 @@ export function SSHAccessPanel({
               }
               className="group flex w-full items-center gap-2 rounded-md border border-brand-secondary-500/20 bg-brand-main-950/35 px-3 py-2 text-left font-mono text-xs text-brand-secondary-50/90 transition-colors hover:border-brand-secondary-300/40"
             >
-              <span className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap scrollbar-macos">
+              <span className="min-w-0 flex-1 break-all">
                 {createdCommand}
               </span>
               <Iconify.Icon
@@ -287,7 +289,7 @@ export function SSHAccessPanel({
                 className="group mt-2 flex w-full items-center gap-2 rounded-md border border-brand-secondary-500/20 bg-brand-main-950/35 px-3 py-2 text-left font-mono text-xs text-brand-secondary-50/90 transition-colors hover:border-brand-secondary-300/40"
               >
                 <span className="text-brand-secondary-200/55">Token</span>
-                <span className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap scrollbar-macos">
+                <span className="min-w-0 flex-1 break-all">
                   {createdToken}
                 </span>
                 <Iconify.Icon
