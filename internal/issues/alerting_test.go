@@ -53,8 +53,10 @@ func TestSpikeAlertMatchesTheListRule(t *testing.T) {
 }
 
 func TestNotificationText(t *testing.T) {
+	testAPIKey := "sk-" + strings.Repeat("x", 48)
+	in := "auth failed for key " + testAPIKey + "\nfrom 10.1.2.3, call +1 415 555 0100"
 	out := NotificationText(in)
-	for _, leak := range []string{"sk-proj-AAAA", "10.1.2.3", "415 555 0100", "\n"} {
+	for _, leak := range []string{testAPIKey, "10.1.2.3", "415 555 0100", "\n"} {
 		if strings.Contains(out, leak) {
 			t.Fatalf("%q kept %q", out, leak)
 		}
