@@ -790,6 +790,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	entryaccess.LogMode()
 	if managedGateway {
 		ctx = entryaccess.WithAuthorizationDB(ctx, retentionPolicyDB)
+		// Learn which organizations enforce before the first request, and
+		// keep the list fresh. One bounded read here; it never blocks
+		// startup for longer, and readiness does not depend on it.
+		entryaccess.WatchEnforcingOrganizations(ctx, retentionPolicyDB)
 	}
 
 	// Owner-managed policy is read from shared platform metadata. Each request

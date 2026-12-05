@@ -39,32 +39,35 @@ func strongest(floor, org Mode) Mode {
 }
 
 const (
-	// One caller waits this long for a cold organization lookup. It is kept
-	// well under the callers' own one-second lookup contexts.
+	// One caller waits this long for a cold organization lookup, host
+	// resolution included. It is kept well under the callers' own one-second
+	// lookup contexts.
 	defaultModeBudget = 500 * time.Millisecond
 	// The read for a server-resolved target may outlast the caller that
 	// started it. Otherwise a store that answers in 600 ms would never fill
 	// the cache, and a cold enforcing organization would stay at the floor
-	// for as long as the store stayed that slow. Host-keyed reads get no such
+	// for as long as the store stayed that slow. Host lookups get no such
 	// allowance: their timeout is what pauses lookups on that branch.
 	defaultModeReadBudget = 2 * time.Second
 	// A failed lookup is not retried for this long, so an outage costs one
 	// wait per target rather than one per request.
 	modeRetryAfter = 5 * time.Second
-	// Targets are server-resolved and few. Host-keyed lookups are driven by
-	// the Host header, so they get their own smaller pool and can never
-	// starve a server-resolved target's lookup.
-	maxModeLoads         = 256
-	maxResolverModeLoads = 64
-	maxModeEntries       = 4096
+	// Targets are server-resolved and few. Host lookups are driven by the
+	// Host header, so they get their own smaller pool and their own map, and
+	// can never starve or evict a server-resolved target's entry.
+	maxModeLoads   = 256
+	maxHostLoads   = 64
+	maxModeEntries = 4096
+	maxHostEntries = 4096
 )
 
-// modeKey never contains request data other than the resolver's cache
-// discriminator, and that only when the target has no instance yet.
+// modeKey is a server-resolved target on one pool. It never contains request
+// data: a request that arrives with only a host is first resolved to its
+// target (see resolveHost) and then looked up under that target's key, the
+// same entry every other path to the instance uses.
 type modeKey struct {
-	db          *sqlx.DB
-	target      Target
-	resolverKey string
+	db     *sqlx.DB
+	target Target
 }
 
 type modeEntry struct {
@@ -81,6 +84,40 @@ type modeFlight struct {
 	entry modeEntry
 }
 
+// hostKey is a normalized host on one pool. The map it indexes holds hits
+// only (hosts that name an instance), so its size is bounded by the number
+// of real instance hosts, not by what a client can type into a Host header.
+type hostKey struct {
+	db  *sqlx.DB
+	key string
+}
+
+type hostEntry struct {
+	target  Target
+	expires time.Time
+	// retryAt is set when a refresh failed: the mapping is kept, and the
+	// next refresh is not attempted before.
+	retryAt time.Time
+}
+
+type hostState int
+
+const (
+	// hostUndetermined: the lookup could not be run or did not answer in
+	// time. Nothing is known about the host.
+	hostUndetermined hostState = iota
+	// hostFound: the host names this instance.
+	hostFound
+	// hostNone: the lookup answered, and the host names no instance.
+	hostNone
+)
+
+type hostFlight struct {
+	done   chan struct{}
+	target Target
+	state  hostState
+}
+
 type modeNoteKey struct {
 	db   *sqlx.DB
 	kind string
@@ -91,28 +128,55 @@ type modeNoteKey struct {
 type scope struct {
 	mode                       Mode
 	organizationID, instanceID string
+	// undetermined: the request named only a host, the host could not be
+	// resolved in time, and at least one organization enforces. The mode is
+	// Enforce and the request must be answered as unavailable.
+	undetermined bool
 }
 
 // resolveMode returns the effective mode for a target, and what the lookup
 // learned about it. Only a shadow floor needs the organization's setting: off
 // is the kill switch and enforce is already the maximum.
 //
-// Failure handling is asymmetric on purpose. A last known "enforce" is never
-// downgraded by a failed or skipped read; only a successful read can lower it.
-// With nothing known, a failure inherits the floor, so a database blip cannot
-// deny anyone while no organization enforces.
+// An organization on the enforcing list (see enforcing.go) is enforce without
+// any per-organization read, whatever the cache holds. For the rest, failure
+// handling is asymmetric on purpose. A last known "enforce" is never
+// downgraded by a failed or skipped read; only a successful read can lower
+// it. With nothing known, a failure inherits the floor, so a database blip
+// cannot deny anyone while no organization enforces.
 func (c *checker) resolveMode(ctx context.Context, db *sqlx.DB, target Target, resolver targetResolver, useResolver bool, floor Mode) scope {
 	known := scope{mode: floor, organizationID: target.OrganizationID, instanceID: target.InstanceID}
 	if floor != Shadow || db == nil {
 		return known
 	}
-	if target.InstanceID == "" && target.OrganizationID == "" && !useResolver {
+	// One budget covers the host lookup and the organization read.
+	timer := time.NewTimer(c.modeBudget)
+	defer timer.Stop()
+	if useResolver {
+		resolved, state := c.resolveHost(ctx, db, resolver, timer.C)
+		switch state {
+		case hostNone:
+			return known // No instance, so no organization to ask about.
+		case hostUndetermined:
+			if c.anyEnforcing() {
+				// Admitting at the floor here would let a caller who keeps
+				// host lookups busy or slow stay in shadow on an enforcing
+				// organization's instance. While nobody enforces, nothing
+				// changes: the floor applies as before.
+				return scope{mode: strongest(floor, Enforce), undetermined: true}
+			}
+			return known
+		}
+		target = resolved
+		known.organizationID, known.instanceID = target.OrganizationID, target.InstanceID
+	}
+	if target.InstanceID == "" && target.OrganizationID == "" {
 		return known // No target to ask about; enforce floors deny this later.
 	}
-	key := modeKey{db: db, target: target}
-	if useResolver {
-		key.resolverKey = resolver.key
+	if listed, ok := c.listedEnforcing(target, floor); ok {
+		return listed
 	}
+	key := modeKey{db: db, target: target}
 	apply := func(e modeEntry) scope {
 		s := scope{mode: strongest(floor, e.mode), organizationID: e.organizationID, instanceID: e.instanceID}
 		if s.organizationID == "" {
@@ -138,32 +202,18 @@ func (c *checker) resolveMode(ctx context.Context, db *sqlx.DB, target Target, r
 	}
 	flight := c.modeFlights[key]
 	if flight == nil {
-		limit, inFlight := maxModeLoads, c.modeLoads
-		if useResolver {
-			limit, inFlight = maxResolverModeLoads, c.resolverModeLoads
-			if now.Before(c.resolverModeSlowUntil[db]) {
-				c.mu.Unlock()
-				return fallback
-			}
-		}
-		if inFlight >= limit {
+		if c.modeLoads >= maxModeLoads {
 			c.mu.Unlock()
 			c.noteMode(db, "org_mode_lookup_saturated", fallback)
 			return fallback
 		}
 		flight = &modeFlight{done: make(chan struct{})}
 		c.modeFlights[key] = flight
-		if useResolver {
-			c.resolverModeLoads++
-		} else {
-			c.modeLoads++
-		}
-		go c.runModeLoad(ctx, key, flight, resolver, useResolver, entry, cached)
+		c.modeLoads++
+		go c.runModeLoad(ctx, key, flight, entry, cached)
 	}
 	c.mu.Unlock()
 
-	timer := time.NewTimer(c.modeBudget)
-	defer timer.Stop()
 	select {
 	case <-flight.done:
 		// On failure this is the last value read successfully, else an
@@ -175,41 +225,27 @@ func (c *checker) resolveMode(ctx context.Context, db *sqlx.DB, target Target, r
 	return fallback
 }
 
-func (c *checker) runModeLoad(ctx context.Context, key modeKey, flight *modeFlight, resolver targetResolver, useResolver bool, previous modeEntry, hadPrevious bool) {
+func (c *checker) runModeLoad(ctx context.Context, key modeKey, flight *modeFlight, previous modeEntry, hadPrevious bool) {
 	started := c.now()
 	// Detached from the caller: a cancelled first caller must not fail the
 	// lookup for everyone who joined it.
 	readBudget := c.modeReadBudget
-	if useResolver || readBudget < c.modeBudget {
+	if readBudget < c.modeBudget {
 		readBudget = c.modeBudget
 	}
 	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readBudget)
 	defer cancel()
-	target, err := key.target, error(nil)
-	definitive := false
-	if useResolver {
-		target, err = resolver.resolve(loadCtx)
-		// An unknown host is an answer, not an outage: there is no
-		// organization to ask about.
-		if errors.Is(err, sql.ErrNoRows) {
-			err, definitive = nil, true
-			target = Target{}
-		}
-	}
+	target := key.target
 	entry := modeEntry{organizationID: target.OrganizationID, instanceID: target.InstanceID}
-	if err == nil && !definitive {
-		entry.organizationID, entry.mode, err = c.loadMode(loadCtx, key.db, target)
-	}
+	var err error
+	entry.organizationID, entry.mode, err = c.loadMode(loadCtx, key.db, target)
 	if err != nil {
 		entry.mode = ""
 	}
-	slow := err != nil && loadCtx.Err() != nil
 	entry.expires = started.Add(sessionlive.MaxCacheTTL)
 
 	c.mu.Lock()
 	switch {
-	case err == nil && useResolver && entry.instanceID == "":
-		// Host-keyed misses are not stored: the key space is the Host header.
 	case err == nil:
 		c.storeMode(key, entry, started)
 	case hadPrevious:
@@ -217,24 +253,14 @@ func (c *checker) runModeLoad(ctx context.Context, key modeKey, flight *modeFlig
 		previous.retryAt = c.now().Add(modeRetryAfter)
 		c.storeMode(key, previous, started)
 		entry = previous
-	case !useResolver:
+	default:
 		// Nothing known: inherit the floor, and remember that briefly. The
 		// entry is expired, so it is never read as a fresh setting.
 		c.storeMode(key, modeEntry{organizationID: entry.organizationID, instanceID: entry.instanceID, retryAt: c.now().Add(modeRetryAfter)}, started)
 	}
-	if useResolver && slow {
-		// A hanging store must not add the budget to every request on the
-		// host-resolved branch. Only timeouts trip this, never a fast error
-		// that a crafted Host header could produce.
-		c.resolverModeSlowUntil[key.db] = c.now().Add(modeRetryAfter)
-	}
 	flight.entry = entry
 	delete(c.modeFlights, key)
-	if useResolver {
-		c.resolverModeLoads--
-	} else {
-		c.modeLoads--
-	}
+	c.modeLoads--
 	close(flight.done)
 	c.mu.Unlock()
 
@@ -245,6 +271,129 @@ func (c *checker) runModeLoad(ctx context.Context, key modeKey, flight *modeFlig
 		}
 		c.noteMode(key.db, kind, scope{mode: entry.mode, organizationID: entry.organizationID, instanceID: entry.instanceID})
 	}
+}
+
+// resolveHost turns the resolver's host into the instance it names, from the
+// server's own configuration. A known mapping is used at once, fresh or not:
+// which instance a host names almost never changes, so an expired mapping is
+// refreshed in the background and kept if the refresh fails. Forgetting it on
+// a failure would let anyone who can slow host lookups down push a known
+// instance back to "unknown". Only an answer replaces or removes a mapping.
+//
+// An unknown host waits for the lookup within the caller's budget. Lookups
+// are coalesced per host, capped, and paused after a timeout, so the Host
+// header cannot buy unbounded database work.
+func (c *checker) resolveHost(ctx context.Context, db *sqlx.DB, resolver targetResolver, budget <-chan time.Time) (Target, hostState) {
+	key := hostKey{db: db, key: resolver.key}
+	c.mu.Lock()
+	now := c.now()
+	entry, cached := c.hosts[key]
+	if cached && now.Before(entry.expires) {
+		c.mu.Unlock()
+		return entry.target, hostFound
+	}
+	flight := c.hostFlights[key]
+	saturated := false
+	if flight == nil && !now.Before(entry.retryAt) && !now.Before(c.resolverModeSlowUntil[db]) {
+		if c.hostLoads < maxHostLoads {
+			flight = &hostFlight{done: make(chan struct{})}
+			c.hostFlights[key] = flight
+			c.hostLoads++
+			go c.runHostLoad(ctx, key, flight, resolver, entry, cached)
+		} else {
+			saturated = true
+		}
+	}
+	c.mu.Unlock()
+	if saturated {
+		c.noteMode(db, "host_lookup_saturated", scope{})
+	}
+	if cached {
+		return entry.target, hostFound
+	}
+	if flight == nil {
+		return Target{}, hostUndetermined
+	}
+	select {
+	case <-flight.done:
+		return flight.target, flight.state
+	case <-budget:
+	case <-ctx.Done():
+	}
+	return Target{}, hostUndetermined
+}
+
+func (c *checker) runHostLoad(ctx context.Context, key hostKey, flight *hostFlight, resolver targetResolver, previous hostEntry, hadPrevious bool) {
+	started := c.now()
+	// Detached from the caller, like the organization read.
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.modeBudget)
+	defer cancel()
+	target, err := resolver.resolve(loadCtx)
+	state := hostFound
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		// An unknown host is an answer, not an outage.
+		state, target, err = hostNone, Target{}, nil
+	case err != nil:
+		state, target = hostUndetermined, Target{}
+	case target.InstanceID == "":
+		state, target = hostNone, Target{}
+	}
+	slow := err != nil && loadCtx.Err() != nil
+
+	c.mu.Lock()
+	switch state {
+	case hostFound:
+		c.storeHost(key, hostEntry{target: target, expires: started.Add(sessionlive.MaxCacheTTL)}, started)
+	case hostNone:
+		// Misses are not stored: their key space is the Host header.
+		delete(c.hosts, key)
+	case hostUndetermined:
+		if hadPrevious {
+			previous.retryAt = c.now().Add(modeRetryAfter)
+			c.hosts[key] = previous
+			target, state = previous.target, hostFound
+		}
+	}
+	if slow {
+		// A hanging store must not add the budget to every request on the
+		// host-resolved branch. Only timeouts trip this, never a fast error
+		// that a crafted Host header could produce.
+		c.resolverModeSlowUntil[key.db] = c.now().Add(modeRetryAfter)
+	}
+	flight.target, flight.state = target, state
+	delete(c.hostFlights, key)
+	c.hostLoads--
+	close(flight.done)
+	c.mu.Unlock()
+
+	if err != nil {
+		kind := "host_lookup_failed"
+		if hadPrevious {
+			kind = "host_lookup_failed_kept_last"
+		}
+		c.noteMode(key.db, kind, scope{organizationID: target.OrganizationID, instanceID: target.InstanceID})
+	}
+}
+
+// storeHost bounds the host map. It never touches the mode cache: whatever a
+// client does with the Host header, a server-resolved organization's entry
+// stays where it is. Callers hold c.mu.
+func (c *checker) storeHost(key hostKey, entry hostEntry, now time.Time) {
+	if _, present := c.hosts[key]; !present && len(c.hosts) >= maxHostEntries {
+		for k, v := range c.hosts {
+			if !now.Before(v.expires) && !now.Before(v.retryAt) {
+				delete(c.hosts, k)
+			}
+		}
+		for k := range c.hosts {
+			if len(c.hosts) < maxHostEntries {
+				break
+			}
+			delete(c.hosts, k)
+		}
+	}
+	c.hosts[key] = entry
 }
 
 // storeMode bounds the mode cache. Entries that keep a last known "enforce"
@@ -272,6 +421,8 @@ func (c *checker) storeMode(key modeKey, entry modeEntry, now time.Time) {
 	c.modes[key] = entry
 }
 
+const modeNotePeriod = sessionlive.MaxCacheTTL
+
 // noteMode logs a mode lookup problem at most once per cache period per pool
 // and kind. It never goes through c.warn, whose budget belongs to denials.
 func (c *checker) noteMode(db *sqlx.DB, kind string, s scope) {
@@ -282,7 +433,7 @@ func (c *checker) noteMode(db *sqlx.DB, kind string, s scope) {
 		c.mu.Unlock()
 		return
 	}
-	c.modeNotes[key] = now.Add(sessionlive.MaxCacheTTL)
+	c.modeNotes[key] = now.Add(modeNotePeriod)
 	c.mu.Unlock()
 	c.note("access entry: organization mode unavailable", "kind", kind, "organization_id", s.organizationID, "instance_id", s.instanceID, "using_mode", string(s.mode))
 }

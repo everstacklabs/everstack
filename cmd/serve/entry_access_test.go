@@ -107,7 +107,7 @@ func TestRejectedLocalCookiePreservesPrivateControlsTarget(t *testing.T) {
 	called := false
 	cookieSessionAuthMiddleware(func() *sqlx.DB { return db }, func() *sqlx.DB { return db })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
-		if entryaccess.Allowed(r.Context(), db, "22222222-2222-2222-2222-222222222222", entryaccess.FromContext(r.Context()), "local-cookie-target") {
+		if entryaccess.Decide(r.Context(), db, "22222222-2222-2222-2222-222222222222", entryaccess.FromContext(r.Context()), "local-cookie-target").Allowed {
 			t.Fatal("excluded local cookie admitted")
 		}
 		if _, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
