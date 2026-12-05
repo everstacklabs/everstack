@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/enterprise"
-	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +12,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
@@ -824,6 +824,24 @@ func (i *APIKeyConnectInterceptor) errorWithCorrelation(code connect.Code, err e
 	return connErr
 }
 
+func (i *APIKeyConnectInterceptor) authorizeProcedure(ctx context.Context, procedure string) error {
+	if err := orgAdminWriteAllowed(ctx, procedure); err != nil {
+		return err
+	}
+	permission, ok := surfaceauth.AccessFor(procedure)
+	if !ok {
+		procedure, permission = "unclassified procedure", "unclassified"
+	}
+	err := entryaccess.CheckPermission(ctx, i.entryDB, procedure, permission)
+	if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+		return connect.NewError(connect.CodeUnavailable, err)
+	}
+	if err != nil {
+		return connect.NewError(connect.CodePermissionDenied, err)
+	}
+	return nil
+}
+
 // WrapUnary implements connect.Interceptor for unary RPCs.
 func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -836,7 +854,7 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		if err != nil {
 			return nil, err
 		}
-		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+		if err := i.authorizeProcedure(newCtx, proc); err != nil {
 			return nil, err
 		}
 		ctx = newCtx
@@ -879,7 +897,7 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 		if err != nil {
 			return err
 		}
-		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+		if err := i.authorizeProcedure(newCtx, proc); err != nil {
 			return err
 		}
 		return next(newCtx, conn)
@@ -909,7 +927,7 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 		if err != nil {
 			return err
 		}
-		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+		if err := i.authorizeProcedure(newCtx, proc); err != nil {
 			return err
 		}
 

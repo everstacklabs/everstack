@@ -9,6 +9,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/retention"
 )
@@ -46,16 +47,19 @@ func NewHandlers(store *Store, sharedMode bool, adkCapable bool) *Handlers {
 // gateway-transcoded RPC is swallowed and 404s. /api/* has no such catch-all,
 // mirroring how /mcp and /api/v1/storage/* avoid the same collision.
 func (h *Handlers) Mount(r Router) {
-	r.HandleFunc("/api/interop/a2a/published", h.dashboardOnly(jsonWrites(h.publishedList)))
-	r.HandleFunc("/api/interop/a2a/published/{agentId}", h.dashboardOnly(jsonWrites(h.publishedSet)))
-	r.HandleFunc("/api/interop/mcp/tools", h.dashboardOnly(jsonWrites(h.toolSettings)))
-	r.HandleFunc("/api/interop/mcp/tools/{tool}", h.dashboardOnly(jsonWrites(h.toolSet)))
-	r.HandleFunc("/api/interop/remotes", h.dashboardOnly(jsonWrites(h.remotes)))
-	r.HandleFunc("/api/interop/remotes/{id}", h.dashboardOnly(jsonWrites(h.remoteDelete)))
-	r.HandleFunc("/api/interop/adk/status", h.dashboardOnly(jsonWrites(h.adkStatus)))
-	r.HandleFunc("/api/interop/runs", h.dashboardOnly(jsonWrites(h.externalRuns)))
-	r.HandleFunc("/api/interop/runs/{id}", h.dashboardOnly(jsonWrites(h.externalRun)))
-	r.HandleFunc("/api/interop/runs/{id}/{action}", h.dashboardOnly(jsonWrites(h.externalRunAction)))
+	route := func(template, read, write string, handler http.HandlerFunc) {
+		r.HandleFunc(template, h.dashboardOnly(template, read, write, jsonWrites(handler)))
+	}
+	route("/api/interop/a2a/published", "a2a.view", "", h.publishedList)
+	route("/api/interop/a2a/published/{agentId}", "", "a2a.write", h.publishedSet)
+	route("/api/interop/mcp/tools", "mcp.view", "", h.toolSettings)
+	route("/api/interop/mcp/tools/{tool}", "", "mcp.write", h.toolSet)
+	route("/api/interop/remotes", "a2a.view", "a2a.write", h.remotes)
+	route("/api/interop/remotes/{id}", "", "a2a.delete", h.remoteDelete)
+	route("/api/interop/adk/status", "agents.read", "", h.adkStatus)
+	route("/api/interop/runs", "agents.view", "agents.write", h.externalRuns)
+	route("/api/interop/runs/{id}", "agents.read", "", h.externalRun)
+	route("/api/interop/runs/{id}/{action}", "", "agents.write", h.externalRunAction)
 	// No adk/enabled route: ADK is a universal capability - not gated, no off-switch.
 }
 
@@ -275,10 +279,21 @@ func (h *Handlers) adkStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handlers) dashboardOnly(next http.HandlerFunc) http.HandlerFunc {
+func (h *Handlers) dashboardOnly(template, read, write string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !contextkeys.IsDashboardUser(r.Context()) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		need := write
+		if r.Method == http.MethodGet {
+			need = read
+		}
+		if need == "" {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if !entryaccess.PermitHTTP(w, r, nil, template, need) {
 			return
 		}
 		next(w, r)

@@ -5,6 +5,7 @@ import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanstackDevtools } from '@tanstack/react-devtools'
 import type { QueryClient } from '@tanstack/react-query'
 import { MainLayout } from '@/components/layout/main-layout'
+import { PageAccess } from '@/components/auth/page-access'
 import { AuthGuard } from '@/components/auth'
 import { Toaster } from '@everstack/ui/components'
 import { ReactQueryDevtoolsPanel } from '@tanstack/react-query-devtools'
@@ -97,7 +98,7 @@ function RootComponent() {
           >
             <FeatureProvider availableFeatures={data?.availableFeatures}>
               <MainLayout>
-                <Outlet />
+                <PageAccess pathname={location.pathname}><Outlet /></PageAccess>
                 <Toaster richColors />
               </MainLayout>
             </FeatureProvider>
