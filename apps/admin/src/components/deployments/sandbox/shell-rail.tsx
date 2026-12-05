@@ -78,7 +78,7 @@ export function ShellRail({ sandboxId, sessions, open, activeId, unread, onSelec
               <Tooltip
                 side="right"
                 content={
-                  <span className="block max-w-56 py-0.5 text-left">
+                  <span className="block max-w-60 px-2.5 py-1.5 text-left text-xs leading-5 text-pretty">
                     <span className="flex items-baseline gap-2">
                       <span className="font-medium">{label}</span>
                       {since && <span className="opacity-70">{since}</span>}
