@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -32,11 +31,6 @@ var ErrShellWSUnavailable = errors.New("shell WebSocket unavailable")
 // osGetenv is the indirection target envValue routes through. Pulled
 // out so tests can monkey-patch envValue without touching this name.
 var osGetenv = os.Getenv
-
-// shellWSPort is the in-guest HTTP listener port. Hardcoded in
-// lockstep with cmd/sandbox-agent/main.go's httpListenPort — they
-// must stay in sync. Phase 4 has the same coupling for /health.
-const shellWSPort = 8080
 
 // shellWSPath is the WebSocket-upgrade endpoint on the agent.
 const shellWSPath = "/shell"
@@ -98,7 +92,7 @@ func OpenShellViaWS(ctx context.Context, guestIP, token string, params ShellOpen
 	if guestIP == "" {
 		return nil, ShellOpenResult{}, errors.New("OpenShellViaWS: empty guestIP")
 	}
-	url := fmt.Sprintf("ws://%s:%d%s", guestIP, shellWSPort, shellWSPath)
+	address := net.JoinHostPort(guestIP, guestAgentHTTPPort)
 
 	// 30s handshake budget matches the vsock OpenShell path. Long
 	// enough for cold tmux session create + attach; tight enough that
@@ -107,18 +101,9 @@ func OpenShellViaWS(ctx context.Context, guestIP, token string, params ShellOpen
 	dialCtx, dialCancel := context.WithTimeout(ctx, 30*time.Second)
 	defer dialCancel()
 
-	dialOpts := &websocket.DialOptions{
-		HTTPClient: &http.Client{Timeout: 30 * time.Second},
-	}
-	// Per-VM bearer token on the WS handshake — same auth the guest requires on
-	// every :8080 endpoint except /health. Without it a co-resident guest could
-	// open a shell into this VM.
-	if token != "" {
-		dialOpts.HTTPHeader = http.Header{"Authorization": {"Bearer " + token}}
-	}
-	c, _, err := websocket.Dial(dialCtx, url, dialOpts)
+	c, _, err := dialGuestAgentWS(dialCtx, address, shellWSPath, "", token)
 	if err != nil {
-		return nil, ShellOpenResult{}, fmt.Errorf("%w: ws dial %s: %v", ErrShellWSUnavailable, url, err)
+		return nil, ShellOpenResult{}, fmt.Errorf("%w: ws dial %s%s: %v", ErrShellWSUnavailable, address, shellWSPath, err)
 	}
 
 	// Init handshake. Encode params and send as TEXT.

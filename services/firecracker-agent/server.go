@@ -1,19 +1,24 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"golang.org/x/sync/semaphore"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -547,6 +552,120 @@ func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMess
 	return stream.Send(&fcpb.ShellServerMessage{
 		Msg: &fcpb.ShellServerMessage_Exit{Exit: &fcpb.ShellExit{Code: 0}},
 	})
+}
+
+// PortForward relays a single app connection without opening a host-side port.
+func (s *AgentServer) PortForward(stream fcpb.FirecrackerAgent_PortForwardServer) error {
+	return servePortForward(stream, s.backend.OpenPortForward)
+}
+
+func servePortForward(stream fcpb.FirecrackerAgent_PortForwardServer, open func(context.Context, string, int) (net.Conn, error)) error {
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	init := first.GetInit()
+	if init == nil || init.SandboxId == "" || init.Port == 0 || init.Port > 65535 || init.Port == 8080 {
+		return status.Error(codes.InvalidArgument, "expected sandbox ID and an allowed port in init")
+	}
+
+	ctx := stream.Context()
+	conn, err := open(ctx, init.SandboxId, int(init.Port))
+	if err != nil {
+		var notListening *sandbox.PortNotListeningError
+		switch {
+		case errors.Is(err, firecracker.ErrPortForwardNoGuestIP):
+			return status.Error(codes.FailedPrecondition, err.Error())
+		case errors.Is(err, firecracker.ErrPortForwardOldGuest):
+			return status.Error(codes.Unimplemented, err.Error())
+		case errors.As(err, &notListening):
+			st := status.New(codes.Unavailable, notListening.Error())
+			if detailed, detailErr := st.WithDetails(&errdetails.ErrorInfo{Reason: sandbox.PortNotListeningReason}); detailErr == nil {
+				st = detailed
+			}
+			return st.Err()
+		default:
+			return err
+		}
+	}
+	defer conn.Close()
+	if err := stream.Send(&fcpb.PortForwardServerMessage{
+		Msg: &fcpb.PortForwardServerMessage_Ready{Ready: &fcpb.Empty{}},
+	}); err != nil {
+		return err
+	}
+
+	var toGuest, fromGuest atomic.Int64
+	defer func() {
+		logger.WithFields("sandbox_id", init.SandboxId, "port", init.Port,
+			"bytes_to_guest", toGuest.Load(), "bytes_from_guest", fromGuest.Load()).
+			Debug("firecracker: port forward closed")
+	}()
+
+	done := make(chan error, 2)
+	go func() { done <- receivePortForward(stream, conn, &toGuest) }()
+	go func() { done <- sendPortForward(stream, conn, &fromGuest) }()
+
+	// Returning ends the RPC and unblocks any pending Send or Recv. Waiting
+	// for the other direction first could hold the stream open indefinitely.
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return status.FromContextError(ctx.Err()).Err()
+	}
+}
+
+func receivePortForward(stream fcpb.FirecrackerAgent_PortForwardServer, conn net.Conn, transferred *atomic.Int64) error {
+	for {
+		msg, err := stream.Recv()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		switch frame := msg.Msg.(type) {
+		case *fcpb.PortForwardClientMessage_Data:
+			data := frame.Data.GetData()
+			if len(data) > sandbox.PortForwardMaxFrameSize {
+				return status.Error(codes.InvalidArgument, "port forward frame exceeds 32 KiB")
+			}
+			n, err := conn.Write(data)
+			transferred.Add(int64(n))
+			if err != nil {
+				return status.Error(codes.Unavailable, "guest port connection interrupted")
+			}
+		case *fcpb.PortForwardClientMessage_Close:
+			return nil
+		default:
+			return status.Error(codes.InvalidArgument, "unexpected port forward message")
+		}
+	}
+}
+
+func sendPortForward(stream fcpb.FirecrackerAgent_PortForwardServer, conn net.Conn, transferred *atomic.Int64) error {
+	buf := make([]byte, sandbox.PortForwardMaxFrameSize)
+	for {
+		n, err := conn.Read(buf)
+		if n > 0 {
+			if sendErr := stream.Send(&fcpb.PortForwardServerMessage{
+				Msg: &fcpb.PortForwardServerMessage_Data{Data: &fcpb.PortForwardData{Data: bytes.Clone(buf[:n])}},
+			}); sendErr != nil {
+				return sendErr
+			}
+			transferred.Add(int64(n))
+		}
+		if err != nil {
+			closeFrame := &fcpb.PortForwardClose{}
+			if !errors.Is(err, io.EOF) {
+				closeFrame.Error = "guest port connection interrupted"
+			}
+			return stream.Send(&fcpb.PortForwardServerMessage{
+				Msg: &fcpb.PortForwardServerMessage_Close{Close: closeFrame},
+			})
+		}
+	}
 }
 
 // ListSessions enumerates persistent shell sessions inside a sandbox.

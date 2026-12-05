@@ -7,7 +7,7 @@ import { replayBlock } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import { getSandboxPreviewUrl, type SandboxInstance } from '@/server/sandbox'
 import { CONSOLE_META, CONSOLE_SECONDARY, ConsolePanelHeader } from './console-panel'
-import { isLocalOnly, useDetectedPorts, useExposePort, useSandboxPorts } from './ports-tab'
+import { LOCALHOST_PREVIEW_HINT, canSuggestPreviewPort, comparePreviewPorts, isLocalPreviewPort, useDetectedPorts, useExposePort, useSandboxPorts } from './ports-tab'
 
 const { Button, Input, Tooltip, TooltipProvider } = ui
 
@@ -25,12 +25,12 @@ export function ServerPreview({ instance, initialPort, onClose }: { instance: Sa
   const exposed = useSandboxPorts(instance.sessionId)
   const expose = useExposePort(instance.sessionId)
 
-  const exposedPorts = (exposed.data ?? []).filter((p) => isTcp(p.protocol)).map((p) => p.port)
-  const tcp = (detected ?? []).filter((p) => p.port > 0 && isTcp(p.protocol))
-  // Only listeners reachable from outside the sandbox can be previewed.
-  const listening = tcp.filter((p) => !isLocalOnly(p.address))
-  const localOnly = tcp.find((p) => isLocalOnly(p.address))
-  const ports = [...new Set([...listening.map((p) => p.port), ...exposedPorts])].sort((a, b) => a - b)
+  const exposedPorts = (exposed.data ?? [])
+    .filter((p) => isTcp(p.protocol))
+    .map((p) => p.port)
+    .sort(comparePreviewPorts)
+  const listening = (detected ?? []).filter((p) => p.port > 0 && isTcp(p.protocol))
+  const ports = [...new Set([...listening.map((p) => p.port), ...exposedPorts])].sort(comparePreviewPorts)
 
   const open = useMutation({
     mutationFn: async (target: number) => {
@@ -52,7 +52,9 @@ export function ServerPreview({ instance, initialPort, onClose }: { instance: Sa
   useEffect(() => {
     if (autoOpened.current || exposed.isLoading) return
     autoOpened.current = true
-    const target = initialPort && exposedPorts.includes(initialPort) ? initialPort : initialPort ? undefined : exposedPorts[0]
+    const target = initialPort === undefined
+      ? exposedPorts.find(canSuggestPreviewPort)
+      : exposedPorts.find((candidate) => candidate === initialPort)
     if (target) open.mutate(target)
   }, [exposed.isLoading]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -62,8 +64,9 @@ export function ServerPreview({ instance, initialPort, onClose }: { instance: Sa
   }
 
   const live = url && !choosing
-  // What the port field starts with: the port asked for, else the first one listening.
-  const suggested = initialPort ?? ports[0]
+  const suggested = initialPort ?? ports.find(canSuggestPreviewPort)
+  const notePort = live ? port : suggested
+  const showLocalhostHint = notePort !== undefined && isLocalPreviewPort(listening, notePort)
   const opening = open.isPending
   return (
     <section aria-label="Server preview" className="flex h-full min-h-0 flex-col">
@@ -92,27 +95,29 @@ export function ServerPreview({ instance, initialPort, onClose }: { instance: Sa
       </ConsolePanelHeader>
 
       {live ? (
-        <iframe
-          {...replayBlock}
-          key={revision}
-          src={url.href}
-          title="Running sandbox server"
-          sandbox="allow-scripts allow-same-origin allow-forms"
-          referrerPolicy="no-referrer"
-          className="min-h-0 w-full flex-1 border-0 bg-white"
-        />
+        <>
+          {showLocalhostHint && <p className={cn('px-4 py-1.5 text-xs', CONSOLE_META)}>{LOCALHOST_PREVIEW_HINT}</p>}
+          <iframe
+            {...replayBlock}
+            key={revision}
+            src={url.href}
+            title="Running sandbox server"
+            sandbox="allow-scripts allow-same-origin allow-forms"
+            referrerPolicy="no-referrer"
+            className="min-h-0 w-full flex-1 border-0 bg-white"
+          />
+        </>
       ) : (
         <div className="scrollbar-macos min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
           <div className="space-y-1">
             <p className="text-sm font-medium text-brand-main-50">Preview a running server</p>
             <p className={cn('text-[13px] leading-5', CONSOLE_SECONDARY)}>
-              {suggested
+              {suggested && listening.some((listener) => listener.port === suggested)
                 ? `Port ${suggested} is listening. It opens here on its own address.`
                 : 'Enter the port your server listens on. It opens here on its own address.'}
             </p>
           </div>
 
-          {/* The port arrives filled in from what is listening; the form is never blank at rest. */}
           <form key={suggested} onSubmit={submit} className="space-y-1.5">
             <label htmlFor="preview-port" className={cn('block text-xs', CONSOLE_META)}>Port</label>
             <div className="flex items-center gap-2">
@@ -124,17 +129,14 @@ export function ServerPreview({ instance, initialPort, onClose }: { instance: Sa
             </div>
           </form>
 
-          {ports.length === 0 && localOnly ? (
-            <p className={cn('text-[13px] leading-5', CONSOLE_SECONDARY)}>
-              Port {localOnly.port} is listening on localhost only, so the preview can't reach it. Restart it on all interfaces, for example with{' '}
-              <code className="rounded-sm bg-[var(--es-hover)] px-1 py-0.5 font-mono text-xs text-brand-main-50">--host 0.0.0.0</code>.
-            </p>
-          ) : ports.length === 0 ? (
+          {showLocalhostHint && <p className={cn('text-xs', CONSOLE_META)}>{LOCALHOST_PREVIEW_HINT}</p>}
+
+          {ports.length === 0 ? (
             <p className={cn('text-[13px] leading-5', CONSOLE_SECONDARY)}>
               Nothing is listening yet. Start a server in the shell, for example{' '}
               <code className="rounded-sm bg-[var(--es-hover)] px-1 py-0.5 font-mono text-xs text-brand-main-50">python3 -m http.server 8000</code>, and its port shows up here.
             </p>
-          ) : ports.length > 1 && (
+          ) : (ports.length > 1 || ports[0] !== suggested) && (
             <div className="space-y-1.5">
               <p className={cn('text-xs', CONSOLE_META)}>Listening now</p>
               <ul className="-mx-2 flex flex-col gap-0.5">
@@ -150,6 +152,7 @@ export function ServerPreview({ instance, initialPort, onClose }: { instance: Sa
                       >
                         <span className="font-mono tabular-nums text-brand-main-50">{value}</span>
                         {process && <span {...replayBlock} className={cn('truncate', CONSOLE_META)}>{process}</span>}
+                        {isLocalPreviewPort(listening, value) && <span className={cn('text-xs', CONSOLE_META)} title={LOCALHOST_PREVIEW_HINT}>localhost</span>}
                         <span className={cn('ml-auto flex shrink-0 items-center gap-1 text-xs group-hover/row:text-brand-main-50', CONSOLE_META)}>
                           Open preview
                           <Iconify.Icon icon="lucide:arrow-right" className="size-3.5" />

@@ -2891,6 +2891,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if err != nil {
 				logger.WithError(err).Error("gateway: failed to create")
 			} else {
+				gw.Proxy().SetPortDialer(sandboxMgr.PortDialer())
 				if pausedTenants != nil {
 					gw.SetTenantActiveFn(pausedTenants.ActiveFn())
 				}

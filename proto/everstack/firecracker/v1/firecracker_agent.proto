@@ -68,6 +68,10 @@ service FirecrackerAgent {
   // bytes and a terminal ShellExit frame.
   rpc Shell(stream ShellClientMessage) returns (stream ShellServerMessage);
 
+  // PortForward connects to a TCP listener inside a running sandbox.
+  // The client sends init first and waits for ready before sending data.
+  rpc PortForward(stream PortForwardClientMessage) returns (stream PortForwardServerMessage);
+
   // Snapshot streams a tar.gz of a directory inside the microVM. The agent
   // pipes `tar -czf - <path>` directly into the gRPC stream — the full
   // archive never lives in memory on either side. The non-streaming
@@ -603,4 +607,36 @@ message ImportFilesystemChunk {
  int64 size_bytes = 3;
  string sha256 = 4;
  bytes data = 5;
+}
+
+// --- Sandbox Port Forwarding ---
+
+message PortForwardInit {
+  string sandbox_id = 1;
+  uint32 port = 2;
+}
+
+message PortForwardData {
+  // Each frame carries at most 32 KiB.
+  bytes data = 1;
+}
+
+message PortForwardClose {
+  string error = 1;
+}
+
+message PortForwardClientMessage {
+  oneof msg {
+    PortForwardInit init = 1;
+    PortForwardData data = 2;
+    Empty close = 3;
+  }
+}
+
+message PortForwardServerMessage {
+  oneof msg {
+    Empty ready = 1;
+    PortForwardData data = 2;
+    PortForwardClose close = 3;
+  }
 }

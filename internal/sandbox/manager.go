@@ -4928,6 +4928,12 @@ func (m *SandboxManager) DetectListeningPorts(ctx context.Context, sessionID str
 	return ports, err
 }
 
+// PortDialer returns the backend's optional preview tunnel capability.
+func (m *SandboxManager) PortDialer() PortDialer {
+	dialer, _ := m.backend.(PortDialer)
+	return dialer
+}
+
 // LookupPortMapping looks up an active port mapping by subdomain.
 // Used by the reverse proxy to route incoming requests.
 func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string) (*PortMapping, error) {

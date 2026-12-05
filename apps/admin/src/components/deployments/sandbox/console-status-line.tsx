@@ -5,7 +5,7 @@ import { useSandboxStatsStream } from '@/hooks/deployments/use-sandbox'
 import { type SandboxInstance } from '@/server/sandbox'
 import { cn } from '@/lib/utils'
 import { CONSOLE_META, CONSOLE_SECONDARY } from './console-panel'
-import { isLocalOnly, useDetectedPorts } from './ports-tab'
+import { LOCALHOST_PREVIEW_HINT, canSuggestPreviewPort, comparePreviewPorts, isLocalPreviewPort, useDetectedPorts } from './ports-tab'
 import { ShellIdleWarning } from './shell-idle-warning'
 import { autoStopMinutes, costWords, idleWords, keptByAgent, phaseLabel, sandboxPhase } from './sandbox-model'
 import { useSandboxBilled } from './use-sandbox-billed'
@@ -68,10 +68,12 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShel
   const { latestStats, stats, start, stop } = useSandboxStatsStream(instance.sessionId)
   useEffect(() => { start(); return stop }, [start, stop])
   const { data: detected } = useDetectedPorts(instance.sessionId)
-  const listening = detected?.filter(item => item.port > 0 && item.protocol?.toLowerCase() !== 'udp') ?? []
-  const port = listening.find(item => !isLocalOnly(item.address))?.port
-  // A server bound to localhost can't be previewed; say so instead of offering a link that fails.
-  const localPort = port ? undefined : listening.find(item => isLocalOnly(item.address))?.port
+  const listening = detected ?? []
+  const port = listening
+    .filter(item => canSuggestPreviewPort(item.port) && item.protocol?.toLowerCase() !== 'udp')
+    .map(item => item.port)
+    .sort(comparePreviewPorts)[0]
+  const localhost = port !== undefined && isLocalPreviewPort(listening, port)
   const billed = useSandboxBilled()
   const cost = billed ? costWords(instance.currentComputeCostUsd) : ''
   // A shell cut off with its sandbox says what the sandbox is doing, in the
@@ -120,6 +122,7 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShel
         {port && (
           <span className="inline-flex items-center gap-1.5">
             {port} is listening
+            {localhost && <span title={LOCALHOST_PREVIEW_HINT}>on localhost</span>}
             {panel !== 'preview' && (
               <Link className={cn(LINK, 'text-brand-main-50 underline underline-offset-4')} to="/deployments/sandboxes/$sandboxId" params={{ sandboxId: instance.id }} search={{ panel: 'preview', port }}>
                 open preview
@@ -127,12 +130,7 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShel
             )}
           </span>
         )}
-        {localPort && (
-          <span title="Only the sandbox can reach it. Start the server on 0.0.0.0 (for example --host 0.0.0.0) to preview it.">
-            {localPort} is listening on localhost only
-          </span>
-        )}
-        {(port || localPort) && cost && <Sep />}
+        {port && cost && <Sep />}
         {cost && <span><span className={CONSOLE_SECONDARY}>{cost}</span> since it started</span>}
       </span>
     </footer>
