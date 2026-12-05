@@ -9,6 +9,9 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
+// DefaultAutoStopMinutes is the fallback for reconciled, non-persistent sandboxes.
+const DefaultAutoStopMinutes = 15
+
 // IdleChecker scans running sandboxes on a fixed cadence and writes
 // desired_state='sleeping' on rows that have been idle past their
 // retention window. The reconciler then converges them to the
@@ -51,7 +54,7 @@ func NewIdleChecker(db *sqlx.DB, repo *Repository) *IdleChecker {
 		repo:               repo,
 		leaderKey:          "sandbox-idle-checker",
 		Interval:           15 * time.Second,
-		DefaultIdleMinutes: 15,
+		DefaultIdleMinutes: DefaultAutoStopMinutes,
 	}
 }
 

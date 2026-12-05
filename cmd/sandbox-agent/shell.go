@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -288,7 +289,7 @@ func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
 		return resolvedSession{SessionID: id, Reattached: true}, nil
 	}
 
-	resolved, err := sessionForID(id, sessionCreateParams{
+	resolved, reused, err := sessionForID(id, sessionCreateParams{
 		WorkDir: p.WorkDir,
 		Rows:    p.Rows,
 		Cols:    p.Cols,
@@ -298,10 +299,7 @@ func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
 	if err != nil {
 		return resolvedSession{}, fmt.Errorf("resolve session: %w", err)
 	}
-	// Reattached=true only when the client asked for a specific ID
-	// AND we ended up reusing/resurrecting it. Server-generated IDs
-	// are always fresh from the client's POV.
-	return resolvedSession{SessionID: resolved, Reattached: clientSupplied}, nil
+	return resolvedSession{SessionID: resolved, Reattached: reused}, nil
 }
 
 // buildTmuxAttachCommand returns a `tmux attach -t <id>` command
@@ -314,7 +312,7 @@ func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
 // 10-second vsock handshake deadline on the first few attempts after
 // a fresh Firecracker boot. Direct setuid is ~10ms.
 func buildTmuxAttachCommand(sessionID string) (*exec.Cmd, error) {
-	tmuxArgs := []string{"-S", tmuxSocketPath, "attach-session", "-t", sessionID}
+	tmuxArgs := []string{"-u", "-S", tmuxSocketPath, "attach-session", "-t", sessionID}
 	cmd := exec.Command("tmux", tmuxArgs...)
 
 	cred, home, _ := resolveSandboxUserCred()
@@ -381,31 +379,18 @@ func pumpInputFrames(r io.Reader, ptmx *os.File, proc *os.Process) error {
 	}
 }
 
-// captureScrollback returns the last 500 lines of a tmux session's
-// scrollback history using `tmux capture-pane`. The output is the raw
-// terminal content that was visible in the pane — suitable for replaying
-// directly into xterm.js.
-//
-// Flags:
-//   -p  print to stdout (don't create a new window)
-//   -N  preserve trailing newlines
-//   -J  join wrapped lines (avoids artificial line breaks at pane width)
-//   -S -500  start at 500 lines above the visible screen
-//   -t  target pane/session
-//
-// Returns nil on any error (capture is best-effort; a failed capture
-// just means the user sees a blank terminal on reconnect, not a broken
-// session).
+// Replay history only. attach-session paints the live screen, including any
+// partially typed command. Replaying it here leaves fragments on resize.
 func captureScrollback(sessionID string) []byte {
-	out, err := tmuxAs(
-		"capture-pane", "-p", "-N", "-J",
-		"-S", "-500",
-		"-t", sessionID,
-	)
-	if err != nil || len(out) == 0 {
+	size, err := tmuxAs("display-message", "-p", "-t", sessionID, "#{history_size}")
+	if err != nil || bytes.Equal(bytes.TrimSpace(size), []byte("0")) {
 		return nil
 	}
-	return out
+	out, err := tmuxAs("capture-pane", "-p", "-e", "-J", "-S", "-500", "-E", "-1", "-t", sessionID)
+	if err != nil {
+		return nil
+	}
+	return bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
 }
 
 func nonZeroOrDefault(v, def uint16) uint16 {

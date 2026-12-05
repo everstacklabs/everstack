@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,12 @@ func TestPreviewTTLDefaultsAndClamps(t *testing.T) {
 func TestPreviewSubdomain(t *testing.T) {
 	t.Parallel()
 
+	if got := previewurl.Subdomain("sbx-1234567890", "abc123", 3000); got != "abc123-3000" {
+		t.Fatalf("unexpected short-code subdomain: %q", got)
+	}
+	if got := previewurl.Subdomain("sbx-1234567890", "", 3000); got != "sbx-234567890-3000" {
+		t.Fatalf("unexpected fallback subdomain: %q", got)
+	}
 }
 
 func TestIssuePreviewURLSignsScopedClaims(t *testing.T) {

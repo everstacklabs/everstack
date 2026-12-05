@@ -92,3 +92,15 @@ func defaultPort(tlsEnabled bool) string {
 	}
 	return "80"
 }
+
+// Subdomain is shared by port registration and signed URL issuance.
+func Subdomain(id, shortCode string, port int) string {
+	if shortCode == "" {
+		id = strings.ReplaceAll(id, "-", "")
+		if len(id) > 9 {
+			id = id[len(id)-9:]
+		}
+		shortCode = "sbx-" + id
+	}
+	return fmt.Sprintf("%s-%d", shortCode, port)
+}

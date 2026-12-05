@@ -3,6 +3,8 @@ package serve
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
@@ -2870,6 +2872,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// ephemeral key is generated (tokens valid only within this process
 			// lifetime -- fine for short-lived preview URLs).
 			previewSecret := []byte(strings.TrimSpace(os.Getenv("EVS_SANDBOX_PREVIEW_TOKEN_SECRET")))
+			publicPort := strings.TrimSpace(os.Getenv("EVS_SANDBOX_PREVIEW_PUBLIC_PORT"))
+			if publicPort != "" {
+				gatewayCfg.PublicPreviewOnly = true
+				if len(previewSecret) == 0 {
+					// Replicas must agree on preview tokens. Derive a separate purpose-bound
+					// key from the deployment secret when no dedicated key was configured.
+					secret := apikeylib.GetSecret()
+					if secret == "" {
+						return nil, fmt.Errorf("public sandbox previews require a stable signing secret")
+					}
+					mac := hmac.New(sha256.New, []byte(secret))
+					mac.Write([]byte("everstack/sandbox-preview/v1"))
+					previewSecret = mac.Sum(nil)
+				}
+			}
 			if pvSigner, pvErr := previewtoken.NewSigner(previewSecret); pvErr == nil {
 				agentsServer.SetPreviewSigner(pvSigner)
 				gatewayCfg.PreviewSigner = pvSigner
@@ -2891,6 +2908,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				listenPort := ""
 				if _, p, err := net.SplitHostPort(gatewayCfg.ListenAddr); err == nil {
 					listenPort = p
+				}
+				if publicPort != "" {
+					listenPort = publicPort
 				}
 				agentsServer.SetPortExposureConfig(gatewayCfg.BaseDomain, gatewayCfg.TLS.Enabled, listenPort)
 

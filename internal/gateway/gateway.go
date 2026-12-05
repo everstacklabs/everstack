@@ -5,7 +5,9 @@ package gateway
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -41,7 +43,7 @@ func New(cfg Config, lookup PortMappingLookup, webhookHandler http.Handler, sess
 
 	router := NewRouteResolver(cfg.BaseDomain, cfg.EnableSessionRouting)
 	proxy := NewProxyHandler(lookup, pool)
-	proxy.SetRequirePreviewToken(cfg.RequirePreviewToken)
+	proxy.SetRequirePreviewToken(cfg.RequirePreviewToken || cfg.PublicPreviewOnly)
 	if cfg.PreviewSigner != nil {
 		proxy.SetPreviewSigner(cfg.PreviewSigner)
 	}
@@ -175,6 +177,19 @@ func (g *Gateway) buildMiddlewareChain() http.Handler {
 // serveRoute is the core dispatch handler. It resolves the route and delegates
 // to the appropriate handler.
 func (g *Gateway) serveRoute(w http.ResponseWriter, r *http.Request) {
+	if g.config.PublicPreviewOnly {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		subdomain := extractSubdomain(host, g.config.BaseDomain)
+		if subdomain == "" || strings.Contains(subdomain, ".") {
+			ServeNotFound(w, r)
+			return
+		}
+		g.proxy.ServeSubdomain(w, r, subdomain)
+		return
+	}
 	result := g.router.Resolve(r)
 
 	switch result.Type {

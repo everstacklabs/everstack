@@ -521,7 +521,7 @@ func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, h
 	// authentication, and every API-key call addressing one sandbox failed.
 	all := append(append([]connect.HandlerOption{}, opts...),
 		connect.WithInterceptors(s.sandboxOwnershipInterceptor()))
-	return agentsconnect.NewAgentsServiceHandler(
+	path, handler := agentsconnect.NewAgentsServiceHandler(
 		s,
 		connect.WithHandlerOptions(all...),
 		connect.WithConditionalHandlerOptions(func(spec connect.Spec) []connect.HandlerOption {
@@ -531,6 +531,17 @@ func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, h
 			return nil
 		}),
 	)
+	return path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == agentsconnect.AgentsServiceGetSandboxPreviewUrlProcedure && r.Header.Get("X-Evs-Embed-Preview") == "1" {
+			origin := r.Header.Get("Origin")
+			if !validPreviewConsoleOrigin(origin, r.Host) {
+				http.Error(w, "Embedded previews require a same-origin console request", http.StatusForbidden)
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), previewFrameOriginKey{}, origin))
+		}
+		handler.ServeHTTP(w, r)
+	})
 }
 
 // SetSandboxOwnershipEnforce toggles hard enforcement of the sandbox-ownership

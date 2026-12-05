@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"hash/fnv"
 	"io"
 	"path/filepath"
@@ -4594,16 +4595,7 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 	//   https://<code>-<port>.evs.run
 	// Legacy fallback (sbx-<last9>-<port>) covers rows that predate the
 	// short_code column until the backfill runs.
-	var subdomain string
-	if inst.ShortCode != "" {
-		subdomain = fmt.Sprintf("%s-%d", inst.ShortCode, port)
-	} else {
-		subID := strings.ReplaceAll(inst.ID, "-", "")
-		if len(subID) > 9 {
-			subID = subID[len(subID)-9:]
-		}
-		subdomain = fmt.Sprintf("sbx-%s-%d", subID, port)
-	}
+	subdomain := previewurl.Subdomain(inst.ID, inst.ShortCode, port)
 
 	backendTarget := fmt.Sprintf("localhost:%d", hostPort)
 	if targeter, ok := m.backend.(BackendTargeter); ok {

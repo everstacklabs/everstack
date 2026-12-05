@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"fmt"
+
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -28,6 +29,7 @@ type PreviewURLConfig struct {
 
 type IssuePreviewURLRequest struct {
 	Scope            sandbox.SandboxScope
+	FrameOrigin      string
 	ShortCode        string
 	Port             int
 	ExpiresInSeconds int32
@@ -64,10 +66,11 @@ func (s *PreviewService) IssuePreviewURL(req IssuePreviewURLRequest) (*IssuePrev
 		ListenPort: s.config.ListenPort,
 	}, subdomain)
 	claims := previewtoken.Claims{
-		SandboxID: scope.SandboxID,
-		Subdomain: subdomain,
-		TenantID:  scope.SandboxTenantID(),
-		Port:      req.Port,
+		SandboxID:   scope.SandboxID,
+		FrameOrigin: req.FrameOrigin,
+		Subdomain:   subdomain,
+		TenantID:    scope.SandboxTenantID(),
+		Port:        req.Port,
 	}
 	token, err := s.signer.Sign(claims, ttl)
 	if err != nil {

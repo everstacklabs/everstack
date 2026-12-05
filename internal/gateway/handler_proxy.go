@@ -159,17 +159,37 @@ func (h *ProxyHandler) validatePreviewAccess(w http.ResponseWriter, r *http.Requ
 		http.Error(w, `{"error":"preview token scope mismatch"}`, http.StatusForbidden)
 		return false
 	}
+	if claims.FrameOrigin != "" {
+		w.Header().Del("X-Frame-Options")
+		w.Header().Add("Content-Security-Policy", "frame-ancestors "+claims.FrameOrigin)
+		w.Header().Set("Referrer-Policy", "no-referrer")
+	}
 	if tokenSource == "query" {
-		http.SetCookie(w, &http.Cookie{
-			Name:     previewtoken.CookiePrefix + subdomain,
-			Value:    tokenStr,
-			Path:     "/",
-			MaxAge:   int(previewtoken.CookieMaxAge.Seconds()),
-			HttpOnly: true,
-			SameSite: http.SameSiteStrictMode,
-			Secure:   r.TLS != nil,
-		})
+		cookie := &http.Cookie{
+			Name: previewtoken.CookiePrefix + subdomain, Value: tokenStr,
+			Path: "/", MaxAge: int(previewtoken.CookieMaxAge.Seconds()),
+			HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
+		}
+		if claims.FrameOrigin != "" {
+			cookie.SameSite, cookie.Secure, cookie.Partitioned = http.SameSiteNoneMode, true, true
+			cookie.MaxAge = max(1, int(claims.ExpiresAt-time.Now().Unix()))
+		}
+		http.SetCookie(w, cookie)
 		stripPreviewTokenQuery(r)
+		if claims.FrameOrigin != "" && r.Method == http.MethodGet && r.URL.Path == "/" {
+			// Leave the bearer token out of the loaded document's location.
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return false
+		}
+	}
+	// Keep the proxy credential outside the user application's request.
+	cookies := r.Cookies()
+	r.Header.Del("Cookie")
+	for _, c := range cookies {
+		if !strings.HasPrefix(c.Name, previewtoken.CookiePrefix) {
+			r.AddCookie(c)
+		}
 	}
 	logPreviewProxyAudit("preview_access_allowed", subdomain, mapping, tokenSource).Info("preview audit: access allowed")
 	return true
@@ -270,6 +290,17 @@ func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, ma
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.FlushInterval = -1 // SSE/streaming support
 	proxy.Transport = h.transport.Transport()
+
+	// A frame-ancestors directive takes precedence over upstream X-Frame-Options.
+	// Retain an application's framing opt-out when embedding a signed preview.
+	if w.Header().Get("Content-Security-Policy") != "" {
+		proxy.ModifyResponse = func(resp *http.Response) error {
+			if resp.Header.Get("X-Frame-Options") != "" {
+				resp.Header.Add("Content-Security-Policy", "frame-ancestors 'none'")
+			}
+			return nil
+		}
+	}
 
 	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
 		logger.WithFields("target", mapping.BackendTarget, "sandbox_id", mapping.SandboxID, "error", proxyErr.Error()).

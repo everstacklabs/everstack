@@ -1056,7 +1056,7 @@ func (b *DockerBackend) Shell(ctx context.Context, id string, cmd []string) (*sa
 
 	execConfig := container.ExecOptions{
 		Cmd:          cmd,
-		Env:          []string{"TERM=xterm", "PS1=\033[97m◆\033[0m \033[90m$PWD\033[0m \033[90m$\033[0m "},
+		Env:          []string{"TERM=xterm-256color", "PS1=\033[1;32m$(id -un)@$(hostname)\033[0m:\033[1;34m$PWD\033[0m$ "},
 		Tty:          true,
 		AttachStdin:  true,
 		AttachStdout: true,
@@ -1788,7 +1788,7 @@ func (b *DockerBackend) DetectListeningPorts(ctx context.Context, id string) ([]
 		Timeout: 5 * time.Second,
 	})
 	if err == nil && ssResult.ExitCode == 0 && ssResult.Stdout != "" {
-		return parseSSOutput(ssResult.Stdout), nil
+		return sandbox.ParseListeningSockets(ssResult.Stdout), nil
 	}
 
 	// Fallback: parse /proc/net/tcp and /proc/net/tcp6
@@ -1809,91 +1809,6 @@ func (b *DockerBackend) DetectListeningPorts(ctx context.Context, id string) ([]
 	}
 
 	return ports, nil
-}
-
-// parseSSOutput parses the output of `ss -tlnp` into ListeningPort entries.
-// Example line: "LISTEN 0 128 0.0.0.0:5173 0.0.0.0:* users:(("node",pid=42,fd=19))"
-func parseSSOutput(output string) []sandbox.ListeningPort {
-	var ports []sandbox.ListeningPort
-	lines := strings.Split(output, "\n")
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "LISTEN") {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) < 4 {
-			continue
-		}
-
-		// fields[3] is the local address:port (e.g., "0.0.0.0:5173", "127.0.0.1:3000", "[::]:8080")
-		localAddr := fields[3]
-		addr, portStr := parseSSAddr(localAddr)
-		portNum, err := strconv.Atoi(portStr)
-		if err != nil || portNum == 0 {
-			continue
-		}
-
-		protocol := "tcp"
-		if strings.HasPrefix(addr, "[") || addr == "::" || addr == "::1" {
-			protocol = "tcp6"
-		}
-
-		lp := sandbox.ListeningPort{
-			Port:     portNum,
-			Protocol: protocol,
-			Address:  addr,
-		}
-
-		// Try to extract process info from the users:(...) field
-		for _, f := range fields {
-			if strings.HasPrefix(f, "users:") {
-				lp.Process, lp.PID = parseSSUsers(f)
-				break
-			}
-		}
-
-		ports = append(ports, lp)
-	}
-
-	return ports
-}
-
-// parseSSAddr splits an ss local address field like "0.0.0.0:5173" or "[::]:8080".
-func parseSSAddr(s string) (addr, port string) {
-	// Handle IPv6 format [::]:port
-	if idx := strings.LastIndex(s, "]:"); idx >= 0 {
-		return s[1:idx], s[idx+2:]
-	}
-	// Handle IPv4 format addr:port
-	if idx := strings.LastIndex(s, ":"); idx >= 0 {
-		return s[:idx], s[idx+1:]
-	}
-	return s, ""
-}
-
-// parseSSUsers extracts process name and PID from ss users field.
-// Format: users:(("node",pid=42,fd=19))
-func parseSSUsers(s string) (process string, pid int) {
-	// Extract content between ((" and the first quote
-	if idx := strings.Index(s, "((\""); idx >= 0 {
-		rest := s[idx+3:]
-		if end := strings.Index(rest, "\""); end >= 0 {
-			process = rest[:end]
-		}
-	}
-	// Extract pid=N
-	if idx := strings.Index(s, "pid="); idx >= 0 {
-		rest := s[idx+4:]
-		end := strings.IndexAny(rest, ",)")
-		if end < 0 {
-			end = len(rest)
-		}
-		pid, _ = strconv.Atoi(rest[:end])
-	}
-	return
 }
 
 // parseProcNetTCP parses /proc/net/tcp or /proc/net/tcp6 content.
