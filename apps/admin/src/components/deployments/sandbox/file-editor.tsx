@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
-import Editor, { type Monaco } from '@monaco-editor/react'
+import Editor, { loader, type Monaco } from '@monaco-editor/react'
 import type { editor } from 'monaco-editor'
 import { useTheme } from '@everstack/ui/components'
+import { cn } from '@/lib/utils'
+import { CONSOLE_META, CONSOLE_SECONDARY } from './console-panel'
 
 // The files panel's editor. Monaco, themed from the panel it sits in so it
 // reads as part of the console rather than a dropped-in IDE.
@@ -18,17 +20,63 @@ const BY_EXTENSION: Record<string, string> = {
 }
 
 const BY_NAME: Record<string, string> = {
-    dockerfile: 'dockerfile', makefile: 'makefile', '.bashrc': 'shell', '.profile': 'shell', '.zshrc': 'shell',
-    '.env': 'ini', '.gitignore': 'plaintext',
+    dockerfile: 'dockerfile', makefile: 'makefile', gnumakefile: 'makefile',
+    '.bashrc': 'shell', '.bash_profile': 'shell', '.bash_login': 'shell', '.bash_logout': 'shell', '.bash_aliases': 'shell',
+    '.profile': 'shell', '.zshrc': 'shell', '.zprofile': 'shell', '.zshenv': 'shell', bashrc: 'shell', profile: 'shell',
+    '.env': 'ini', '.gitconfig': 'ini', gitconfig: 'ini', '.editorconfig': 'ini', '.npmrc': 'ini',
+    '.gitignore': 'plaintext',
 }
 
-export function languageFor(name: string): string {
+// Folders whose files are shell scripts even without an extension.
+const SHELL_DIRS = ['/etc/bash_completion.d/', '/etc/profile.d/', '/etc/init.d/', '/usr/share/bash-completion/']
+
+const BY_INTERPRETER: [RegExp, string][] = [
+    [/\b(ba|z|k|da|a)?sh\b/, 'shell'], [/\bpython[0-9.]*\b/, 'python'], [/\b(node|deno|bun)\b/, 'javascript'],
+    [/\bruby\b/, 'ruby'], [/\bperl\b/, 'perl'], [/\bphp\b/, 'php'], [/\blua\b/, 'lua'],
+]
+
+// Picks the highlighter from the name first, then the folder, then a
+// `#!` line, so extensionless scripts like /etc/bash_completion.d/git-prompt
+// are still coloured.
+export function languageFor(path: string, content = ''): string {
+    const name = path.slice(path.lastIndexOf('/') + 1)
     const lower = name.toLowerCase()
     if (BY_NAME[lower]) return BY_NAME[lower]
     if (lower.startsWith('dockerfile')) return 'dockerfile'
     if (lower.startsWith('.env')) return 'ini'
     const dot = lower.lastIndexOf('.')
-    return dot > 0 ? BY_EXTENSION[lower.slice(dot + 1)] ?? 'plaintext' : 'plaintext'
+    const byExt = dot > 0 ? BY_EXTENSION[lower.slice(dot + 1)] : undefined
+    if (byExt) return byExt
+    if (SHELL_DIRS.some((dir) => path.startsWith(dir))) return 'shell'
+    if (content.startsWith('#!')) {
+        const line = content.split('\n', 1)[0]
+        for (const [pattern, language] of BY_INTERPRETER) if (pattern.test(line)) return language
+    }
+    return 'plaintext'
+}
+
+// Monaco loads from a CDN on first use. Starting that when the files panel
+// opens means it is usually ready before a file is clicked.
+export function preloadFileEditor() {
+    void loader.init().catch(() => undefined)
+}
+
+const EDITOR_FONT = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+
+// Shown until Monaco is ready, with the editor's own metrics, so opening a
+// file never flashes an empty panel.
+function StaticView({ value }: { value: string }) {
+    const lines = value.split('\n')
+    return (
+        <div aria-hidden className="h-full overflow-hidden pt-1" style={{ fontFamily: EDITOR_FONT, fontSize: 12, lineHeight: '20px' }}>
+            {lines.slice(0, 200).map((line, i) => (
+                <div key={i} className="flex whitespace-pre">
+                    <span className={cn('w-[42px] shrink-0 pr-[18px] text-right', CONSOLE_META)}>{i + 1}</span>
+                    <span className={cn('pl-[10px]', CONSOLE_SECONDARY)}>{line}</span>
+                </div>
+            ))}
+        </div>
+    )
 }
 
 // The first ancestor with a painted background: the panel's surface.
@@ -93,6 +141,9 @@ export function FileEditor({ sandboxId, path, value, onChange, onSave }: {
 
     const beforeMount = (monaco: Monaco) => {
         monacoRef.current = monaco
+        // Defined before the editor exists so its first paint already uses
+        // the panel's surface, not Monaco's default white.
+        applyTheme(monaco)
         const ts = monaco.languages.typescript
         ts.typescriptDefaults.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: false })
         ts.javascriptDefaults.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: false })
@@ -100,7 +151,6 @@ export function FileEditor({ sandboxId, path, value, onChange, onSave }: {
     }
 
     const onMount = (instance: editor.IStandaloneCodeEditor, monaco: Monaco) => {
-        applyTheme(monaco)
         instance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveRef.current())
         instance.focus()
         // Measured before Geist Mono loaded, the cursor drifts off the text.
@@ -113,19 +163,20 @@ export function FileEditor({ sandboxId, path, value, onChange, onSave }: {
                 // One model per sandbox file; the extension in the URI lets
                 // Monaco parse .tsx and .jsx as JSX.
                 path={`sandbox://${sandboxId}${path}`}
-                language={languageFor(path.slice(path.lastIndexOf('/') + 1))}
+                language={languageFor(path, value)}
+                theme="es-files"
                 value={value}
                 onChange={(next) => onChange(next ?? '')}
                 beforeMount={beforeMount}
                 onMount={onMount}
-                loading={null}
+                loading={<StaticView value={value} />}
                 options={{
                     minimap: { enabled: false },
                     fontSize: 12,
                     lineHeight: 20,
                     // Monaco measures glyphs on a canvas, which can't resolve CSS variables;
                     // this is the console's --font-mono spelled out.
-                    fontFamily: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+                    fontFamily: EDITOR_FONT,
                     lineNumbersMinChars: 3,
                     glyphMargin: false,
                     folding: true,
