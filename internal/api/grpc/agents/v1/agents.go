@@ -5243,7 +5243,7 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 	}
 
 	// The job will run by this session id. It must not be another tenant's.
-	if err := s.sessionIDAvailableToTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.sessionIDUsableByTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
@@ -5517,7 +5517,7 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	// The job will run by this session id. It must not be another tenant's.
-	if err := s.sessionIDAvailableToTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.sessionIDUsableByTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
