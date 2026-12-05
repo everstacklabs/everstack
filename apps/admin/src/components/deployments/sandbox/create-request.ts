@@ -289,9 +289,14 @@ export function recreateForm(
   // Its hosts are not read: there is nowhere in the create call to put them.
   next.keptWhitelist = next.networkMode === 'whitelist'
   if (source.sshEnabled != null) next.sshEnabled = !!source.sshEnabled
-  next.networkBlockAll = flag(config, 'network_block_all', 'networkBlockAll') ?? next.networkBlockAll
-  const cidrs = texts(config, 'network_allow_cidrs', 'networkAllowCidrs')
-  if (cidrs && cidrs.length > 0) next.allowCidrs = cidrs
+  // A sandbox on deny has no network interface at all, so a block-all rule or
+  // ranges recorded beside it never did anything. Carrying them would give
+  // the copy an interface the original does not have.
+  if (next.networkMode !== 'deny') {
+    next.networkBlockAll = flag(config, 'network_block_all', 'networkBlockAll') ?? next.networkBlockAll
+    const cidrs = texts(config, 'network_allow_cidrs', 'networkAllowCidrs')
+    if (cidrs && cidrs.length > 0) next.allowCidrs = cidrs
+  }
   next.computerUse = flag(config, 'computer_use', 'computerUse') ?? next.computerUse
   next.gitRepoUrl = text(config, 'git_repo_url', 'gitRepoUrl') || source.gitRepoUrl || next.gitRepoUrl
   next.gitBranch = text(config, 'git_branch', 'gitBranch') || source.gitBranch || next.gitBranch
@@ -320,7 +325,8 @@ export function networkChoice(form: Pick<CreateForm, 'networkMode' | 'networkBlo
 /**
  * The form on another network choice. No internet is the deny mode; it only
  * becomes "block all egress" while private ranges are let through, because
- * that is the only state the gateway accepts ranges in.
+ * that is the only state the gateway accepts ranges in. What is sent for the
+ * two together is sentNetworkMode's to say.
  */
 export function chooseNetwork(form: CreateForm, choice: NetworkChoice): CreateForm {
   // Allow-listed hosts can be gone back to, never started on.
@@ -383,13 +389,43 @@ export function priceWords(amount: number, currency: string): string {
   return currency === 'USD' ? `$${figure}` : `${currency} ${figure}`
 }
 
+/**
+ * When the sandbox this request starts stops for being idle, as a sentence,
+ * or '' where one sentence would not be true everywhere.
+ *
+ * The retention is the figure: the gateway stops an idle sandbox once it has
+ * gone unused that long, whichever of its two lifecycles runs it (the
+ * reconciler turns the retention into the auto-stop interval; the older
+ * reaper stops at last use plus retention). Asking for no expiration is not
+ * the same on both, never stopped on one and put to sleep after the gateway's
+ * own idle time on the other, so nothing is said for it.
+ */
+export function idleStopWords(request: Pick<CreateSandboxParams, 'idleRetentionSeconds'>, context: Pick<CreateContext, 'ttlOptions'>): string {
+  const seconds = request.idleRetentionSeconds
+  if (seconds === undefined || seconds <= 0) return ''
+  const label = context.ttlOptions.find((option) => option.seconds === seconds)?.label ?? `${Math.ceil(seconds / 60)} minutes`
+  return `Stops after ${label} idle.`
+}
+
 // ─── The request ────────────────────────────────────────────────────
 
 const unique = (values: string[]) => [...new Set(values)]
 
 /**
+ * The mode to send. Ranges are let through by a filter inside the sandbox,
+ * which needs a network interface to filter: on deny the backends give it
+ * none (Firecracker attaches no NIC, Docker uses the `none` network), so no
+ * range could ever be reached. No internet with ranges is therefore sent as
+ * allow with all egress blocked; with no ranges it stays deny.
+ */
+function sentNetworkMode(form: Pick<CreateForm, 'networkMode' | 'networkBlockAll'>, cidrs: string[]): string {
+  return form.networkMode === 'deny' && form.networkBlockAll && cidrs.length > 0 ? 'allow' : form.networkMode
+}
+
+/**
  * What Start sends. No tenant: the create hook adds the organization. No
- * machine class and no auto-stop: this page leaves both to the gateway.
+ * machine class: this page leaves that to the gateway. No auto-stop interval
+ * either: the retention is what stops an idle sandbox (see idleStopWords).
  */
 export function buildCreateRequest(form: CreateForm, context: CreateContext): CreateSandboxParams {
   const custom = form.image === CUSTOM_IMAGE
@@ -405,7 +441,7 @@ export function buildCreateRequest(form: CreateForm, context: CreateContext): Cr
     memoryMb: clamp(form.memoryMb, MEMORY_RANGE.min, MEMORY_RANGE.max),
     diskMb: clamp(form.diskMb, DISK_RANGE.min, DISK_RANGE.max),
     timeoutSeconds: clamp(form.timeoutSeconds, TIMEOUT_RANGE.min, TIMEOUT_RANGE.max),
-    networkMode: form.networkMode,
+    networkMode: sentNetworkMode(form, cidrs),
     idleRetentionSeconds: context.ttlOptions.find((option) => option.value === form.ttl)?.seconds,
     name: form.name.trim() || undefined,
     sshEnabled: form.sshEnabled || undefined,
@@ -462,7 +498,11 @@ export function shellWord(value: string): string {
   return /^[A-Za-z0-9_./:@%+=,-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`
 }
 
-/** What the gateway does with a value the line leaves out. */
+/**
+ * What the gateway does with a value the line leaves out. Only what the
+ * template itself fixes is here. The retention is not: left out, the gateway
+ * falls back to its own figure, which is not the one this page asked for.
+ */
 function defaults(request: CreateSandboxParams, context: CreateContext) {
   const template = request.templateId
     ? context.templates.find((item) => item.id === request.templateId || item.slug === request.templateId)
@@ -471,7 +511,6 @@ function defaults(request: CreateSandboxParams, context: CreateContext) {
     template,
     diskMb: template?.diskMb,
     timeoutSeconds: template?.timeoutSeconds || DEFAULT_TIMEOUT_SECONDS,
-    idleRetentionSeconds: context.ttlOptions[0]?.seconds,
   }
 }
 
@@ -502,10 +541,11 @@ export function createCliParts(request: CreateSandboxParams, context: CreateCont
     },
   )
   if (request.timeoutSeconds !== given.timeoutSeconds) flag('--timeout-seconds', request.timeoutSeconds, 'commands')
-  flag('--network-mode', request.networkMode, 'network')
-  if (request.idleRetentionSeconds !== undefined && request.idleRetentionSeconds !== given.idleRetentionSeconds) {
-    flag('--idle-retention-seconds', request.idleRetentionSeconds, 'kept')
-  }
+  // The CLI cannot block all egress, and the mode sent beside that rule is
+  // one with a network. Deny is the nearest the CLI gets without opening up
+  // what the page closed; the note under the line says the ranges are missing.
+  flag('--network-mode', request.networkBlockAll ? 'deny' : request.networkMode, 'network')
+  if (request.idleRetentionSeconds !== undefined) flag('--idle-retention-seconds', request.idleRetentionSeconds, 'kept')
   if (request.gitRepoUrl) flag('--git-repo-url', request.gitRepoUrl, 'code')
   if (request.gitBranch) flag('--git-branch', request.gitBranch, 'code')
   if (request.gitInstallationId) flag('--git-installation-id', request.gitInstallationId, 'code')

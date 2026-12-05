@@ -99,7 +99,7 @@ describe('SandboxCreatePage', () => {
     render(<SandboxCreatePage />)
     expect(screen.getByRole('heading', { name: 'Start a sandbox' })).toBeTruthy()
     expect(screen.getByText('Everything it starts with. Change a row and the line follows.')).toBeTruthy()
-    expect(code().textContent).toBe('$evs sandbox create --name bold-bee-2 --template ubuntu --cpu 1 --memory-mb 1024 --disk-mb 20480 --network-mode allow')
+    expect(code().textContent).toBe('$evs sandbox create --name bold-bee-2 --template ubuntu --cpu 1 --memory-mb 1024 --disk-mb 20480 --network-mode allow --idle-retention-seconds 604800')
     expect(screen.getByRole('button', { name: 'Start bold-bee-2' })).toBeTruthy()
     expect(screen.getByText('picked for you')).toBeTruthy()
     for (const label of ['Name', 'Image', 'Size', 'Network', 'Code', 'Storage', 'SSH', 'Desktop', 'Tailnet', 'Commands', 'Labels', 'Kept for']) {
@@ -110,6 +110,19 @@ describe('SandboxCreatePage', () => {
     expect(screen.getByText('fixed on the Basic plan')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Change kept for' })).toBeNull()
     expect(screen.getByText(/About/).textContent).toContain('$0.07 an hour')
+    // What stops it is the retention that is sent, not a figure of the page's own.
+    expect(screen.getByText(/About/).textContent).toContain('Stops after 7 days idle.')
+    expect(document.body.textContent).not.toContain('15 minutes')
+    fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
+    expect(sent()).toMatchObject({ idleRetentionSeconds: 604800 })
+    expect(sent()).not.toHaveProperty('autoStopInterval')
+  })
+
+  it('claims no idle stop for a sandbox with no expiration', () => {
+    render(<SandboxCreatePage />)
+    expect(screen.getByText('No expiration')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/Stops after/)
+    expect(code().textContent).toContain('--idle-retention-seconds -1')
   })
 
   it('follows a switch: SSH on adds the flag', () => {
@@ -135,9 +148,13 @@ describe('SandboxCreatePage', () => {
     fireEvent.keyDown(field, { key: 'Enter' })
     expect(within(screen.getByRole('list', { name: 'Private ranges let through' })).getByText('10.0.0.0/8')).toBeTruthy()
     expect(screen.getByText(/The CLI can't set private ranges yet/)).toBeTruthy()
+    // The command cannot block egress, so it stays on deny and never opens the sandbox up.
+    expect(code().textContent).toContain('--network-mode deny')
+    expect(screen.getByRole('radio', { name: /No internet/ }).getAttribute('aria-checked')).toBe('true')
 
+    // A range needs a network to be reached over: allow, with all other egress blocked.
     fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
-    expect(sent()).toMatchObject({ networkMode: 'deny', networkBlockAll: true, networkAllowCidrs: ['10.0.0.0/8'] })
+    expect(sent()).toMatchObject({ networkMode: 'allow', networkBlockAll: true, networkAllowCidrs: ['10.0.0.0/8'] })
     expect(sent()).not.toHaveProperty('allowedHosts')
   })
 

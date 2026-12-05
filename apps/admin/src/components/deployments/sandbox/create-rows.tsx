@@ -572,7 +572,7 @@ export function KeptBody({ form, onChange, options }: BodyProps & { options: Ttl
           on={form.ttl === option.value}
           onSelect={() => onChange({ ...form, ttl: option.value })}
           title={option.seconds === -1 ? option.label : `${option.label} idle`}
-          detail={option.seconds === -1 ? 'kept until you delete it' : 'how long it is kept once nothing uses it'}
+          detail={option.seconds === -1 ? 'kept until you delete it' : 'how long it runs with nothing using it before it stops'}
         />
       ))}
     </Choices>

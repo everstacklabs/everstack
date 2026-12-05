@@ -25,7 +25,7 @@ import { isPlanLimitError } from '@/lib/plan-limit-error'
 import { cn } from '@/lib/utils'
 import type { SandboxInstance, SandboxTemplate } from '@/server/sandbox'
 import { CommandBox, copyLine, FAINT, LINE_TOKEN, META } from './command-box'
-import { draftName, DRAFT_AUTO_STOP_MINUTES } from './command-line'
+import { draftName } from './command-line'
 import { CenterState } from './console-state'
 import {
   buildCreateRequest,
@@ -35,6 +35,7 @@ import {
   formTemplate,
   getTtlOptionsForTier,
   hourlyEstimate,
+  idleStopWords,
   initialForm,
   keptWhitelistWords,
   lineNote,
@@ -276,6 +277,8 @@ export function SandboxCreateForm({
   const blocker = startBlocker(form, { managedCloud, catalog: SANDBOX_MACHINE_PROFILES })
   const paused = !sandboxBillingEnabled
   const price = priceWords(hourlyEstimate(form, pricing, tier), pricing.currency)
+  // From the request, so the sentence is about what Start sends and nothing else.
+  const idleStop = idleStopWords(request, context)
 
   const press = () => {
     if (sending.current) return
