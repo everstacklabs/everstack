@@ -56,6 +56,7 @@ type Row struct {
 	Image             string         `db:"image"`
 	AgentID           sql.NullString `db:"agent_id"`
 	Persistent        bool           `db:"persistent"`
+	KeepWarm          bool           `db:"keep_warm"`
 	Config            []byte         `db:"config"` // serialized SandboxConfig JSON
 	Labels            []byte         `db:"labels"` // arbitrary k/v metadata, serialized as JSON object
 	// Auto-lifecycle fields (POR-72): auto-archive and auto-delete thresholds.

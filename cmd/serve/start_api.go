@@ -2870,6 +2870,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// ephemeral key is generated (tokens valid only within this process
 			// lifetime -- fine for short-lived preview URLs).
 			previewSecret := []byte(strings.TrimSpace(os.Getenv("EVS_SANDBOX_PREVIEW_TOKEN_SECRET")))
+			publicPort := strings.TrimSpace(os.Getenv("EVS_SANDBOX_PREVIEW_PUBLIC_PORT"))
+			if publicPort != "" {
+				gatewayCfg.PublicPreviewOnly = true
+				key, err := publicPreviewSigningKey(previewSecret, apikeylib.GetSecret())
+				if err != nil {
+					return nil, err
+				}
+				previewSecret = key
+			}
 			if pvSigner, pvErr := previewtoken.NewSigner(previewSecret); pvErr == nil {
 				agentsServer.SetPreviewSigner(pvSigner)
 				gatewayCfg.PreviewSigner = pvSigner
@@ -2891,6 +2900,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				listenPort := ""
 				if _, p, err := net.SplitHostPort(gatewayCfg.ListenAddr); err == nil {
 					listenPort = p
+				}
+				if publicPort != "" {
+					listenPort = publicPort
 				}
 				agentsServer.SetPortExposureConfig(gatewayCfg.BaseDomain, gatewayCfg.TLS.Enabled, listenPort)
 

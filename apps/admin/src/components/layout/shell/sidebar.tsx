@@ -685,7 +685,7 @@ export function ExpandedSidebar({
   return (
     <nav
       aria-label="Main"
-      className="flex h-full min-h-0 w-[var(--es-sidebar-w,15rem)] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
+      className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
     >
       <AskBox onAsk={onAsk} />
       <div className="-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
@@ -872,7 +872,7 @@ export function RailSidebar({
   return (
     <nav
       aria-label="Main"
-      className="flex h-full min-h-0 w-14 flex-col items-center gap-1 pb-2.5 pt-0.5"
+      className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,3.5rem)] flex-col items-center gap-1 pb-2.5 pt-0.5"
     >
       <HoverPanel
         panel={

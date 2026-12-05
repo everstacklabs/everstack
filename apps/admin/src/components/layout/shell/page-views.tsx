@@ -111,17 +111,19 @@ export function PageViews<T extends string>({
             onClick={() => onChange(t.key)}
             className={cn(VIEW_TAB, tabClassName)}
           >
-            {t.label}
-            {t.count !== undefined && (
-              <span
-                className={cn(
-                  'font-mono text-[11px] tabular-nums',
-                  t.countTone === 'alert' ? 'text-danger' : on ? 'text-brand-main-200' : 'text-brand-main-450',
-                )}
-              >
-                {t.count.toLocaleString()}
-              </span>
-            )}
+            <span className="inline-flex items-baseline gap-1.5">
+              {t.label}
+              {t.count !== undefined && (
+                <span
+                  className={cn(
+                    'font-mono text-[11px] tabular-nums',
+                    t.countTone === 'alert' ? 'text-danger' : on ? 'text-brand-main-200' : 'text-brand-main-450',
+                  )}
+                >
+                  {t.count.toLocaleString()}
+                </span>
+              )}
+            </span>
           </button>
         )
       })}

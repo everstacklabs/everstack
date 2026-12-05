@@ -189,6 +189,7 @@ func (b *FCAgentBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
 		Features: sandbox.RunnerFeatures{
 			WorkspaceSnapshot: true,
 			PortExposure:      true,
+			PortDetection:     true,
 			PersistentShell:   true,
 			SSH:               true,
 			Volumes:           true,
@@ -509,6 +510,7 @@ func (b *FCAgentBackend) Exec(ctx context.Context, id string, cmd sandbox.ExecRe
 		WorkDir:   cmd.WorkDir,
 		Env:       cmd.Env,
 		TimeoutMs: int32(cmd.Timeout / time.Millisecond),
+		SilentLog: cmd.SilentLog,
 	})
 	if err != nil {
 		// Do not replay an Exec whose outcome may be ambiguous, but do discard a
@@ -576,6 +578,25 @@ func (b *FCAgentBackend) Destroy(ctx context.Context, id string) error {
 	delete(b.portMappings, id)
 	b.portMu.Unlock()
 	return nil
+}
+
+func (b *FCAgentBackend) DetectListeningPorts(ctx context.Context, id string) ([]sandbox.ListeningPort, error) {
+	result, err := b.Exec(ctx, id, sandbox.ExecRequest{Command: []string{"ss", "-tlnp"}, Timeout: 5 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	if result.ExitCode != 0 {
+		return nil, fmt.Errorf("could not list listening TCP sockets")
+	}
+	ports := sandbox.ParseListeningSockets(result.Stdout)
+	apps := ports[:0]
+	for _, p := range ports {
+		// Exclude the guest's SSH daemon and sandbox-agent toolbox listener.
+		if p.Port != 22 && p.Port != 8080 {
+			apps = append(apps, p)
+		}
+	}
+	return apps, nil
 }
 
 func (b *FCAgentBackend) ExposePort(ctx context.Context, id string, port int, protocol string) (int, error) {

@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -673,7 +674,7 @@ func (s *Server) HandleDeleteFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.sandboxMgr.DeleteFile(r.Context(), sessionID, body.Paths); err != nil {
-		sandboxJSONError(w, http.StatusInternalServerError, err.Error())
+		writeFileOpError(w, err)
 		return
 	}
 
@@ -737,7 +738,7 @@ func (s *Server) HandleMoveFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.sandboxMgr.MoveFile(r.Context(), sessionID, body.Source, body.Destination); err != nil {
-		sandboxJSONError(w, http.StatusInternalServerError, err.Error())
+		writeFileOpError(w, err)
 		return
 	}
 
@@ -795,9 +796,9 @@ func (s *Server) HandleReplaceFileContent(w http.ResponseWriter, r *http.Request
 	}
 
 	var body struct {
-		Path   string `json:"path"`
-		Old    string `json:"old"`
-		New    string `json:"new"`
+		Path string `json:"path"`
+		Old  string `json:"old"`
+		New  string `json:"new"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Path == "" || body.Old == "" {
 		sandboxJSONError(w, http.StatusBadRequest, "path and old are required")
@@ -968,7 +969,7 @@ func (s *Server) HandleDeleteDirectories(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := s.sandboxMgr.DeleteDirectories(r.Context(), sessionID, body.Paths); err != nil {
-		sandboxJSONError(w, http.StatusInternalServerError, err.Error())
+		writeFileOpError(w, err)
 		return
 	}
 
@@ -979,7 +980,6 @@ func (s *Server) HandleDeleteDirectories(w http.ResponseWriter, r *http.Request)
 // -------------------------------------------------------------------
 // Bulk & Content Operations (POR-79)
 // -------------------------------------------------------------------
-
 
 // HandleBulkUpload uploads multiple files to a sandbox in one call.
 // POST /v1/sandbox/{sandbox_id}/files/bulk-upload (multipart form)
@@ -1175,3 +1175,15 @@ func mustJSON(v interface{}) string {
 	return string(b)
 }
 
+// writeFileOpError maps a session-keyed file operation error to a status:
+// 403 for a protected system path, 400 for a malformed path, 500 otherwise.
+func writeFileOpError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, sandbox.ErrProtectedPath):
+		sandboxJSONError(w, http.StatusForbidden, protectedPathMessage(err))
+	case errors.Is(err, sandbox.ErrInvalidSandboxPath):
+		sandboxJSONError(w, http.StatusBadRequest, err.Error())
+	default:
+		sandboxJSONError(w, http.StatusInternalServerError, err.Error())
+	}
+}

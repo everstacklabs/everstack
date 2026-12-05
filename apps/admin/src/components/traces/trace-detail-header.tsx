@@ -1,4 +1,4 @@
-import { PanelNavigation } from '@/components/layout/shell/floating-panel'
+import { PanelExpansionButton, PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * The top of the trace detail overlay: the action bar (previous/next, compare,
  * logs, close), the title with status and kind, the meta line, and the stat
@@ -62,7 +62,7 @@ export function TraceDetailTopBar({
     onClose: () => void
 }) {
     return (
-        <div className='flex shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] p-2.5'>
+        <div data-slot='sheet-toolbar' className='flex shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] px-2.5'>
             <PanelNavigation item="trace" previous={canGoPrevious ? onPrevious : undefined} next={canGoNext ? onNext : undefined} />
             <span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 @min-[36rem]/panel:flex'>
                 <Kbd>J</Kbd>
@@ -91,6 +91,7 @@ export function TraceDetailTopBar({
                     </Button>
                 </>
             )}
+            <PanelExpansionButton item="trace" />
             <button type='button' aria-label='Close trace details' onClick={onClose} className={cn(QUIET_ICON_BUTTON, 'ml-1')}>
                 <X className='size-4' />
             </button>

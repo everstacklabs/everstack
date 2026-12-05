@@ -6,7 +6,6 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import {
   SIDEBAR_WIDTH,
-  clampSidebarWidth,
   useSidebarStore,
 } from '@/stores/sidebar-store'
 
@@ -19,48 +18,66 @@ function releaseBody() {
   document.body.style.userSelect = ''
 }
 
-export function SidebarResizer({ onCollapse }: { onCollapse: () => void }) {
+export function SidebarResizer({ collapsed, onCollapsedChange }: {
+  collapsed: boolean
+  onCollapsedChange: (collapsed: boolean) => void
+}) {
   const width = useSidebarStore((s) => s.width)
   const setWidth = useSidebarStore((s) => s.setWidth)
-  const drag = useRef<{ x: number; width: number; raw: number } | null>(null)
+  const drag = useRef<{ aside: HTMLElement; id: number; x: number; startWidth: number; startedCollapsed: boolean } | null>(null)
 
   // Unmounted mid-drag (⌘\ collapses while the button is held): don't leave
   // the whole app without text selection.
   useEffect(() => () => {
-    if (drag.current) releaseBody()
+    if (drag.current) {
+      drag.current.aside.style.removeProperty('--es-sidebar-drag-w')
+      releaseBody()
+    }
   }, [])
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
+    const aside = e.currentTarget.parentElement
+    if (e.button !== 0 || !e.isPrimary || !aside) return
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
-    drag.current = { x: e.clientX, width, raw: width }
+    drag.current = { aside, id: e.pointerId, x: e.clientX, startWidth: aside.offsetWidth, startedCollapsed: collapsed }
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
   }
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current
-    if (!d) return
-    d.raw = d.width + e.clientX - d.x
-    setWidth(d.raw)
+    if (!d || e.pointerId !== d.id) return
+    const raw = d.startWidth + e.clientX - d.x
+    const previewCollapsed = raw < COLLAPSE_BELOW
+    const previewWidth = Math.max(d.startedCollapsed ? d.startWidth : 56, Math.min(SIDEBAR_WIDTH.max, raw))
+    d.aside.style.setProperty('--es-sidebar-drag-w', `${previewWidth}px`)
+    if (previewCollapsed !== collapsed) onCollapsedChange(previewCollapsed)
   }
-  const endDrag = () => {
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current
-    if (!d) return
+    if (!d || e.pointerId !== d.id) return
     drag.current = null
+    d.aside.style.removeProperty('--es-sidebar-drag-w')
     releaseBody()
-    if (d.raw < COLLAPSE_BELOW) {
-      // Keep the width it had, for when it opens again.
-      setWidth(d.width)
-      onCollapse()
+    if (e.type !== 'pointerup') {
+      onCollapsedChange(d.startedCollapsed)
+      return
     }
+    const delta = e.clientX - d.x
+    const raw = d.startWidth + delta
+    const nextCollapsed = d.startedCollapsed ? delta < 8 : raw < COLLAPSE_BELOW
+    if (!nextCollapsed) setWidth(raw)
+    onCollapsedChange(nextCollapsed)
   }
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowLeft') setWidth(width - STEP)
+    if (e.key === 'ArrowRight' && collapsed) onCollapsedChange(false)
+    else if (e.key === 'ArrowLeft' && !collapsed && width <= SIDEBAR_WIDTH.min) onCollapsedChange(true)
+    else if (e.key === 'ArrowLeft' && !collapsed) setWidth(width - STEP)
     else if (e.key === 'ArrowRight') setWidth(width + STEP)
-    else if (e.key === 'Home') setWidth(SIDEBAR_WIDTH.min)
-    else if (e.key === 'End') setWidth(SIDEBAR_WIDTH.max)
-    else return
+    else if (e.key === 'Home' || e.key === 'End') {
+      onCollapsedChange(false)
+      setWidth(e.key === 'Home' ? SIDEBAR_WIDTH.min : SIDEBAR_WIDTH.max)
+    } else return
     e.preventDefault()
   }
 
@@ -69,9 +86,10 @@ export function SidebarResizer({ onCollapse }: { onCollapse: () => void }) {
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize sidebar"
-      aria-valuemin={SIDEBAR_WIDTH.min}
+      aria-valuemin={0}
       aria-valuemax={SIDEBAR_WIDTH.max}
-      aria-valuenow={clampSidebarWidth(width)}
+      aria-valuenow={collapsed ? 0 : width}
+      aria-valuetext={collapsed ? 'Collapsed' : `${width} pixels`}
       tabIndex={0}
       title="Drag to resize · double-click to reset"
       onPointerDown={onPointerDown}
@@ -79,13 +97,14 @@ export function SidebarResizer({ onCollapse }: { onCollapse: () => void }) {
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onLostPointerCapture={endDrag}
-      onDoubleClick={() => setWidth(SIDEBAR_WIDTH.default)}
+      onDoubleClick={() => {
+        onCollapsedChange(false)
+        setWidth(SIDEBAR_WIDTH.default)
+      }}
       onKeyDown={onKeyDown}
       className="group/resize absolute inset-y-0 -right-1.5 z-20 flex w-3 cursor-col-resize touch-none justify-center outline-none"
     >
-      {/* The line shows on hover (after a beat, so passing over is quiet),
-          while dragging, and on keyboard focus. */}
-      <span className="mb-2 h-auto w-0.5 rounded-full bg-transparent transition-colors delay-0 group-hover/resize:bg-brand-main-500 group-hover/resize:delay-150 group-focus-visible/resize:bg-brand-secondary-500 group-active/resize:bg-brand-main-400" />
+      <span aria-hidden className={`w-0.5 rounded-full transition-colors group-hover/resize:bg-brand-main-400 group-focus-visible/resize:bg-brand-main-300 group-active/resize:bg-brand-main-400 ${collapsed ? 'h-5 self-center bg-brand-main-500' : 'mb-2 bg-transparent'}`} />
     </div>
   )
 }

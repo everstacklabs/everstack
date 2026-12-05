@@ -988,7 +988,7 @@ function AlertsActionButton() {
     if (activeTab === 'targets') {
         return (
             <>
-                <PrimaryAction label="Create target" onClick={() => setTargetSheetOpen(true)} />
+                <PrimaryAction label="Create target" className="h-7" onClick={() => setTargetSheetOpen(true)} />
                 <NotificationTargetSheet mode="create" open={targetSheetOpen} onOpenChange={setTargetSheetOpen} />
             </>
         )
@@ -996,7 +996,7 @@ function AlertsActionButton() {
 
     return (
         <>
-            <PrimaryAction label="Create alert rule" onClick={() => setRuleSheetOpen(true)} />
+            <PrimaryAction label="Create alert rule" className="h-7" onClick={() => setRuleSheetOpen(true)} />
             <AlertRuleSheet mode="create" open={ruleSheetOpen} onOpenChange={setRuleSheetOpen} />
         </>
     )

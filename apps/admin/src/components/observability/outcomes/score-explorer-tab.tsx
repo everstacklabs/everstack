@@ -211,7 +211,7 @@ export function ScoreExplorerTab({
           const row = event.key === 'k' ? previous : event.key === 'j' ? next : undefined
           if (row) { event.preventDefault(); onSelect(row.name) }
         }}>
-          <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] px-3">
+          <div data-slot="sheet-toolbar" className="flex shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] px-3">
             <PanelNavigation item="score" previous={previous ? () => onSelect(previous.name) : undefined} next={next ? () => onSelect(next.name) : undefined} />
             <span className="ml-1 text-xs text-brand-main-400">Scores</span>
           </div>

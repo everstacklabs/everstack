@@ -58,6 +58,7 @@ function SheetContent({
       <SheetOverlay className={overlayClassName} />
       <SheetPrimitive.Content
         data-slot="sheet-content"
+        data-side={side}
         className={cn(
           "bg-brand-main-700 light:bg-background text-white light:text-foreground data-[state=open]:animate-in pt-0 data-[state=closed]:animate-out fixed z-50 flex flex-col shadow-lg transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500 data-[state=open]:focus:outline-none data-[state=open]:focus:ring-0 data-[state=closed]:focus:ring-0 data-[state=open]:focus:ring-offset-0 data-[state=open]:focus:outline-hidden",
           side === "right" &&
@@ -80,7 +81,7 @@ function SheetContent({
 
 function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div className="flex items-center justify-between min-h-10 px-3 border-b border-brand-main-500 light:border-border">
+    <div data-slot="sheet-header-row" className="flex items-center justify-between min-h-10 px-3 border-b border-brand-main-500 light:border-border">
       <div
         data-slot="sheet-header"
         className={cn("flex", className)}

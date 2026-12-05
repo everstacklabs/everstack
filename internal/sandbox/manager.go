@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"hash/fnv"
 	"io"
 	"path/filepath"
@@ -4601,16 +4602,7 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 	//   https://<code>-<port>.evs.run
 	// Legacy fallback (sbx-<last9>-<port>) covers rows that predate the
 	// short_code column until the backfill runs.
-	var subdomain string
-	if inst.ShortCode != "" {
-		subdomain = fmt.Sprintf("%s-%d", inst.ShortCode, port)
-	} else {
-		subID := strings.ReplaceAll(inst.ID, "-", "")
-		if len(subID) > 9 {
-			subID = subID[len(subID)-9:]
-		}
-		subdomain = fmt.Sprintf("sbx-%s-%d", subID, port)
-	}
+	subdomain := previewurl.Subdomain(inst.ID, inst.ShortCode, port)
 
 	backendTarget := fmt.Sprintf("localhost:%d", hostPort)
 	if targeter, ok := m.backend.(BackendTargeter); ok {
@@ -4712,7 +4704,7 @@ func (m *SandboxManager) persistPortMapping(mapping *PortMapping) {
 			(sandbox_id, session_id, tenant_id, port, protocol, subdomain, host_port, backend_target, status)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (sandbox_id, port) DO UPDATE SET
-			status = 'active', host_port = EXCLUDED.host_port, backend_target = EXCLUDED.backend_target, closed_at = NULL`
+			status = 'active', subdomain = EXCLUDED.subdomain, host_port = EXCLUDED.host_port, backend_target = EXCLUDED.backend_target, closed_at = NULL`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -4942,8 +4934,17 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 	}
 
 	var mapping PortMapping
+	subdomain = strings.ToLower(subdomain)
 	const q = `SELECT * FROM sandbox_ports WHERE subdomain = $1 AND status = 'active'`
-	if err := m.db.GetContext(ctx, &mapping, q, subdomain); err != nil {
+	err := m.db.GetContext(ctx, &mapping, q, subdomain)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Rows registered before hostnames were lowercased keep the mixed-case
+		// short code until the port is exposed again. Should two codes differ
+		// only by case, the token's sandbox claim check refuses the wrong one.
+		const legacy = `SELECT * FROM sandbox_ports WHERE lower(subdomain) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
+		err = m.db.GetContext(ctx, &mapping, legacy, subdomain)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("port mapping not found for subdomain %s: %w", subdomain, err)
 	}
 	return &mapping, nil
@@ -5094,7 +5095,12 @@ func (m *SandboxManager) DeleteFile(ctx context.Context, sessionID string, paths
 	defer span.End()
 	span.SetAttributes(attribute.Int(attrs.SandboxFSEntries, len(paths)))
 
-	args := append([]string{"rm", "-f"}, paths...)
+	paths, err := m.guardedPaths(ctx, inst, paths...)
+	if err != nil {
+		telemetry.RecordError(span, err)
+		return err
+	}
+	args := append([]string{"rm", "-f", "--"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
 		Command: args,
 		Timeout: 30 * time.Second,
@@ -5122,8 +5128,15 @@ func (m *SandboxManager) MoveFile(ctx context.Context, sessionID, src, dest stri
 	}
 	defer m.touchLastUsed(sessionID)
 
+	// Moving a system file away removes it; moving onto one overwrites it.
+	guarded, err := m.guardedPaths(ctx, inst, src, dest)
+	if err != nil {
+		return err
+	}
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: []string{"mv", src, dest},
+		// -T: rename onto the destination path, never into a folder it
+		// names (or a symlink to one), which the guard did not check.
+		Command: []string{"mv", "-T", "--", guarded[0], guarded[1]},
 		Timeout: 30 * time.Second,
 	})
 	if err != nil {
@@ -5230,7 +5243,11 @@ func (m *SandboxManager) DeleteDirectories(ctx context.Context, sessionID string
 	}
 	defer m.touchLastUsed(sessionID)
 
-	args := append([]string{"rm", "-rf"}, paths...)
+	paths, err := m.guardedPaths(ctx, inst, paths...)
+	if err != nil {
+		return err
+	}
+	args := append([]string{"rm", "-rf", "--"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
 		Command: args,
 		Timeout: 30 * time.Second,

@@ -98,7 +98,7 @@ function DiagnosisBody({ diagnosis }: { diagnosis: Diagnosis }) {
     .filter((a): a is { action: DiagnosisAction; target: DiagnosisActionTarget } => a.target !== null && a.action.label.trim() !== '')
   return (
     <>
-      <dl className="mt-3 grid max-w-[700px] grid-cols-[104px_minmax(0,1fr)] gap-y-2.5 @max-md:grid-cols-1 @max-md:gap-y-0.5 @max-md:[&>dd]:mb-2">
+      <dl className="mt-3 grid grid-cols-[104px_minmax(0,1fr)] gap-y-2.5 @max-md:grid-cols-1 @max-md:gap-y-0.5 @max-md:[&>dd]:mb-2">
         {diagnosis.whatHappened && (
           <Row label="What happened">
             <DiagnosisText text={diagnosis.whatHappened} />

@@ -11,7 +11,7 @@ import (
 
 func TestSandboxIntervalJSONDistinguishesDisabledFromDefault(t *testing.T) {
 	for _, mins := range []sql.NullInt64{{}, {Valid: true}, {Int64: 15, Valid: true}} {
-		msg := lifecycleRowToProto(&sandboxlc.Row{AutoStopMinutes: mins})
+		msg := lifecycleRowToProto(&sandboxlc.Row{Persistent: true, AutoStopMinutes: mins})
 		b, err := protojson.Marshal(msg)
 		if err != nil {
 			t.Fatal(err)
