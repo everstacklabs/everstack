@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/apikey"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -24,6 +26,7 @@ func NewPostgresRepository(db *sqlx.DB) Repository {
 
 // dbProviderAPIKey is the database model
 type dbProviderAPIKey struct {
+	OrganizationID   *string   `db:"organization_id"`
 	ID               string    `db:"id"`
 	ProviderConfigID string    `db:"provider_config_id"`
 	KeyName          string    `db:"key_name"`
@@ -39,11 +42,11 @@ type dbProviderAPIKey struct {
 // ListByProviderConfig returns all API keys for a provider configuration
 func (r *PostgresRepository) ListByProviderConfig(ctx context.Context, providerConfigID string) ([]*ProviderAPIKey, error) {
 	query := `
-		SELECT id, provider_config_id, key_name, key_encrypted, weight, is_active, 
-		       COALESCE(source, 'manual') as source, rate_limit_tracking, created_at, updated_at
-		FROM provider_api_keys
-		WHERE provider_config_id = $1
-		ORDER BY weight DESC, created_at ASC
+		SELECT k.id, k.provider_config_id, k.key_name, k.key_encrypted, k.weight, k.is_active,
+		       COALESCE(k.source, 'manual') as source, k.rate_limit_tracking, k.created_at, k.updated_at, c.organization_id
+		FROM provider_api_keys k JOIN provider_configurations c ON c.id = k.provider_config_id
+		WHERE k.provider_config_id = $1
+		ORDER BY k.weight DESC, k.created_at ASC
 	`
 
 	var dbKeys []dbProviderAPIKey
@@ -68,7 +71,7 @@ func (r *PostgresRepository) ListByProviderConfig(ctx context.Context, providerC
 
 // Create creates a new API key
 func (r *PostgresRepository) Create(ctx context.Context, key *ProviderAPIKey) error {
-	dbKey, err := r.toDB(key)
+	dbKey, err := r.toDB(ctx, key, nil)
 	if err != nil {
 		return fmt.Errorf("failed to convert key for insert: %w", err)
 	}
@@ -107,7 +110,7 @@ func (r *PostgresRepository) Create(ctx context.Context, key *ProviderAPIKey) er
 // Update updates an existing API key
 func (r *PostgresRepository) Update(ctx context.Context, key *ProviderAPIKey) error {
 	key.UpdatedAt = time.Now()
-	dbKey, err := r.toDB(key)
+	dbKey, err := r.toDB(ctx, key, nil)
 	if err != nil {
 		return fmt.Errorf("failed to convert key for update: %w", err)
 	}
@@ -116,7 +119,7 @@ func (r *PostgresRepository) Update(ctx context.Context, key *ProviderAPIKey) er
 		UPDATE provider_api_keys
 		SET key_name = $2, key_encrypted = $3, weight = $4, is_active = $5, 
 		    rate_limit_tracking = $6, updated_at = $7
-		WHERE id = $1
+		WHERE id = $1 AND provider_config_id = $8
 	`
 
 	result, err := r.db.ExecContext(ctx, query,
@@ -127,6 +130,7 @@ func (r *PostgresRepository) Update(ctx context.Context, key *ProviderAPIKey) er
 		dbKey.IsActive,
 		dbKey.RateLimitData,
 		dbKey.UpdatedAt,
+		dbKey.ProviderConfigID,
 	)
 
 	if err != nil {
@@ -199,10 +203,10 @@ func (r *PostgresRepository) UpdateRateLimitData(ctx context.Context, keyID stri
 // GetByID retrieves a single API key by ID
 func (r *PostgresRepository) GetByID(ctx context.Context, id string) (*ProviderAPIKey, error) {
 	query := `
-		SELECT id, provider_config_id, key_name, key_encrypted, weight, is_active, 
-		       COALESCE(source, 'manual') as source, rate_limit_tracking, created_at, updated_at
-		FROM provider_api_keys
-		WHERE id = $1
+		SELECT k.id, k.provider_config_id, k.key_name, k.key_encrypted, k.weight, k.is_active,
+		       COALESCE(k.source, 'manual') as source, k.rate_limit_tracking, k.created_at, k.updated_at, c.organization_id
+		FROM provider_api_keys k JOIN provider_configurations c ON c.id = k.provider_config_id
+		WHERE k.id = $1
 	`
 
 	var dbKey dbProviderAPIKey
@@ -217,7 +221,7 @@ func (r *PostgresRepository) GetByID(ctx context.Context, id string) (*ProviderA
 }
 
 // toDB converts domain model to database model
-func (r *PostgresRepository) toDB(key *ProviderAPIKey) (*dbProviderAPIKey, error) {
+func (r *PostgresRepository) toDB(ctx context.Context, key *ProviderAPIKey, orgID *string) (*dbProviderAPIKey, error) {
 	var rateLimitData []byte
 	var err error
 
@@ -235,11 +239,15 @@ func (r *PostgresRepository) toDB(key *ProviderAPIKey) (*dbProviderAPIKey, error
 		source = "manual"
 	}
 
+	encoded, err := r.encodeKey(ctx, key, orgID)
+	if err != nil {
+		return nil, err
+	}
 	return &dbProviderAPIKey{
 		ID:               key.ID,
 		ProviderConfigID: key.ProviderConfigID,
 		KeyName:          key.KeyName,
-		KeyEncrypted:     key.KeyEncrypted,
+		KeyEncrypted:     encoded,
 		Weight:           key.Weight,
 		IsActive:         key.IsActive,
 		Source:           source,
@@ -258,11 +266,23 @@ func (r *PostgresRepository) fromDB(dbKey *dbProviderAPIKey) (*ProviderAPIKey, e
 		}
 	}
 
+	cipher, err := encryption.LoadProviderCredentialCipher(apikey.GetSecret())
+	if err != nil {
+		return nil, err
+	}
+	owner, err := encryption.ProviderOwner(dbKey.OrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	plaintext, err := cipher.DecryptFor(owner, encryption.ProviderPoolReference(dbKey.ProviderConfigID, dbKey.KeyName), dbKey.KeyEncrypted)
+	if err != nil {
+		return nil, err
+	}
 	return &ProviderAPIKey{
 		ID:               dbKey.ID,
 		ProviderConfigID: dbKey.ProviderConfigID,
 		KeyName:          dbKey.KeyName,
-		KeyEncrypted:     dbKey.KeyEncrypted,
+		KeyEncrypted:     plaintext,
 		Weight:           dbKey.Weight,
 		IsActive:         dbKey.IsActive,
 		Source:           dbKey.Source,
@@ -272,54 +292,64 @@ func (r *PostgresRepository) fromDB(dbKey *dbProviderAPIKey) (*ProviderAPIKey, e
 	}, nil
 }
 
-// configKeyDuplicatesManual reports whether a user-managed key already holds
-// this exact credential for the provider config. A config row carrying a key
-// the user supplied themselves clutters the key list with a locked "Config API
-// Key" duplicate. It no longer affects billing: the served key's provenance is
-// derived from the owning configuration (BillingSource), not from this label.
-func (r *PostgresRepository) configKeyDuplicatesManual(ctx context.Context, key *ProviderAPIKey) (bool, error) {
-	const query = `
-		SELECT EXISTS (
-			SELECT 1 FROM provider_api_keys
-			WHERE provider_config_id = $1
-			  AND source = 'manual'
-			  AND key_encrypted = $2
-		)
-	`
-	var duplicate bool
-	if err := r.db.GetContext(ctx, &duplicate, query, key.ProviderConfigID, key.KeyEncrypted); err != nil {
-		return false, fmt.Errorf("failed to check for a duplicate manual key: %w", err)
+// reconcileConfigKeys compares plaintext because envelope nonces deliberately
+// make equal credentials unequal at rest. Lock both manual and config rows before
+// comparing, so a concurrent replacement cannot leave a stale duplicate decision.
+func (r *PostgresRepository) reconcileConfigKeys(ctx context.Context, incoming *ProviderAPIKey) (bool, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("failed to begin provider key reconciliation: %w", err)
+	}
+	defer tx.Rollback()
+	const query = `SELECT k.id, k.provider_config_id, k.key_name, k.key_encrypted, k.weight, k.is_active,
+ COALESCE(k.source, 'manual') AS source, k.rate_limit_tracking, k.created_at, k.updated_at, c.organization_id
+ FROM provider_api_keys k JOIN provider_configurations c ON c.id=k.provider_config_id
+ WHERE k.provider_config_id=$1 ORDER BY k.id FOR UPDATE OF k`
+	var rows []dbProviderAPIKey
+	if err := tx.SelectContext(ctx, &rows, query, incoming.ProviderConfigID); err != nil {
+		return false, fmt.Errorf("failed to inspect provider key duplicates: %w", err)
+	}
+	manual := make(map[string]dbProviderAPIKey)
+	type configValue struct {
+		row       dbProviderAPIKey
+		plaintext string
+	}
+	var configs []configValue
+	for _, row := range rows {
+		decoded, err := r.fromDB(&row)
+		if err != nil {
+			return false, err
+		}
+		switch row.Source {
+		case "manual":
+			manual[decoded.KeyEncrypted] = row
+		case "config":
+			configs = append(configs, configValue{row, decoded.KeyEncrypted})
+		}
+	}
+	for _, config := range configs {
+		existing, ok := manual[config.plaintext]
+		if !ok {
+			continue
+		}
+		const remove = `DELETE FROM provider_api_keys AS config_key USING provider_api_keys AS manual_key
+   WHERE config_key.id=$1 AND config_key.provider_config_id=$2 AND config_key.source='config' AND config_key.key_encrypted=$3
+   AND manual_key.id=$4 AND manual_key.provider_config_id=config_key.provider_config_id AND manual_key.source='manual' AND manual_key.key_encrypted=$5`
+		if _, err := tx.ExecContext(ctx, remove, config.row.ID, incoming.ProviderConfigID, config.row.KeyEncrypted, existing.ID, existing.KeyEncrypted); err != nil {
+			return false, fmt.Errorf("failed to remove duplicate config key: %w", err)
+		}
+	}
+	_, duplicate := manual[incoming.KeyEncrypted]
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("failed to commit provider key reconciliation: %w", err)
 	}
 	return duplicate, nil
-}
-
-// dropDuplicateConfigKeys removes config rows for this provider config whose
-// credential a manual row already holds. It covers the case where the duplicate
-// was written before this guard existed, or where the user added their key
-// manually after a config row had already been seeded with it.
-func (r *PostgresRepository) dropDuplicateConfigKeys(ctx context.Context, providerConfigID string) error {
-	const query = `
-		DELETE FROM provider_api_keys AS config_key
-		USING provider_api_keys AS manual_key
-		WHERE config_key.provider_config_id = $1
-		  AND manual_key.provider_config_id = config_key.provider_config_id
-		  AND config_key.key_encrypted = manual_key.key_encrypted
-		  AND config_key.source = 'config'
-		  AND manual_key.source = 'manual'
-	`
-	if _, err := r.db.ExecContext(ctx, query, providerConfigID); err != nil {
-		return fmt.Errorf("failed to drop duplicate config API keys: %w", err)
-	}
-	return nil
 }
 
 // UpsertConfigKey upserts a config-sourced API key (special handling): one
 // row per provider config, replaced in place on the next write.
 func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderAPIKey) error {
-	if err := r.dropDuplicateConfigKeys(ctx, key.ProviderConfigID); err != nil {
-		return err
-	}
-	duplicate, err := r.configKeyDuplicatesManual(ctx, key)
+	duplicate, err := r.reconcileConfigKeys(ctx, key)
 	if err != nil {
 		return err
 	}
@@ -363,8 +393,12 @@ func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderA
 		UpdatedAt time.Time `db:"updated_at"`
 	}
 
+	encoded, err := r.encodeKey(ctx, key, nil)
+	if err != nil {
+		return err
+	}
 	if err := r.db.GetContext(ctx, &returned, query,
-		key.ID, key.ProviderConfigID, key.KeyName, key.KeyEncrypted,
+		key.ID, key.ProviderConfigID, key.KeyName, encoded,
 		key.Weight, key.IsActive, now, now,
 	); err != nil {
 		return fmt.Errorf("failed to upsert config API key: %w", err)
@@ -414,7 +448,7 @@ func (r *PostgresRepository) ListByProviderConfigForOrg(ctx context.Context, org
 	}
 	const query = `
 		SELECT k.id, k.provider_config_id, k.key_name, k.key_encrypted, k.weight, k.is_active,
-		       COALESCE(k.source, 'manual') as source, k.rate_limit_tracking, k.created_at, k.updated_at
+		       COALESCE(k.source, 'manual') as source, k.rate_limit_tracking, k.created_at, k.updated_at, c.organization_id
 		FROM provider_api_keys k
 		JOIN provider_configurations c ON c.id = k.provider_config_id
 		WHERE k.provider_config_id = $1 AND c.organization_id = $2
@@ -442,7 +476,7 @@ func (r *PostgresRepository) GetByIDForOrg(ctx context.Context, orgID, id string
 	}
 	const query = `
 		SELECT k.id, k.provider_config_id, k.key_name, k.key_encrypted, k.weight, k.is_active,
-		       COALESCE(k.source, 'manual') as source, k.rate_limit_tracking, k.created_at, k.updated_at
+		       COALESCE(k.source, 'manual') as source, k.rate_limit_tracking, k.created_at, k.updated_at, c.organization_id
 		FROM provider_api_keys k
 		JOIN provider_configurations c ON c.id = k.provider_config_id
 		WHERE k.id = $1 AND c.organization_id = $2
@@ -466,7 +500,7 @@ func (r *PostgresRepository) CreateForOrg(ctx context.Context, orgID string, key
 	if err := requireOrg(orgID); err != nil {
 		return err
 	}
-	dbKey, err := r.toDB(key)
+	dbKey, err := r.toDB(ctx, key, &orgID)
 	if err != nil {
 		return fmt.Errorf("failed to convert key for insert: %w", err)
 	}
@@ -509,7 +543,7 @@ func (r *PostgresRepository) UpdateForOrg(ctx context.Context, orgID string, key
 		return err
 	}
 	key.UpdatedAt = time.Now()
-	dbKey, err := r.toDB(key)
+	dbKey, err := r.toDB(ctx, key, &orgID)
 	if err != nil {
 		return fmt.Errorf("failed to convert key for update: %w", err)
 	}
@@ -518,7 +552,7 @@ func (r *PostgresRepository) UpdateForOrg(ctx context.Context, orgID string, key
 		SET key_name = $2, key_encrypted = $3, weight = $4, is_active = $5,
 		    rate_limit_tracking = $6, updated_at = $7
 		FROM provider_configurations AS c
-		WHERE k.id = $1 AND c.id = k.provider_config_id AND c.organization_id = $8
+		WHERE k.id = $1 AND c.id = k.provider_config_id AND c.organization_id = $8 AND k.provider_config_id = $9
 	`
 	res, err := r.db.ExecContext(ctx, query,
 		dbKey.ID,
@@ -529,6 +563,7 @@ func (r *PostgresRepository) UpdateForOrg(ctx context.Context, orgID string, key
 		dbKey.RateLimitData,
 		dbKey.UpdatedAt,
 		orgID,
+		dbKey.ProviderConfigID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update provider API key: %w", err)
@@ -565,4 +600,26 @@ func (r *PostgresRepository) DeleteForOrg(ctx context.Context, orgID, id string)
 		return ErrKeyNotFound
 	}
 	return nil
+}
+
+// Tenant writes pass the verified request organization, and SQL checks that it
+// owns the exact parent. Unscoped writes load the owner from the parent row.
+func (r *PostgresRepository) encodeKey(ctx context.Context, key *ProviderAPIKey, orgID *string) (string, error) {
+	cipher, err := encryption.LoadProviderCredentialCipher(apikey.GetSecret())
+	if err != nil {
+		return "", err
+	}
+	if cipher.WritesEnvelopes() && orgID == nil {
+		if err := r.db.GetContext(ctx, &orgID, `SELECT organization_id FROM provider_configurations WHERE id=$1`, key.ProviderConfigID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return "", ErrKeyNotFound
+			}
+			return "", fmt.Errorf("failed to resolve provider key ownership: %w", err)
+		}
+	}
+	owner, err := encryption.ProviderOwner(orgID)
+	if err != nil {
+		return "", err
+	}
+	return cipher.EncryptFor(owner, encryption.ProviderPoolReference(key.ProviderConfigID, key.KeyName), key.KeyEncrypted)
 }

@@ -128,6 +128,10 @@ type rawEdge struct {
 	Target       string `json:"target"`
 	SourceHandle string `json:"source_handle"`
 	TargetHandle string `json:"target_handle"`
+	// Legacy Studio/agent-created workflows used React Flow's camelCase keys.
+	// Keep reading them so those branches remain executable.
+	SourceHandleCamel string `json:"sourceHandle"`
+	TargetHandleCamel string `json:"targetHandle"`
 }
 
 // BuildGraph parses JSONB node and edge data into an executable DAG.
@@ -170,12 +174,20 @@ func BuildGraph(nodesJSON, edgesJSON []byte) (*Graph, error) {
 
 	// Build edges and wire them to nodes
 	for _, re := range rawEdges {
+		sourceHandle := re.SourceHandle
+		if sourceHandle == "" {
+			sourceHandle = re.SourceHandleCamel
+		}
+		targetHandle := re.TargetHandle
+		if targetHandle == "" {
+			targetHandle = re.TargetHandleCamel
+		}
 		edge := &GraphEdge{
 			ID:           re.ID,
 			Source:       re.Source,
 			Target:       re.Target,
-			SourceHandle: re.SourceHandle,
-			TargetHandle: re.TargetHandle,
+			SourceHandle: sourceHandle,
+			TargetHandle: targetHandle,
 		}
 		g.Edges = append(g.Edges, edge)
 

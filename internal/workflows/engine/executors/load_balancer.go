@@ -6,7 +6,6 @@ import (
 	"math/rand"
 	"sync"
 
-	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
@@ -31,9 +30,6 @@ import (
 //
 // Handles: "out" on success. Returns an error if no providers are available.
 type LoadBalancerExecutor struct {
-	Registry *gw.Registry
-	Router   *gw.Router
-
 	// round-robin state
 	mu      sync.Mutex
 	rrIndex uint64
@@ -54,9 +50,18 @@ func (e *LoadBalancerExecutor) Execute(ctx context.Context, node *engine.GraphNo
 
 	// Manual strategies: weighted, round_robin, random
 	fallback := node.GetConfigString("fallback")
-	weights := e.parseWeights(node)
-
-	candidates := e.buildCandidates(weights)
+	candidates := e.parseWeights(node)
+	if len(candidates) == 0 {
+		registry, _, err := ec.Gateway.ProvidersForContext(ctx)
+		if err != nil && fallback == "" {
+			return engine.NodeResult{Error: err}
+		}
+		if registry != nil {
+			for name := range registry.All() {
+				candidates = append(candidates, weightedProvider{Name: name, Weight: 1})
+			}
+		}
+	}
 	if len(candidates) == 0 && fallback != "" {
 		candidates = []weightedProvider{{Name: fallback, Weight: 1.0}}
 	}
@@ -108,8 +113,9 @@ func (e *LoadBalancerExecutor) Execute(ctx context.Context, node *engine.GraphNo
 // executeRouter uses the gateway's Router.ResolveWithContext to resolve
 // the model to a provider using the full 4-tier resolution pipeline.
 func (e *LoadBalancerExecutor) executeRouter(ctx context.Context, ec *engine.ExecutionContext) engine.NodeResult {
-	if e.Router == nil {
-		return engine.NodeResult{Error: fmt.Errorf("load balancer: router not configured")}
+	_, router, err := ec.Gateway.ProvidersForContext(ctx)
+	if err != nil {
+		return engine.NodeResult{Error: err}
 	}
 
 	model := ec.ResolvedModel
@@ -117,7 +123,7 @@ func (e *LoadBalancerExecutor) executeRouter(ctx context.Context, ec *engine.Exe
 		return engine.NodeResult{Error: fmt.Errorf("load balancer: no model specified for router resolution")}
 	}
 
-	_, route, err := e.Router.ResolveWithContext(ctx, model)
+	_, route, err := router.ResolveWithContext(ctx, model)
 	if err != nil {
 		return engine.NodeResult{Error: fmt.Errorf("load balancer: router resolution failed: %w", err)}
 	}
@@ -174,23 +180,6 @@ func (e *LoadBalancerExecutor) parseWeights(node *engine.GraphNode) []weightedPr
 		}
 	}
 	return weights
-}
-
-// buildCandidates builds the candidate list from weights or the registry.
-func (e *LoadBalancerExecutor) buildCandidates(weights []weightedProvider) []weightedProvider {
-	if len(weights) > 0 {
-		return weights
-	}
-
-	if e.Registry == nil {
-		return nil
-	}
-
-	var candidates []weightedProvider
-	for name := range e.Registry.All() {
-		candidates = append(candidates, weightedProvider{Name: name, Weight: 1.0})
-	}
-	return candidates
 }
 
 // filterAvailable removes providers that are currently rate-limited.

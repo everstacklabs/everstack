@@ -1,7 +1,7 @@
 import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import type { LogCustomColumnDef } from '@everstack/proto/everstack/logs/v1/logs_service_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
-import { useState, useRef, useEffect, memo } from 'react'
+import { useRef, useEffect, memo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { cn } from '@everstack/utils/functions/cn'
 import { listLogColumns } from '@/server/logs'
@@ -21,16 +21,14 @@ import {
 import { ProviderDisplay } from '../providers/provider-icon'
 import { capitalize } from '@everstack/utils/functions/capitalize'
 import { LogDetailSheet } from './log-detail-sheet'
+import { useLogPeek } from './use-log-peek'
 
 const { Badge } = ui
 
 const EMPTY_CUSTOM_COLUMNS: LogCustomColumnDef[] = []
 
-// Format tokens with comma separators (used in tooltip)
-function formatTokens(tokens: number | bigint): string {
-	const num = typeof tokens === 'bigint' ? safeBigIntToNumber(tokens) : tokens
-	return num.toLocaleString()
-}
+// Previous / next log while the details sheet is open.
+const NAV_KEYS = ['ArrowUp', 'ArrowDown', 'k', 'j']
 
 // Format streaming metrics for display
 function formatTtft(ttftMs: bigint | number): string {
@@ -49,6 +47,7 @@ function formatTokensPerSec(tps: number): string {
 interface LogLineProps {
 	log: RequestLog
 	isSelected: boolean
+	isPeeked?: boolean
 	customColumnDefs: LogCustomColumnDef[]
 	onClick: () => void
 	rowRef: (el: HTMLDivElement | null) => void
@@ -56,7 +55,7 @@ interface LogLineProps {
 	onHoverEnd: () => void
 }
 
-const LogLine = memo(({ log, isSelected, customColumnDefs, onClick, rowRef, onHover, onHoverEnd }: LogLineProps) => {
+const LogLine = memo(({ log, isSelected, isPeeked, customColumnDefs, onClick, rowRef, onHover, onHoverEnd }: LogLineProps) => {
 	const timestamp = formatTimeHHMMSS(log.timestamp)
 	const provider = capitalize(log.provider) || 'N/A'
 	const commandType = log.commandType || 'N/A'
@@ -90,8 +89,9 @@ const LogLine = memo(({ log, isSelected, customColumnDefs, onClick, rowRef, onHo
 		<div
 			ref={rowRef}
 			className={cn(
-				'text-sm px-4 py-2 mt-0.5 cursor-pointer hover:bg-brand-main-800/50 transition-colors border-b border-white/5 light:border-black/5 flex items-center w-full',
-				isSelected && 'bg-brand-secondary-500/20'
+				'text-sm px-4 h-full cursor-pointer hover:bg-brand-main-800/50 transition-colors border-b border-white/5 light:border-black/5 flex items-center w-full',
+				isSelected && 'bg-brand-secondary-500/20',
+				isPeeked && 'bg-brand-main-800/50 shadow-[inset_2px_0_0_var(--color-brand-secondary-500)]'
 			)}
 			onClick={onClick}
 			onMouseEnter={onHover}
@@ -155,8 +155,7 @@ export const LogsConsole = ({
 	const navigate = Route.useNavigate()
 	const selectedLogId = selectedLogIdProp || null
 	const isExpanded = !!selectedLogId
-	const [hoveredLog, setHoveredLog] = useState<RequestLog | null>(null)
-	const [tooltipPosition, setTooltipPosition] = useState({ top: 0, left: 0 })
+	const peek = useLogPeek()
 
 	// Tenant-defined custom columns, surfaced as trailing fields on each line.
 	const { data: customColumnDefs = EMPTY_CUSTOM_COLUMNS } = useQuery({
@@ -214,6 +213,7 @@ export const LogsConsole = ({
 	}
 
 	const handleRowClick = (log: RequestLog) => {
+		peek.close()
 		navigate({
 			search: (prev) => ({
 				...prev,
@@ -224,17 +224,20 @@ export const LogsConsole = ({
 
 	// Keyboard navigation
 	useKeyboardKeys(
-		['ArrowUp', 'ArrowDown'],
-		(key) => {
-			if (key === 'ArrowUp') {
+		NAV_KEYS,
+		(key, event) => {
+			const el = event.target as HTMLElement | null
+			if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+			if (event.metaKey || event.ctrlKey || event.altKey) return
+			event.preventDefault()
+			if (key === 'ArrowUp' || key === 'k') {
 				handlePrevious()
-			} else if (key === 'ArrowDown') {
+			} else {
 				handleNext()
 			}
 		},
 		{
-			enabled: isExpanded,
-			preventDefault: true
+			enabled: isExpanded
 		}
 	)
 
@@ -270,30 +273,6 @@ export const LogsConsole = ({
 		}
 	}, [lastItem, pageLogs.length, fetchNextPage, isFetchingMore])
 
-	// Update tooltip position when hovering
-	const handleLogHover = (log: RequestLog | null, event?: React.MouseEvent<HTMLDivElement>) => {
-		if (log && event) {
-			const rect = event.currentTarget.getBoundingClientRect()
-			const parentRect = parentRef.current?.getBoundingClientRect()
-			if (parentRect) {
-				let top = rect.top
-
-				const estimatedTooltipHeight = 270
-				const viewportHeight = window.innerHeight
-				const padding = 16
-
-				if (top + estimatedTooltipHeight > viewportHeight - padding) {
-					top = Math.max(padding, viewportHeight - estimatedTooltipHeight - padding)
-				}
-
-				setTooltipPosition({
-					top,
-					left: parentRect.left - 320
-				})
-			}
-		}
-		setHoveredLog(log)
-	}
 
 	return (
 		<div className='flex-1 flex flex-col overflow-hidden'>
@@ -342,78 +321,7 @@ export const LogsConsole = ({
 				</div>
 			) : (
 				<div className='relative flex flex-1 overflow-hidden'>
-					{/* Tooltip panel - positioned fixed to escape overflow-hidden */}
-					{hoveredLog && (
-						<div
-							className='fixed w-[280px] transition-all duration-100 z-50'
-							style={{ top: `${tooltipPosition.top}px`, left: `${tooltipPosition.left + 35}px` }}
-						>
-							<div className='bg-brand-main-600 border border-white/5 light:border-black/5 rounded shadow-lg p-1 text-xs space-y-1.5'>
-								<div className='flex gap-3 border-b border-white/10 light:border-black/10 pb-1'>
-									<span className='text-brand-main-100 w-20 shrink-0'>Timestamp:</span>
-									<span className='text-brand-main-100 wrap-break-words font-mono'>{formatTimeHHMMSS(hoveredLog.timestamp)}</span>
-								</div>
-								<div className='flex items-center gap-3'>
-									<span className='text-brand-main-100 w-20 shrink-0'>Provider:</span>
-									<div className='size-3.5 flex items-center justify-center -mr-2'>
-										<ProviderDisplay isActive={hoveredLog.status === 'success'} providerName={hoveredLog.provider || 'N/A'} />
-									</div>
-									<span className='text-brand-main-100 wrap-break-words'>{hoveredLog.provider?.toUpperCase() || 'N/A'}</span>
-								</div>
-								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 shrink-0'>Model:</span>
-									<span className='text-brand-main-100 wrap-break-words'>{hoveredLog.servedModel || hoveredLog.model || 'N/A'}</span>
-								</div>
-								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 shrink-0'>Type:</span>
-									<span className='text-brand-main-100 wrap-break-words'>{hoveredLog.commandType || 'N/A'}</span>
-								</div>
-								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 shrink-0'>Status:</span>
-									<span className={cn(
-										hoveredLog.status === 'success' ? 'text-success' :
-											hoveredLog.status === 'error' ? 'text-danger' :
-												'text-warning'
-									)}>
-										{hoveredLog.status.toUpperCase()}
-									</span>
-								</div>
-								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 shrink-0'>Latency:</span>
-									<span className='text-brand-main-100 wrap-break-words font-mono'>{formatLatencyCompact(hoveredLog.latencyMs)}</span>
-								</div>
-								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 shrink-0'>Tokens:</span>
-									<span className='text-brand-main-100 wrap-break-words font-mono'>
-										{formatTokens(hoveredLog.promptTokens)} in / {formatTokens(hoveredLog.completionTokens)} out
-									</span>
-								</div>
-								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 shrink-0'>Cost:</span>
-									<span className='text-brand-main-100 wrap-break-words font-mono'>{formatCostCompact(hoveredLog.cost)}</span>
-								</div>
-								{hoveredLog.fallbackOccurred && (
-									<div className='flex gap-3'>
-										<span className='text-brand-main-100 w-20 shrink-0'>Fallback:</span>
-										<span className='text-warning'>YES</span>
-									</div>
-								)}
-								<div className='flex gap-3 border-t border-white/10 light:border-black/10 pt-1.5'>
-									<span className='text-brand-main-100 w-20 shrink-0'>ID:</span>
-									<span className='text-brand-main-100 text-[10px] break-all font-mono'>{hoveredLog.correlationId}</span>
-								</div>
-								{(hoveredLog.requestText || hoveredLog.responseText) && (
-									<div className='flex gap-3 pt-1'>
-										<span className='text-brand-main-100 w-20 shrink-0'>Preview:</span>
-										<span className='text-brand-main-100 italic wrap-break-words line-clamp-2'>"{truncateText(hoveredLog.requestText || hoveredLog.responseText || '', 35)}"</span>
-									</div>
-								)}
-								<div className='text-brand-main-100 text-[10px] pt-2 border-t border-white/10 light:border-black/10 text-center'>
-									Click to view full details
-								</div>
-							</div>
-						</div>
-					)}
+					{peek.render()}
 
 					{/* Logs scrollable area - takes remaining space */}
 					<div ref={parentRef} className='flex-1 overflow-auto scrollbar-macos'>
@@ -441,10 +349,11 @@ export const LogsConsole = ({
 											<LogLine
 												log={log}
 												isSelected={log.correlationId === selectedLogId}
+												isPeeked={log.correlationId === peek.peekedId}
 												customColumnDefs={customColumnDefs}
 												onClick={() => handleRowClick(log)}
-												onHover={(e) => handleLogHover(log, e)}
-												onHoverEnd={() => handleLogHover(null)}
+												onHover={(e) => peek.onRowEnter(log, e.currentTarget)}
+												onHoverEnd={peek.onRowLeave}
 												rowRef={(el) => {
 													if (el) {
 														rowRefs.current.set(log.correlationId, el)

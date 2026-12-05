@@ -91,6 +91,7 @@ func (a *APIKeyAuthenticator) AuthenticateKeyContext(r *http.Request) (ctx conte
 	}
 
 	q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
+	q.SetCandidates(apikeylib.HashCandidatesFromContext(r.Context(), key))
 	q.Surface = a.surface
 	res, err := a.lookup.Handle(r.Context(), q)
 	if err != nil {
@@ -117,8 +118,14 @@ func (a *APIKeyAuthenticator) AuthenticateKeyContext(r *http.Request) (ctx conte
 	} else if rm.OrgID != nil {
 		tenantID = strings.TrimSpace(*rm.OrgID)
 	}
-	if tenantID == "" || tenantlive.Deleted(tenantID) {
-		return ctx, "", "", false // no tenant, or a deleted managed instance
+	userID := ""
+	if rm.UserID != nil {
+		userID = *rm.UserID
+	}
+	if tenantID == "" || tenantlive.Deleted(tenantID) || tenantlive.Moderated(tenantID, rm.ID, userID) {
+		// No tenant, a deleted managed instance, a suspended organisation
+		// or a banned user.
+		return ctx, "", "", false
 	}
 	// A key presented on another tenant's hostname fails like an unknown
 	// key (see contextkeys.HostScopeAdmitsTenant).

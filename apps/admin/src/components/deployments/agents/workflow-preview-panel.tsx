@@ -12,7 +12,7 @@ import '@xyflow/react/dist/style.css'
 import { ExternalLink } from 'lucide-react'
 import { ui } from '@everstack/ui'
 
-import { NODE_REGISTRY, getDefaultConfig } from '../studio/node-registry'
+import { NODE_REGISTRY, previewNodeConfig } from '../studio/node-registry'
 import type { StudioNodeType, StudioNodeData, NodeConfig } from '../studio/types'
 import ReadOnlyStudioNode from '../studio/canvas/read-only-studio-node'
 
@@ -56,7 +56,7 @@ export function WorkflowPreviewPanel({ data }: { data: WorkflowPreviewData }) {
         () =>
             data.nodes.map((n, i) => {
                 const nodeType = (n.type in NODE_REGISTRY ? n.type : 'start') as StudioNodeType
-                const defaultCfg = getDefaultConfig(nodeType) as Record<string, unknown>
+                const defaultCfg = previewNodeConfig(nodeType, n.id, data.edges)
                 return {
                     id: n.id,
                     type: 'studioNode',
@@ -72,7 +72,7 @@ export function WorkflowPreviewPanel({ data }: { data: WorkflowPreviewData }) {
                     selectable: false,
                 }
             }),
-        [data.nodes],
+        [data.nodes, data.edges],
     )
 
     const rfEdges: Edge[] = useMemo(

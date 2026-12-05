@@ -24,6 +24,7 @@ func TestOrgAdminWriteAllowed(t *testing.T) {
 	gated := []string{
 		"/everstack.api_key.v1.ApiKeyService/CreateApiKey",
 		"/everstack.api_key.v1.ApiKeyService/DeleteApiKey",
+		"/everstack.api_key.v1.ApiKeyService/UpdateApiKey",
 		"/everstack.providers.v1.ProvidersService/ConfigureProvider",
 		"/everstack.providers.v1.ProvidersService/ToggleProvider",
 		"/everstack.providers.v1.ProvidersService/DeleteProviderConfiguration",

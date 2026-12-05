@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -363,7 +364,7 @@ func TestStep_Reviving_ForwardsRefsAndClearsThem(t *testing.T) {
 			if snapshotRef != "/data/sbx_test/trooper.tar.gz" || archiveRef != "workspace.tar.gz" {
 				t.Fatalf("want refs forwarded; got snapshot=%q archive=%q", snapshotRef, archiveRef)
 			}
-			return &sandbox.Instance{ID: id, ContainerID: "ctr-revived"}, nil
+			return &sandbox.Instance{ID: id, ContainerID: "ctr-revived", Config: sandbox.InstanceConfig{TenantID: "tenant-1", OwnerRunID: "revived-run", MemoryMB: 512}}, nil
 		},
 	}
 	row := newRow(StateReviving, DesireRunning)
@@ -372,6 +373,10 @@ func TestStep_Reviving_ForwardsRefsAndClearsThem(t *testing.T) {
 	got, err := Step(context.Background(), b, row)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
+	}
+	var cfg sandbox.InstanceConfig
+	if err := json.Unmarshal(got.Config, &cfg); err != nil || cfg.OwnerRunID != "revived-run" || cfg.MemoryMB != 512 {
+		t.Fatalf("wake lost the new identity or fitted size: %+v, %v", cfg, err)
 	}
 	if got.WorkspaceSnapshotRef.Valid || got.WorkspaceArchiveRef.Valid {
 		t.Fatal("refs should be cleared after a successful revive")

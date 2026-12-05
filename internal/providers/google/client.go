@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"io"
 	"net/http"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	"github.com/everstacklabs/everstack/internal/providers/google/geminiusage"
+	"github.com/everstacklabs/everstack/internal/providers/google/geminiwire"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
@@ -34,11 +36,17 @@ type Provider struct {
 
 // NewProvider creates a new Google provider
 func NewProvider(cfg Config) *Provider {
+	// The instrumented transport records the upstream status on the span,
+	// which the public uptime needs: this adapter's errors carry only the
+	// body.
 	cli := clientx.Default()
+	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "gemini")
+	unary := clientx.Unary()
+	unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, "gemini")
 	return &Provider{
 		cfg:         cfg,
 		client:      cli,
-		unaryClient: clientx.Unary(),
+		unaryClient: unary,
 	}
 }
 
@@ -48,27 +56,6 @@ func (p *Provider) Name() string {
 }
 
 // --- Wire types for Google Gemini API ---
-
-type geminiPart struct {
-	Text         string                  `json:"text,omitempty"`
-	FunctionCall *geminiFunctionCall     `json:"functionCall,omitempty"`
-	FunctionResp *geminiFunctionResponse `json:"functionResponse,omitempty"`
-}
-
-type geminiFunctionCall struct {
-	Name string                 `json:"name"`
-	Args map[string]interface{} `json:"args,omitempty"`
-}
-
-type geminiFunctionResponse struct {
-	Name     string                 `json:"name"`
-	Response map[string]interface{} `json:"response"`
-}
-
-type geminiContent struct {
-	Role  string       `json:"role"`
-	Parts []geminiPart `json:"parts"`
-}
 
 type geminiToolDecl struct {
 	FunctionDeclarations []geminiFuncDecl `json:"functionDeclarations,omitempty"`
@@ -81,10 +68,11 @@ type geminiFuncDecl struct {
 }
 
 type geminiChatReq struct {
-	ToolConfig       map[string]interface{} `json:"toolConfig,omitempty"`
-	Contents         []geminiContent        `json:"contents"`
-	Tools            []geminiToolDecl       `json:"tools,omitempty"`
-	GenerationConfig map[string]interface{} `json:"generationConfig,omitempty"`
+	SystemInstruction *geminiwire.Content    `json:"systemInstruction,omitempty"`
+	ToolConfig        map[string]interface{} `json:"toolConfig,omitempty"`
+	Contents          []geminiwire.Content   `json:"contents"`
+	Tools             []geminiToolDecl       `json:"tools,omitempty"`
+	GenerationConfig  map[string]interface{} `json:"generationConfig,omitempty"`
 }
 
 type geminiChatResp struct {
@@ -92,90 +80,30 @@ type geminiChatResp struct {
 		FinishReason string `json:"finishReason"`
 		Content      struct {
 			Parts []struct {
-				Text         string              `json:"text,omitempty"`
-				FunctionCall *geminiFunctionCall `json:"functionCall,omitempty"`
+				Text             string                   `json:"text,omitempty"`
+				ThoughtSignature string                   `json:"thoughtSignature,omitempty"`
+				FunctionCall     *geminiwire.FunctionCall `json:"functionCall,omitempty"`
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
-	UsageMetadata geminiusage.Metadata `json:"usageMetadata"`
+	PromptFeedback geminiwire.PromptFeedback `json:"promptFeedback"`
+	UsageMetadata  geminiusage.Metadata      `json:"usageMetadata"`
+}
+
+// finishReason is the gateway finish reason of a response or stream chunk,
+// or "" when it carries none. A blocked prompt has no candidates and a
+// promptFeedback.blockReason.
+func (r geminiChatResp) finishReason() string {
+	if len(r.Candidates) > 0 {
+		return geminiwire.FinishReason(r.Candidates[0].FinishReason)
+	}
+	if r.PromptFeedback.BlockReason != "" {
+		return "content_filter"
+	}
+	return ""
 }
 
 // --- Conversion helpers ---
-
-func convertMessages(msgs []gw.Message) []geminiContent {
-	out := make([]geminiContent, 0, len(msgs))
-	for _, m := range msgs {
-		role := convertRole(string(m.Role))
-
-		// Tool response messages
-		if m.ToolCallID != "" {
-			var textContent string
-			for _, c := range m.Content {
-				if c.Type == "text" && c.Text != nil {
-					textContent = *c.Text
-					break
-				}
-			}
-			// Parse tool call ID to extract function name (stored as "funcName" in our system)
-			// Gemini needs the function name, not an ID. We extract it from the content or use a fallback.
-			// The tool_call_id in our system is an opaque ID. We need the function name from context.
-			// For now, use the tool_call_id as a best-effort function name.
-			var respData map[string]interface{}
-			if err := json.Unmarshal([]byte(textContent), &respData); err != nil {
-				respData = map[string]interface{}{"result": textContent}
-			}
-			out = append(out, geminiContent{
-				Role: "function",
-				Parts: []geminiPart{{
-					FunctionResp: &geminiFunctionResponse{
-						Name:     m.ToolCallID, // Best-effort: may need mapping
-						Response: respData,
-					},
-				}},
-			})
-			continue
-		}
-
-		// Assistant message with tool calls
-		if len(m.ToolCalls) > 0 {
-			var parts []geminiPart
-			// Add text part if present
-			for _, c := range m.Content {
-				if c.Type == "text" && c.Text != nil && *c.Text != "" {
-					parts = append(parts, geminiPart{Text: *c.Text})
-					break
-				}
-			}
-			// Add function call parts
-			for _, tc := range m.ToolCalls {
-				var args map[string]interface{}
-				_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
-				parts = append(parts, geminiPart{
-					FunctionCall: &geminiFunctionCall{
-						Name: tc.Function.Name,
-						Args: args,
-					},
-				})
-			}
-			out = append(out, geminiContent{Role: role, Parts: parts})
-			continue
-		}
-
-		// Regular text message
-		var textContent string
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
-		out = append(out, geminiContent{
-			Role:  role,
-			Parts: []geminiPart{{Text: textContent}},
-		})
-	}
-	return out
-}
 
 func convertTools(tools []gw.ToolDefinition) []geminiToolDecl {
 	if len(tools) == 0 {
@@ -192,27 +120,43 @@ func convertTools(tools []gw.ToolDefinition) []geminiToolDecl {
 	return []geminiToolDecl{{FunctionDeclarations: decls}}
 }
 
-// --- Chat (non-streaming) ---
-
-func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+func buildRequestBody(req gw.ChatCompletionRequest) ([]byte, error) {
 	genConfig := make(map[string]interface{})
 	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		genConfig["temperature"] = req.Sampling.Temperature
 	}
 	if req.Sampling.MaxTokens > 0 {
 		genConfig["maxOutputTokens"] = req.Sampling.MaxTokens
+	} else if req.Sampling.MaxCompletionTokens > 0 {
+		genConfig["maxOutputTokens"] = req.Sampling.MaxCompletionTokens
+	}
+	if len(req.Sampling.Stop) > 0 {
+		genConfig["stopSequences"] = req.Sampling.Stop
 	}
 	applySamplingWindow(genConfig, req.Sampling)
 	applyThinkingConfig(genConfig, req.Sampling)
 
-	geminiReq := geminiChatReq{
-		Contents:         convertMessages(req.Messages),
-		ToolConfig:       geminiToolConfig(req.ToolChoice),
-		Tools:            convertTools(req.Tools),
-		GenerationConfig: genConfig,
+	contents, system, err := geminiwire.Messages(req.Messages, geminiwire.GeminiAPI)
+	if err != nil {
+		return nil, err
 	}
+	geminiReq := geminiChatReq{
+		SystemInstruction: system,
+		Contents:          contents,
+		ToolConfig:        geminiToolConfig(req.ToolChoice),
+		Tools:             convertTools(req.Tools),
+		GenerationConfig:  genConfig,
+	}
+	return json.Marshal(geminiReq)
+}
 
-	body, _ := json.Marshal(geminiReq)
+// --- Chat (non-streaming) ---
+
+func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	body, err := buildRequestBody(req)
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
 	url := fmt.Sprintf("%s/models/%s:generateContent", p.cfg.BaseURL, req.Model)
 
 	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
@@ -243,7 +187,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	if resp.StatusCode >= 400 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, fmt.Errorf("google error: %s", string(bodyBytes))
+		return gw.ChatCompletionResponse{}, geminiwire.UpstreamError(p.Name(), resp.StatusCode, bodyBytes)
 	}
 
 	var geminiResp geminiChatResp
@@ -259,48 +203,36 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 				content += part.Text
 			}
 			if part.FunctionCall != nil {
-				argsJSON, _ := json.Marshal(part.FunctionCall.Args)
-				toolCalls = append(toolCalls, gw.ToolCall{
-					ID:   fmt.Sprintf("call_%d", i),
-					Type: "function",
-					Function: gw.ToolCallFunction{
-						Name:      part.FunctionCall.Name,
-						Arguments: string(argsJSON),
-					},
-				})
+				toolCalls = append(toolCalls, part.FunctionCall.GatewayCall(i, part.ThoughtSignature))
 			}
 		}
 	}
 
-	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(content))
-	msg.ToolCalls = toolCalls
+	msg := gw.Message{Role: gw.RoleAssistant, ToolCalls: toolCalls}
+	if content != "" || len(toolCalls) == 0 {
+		msg.Content = []gw.ContentPart{gw.Text(content)}
+	}
+
+	finish := geminiResp.finishReason()
+	if len(toolCalls) > 0 && (finish == "" || finish == "stop") {
+		finish = "tool_calls"
+	}
+	if finish == "" {
+		finish = "stop"
+	}
 
 	usage := geminiResp.UsageMetadata.ToUsage()
 
-	return gw.NewChatResponse(fmt.Sprintf("google-%d", time.Now().Unix()), req.Model, []gw.Choice{{Index: 0, Message: msg}}, usage), nil
+	return gw.NewChatResponse(fmt.Sprintf("google-%d", time.Now().Unix()), req.Model, []gw.Choice{{Index: 0, Message: msg, FinishReason: finish}}, usage), nil
 }
 
 // --- Chat (streaming) ---
 
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	genConfig := make(map[string]interface{})
-	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
-		genConfig["temperature"] = req.Sampling.Temperature
+	body, err := buildRequestBody(req)
+	if err != nil {
+		return err
 	}
-	if req.Sampling.MaxTokens > 0 {
-		genConfig["maxOutputTokens"] = req.Sampling.MaxTokens
-	}
-	applySamplingWindow(genConfig, req.Sampling)
-	applyThinkingConfig(genConfig, req.Sampling)
-
-	geminiReq := geminiChatReq{
-		Contents:         convertMessages(req.Messages),
-		ToolConfig:       geminiToolConfig(req.ToolChoice),
-		Tools:            convertTools(req.Tools),
-		GenerationConfig: genConfig,
-	}
-
-	body, _ := json.Marshal(geminiReq)
 	url := fmt.Sprintf("%s/models/%s:streamGenerateContent?alt=sse", p.cfg.BaseURL, req.Model)
 
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
@@ -328,12 +260,13 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	if resp.StatusCode >= 400 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("google stream error: %s", string(bodyBytes))
+		return geminiwire.UpstreamError(p.Name(), resp.StatusCode, bodyBytes)
 	}
 
 	reader := bufio.NewReader(resp.Body)
 	chunkID := fmt.Sprintf("google-%d", time.Now().Unix())
 	nextToolID := 0
+	sawFinish := false
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -368,40 +301,23 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					}
 					// Function call
 					if part.FunctionCall != nil {
-						argsJSON, _ := json.Marshal(part.FunctionCall.Args)
-						if string(argsJSON) == "null" {
-							argsJSON = []byte("{}")
-						}
-						msg := gw.NewMessage(gw.RoleAssistant, gw.Text(""))
-						msg.ToolCalls = []gw.ToolCall{{
-							ID:   fmt.Sprintf("call_%d", nextToolID),
-							Type: "function",
-							Function: gw.ToolCallFunction{
-								Name:      part.FunctionCall.Name,
-								Arguments: string(argsJSON),
-							},
-						}}
+						msg := gw.Message{Role: gw.RoleAssistant, ToolCalls: []gw.ToolCall{part.FunctionCall.GatewayCall(nextToolID, part.ThoughtSignature)}}
 						nextToolID++
 						chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
-							Index:        0,
-							Delta:        msg,
-							FinishReason: "tool_calls",
+							Index: 0,
+							Delta: msg,
 						})
 					}
 				}
 			}
 
-			// Gemini also sends terminal candidates with no content parts.
-			if len(partial.Candidates) > 0 && partial.Candidates[0].FinishReason != "" {
-				finish := strings.ToLower(partial.Candidates[0].FinishReason)
-				switch partial.Candidates[0].FinishReason {
-				case "STOP":
-					finish = "stop"
-				case "MAX_TOKENS":
-					finish = "length"
-				case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
-					finish = "content_filter"
+			// Gemini also sends terminal candidates with no content parts,
+			// and a blocked prompt arrives as promptFeedback alone.
+			if finish := partial.finishReason(); finish != "" {
+				if finish == "stop" && nextToolID > 0 {
+					finish = "tool_calls"
 				}
+				sawFinish = true
 				chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{Index: 0, Delta: gw.Message{Role: gw.RoleAssistant}, FinishReason: finish})
 			}
 
@@ -419,10 +335,15 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		}
 		if err != nil {
 			if err == io.EOF {
-				return nil
+				break
 			}
 			return err
 		}
+	}
+	if !sawFinish {
+		// Cut off before a finish reason: an aborted stream, not a
+		// completed one.
+		return geminiwire.ErrStreamTruncated(p.Name())
 	}
 	return nil
 }
@@ -447,6 +368,11 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode >= 400 {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return gw.EmbeddingsResponse{}, geminiwire.UpstreamError(p.Name(), resp.StatusCode, bodyBytes)
+	}
+
 	var geminiResp struct {
 		Embedding struct {
 			Values []float64 `json:"values"`
@@ -457,6 +383,9 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 		return gw.EmbeddingsResponse{}, err
 	}
 
+	if len(geminiResp.Embedding.Values) == 0 {
+		return gw.EmbeddingsResponse{}, fmt.Errorf("%s embedding response contained no values", p.Name())
+	}
 	return gw.EmbeddingsResponse{Embedding: geminiResp.Embedding.Values}, nil
 }
 
@@ -510,45 +439,7 @@ func (p *Provider) SupportsModel(model string) bool {
 	return false
 }
 
-// convertRole converts OpenAI-style roles to Gemini roles
-func convertRole(role string) string {
-	switch role {
-	case "system", "user":
-		return "user"
-	case "assistant":
-		return "model"
-	default:
-		return "user"
-	}
-}
-
 // Gemini selects functions through toolConfig rather than OpenAI tool_choice.
 func geminiToolConfig(choice interface{}) map[string]interface{} {
-	if choice == nil {
-		return nil
-	}
-	config := map[string]interface{}{}
-	switch c := choice.(type) {
-	case string:
-		switch c {
-		case "auto":
-			config["mode"] = "AUTO"
-		case "none":
-			config["mode"] = "NONE"
-		case "required":
-			config["mode"] = "ANY"
-		default:
-			return nil
-		}
-	case map[string]interface{}:
-		f, ok := c["function"].(map[string]interface{})
-		if !ok {
-			return nil
-		}
-		config["mode"] = "ANY"
-		config["allowedFunctionNames"] = []string{fmt.Sprint(f["name"])}
-	default:
-		return nil
-	}
-	return map[string]interface{}{"functionCallingConfig": config}
+	return geminiwire.ToolConfig(choice)
 }

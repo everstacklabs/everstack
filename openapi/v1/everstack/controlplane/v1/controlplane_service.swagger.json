@@ -647,6 +647,60 @@
         }
       }
     },
+    "v1TelemetryBackfillResponse": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        },
+        "tenants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1TelemetryBackfillTenantCounts"
+          }
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    },
+    "v1TelemetryBackfillTenantCounts": {
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string"
+        },
+        "eligible": {
+          "type": "string",
+          "format": "uint64"
+        },
+        "noRunSpan": {
+          "type": "string",
+          "format": "uint64"
+        },
+        "collision": {
+          "type": "string",
+          "format": "uint64"
+        },
+        "postgresVeto": {
+          "type": "string",
+          "format": "uint64"
+        },
+        "multiTrace": {
+          "type": "string",
+          "format": "uint64"
+        },
+        "changed": {
+          "type": "string",
+          "format": "uint64"
+        },
+        "invalidId": {
+          "type": "string",
+          "format": "uint64"
+        }
+      }
+    },
     "v1VerifyCustomDomainResponse": {
       "type": "object",
       "properties": {

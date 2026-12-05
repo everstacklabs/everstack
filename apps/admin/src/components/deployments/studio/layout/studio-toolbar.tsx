@@ -21,6 +21,7 @@ export function StudioToolbar() {
     const enabled = useStudioStore((s) => s.enabled)
     const workflowId = useStudioStore((s) => s.workflowId)
     const publishedSnapshot = useStudioStore((s) => s.publishedSnapshot)
+    const version = useStudioStore((s) => s.version)
     const cancelDraftChanges = useStudioStore((s) => s.cancelDraftChanges)
     const past = useStudioStore((s) => s.past)
     const future = useStudioStore((s) => s.future)
@@ -215,6 +216,19 @@ export function StudioToolbar() {
                 <Icon icon="lucide:play" className="h-4 w-4" />
                 Test
             </button>
+
+            {/* Publish state */}
+            {workflowId && (
+                <span
+                    className={`flex items-center gap-1 text-xs whitespace-nowrap ${enabled || publishedSnapshot ? 'text-success' : 'text-brand-main-400'}`}
+                    title={publishedSnapshot ? 'Unpublished changes; triggers run the published version' : undefined}
+                >
+                    <span className={`h-1.5 w-1.5 rounded-full ${enabled || publishedSnapshot ? 'bg-success-solid' : 'bg-brand-main-500'}`} />
+                    {enabled || publishedSnapshot
+                        ? `Published v${publishedSnapshot?.version ?? version}`
+                        : 'Not published'}
+                </span>
+            )}
 
             {/* Publish / Cancel / Move to Draft */}
             {workflowId && publishedSnapshot !== null && (

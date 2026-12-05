@@ -512,6 +512,11 @@ class PublicRepoValidatorTest(unittest.TestCase):
             "openapi/v1/everstack/identity/v1/identity.swagger.json",
             "packages/proto/es/everstack/operations/v1/operations_pb.js",
             "packages/proto/types/everstack/identity/v1/identity_pb.d.ts",
+            "proto/everstack/moderation/v1/moderation_service.proto",
+            "pkg/grpc/everstack/moderation/v1/moderation.pb.go",
+            "packages/proto/es/everstack/moderation/v1/moderation_pb.js",
+            "internal/moderation/bans.go",
+            "internal/api/grpc/moderation/v1/server.go",
         ):
             root = self.make_tree()
             path = root / relative

@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"net/netip"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -12,35 +13,22 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-// applyNetworkPolicy creates a NetworkPolicy for the sandbox pod based on
-// the configured network mode.
+// applyNetworkPolicy creates the egress policy requested by the sandbox and
+// denies ingress to internal function environments.
 func (b *KubernetesBackend) applyNetworkPolicy(ctx context.Context, id string, config sandbox.InstanceConfig) error {
-	prefix := b.config.LabelPrefix
-
-	switch config.NetworkMode {
-	case sandbox.NetworkAllow:
-		// No NetworkPolicy = allow all (default K8s behavior)
+	functionEnvironment := sandbox.IsFunctionEnvironmentID(id)
+	if config.NetworkMode == sandbox.NetworkAllow && !functionEnvironment {
 		return nil
-
-	case sandbox.NetworkDeny:
-		return b.createDenyPolicy(ctx, id, prefix, config.SessionID)
-
-	case sandbox.NetworkWhitelist:
-		return b.createWhitelistPolicy(ctx, id, prefix, config.SessionID, config.AllowedHosts)
-
-	default:
-		// Default to deny for unknown modes
-		return b.createDenyPolicy(ctx, id, prefix, config.SessionID)
 	}
-}
 
-// createDenyPolicy creates a NetworkPolicy that blocks all egress traffic.
-func (b *KubernetesBackend) createDenyPolicy(ctx context.Context, id, prefix, sessionID string) error {
-	name := podName(id) + "-deny"
-
+	prefix := b.config.LabelPrefix
+	selector := map[string]string{prefix + "/id": id}
+	if config.TenantID != "" {
+		selector[prefix+"/tenant-id"] = config.TenantID
+	}
 	policy := &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
+			Name:      podName(id) + "-network",
 			Namespace: b.config.Namespace,
 			Labels: map[string]string{
 				prefix + "/id":         id,
@@ -48,57 +36,59 @@ func (b *KubernetesBackend) createDenyPolicy(ctx context.Context, id, prefix, se
 			},
 		},
 		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{
-				MatchLabels: map[string]string{
-					prefix + "/session-id": sessionID,
-				},
-			},
-			PolicyTypes: []networkingv1.PolicyType{
-				networkingv1.PolicyTypeEgress,
-			},
-			Egress: []networkingv1.NetworkPolicyEgressRule{}, // empty = deny all
+			PodSelector: metav1.LabelSelector{MatchLabels: selector},
 		},
+	}
+
+	if functionEnvironment {
+		policy.Spec.PolicyTypes = append(policy.Spec.PolicyTypes, networkingv1.PolicyTypeIngress)
+		policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{}
+	}
+
+	switch config.NetworkMode {
+	case sandbox.NetworkAllow:
+		if functionEnvironment {
+			policy.Spec.PolicyTypes = append(policy.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
+			policy.Spec.Egress = functionAllowEgressRules()
+		}
+	case sandbox.NetworkWhitelist:
+		policy.Spec.PolicyTypes = append(policy.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
+		if functionEnvironment {
+			rules, err := functionWhitelistEgressRules(config.AllowedHosts)
+			if err != nil {
+				return err
+			}
+			policy.Spec.Egress = rules
+		} else {
+			policy.Spec.Egress = b.whitelistEgressRules(id, config.AllowedHosts)
+		}
+	case sandbox.NetworkDeny:
+		policy.Spec.PolicyTypes = append(policy.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
+		policy.Spec.Egress = []networkingv1.NetworkPolicyEgressRule{}
+	default:
+		policy.Spec.PolicyTypes = append(policy.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
+		policy.Spec.Egress = []networkingv1.NetworkPolicyEgressRule{}
 	}
 
 	_, err := b.clientset.NetworkingV1().NetworkPolicies(b.config.Namespace).Create(ctx, policy, metav1.CreateOptions{})
 	if err != nil {
-		return fmt.Errorf("failed to create deny NetworkPolicy: %w", err)
+		return fmt.Errorf("failed to create sandbox NetworkPolicy: %w", err)
 	}
 
-	logger.WithFields("sandbox_id", id, "policy", name).
-		Debug("k8s_sandbox: deny NetworkPolicy created")
+	logger.WithFields("sandbox_id", id, "policy", policy.Name, "function_environment", functionEnvironment).
+		Debug("k8s_sandbox: NetworkPolicy created")
 	return nil
 }
 
-// createWhitelistPolicy creates a NetworkPolicy that allows egress only to
-// specified hosts. K8s NetworkPolicy doesn't support hostname-based rules
-// natively, so this uses IP-based CIDR rules. For hostname whitelisting,
-// external DNS resolution would be needed.
-func (b *KubernetesBackend) createWhitelistPolicy(ctx context.Context, id, prefix, sessionID string, allowedHosts []string) error {
+func (b *KubernetesBackend) whitelistEgressRules(id string, allowedHosts []string) []networkingv1.NetworkPolicyEgressRule {
 	if len(allowedHosts) == 0 {
 		logger.WithFields("sandbox_id", id).
-			Warn("k8s_sandbox: whitelist mode with no allowed hosts — applying deny policy")
-		return b.createDenyPolicy(ctx, id, prefix, sessionID)
+			Warn("k8s_sandbox: whitelist mode with no allowed hosts; applying deny policy")
+		return []networkingv1.NetworkPolicyEgressRule{}
 	}
 
-	name := podName(id) + "-whitelist"
+	rules := []networkingv1.NetworkPolicyEgressRule{dnsEgressRule()}
 
-	// Build egress rules — allow DNS (port 53) to cluster DNS, plus
-	// all ports to allowed CIDRs/IPs.
-	var egressRules []networkingv1.NetworkPolicyEgressRule
-
-	// Allow DNS resolution (required for any network access)
-	dnsPort := intstr.FromInt32(53)
-	udpProto := corev1.ProtocolUDP
-	egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
-		Ports: []networkingv1.NetworkPolicyPort{
-			{Port: &dnsPort, Protocol: &udpProto},
-		},
-	})
-
-	// Allow traffic to whitelisted hosts.
-	// Note: K8s NetworkPolicy only supports CIDR-based rules, not hostnames.
-	// Entries that look like CIDRs are used directly; hostnames log a warning.
 	var peers []networkingv1.NetworkPolicyPeer
 	for _, host := range allowedHosts {
 		if isCIDR(host) {
@@ -107,46 +97,75 @@ func (b *KubernetesBackend) createWhitelistPolicy(ctx context.Context, id, prefi
 			})
 		} else {
 			logger.WithFields("sandbox_id", id, "host", host).
-				Warn("k8s_sandbox: hostname-based whitelist not supported in K8s NetworkPolicy, skipping")
+				Warn("k8s_sandbox: hostname-based whitelist not supported in NetworkPolicy, skipping")
 		}
 	}
-
 	if len(peers) > 0 {
-		egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
-			To: peers,
-		})
+		rules = append(rules, networkingv1.NetworkPolicyEgressRule{To: peers})
 	}
+	return rules
+}
 
-	policy := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: b.config.Namespace,
-			Labels: map[string]string{
-				prefix + "/id":         id,
-				prefix + "/managed-by": "everstack",
-			},
-		},
-		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{
-				MatchLabels: map[string]string{
-					prefix + "/session-id": sessionID,
-				},
-			},
-			PolicyTypes: []networkingv1.PolicyType{
-				networkingv1.PolicyTypeEgress,
-			},
-			Egress: egressRules,
-		},
+func functionAllowEgressRules() []networkingv1.NetworkPolicyEgressRule {
+	v4Except, v6Except := functionNetworkExceptions()
+	return []networkingv1.NetworkPolicyEgressRule{
+		dnsEgressRule(),
+		{To: []networkingv1.NetworkPolicyPeer{
+			{IPBlock: &networkingv1.IPBlock{CIDR: "0.0.0.0/0", Except: v4Except}},
+			{IPBlock: &networkingv1.IPBlock{CIDR: "::/0", Except: v6Except}},
+		}},
 	}
+}
 
-	_, err := b.clientset.NetworkingV1().NetworkPolicies(b.config.Namespace).Create(ctx, policy, metav1.CreateOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to create whitelist NetworkPolicy: %w", err)
+func functionWhitelistEgressRules(allowedHosts []string) ([]networkingv1.NetworkPolicyEgressRule, error) {
+	if len(allowedHosts) == 0 {
+		return []networkingv1.NetworkPolicyEgressRule{}, nil
 	}
+	peers := make([]networkingv1.NetworkPolicyPeer, 0, len(allowedHosts))
+	for _, host := range allowedHosts {
+		prefix, err := functionNetworkPrefix(host)
+		if err != nil {
+			return nil, err
+		}
+		peers = append(peers, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: prefix}})
+	}
+	return []networkingv1.NetworkPolicyEgressRule{dnsEgressRule(), {To: peers}}, nil
+}
 
-	logger.WithFields("sandbox_id", id, "policy", name, "allowed_cidrs", len(peers)).
-		Debug("k8s_sandbox: whitelist NetworkPolicy created")
-	return nil
+func functionNetworkPrefix(host string) (string, error) {
+	if sandbox.IsRestrictedFunctionNetworkTarget(host) {
+		return "", &sandbox.FunctionEnvironmentSetupError{Message: "Private or special IP ranges are not supported for function allowlists on this gateway."}
+	}
+	if prefix, err := netip.ParsePrefix(host); err == nil {
+		return prefix.Masked().String(), nil
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return netip.PrefixFrom(addr, addr.BitLen()).String(), nil
+	}
+	return "", &sandbox.FunctionEnvironmentSetupError{Message: "Hostname allowlists are not supported on this gateway. Use IP ranges."}
+}
+
+func functionNetworkExceptions() ([]string, []string) {
+	var v4, v6 []string
+	for _, cidr := range sandbox.FunctionEnvironmentRestrictedCIDRs() {
+		prefix := netip.MustParsePrefix(cidr)
+		if prefix.Addr().Is4() {
+			v4 = append(v4, cidr)
+		} else {
+			v6 = append(v6, cidr)
+		}
+	}
+	return v4, v6
+}
+
+func dnsEgressRule() networkingv1.NetworkPolicyEgressRule {
+	dnsPort := intstr.FromInt32(53)
+	udpProto := corev1.ProtocolUDP
+	tcpProto := corev1.ProtocolTCP
+	return networkingv1.NetworkPolicyEgressRule{Ports: []networkingv1.NetworkPolicyPort{
+		{Port: &dnsPort, Protocol: &udpProto},
+		{Port: &dnsPort, Protocol: &tcpProto},
+	}}
 }
 
 // deleteNetworkPolicy removes the NetworkPolicy for a sandbox (best-effort).
@@ -168,7 +187,7 @@ func (b *KubernetesBackend) deleteNetworkPolicy(ctx context.Context, id string) 
 	return nil
 }
 
-// isCIDR checks if a string looks like a CIDR notation (e.g., "10.0.0.0/8").
+// isCIDR checks if a string looks like a CIDR notation (e.g. "10.0.0.0/8").
 func isCIDR(s string) bool {
 	for _, ch := range s {
 		if ch == '/' {

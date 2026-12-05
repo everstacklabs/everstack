@@ -7,10 +7,9 @@
 // attempt, including fallback losers and parallel-race losers, is one settle
 // unit with its own idempotency key.
 //
-// Scope: only platform-provenance providers on a shared gateway are wrapped.
-// A BYOK provider (any configuration owned by an organization) and every
-// provider on a self-hosted gateway is returned unwrapped, so its behaviour is
-// byte-identical to before the seam existed.
+// Scope: platform providers use the Cloud wallet meter. BYOK providers use
+// either Cloud attribution or the self-hosted local key ledger, without any
+// wallet debit. Both enforce key budgets before dispatch.
 //
 // Fail closed on price: a platform attempt on a model the catalog cannot
 // price is rejected before dispatch with UnpricedModelError, on every attempt
@@ -47,9 +46,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 )
 
-// Sink is what the middleware settles and counts through. *billingmeter.Meter
-// is the production implementation; tests use a fake. A nil
-// *billingmeter.Meter is a valid inactive sink.
+// Sink is what the middleware settles and counts through. Cloud uses Meter;
+// self-hosted gateways use LocalKeyMeter. Tests can provide a fake.
 type Sink interface {
 	Active() bool
 	Markup() float64
@@ -83,15 +81,20 @@ type spendBudget interface {
 	ReleaseSpend(p billingmeter.PendingSpend)
 }
 
+type enforcingSpendBudget interface {
+	spendBudget
+	AcquireSpend(context.Context, billingmeter.SpendAttempt) (billingmeter.PendingSpend, error)
+}
+
 // Config is what a provider factory knows about billing at construction.
 type Config struct {
 	// Meter is the wallet sink. Nil or inactive means the provider is not
 	// wrapped.
 	Meter Sink
 	// Provenance is billingmeter.ProvenancePlatform, ProvenanceBYOK or
-	// ProvenanceTrial. Only platform is metered; trial is served through the
-	// model trial gate (trial.go) and never debited. Empty means "not a
-	// managed gateway" and is never metered.
+	// ProvenanceTrial. Only platform debits a wallet; trial uses the model
+	// trial gate. BYOK is estimated and attributed without a wallet debit.
+	// Empty disables metering.
 	Provenance string
 	// KeyID is the served provider_api_keys row, for attribution.
 	KeyID string
@@ -156,8 +159,8 @@ type responsesMiddleware struct {
 
 // byokMiddleware counts a BYOK provider's attempts and is otherwise
 // transparent: it implements Unwrapper so capability discovery (audio, image,
-// rerank, moderation, voice enrolment) reaches the base exactly as before.
-// Nothing here touches money, so see-through is safe.
+// rerank, moderation, voice enrolment) stays discoverable. ResolveCapability
+// keeps those calls behind the per-key spend gate when a budget is enabled.
 type byokMiddleware struct {
 	*Middleware
 }
@@ -171,7 +174,7 @@ type byokResponsesMiddleware struct {
 func (m *byokResponsesMiddleware) Unwrap() gw.Provider { return m.inner }
 
 // Wrap returns the metered provider for cfg, or inner unchanged when the
-// provider is neither metered nor counted (self-hosted, or no billing DB).
+// provider is neither metered nor counted (no active spend sink).
 func Wrap(inner gw.Provider, cfg Config) gw.Provider {
 	if inner == nil {
 		return inner
@@ -280,8 +283,23 @@ func (m *Middleware) preDispatch(ctx context.Context, modality, model string, es
 			}
 		}
 	}
-	// Spend limits v2: every attempt, platform and BYOK. Shadow only.
-	m.shadowSpend(ctx, a, est)
+	// Spend limits v2: every attempt, platform and BYOK. Real meters
+	// enforce per-key budgets; shadow-only sinks retain their old contract.
+	if budget, ok := m.cfg.Meter.(enforcingSpendBudget); ok {
+		estimate := a.estimateMicros
+		if !m.debit && est != nil {
+			estimate = m.estimateListMicros(a.model, est())
+		}
+		a.spendEstimate = estimate
+		a.pending, err = budget.AcquireSpend(ctx, billingmeter.SpendAttempt{AttemptID: a.id, Unpriced: !m.calculator.IsPriced(m.inner.Name(), model), OrgID: a.org, APIKeyID: a.apiKeyID, EstimateMicros: estimate, Internal: a.internal})
+		if err != nil {
+			m.done(a)
+			return nil, err
+		}
+		a.held = true
+	} else {
+		m.shadowSpend(ctx, a, est)
+	}
 	return a, nil
 }
 
@@ -424,16 +442,16 @@ func (m *Middleware) estimateBYOK(a *attempt, model string, in, out, cacheRead, 
 }
 
 // failed records an attempt that ended in error having generated nothing
-// billable. Only attempts a handler tagged (an attempt kind or a race leg)
-// are recorded, so a request's attempt group shows every try; an untagged
-// caller's failure, and an attempt dispatched on an already-dead request,
-// leave no record, as before.
+// billable. Cloud records tagged attempts (an attempt kind or a race leg).
+// Durable local accounting also records untagged completed failures so their
+// reservations are not stranded. An already-dead request leaves no record.
 func (m *Middleware) failed(ctx context.Context, a *attempt, end attemptEnd) {
 	if a == nil || a.deadAtDispatch {
 		return
 	}
 	_, _, isLeg := billingmeter.RaceLegFrom(ctx)
-	if !isLeg && billingmeter.AttemptKindFrom(ctx) == billingmeter.KindUnset {
+	all, _ := m.cfg.Meter.(interface{ RecordFailedAttempts() bool })
+	if !isLeg && billingmeter.AttemptKindFrom(ctx) == billingmeter.KindUnset && (all == nil || !all.RecordFailedAttempts()) {
 		return
 	}
 	m.emit(ctx, a, end, a.model, 0, 0, 0, 0)
@@ -521,11 +539,19 @@ func (m *Middleware) emit(ctx context.Context, a *attempt, end attemptEnd, model
 	settle(u)
 }
 
+// PreDispatchError identifies a chat attempt refused before reaching the
+// provider. Callers can distinguish retryable admission failures from spent calls.
+// Unwrap preserves Connect codes/details and errors.Is/As for existing callers.
+type PreDispatchError struct{ Err error }
+
+func (e *PreDispatchError) Error() string { return e.Err.Error() }
+func (e *PreDispatchError) Unwrap() error { return e.Err }
+
 // Chat meters one unary chat attempt.
 func (m *Middleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	a, err := m.preDispatch(ctx, billingmeter.MetricChat, req.Model, func() estimateInput { return chatEstimate(req) })
 	if err != nil {
-		return gw.ChatCompletionResponse{}, err
+		return gw.ChatCompletionResponse{}, &PreDispatchError{Err: err}
 	}
 	defer m.done(a)
 	resp, err := m.inner.Chat(ctx, req)

@@ -1,3 +1,4 @@
+import { isSpanError } from '@/utils/span-status'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -1425,7 +1426,7 @@ function WaterfallSpanRow({
         100 - left,
         Math.max(compact ? 2.5 : 1.2, waterfallPercent(row.durationNs, traceTotalNs)),
     )
-    const errored = (row.span.statusCode ?? '').toUpperCase() === 'ERROR'
+    const errored = isSpanError(row.span.statusCode)
 
     return (
         <div className="grid grid-cols-[minmax(115px,40%)_minmax(120px,1fr)_54px] items-center gap-2 px-2 py-1.5 text-xs">
@@ -1577,7 +1578,7 @@ function spanWaterfallColors(
     span: Span,
     category: keyof typeof categoryTimelineColors,
 ): { fill: string; border: string } {
-    return (span.statusCode ?? '').toUpperCase() === 'ERROR'
+    return isSpanError(span.statusCode)
         ? timelineStatusColors.ERROR
         : categoryTimelineColors[category]
 }

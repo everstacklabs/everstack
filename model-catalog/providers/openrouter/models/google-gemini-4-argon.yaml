@@ -1,4 +1,4 @@
-# Verified 2026-11-24.
+# Verified 2026-12-02.
 # Source: https://openrouter.ai/api/v1/models
 # Source: https://openrouter.ai/google/gemini-4-argon
 name: "google/gemini-4-argon"
@@ -7,10 +7,10 @@ family: "google"
 status: "stable"
 release_date: "2026-10-13"
 cost:
-  input_per_1k: 0.002
-  output_per_1k: 0.01
-  cache_read_per_1k: 0.0001
-  cache_write_per_1k: 0.0001875
+  input_per_1k: 0.004
+  output_per_1k: 0.02
+  cache_read_per_1k: 0.0002
+  cache_write_per_1k: 0.000375
 limits:
   max_tokens: 1048576
   max_completion_tokens: 943718
@@ -29,7 +29,7 @@ modalities:
   output:
     - "text"
 structured_output: true
-notes: "OpenRouter listing date, not necessarily the original model launch. Provider-route pricing and limits verified 2026-11-24; endpoint selection can change rates. Tool, audio, and other non-text charges are not represented by these text token rates."
+notes: "OpenRouter listing date, not necessarily the original model launch. Provider-route pricing and limits verified 2026-12-02; endpoint selection can change rates. Tool, audio, and other non-text charges are not represented by these text token rates."
 parameters:
   -
     key: "max_output_tokens"

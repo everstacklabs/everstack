@@ -75,7 +75,6 @@ export type CreateFunctionParams = {
         runtime: string
         code: string
         packages?: string[]
-        dockerHost?: string
     }
     timeoutMs?: number
     memoryMb?: number
@@ -108,7 +107,6 @@ export type UpdateFunctionParams = {
         runtime: string
         code: string
         packages?: string[]
-        dockerHost?: string
     }
     timeoutMs?: number
     memoryMb?: number
@@ -167,7 +165,6 @@ export async function createFunction(params: CreateFunctionParams): Promise<Crea
             runtime: isolated.runtime,
             code: isolated.code,
             packages: isolated.packages ?? [],
-            dockerHost: isolated.dockerHost ?? '',
         })
     }
 
@@ -236,7 +233,6 @@ export async function updateFunction(params: UpdateFunctionParams): Promise<Upda
             runtime: isolated.runtime,
             code: isolated.code,
             packages: isolated.packages ?? [],
-            dockerHost: isolated.dockerHost ?? '',
         })
     }
 

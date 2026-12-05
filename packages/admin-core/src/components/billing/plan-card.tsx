@@ -20,6 +20,8 @@ export interface PlanCardProps {
     billingPeriod: BillingPeriod
     onUpgrade?: (planId: string) => void
     loading?: boolean
+    /** Route paid self-hosted tiers through sales. */
+    contactSales?: boolean
     upgradesDisabled?: boolean
     /** Stagger animation index — passed by the parent grid. */
     index?: number
@@ -41,20 +43,22 @@ export function PlanCard({
     onUpgrade,
     loading,
     upgradesDisabled = false,
+    contactSales = false,
     index = 0,
 }: PlanCardProps) {
     const isCurrent = currentPlanId === plan.tier
     const isEnterprise = plan.tier === 'enterprise'
+    const salesOnly = isEnterprise || (contactSales && plan.tier !== 'free')
     const meta = PLAN_META[plan.tier] ?? DEFAULT_META
     const isHighlighted = plan.highlight && !isCurrent
 
     const currentRank = PLAN_RANK[currentPlanId || ''] ?? -1
     const thisRank = PLAN_RANK[plan.tier] ?? -1
     const isDowngrade = thisRank < currentRank && currentRank !== -1
-    const showComingSoon = upgradesDisabled && !isCurrent && !isEnterprise
+    const showComingSoon = upgradesDisabled && !isCurrent && !salesOnly
 
     const yearly = billingPeriod === 'yearly'
-    const displayPrice = plan.pricing[billingPeriod]
+    const displayPrice = plan.pricing.display ?? plan.pricing[billingPeriod]
     const isCustom = displayPrice === 'Custom'
 
     const enabledFeatures = listedPlanFeatures(plan.features)
@@ -69,8 +73,8 @@ export function PlanCard({
 
     const ctaLabel = isCurrent
         ? 'Current plan'
-        : isEnterprise
-        ? meta.cta
+        : salesOnly
+        ? 'Contact sales'
         : showComingSoon
         ? 'Coming soon'
         : isDowngrade
@@ -126,9 +130,9 @@ export function PlanCard({
             <div className="mt-2 min-h-[100px]">
                 <div className="flex items-baseline gap-1">
                     <span className="font-mono text-3xl font-bold tracking-tight text-brand-main-50">
-                        {isCustom ? 'Custom' : displayPrice}
+                        {displayPrice}
                     </span>
-                    {!isCustom && displayPrice !== '$0' && (
+                    {!isCustom && !plan.pricing.display && displayPrice !== '$0' && (
                         <span className="font-mono text-xs text-brand-main-300">
                             /{yearly ? 'yr' : 'mo'}
                         </span>
@@ -246,7 +250,7 @@ export function PlanCard({
                     type="button"
                     onClick={() => {
                         if (ctaDisabled) return
-                        if (isEnterprise) {
+                        if (salesOnly) {
                             window.open('mailto:sales@everstack.ai', '_blank')
                         } else {
                             onUpgrade?.(plan.tier)

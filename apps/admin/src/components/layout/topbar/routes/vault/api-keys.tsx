@@ -1,57 +1,24 @@
-import { Plus } from '@everstack/ui/icons'
-import { type ActionGroup } from '@/components/layout/topbar/types'
-import { getApiKeyTypeOptions } from '@/lib/api-key-utils'
+import { ApiKeysSearch } from '@everstack/admin-core'
+import { ApiKeysCreateAction } from '@/components/keys'
+import type { ActionGroup } from '@/components/layout/topbar/types'
 
+// The shared page reads search and Create through admin-core's top bar store.
 export const VaultApiKeysActions: ActionGroup[] = [
-    {
-        title: 'API Keys',
-        actions: [
-            // Search actions
-            {
-                type: 'search',
-                key: 'search-keys',
-                label: 'Search',
-                searchParam: 'search',
-                placeholder: 'Search by name or hash...',
-                debounceMs: 300,
-            },
-            // Filter actions
-            {
-                type: 'filter',
-                key: 'filter-type',
-                label: 'Type',
-                filterType: 'select',
-                storeKey: 'type',
-                storeAction: 'setType',
-                options: getApiKeyTypeOptions(),
-            },
-            {
-                type: 'filter',
-                key: 'filter-status',
-                label: 'Status',
-                filterType: 'select',
-                storeKey: 'status',
-                storeAction: 'setStatus',
-                options: [
-                    { value: 'all', label: 'All Status' },
-                    { value: 'active', label: 'Active' },
-                    { value: 'expired', label: 'Expired' },
-                ],
-            },
-        ]
-    },
-    {
-        actions: [
-            // Button actions
-            {
-                type: 'button',
-                key: 'create-api-key',
-                label: 'Create New Key',
-                icon: Plus,
-                variant: 'default',
-                onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),
-            }
-        ]
-    }
+  {
+    title: 'API Keys',
+    actions: [
+      {
+        type: 'custom',
+        key: 'search-api-keys',
+        label: 'Search',
+        component: ApiKeysSearch,
+      },
+      {
+        type: 'custom',
+        key: 'create-api-key',
+        label: 'Create API key',
+        component: ApiKeysCreateAction,
+      },
+    ],
+  },
 ]
-

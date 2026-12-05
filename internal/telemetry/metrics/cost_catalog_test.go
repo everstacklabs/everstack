@@ -265,3 +265,31 @@ func TestEmbeddedCatalogUnpriceableChatModels(t *testing.T) {
 		}
 	}
 }
+
+// Bedrock and Vertex bill Claude Haiku 5.5 like the first-party API: a prompt
+// over 100K tokens bills the whole request at 5x every rate. Bedrock regional
+// ids (base and us.) carry AWS's 10% premium over global.
+func TestEmbeddedCatalogHaiku55HostedLongContextTier(t *testing.T) {
+	t.Parallel()
+	calc := newEmbeddedCatalogCalculator(t)
+
+	cases := []struct {
+		provider, model string
+		in, out         float64 // USD per token
+	}{
+		{"aws-bedrock", "anthropic.claude-haiku-5-5", 0.11e-6, 0.55e-6},
+		{"aws-bedrock", "us.anthropic.claude-haiku-5-5", 0.11e-6, 0.55e-6},
+		{"aws-bedrock", "global.anthropic.claude-haiku-5-5", 0.10e-6, 0.50e-6},
+		{"vertex-ai", "claude-haiku-5-5@default", 0.10e-6, 0.50e-6},
+	}
+	for _, tc := range cases {
+		short := calc.CalculateCostWithCacheTokens(tc.provider, tc.model, 50_000, 1_000, 0, 0)
+		if want := 50_000*tc.in + 1_000*tc.out; !short.Priceable || !closeEnough(short.EstimatedUSD, want) {
+			t.Errorf("%s/%s 50K cost = %.12f (priceable=%v), want %.12f", tc.provider, tc.model, short.EstimatedUSD, short.Priceable, want)
+		}
+		long := calc.CalculateCostWithCacheTokens(tc.provider, tc.model, 150_000, 1_000, 0, 0)
+		if want := 5 * (150_000*tc.in + 1_000*tc.out); !closeEnough(long.EstimatedUSD, want) {
+			t.Errorf("%s/%s 150K cost = %.12f, want %.12f", tc.provider, tc.model, long.EstimatedUSD, want)
+		}
+	}
+}

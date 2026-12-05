@@ -426,6 +426,23 @@ export declare type AlertEvent = Message<"everstack.alerts.v1.AlertEvent"> & {
    * @generated from field: int32 notification_count = 14;
    */
   notificationCount: number;
+
+  /**
+   * What the event is about within its rule: empty for a metric rule;
+   * "new:<fingerprint>", "regressed:<fingerprint>:<resolved_at>" or
+   * "spike:<fingerprint>:<hour>" for issue alerts; "eval_run:<id>" for an
+   * eval regression.
+   *
+   * @generated from field: string subject = 15;
+   */
+  subject: string;
+
+  /**
+   * The issue an issue alert is about, for linking to it; empty otherwise.
+   *
+   * @generated from field: string issue_fingerprint = 16;
+   */
+  issueFingerprint: string;
 };
 
 /**
@@ -503,6 +520,23 @@ export declare type AlertEventJson = {
    * @generated from field: int32 notification_count = 14;
    */
   notificationCount?: number;
+
+  /**
+   * What the event is about within its rule: empty for a metric rule;
+   * "new:<fingerprint>", "regressed:<fingerprint>:<resolved_at>" or
+   * "spike:<fingerprint>:<hour>" for issue alerts; "eval_run:<id>" for an
+   * eval regression.
+   *
+   * @generated from field: string subject = 15;
+   */
+  subject?: string;
+
+  /**
+   * The issue an issue alert is about, for linking to it; empty otherwise.
+   *
+   * @generated from field: string issue_fingerprint = 16;
+   */
+  issueFingerprint?: string;
 };
 
 /**
@@ -2097,6 +2131,13 @@ export enum AlertCategory {
    * @generated from enum value: ALERT_CATEGORY_CUSTOM = 4;
    */
   CUSTOM = 4,
+
+  /**
+   * Issue alerts: issue.new, issue.regressed and issue.spike.
+   *
+   * @generated from enum value: ALERT_CATEGORY_ISSUES = 5;
+   */
+  ISSUES = 5,
 }
 
 /**
@@ -2104,7 +2145,7 @@ export enum AlertCategory {
  *
  * @generated from enum everstack.alerts.v1.AlertCategory
  */
-export declare type AlertCategoryJson = "ALERT_CATEGORY_UNSPECIFIED" | "ALERT_CATEGORY_PERFORMANCE" | "ALERT_CATEGORY_COST" | "ALERT_CATEGORY_PROVIDER" | "ALERT_CATEGORY_CUSTOM";
+export declare type AlertCategoryJson = "ALERT_CATEGORY_UNSPECIFIED" | "ALERT_CATEGORY_PERFORMANCE" | "ALERT_CATEGORY_COST" | "ALERT_CATEGORY_PROVIDER" | "ALERT_CATEGORY_CUSTOM" | "ALERT_CATEGORY_ISSUES";
 
 /**
  * Describes the enum everstack.alerts.v1.AlertCategory.

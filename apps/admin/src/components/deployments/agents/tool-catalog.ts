@@ -135,9 +135,17 @@ export const TOOL_CATALOG: ToolCategoryDef[] = [
     id: 'workflows',
     label: 'Workflows',
     icon: 'heroicons:arrow-path',
-    description: 'Create multi-step workflows.',
+    description: 'Build, run and schedule multi-step workflows.',
     tools: [
       { name: 'create_workflow', label: 'Create Workflow', description: 'Create a new multi-step workflow' },
+      { name: 'list_workflows', label: 'List Workflows', description: 'List the workflows in this organization' },
+      { name: 'get_workflow', label: 'Get Workflow', description: 'Read a workflow, its schedules and published version' },
+      { name: 'update_workflow', label: 'Update Workflow', description: 'Change a workflow draft' },
+      { name: 'publish_workflow', label: 'Publish Workflow', description: 'Publish a workflow draft for scheduled runs' },
+      { name: 'run_workflow', label: 'Run Workflow', description: 'Run a workflow draft and return its result' },
+      { name: 'get_workflow_run', label: 'Get Workflow Run', description: 'Check the result of a workflow run' },
+      { name: 'schedule_workflow', label: 'Schedule Workflow', description: 'Run a published workflow on a cron schedule' },
+      { name: 'list_notify_targets', label: 'List Notify Targets', description: 'List channels a workflow can send notifications to' },
     ],
   },
   {
@@ -198,3 +206,16 @@ export function mcpToolName(serverName: string, toolName: string): string {
   const safe = serverName.replace(/[^a-zA-Z0-9_]/g, '_')
   return `mcp__${safe}__${toolName}`
 }
+
+/** Workflow tools every agent gets at runtime, whatever its configured tools. */
+export const WORKFLOW_RUNTIME_TOOLS = [
+  'create_workflow',
+  'list_workflows',
+  'get_workflow',
+  'update_workflow',
+  'publish_workflow',
+  'run_workflow',
+  'get_workflow_run',
+  'schedule_workflow',
+  'list_notify_targets',
+] as const

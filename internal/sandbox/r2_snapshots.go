@@ -109,6 +109,9 @@ func (m *SandboxManager) SaveR2Snapshot(ctx context.Context, sandboxID, trigger 
 // Callers should treat any of those as "fall through to whatever
 // you were going to do next" — they're informational, not failures.
 func (m *SandboxManager) RestoreFromR2Snapshot(ctx context.Context, sandboxID, sessionID, tenantID, agentID string) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, ""); err != nil {
+		return nil, err
+	}
 	store := m.snapshotStore()
 	if _, disabled := store.(*snapshot.Disabled); disabled {
 		return nil, nil

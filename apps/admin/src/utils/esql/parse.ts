@@ -1,3 +1,4 @@
+import { isSpanError, isSpanOk } from '@/utils/span-status'
 import type {
   EsqlNode,
   EsqlOp,
@@ -102,15 +103,14 @@ function isSpacedOperator(value: string | undefined): value is EsqlOp {
 function normalizeStatus(value: string): string {
   const normalized = value.trim().toUpperCase()
   if (
-    normalized === 'ERROR' ||
+    isSpanError(normalized) ||
     normalized === 'ERR' ||
     normalized === 'FAILED'
   ) {
     return 'ERROR'
   }
   if (
-    normalized === 'SUCCESS' ||
-    normalized === 'OK' ||
+    isSpanOk(normalized) ||
     normalized === 'PASS'
   ) {
     return 'OK'

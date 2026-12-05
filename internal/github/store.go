@@ -6,14 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jmoiron/sqlx"
 )
 
 // Installation represents a stored GitHub App installation.
@@ -101,12 +102,8 @@ func (s *Store) ensureDB() error {
 	return nil
 }
 
-func (s *Store) encryptionService() (*encryption.Service, error) {
-	secret := strings.TrimSpace(apikey.GetSecret())
-	if secret == "" {
-		return nil, fmt.Errorf("github: encryption secret is not configured")
-	}
-	return encryption.NewService(secret)
+func (s *Store) encryptionService() (*encryption.CredentialCipher, error) {
+	return encryption.LoadCredentialCipher(s.sharedGateway, apikey.GetSecret())
 }
 
 func wrapSchemaError(err error) error {
@@ -355,6 +352,28 @@ func (s *Store) CheckDeliveryID(ctx context.Context, deliveryID string) (bool, e
 	return true, nil
 }
 
+// DeliverySeen reports whether a webhook delivery was already processed.
+func (s *Store) DeliverySeen(ctx context.Context, deliveryID string) (bool, error) {
+	if err := s.ensureDB(); err != nil {
+		return false, err
+	}
+	var n int
+	if err := s.db.GetContext(ctx, &n, `SELECT count(*) FROM github_webhook_deliveries WHERE delivery_id = $1`, deliveryID); err != nil {
+		return false, wrapSchemaError(err)
+	}
+	return n > 0, nil
+}
+
+// RecordDelivery marks a webhook delivery processed. Recording one twice is
+// not an error.
+func (s *Store) RecordDelivery(ctx context.Context, deliveryID string) error {
+	if err := s.ensureDB(); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO github_webhook_deliveries (delivery_id) VALUES ($1) ON CONFLICT DO NOTHING`, deliveryID)
+	return wrapSchemaError(err)
+}
+
 // CleanupExpiredDeliveries removes delivery IDs older than 24 hours.
 func (s *Store) CleanupExpiredDeliveries(ctx context.Context) (int64, error) {
 	if err := s.ensureDB(); err != nil {
@@ -418,11 +437,11 @@ func (s *Store) UpsertTenantApp(ctx context.Context, tenantID string, appID int6
 	if err != nil {
 		return nil, err
 	}
-	privateKeyEncrypted, err := enc.Encrypt(privateKeyPEM)
+	privateKeyEncrypted, err := enc.EncryptFor(tenantID, encryption.Reference("github_apps", strconv.FormatInt(appID, 10), "private_key_encrypted"), privateKeyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("github: failed to encrypt app private key: %w", err)
 	}
-	webhookSecretEncrypted, err := enc.Encrypt(webhookSecret)
+	webhookSecretEncrypted, err := enc.EncryptFor(tenantID, encryption.Reference("github_apps", strconv.FormatInt(appID, 10), "webhook_secret_encrypted"), webhookSecret)
 	if err != nil {
 		return nil, fmt.Errorf("github: failed to encrypt webhook secret: %w", err)
 	}
@@ -511,11 +530,11 @@ func (s *Store) buildAppClient(rec *AppRecord) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	privateKeyPEM, err := enc.Decrypt(rec.PrivateKeyEncrypted)
+	privateKeyPEM, err := enc.DecryptFor(rec.TenantID, encryption.Reference("github_apps", strconv.FormatInt(rec.AppID, 10), "private_key_encrypted"), rec.PrivateKeyEncrypted)
 	if err != nil {
 		return nil, fmt.Errorf("github: failed to decrypt private key: %w", err)
 	}
-	webhookSecret, err := enc.Decrypt(rec.WebhookSecretEncrypted)
+	webhookSecret, err := enc.DecryptFor(rec.TenantID, encryption.Reference("github_apps", strconv.FormatInt(rec.AppID, 10), "webhook_secret_encrypted"), rec.WebhookSecretEncrypted)
 	if err != nil {
 		return nil, fmt.Errorf("github: failed to decrypt webhook secret: %w", err)
 	}
@@ -570,4 +589,62 @@ func (s *Store) StartDeliveryGC(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// GetAppForTenantAppID returns the tenant's active per-tenant App when its
+// GitHub app id is appID. An installation names the App that made it by app
+// id, and a tenant that re-ran the manifest flow has a different App now:
+// its old installations then have no App here.
+func (s *Store) GetAppForTenantAppID(ctx context.Context, tenantID string, appID int64) (*AppRecord, error) {
+	if err := s.ensureDB(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(tenantID) == "" || appID <= 0 {
+		return nil, ErrGitHubAppNotFound
+	}
+	const q = `
+		SELECT id, tenant_id, app_id, app_slug, app_name, private_key_encrypted,
+		       webhook_secret_encrypted, webhook_key, COALESCE(setup_url, '') AS setup_url,
+		       COALESCE(html_url, '') AS html_url, status, created_at, updated_at
+		FROM github_apps
+		WHERE tenant_id = $1 AND app_id = $2 AND status = 'active'`
+	var rec AppRecord
+	if err := s.db.GetContext(ctx, &rec, q, tenantID, appID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrGitHubAppNotFound
+		}
+		return nil, wrapSchemaError(err)
+	}
+	return &rec, nil
+}
+
+// BuildAppClient decrypts a stored App's credentials into an API client.
+func (s *Store) BuildAppClient(rec *AppRecord) (*App, error) {
+	return s.buildAppClient(rec)
+}
+
+// UpdateInstallationPermissions replaces only the stored permissions of the
+// installation installationID made by App appID. Tenant, status and the rest
+// of the row are left alone (UpsertInstallation would overwrite tenant_id and
+// status). updated reports whether a row matched.
+func (s *Store) UpdateInstallationPermissions(ctx context.Context, installationID, appID int64, permissions json.RawMessage) (updated bool, err error) {
+	if err := s.ensureDB(); err != nil {
+		return false, err
+	}
+	if installationID <= 0 || appID <= 0 || !json.Valid(permissions) {
+		return false, nil
+	}
+	const q = `
+		UPDATE github_app_installations
+		SET permissions = $3, updated_at = NOW()
+		WHERE installation_id = $1 AND app_id = $2`
+	res, err := s.db.ExecContext(ctx, q, installationID, appID, []byte(permissions))
+	if err != nil {
+		return false, wrapSchemaError(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }

@@ -32,6 +32,39 @@ service FunctionsService {
     option (google.api.http) = {get: "/v1/functions/{id}"};
   }
 
+  rpc InvokeFunction(InvokeFunctionRequest) returns (InvokeFunctionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Invoke a function"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/functions/{id}/invoke"
+      body: "*"
+    };
+  }
+
+  rpc ListFunctionExecutions(ListFunctionExecutionsRequest) returns (ListFunctionExecutionsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List function executions"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/functions/{function_id}/executions"};
+  }
+
+  rpc GetFunctionExecution(GetFunctionExecutionRequest) returns (FunctionExecution) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get a function execution"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/functions/executions/{id}"};
+  }
+
   rpc GetFunctionByName(GetFunctionByNameRequest) returns (GetFunctionByNameResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {

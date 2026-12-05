@@ -56,8 +56,11 @@ func (h *OutcomeDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 		return OutcomeDashboardResult{}, nil
 	}
 
-	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "Source = 'EVAL'", "Environment = ?"}
-	args := []interface{}{oq.StartTime, oq.EndTime, tenantID}
+	tenantClause, tenantArgs := scores.TenantFilter("", tenantID)
+	// Half-open window, like the metrics engine: a score on the boundary
+	// belongs to exactly one of two adjacent windows.
+	whereConditions := []string{"Timestamp >= ?", "Timestamp < ?", "Source = 'EVAL'", tenantClause}
+	args := append([]interface{}{oq.StartTime, oq.EndTime}, tenantArgs...)
 
 	if oq.AgentID != "" {
 		whereConditions = append(whereConditions, "ObservationId = ?")
@@ -79,6 +82,12 @@ func (h *OutcomeDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 			ifNotFinite(avgIf(NumericValue, Name = 'task_completion.efficiency'), 0)  as iteration_efficiency,
 			ifNotFinite(avgIf(NumericValue, Name = 'sandbox_hygiene.exit_code_rate'), 0) as sandbox_success_rate,
 			uniqExact(TraceId)                                                     as total_evaluations,
+			countIf(Name = 'task_completion.finished')                             as task_completion_samples,
+			countIf(Name = 'tool_quality.success_rate' AND isNotNull(NumericValue)) as tool_success_samples,
+			countIf(Name = 'policy.compliant')                                     as policy_compliance_samples,
+			countIf(Name = 'loop_health.looping')                                  as loop_health_samples,
+			countIf(Name = 'task_completion.efficiency' AND isNotNull(NumericValue)) as iteration_efficiency_samples,
+			countIf(Name = 'sandbox_hygiene.exit_code_rate' AND isNotNull(NumericValue)) as sandbox_success_samples,
 			uniqExactIf(JSONExtractString(Metadata, 'session_id'),
 				JSONExtractString(Metadata, 'session_id') != '')           as unique_sessions
 		FROM otel_trace_scores
@@ -102,6 +111,12 @@ func (h *OutcomeDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 			&result.IterationEfficiency,
 			&result.SandboxSuccessRate,
 			&result.TotalEvaluations,
+			&result.TaskCompletionSamples,
+			&result.ToolSuccessSamples,
+			&result.PolicyComplianceSamples,
+			&result.LoopHealthSamples,
+			&result.IterationEfficiencySamples,
+			&result.SandboxSuccessSamples,
 			&result.UniqueSessions,
 		); err != nil {
 			logger.WithError(err).Error("outcome dashboard: KPI scan failed")
@@ -203,14 +218,15 @@ func (h *OutcomeDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 // queries. Scoped to tenant via the Environment column the rest of this file
 // already uses for tenant isolation, plus optional agent scope.
 func (h *OutcomeDashboardHandler) buildVerdictWhere(startTime, endTime interface{}, tenantID, agentID string) (string, []interface{}) {
+	tenantClause, tenantArgs := scores.TenantFilter("", tenantID)
 	conds := []string{
 		"Timestamp >= ?",
-		"Timestamp <= ?",
-		"Environment = ?",
+		"Timestamp < ?",
+		tenantClause,
 		"Name = '" + scores.FixAttemptVerdictName + "'",
 		"DataType = 'CATEGORICAL'",
 	}
-	args := []interface{}{startTime, endTime, tenantID}
+	args := append([]interface{}{startTime, endTime}, tenantArgs...)
 	if agentID != "" {
 		conds = append(conds, "ObservationId = ?")
 		args = append(args, agentID)
@@ -241,15 +257,19 @@ func (h *OutcomeDashboardHandler) queryVerdictBreakdown(
 	startTime, endTime interface{},
 	tenantID, agentID string,
 ) (VerdictBreakdown, error) {
+	// The join side is scoped too: trace_details_view has no tenant column,
+	// so restrict it to spans stamped with this tenant. Otherwise a trace id
+	// reused by another tenant could lend its model or prompt to these rows.
+	tenantClause, tenantArgs := scores.TenantFilter("s.", tenantID)
 	conds := []string{
 		"s.Timestamp >= ?",
-		"s.Timestamp <= ?",
-		"s.Environment = ?",
+		"s.Timestamp < ?",
+		tenantClause,
 		"s.Name = '" + scores.FixAttemptVerdictName + "'",
 		"s.DataType = 'CATEGORICAL'",
 		fmt.Sprintf("%s != ''", expr),
 	}
-	args := []interface{}{startTime, endTime, tenantID}
+	args := append([]interface{}{tenantID, startTime, endTime}, tenantArgs...)
 	if agentID != "" {
 		conds = append(conds, "s.ObservationId = ?")
 		args = append(args, agentID)
@@ -264,7 +284,9 @@ func (h *OutcomeDashboardHandler) queryVerdictBreakdown(
 			countIf(s.StringValue = '%[5]s')        as no_changes,
 			count()                                 as total
 		FROM otel_trace_scores AS s
-		ANY LEFT JOIN trace_details_view AS tdv ON tdv.TraceId = s.TraceId
+		ANY LEFT JOIN (
+			SELECT * FROM trace_details_view WHERE SpanAttributes['tenant.id'] = ?
+		) AS tdv ON tdv.TraceId = s.TraceId
 		WHERE %[6]s
 		GROUP BY group_key
 		ORDER BY total DESC

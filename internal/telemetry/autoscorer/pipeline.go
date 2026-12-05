@@ -100,7 +100,10 @@ func (p *Pipeline) ScoreTurn(parentCtx context.Context, tc *TurnContext) {
 			s.ObservationID = tc.AgentID
 		}
 		if tc.TenantID != "" {
+			// Environment keeps the tenant for readers that have not moved
+			// to TenantId yet; TenantId is what scopes reads now.
 			s.Environment = tc.TenantID
+			s.TenantID = tc.TenantID
 		}
 		if tc.SessionID != "" {
 			if s.Metadata == nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
 
@@ -91,5 +92,52 @@ func TestExecuteSyntheticToolPropagatesHandlerError(t *testing.T) {
 	}
 	if err.Error() != "boom" {
 		t.Fatalf("expected propagated error 'boom', got %q", err.Error())
+	}
+}
+
+func TestToolInterceptorRequiresExplicitApprovalToolOptIn(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range agentrt.BuiltinApprovalTools {
+		name := name
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			blocked := NewToolInterceptor(nil)
+			blocked.RegisterHandler(&testSyntheticHandler{name: name})
+			if blocked.IsSyntheticTool(name) {
+				t.Fatalf("%s registered without AllowApprovalTools", name)
+			}
+			blocked.RegisterAlwaysInclude(&testSyntheticHandler{name: name})
+			if blocked.IsSyntheticTool(name) {
+				t.Fatalf("%s registered as always-include without AllowApprovalTools", name)
+			}
+			if _, ok := blocked.AlwaysInclude[name]; ok {
+				t.Fatalf("%s entered always-include set without AllowApprovalTools", name)
+			}
+
+			allowed := NewToolInterceptor(nil).AllowApprovalTools()
+			allowed.RegisterHandler(&testSyntheticHandler{name: name})
+			if !allowed.IsSyntheticTool(name) {
+				t.Fatalf("%s did not register after AllowApprovalTools", name)
+			}
+		})
+	}
+}
+
+func TestChildToolListCannotIncludeBuiltinApprovalTools(t *testing.T) {
+	t.Parallel()
+
+	childTools := withoutBuiltinApprovalTools(append(
+		[]string{"sandbox_shell"},
+		agentrt.BuiltinApprovalTools...,
+	))
+
+	if len(childTools) != 1 || childTools[0] != "sandbox_shell" {
+		t.Fatalf("child tools = %v, want only sandbox_shell", childTools)
+	}
+	for _, name := range childTools {
+		if agentrt.IsBuiltinApprovalTool(name) {
+			t.Fatalf("child tool list retained built-in approval tool %q", name)
+		}
 	}
 }

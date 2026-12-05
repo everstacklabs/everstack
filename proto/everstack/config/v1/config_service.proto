@@ -10,6 +10,10 @@ option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/confi
 
 // ConfigService provides configuration validation and management functionality
 service ConfigService {
+  // Owner-managed policy for the authenticated organization and current instance.
+  rpc GetDataRetention(GetDataRetentionRequest) returns (DataRetentionSettings) {}
+  rpc UpdateDataRetention(UpdateDataRetentionRequest) returns (DataRetentionSettings) {}
+
   // ValidateYAML validates a YAML configuration string
   rpc ValidateYAML(ValidateYAMLRequest) returns (ValidationResult) {
     option (google.api.http) = {
@@ -83,6 +87,35 @@ service ConfigService {
       body: "*"
     };
   }
+}
+
+message GetDataRetentionRequest {}
+
+enum DataRetentionScope {
+  DATA_RETENTION_SCOPE_UNSPECIFIED = 0;
+  DATA_RETENTION_SCOPE_ORGANIZATION = 1;
+  DATA_RETENTION_SCOPE_INSTANCE = 2;
+}
+
+message DataRetentionSetting {
+  bool zero_data_retention = 1;
+  int64 version = 2;
+}
+
+message DataRetentionSettings {
+  string organization_id = 1;
+  string instance_id = 2;
+  DataRetentionSetting organization = 3;
+  DataRetentionSetting instance = 4;
+  bool effective_zero_data_retention = 5;
+  bool can_manage = 6;
+}
+
+message UpdateDataRetentionRequest {
+  DataRetentionScope scope = 1;
+  bool zero_data_retention = 2;
+  // Version from GetDataRetention for the selected scope (0 if never set).
+  int64 expected_version = 3;
 }
 
 // ValidateYAMLRequest represents a request to validate YAML configuration

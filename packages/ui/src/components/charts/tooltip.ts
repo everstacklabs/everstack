@@ -18,6 +18,12 @@ import { SPARKLINE_BRIDGE } from './presets.js'
  * ECharts leaves the callback argument untyped at its public boundary because
  * the shape varies per series type, so narrow it to the fields we touch.
  */
+/**
+ * Series whose id starts with this prefix never get a tooltip row: helper
+ * layers such as stacked-band fills or the dashed in-progress segment.
+ */
+export const TOOLTIP_HIDDEN_PREFIX = '__tooltip-hidden:'
+
 export interface EChartsTooltipParam {
     value?: number | string | (number | string)[]
     seriesName?: string
@@ -31,7 +37,7 @@ export interface EChartsTooltipParam {
 }
 
 /** One series datum, normalised across `axis` and `item` triggers. */
-interface TipRow {
+export interface TipRow {
     name: string
     color: string
     value: number
@@ -62,6 +68,11 @@ export interface BrandTooltipOptions {
      * with `hideZero`), instead of showing no tooltip at all.
      */
     emptyText?: string
+    /**
+     * An extra row under the series rows, for example the total of a stacked
+     * chart. Receives the visible rows; return null for no footer.
+     */
+    footer?: (rows: TipRow[]) => { label: string; value: string } | null
 }
 
 function esc(s: string): string {
@@ -72,7 +83,16 @@ function esc(s: string): string {
     )
 }
 
+/**
+ * The value a row reports. A datum may carry `tooltipValue` when what is drawn
+ * differs from what it means: a stacked series is drawn at its cumulative
+ * value, and an in-progress point is drawn on a separate layer.
+ */
 function rawValue(p: EChartsTooltipParam): unknown {
+    const d = p?.data
+    if (d && typeof d === 'object' && 'tooltipValue' in d) {
+        return (d as { tooltipValue: unknown }).tooltipValue
+    }
     return Array.isArray(p?.value) ? p.value[p.value.length - 1] : p?.value
 }
 
@@ -97,6 +117,7 @@ export function brandTooltip(opts: BrandTooltipOptions = {}): Record<string, unk
         hideZero = false,
         nullText,
         emptyText,
+        footer,
     } = opts
 
     return {
@@ -112,7 +133,9 @@ export function brandTooltip(opts: BrandTooltipOptions = {}): Record<string, unk
         },
         formatter: (params: EChartsTooltipParam | EChartsTooltipParam[]) => {
             const list: EChartsTooltipParam[] = (Array.isArray(params) ? params : [params]).filter(
-                (p) => p.seriesId !== SPARKLINE_BRIDGE,
+                (p) =>
+                    p.seriesId !== SPARKLINE_BRIDGE &&
+                    !String(p.seriesId ?? '').startsWith(TOOLTIP_HIDDEN_PREFIX),
             )
             if (list.length === 0) return ''
 
@@ -160,7 +183,16 @@ export function brandTooltip(opts: BrandTooltipOptions = {}): Record<string, unk
                 )
                 .join('')
 
-            return frame(`<div style="display:flex;flex-direction:column;gap:2px">${body}</div>`)
+            const foot = footer?.(rows)
+            const footRow = foot
+                ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:12px;line-height:1.4;margin-top:4px;padding-top:4px;border-top:1px solid ${panel.border}">
+              <span style="color:${panel.header}">${esc(foot.label)}</span>
+              <span style="font-family:${AXIS.monoFamily};color:${panel.value}">${esc(foot.value)}</span>
+            </div>`
+                : ''
+
+            return frame(`<div style="display:flex;flex-direction:column;gap:2px">${body}${footRow}</div>`)
         },
     }
 }

@@ -5,7 +5,7 @@
  *
  * @example
  * ```typescript
- * import { GatewayConfig, allModels } from '@everstack/everstack/config';
+ * import { GatewayConfig, allModels } from '@everstack/node/config';
  *
  * const config: GatewayConfig = {
  *   models: [

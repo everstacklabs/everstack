@@ -193,6 +193,13 @@ export declare type ToolCall = Message$1<"everstack.gateway.v1.ToolCall"> & {
    * @generated from field: everstack.gateway.v1.ToolCallFunction function = 3;
    */
   function?: ToolCallFunction;
+
+  /**
+   * Provider metadata to replay with this function call (for example a Google thought signature).
+   *
+   * @generated from field: google.protobuf.Struct extra_content = 4;
+   */
+  extraContent?: JsonObject;
 };
 
 /**
@@ -217,6 +224,13 @@ export declare type ToolCallJson = {
    * @generated from field: everstack.gateway.v1.ToolCallFunction function = 3;
    */
   function?: ToolCallFunctionJson;
+
+  /**
+   * Provider metadata to replay with this function call (for example a Google thought signature).
+   *
+   * @generated from field: google.protobuf.Struct extra_content = 4;
+   */
+  extraContent?: StructJson;
 };
 
 /**

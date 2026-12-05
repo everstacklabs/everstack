@@ -32,6 +32,7 @@
  * ```
  */
 
+import { restFetch, type RestFetchOptions } from "../env.js";
 import type { Client } from "@connectrpc/connect";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
@@ -46,7 +47,7 @@ import { OtelSpan, type OtelSpanOptions } from "../tracing/otel-span.js";
  * `/v1/traces` receiver (separate from the Connect/gRPC transport used for the
  * query and overlay APIs).
  */
-export interface TraceEmitConfig {
+export interface TraceEmitConfig extends RestFetchOptions {
   baseUrl: string;
   apiKey: string;
   headers?: Record<string, string>;
@@ -334,7 +335,7 @@ export class Traces {
   private emitSpan = async (span: OtelSpan): Promise<void> => {
     const cfg = this.emitConfig!;
     const url = `${cfg.baseUrl.replace(/\/+$/, "")}/v1/traces`;
-    const res = await fetch(url, {
+    const res = await restFetch(cfg, url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -520,7 +521,7 @@ export class Traces {
       level: "ERROR",
       statusMessage: message || errorType,
       model: options.model,
-      metadata: issueMetadata(errorType, options),
+      metadata: issueMetadata(errorType, options, err),
       tags: [],
     });
   }
@@ -661,7 +662,7 @@ function traceSpanToRequest(
     inputCost: options.inputCost,
     outputCost: options.outputCost,
     totalCost: options.totalCost,
-    metadata: options.metadata ?? {},
+    metadata: withStacktrace(options.metadata, error),
     tags: options.tags ?? [],
   };
 }
@@ -669,18 +670,74 @@ function traceSpanToRequest(
 /**
  * Build the observation metadata that the Issues backend reads as span
  * attributes: `llm.provider`, `error.type` and `http.status_code` drive the
- * issue's provider/model/category facets; `context` adds free-form tags.
+ * issue's provider/model/category facets; `context` adds free-form tags. For
+ * an Error, `exception.type` and `exception.stacktrace` (`error.stack`, at
+ * most 16 KB) fill the issue's stack trace.
  */
 function issueMetadata(
   errorType: string | undefined,
   options: CaptureOptions,
+  error?: Error,
 ): Record<string, string> {
   const md: Record<string, string> = {};
   if (options.provider) md["llm.provider"] = options.provider;
   if (errorType) md["error.type"] = errorType;
+  if (error) {
+    md["exception.type"] = errorType ?? error.name;
+    const stack = stacktraceOf(error);
+    if (stack) md["exception.stacktrace"] = stack;
+  }
   if (options.statusCode !== undefined)
     md["http.status_code"] = String(options.statusCode);
   if (options.context) Object.assign(md, options.context);
+  return md;
+}
+
+/** The longest stack trace sent, in UTF-8 bytes. */
+export const MAX_STACKTRACE_BYTES = 16 * 1024;
+const TRUNCATED_MARKER = "\n... (truncated)";
+/** How far before the cut to look for a line end. */
+const LINE_SNAP = 1024;
+
+/**
+ * `error.stack`, at most 16 KB. A V8 stack starts with the message and the
+ * innermost frames, so an over-long one keeps its start, cut at a line.
+ */
+export function stacktraceOf(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  let stack: unknown;
+  try {
+    stack = error.stack;
+  } catch {
+    return undefined;
+  }
+  if (typeof stack !== "string" || stack === "") return undefined;
+  const bytes = new TextEncoder().encode(stack);
+  if (bytes.length <= MAX_STACKTRACE_BYTES) return stack;
+  const budget = MAX_STACKTRACE_BYTES - new TextEncoder().encode(TRUNCATED_MARKER).length;
+  let head = new TextDecoder("utf-8", { fatal: false })
+    .decode(bytes.slice(0, budget))
+    .replace(/\uFFFD$/, "");
+  // End at a line when one ends near the cut; a single huge line (a long
+  // message) is cut mid-line rather than dropped whole.
+  const newline = head.lastIndexOf("\n");
+  if (newline > 0 && head.length - newline <= LINE_SNAP) head = head.slice(0, newline);
+  return head + TRUNCATED_MARKER;
+}
+
+/**
+ * A copy of a span's metadata with the error's stack trace added. The
+ * caller's object is never changed, and a stack trace set explicitly wins.
+ */
+function withStacktrace(
+  metadata: Record<string, string> | undefined,
+  error: unknown,
+): Record<string, string> {
+  const md = { ...(metadata ?? {}) };
+  const stack = stacktraceOf(error);
+  if (stack && md["exception.stacktrace"] === undefined) {
+    md["exception.stacktrace"] = stack;
+  }
   return md;
 }
 

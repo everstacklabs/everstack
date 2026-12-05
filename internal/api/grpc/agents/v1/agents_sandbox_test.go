@@ -2,15 +2,31 @@ package v1
 
 import (
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+func TestClassicSandboxTransportPreservesConnectStatusCodes(t *testing.T) {
+	for _, test := range []struct {
+		code connect.Code
+		want codes.Code
+	}{{connect.CodeNotFound, codes.NotFound}, {connect.CodeInvalidArgument, codes.InvalidArgument}} {
+		err := connectToGRPCStatus(connect.NewError(test.code, errors.New("validation message")))
+		if status.Code(err) != test.want || status.Convert(err).Message() != "validation message" {
+			t.Fatalf("converted %v to %v", test.code, err)
+		}
+	}
+}
 
 func TestSandboxReadModelIsStalePending(t *testing.T) {
 	oldPending := &agentsquery.SandboxInstanceReadModel{

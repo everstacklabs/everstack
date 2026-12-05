@@ -39,12 +39,13 @@ func TestRepositoryCreateStoresDeviceCodeDigest(t *testing.T) {
 			"cli:full",
 			StatusPending,
 			sqlmock.AnyArg(),
+			nil,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"created_at", "last_polled_at"}).
 			AddRow(time.Now().UTC(), time.Now().UTC()))
 
 	repository := NewRepository(sqlx.NewDb(db, "sqlmock"))
-	session, err := repository.Create(context.Background(), "evs-cli", "cli:full", 15*time.Minute)
+	session, err := repository.Create(context.Background(), "evs-cli", "cli:full", nil, 15*time.Minute)
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}

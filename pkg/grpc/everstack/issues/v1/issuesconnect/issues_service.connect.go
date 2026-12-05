@@ -38,9 +38,48 @@ const (
 	IssuesServiceListIssuesProcedure = "/everstack.issues.v1.IssuesService/ListIssues"
 	// IssuesServiceGetIssueProcedure is the fully-qualified name of the IssuesService's GetIssue RPC.
 	IssuesServiceGetIssueProcedure = "/everstack.issues.v1.IssuesService/GetIssue"
+	// IssuesServiceExplainIssueProcedure is the fully-qualified name of the IssuesService's
+	// ExplainIssue RPC.
+	IssuesServiceExplainIssueProcedure = "/everstack.issues.v1.IssuesService/ExplainIssue"
 	// IssuesServiceUpdateIssueStatusProcedure is the fully-qualified name of the IssuesService's
 	// UpdateIssueStatus RPC.
 	IssuesServiceUpdateIssueStatusProcedure = "/everstack.issues.v1.IssuesService/UpdateIssueStatus"
+	// IssuesServiceAddIssueLabelProcedure is the fully-qualified name of the IssuesService's
+	// AddIssueLabel RPC.
+	IssuesServiceAddIssueLabelProcedure = "/everstack.issues.v1.IssuesService/AddIssueLabel"
+	// IssuesServiceRemoveIssueLabelProcedure is the fully-qualified name of the IssuesService's
+	// RemoveIssueLabel RPC.
+	IssuesServiceRemoveIssueLabelProcedure = "/everstack.issues.v1.IssuesService/RemoveIssueLabel"
+	// IssuesServiceListIssueLabelsProcedure is the fully-qualified name of the IssuesService's
+	// ListIssueLabels RPC.
+	IssuesServiceListIssueLabelsProcedure = "/everstack.issues.v1.IssuesService/ListIssueLabels"
+	// IssuesServiceAddIssueCommentProcedure is the fully-qualified name of the IssuesService's
+	// AddIssueComment RPC.
+	IssuesServiceAddIssueCommentProcedure = "/everstack.issues.v1.IssuesService/AddIssueComment"
+	// IssuesServiceUpdateIssueCommentProcedure is the fully-qualified name of the IssuesService's
+	// UpdateIssueComment RPC.
+	IssuesServiceUpdateIssueCommentProcedure = "/everstack.issues.v1.IssuesService/UpdateIssueComment"
+	// IssuesServiceDeleteIssueCommentProcedure is the fully-qualified name of the IssuesService's
+	// DeleteIssueComment RPC.
+	IssuesServiceDeleteIssueCommentProcedure = "/everstack.issues.v1.IssuesService/DeleteIssueComment"
+	// IssuesServiceGetGitHubIssueAccessProcedure is the fully-qualified name of the IssuesService's
+	// GetGitHubIssueAccess RPC.
+	IssuesServiceGetGitHubIssueAccessProcedure = "/everstack.issues.v1.IssuesService/GetGitHubIssueAccess"
+	// IssuesServiceListGitHubIssueRepositoriesProcedure is the fully-qualified name of the
+	// IssuesService's ListGitHubIssueRepositories RPC.
+	IssuesServiceListGitHubIssueRepositoriesProcedure = "/everstack.issues.v1.IssuesService/ListGitHubIssueRepositories"
+	// IssuesServicePreviewGitHubIssueProcedure is the fully-qualified name of the IssuesService's
+	// PreviewGitHubIssue RPC.
+	IssuesServicePreviewGitHubIssueProcedure = "/everstack.issues.v1.IssuesService/PreviewGitHubIssue"
+	// IssuesServiceCreateGitHubIssueProcedure is the fully-qualified name of the IssuesService's
+	// CreateGitHubIssue RPC.
+	IssuesServiceCreateGitHubIssueProcedure = "/everstack.issues.v1.IssuesService/CreateGitHubIssue"
+	// IssuesServiceLinkGitHubIssueProcedure is the fully-qualified name of the IssuesService's
+	// LinkGitHubIssue RPC.
+	IssuesServiceLinkGitHubIssueProcedure = "/everstack.issues.v1.IssuesService/LinkGitHubIssue"
+	// IssuesServiceUnlinkGitHubIssueProcedure is the fully-qualified name of the IssuesService's
+	// UnlinkGitHubIssue RPC.
+	IssuesServiceUnlinkGitHubIssueProcedure = "/everstack.issues.v1.IssuesService/UnlinkGitHubIssue"
 )
 
 // IssuesServiceClient is a client for the everstack.issues.v1.IssuesService service.
@@ -49,8 +88,44 @@ type IssuesServiceClient interface {
 	ListIssues(context.Context, *connect.Request[v1.ListIssuesRequest]) (*connect.Response[v1.ListIssuesResponse], error)
 	// GetIssue returns one issue with its recent occurrences and trend.
 	GetIssue(context.Context, *connect.Request[v1.GetIssueRequest]) (*connect.Response[v1.GetIssueResponse], error)
+	// ExplainIssue explains an issue on demand using the tenant's configured model
+	// provider. Requires issues.write and uses ordinary billable inference.
+	// Results are cached per tenant and fingerprint; calls are rate limited.
+	ExplainIssue(context.Context, *connect.Request[v1.ExplainIssueRequest]) (*connect.Response[v1.ExplainIssueResponse], error)
 	// UpdateIssueStatus changes an issue's triage state (resolve/ignore/reopen).
 	UpdateIssueStatus(context.Context, *connect.Request[v1.UpdateIssueStatusRequest]) (*connect.Response[v1.UpdateIssueStatusResponse], error)
+	// AddIssueLabel adds one label to an issue. Separate add and remove calls,
+	// not a full-set write, so concurrent edits do not undo each other.
+	AddIssueLabel(context.Context, *connect.Request[v1.AddIssueLabelRequest]) (*connect.Response[v1.AddIssueLabelResponse], error)
+	// RemoveIssueLabel removes one label from an issue.
+	RemoveIssueLabel(context.Context, *connect.Request[v1.RemoveIssueLabelRequest]) (*connect.Response[v1.RemoveIssueLabelResponse], error)
+	// ListIssueLabels returns the workspace's labels with use counts, for
+	// autocomplete.
+	ListIssueLabels(context.Context, *connect.Request[v1.ListIssueLabelsRequest]) (*connect.Response[v1.ListIssueLabelsResponse], error)
+	// AddIssueComment posts a comment on an issue. Needs a signed-in user.
+	AddIssueComment(context.Context, *connect.Request[v1.AddIssueCommentRequest]) (*connect.Response[v1.AddIssueCommentResponse], error)
+	// UpdateIssueComment edits a comment. Only its author may.
+	UpdateIssueComment(context.Context, *connect.Request[v1.UpdateIssueCommentRequest]) (*connect.Response[v1.UpdateIssueCommentResponse], error)
+	// DeleteIssueComment deletes a comment for good, leaving a marker. Its
+	// author or a workspace admin may.
+	DeleteIssueComment(context.Context, *connect.Request[v1.DeleteIssueCommentRequest]) (*connect.Response[v1.DeleteIssueCommentResponse], error)
+	// GetGitHubIssueAccess says whether the workspace's GitHub App
+	// installations can create issues, and how to fix it when not.
+	GetGitHubIssueAccess(context.Context, *connect.Request[v1.GetGitHubIssueAccessRequest]) (*connect.Response[v1.GetGitHubIssueAccessResponse], error)
+	// ListGitHubIssueRepositories lists the repositories an installation has
+	// selected, for the create dialog's picker. Needs a caller who can write.
+	ListGitHubIssueRepositories(context.Context, *connect.Request[v1.ListGitHubIssueRepositoriesRequest]) (*connect.Response[v1.ListGitHubIssueRepositoriesResponse], error)
+	// PreviewGitHubIssue returns the default title and body for a GitHub
+	// issue about this issue.
+	PreviewGitHubIssue(context.Context, *connect.Request[v1.PreviewGitHubIssueRequest]) (*connect.Response[v1.PreviewGitHubIssueResponse], error)
+	// CreateGitHubIssue creates a GitHub issue in one of the workspace's
+	// repositories and links it. Needs a signed-in user above viewer.
+	CreateGitHubIssue(context.Context, *connect.Request[v1.CreateGitHubIssueRequest]) (*connect.Response[v1.CreateGitHubIssueResponse], error)
+	// LinkGitHubIssue links an existing GitHub issue or pull request, read
+	// through the API to verify it. Needs a signed-in user above viewer.
+	LinkGitHubIssue(context.Context, *connect.Request[v1.LinkGitHubIssueRequest]) (*connect.Response[v1.LinkGitHubIssueResponse], error)
+	// UnlinkGitHubIssue removes a link. The GitHub issue is left as it is.
+	UnlinkGitHubIssue(context.Context, *connect.Request[v1.UnlinkGitHubIssueRequest]) (*connect.Response[v1.UnlinkGitHubIssueResponse], error)
 }
 
 // NewIssuesServiceClient constructs a client for the everstack.issues.v1.IssuesService service. By
@@ -76,10 +151,88 @@ func NewIssuesServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(issuesServiceMethods.ByName("GetIssue")),
 			connect.WithClientOptions(opts...),
 		),
+		explainIssue: connect.NewClient[v1.ExplainIssueRequest, v1.ExplainIssueResponse](
+			httpClient,
+			baseURL+IssuesServiceExplainIssueProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("ExplainIssue")),
+			connect.WithClientOptions(opts...),
+		),
 		updateIssueStatus: connect.NewClient[v1.UpdateIssueStatusRequest, v1.UpdateIssueStatusResponse](
 			httpClient,
 			baseURL+IssuesServiceUpdateIssueStatusProcedure,
 			connect.WithSchema(issuesServiceMethods.ByName("UpdateIssueStatus")),
+			connect.WithClientOptions(opts...),
+		),
+		addIssueLabel: connect.NewClient[v1.AddIssueLabelRequest, v1.AddIssueLabelResponse](
+			httpClient,
+			baseURL+IssuesServiceAddIssueLabelProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("AddIssueLabel")),
+			connect.WithClientOptions(opts...),
+		),
+		removeIssueLabel: connect.NewClient[v1.RemoveIssueLabelRequest, v1.RemoveIssueLabelResponse](
+			httpClient,
+			baseURL+IssuesServiceRemoveIssueLabelProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("RemoveIssueLabel")),
+			connect.WithClientOptions(opts...),
+		),
+		listIssueLabels: connect.NewClient[v1.ListIssueLabelsRequest, v1.ListIssueLabelsResponse](
+			httpClient,
+			baseURL+IssuesServiceListIssueLabelsProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("ListIssueLabels")),
+			connect.WithClientOptions(opts...),
+		),
+		addIssueComment: connect.NewClient[v1.AddIssueCommentRequest, v1.AddIssueCommentResponse](
+			httpClient,
+			baseURL+IssuesServiceAddIssueCommentProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("AddIssueComment")),
+			connect.WithClientOptions(opts...),
+		),
+		updateIssueComment: connect.NewClient[v1.UpdateIssueCommentRequest, v1.UpdateIssueCommentResponse](
+			httpClient,
+			baseURL+IssuesServiceUpdateIssueCommentProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("UpdateIssueComment")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteIssueComment: connect.NewClient[v1.DeleteIssueCommentRequest, v1.DeleteIssueCommentResponse](
+			httpClient,
+			baseURL+IssuesServiceDeleteIssueCommentProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("DeleteIssueComment")),
+			connect.WithClientOptions(opts...),
+		),
+		getGitHubIssueAccess: connect.NewClient[v1.GetGitHubIssueAccessRequest, v1.GetGitHubIssueAccessResponse](
+			httpClient,
+			baseURL+IssuesServiceGetGitHubIssueAccessProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("GetGitHubIssueAccess")),
+			connect.WithClientOptions(opts...),
+		),
+		listGitHubIssueRepositories: connect.NewClient[v1.ListGitHubIssueRepositoriesRequest, v1.ListGitHubIssueRepositoriesResponse](
+			httpClient,
+			baseURL+IssuesServiceListGitHubIssueRepositoriesProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("ListGitHubIssueRepositories")),
+			connect.WithClientOptions(opts...),
+		),
+		previewGitHubIssue: connect.NewClient[v1.PreviewGitHubIssueRequest, v1.PreviewGitHubIssueResponse](
+			httpClient,
+			baseURL+IssuesServicePreviewGitHubIssueProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("PreviewGitHubIssue")),
+			connect.WithClientOptions(opts...),
+		),
+		createGitHubIssue: connect.NewClient[v1.CreateGitHubIssueRequest, v1.CreateGitHubIssueResponse](
+			httpClient,
+			baseURL+IssuesServiceCreateGitHubIssueProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("CreateGitHubIssue")),
+			connect.WithClientOptions(opts...),
+		),
+		linkGitHubIssue: connect.NewClient[v1.LinkGitHubIssueRequest, v1.LinkGitHubIssueResponse](
+			httpClient,
+			baseURL+IssuesServiceLinkGitHubIssueProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("LinkGitHubIssue")),
+			connect.WithClientOptions(opts...),
+		),
+		unlinkGitHubIssue: connect.NewClient[v1.UnlinkGitHubIssueRequest, v1.UnlinkGitHubIssueResponse](
+			httpClient,
+			baseURL+IssuesServiceUnlinkGitHubIssueProcedure,
+			connect.WithSchema(issuesServiceMethods.ByName("UnlinkGitHubIssue")),
 			connect.WithClientOptions(opts...),
 		),
 	}
@@ -87,9 +240,22 @@ func NewIssuesServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // issuesServiceClient implements IssuesServiceClient.
 type issuesServiceClient struct {
-	listIssues        *connect.Client[v1.ListIssuesRequest, v1.ListIssuesResponse]
-	getIssue          *connect.Client[v1.GetIssueRequest, v1.GetIssueResponse]
-	updateIssueStatus *connect.Client[v1.UpdateIssueStatusRequest, v1.UpdateIssueStatusResponse]
+	listIssues                  *connect.Client[v1.ListIssuesRequest, v1.ListIssuesResponse]
+	getIssue                    *connect.Client[v1.GetIssueRequest, v1.GetIssueResponse]
+	explainIssue                *connect.Client[v1.ExplainIssueRequest, v1.ExplainIssueResponse]
+	updateIssueStatus           *connect.Client[v1.UpdateIssueStatusRequest, v1.UpdateIssueStatusResponse]
+	addIssueLabel               *connect.Client[v1.AddIssueLabelRequest, v1.AddIssueLabelResponse]
+	removeIssueLabel            *connect.Client[v1.RemoveIssueLabelRequest, v1.RemoveIssueLabelResponse]
+	listIssueLabels             *connect.Client[v1.ListIssueLabelsRequest, v1.ListIssueLabelsResponse]
+	addIssueComment             *connect.Client[v1.AddIssueCommentRequest, v1.AddIssueCommentResponse]
+	updateIssueComment          *connect.Client[v1.UpdateIssueCommentRequest, v1.UpdateIssueCommentResponse]
+	deleteIssueComment          *connect.Client[v1.DeleteIssueCommentRequest, v1.DeleteIssueCommentResponse]
+	getGitHubIssueAccess        *connect.Client[v1.GetGitHubIssueAccessRequest, v1.GetGitHubIssueAccessResponse]
+	listGitHubIssueRepositories *connect.Client[v1.ListGitHubIssueRepositoriesRequest, v1.ListGitHubIssueRepositoriesResponse]
+	previewGitHubIssue          *connect.Client[v1.PreviewGitHubIssueRequest, v1.PreviewGitHubIssueResponse]
+	createGitHubIssue           *connect.Client[v1.CreateGitHubIssueRequest, v1.CreateGitHubIssueResponse]
+	linkGitHubIssue             *connect.Client[v1.LinkGitHubIssueRequest, v1.LinkGitHubIssueResponse]
+	unlinkGitHubIssue           *connect.Client[v1.UnlinkGitHubIssueRequest, v1.UnlinkGitHubIssueResponse]
 }
 
 // ListIssues calls everstack.issues.v1.IssuesService.ListIssues.
@@ -102,9 +268,74 @@ func (c *issuesServiceClient) GetIssue(ctx context.Context, req *connect.Request
 	return c.getIssue.CallUnary(ctx, req)
 }
 
+// ExplainIssue calls everstack.issues.v1.IssuesService.ExplainIssue.
+func (c *issuesServiceClient) ExplainIssue(ctx context.Context, req *connect.Request[v1.ExplainIssueRequest]) (*connect.Response[v1.ExplainIssueResponse], error) {
+	return c.explainIssue.CallUnary(ctx, req)
+}
+
 // UpdateIssueStatus calls everstack.issues.v1.IssuesService.UpdateIssueStatus.
 func (c *issuesServiceClient) UpdateIssueStatus(ctx context.Context, req *connect.Request[v1.UpdateIssueStatusRequest]) (*connect.Response[v1.UpdateIssueStatusResponse], error) {
 	return c.updateIssueStatus.CallUnary(ctx, req)
+}
+
+// AddIssueLabel calls everstack.issues.v1.IssuesService.AddIssueLabel.
+func (c *issuesServiceClient) AddIssueLabel(ctx context.Context, req *connect.Request[v1.AddIssueLabelRequest]) (*connect.Response[v1.AddIssueLabelResponse], error) {
+	return c.addIssueLabel.CallUnary(ctx, req)
+}
+
+// RemoveIssueLabel calls everstack.issues.v1.IssuesService.RemoveIssueLabel.
+func (c *issuesServiceClient) RemoveIssueLabel(ctx context.Context, req *connect.Request[v1.RemoveIssueLabelRequest]) (*connect.Response[v1.RemoveIssueLabelResponse], error) {
+	return c.removeIssueLabel.CallUnary(ctx, req)
+}
+
+// ListIssueLabels calls everstack.issues.v1.IssuesService.ListIssueLabels.
+func (c *issuesServiceClient) ListIssueLabels(ctx context.Context, req *connect.Request[v1.ListIssueLabelsRequest]) (*connect.Response[v1.ListIssueLabelsResponse], error) {
+	return c.listIssueLabels.CallUnary(ctx, req)
+}
+
+// AddIssueComment calls everstack.issues.v1.IssuesService.AddIssueComment.
+func (c *issuesServiceClient) AddIssueComment(ctx context.Context, req *connect.Request[v1.AddIssueCommentRequest]) (*connect.Response[v1.AddIssueCommentResponse], error) {
+	return c.addIssueComment.CallUnary(ctx, req)
+}
+
+// UpdateIssueComment calls everstack.issues.v1.IssuesService.UpdateIssueComment.
+func (c *issuesServiceClient) UpdateIssueComment(ctx context.Context, req *connect.Request[v1.UpdateIssueCommentRequest]) (*connect.Response[v1.UpdateIssueCommentResponse], error) {
+	return c.updateIssueComment.CallUnary(ctx, req)
+}
+
+// DeleteIssueComment calls everstack.issues.v1.IssuesService.DeleteIssueComment.
+func (c *issuesServiceClient) DeleteIssueComment(ctx context.Context, req *connect.Request[v1.DeleteIssueCommentRequest]) (*connect.Response[v1.DeleteIssueCommentResponse], error) {
+	return c.deleteIssueComment.CallUnary(ctx, req)
+}
+
+// GetGitHubIssueAccess calls everstack.issues.v1.IssuesService.GetGitHubIssueAccess.
+func (c *issuesServiceClient) GetGitHubIssueAccess(ctx context.Context, req *connect.Request[v1.GetGitHubIssueAccessRequest]) (*connect.Response[v1.GetGitHubIssueAccessResponse], error) {
+	return c.getGitHubIssueAccess.CallUnary(ctx, req)
+}
+
+// ListGitHubIssueRepositories calls everstack.issues.v1.IssuesService.ListGitHubIssueRepositories.
+func (c *issuesServiceClient) ListGitHubIssueRepositories(ctx context.Context, req *connect.Request[v1.ListGitHubIssueRepositoriesRequest]) (*connect.Response[v1.ListGitHubIssueRepositoriesResponse], error) {
+	return c.listGitHubIssueRepositories.CallUnary(ctx, req)
+}
+
+// PreviewGitHubIssue calls everstack.issues.v1.IssuesService.PreviewGitHubIssue.
+func (c *issuesServiceClient) PreviewGitHubIssue(ctx context.Context, req *connect.Request[v1.PreviewGitHubIssueRequest]) (*connect.Response[v1.PreviewGitHubIssueResponse], error) {
+	return c.previewGitHubIssue.CallUnary(ctx, req)
+}
+
+// CreateGitHubIssue calls everstack.issues.v1.IssuesService.CreateGitHubIssue.
+func (c *issuesServiceClient) CreateGitHubIssue(ctx context.Context, req *connect.Request[v1.CreateGitHubIssueRequest]) (*connect.Response[v1.CreateGitHubIssueResponse], error) {
+	return c.createGitHubIssue.CallUnary(ctx, req)
+}
+
+// LinkGitHubIssue calls everstack.issues.v1.IssuesService.LinkGitHubIssue.
+func (c *issuesServiceClient) LinkGitHubIssue(ctx context.Context, req *connect.Request[v1.LinkGitHubIssueRequest]) (*connect.Response[v1.LinkGitHubIssueResponse], error) {
+	return c.linkGitHubIssue.CallUnary(ctx, req)
+}
+
+// UnlinkGitHubIssue calls everstack.issues.v1.IssuesService.UnlinkGitHubIssue.
+func (c *issuesServiceClient) UnlinkGitHubIssue(ctx context.Context, req *connect.Request[v1.UnlinkGitHubIssueRequest]) (*connect.Response[v1.UnlinkGitHubIssueResponse], error) {
+	return c.unlinkGitHubIssue.CallUnary(ctx, req)
 }
 
 // IssuesServiceHandler is an implementation of the everstack.issues.v1.IssuesService service.
@@ -113,8 +344,44 @@ type IssuesServiceHandler interface {
 	ListIssues(context.Context, *connect.Request[v1.ListIssuesRequest]) (*connect.Response[v1.ListIssuesResponse], error)
 	// GetIssue returns one issue with its recent occurrences and trend.
 	GetIssue(context.Context, *connect.Request[v1.GetIssueRequest]) (*connect.Response[v1.GetIssueResponse], error)
+	// ExplainIssue explains an issue on demand using the tenant's configured model
+	// provider. Requires issues.write and uses ordinary billable inference.
+	// Results are cached per tenant and fingerprint; calls are rate limited.
+	ExplainIssue(context.Context, *connect.Request[v1.ExplainIssueRequest]) (*connect.Response[v1.ExplainIssueResponse], error)
 	// UpdateIssueStatus changes an issue's triage state (resolve/ignore/reopen).
 	UpdateIssueStatus(context.Context, *connect.Request[v1.UpdateIssueStatusRequest]) (*connect.Response[v1.UpdateIssueStatusResponse], error)
+	// AddIssueLabel adds one label to an issue. Separate add and remove calls,
+	// not a full-set write, so concurrent edits do not undo each other.
+	AddIssueLabel(context.Context, *connect.Request[v1.AddIssueLabelRequest]) (*connect.Response[v1.AddIssueLabelResponse], error)
+	// RemoveIssueLabel removes one label from an issue.
+	RemoveIssueLabel(context.Context, *connect.Request[v1.RemoveIssueLabelRequest]) (*connect.Response[v1.RemoveIssueLabelResponse], error)
+	// ListIssueLabels returns the workspace's labels with use counts, for
+	// autocomplete.
+	ListIssueLabels(context.Context, *connect.Request[v1.ListIssueLabelsRequest]) (*connect.Response[v1.ListIssueLabelsResponse], error)
+	// AddIssueComment posts a comment on an issue. Needs a signed-in user.
+	AddIssueComment(context.Context, *connect.Request[v1.AddIssueCommentRequest]) (*connect.Response[v1.AddIssueCommentResponse], error)
+	// UpdateIssueComment edits a comment. Only its author may.
+	UpdateIssueComment(context.Context, *connect.Request[v1.UpdateIssueCommentRequest]) (*connect.Response[v1.UpdateIssueCommentResponse], error)
+	// DeleteIssueComment deletes a comment for good, leaving a marker. Its
+	// author or a workspace admin may.
+	DeleteIssueComment(context.Context, *connect.Request[v1.DeleteIssueCommentRequest]) (*connect.Response[v1.DeleteIssueCommentResponse], error)
+	// GetGitHubIssueAccess says whether the workspace's GitHub App
+	// installations can create issues, and how to fix it when not.
+	GetGitHubIssueAccess(context.Context, *connect.Request[v1.GetGitHubIssueAccessRequest]) (*connect.Response[v1.GetGitHubIssueAccessResponse], error)
+	// ListGitHubIssueRepositories lists the repositories an installation has
+	// selected, for the create dialog's picker. Needs a caller who can write.
+	ListGitHubIssueRepositories(context.Context, *connect.Request[v1.ListGitHubIssueRepositoriesRequest]) (*connect.Response[v1.ListGitHubIssueRepositoriesResponse], error)
+	// PreviewGitHubIssue returns the default title and body for a GitHub
+	// issue about this issue.
+	PreviewGitHubIssue(context.Context, *connect.Request[v1.PreviewGitHubIssueRequest]) (*connect.Response[v1.PreviewGitHubIssueResponse], error)
+	// CreateGitHubIssue creates a GitHub issue in one of the workspace's
+	// repositories and links it. Needs a signed-in user above viewer.
+	CreateGitHubIssue(context.Context, *connect.Request[v1.CreateGitHubIssueRequest]) (*connect.Response[v1.CreateGitHubIssueResponse], error)
+	// LinkGitHubIssue links an existing GitHub issue or pull request, read
+	// through the API to verify it. Needs a signed-in user above viewer.
+	LinkGitHubIssue(context.Context, *connect.Request[v1.LinkGitHubIssueRequest]) (*connect.Response[v1.LinkGitHubIssueResponse], error)
+	// UnlinkGitHubIssue removes a link. The GitHub issue is left as it is.
+	UnlinkGitHubIssue(context.Context, *connect.Request[v1.UnlinkGitHubIssueRequest]) (*connect.Response[v1.UnlinkGitHubIssueResponse], error)
 }
 
 // NewIssuesServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -136,10 +403,88 @@ func NewIssuesServiceHandler(svc IssuesServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(issuesServiceMethods.ByName("GetIssue")),
 		connect.WithHandlerOptions(opts...),
 	)
+	issuesServiceExplainIssueHandler := connect.NewUnaryHandler(
+		IssuesServiceExplainIssueProcedure,
+		svc.ExplainIssue,
+		connect.WithSchema(issuesServiceMethods.ByName("ExplainIssue")),
+		connect.WithHandlerOptions(opts...),
+	)
 	issuesServiceUpdateIssueStatusHandler := connect.NewUnaryHandler(
 		IssuesServiceUpdateIssueStatusProcedure,
 		svc.UpdateIssueStatus,
 		connect.WithSchema(issuesServiceMethods.ByName("UpdateIssueStatus")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceAddIssueLabelHandler := connect.NewUnaryHandler(
+		IssuesServiceAddIssueLabelProcedure,
+		svc.AddIssueLabel,
+		connect.WithSchema(issuesServiceMethods.ByName("AddIssueLabel")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceRemoveIssueLabelHandler := connect.NewUnaryHandler(
+		IssuesServiceRemoveIssueLabelProcedure,
+		svc.RemoveIssueLabel,
+		connect.WithSchema(issuesServiceMethods.ByName("RemoveIssueLabel")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceListIssueLabelsHandler := connect.NewUnaryHandler(
+		IssuesServiceListIssueLabelsProcedure,
+		svc.ListIssueLabels,
+		connect.WithSchema(issuesServiceMethods.ByName("ListIssueLabels")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceAddIssueCommentHandler := connect.NewUnaryHandler(
+		IssuesServiceAddIssueCommentProcedure,
+		svc.AddIssueComment,
+		connect.WithSchema(issuesServiceMethods.ByName("AddIssueComment")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceUpdateIssueCommentHandler := connect.NewUnaryHandler(
+		IssuesServiceUpdateIssueCommentProcedure,
+		svc.UpdateIssueComment,
+		connect.WithSchema(issuesServiceMethods.ByName("UpdateIssueComment")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceDeleteIssueCommentHandler := connect.NewUnaryHandler(
+		IssuesServiceDeleteIssueCommentProcedure,
+		svc.DeleteIssueComment,
+		connect.WithSchema(issuesServiceMethods.ByName("DeleteIssueComment")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceGetGitHubIssueAccessHandler := connect.NewUnaryHandler(
+		IssuesServiceGetGitHubIssueAccessProcedure,
+		svc.GetGitHubIssueAccess,
+		connect.WithSchema(issuesServiceMethods.ByName("GetGitHubIssueAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceListGitHubIssueRepositoriesHandler := connect.NewUnaryHandler(
+		IssuesServiceListGitHubIssueRepositoriesProcedure,
+		svc.ListGitHubIssueRepositories,
+		connect.WithSchema(issuesServiceMethods.ByName("ListGitHubIssueRepositories")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServicePreviewGitHubIssueHandler := connect.NewUnaryHandler(
+		IssuesServicePreviewGitHubIssueProcedure,
+		svc.PreviewGitHubIssue,
+		connect.WithSchema(issuesServiceMethods.ByName("PreviewGitHubIssue")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceCreateGitHubIssueHandler := connect.NewUnaryHandler(
+		IssuesServiceCreateGitHubIssueProcedure,
+		svc.CreateGitHubIssue,
+		connect.WithSchema(issuesServiceMethods.ByName("CreateGitHubIssue")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceLinkGitHubIssueHandler := connect.NewUnaryHandler(
+		IssuesServiceLinkGitHubIssueProcedure,
+		svc.LinkGitHubIssue,
+		connect.WithSchema(issuesServiceMethods.ByName("LinkGitHubIssue")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issuesServiceUnlinkGitHubIssueHandler := connect.NewUnaryHandler(
+		IssuesServiceUnlinkGitHubIssueProcedure,
+		svc.UnlinkGitHubIssue,
+		connect.WithSchema(issuesServiceMethods.ByName("UnlinkGitHubIssue")),
 		connect.WithHandlerOptions(opts...),
 	)
 	return "/everstack.issues.v1.IssuesService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -148,8 +493,34 @@ func NewIssuesServiceHandler(svc IssuesServiceHandler, opts ...connect.HandlerOp
 			issuesServiceListIssuesHandler.ServeHTTP(w, r)
 		case IssuesServiceGetIssueProcedure:
 			issuesServiceGetIssueHandler.ServeHTTP(w, r)
+		case IssuesServiceExplainIssueProcedure:
+			issuesServiceExplainIssueHandler.ServeHTTP(w, r)
 		case IssuesServiceUpdateIssueStatusProcedure:
 			issuesServiceUpdateIssueStatusHandler.ServeHTTP(w, r)
+		case IssuesServiceAddIssueLabelProcedure:
+			issuesServiceAddIssueLabelHandler.ServeHTTP(w, r)
+		case IssuesServiceRemoveIssueLabelProcedure:
+			issuesServiceRemoveIssueLabelHandler.ServeHTTP(w, r)
+		case IssuesServiceListIssueLabelsProcedure:
+			issuesServiceListIssueLabelsHandler.ServeHTTP(w, r)
+		case IssuesServiceAddIssueCommentProcedure:
+			issuesServiceAddIssueCommentHandler.ServeHTTP(w, r)
+		case IssuesServiceUpdateIssueCommentProcedure:
+			issuesServiceUpdateIssueCommentHandler.ServeHTTP(w, r)
+		case IssuesServiceDeleteIssueCommentProcedure:
+			issuesServiceDeleteIssueCommentHandler.ServeHTTP(w, r)
+		case IssuesServiceGetGitHubIssueAccessProcedure:
+			issuesServiceGetGitHubIssueAccessHandler.ServeHTTP(w, r)
+		case IssuesServiceListGitHubIssueRepositoriesProcedure:
+			issuesServiceListGitHubIssueRepositoriesHandler.ServeHTTP(w, r)
+		case IssuesServicePreviewGitHubIssueProcedure:
+			issuesServicePreviewGitHubIssueHandler.ServeHTTP(w, r)
+		case IssuesServiceCreateGitHubIssueProcedure:
+			issuesServiceCreateGitHubIssueHandler.ServeHTTP(w, r)
+		case IssuesServiceLinkGitHubIssueProcedure:
+			issuesServiceLinkGitHubIssueHandler.ServeHTTP(w, r)
+		case IssuesServiceUnlinkGitHubIssueProcedure:
+			issuesServiceUnlinkGitHubIssueHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -167,6 +538,58 @@ func (UnimplementedIssuesServiceHandler) GetIssue(context.Context, *connect.Requ
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.GetIssue is not implemented"))
 }
 
+func (UnimplementedIssuesServiceHandler) ExplainIssue(context.Context, *connect.Request[v1.ExplainIssueRequest]) (*connect.Response[v1.ExplainIssueResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.ExplainIssue is not implemented"))
+}
+
 func (UnimplementedIssuesServiceHandler) UpdateIssueStatus(context.Context, *connect.Request[v1.UpdateIssueStatusRequest]) (*connect.Response[v1.UpdateIssueStatusResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.UpdateIssueStatus is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) AddIssueLabel(context.Context, *connect.Request[v1.AddIssueLabelRequest]) (*connect.Response[v1.AddIssueLabelResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.AddIssueLabel is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) RemoveIssueLabel(context.Context, *connect.Request[v1.RemoveIssueLabelRequest]) (*connect.Response[v1.RemoveIssueLabelResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.RemoveIssueLabel is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) ListIssueLabels(context.Context, *connect.Request[v1.ListIssueLabelsRequest]) (*connect.Response[v1.ListIssueLabelsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.ListIssueLabels is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) AddIssueComment(context.Context, *connect.Request[v1.AddIssueCommentRequest]) (*connect.Response[v1.AddIssueCommentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.AddIssueComment is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) UpdateIssueComment(context.Context, *connect.Request[v1.UpdateIssueCommentRequest]) (*connect.Response[v1.UpdateIssueCommentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.UpdateIssueComment is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) DeleteIssueComment(context.Context, *connect.Request[v1.DeleteIssueCommentRequest]) (*connect.Response[v1.DeleteIssueCommentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.DeleteIssueComment is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) GetGitHubIssueAccess(context.Context, *connect.Request[v1.GetGitHubIssueAccessRequest]) (*connect.Response[v1.GetGitHubIssueAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.GetGitHubIssueAccess is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) ListGitHubIssueRepositories(context.Context, *connect.Request[v1.ListGitHubIssueRepositoriesRequest]) (*connect.Response[v1.ListGitHubIssueRepositoriesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.ListGitHubIssueRepositories is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) PreviewGitHubIssue(context.Context, *connect.Request[v1.PreviewGitHubIssueRequest]) (*connect.Response[v1.PreviewGitHubIssueResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.PreviewGitHubIssue is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) CreateGitHubIssue(context.Context, *connect.Request[v1.CreateGitHubIssueRequest]) (*connect.Response[v1.CreateGitHubIssueResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.CreateGitHubIssue is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) LinkGitHubIssue(context.Context, *connect.Request[v1.LinkGitHubIssueRequest]) (*connect.Response[v1.LinkGitHubIssueResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.LinkGitHubIssue is not implemented"))
+}
+
+func (UnimplementedIssuesServiceHandler) UnlinkGitHubIssue(context.Context, *connect.Request[v1.UnlinkGitHubIssueRequest]) (*connect.Response[v1.UnlinkGitHubIssueResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.issues.v1.IssuesService.UnlinkGitHubIssue is not implemented"))
 }

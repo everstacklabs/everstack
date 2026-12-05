@@ -30,6 +30,7 @@ const (
 	// Spend limits (docs/design/spend-limits-v2.md 4.5): estimated spend
 	// reached 80% or 100% of an organization or API key limit.
 	EmailTypeSpendLimit        EmailType = "spend_limit"
+	EmailTypeAlert             EmailType = "alert"
 	EmailTypeMagicLink         EmailType = "magic_link"
 	EmailTypePasswordReset     EmailType = "password_reset"
 	EmailTypeEmailVerification EmailType = "email_verification"

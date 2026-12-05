@@ -307,7 +307,7 @@ export function VersionPreviewLayout({ previewVersion }: VersionPreviewLayoutPro
     const sortedVersions = versions ? [...versions].reverse() : []
 
     return (
-        <div className="flex h-screen bg-brand-main-900">
+        <div className="flex h-full min-h-0">
             {/* Left: Preview area */}
             <div className="flex flex-1 flex-col min-w-0">
                 {/* Header bar */}

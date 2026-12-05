@@ -30,6 +30,7 @@ func (s *keyIDStore) Handle(_ context.Context, q query.Query) (interface{}, erro
 }
 
 func TestConnectAPIKeyIDInstalledOnColdAndWarmPaths(t *testing.T) {
+	t.Setenv("EVS_API_KEY_STABLE_IDENTITY", "true")
 	i := NewAPIKeyInterceptorWithPolicy(false, nil)
 	store := &keyIDStore{}
 	for n := 0; n < 2; n++ {
@@ -48,6 +49,9 @@ func TestConnectAPIKeyIDInstalledOnColdAndWarmPaths(t *testing.T) {
 		}
 		if got := contextkeys.GetTenantID(ctx); got != connectTenantA {
 			t.Fatalf("request %d: tenant %q", n, got)
+		}
+		if got := contextkeys.ExtractUserID(ctx, contextkeys.GetAPIKeyHash(ctx)); got != "apikey:key-id-a" {
+			t.Fatalf("request %d: unstable principal %q", n, got)
 		}
 	}
 	if store.calls != 1 {

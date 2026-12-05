@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
   X,
@@ -23,7 +24,7 @@ import {
 } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
 import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
-import { mcpToolName } from './tool-catalog'
+import { mcpToolName, WORKFLOW_RUNTIME_TOOLS } from './tool-catalog'
 import type { McpToolEntry } from './tools-tab-content'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import {
@@ -81,7 +82,6 @@ const {
   SelectLabel,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
   Popover,
   PopoverTrigger,
@@ -353,7 +353,7 @@ function predictRuntimeToolNames(options: {
   hasRepo: boolean
   hasSkills: boolean
 }) {
-  const names = new Set<string>(['create_workflow', 'ask_user'])
+  const names = new Set<string>([...WORKFLOW_RUNTIME_TOOLS, 'ask_user'])
 
   if (options.sandboxEnabled) {
     ;[
@@ -1916,15 +1916,15 @@ export function AgentFormDialog({
                 onValueChange={setActiveTab}
                 className="flex flex-col flex-1 min-h-0 space-y-4"
               >
-                <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1 shrink-0">
+                <SlidingTabsList className={`${SEGMENTED_LIST_CLASS} shrink-0`}>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
+                    className={SEGMENTED_TRIGGER_CLASS}
                     value="basics"
                   >
                     Basics
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
+                    className={SEGMENTED_TRIGGER_CLASS}
                     value="tools"
                   >
                     Tools
@@ -1935,7 +1935,7 @@ export function AgentFormDialog({
                     )}
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
+                    className={SEGMENTED_TRIGGER_CLASS}
                     value="mcp"
                   >
                     MCP
@@ -1946,25 +1946,25 @@ export function AgentFormDialog({
                     )}
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
+                    className={SEGMENTED_TRIGGER_CLASS}
                     value="behavior"
                   >
                     Behavior
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
+                    className={SEGMENTED_TRIGGER_CLASS}
                     value="sandbox"
                   >
                     Sandbox
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
+                    className={SEGMENTED_TRIGGER_CLASS}
                     value="memory"
                   >
                     Memory
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
+                    className={SEGMENTED_TRIGGER_CLASS}
                     value="skills"
                   >
                     Skills
@@ -1976,7 +1976,7 @@ export function AgentFormDialog({
                   </TabsTrigger>
                   {lifecycleMode === AgentLifecycleMode.PERSISTENT && (
                     <TabsTrigger
-                      className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
+                      className={SEGMENTED_TRIGGER_CLASS}
                       value="identity"
                     >
                       Identity
@@ -1984,7 +1984,7 @@ export function AgentFormDialog({
                   )}
                   {isEditing && (
                     <TabsTrigger
-                      className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
+                      className={SEGMENTED_TRIGGER_CLASS}
                       value="peers"
                     >
                       Peers
@@ -1995,7 +1995,7 @@ export function AgentFormDialog({
                       )}
                     </TabsTrigger>
                   )}
-                </TabsList>
+                </SlidingTabsList>
 
                 <TabsContent
                   value="basics"

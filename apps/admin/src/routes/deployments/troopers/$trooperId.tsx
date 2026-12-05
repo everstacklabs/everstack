@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useMemo, useCallback, useEffect } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { Trash2, Sparkles, ArrowUp } from 'lucide-react'
@@ -32,6 +33,7 @@ import {
   SessionStatus,
   AgentSessionSchema,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const {
   Input,
@@ -63,8 +65,6 @@ const brandInputClass = 'bg-brand-main-900 border-brand-main-600'
 const brandTextareaClass =
   'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500 focus-visible:ring-[1px]'
 
-const TAB_CLASS =
-  'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 const TROOPER_VM_IMAGE = 'ubuntu:22.04'
 const _sandboxPricing = resolveSandboxPricing(undefined)
@@ -162,9 +162,8 @@ function TrooperDetailPage() {
   return (
     <div className="flex flex-col h-full w-full">
       {/* Header + tab bar — always shrink-0 */}
-      <div className="shrink-0 p-4 pb-0 space-y-4">
-        {/* Header */}
-        <div className="flex items-center justify-between">
+      <PageToolbar>
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {/* <Link
                             to="/deployments/troopers"
@@ -182,29 +181,29 @@ function TrooperDetailPage() {
               onValueChange={setActiveTab}
               className="w-fit"
             >
-              <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                <TabsTrigger className={TAB_CLASS} value="session">
+              <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="session">
                   Session
                 </TabsTrigger>
-                <TabsTrigger className={TAB_CLASS} value="overview">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="overview">
                   Overview
                 </TabsTrigger>
-                <TabsTrigger className={TAB_CLASS} value="identity">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="identity">
                   Identity
                 </TabsTrigger>
-                <TabsTrigger className={TAB_CLASS} value="agent">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="agent">
                   Agent
                 </TabsTrigger>
-                <TabsTrigger className={TAB_CLASS} value="sandbox">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="sandbox">
                   Sandbox
                 </TabsTrigger>
-                <TabsTrigger className={TAB_CLASS} value="links">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="links">
                   Links
                 </TabsTrigger>
-                <TabsTrigger className={TAB_CLASS} value="workers">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="workers">
                   Workers
                 </TabsTrigger>
-              </TabsList>
+              </SlidingTabsList>
             </Tabs>
           </div>
           <div className="flex items-center gap-1">
@@ -274,7 +273,7 @@ function TrooperDetailPage() {
             </button>
           </div>
         </div>
-      </div>
+      </PageToolbar>
 
       {/* Session tab — fills remaining height, not inside the scrollable area */}
       {isSessionTab && (
@@ -285,7 +284,7 @@ function TrooperDetailPage() {
 
       {/* Other tabs — scrollable content area */}
       {!isSessionTab && (
-        <div className="flex-1 overflow-y-auto p-4 pt-0">
+        <div className="flex-1 overflow-y-auto p-4">
           <Tabs value={activeTab} className="w-full">
             {/* Hidden TabsList — needed for Radix Tabs context but already rendered above */}
             <TabsList className="hidden">

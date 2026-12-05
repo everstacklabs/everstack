@@ -40,7 +40,7 @@ import (
 // Only enabled, organization-wide (no instance, no API key), legacy
 // platform_credit, estimated_cost limits whose action is block are evaluated
 // here. all_inference rows (the v2 combined budget) and per-key rows belong
-// to the v2 evaluator (spend_eval.go), which runs in shadow. Internal
+// to the v2 admission path (spend_enforce.go). Internal
 // (exempt) organizations and internal platform calls are never refused by
 // this legacy path. A limit the platform DB cannot read never refuses (fail
 // open): a spend limit is the customer's budget, not credit protection,
@@ -77,11 +77,12 @@ const (
 
 var spendLimitEnforced atomic.Bool
 
-// SetSpendLimitEnforcement switches Cloud spend limits between shadow
+// SetSpendLimitEnforcement switches Cloud organization spend limits between shadow
 // (false, the default) and enforce (true).
 func SetSpendLimitEnforcement(enforce bool) { spendLimitEnforced.Store(enforce) }
 
-// SpendLimitEnforced reports whether Cloud spend limits refuse requests.
+// SpendLimitEnforced reports whether Cloud organization spend limits refuse
+// requests. Customer-set per-key blocking budgets always enforce.
 func SpendLimitEnforced() bool { return spendLimitEnforced.Load() }
 
 // ParseSpendLimitEnforcement reads EVS_SPEND_LIMIT_ENFORCEMENT: "" or
@@ -189,6 +190,8 @@ func ReadSpendState(ctx context.Context, db *sqlx.DB, orgID string, now time.Tim
 // is enforced. Its message names the limit, the period and when it resets,
 // and nothing internal.
 type SpendLimitExceededError struct {
+	Scope       string
+	Basis       string
 	Period      string
 	LimitMicros int64
 	ResetsAt    time.Time
@@ -196,6 +199,13 @@ type SpendLimitExceededError struct {
 
 func (e *SpendLimitExceededError) Error() string {
 	amount := fmt.Sprintf("$%d.%02d", e.LimitMicros/1_000_000, (e.LimitMicros%1_000_000)/10_000)
+	if e.Basis == SpendBasisAllInference {
+		subject := "Your organization"
+		if e.Scope == SpendScopeAPIKey {
+			subject = "This API key"
+		}
+		return fmt.Sprintf("%s has reached its %s inference spend limit of %s. New inference requests resume at %s, or when an owner or admin raises the limit.", subject, e.Period, amount, e.ResetsAt.UTC().Format(time.RFC3339))
+	}
 	period := "monthly"
 	if e.Period == "daily" {
 		period = "daily"
@@ -410,4 +420,19 @@ func reportSpendLimitError(orgID, mode string, err error) {
 		logger.WithFields("organization_id", orgID, "mode", mode, "error", err.Error()).
 			Warn("billing.spend_limit: could not read the spend limit; request allowed")
 	}
+}
+
+// SpendV2LimitError preserves the existing non-retryable 402 quota contract and
+// names the key or organization scope, without revealing credentials.
+func SpendV2LimitError(l SpendV2Limit, now time.Time) error {
+	day, month := spendPeriodStarts(now)
+	resets := month.AddDate(0, 1, 0)
+	if l.Period == "daily" {
+		resets = day.AddDate(0, 0, 1)
+	}
+	e := connect.NewError(connect.CodeResourceExhausted, &SpendLimitExceededError{Scope: l.Scope(), Basis: SpendBasisAllInference, Period: l.Period, LimitMicros: l.LimitMicros, ResetsAt: resets})
+	if d, err := connect.NewErrorDetail(&errdetails.ErrorInfo{Reason: ReasonSpendLimitExceeded, Domain: "everstack.ai", Metadata: map[string]string{"scope": l.Scope(), "basis": SpendBasisAllInference, "period": l.Period, "resets_at": resets.Format(time.RFC3339), "limit_micros": strconv.FormatInt(l.LimitMicros, 10)}}); err == nil {
+		e.AddDetail(d)
+	}
+	return e
 }

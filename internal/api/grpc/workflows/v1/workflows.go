@@ -13,6 +13,7 @@ import (
 	workflowscmd "github.com/everstacklabs/everstack/internal/commands/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -22,7 +23,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
 	"github.com/everstacklabs/everstack/internal/workflows/engine/executors"
 	workflowspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1"
-	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -46,7 +46,7 @@ func (s *Server) CreateWorkflow(ctx context.Context, req *connect.Request[workfl
 	// (Phase 1c of editions-and-billing.md), so this stays a CE-only gate —
 	// but tenant-scoped, like every other count.
 	if err := enterprise.CheckCELimit(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
-		`SELECT COUNT(*) FROM workflows WHERE tenant_id = $1 AND deleted_at IS NULL`,
+		`SELECT COUNT(*) FROM workflows WHERE tenant_id = $1`,
 		[]interface{}{tenantID}, enterprise.CEMaxWorkflows, "workflow"); err != nil {
 		return nil, connect.NewError(connect.CodeResourceExhausted, err)
 	}
@@ -192,6 +192,17 @@ func (s *Server) UpdateWorkflow(ctx context.Context, req *connect.Request[workfl
 	}
 	userID := contextkeys.GetUserID(ctx)
 
+	// Check ownership before dispatching. The projection is tenant-scoped too,
+	// but without this an id from another tenant would update nothing and
+	// still be answered as a success.
+	owned, err := workflowOwnedByTenant(ctx, sys, req.Msg.GetId(), tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if !owned {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("workflow not found"))
+	}
+
 	cmd := workflowscmd.NewUpdateWorkflowCommand(
 		req.Msg.GetId(),
 		tenantID,
@@ -253,6 +264,20 @@ func (s *Server) UpdateWorkflow(ctx context.Context, req *connect.Request[workfl
 	}), nil
 }
 
+// workflowOwnedByTenant reports whether the workflow exists in the caller's tenant.
+func workflowOwnedByTenant(ctx context.Context, sys *cqrs.System, workflowID, tenantID string) (bool, error) {
+	res, err := sys.QueryBus.Execute(ctx, workflowsquery.NewGetWorkflowByIDQuery(workflowID, tenantID))
+	if err != nil {
+		return false, err
+	}
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	rm, ok := data.(*workflowsquery.WorkflowReadModel)
+	return ok && rm != nil, nil
+}
+
 func (s *Server) DeleteWorkflow(ctx context.Context, req *connect.Request[workflowspb.DeleteWorkflowRequest]) (*connect.Response[workflowspb.DeleteWorkflowResponse], error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
@@ -267,6 +292,16 @@ func (s *Server) DeleteWorkflow(ctx context.Context, req *connect.Request[workfl
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	userID := contextkeys.GetUserID(ctx)
+
+	// Same ownership check as update: do not record a delete, or report
+	// success, for a workflow the caller does not own.
+	owned, err := workflowOwnedByTenant(ctx, sys, req.Msg.GetId(), tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if !owned {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("workflow not found"))
+	}
 
 	cmd := workflowscmd.NewDeleteWorkflowCommand(
 		req.Msg.GetId(),
@@ -385,56 +420,12 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
 
-	tx, err := s.db.BeginTxx(ctx, nil)
+	newVersion, err := s.publishWorkflowForTenant(ctx, tenantID, workflowID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to begin transaction: %w", err))
-	}
-	defer tx.Rollback()
-
-	// Read current workflow state — tenant predicate is required
-	// because the `workflows` table is in the shared `everstack`
-	// schema, not per-tenant.
-	var rm workflowsquery.WorkflowReadModel
-	err = tx.GetContext(ctx, &rm,
-		"SELECT * FROM workflows WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
-		workflowID, tenantID,
-	)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, connect.NewError(connect.CodeNotFound, errors.New("workflow not found"))
+		if errors.Is(err, errWorkflowNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
 		}
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read workflow: %w", err))
-	}
-
-	// Increment version and enable — tenant-scoped UPDATE.
-	newVersion := rm.Version + 1
-	_, err = tx.ExecContext(ctx,
-		"UPDATE workflows SET version = $1, enabled = true, updated_at = NOW() WHERE id = $2 AND tenant_id = $3",
-		newVersion, workflowID, tenantID,
-	)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update workflow: %w", err))
-	}
-
-	// Insert version snapshot
-	var description *string
-	if rm.Description.Valid {
-		description = &rm.Description.String
-	}
-
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO workflow_versions
-			(workflow_id, tenant_id, version, name, description, nodes, edges, viewport, variables, published_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
-		workflowID, tenantID, newVersion, rm.Name, description,
-		rm.Nodes, rm.Edges, rm.Viewport, []byte("{}"),
-	)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to insert version snapshot: %w", err))
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to commit: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Re-query to return updated workflow (tenant-scoped)
@@ -531,15 +522,6 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		triggerType = "manual"
 	}
 
-	// 1. Load workflow via CQRS query
-	sys, err := cqrs.GetSystemFromContext(ctx)
-	if err != nil && s.ctx != nil {
-		sys, err = cqrs.GetSystemFromContext(s.ctx)
-	}
-	if err != nil {
-		return connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
-	}
-
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
@@ -550,25 +532,9 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("workflow_id is required"))
 	}
 
-	q := workflowsquery.NewGetWorkflowByIDQuery(workflowID, tenantID)
-	res, err := sys.QueryBus.Execute(ctx, q)
+	rm, err := s.workflowForRun(ctx, workflowID, tenantID)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
-	}
-
-	// Unwrap the query bus Response wrapper to get the raw result.
-	var data interface{} = res
-	if resp, ok := res.(*query.Response); ok {
-		data = resp.Data
-	}
-
-	if data == nil {
-		return connect.NewError(connect.CodeNotFound, errors.New("workflow not found"))
-	}
-
-	rm, ok := data.(*workflowsquery.WorkflowReadModel)
-	if !ok {
-		return connect.NewError(connect.CodeInternal, fmt.Errorf("unexpected query result type %T", data))
+		return err
 	}
 
 	// 2. Build executable graph
@@ -579,10 +545,10 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 
 	// 3. Create execution context from request messages
 	ec := engine.NewExecutionContext()
+	ec.Gateway = s.gateway
 
 	// Generate execution identity
-	executionID := uuid.New().String()
-	correlationID := "wfx_" + uuid.New().String()
+	executionID, correlationID := workflowRunIdentity(ctx)
 	ec.ExecutionID = executionID
 	ec.CorrelationID = correlationID
 	ec.WorkflowID = workflowID
@@ -620,14 +586,15 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 
 	// 3a. Insert execution record (running) — use a background context so it
 	// doesn't block/fail if the request context is cancelled.
-	if s.db != nil {
+	if s.db != nil && !workflowRunAlreadyInserted(ctx) {
 		inputJSON, _ := json.Marshal(req.Msg.GetMessages())
 		metadataJSON, _ := json.Marshal(req.Msg.GetMetadata())
+		triggerMetadataJSON, _ := json.Marshal(workflowRunTriggerMetadata(ctx))
 		dbCtx, dbCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_, dbErr := s.db.ExecContext(dbCtx, `INSERT INTO workflow_executions
-			(id, workflow_id, tenant_id, correlation_id, trigger_type, status, input_messages, request_metadata, started_at)
-			VALUES ($1, $2, $3, $4, $5, 'running', $6, $7, NOW())`,
-			executionID, workflowID, tenantID, correlationID, triggerType, inputJSON, metadataJSON)
+			(id, workflow_id, tenant_id, correlation_id, trigger_type, trigger_metadata, status, input_messages, request_metadata, started_at)
+			VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, $8, NOW())`,
+			executionID, workflowID, tenantID, correlationID, triggerType, triggerMetadataJSON, inputJSON, metadataJSON)
 		dbCancel()
 		if dbErr != nil {
 			logger.WithFields("execution_id", executionID, "error", dbErr.Error()).
@@ -669,14 +636,15 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 			firstEvent = false
 		}
 
+		if stream == nil {
+			return nil
+		}
 		return stream.Send(protoEvt)
 	}
 
 	// 5. Create engine with deps
 	deps := &engine.EngineDeps{
-		Registry: s.registry,
-		Router:   s.router,
-		Ctx:      s.ctx,
+		Ctx: s.ctx,
 	}
 	eng := engine.NewEngine(deps)
 
@@ -686,23 +654,26 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	eng.RegisterExecutor(&executors.RateLimiterExecutor{})
 	eng.RegisterExecutor(&executors.CacheExecutor{})
 	eng.RegisterExecutor(&executors.RouterExecutor{})
-	eng.RegisterExecutor(&executors.LoadBalancerExecutor{Registry: s.registry, Router: s.router})
-	eng.RegisterExecutor(&executors.InputGuardrailsExecutor{Registry: s.registry})
-	eng.RegisterExecutor(&executors.OutputGuardrailsExecutor{Registry: s.registry})
+	eng.RegisterExecutor(&executors.LoadBalancerExecutor{})
+	eng.RegisterExecutor(&executors.InputGuardrailsExecutor{})
+	eng.RegisterExecutor(&executors.OutputGuardrailsExecutor{})
 	eng.RegisterExecutor(&executors.ProviderExecutor{
-		Registry: s.registry,
-		Router:   s.router,
 		ToolLoop: s.toolLoop,
 	})
-	eng.RegisterExecutor(&executors.FunctionExecutor{ServerCtx: s.ctx})
+	var workflowFunctionInvoker *functioninvoker.Invoker
+	if s.toolLoop != nil {
+		workflowFunctionInvoker = s.toolLoop.Invoker()
+	}
+	eng.RegisterExecutor(&executors.FunctionExecutor{Invoker: workflowFunctionInvoker})
 	eng.RegisterExecutor(&executors.HTTPRequestExecutor{})
 	eng.RegisterExecutor(&executors.WebhookExecutor{})
+	stateStore := executors.NewPostgresStateStore(s.db)
+	eng.RegisterExecutor(&executors.StateExecutor{Store: stateStore})
+	eng.RegisterExecutor(&executors.NotifyExecutor{Notifier: s.notifier})
 	eng.RegisterExecutor(&executors.IfElseExecutor{})
 	eng.RegisterExecutor(&executors.ResponseExecutor{})
 	eng.RegisterExecutor(&executors.AgentExecutor{
 		ServerCtx:      s.ctx,
-		Registry:       s.registry,
-		Router:         s.router,
 		ToolLoop:       s.toolLoop,
 		MemoryStore:    s.memoryStore,
 		MemoryEmbedder: s.memoryEmbedder,
@@ -720,9 +691,9 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 			DefaultDimension: s.memoryDim,
 		})
 	}
-	eng.RegisterExecutor(&executors.TTSExecutor{Registry: s.registry, VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
-	eng.RegisterExecutor(&executors.STTExecutor{Registry: s.registry})
-	eng.RegisterExecutor(&executors.VoiceCloneExecutor{Registry: s.registry, VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
+	eng.RegisterExecutor(&executors.TTSExecutor{VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
+	eng.RegisterExecutor(&executors.STTExecutor{})
+	eng.RegisterExecutor(&executors.VoiceCloneExecutor{VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
 
 	// 6. Execute with the tenant identity required by provider and database routing.
 	if tenantID != "" {
@@ -733,6 +704,14 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		Info("executing workflow")
 
 	execErr := eng.Execute(ctx, graph, ec)
+	if shouldFlushPendingWorkflowState(ctx, execErr) {
+		for key, value := range ec.PendingStateWrites {
+			if err := stateStore.Put(ctx, tenantID, workflowID, key, value); err != nil {
+				execErr = fmt.Errorf("commit workflow state: %w", err)
+				break
+			}
+		}
+	}
 	durationMs := int64(time.Since(startTime).Milliseconds())
 
 	// 7. Update execution record with results — run in a goroutine with a
@@ -788,26 +767,30 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		}
 		eventsJSON, _ := json.Marshal(eventRecords)
 
-		db := s.db
-		go func() {
+		updateExecution := func() {
 			dbCtx, dbCancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer dbCancel()
-			_, dbErr := db.ExecContext(dbCtx, `UPDATE workflow_executions
+			_, dbErr := s.db.ExecContext(dbCtx, `UPDATE workflow_executions
 				SET status=$1, output_content=$2, node_timings=$3, events=$4,
 					resolved_model=$5, resolved_provider=$6,
 					prompt_tokens=$7, completion_tokens=$8, total_tokens=$9,
 					error_message=$10, completed_at=NOW(),
 					duration_ms=$11, ledger=$13
-				WHERE id=$12`,
+				WHERE id=$12 AND tenant_id=$14`,
 				finalStatus, outputContent, nodeTimingsJSON, eventsJSON,
 				resolvedModel, resolvedProvider,
 				promptTokens, completionTokens, totalTokens,
-				errorMsg, int32(durationMs), executionID, ledgerJSON)
+				errorMsg, int32(durationMs), executionID, ledgerJSON, tenantID)
 			if dbErr != nil {
 				logger.WithFields("execution_id", executionID, "error", dbErr.Error()).
 					Error("failed to update workflow execution record")
 			}
-		}()
+		}
+		if workflowRunSynchronousFinalization(ctx) {
+			updateExecution()
+		} else {
+			go updateExecution()
+		}
 	}
 
 	if execErr != nil {
@@ -817,6 +800,10 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	}
 
 	return nil
+}
+
+func shouldFlushPendingWorkflowState(ctx context.Context, execErr error) bool {
+	return execErr == nil && ctx.Err() == nil
 }
 
 // ListWorkflowExecutions returns execution history for a workflow.
@@ -1203,8 +1190,8 @@ func readModelToProto(rm *workflowsquery.WorkflowReadModel) *workflowspb.Workflo
 					Id:           getStringField(e, "id"),
 					Source:       getStringField(e, "source"),
 					Target:       getStringField(e, "target"),
-					SourceHandle: getStringField(e, "source_handle"),
-					TargetHandle: getStringField(e, "target_handle"),
+					SourceHandle: getStringFieldFallback(e, "source_handle", "sourceHandle"),
+					TargetHandle: getStringFieldFallback(e, "target_handle", "targetHandle"),
 				}
 				wf.Edges = append(wf.Edges, edge)
 			}
@@ -1278,6 +1265,13 @@ func getStringField(m map[string]interface{}, key string) string {
 		}
 	}
 	return ""
+}
+
+func getStringFieldFallback(m map[string]interface{}, primary, fallback string) string {
+	if value := getStringField(m, primary); value != "" {
+		return value
+	}
+	return getStringField(m, fallback)
 }
 
 func getFloatField(m map[string]interface{}, key string) float64 {
@@ -1584,8 +1578,8 @@ func reconstructWorkflowFromEvents(events []workflowsquery.WorkflowVersionEntryR
 						Id:           getStringField(e, "id"),
 						Source:       getStringField(e, "source"),
 						Target:       getStringField(e, "target"),
-						SourceHandle: getStringField(e, "source_handle"),
-						TargetHandle: getStringField(e, "target_handle"),
+						SourceHandle: getStringFieldFallback(e, "source_handle", "sourceHandle"),
+						TargetHandle: getStringFieldFallback(e, "target_handle", "targetHandle"),
 					}
 					wf.Edges = append(wf.Edges, edge)
 				}
@@ -1783,8 +1777,8 @@ func snapshotRowToProto(workflowID, tenantID string, version int32, name string,
 					Id:           getStringField(e, "id"),
 					Source:       getStringField(e, "source"),
 					Target:       getStringField(e, "target"),
-					SourceHandle: getStringField(e, "source_handle"),
-					TargetHandle: getStringField(e, "target_handle"),
+					SourceHandle: getStringFieldFallback(e, "source_handle", "sourceHandle"),
+					TargetHandle: getStringFieldFallback(e, "target_handle", "targetHandle"),
 				}
 				wf.Edges = append(wf.Edges, edge)
 			}

@@ -51,6 +51,21 @@ const (
 	// OrganizationServiceUpdateOrganizationIdentityPolicyProcedure is the fully-qualified name of the
 	// OrganizationService's UpdateOrganizationIdentityPolicy RPC.
 	OrganizationServiceUpdateOrganizationIdentityPolicyProcedure = "/everstack.org.v1.OrganizationService/UpdateOrganizationIdentityPolicy"
+	// OrganizationServiceGetOrganizationDataPolicyProcedure is the fully-qualified name of the
+	// OrganizationService's GetOrganizationDataPolicy RPC.
+	OrganizationServiceGetOrganizationDataPolicyProcedure = "/everstack.org.v1.OrganizationService/GetOrganizationDataPolicy"
+	// OrganizationServiceUpdateOrganizationDataPolicyProcedure is the fully-qualified name of the
+	// OrganizationService's UpdateOrganizationDataPolicy RPC.
+	OrganizationServiceUpdateOrganizationDataPolicyProcedure = "/everstack.org.v1.OrganizationService/UpdateOrganizationDataPolicy"
+	// OrganizationServiceSaveOrganizationIdentityConnectionProcedure is the fully-qualified name of the
+	// OrganizationService's SaveOrganizationIdentityConnection RPC.
+	OrganizationServiceSaveOrganizationIdentityConnectionProcedure = "/everstack.org.v1.OrganizationService/SaveOrganizationIdentityConnection"
+	// OrganizationServiceVerifyOrganizationIdentityConnectionProcedure is the fully-qualified name of
+	// the OrganizationService's VerifyOrganizationIdentityConnection RPC.
+	OrganizationServiceVerifyOrganizationIdentityConnectionProcedure = "/everstack.org.v1.OrganizationService/VerifyOrganizationIdentityConnection"
+	// OrganizationServiceDeleteOrganizationIdentityConnectionProcedure is the fully-qualified name of
+	// the OrganizationService's DeleteOrganizationIdentityConnection RPC.
+	OrganizationServiceDeleteOrganizationIdentityConnectionProcedure = "/everstack.org.v1.OrganizationService/DeleteOrganizationIdentityConnection"
 	// OrganizationServiceUpdateOrganizationProcedure is the fully-qualified name of the
 	// OrganizationService's UpdateOrganization RPC.
 	OrganizationServiceUpdateOrganizationProcedure = "/everstack.org.v1.OrganizationService/UpdateOrganization"
@@ -99,6 +114,42 @@ const (
 	// OrganizationServiceListAvailableWorkspaceMembersProcedure is the fully-qualified name of the
 	// OrganizationService's ListAvailableWorkspaceMembers RPC.
 	OrganizationServiceListAvailableWorkspaceMembersProcedure = "/everstack.org.v1.OrganizationService/ListAvailableWorkspaceMembers"
+	// OrganizationServiceListRolesProcedure is the fully-qualified name of the OrganizationService's
+	// ListRoles RPC.
+	OrganizationServiceListRolesProcedure = "/everstack.org.v1.OrganizationService/ListRoles"
+	// OrganizationServiceCreateRoleProcedure is the fully-qualified name of the OrganizationService's
+	// CreateRole RPC.
+	OrganizationServiceCreateRoleProcedure = "/everstack.org.v1.OrganizationService/CreateRole"
+	// OrganizationServiceUpdateRoleProcedure is the fully-qualified name of the OrganizationService's
+	// UpdateRole RPC.
+	OrganizationServiceUpdateRoleProcedure = "/everstack.org.v1.OrganizationService/UpdateRole"
+	// OrganizationServiceDeleteRoleProcedure is the fully-qualified name of the OrganizationService's
+	// DeleteRole RPC.
+	OrganizationServiceDeleteRoleProcedure = "/everstack.org.v1.OrganizationService/DeleteRole"
+	// OrganizationServiceListAccessProcedure is the fully-qualified name of the OrganizationService's
+	// ListAccess RPC.
+	OrganizationServiceListAccessProcedure = "/everstack.org.v1.OrganizationService/ListAccess"
+	// OrganizationServiceGrantAccessProcedure is the fully-qualified name of the OrganizationService's
+	// GrantAccess RPC.
+	OrganizationServiceGrantAccessProcedure = "/everstack.org.v1.OrganizationService/GrantAccess"
+	// OrganizationServiceRevokeAccessProcedure is the fully-qualified name of the OrganizationService's
+	// RevokeAccess RPC.
+	OrganizationServiceRevokeAccessProcedure = "/everstack.org.v1.OrganizationService/RevokeAccess"
+	// OrganizationServiceSetDefaultAccessProcedure is the fully-qualified name of the
+	// OrganizationService's SetDefaultAccess RPC.
+	OrganizationServiceSetDefaultAccessProcedure = "/everstack.org.v1.OrganizationService/SetDefaultAccess"
+	// OrganizationServiceExcludeFromDefaultProcedure is the fully-qualified name of the
+	// OrganizationService's ExcludeFromDefault RPC.
+	OrganizationServiceExcludeFromDefaultProcedure = "/everstack.org.v1.OrganizationService/ExcludeFromDefault"
+	// OrganizationServiceRemoveExclusionProcedure is the fully-qualified name of the
+	// OrganizationService's RemoveExclusion RPC.
+	OrganizationServiceRemoveExclusionProcedure = "/everstack.org.v1.OrganizationService/RemoveExclusion"
+	// OrganizationServiceGetMyAccessProcedure is the fully-qualified name of the OrganizationService's
+	// GetMyAccess RPC.
+	OrganizationServiceGetMyAccessProcedure = "/everstack.org.v1.OrganizationService/GetMyAccess"
+	// OrganizationServiceListAuditEventsProcedure is the fully-qualified name of the
+	// OrganizationService's ListAuditEvents RPC.
+	OrganizationServiceListAuditEventsProcedure = "/everstack.org.v1.OrganizationService/ListAuditEvents"
 )
 
 // OrganizationServiceClient is a client for the everstack.org.v1.OrganizationService service.
@@ -115,6 +166,13 @@ type OrganizationServiceClient interface {
 	// Organization authentication settings are managed by owners and admins.
 	GetOrganizationIdentitySettings(context.Context, *connect.Request[v1.GetOrganizationIdentitySettingsRequest]) (*connect.Response[v1.GetOrganizationIdentitySettingsResponse], error)
 	UpdateOrganizationIdentityPolicy(context.Context, *connect.Request[v1.UpdateOrganizationIdentityPolicyRequest]) (*connect.Response[v1.UpdateOrganizationIdentityPolicyResponse], error)
+	// Data policy of the organization. Owner-only writes, from a dashboard
+	// session. Instances inherit the organization policy.
+	GetOrganizationDataPolicy(context.Context, *connect.Request[v1.GetOrganizationDataPolicyRequest]) (*connect.Response[v1.GetOrganizationDataPolicyResponse], error)
+	UpdateOrganizationDataPolicy(context.Context, *connect.Request[v1.UpdateOrganizationDataPolicyRequest]) (*connect.Response[v1.UpdateOrganizationDataPolicyResponse], error)
+	SaveOrganizationIdentityConnection(context.Context, *connect.Request[v1.SaveOrganizationIdentityConnectionRequest]) (*connect.Response[v1.SaveOrganizationIdentityConnectionResponse], error)
+	VerifyOrganizationIdentityConnection(context.Context, *connect.Request[v1.VerifyOrganizationIdentityConnectionRequest]) (*connect.Response[v1.VerifyOrganizationIdentityConnectionResponse], error)
+	DeleteOrganizationIdentityConnection(context.Context, *connect.Request[v1.DeleteOrganizationIdentityConnectionRequest]) (*connect.Response[v1.DeleteOrganizationIdentityConnectionResponse], error)
 	// UpdateOrganization updates an organization's settings
 	UpdateOrganization(context.Context, *connect.Request[v1.UpdateOrganizationRequest]) (*connect.Response[v1.UpdateOrganizationResponse], error)
 	// DeleteOrganization deletes an organization (owner only)
@@ -147,6 +205,30 @@ type OrganizationServiceClient interface {
 	RemoveWorkspaceMember(context.Context, *connect.Request[v1.RemoveWorkspaceMemberRequest]) (*connect.Response[v1.RemoveWorkspaceMemberResponse], error)
 	// ListAvailableWorkspaceMembers lists org members not yet added to this workspace
 	ListAvailableWorkspaceMembers(context.Context, *connect.Request[v1.ListAvailableWorkspaceMembersRequest]) (*connect.Response[v1.ListAvailableWorkspaceMembersResponse], error)
+	// Lists built-in and custom roles for any member.
+	ListRoles(context.Context, *connect.Request[v1.ListRolesRequest]) (*connect.Response[v1.ListRolesResponse], error)
+	// Creates a custom role on a paid plan, for owners and admins.
+	CreateRole(context.Context, *connect.Request[v1.CreateRoleRequest]) (*connect.Response[v1.CreateRoleResponse], error)
+	// Replaces a custom role on a paid plan, for owners and admins.
+	UpdateRole(context.Context, *connect.Request[v1.UpdateRoleRequest]) (*connect.Response[v1.UpdateRoleResponse], error)
+	// Deletes an unbound custom role, for owners and admins.
+	DeleteRole(context.Context, *connect.Request[v1.DeleteRoleRequest]) (*connect.Response[v1.DeleteRoleResponse], error)
+	// Lists bindings and exclusions, for owners and admins.
+	ListAccess(context.Context, *connect.Request[v1.ListAccessRequest]) (*connect.Response[v1.ListAccessResponse], error)
+	// Grants member, viewer or a custom role, for owners and admins.
+	GrantAccess(context.Context, *connect.Request[v1.GrantAccessRequest]) (*connect.Response[v1.GrantAccessResponse], error)
+	// Revokes a non-default binding, for owners and admins.
+	RevokeAccess(context.Context, *connect.Request[v1.RevokeAccessRequest]) (*connect.Response[v1.RevokeAccessResponse], error)
+	// Changes the organization default, for owners and admins.
+	SetDefaultAccess(context.Context, *connect.Request[v1.SetDefaultAccessRequest]) (*connect.Response[v1.SetDefaultAccessResponse], error)
+	// Excludes a member or viewer from all-members grants.
+	ExcludeFromDefault(context.Context, *connect.Request[v1.ExcludeFromDefaultRequest]) (*connect.Response[v1.ExcludeFromDefaultResponse], error)
+	// Removes an exclusion for a member or viewer.
+	RemoveExclusion(context.Context, *connect.Request[v1.RemoveExclusionRequest]) (*connect.Response[v1.RemoveExclusionResponse], error)
+	// Returns the session user's effective access per workspace.
+	GetMyAccess(context.Context, *connect.Request[v1.GetMyAccessRequest]) (*connect.Response[v1.GetMyAccessResponse], error)
+	// Lists access audit events newest first, for owners and admins.
+	ListAuditEvents(context.Context, *connect.Request[v1.ListAuditEventsRequest]) (*connect.Response[v1.ListAuditEventsResponse], error)
 }
 
 // NewOrganizationServiceClient constructs a client for the everstack.org.v1.OrganizationService
@@ -194,6 +276,36 @@ func NewOrganizationServiceClient(httpClient connect.HTTPClient, baseURL string,
 			httpClient,
 			baseURL+OrganizationServiceUpdateOrganizationIdentityPolicyProcedure,
 			connect.WithSchema(organizationServiceMethods.ByName("UpdateOrganizationIdentityPolicy")),
+			connect.WithClientOptions(opts...),
+		),
+		getOrganizationDataPolicy: connect.NewClient[v1.GetOrganizationDataPolicyRequest, v1.GetOrganizationDataPolicyResponse](
+			httpClient,
+			baseURL+OrganizationServiceGetOrganizationDataPolicyProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("GetOrganizationDataPolicy")),
+			connect.WithClientOptions(opts...),
+		),
+		updateOrganizationDataPolicy: connect.NewClient[v1.UpdateOrganizationDataPolicyRequest, v1.UpdateOrganizationDataPolicyResponse](
+			httpClient,
+			baseURL+OrganizationServiceUpdateOrganizationDataPolicyProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("UpdateOrganizationDataPolicy")),
+			connect.WithClientOptions(opts...),
+		),
+		saveOrganizationIdentityConnection: connect.NewClient[v1.SaveOrganizationIdentityConnectionRequest, v1.SaveOrganizationIdentityConnectionResponse](
+			httpClient,
+			baseURL+OrganizationServiceSaveOrganizationIdentityConnectionProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("SaveOrganizationIdentityConnection")),
+			connect.WithClientOptions(opts...),
+		),
+		verifyOrganizationIdentityConnection: connect.NewClient[v1.VerifyOrganizationIdentityConnectionRequest, v1.VerifyOrganizationIdentityConnectionResponse](
+			httpClient,
+			baseURL+OrganizationServiceVerifyOrganizationIdentityConnectionProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("VerifyOrganizationIdentityConnection")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteOrganizationIdentityConnection: connect.NewClient[v1.DeleteOrganizationIdentityConnectionRequest, v1.DeleteOrganizationIdentityConnectionResponse](
+			httpClient,
+			baseURL+OrganizationServiceDeleteOrganizationIdentityConnectionProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("DeleteOrganizationIdentityConnection")),
 			connect.WithClientOptions(opts...),
 		),
 		updateOrganization: connect.NewClient[v1.UpdateOrganizationRequest, v1.UpdateOrganizationResponse](
@@ -292,33 +404,122 @@ func NewOrganizationServiceClient(httpClient connect.HTTPClient, baseURL string,
 			connect.WithSchema(organizationServiceMethods.ByName("ListAvailableWorkspaceMembers")),
 			connect.WithClientOptions(opts...),
 		),
+		listRoles: connect.NewClient[v1.ListRolesRequest, v1.ListRolesResponse](
+			httpClient,
+			baseURL+OrganizationServiceListRolesProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("ListRoles")),
+			connect.WithClientOptions(opts...),
+		),
+		createRole: connect.NewClient[v1.CreateRoleRequest, v1.CreateRoleResponse](
+			httpClient,
+			baseURL+OrganizationServiceCreateRoleProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("CreateRole")),
+			connect.WithClientOptions(opts...),
+		),
+		updateRole: connect.NewClient[v1.UpdateRoleRequest, v1.UpdateRoleResponse](
+			httpClient,
+			baseURL+OrganizationServiceUpdateRoleProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("UpdateRole")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteRole: connect.NewClient[v1.DeleteRoleRequest, v1.DeleteRoleResponse](
+			httpClient,
+			baseURL+OrganizationServiceDeleteRoleProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("DeleteRole")),
+			connect.WithClientOptions(opts...),
+		),
+		listAccess: connect.NewClient[v1.ListAccessRequest, v1.ListAccessResponse](
+			httpClient,
+			baseURL+OrganizationServiceListAccessProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("ListAccess")),
+			connect.WithClientOptions(opts...),
+		),
+		grantAccess: connect.NewClient[v1.GrantAccessRequest, v1.GrantAccessResponse](
+			httpClient,
+			baseURL+OrganizationServiceGrantAccessProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("GrantAccess")),
+			connect.WithClientOptions(opts...),
+		),
+		revokeAccess: connect.NewClient[v1.RevokeAccessRequest, v1.RevokeAccessResponse](
+			httpClient,
+			baseURL+OrganizationServiceRevokeAccessProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("RevokeAccess")),
+			connect.WithClientOptions(opts...),
+		),
+		setDefaultAccess: connect.NewClient[v1.SetDefaultAccessRequest, v1.SetDefaultAccessResponse](
+			httpClient,
+			baseURL+OrganizationServiceSetDefaultAccessProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("SetDefaultAccess")),
+			connect.WithClientOptions(opts...),
+		),
+		excludeFromDefault: connect.NewClient[v1.ExcludeFromDefaultRequest, v1.ExcludeFromDefaultResponse](
+			httpClient,
+			baseURL+OrganizationServiceExcludeFromDefaultProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("ExcludeFromDefault")),
+			connect.WithClientOptions(opts...),
+		),
+		removeExclusion: connect.NewClient[v1.RemoveExclusionRequest, v1.RemoveExclusionResponse](
+			httpClient,
+			baseURL+OrganizationServiceRemoveExclusionProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("RemoveExclusion")),
+			connect.WithClientOptions(opts...),
+		),
+		getMyAccess: connect.NewClient[v1.GetMyAccessRequest, v1.GetMyAccessResponse](
+			httpClient,
+			baseURL+OrganizationServiceGetMyAccessProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("GetMyAccess")),
+			connect.WithClientOptions(opts...),
+		),
+		listAuditEvents: connect.NewClient[v1.ListAuditEventsRequest, v1.ListAuditEventsResponse](
+			httpClient,
+			baseURL+OrganizationServiceListAuditEventsProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("ListAuditEvents")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // organizationServiceClient implements OrganizationServiceClient.
 type organizationServiceClient struct {
-	createOrganization               *connect.Client[v1.CreateOrganizationRequest, v1.CreateOrganizationResponse]
-	getOrganization                  *connect.Client[v1.GetOrganizationRequest, v1.GetOrganizationResponse]
-	listOrganizations                *connect.Client[v1.ListOrganizationsRequest, v1.ListOrganizationsResponse]
-	checkOrganizationAccess          *connect.Client[v1.CheckOrganizationAccessRequest, v1.CheckOrganizationAccessResponse]
-	getOrganizationIdentitySettings  *connect.Client[v1.GetOrganizationIdentitySettingsRequest, v1.GetOrganizationIdentitySettingsResponse]
-	updateOrganizationIdentityPolicy *connect.Client[v1.UpdateOrganizationIdentityPolicyRequest, v1.UpdateOrganizationIdentityPolicyResponse]
-	updateOrganization               *connect.Client[v1.UpdateOrganizationRequest, v1.UpdateOrganizationResponse]
-	deleteOrganization               *connect.Client[v1.DeleteOrganizationRequest, v1.DeleteOrganizationResponse]
-	listMembers                      *connect.Client[v1.ListMembersRequest, v1.ListMembersResponse]
-	inviteMember                     *connect.Client[v1.InviteMemberRequest, v1.InviteMemberResponse]
-	updateMemberRole                 *connect.Client[v1.UpdateMemberRoleRequest, v1.UpdateMemberRoleResponse]
-	removeMember                     *connect.Client[v1.RemoveMemberRequest, v1.RemoveMemberResponse]
-	createWorkspace                  *connect.Client[v1.CreateWorkspaceRequest, v1.CreateWorkspaceResponse]
-	getWorkspace                     *connect.Client[v1.GetWorkspaceRequest, v1.GetWorkspaceResponse]
-	listWorkspaces                   *connect.Client[v1.ListWorkspacesRequest, v1.ListWorkspacesResponse]
-	updateWorkspace                  *connect.Client[v1.UpdateWorkspaceRequest, v1.UpdateWorkspaceResponse]
-	deleteWorkspace                  *connect.Client[v1.DeleteWorkspaceRequest, v1.DeleteWorkspaceResponse]
-	listWorkspaceMembers             *connect.Client[v1.ListWorkspaceMembersRequest, v1.ListWorkspaceMembersResponse]
-	addWorkspaceMember               *connect.Client[v1.AddWorkspaceMemberRequest, v1.AddWorkspaceMemberResponse]
-	updateWorkspaceMemberRole        *connect.Client[v1.UpdateWorkspaceMemberRoleRequest, v1.UpdateWorkspaceMemberRoleResponse]
-	removeWorkspaceMember            *connect.Client[v1.RemoveWorkspaceMemberRequest, v1.RemoveWorkspaceMemberResponse]
-	listAvailableWorkspaceMembers    *connect.Client[v1.ListAvailableWorkspaceMembersRequest, v1.ListAvailableWorkspaceMembersResponse]
+	createOrganization                   *connect.Client[v1.CreateOrganizationRequest, v1.CreateOrganizationResponse]
+	getOrganization                      *connect.Client[v1.GetOrganizationRequest, v1.GetOrganizationResponse]
+	listOrganizations                    *connect.Client[v1.ListOrganizationsRequest, v1.ListOrganizationsResponse]
+	checkOrganizationAccess              *connect.Client[v1.CheckOrganizationAccessRequest, v1.CheckOrganizationAccessResponse]
+	getOrganizationIdentitySettings      *connect.Client[v1.GetOrganizationIdentitySettingsRequest, v1.GetOrganizationIdentitySettingsResponse]
+	updateOrganizationIdentityPolicy     *connect.Client[v1.UpdateOrganizationIdentityPolicyRequest, v1.UpdateOrganizationIdentityPolicyResponse]
+	getOrganizationDataPolicy            *connect.Client[v1.GetOrganizationDataPolicyRequest, v1.GetOrganizationDataPolicyResponse]
+	updateOrganizationDataPolicy         *connect.Client[v1.UpdateOrganizationDataPolicyRequest, v1.UpdateOrganizationDataPolicyResponse]
+	saveOrganizationIdentityConnection   *connect.Client[v1.SaveOrganizationIdentityConnectionRequest, v1.SaveOrganizationIdentityConnectionResponse]
+	verifyOrganizationIdentityConnection *connect.Client[v1.VerifyOrganizationIdentityConnectionRequest, v1.VerifyOrganizationIdentityConnectionResponse]
+	deleteOrganizationIdentityConnection *connect.Client[v1.DeleteOrganizationIdentityConnectionRequest, v1.DeleteOrganizationIdentityConnectionResponse]
+	updateOrganization                   *connect.Client[v1.UpdateOrganizationRequest, v1.UpdateOrganizationResponse]
+	deleteOrganization                   *connect.Client[v1.DeleteOrganizationRequest, v1.DeleteOrganizationResponse]
+	listMembers                          *connect.Client[v1.ListMembersRequest, v1.ListMembersResponse]
+	inviteMember                         *connect.Client[v1.InviteMemberRequest, v1.InviteMemberResponse]
+	updateMemberRole                     *connect.Client[v1.UpdateMemberRoleRequest, v1.UpdateMemberRoleResponse]
+	removeMember                         *connect.Client[v1.RemoveMemberRequest, v1.RemoveMemberResponse]
+	createWorkspace                      *connect.Client[v1.CreateWorkspaceRequest, v1.CreateWorkspaceResponse]
+	getWorkspace                         *connect.Client[v1.GetWorkspaceRequest, v1.GetWorkspaceResponse]
+	listWorkspaces                       *connect.Client[v1.ListWorkspacesRequest, v1.ListWorkspacesResponse]
+	updateWorkspace                      *connect.Client[v1.UpdateWorkspaceRequest, v1.UpdateWorkspaceResponse]
+	deleteWorkspace                      *connect.Client[v1.DeleteWorkspaceRequest, v1.DeleteWorkspaceResponse]
+	listWorkspaceMembers                 *connect.Client[v1.ListWorkspaceMembersRequest, v1.ListWorkspaceMembersResponse]
+	addWorkspaceMember                   *connect.Client[v1.AddWorkspaceMemberRequest, v1.AddWorkspaceMemberResponse]
+	updateWorkspaceMemberRole            *connect.Client[v1.UpdateWorkspaceMemberRoleRequest, v1.UpdateWorkspaceMemberRoleResponse]
+	removeWorkspaceMember                *connect.Client[v1.RemoveWorkspaceMemberRequest, v1.RemoveWorkspaceMemberResponse]
+	listAvailableWorkspaceMembers        *connect.Client[v1.ListAvailableWorkspaceMembersRequest, v1.ListAvailableWorkspaceMembersResponse]
+	listRoles                            *connect.Client[v1.ListRolesRequest, v1.ListRolesResponse]
+	createRole                           *connect.Client[v1.CreateRoleRequest, v1.CreateRoleResponse]
+	updateRole                           *connect.Client[v1.UpdateRoleRequest, v1.UpdateRoleResponse]
+	deleteRole                           *connect.Client[v1.DeleteRoleRequest, v1.DeleteRoleResponse]
+	listAccess                           *connect.Client[v1.ListAccessRequest, v1.ListAccessResponse]
+	grantAccess                          *connect.Client[v1.GrantAccessRequest, v1.GrantAccessResponse]
+	revokeAccess                         *connect.Client[v1.RevokeAccessRequest, v1.RevokeAccessResponse]
+	setDefaultAccess                     *connect.Client[v1.SetDefaultAccessRequest, v1.SetDefaultAccessResponse]
+	excludeFromDefault                   *connect.Client[v1.ExcludeFromDefaultRequest, v1.ExcludeFromDefaultResponse]
+	removeExclusion                      *connect.Client[v1.RemoveExclusionRequest, v1.RemoveExclusionResponse]
+	getMyAccess                          *connect.Client[v1.GetMyAccessRequest, v1.GetMyAccessResponse]
+	listAuditEvents                      *connect.Client[v1.ListAuditEventsRequest, v1.ListAuditEventsResponse]
 }
 
 // CreateOrganization calls everstack.org.v1.OrganizationService.CreateOrganization.
@@ -351,6 +552,35 @@ func (c *organizationServiceClient) GetOrganizationIdentitySettings(ctx context.
 // everstack.org.v1.OrganizationService.UpdateOrganizationIdentityPolicy.
 func (c *organizationServiceClient) UpdateOrganizationIdentityPolicy(ctx context.Context, req *connect.Request[v1.UpdateOrganizationIdentityPolicyRequest]) (*connect.Response[v1.UpdateOrganizationIdentityPolicyResponse], error) {
 	return c.updateOrganizationIdentityPolicy.CallUnary(ctx, req)
+}
+
+// GetOrganizationDataPolicy calls everstack.org.v1.OrganizationService.GetOrganizationDataPolicy.
+func (c *organizationServiceClient) GetOrganizationDataPolicy(ctx context.Context, req *connect.Request[v1.GetOrganizationDataPolicyRequest]) (*connect.Response[v1.GetOrganizationDataPolicyResponse], error) {
+	return c.getOrganizationDataPolicy.CallUnary(ctx, req)
+}
+
+// UpdateOrganizationDataPolicy calls
+// everstack.org.v1.OrganizationService.UpdateOrganizationDataPolicy.
+func (c *organizationServiceClient) UpdateOrganizationDataPolicy(ctx context.Context, req *connect.Request[v1.UpdateOrganizationDataPolicyRequest]) (*connect.Response[v1.UpdateOrganizationDataPolicyResponse], error) {
+	return c.updateOrganizationDataPolicy.CallUnary(ctx, req)
+}
+
+// SaveOrganizationIdentityConnection calls
+// everstack.org.v1.OrganizationService.SaveOrganizationIdentityConnection.
+func (c *organizationServiceClient) SaveOrganizationIdentityConnection(ctx context.Context, req *connect.Request[v1.SaveOrganizationIdentityConnectionRequest]) (*connect.Response[v1.SaveOrganizationIdentityConnectionResponse], error) {
+	return c.saveOrganizationIdentityConnection.CallUnary(ctx, req)
+}
+
+// VerifyOrganizationIdentityConnection calls
+// everstack.org.v1.OrganizationService.VerifyOrganizationIdentityConnection.
+func (c *organizationServiceClient) VerifyOrganizationIdentityConnection(ctx context.Context, req *connect.Request[v1.VerifyOrganizationIdentityConnectionRequest]) (*connect.Response[v1.VerifyOrganizationIdentityConnectionResponse], error) {
+	return c.verifyOrganizationIdentityConnection.CallUnary(ctx, req)
+}
+
+// DeleteOrganizationIdentityConnection calls
+// everstack.org.v1.OrganizationService.DeleteOrganizationIdentityConnection.
+func (c *organizationServiceClient) DeleteOrganizationIdentityConnection(ctx context.Context, req *connect.Request[v1.DeleteOrganizationIdentityConnectionRequest]) (*connect.Response[v1.DeleteOrganizationIdentityConnectionResponse], error) {
+	return c.deleteOrganizationIdentityConnection.CallUnary(ctx, req)
 }
 
 // UpdateOrganization calls everstack.org.v1.OrganizationService.UpdateOrganization.
@@ -434,6 +664,66 @@ func (c *organizationServiceClient) ListAvailableWorkspaceMembers(ctx context.Co
 	return c.listAvailableWorkspaceMembers.CallUnary(ctx, req)
 }
 
+// ListRoles calls everstack.org.v1.OrganizationService.ListRoles.
+func (c *organizationServiceClient) ListRoles(ctx context.Context, req *connect.Request[v1.ListRolesRequest]) (*connect.Response[v1.ListRolesResponse], error) {
+	return c.listRoles.CallUnary(ctx, req)
+}
+
+// CreateRole calls everstack.org.v1.OrganizationService.CreateRole.
+func (c *organizationServiceClient) CreateRole(ctx context.Context, req *connect.Request[v1.CreateRoleRequest]) (*connect.Response[v1.CreateRoleResponse], error) {
+	return c.createRole.CallUnary(ctx, req)
+}
+
+// UpdateRole calls everstack.org.v1.OrganizationService.UpdateRole.
+func (c *organizationServiceClient) UpdateRole(ctx context.Context, req *connect.Request[v1.UpdateRoleRequest]) (*connect.Response[v1.UpdateRoleResponse], error) {
+	return c.updateRole.CallUnary(ctx, req)
+}
+
+// DeleteRole calls everstack.org.v1.OrganizationService.DeleteRole.
+func (c *organizationServiceClient) DeleteRole(ctx context.Context, req *connect.Request[v1.DeleteRoleRequest]) (*connect.Response[v1.DeleteRoleResponse], error) {
+	return c.deleteRole.CallUnary(ctx, req)
+}
+
+// ListAccess calls everstack.org.v1.OrganizationService.ListAccess.
+func (c *organizationServiceClient) ListAccess(ctx context.Context, req *connect.Request[v1.ListAccessRequest]) (*connect.Response[v1.ListAccessResponse], error) {
+	return c.listAccess.CallUnary(ctx, req)
+}
+
+// GrantAccess calls everstack.org.v1.OrganizationService.GrantAccess.
+func (c *organizationServiceClient) GrantAccess(ctx context.Context, req *connect.Request[v1.GrantAccessRequest]) (*connect.Response[v1.GrantAccessResponse], error) {
+	return c.grantAccess.CallUnary(ctx, req)
+}
+
+// RevokeAccess calls everstack.org.v1.OrganizationService.RevokeAccess.
+func (c *organizationServiceClient) RevokeAccess(ctx context.Context, req *connect.Request[v1.RevokeAccessRequest]) (*connect.Response[v1.RevokeAccessResponse], error) {
+	return c.revokeAccess.CallUnary(ctx, req)
+}
+
+// SetDefaultAccess calls everstack.org.v1.OrganizationService.SetDefaultAccess.
+func (c *organizationServiceClient) SetDefaultAccess(ctx context.Context, req *connect.Request[v1.SetDefaultAccessRequest]) (*connect.Response[v1.SetDefaultAccessResponse], error) {
+	return c.setDefaultAccess.CallUnary(ctx, req)
+}
+
+// ExcludeFromDefault calls everstack.org.v1.OrganizationService.ExcludeFromDefault.
+func (c *organizationServiceClient) ExcludeFromDefault(ctx context.Context, req *connect.Request[v1.ExcludeFromDefaultRequest]) (*connect.Response[v1.ExcludeFromDefaultResponse], error) {
+	return c.excludeFromDefault.CallUnary(ctx, req)
+}
+
+// RemoveExclusion calls everstack.org.v1.OrganizationService.RemoveExclusion.
+func (c *organizationServiceClient) RemoveExclusion(ctx context.Context, req *connect.Request[v1.RemoveExclusionRequest]) (*connect.Response[v1.RemoveExclusionResponse], error) {
+	return c.removeExclusion.CallUnary(ctx, req)
+}
+
+// GetMyAccess calls everstack.org.v1.OrganizationService.GetMyAccess.
+func (c *organizationServiceClient) GetMyAccess(ctx context.Context, req *connect.Request[v1.GetMyAccessRequest]) (*connect.Response[v1.GetMyAccessResponse], error) {
+	return c.getMyAccess.CallUnary(ctx, req)
+}
+
+// ListAuditEvents calls everstack.org.v1.OrganizationService.ListAuditEvents.
+func (c *organizationServiceClient) ListAuditEvents(ctx context.Context, req *connect.Request[v1.ListAuditEventsRequest]) (*connect.Response[v1.ListAuditEventsResponse], error) {
+	return c.listAuditEvents.CallUnary(ctx, req)
+}
+
 // OrganizationServiceHandler is an implementation of the everstack.org.v1.OrganizationService
 // service.
 type OrganizationServiceHandler interface {
@@ -449,6 +739,13 @@ type OrganizationServiceHandler interface {
 	// Organization authentication settings are managed by owners and admins.
 	GetOrganizationIdentitySettings(context.Context, *connect.Request[v1.GetOrganizationIdentitySettingsRequest]) (*connect.Response[v1.GetOrganizationIdentitySettingsResponse], error)
 	UpdateOrganizationIdentityPolicy(context.Context, *connect.Request[v1.UpdateOrganizationIdentityPolicyRequest]) (*connect.Response[v1.UpdateOrganizationIdentityPolicyResponse], error)
+	// Data policy of the organization. Owner-only writes, from a dashboard
+	// session. Instances inherit the organization policy.
+	GetOrganizationDataPolicy(context.Context, *connect.Request[v1.GetOrganizationDataPolicyRequest]) (*connect.Response[v1.GetOrganizationDataPolicyResponse], error)
+	UpdateOrganizationDataPolicy(context.Context, *connect.Request[v1.UpdateOrganizationDataPolicyRequest]) (*connect.Response[v1.UpdateOrganizationDataPolicyResponse], error)
+	SaveOrganizationIdentityConnection(context.Context, *connect.Request[v1.SaveOrganizationIdentityConnectionRequest]) (*connect.Response[v1.SaveOrganizationIdentityConnectionResponse], error)
+	VerifyOrganizationIdentityConnection(context.Context, *connect.Request[v1.VerifyOrganizationIdentityConnectionRequest]) (*connect.Response[v1.VerifyOrganizationIdentityConnectionResponse], error)
+	DeleteOrganizationIdentityConnection(context.Context, *connect.Request[v1.DeleteOrganizationIdentityConnectionRequest]) (*connect.Response[v1.DeleteOrganizationIdentityConnectionResponse], error)
 	// UpdateOrganization updates an organization's settings
 	UpdateOrganization(context.Context, *connect.Request[v1.UpdateOrganizationRequest]) (*connect.Response[v1.UpdateOrganizationResponse], error)
 	// DeleteOrganization deletes an organization (owner only)
@@ -481,6 +778,30 @@ type OrganizationServiceHandler interface {
 	RemoveWorkspaceMember(context.Context, *connect.Request[v1.RemoveWorkspaceMemberRequest]) (*connect.Response[v1.RemoveWorkspaceMemberResponse], error)
 	// ListAvailableWorkspaceMembers lists org members not yet added to this workspace
 	ListAvailableWorkspaceMembers(context.Context, *connect.Request[v1.ListAvailableWorkspaceMembersRequest]) (*connect.Response[v1.ListAvailableWorkspaceMembersResponse], error)
+	// Lists built-in and custom roles for any member.
+	ListRoles(context.Context, *connect.Request[v1.ListRolesRequest]) (*connect.Response[v1.ListRolesResponse], error)
+	// Creates a custom role on a paid plan, for owners and admins.
+	CreateRole(context.Context, *connect.Request[v1.CreateRoleRequest]) (*connect.Response[v1.CreateRoleResponse], error)
+	// Replaces a custom role on a paid plan, for owners and admins.
+	UpdateRole(context.Context, *connect.Request[v1.UpdateRoleRequest]) (*connect.Response[v1.UpdateRoleResponse], error)
+	// Deletes an unbound custom role, for owners and admins.
+	DeleteRole(context.Context, *connect.Request[v1.DeleteRoleRequest]) (*connect.Response[v1.DeleteRoleResponse], error)
+	// Lists bindings and exclusions, for owners and admins.
+	ListAccess(context.Context, *connect.Request[v1.ListAccessRequest]) (*connect.Response[v1.ListAccessResponse], error)
+	// Grants member, viewer or a custom role, for owners and admins.
+	GrantAccess(context.Context, *connect.Request[v1.GrantAccessRequest]) (*connect.Response[v1.GrantAccessResponse], error)
+	// Revokes a non-default binding, for owners and admins.
+	RevokeAccess(context.Context, *connect.Request[v1.RevokeAccessRequest]) (*connect.Response[v1.RevokeAccessResponse], error)
+	// Changes the organization default, for owners and admins.
+	SetDefaultAccess(context.Context, *connect.Request[v1.SetDefaultAccessRequest]) (*connect.Response[v1.SetDefaultAccessResponse], error)
+	// Excludes a member or viewer from all-members grants.
+	ExcludeFromDefault(context.Context, *connect.Request[v1.ExcludeFromDefaultRequest]) (*connect.Response[v1.ExcludeFromDefaultResponse], error)
+	// Removes an exclusion for a member or viewer.
+	RemoveExclusion(context.Context, *connect.Request[v1.RemoveExclusionRequest]) (*connect.Response[v1.RemoveExclusionResponse], error)
+	// Returns the session user's effective access per workspace.
+	GetMyAccess(context.Context, *connect.Request[v1.GetMyAccessRequest]) (*connect.Response[v1.GetMyAccessResponse], error)
+	// Lists access audit events newest first, for owners and admins.
+	ListAuditEvents(context.Context, *connect.Request[v1.ListAuditEventsRequest]) (*connect.Response[v1.ListAuditEventsResponse], error)
 }
 
 // NewOrganizationServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -524,6 +845,36 @@ func NewOrganizationServiceHandler(svc OrganizationServiceHandler, opts ...conne
 		OrganizationServiceUpdateOrganizationIdentityPolicyProcedure,
 		svc.UpdateOrganizationIdentityPolicy,
 		connect.WithSchema(organizationServiceMethods.ByName("UpdateOrganizationIdentityPolicy")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceGetOrganizationDataPolicyHandler := connect.NewUnaryHandler(
+		OrganizationServiceGetOrganizationDataPolicyProcedure,
+		svc.GetOrganizationDataPolicy,
+		connect.WithSchema(organizationServiceMethods.ByName("GetOrganizationDataPolicy")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceUpdateOrganizationDataPolicyHandler := connect.NewUnaryHandler(
+		OrganizationServiceUpdateOrganizationDataPolicyProcedure,
+		svc.UpdateOrganizationDataPolicy,
+		connect.WithSchema(organizationServiceMethods.ByName("UpdateOrganizationDataPolicy")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceSaveOrganizationIdentityConnectionHandler := connect.NewUnaryHandler(
+		OrganizationServiceSaveOrganizationIdentityConnectionProcedure,
+		svc.SaveOrganizationIdentityConnection,
+		connect.WithSchema(organizationServiceMethods.ByName("SaveOrganizationIdentityConnection")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceVerifyOrganizationIdentityConnectionHandler := connect.NewUnaryHandler(
+		OrganizationServiceVerifyOrganizationIdentityConnectionProcedure,
+		svc.VerifyOrganizationIdentityConnection,
+		connect.WithSchema(organizationServiceMethods.ByName("VerifyOrganizationIdentityConnection")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceDeleteOrganizationIdentityConnectionHandler := connect.NewUnaryHandler(
+		OrganizationServiceDeleteOrganizationIdentityConnectionProcedure,
+		svc.DeleteOrganizationIdentityConnection,
+		connect.WithSchema(organizationServiceMethods.ByName("DeleteOrganizationIdentityConnection")),
 		connect.WithHandlerOptions(opts...),
 	)
 	organizationServiceUpdateOrganizationHandler := connect.NewUnaryHandler(
@@ -622,6 +973,78 @@ func NewOrganizationServiceHandler(svc OrganizationServiceHandler, opts ...conne
 		connect.WithSchema(organizationServiceMethods.ByName("ListAvailableWorkspaceMembers")),
 		connect.WithHandlerOptions(opts...),
 	)
+	organizationServiceListRolesHandler := connect.NewUnaryHandler(
+		OrganizationServiceListRolesProcedure,
+		svc.ListRoles,
+		connect.WithSchema(organizationServiceMethods.ByName("ListRoles")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceCreateRoleHandler := connect.NewUnaryHandler(
+		OrganizationServiceCreateRoleProcedure,
+		svc.CreateRole,
+		connect.WithSchema(organizationServiceMethods.ByName("CreateRole")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceUpdateRoleHandler := connect.NewUnaryHandler(
+		OrganizationServiceUpdateRoleProcedure,
+		svc.UpdateRole,
+		connect.WithSchema(organizationServiceMethods.ByName("UpdateRole")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceDeleteRoleHandler := connect.NewUnaryHandler(
+		OrganizationServiceDeleteRoleProcedure,
+		svc.DeleteRole,
+		connect.WithSchema(organizationServiceMethods.ByName("DeleteRole")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceListAccessHandler := connect.NewUnaryHandler(
+		OrganizationServiceListAccessProcedure,
+		svc.ListAccess,
+		connect.WithSchema(organizationServiceMethods.ByName("ListAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceGrantAccessHandler := connect.NewUnaryHandler(
+		OrganizationServiceGrantAccessProcedure,
+		svc.GrantAccess,
+		connect.WithSchema(organizationServiceMethods.ByName("GrantAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceRevokeAccessHandler := connect.NewUnaryHandler(
+		OrganizationServiceRevokeAccessProcedure,
+		svc.RevokeAccess,
+		connect.WithSchema(organizationServiceMethods.ByName("RevokeAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceSetDefaultAccessHandler := connect.NewUnaryHandler(
+		OrganizationServiceSetDefaultAccessProcedure,
+		svc.SetDefaultAccess,
+		connect.WithSchema(organizationServiceMethods.ByName("SetDefaultAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceExcludeFromDefaultHandler := connect.NewUnaryHandler(
+		OrganizationServiceExcludeFromDefaultProcedure,
+		svc.ExcludeFromDefault,
+		connect.WithSchema(organizationServiceMethods.ByName("ExcludeFromDefault")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceRemoveExclusionHandler := connect.NewUnaryHandler(
+		OrganizationServiceRemoveExclusionProcedure,
+		svc.RemoveExclusion,
+		connect.WithSchema(organizationServiceMethods.ByName("RemoveExclusion")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceGetMyAccessHandler := connect.NewUnaryHandler(
+		OrganizationServiceGetMyAccessProcedure,
+		svc.GetMyAccess,
+		connect.WithSchema(organizationServiceMethods.ByName("GetMyAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
+	organizationServiceListAuditEventsHandler := connect.NewUnaryHandler(
+		OrganizationServiceListAuditEventsProcedure,
+		svc.ListAuditEvents,
+		connect.WithSchema(organizationServiceMethods.ByName("ListAuditEvents")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/everstack.org.v1.OrganizationService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case OrganizationServiceCreateOrganizationProcedure:
@@ -636,6 +1059,16 @@ func NewOrganizationServiceHandler(svc OrganizationServiceHandler, opts ...conne
 			organizationServiceGetOrganizationIdentitySettingsHandler.ServeHTTP(w, r)
 		case OrganizationServiceUpdateOrganizationIdentityPolicyProcedure:
 			organizationServiceUpdateOrganizationIdentityPolicyHandler.ServeHTTP(w, r)
+		case OrganizationServiceGetOrganizationDataPolicyProcedure:
+			organizationServiceGetOrganizationDataPolicyHandler.ServeHTTP(w, r)
+		case OrganizationServiceUpdateOrganizationDataPolicyProcedure:
+			organizationServiceUpdateOrganizationDataPolicyHandler.ServeHTTP(w, r)
+		case OrganizationServiceSaveOrganizationIdentityConnectionProcedure:
+			organizationServiceSaveOrganizationIdentityConnectionHandler.ServeHTTP(w, r)
+		case OrganizationServiceVerifyOrganizationIdentityConnectionProcedure:
+			organizationServiceVerifyOrganizationIdentityConnectionHandler.ServeHTTP(w, r)
+		case OrganizationServiceDeleteOrganizationIdentityConnectionProcedure:
+			organizationServiceDeleteOrganizationIdentityConnectionHandler.ServeHTTP(w, r)
 		case OrganizationServiceUpdateOrganizationProcedure:
 			organizationServiceUpdateOrganizationHandler.ServeHTTP(w, r)
 		case OrganizationServiceDeleteOrganizationProcedure:
@@ -668,6 +1101,30 @@ func NewOrganizationServiceHandler(svc OrganizationServiceHandler, opts ...conne
 			organizationServiceRemoveWorkspaceMemberHandler.ServeHTTP(w, r)
 		case OrganizationServiceListAvailableWorkspaceMembersProcedure:
 			organizationServiceListAvailableWorkspaceMembersHandler.ServeHTTP(w, r)
+		case OrganizationServiceListRolesProcedure:
+			organizationServiceListRolesHandler.ServeHTTP(w, r)
+		case OrganizationServiceCreateRoleProcedure:
+			organizationServiceCreateRoleHandler.ServeHTTP(w, r)
+		case OrganizationServiceUpdateRoleProcedure:
+			organizationServiceUpdateRoleHandler.ServeHTTP(w, r)
+		case OrganizationServiceDeleteRoleProcedure:
+			organizationServiceDeleteRoleHandler.ServeHTTP(w, r)
+		case OrganizationServiceListAccessProcedure:
+			organizationServiceListAccessHandler.ServeHTTP(w, r)
+		case OrganizationServiceGrantAccessProcedure:
+			organizationServiceGrantAccessHandler.ServeHTTP(w, r)
+		case OrganizationServiceRevokeAccessProcedure:
+			organizationServiceRevokeAccessHandler.ServeHTTP(w, r)
+		case OrganizationServiceSetDefaultAccessProcedure:
+			organizationServiceSetDefaultAccessHandler.ServeHTTP(w, r)
+		case OrganizationServiceExcludeFromDefaultProcedure:
+			organizationServiceExcludeFromDefaultHandler.ServeHTTP(w, r)
+		case OrganizationServiceRemoveExclusionProcedure:
+			organizationServiceRemoveExclusionHandler.ServeHTTP(w, r)
+		case OrganizationServiceGetMyAccessProcedure:
+			organizationServiceGetMyAccessHandler.ServeHTTP(w, r)
+		case OrganizationServiceListAuditEventsProcedure:
+			organizationServiceListAuditEventsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -699,6 +1156,26 @@ func (UnimplementedOrganizationServiceHandler) GetOrganizationIdentitySettings(c
 
 func (UnimplementedOrganizationServiceHandler) UpdateOrganizationIdentityPolicy(context.Context, *connect.Request[v1.UpdateOrganizationIdentityPolicyRequest]) (*connect.Response[v1.UpdateOrganizationIdentityPolicyResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.UpdateOrganizationIdentityPolicy is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) GetOrganizationDataPolicy(context.Context, *connect.Request[v1.GetOrganizationDataPolicyRequest]) (*connect.Response[v1.GetOrganizationDataPolicyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.GetOrganizationDataPolicy is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) UpdateOrganizationDataPolicy(context.Context, *connect.Request[v1.UpdateOrganizationDataPolicyRequest]) (*connect.Response[v1.UpdateOrganizationDataPolicyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.UpdateOrganizationDataPolicy is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) SaveOrganizationIdentityConnection(context.Context, *connect.Request[v1.SaveOrganizationIdentityConnectionRequest]) (*connect.Response[v1.SaveOrganizationIdentityConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.SaveOrganizationIdentityConnection is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) VerifyOrganizationIdentityConnection(context.Context, *connect.Request[v1.VerifyOrganizationIdentityConnectionRequest]) (*connect.Response[v1.VerifyOrganizationIdentityConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.VerifyOrganizationIdentityConnection is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) DeleteOrganizationIdentityConnection(context.Context, *connect.Request[v1.DeleteOrganizationIdentityConnectionRequest]) (*connect.Response[v1.DeleteOrganizationIdentityConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.DeleteOrganizationIdentityConnection is not implemented"))
 }
 
 func (UnimplementedOrganizationServiceHandler) UpdateOrganization(context.Context, *connect.Request[v1.UpdateOrganizationRequest]) (*connect.Response[v1.UpdateOrganizationResponse], error) {
@@ -763,4 +1240,52 @@ func (UnimplementedOrganizationServiceHandler) RemoveWorkspaceMember(context.Con
 
 func (UnimplementedOrganizationServiceHandler) ListAvailableWorkspaceMembers(context.Context, *connect.Request[v1.ListAvailableWorkspaceMembersRequest]) (*connect.Response[v1.ListAvailableWorkspaceMembersResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.ListAvailableWorkspaceMembers is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) ListRoles(context.Context, *connect.Request[v1.ListRolesRequest]) (*connect.Response[v1.ListRolesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.ListRoles is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) CreateRole(context.Context, *connect.Request[v1.CreateRoleRequest]) (*connect.Response[v1.CreateRoleResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.CreateRole is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) UpdateRole(context.Context, *connect.Request[v1.UpdateRoleRequest]) (*connect.Response[v1.UpdateRoleResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.UpdateRole is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) DeleteRole(context.Context, *connect.Request[v1.DeleteRoleRequest]) (*connect.Response[v1.DeleteRoleResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.DeleteRole is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) ListAccess(context.Context, *connect.Request[v1.ListAccessRequest]) (*connect.Response[v1.ListAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.ListAccess is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) GrantAccess(context.Context, *connect.Request[v1.GrantAccessRequest]) (*connect.Response[v1.GrantAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.GrantAccess is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) RevokeAccess(context.Context, *connect.Request[v1.RevokeAccessRequest]) (*connect.Response[v1.RevokeAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.RevokeAccess is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) SetDefaultAccess(context.Context, *connect.Request[v1.SetDefaultAccessRequest]) (*connect.Response[v1.SetDefaultAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.SetDefaultAccess is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) ExcludeFromDefault(context.Context, *connect.Request[v1.ExcludeFromDefaultRequest]) (*connect.Response[v1.ExcludeFromDefaultResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.ExcludeFromDefault is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) RemoveExclusion(context.Context, *connect.Request[v1.RemoveExclusionRequest]) (*connect.Response[v1.RemoveExclusionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.RemoveExclusion is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) GetMyAccess(context.Context, *connect.Request[v1.GetMyAccessRequest]) (*connect.Response[v1.GetMyAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.GetMyAccess is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) ListAuditEvents(context.Context, *connect.Request[v1.ListAuditEventsRequest]) (*connect.Response[v1.ListAuditEventsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.org.v1.OrganizationService.ListAuditEvents is not implemented"))
 }

@@ -13,6 +13,20 @@ enum ApiKeyType {
   API_KEY_TYPE_ORG = 2;
 }
 
+enum ApiKeyPermissionMode {
+  API_KEY_PERMISSION_MODE_UNSPECIFIED = 0;
+  API_KEY_PERMISSION_MODE_ALL = 1;
+  API_KEY_PERMISSION_MODE_READ_ONLY = 2;
+  API_KEY_PERMISSION_MODE_RESTRICTED = 3;
+}
+
+// Scopes are resource.action, for example models.read or inference.write.
+// Restricted with no scopes denies all access. Writes never imply reads.
+message ApiKeyPermissions {
+  ApiKeyPermissionMode mode = 1;
+  repeated string scopes = 2;
+}
+
 message ApiKey {
   string id = 1;
   string name = 2;
@@ -24,6 +38,15 @@ message ApiKey {
   google.protobuf.Timestamp last_used_at = 9;
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp updated_at = 11;
+  ApiKeyPermissions permissions = 12;
+  // Approximate accepted API calls, refreshed asynchronously. UTC windows.
+  // These are operational counters, never the source for spend enforcement.
+  int64 requests_today = 13;
+  int64 requests_month = 14;
+  // Present only when local spend controls are available on this self-hosted gateway.
+  ApiKeyLocalSpend local_spend = 15;
+  // Unset when the key never expires. Expired keys are listed but refused.
+  google.protobuf.Timestamp expires_at = 16;
 }
 
 message CreateApiKeyRequest {
@@ -31,6 +54,9 @@ message CreateApiKeyRequest {
   string user_id = 2;
   string org_id = 3;
   ApiKeyType type = 4;
+  ApiKeyPermissions permissions = 5;
+  // Optional, must be in the future. Fixed for the life of the key.
+  google.protobuf.Timestamp expires_at = 6;
 }
 
 message CreateApiKeyResponse {
@@ -78,8 +104,31 @@ message UpdateApiKeyRequest {
   optional string user_id = 3;
   optional string org_id = 4;
   optional ApiKeyType type = 5;
+  ApiKeyPermissions permissions = 6;
+  // Self-hosted only. Omitted windows remain unchanged; zero removes the limit.
+  ApiKeyLocalSpendLimits local_spend_limits = 7;
 }
 
 message UpdateApiKeyResponse {
   ApiKey api_key = 1;
+}
+// Local budgets use integer millionths of a USD to avoid rounding at admission.
+message ApiKeyLocalSpendLimits {
+  optional int64 daily_micros = 1;
+  optional int64 monthly_micros = 2;
+}
+message ApiKeyLocalSpendWindow {
+  int64 spent_micros = 1;
+  int64 pending_micros = 2;
+  int64 input_tokens = 3;
+  int64 output_tokens = 4;
+  int64 attempts = 5;
+  int64 unpriced_attempts = 6;
+  google.protobuf.Timestamp resets_at = 7;
+}
+message ApiKeyLocalSpend {
+  ApiKeyLocalSpendLimits limits = 1;
+  ApiKeyLocalSpendWindow today = 2;
+  ApiKeyLocalSpendWindow month = 3;
+  bool available = 4;
 }

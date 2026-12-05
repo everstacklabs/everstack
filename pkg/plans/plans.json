@@ -13,8 +13,16 @@
         "yearly": "$0"
       },
       "highlight": false,
-      "seat_limit": 1,
+      "seat_limit": 3,
       "instance_limit": 1,
+      "backups": {
+        "schedule_allowed": false,
+        "manual_per_instance_per_day": 5,
+        "max_retention_days": 7,
+        "max_points_per_instance": 3,
+        "max_points_per_org": 10,
+        "max_storage_bytes_per_org": 268435456
+      },
       "features": [
         {
           "name": "core_api",
@@ -38,6 +46,10 @@
         },
         {
           "name": "alerts",
+          "enabled": true
+        },
+        {
+          "name": "custom_dashboards",
           "enabled": false
         },
         {
@@ -166,7 +178,13 @@
           "type": "SESSION_RETENTION_DAYS",
           "value": 7
         }
-      ]
+      ],
+      "alerts": {
+        "max_enabled_rules": 1,
+        "target_types": [
+          "email"
+        ]
+      }
     },
     "basic": {
       "tier": "basic",
@@ -177,19 +195,22 @@
       "name": "Build",
       "description": "For building production AI applications",
       "pricing": {
-        "monthly": "$20",
-        "yearly": "$200",
-        "discounted": "$200",
-        "suggested": "2 months free with annual billing",
-        "per_seat": {
-          "monthly": "$15",
-          "yearly": "$150",
-          "subText": "per additional seat beyond 3 included"
-        }
+        "monthly": "$29",
+        "yearly": "$290",
+        "discounted": "$290",
+        "suggested": "2 months free with annual billing"
       },
-      "highlight": false,
-      "seat_limit": 3,
+      "highlight": true,
+      "seat_limit": 0,
       "instance_limit": 3,
+      "backups": {
+        "schedule_allowed": true,
+        "manual_per_instance_per_day": 10,
+        "max_retention_days": 30,
+        "max_points_per_instance": 0,
+        "max_points_per_org": 150,
+        "max_storage_bytes_per_org": 2147483648
+      },
       "features": [
         {
           "name": "core_api",
@@ -213,6 +234,10 @@
         },
         {
           "name": "alerts",
+          "enabled": true
+        },
+        {
+          "name": "custom_dashboards",
           "enabled": false
         },
         {
@@ -239,8 +264,7 @@
         },
         {
           "type": "TOKENS",
-          "value": 10000000,
-          "subText": "+$0.50 per 1M tokens over 10M"
+          "value": 10000000
         },
         {
           "type": "REQUESTS",
@@ -314,7 +338,7 @@
         },
         {
           "type": "CONCURRENT_SANDBOXES",
-          "value": 50
+          "value": 25
         },
         {
           "type": "CONCURRENT_BROWSERS",
@@ -348,7 +372,15 @@
           "type": "SESSION_RETENTION_DAYS",
           "value": 30
         }
-      ]
+      ],
+      "alerts": {
+        "max_enabled_rules": -1,
+        "target_types": [
+          "email",
+          "webhook",
+          "channel"
+        ]
+      }
     },
     "pro": {
       "tier": "pro",
@@ -359,19 +391,22 @@
       "name": "Scale",
       "description": "For scaling production workloads",
       "pricing": {
-        "monthly": "$100",
-        "yearly": "$1,000",
-        "discounted": "$1,000",
-        "suggested": "2 months free with annual billing",
-        "per_seat": {
-          "monthly": "$39",
-          "yearly": "$390",
-          "subText": "per additional seat beyond 10 included"
-        }
+        "monthly": "$249",
+        "yearly": "$2,490",
+        "discounted": "$2,490",
+        "suggested": "2 months free with annual billing"
       },
-      "highlight": true,
-      "seat_limit": 10,
+      "highlight": false,
+      "seat_limit": 0,
       "instance_limit": 10,
+      "backups": {
+        "schedule_allowed": true,
+        "manual_per_instance_per_day": 20,
+        "max_retention_days": 90,
+        "max_points_per_instance": 0,
+        "max_points_per_org": 1000,
+        "max_storage_bytes_per_org": 17179869184
+      },
       "features": [
         {
           "name": "core_api",
@@ -414,6 +449,10 @@
           "enabled": true
         },
         {
+          "name": "custom_dashboards",
+          "enabled": false
+        },
+        {
           "name": "sandbox_firecracker",
           "enabled": true
         },
@@ -437,8 +476,7 @@
         },
         {
           "type": "TOKENS",
-          "value": 100000000,
-          "subText": "+$0.50 per 1M tokens over 100M"
+          "value": 100000000
         },
         {
           "type": "REQUESTS",
@@ -546,7 +584,15 @@
           "type": "SESSION_RETENTION_DAYS",
           "value": 90
         }
-      ]
+      ],
+      "alerts": {
+        "max_enabled_rules": -1,
+        "target_types": [
+          "email",
+          "webhook",
+          "channel"
+        ]
+      }
     },
     "enterprise": {
       "tier": "enterprise",
@@ -558,11 +604,20 @@
       "description": "For large organizations",
       "pricing": {
         "monthly": "Custom",
-        "yearly": "Custom"
+        "yearly": "Custom",
+        "display": "from $2,000/mo"
       },
       "highlight": false,
       "seat_limit": 0,
       "instance_limit": 0,
+      "backups": {
+        "schedule_allowed": true,
+        "manual_per_instance_per_day": -1,
+        "max_retention_days": 90,
+        "max_points_per_instance": 0,
+        "max_points_per_org": -1,
+        "max_storage_bytes_per_org": -1
+      },
       "features": [
         {
           "name": "core_api",
@@ -610,6 +665,10 @@
         },
         {
           "name": "alerts",
+          "enabled": true
+        },
+        {
+          "name": "custom_dashboards",
           "enabled": true
         },
         {
@@ -736,7 +795,15 @@
           "type": "SESSION_RETENTION_DAYS",
           "value": -1
         }
-      ]
+      ],
+      "alerts": {
+        "max_enabled_rules": -1,
+        "target_types": [
+          "email",
+          "webhook",
+          "channel"
+        ]
+      }
     }
   },
   "free_inference_allowlist": [

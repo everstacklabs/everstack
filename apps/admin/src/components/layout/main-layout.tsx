@@ -1,6 +1,5 @@
 import { type PropsWithChildren } from 'react'
-import { MainNav } from './main-nav'
-import { AppSidebarNav } from './sidebar/app-sidebar-nav'
+import { ConsoleShell } from './shell/console-shell'
 import { useOnboardingSync } from '@/hooks/use-onboarding-sync'
 import { useRouterState } from '@tanstack/react-router'
 import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
@@ -17,10 +16,10 @@ export function MainLayout({ children }: MainLayoutProps) {
     const mask = isReplayReadableRoute(pathname) ? {} : replayMask
 
     return (
-        <MainNav sidebar={AppSidebarNav}>
+        <ConsoleShell>
             <main {...mask} className="flex-1 min-h-0 flex flex-col overflow-y-auto scrollbar-macos">
                 {children}
             </main>
-        </MainNav>
+        </ConsoleShell>
     )
 }

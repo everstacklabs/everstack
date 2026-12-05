@@ -1,0 +1,114 @@
+import { useEffect, useMemo } from 'react'
+import { useLocation } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { useFeatureSet } from '@/hooks/use-features'
+import { FeatureKey } from '@/config/features'
+import { usePermissions } from '@/hooks/auth'
+import {
+  licenseKeys,
+  useIsCommunityEdition,
+  useLicenseStatus,
+} from '@/hooks/license/use-license-status'
+import {
+  activePage,
+  agentInPath,
+  buildProducts,
+  isStudioEditor,
+  productForPath,
+} from './products'
+
+/**
+ * The tier chip for a gated page: the tier it needs on Community Edition or
+ * below it, EE when it is on but Enterprise adds more, nothing on Enterprise
+ * or a development build. Same rules as the sidebar this replaces.
+ */
+function useTierBadge() {
+  const featureSet = useFeatureSet()
+  const isCE = useIsCommunityEdition()
+  const { data: licenseStatus } = useLicenseStatus()
+  const tier = licenseStatus?.license?.tier?.toLowerCase() ?? 'free'
+  const isDev = licenseStatus?.gateway?.edition === 'dev'
+  return useMemo(
+    () =>
+      (
+        featureKey: (typeof FeatureKey)[keyof typeof FeatureKey],
+        requiredTier: string,
+      ) => {
+        if (isDev) return undefined
+        if (isCE || !featureSet?.has(featureKey)) return requiredTier
+        if (tier !== 'enterprise') return 'EE'
+        return undefined
+      },
+    [featureSet, isCE, tier, isDev],
+  )
+}
+
+/** Picks up a plan change made in another tab (the Stripe checkout flow). */
+function useLicenseRefresh() {
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    const invalidate = () => {
+      queryClient.invalidateQueries({ queryKey: licenseKeys.status() })
+    }
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'evs:license-changed') invalidate()
+    }
+    window.addEventListener('focus', invalidate)
+    window.addEventListener('storage', handleStorage)
+    window.addEventListener('evs:license-changed', invalidate)
+    return () => {
+      window.removeEventListener('focus', invalidate)
+      window.removeEventListener('storage', handleStorage)
+      window.removeEventListener('evs:license-changed', invalidate)
+    }
+  }, [queryClient])
+}
+
+/** Products, the one open, its tab, and the page kinds the shell treats differently. */
+export function useConsoleNav() {
+  useLicenseRefresh()
+  const { pathname } = useLocation()
+  const featureSet = useFeatureSet()
+  const { can } = usePermissions()
+  const badge = useTierBadge()
+  const canManageBilling = can('org:manage_billing')
+
+  const { products, settings } = useMemo(
+    () =>
+      buildProducts({
+        guardrails: !!featureSet?.has(FeatureKey.GUARDRAILS),
+        promptsLibrary: !!featureSet?.has(FeatureKey.PROMPT_PLAYGROUND),
+        customDomain: !!featureSet?.has(FeatureKey.CUSTOM_DOMAIN),
+        catalog: !!featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS),
+        canManageBilling,
+        badges: {
+          metrics: badge(FeatureKey.ADVANCED_ANALYTICS, 'Pro'),
+          alerts: undefined,
+          evaluations: badge(FeatureKey.EVALUATIONS, 'Pro'),
+          voice: badge(FeatureKey.VOICE, 'Pro'),
+          sshKeys: badge(FeatureKey.SANDBOX_SSH, 'Pro'),
+          team: badge(FeatureKey.TEAM_MANAGEMENT, 'Basic'),
+          auditLogs: badge(FeatureKey.AUDIT_LOGS, 'Pro'),
+        },
+      }),
+    [featureSet, canManageBilling, badge],
+  )
+
+  const all = useMemo(() => [...products, settings], [products, settings])
+  const current = productForPath(all, pathname)
+  const page = activePage(current, pathname)
+
+  return {
+    pathname,
+    products,
+    settings,
+    current,
+    page,
+    agentId: agentInPath(pathname),
+    studioEditor: isStudioEditor(pathname),
+    inChat: pathname === '/chat' || pathname.startsWith('/chat/'),
+    isHome: pathname === '/',
+  }
+}
+
+export type ConsoleNav = ReturnType<typeof useConsoleNav>

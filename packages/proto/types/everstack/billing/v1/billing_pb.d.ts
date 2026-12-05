@@ -5054,6 +5054,16 @@ export declare type SpendTotals = Message<"everstack.billing.v1.SpendTotals"> & 
    * @generated from field: bool estimated = 8;
    */
   estimated: boolean;
+
+  /**
+   * @generated from field: int64 input_tokens = 9;
+   */
+  inputTokens: bigint;
+
+  /**
+   * @generated from field: int64 output_tokens = 10;
+   */
+  outputTokens: bigint;
 };
 
 /**
@@ -5119,6 +5129,16 @@ export declare type SpendTotalsJson = {
    * @generated from field: bool estimated = 8;
    */
   estimated?: boolean;
+
+  /**
+   * @generated from field: int64 input_tokens = 9;
+   */
+  inputTokens?: string;
+
+  /**
+   * @generated from field: int64 output_tokens = 10;
+   */
+  outputTokens?: string;
 };
 
 /**
@@ -5245,6 +5265,13 @@ export declare type GetSpendStatusResponse = Message<"everstack.billing.v1.GetSp
    * @generated from field: google.protobuf.Timestamp as_of = 5;
    */
   asOf?: Timestamp;
+
+  /**
+   * True only after the operator has enabled v2 limit writes.
+   *
+   * @generated from field: bool api_key_limits_available = 6;
+   */
+  apiKeyLimitsAvailable: boolean;
 };
 
 /**
@@ -5283,6 +5310,13 @@ export declare type GetSpendStatusResponseJson = {
    * @generated from field: google.protobuf.Timestamp as_of = 5;
    */
   asOf?: TimestampJson;
+
+  /**
+   * True only after the operator has enabled v2 limit writes.
+   *
+   * @generated from field: bool api_key_limits_available = 6;
+   */
+  apiKeyLimitsAvailable?: boolean;
 };
 
 /**

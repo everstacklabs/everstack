@@ -12,7 +12,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
 )
@@ -197,13 +199,14 @@ func (m *SessionManager) reapExpiredReviews() {
 		ID            string `db:"id"`
 		SessionID     string `db:"session_id"`
 		DefaultAction string `db:"default_action"`
+		ToolCalls     []byte `db:"tool_calls"`
 	}
 
 	rows, err := m.db.QueryxContext(ctx,
 		`UPDATE agent_approval_reviews
 		 SET status = 'expired', resolution_reason = 'timeout', resolved_at = NOW()
 		 WHERE status = 'pending' AND expires_at < NOW()
-		 RETURNING id, session_id, default_action`)
+		 RETURNING id, session_id, default_action, tool_calls`)
 	if err != nil {
 		logger.WithError(err).Warn("session_manager: reaper query failed")
 		return
@@ -230,11 +233,26 @@ func (m *SessionManager) reapExpiredReviews() {
 	m.mu.Lock()
 	for _, r := range expired {
 		if gate, ok := m.approvals[r.ID]; ok {
+			action := r.DefaultAction
+			var toolCalls []gw.ToolCall
+			if err := json.Unmarshal(r.ToolCalls, &toolCalls); err != nil {
+				logger.WithFields("review_id", r.ID, "error", err.Error()).
+					Warn("session_manager: failed to decode expired review tools; denying")
+				action = "deny"
+			} else {
+				for _, toolCall := range toolCalls {
+					if IsBuiltinApprovalTool(toolCall.Function.Name) {
+						action = "deny"
+						break
+					}
+				}
+			}
 			select {
 			case gate.decisionCh <- ApprovalDecision{
-				ReviewID: r.ID,
-				Action:   r.DefaultAction,
-				Reason:   "reaper_timeout",
+				ReviewID:  r.ID,
+				Action:    action,
+				Reason:    "reaper_timeout",
+				Automatic: true,
 			}:
 			default:
 				// Channel already has a decision or is full (shouldn't happen)
@@ -254,6 +272,9 @@ func (m *SessionManager) PrepareSession(
 	input *LoopInput,
 	config SessionRunnerConfig,
 ) (*Emitter, error) {
+	if retention.Enabled(ctx) {
+		return nil, retention.ErrContentPersistence
+	}
 	// If there is an existing runner that is still shutting down (e.g. after
 	// InterruptSession), wait for it to finish before acquiring the lock.
 	// This prevents "session is already running" rejections when a user
@@ -311,6 +332,11 @@ func (m *SessionManager) PrepareSession(
 		input.DecisionCh = decisionCh      // loop reads here (receive-only view)
 		runner.approvalRecvCh = approvalCh // approval handler reads requests
 		runner.loopDecisionCh = decisionCh // approval handler forwards decisions
+		input.ApprovalTimeout = func(reviewID string) {
+			expireCtx, cancel := context.WithTimeout(bgCtxForTenant(runner.tenantSchema), 5*time.Second)
+			defer cancel()
+			m.expireApprovalReview(expireCtx, reviewID, tenantID, sessionID)
+		}
 	}
 
 	// Wire user input (ask_user) channels — always created so the ask_user
@@ -772,6 +798,32 @@ func (m *SessionManager) approvalHandler(ctx context.Context, sessionID string, 
 	}
 }
 
+func (m *SessionManager) expireApprovalReview(ctx context.Context, reviewID, tenantID, sessionID string) {
+	m.mu.Lock()
+	delete(m.approvals, reviewID)
+	m.mu.Unlock()
+
+	if m.db == nil {
+		return
+	}
+
+	if _, err := m.db.ExecContext(ctx,
+		`UPDATE agent_approval_reviews
+		 SET status = 'expired', resolved_at = NOW(), resolution_reason = 'approval_timeout'
+		 WHERE id = $1 AND tenant_id = $2 AND status = 'pending'`,
+		reviewID, tenantID); err != nil {
+		logger.WithFields("review_id", reviewID, "tenant_id", tenantID, "error", err.Error()).
+			Warn("session_manager: failed to expire timed-out approval review")
+	}
+	if _, err := m.db.ExecContext(ctx,
+		`UPDATE agent_sessions SET status = 'running'
+		 WHERE id = $1 AND tenant_id = $2 AND status = 'waiting_for_approval'`,
+		sessionID, tenantID); err != nil {
+		logger.WithFields("session_id", sessionID, "tenant_id", tenantID, "error", err.Error()).
+			Warn("session_manager: failed to resume session after approval timeout")
+	}
+}
+
 // handleApprovalRequest persists a review via CQRS and registers an in-memory gate.
 func (m *SessionManager) handleApprovalRequest(ctx context.Context, req ApprovalRequest) {
 	// Serialize tool calls to JSON for CQRS command
@@ -879,6 +931,9 @@ func (m *SessionManager) SubmitReview(ctx context.Context, reviewID, tenantID st
 	}
 	if tenantID == "" {
 		return fmt.Errorf("review %s: tenant context required", reviewID)
+	}
+	if decision.Action != "approve" && decision.Action != "deny" {
+		return fmt.Errorf("review %s: action must be approve or deny", reviewID)
 	}
 
 	// Step 1: DB gate — atomic update acts as linearization point

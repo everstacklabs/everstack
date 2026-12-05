@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -15,7 +16,7 @@ import (
 // ListSessionsHandler
 // ============================================================================
 
-// ListSessionsHandler queries trace_sessions with filtering and pagination
+// ListSessionsHandler queries live request samples with filtering and pagination
 type ListSessionsHandler struct {
 	conn clickhouse.Conn
 }
@@ -36,93 +37,17 @@ func (h *ListSessionsHandler) Handle(ctx context.Context, q query.Query) (interf
 
 	tenantID := database.TenantSchemaFromContext(ctx)
 	if tenantID == "" {
-		// Fail closed — see metrics_dashboard.go for rationale.
+		// Fail closed, see metrics_dashboard.go for rationale.
 		return SessionListResult{Sessions: nil, TotalCount: 0}, nil
 	}
 
-	whereConditions := []string{"tenant_id = ?"}
-	args := []interface{}{tenantID}
-
-	if !listQuery.StartTime.IsZero() {
-		whereConditions = append(whereConditions, "last_trace_at >= ?")
-		args = append(args, listQuery.StartTime)
-	}
-
-	if !listQuery.EndTime.IsZero() {
-		whereConditions = append(whereConditions, "first_trace_at <= ?")
-		args = append(args, listQuery.EndTime)
-	}
-
-	if listQuery.UserID != "" {
-		whereConditions = append(whereConditions, "user_id = ?")
-		args = append(args, listQuery.UserID)
-	}
-
-	if listQuery.Search != "" {
-		whereConditions = append(whereConditions, "session_id LIKE ?")
-		args = append(args, "%"+listQuery.Search+"%")
-	}
-
-	// Determine ORDER BY
-	orderBy := "last_trace_at DESC"
-	switch listQuery.OrderBy {
-	case "trace_count":
-		orderBy = "trace_count DESC"
-	case "total_cost":
-		orderBy = "total_cost DESC"
-	case "first_trace_at":
-		orderBy = "first_trace_at DESC"
-	}
-
-	limit := listQuery.Limit
-	if limit <= 0 {
-		limit = 50
-	}
-	offset := listQuery.Offset
-	if offset < 0 {
-		offset = 0
-	}
-
-	// Count query
-	countSQL := fmt.Sprintf(`
-		SELECT count()
-		FROM trace_sessions FINAL
-		WHERE %s
-	`, joinConditions(whereConditions))
-
+	now := time.Now()
+	w := identityWindow(tenantID, listQuery.StartTime, listQuery.EndTime, now)
+	sqlQuery, dataArgs, countSQL, countArgs := listSessionsSQL(w, listQuery, now)
 	var totalCount uint64
-	countRow := h.conn.QueryRow(ctx, countSQL, args...)
-	if err := countRow.Scan(&totalCount); err != nil {
-		logger.WithFields("error", err.Error()).Error("failed to count sessions")
-		// Non-fatal: continue with 0 count
+	if err := h.conn.QueryRow(ctx, countSQL, countArgs...).Scan(&totalCount); err != nil {
+		return nil, fmt.Errorf("failed to count sessions: %w", err)
 	}
-
-	// Data query
-	sqlQuery := fmt.Sprintf(`
-		SELECT
-			tenant_id,
-			session_id,
-			user_id,
-			first_trace_at,
-			last_trace_at,
-			trace_count,
-			total_duration_ns,
-			total_input_tokens,
-			total_output_tokens,
-			total_cost,
-			error_count,
-			models,
-			tags,
-			environment,
-			kinds
-		FROM trace_sessions FINAL
-		WHERE %s
-		ORDER BY %s
-		LIMIT ?
-		OFFSET ?
-	`, joinConditions(whereConditions), orderBy)
-
-	dataArgs := append(args, limit, offset)
 
 	rows, err := h.conn.Query(ctx, sqlQuery, dataArgs...)
 	if err != nil {
@@ -133,9 +58,8 @@ func (h *ListSessionsHandler) Handle(ctx context.Context, q query.Query) (interf
 
 	sessions := []SessionReadModel{}
 	for rows.Next() {
-		var s SessionReadModel
+		s := SessionReadModel{TenantID: tenantID}
 		if err := rows.Scan(
-			&s.TenantID,
 			&s.SessionID,
 			&s.UserID,
 			&s.FirstTraceAt,
@@ -152,7 +76,7 @@ func (h *ListSessionsHandler) Handle(ctx context.Context, q query.Query) (interf
 			&s.Kinds,
 		); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan session row")
-			continue
+			return nil, fmt.Errorf("failed to scan session: %w", err)
 		}
 		sessions = append(sessions, s)
 	}
@@ -190,37 +114,21 @@ func (h *GetSessionHandler) Handle(ctx context.Context, q query.Query) (interfac
 		return nil, fmt.Errorf("invalid query type for GetSessionHandler")
 	}
 
+	if getQuery.SessionID == "" {
+		return nil, sql.ErrNoRows
+	}
+
 	tenantID := database.TenantSchemaFromContext(ctx)
 	if tenantID == "" {
-		// Fail closed — return not-found rather than running an
+		// Fail closed, return not-found rather than running an
 		// unscoped lookup that could match a foreign tenant's row.
 		return nil, fmt.Errorf("session not found")
 	}
 
-	whereConditions := []string{"session_id = ?", "tenant_id = ?"}
-	args := []interface{}{getQuery.SessionID, tenantID}
-
-	sqlQuery := fmt.Sprintf(`
-		SELECT
-			tenant_id,
-			session_id,
-			user_id,
-			first_trace_at,
-			last_trace_at,
-			trace_count,
-			total_duration_ns,
-			total_input_tokens,
-			total_output_tokens,
-			total_cost,
-			error_count,
-			models,
-			tags,
-			environment,
-			kinds
-		FROM trace_sessions FINAL
-		WHERE %s
-		LIMIT 1
-	`, joinConditions(whereConditions))
+	now := time.Now()
+	w := identityWindow(tenantID, now.Add(-rawTraceRetention), now, now)
+	sqlQuery, args := groupedSessionsSQL(w, &ListSessionsQuery{}, getQuery.SessionID, nil)
+	sqlQuery += "\nLIMIT 1"
 
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)
 	if err != nil {
@@ -233,9 +141,8 @@ func (h *GetSessionHandler) Handle(ctx context.Context, q query.Query) (interfac
 		return nil, sql.ErrNoRows
 	}
 
-	var s SessionReadModel
+	s := SessionReadModel{TenantID: tenantID}
 	if err := rows.Scan(
-		&s.TenantID,
 		&s.SessionID,
 		&s.UserID,
 		&s.FirstTraceAt,

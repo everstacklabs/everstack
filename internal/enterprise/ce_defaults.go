@@ -3,7 +3,7 @@ package enterprise
 // CE (Community Edition) entitlement defaults.
 //
 // These mirror the FREE tier in pkg/plans/plans.json, except for the keys
-// listed in ceDivergesFromFree, and apply whenever no plan data is available:
+// listed in ceDivergesFromFree and ceFeaturesDivergeFromFree, and apply whenever no plan data is available:
 // CE builds, EE builds without an active license, and (fail-closed) licensed
 // instances whose limit data is missing. A unit test (ce_defaults_test.go)
 // pins both halves of that statement so neither the mirror nor the divergence
@@ -58,7 +58,11 @@ var ceDivergesFromFree = map[UsageType]int64{
 	UsageTypeMessagesMonthly: -1,
 }
 
-// ceFeatures is the free tier's feature flags. Keys absent from this registry
+// ceFeaturesDivergeFromFree declares deliberate feature differences from cloud.
+// CE has no configured email sender, so alerts remain unavailable.
+var ceFeaturesDivergeFromFree = map[string]bool{"alerts": false}
+
+// ceFeatures follows the free tier except for ceFeaturesDivergeFromFree. Keys absent from this registry
 // are treated as ENABLED under CE: plans.json has not modeled them yet, and
 // blocking unmodeled keys would take core product surface away from free
 // users (see CEFeatureEnabled).
@@ -74,6 +78,7 @@ var ceFeatures = map[string]bool{
 	"sandbox_kubernetes":  true, // backend choice is the operator's, not a paywall
 	"memory_external":     false,
 	"spend_limits":        false, // Build and above; Cloud only (docs/design/spend-limits-v2.md 4.4)
+	"custom_dashboards":   false, // Enterprise only (docs/design/observability-metrics-engine.md 4)
 }
 
 // CEFeatureEnabled reports whether a feature key is available under CE

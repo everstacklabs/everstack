@@ -40,6 +40,8 @@ func (r *ClickHouseRepository) LoadReport(ctx context.Context, query Query) (Raw
 			&bucket.ExternalTenantCount,
 			&bucket.Metrics.Requests,
 			&bucket.Metrics.Errors,
+			&bucket.Metrics.ProviderErrors,
+			&bucket.Metrics.CallerErrors,
 			&bucket.Metrics.InputTokens,
 			&bucket.Metrics.OutputTokens,
 			&bucket.Metrics.ReasoningTokens,
@@ -94,6 +96,8 @@ func (r *ClickHouseRepository) LoadBreakdown(
 			&bucket.ExternalTenantCount,
 			&bucket.Metrics.Requests,
 			&bucket.Metrics.Errors,
+			&bucket.Metrics.ProviderErrors,
+			&bucket.Metrics.CallerErrors,
 			&bucket.Metrics.InputTokens,
 			&bucket.Metrics.OutputTokens,
 			&bucket.Metrics.ReasoningTokens,
@@ -147,6 +151,7 @@ func buildReportSQL(query Query) (string, []any, error) {
 	}
 	conditions = append(conditions, "period < ?")
 	args = append(args, query.EndTime)
+	conditions = append(conditions, officialEndpointOnly)
 	if query.Kind == KindModel {
 		conditions = append(
 			conditions,
@@ -156,6 +161,10 @@ func buildReportSQL(query Query) (string, []any, error) {
 	} else {
 		conditions = append(conditions, dimension+" = ?")
 		args = append(args, query.Key)
+	}
+	if query.Provider != "" {
+		conditions = append(conditions, "provider = ?")
+		args = append(args, query.Provider)
 	}
 
 	externalExpr, externalArgs := externalTenantExpr(query.FirstPartyTenants)
@@ -170,6 +179,8 @@ func buildReportSQL(query Query) (string, []any, error) {
 			%s AS external_tenant_count,
 			sum(request_count) AS requests,
 			sum(error_count) AS errors,
+			sum(provider_error_count) AS provider_errors,
+			sum(caller_error_count) AS caller_errors,
 			sum(input_tokens) AS input_tokens,
 			sum(output_tokens) AS output_tokens,
 			sum(reasoning_tokens) AS reasoning_tokens,
@@ -182,7 +193,7 @@ func buildReportSQL(query Query) (string, []any, error) {
 			sum(ttft_samples) AS ttft_samples,
 			sum(stream_output_tokens) AS stream_output_tokens,
 			sum(generation_duration_ms) AS generation_duration_ms
-		FROM model_metrics_hourly
+		FROM model_metrics_hourly_v2
 		WHERE %s
 		GROUP BY bucket
 		ORDER BY bucket ASC
@@ -207,7 +218,7 @@ func buildBreakdownSQL(query BreakdownQuery) (string, []any, error) {
 	}
 	conditions = append(conditions, "period < ?", "provider = ?")
 	args = append(args, query.EndTime, query.Provider)
-	conditions = append(conditions, "canonical_model_id != ''")
+	conditions = append(conditions, "canonical_model_id != ''", officialEndpointOnly)
 
 	externalExpr, externalArgs := externalTenantExpr(query.FirstPartyTenants)
 	// SELECT-list binds precede WHERE binds in the positional slice.
@@ -225,6 +236,8 @@ func buildBreakdownSQL(query BreakdownQuery) (string, []any, error) {
 			%s AS external_tenant_count,
 			sum(request_count) AS requests,
 			sum(error_count) AS errors,
+			sum(provider_error_count) AS provider_errors,
+			sum(caller_error_count) AS caller_errors,
 			sum(input_tokens) AS input_tokens,
 			sum(output_tokens) AS output_tokens,
 			sum(reasoning_tokens) AS reasoning_tokens,
@@ -237,13 +250,18 @@ func buildBreakdownSQL(query BreakdownQuery) (string, []any, error) {
 			sum(ttft_samples) AS ttft_samples,
 			sum(stream_output_tokens) AS stream_output_tokens,
 			sum(generation_duration_ms) AS generation_duration_ms
-		FROM model_metrics_hourly
+		FROM model_metrics_hourly_v2
 		WHERE %s
 		GROUP BY bucket, series_key
 		ORDER BY bucket ASC, series_key ASC
 	`, bucket, externalExpr, strings.Join(conditions, " AND "))
 	return sqlQuery, args, nil
 }
+
+// officialEndpointOnly keeps the calls made to a provider's own API. Calls a
+// tenant pointed at a base URL of its choosing, and spans the gateway did not
+// stamp, say nothing public about the provider.
+const officialEndpointOnly = "endpoint = 'official'"
 
 func reportDimension(kind Kind) (string, error) {
 	switch kind {

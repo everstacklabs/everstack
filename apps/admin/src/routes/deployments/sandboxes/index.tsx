@@ -1,9 +1,11 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
 import { OverviewTab, InstancesTab, NetworkTab, SnapshotsTab, VolumesTab, SandboxProvider } from '@/components/deployments/sandbox'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
-const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
+const { Tabs, TabsContent, TabsTrigger } = ui
 
 // Inventory-first (Daytona-style). The root holds the sandbox LIST plus
 // the account/fleet-level surfaces (overview tiles, gateway network,
@@ -20,8 +22,6 @@ export const Route = createFileRoute('/deployments/sandboxes/')({
     validateSearch: sandboxSearchSchema,
 })
 
-const TAB_TRIGGER_CLASS =
-    'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 function SandboxPage() {
     const { tab } = Route.useSearch()
@@ -35,15 +35,15 @@ function SandboxPage() {
                     onValueChange={(value) => navigate({ search: (prev) => ({ ...prev, tab: value as typeof tab }) })}
                     className="flex-1 flex flex-col overflow-hidden"
                 >
-                    <div className="px-3 pt-2">
-                        <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="instances">Instances</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="overview">Overview</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="network">Network</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="snapshots">Snapshots</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="volumes">Volumes</TabsTrigger>
-                        </TabsList>
-                    </div>
+                    <PageToolbar>
+                        <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="instances">Instances</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="overview">Overview</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="network">Network</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="snapshots">Snapshots</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="volumes">Volumes</TabsTrigger>
+                        </SlidingTabsList>
+                    </PageToolbar>
 
                     <div className="flex-1 overflow-hidden">
                         <TabsContent value="instances" className="h-full overflow-hidden flex flex-col">

@@ -23,7 +23,6 @@ package sandbox
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -36,6 +35,16 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 )
 
+func (m *SandboxManager) SelectCreateRunner(ctx context.Context) (string, error) {
+	backend, ok := m.backend.(interface {
+		SelectCreateRunner(context.Context) (string, error)
+	})
+	if !ok {
+		return "", ErrUnsupportedBackend
+	}
+	return backend.SelectCreateRunner(ctx)
+}
+
 // ExecuteCreate provisions the backend resource for a pending sandbox
 // and registers it in the manager's routing caches. The reconciler owns
 // the row; this owns the VM.
@@ -47,7 +56,10 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	if err := m.validateInstanceMachineProfile(cfg); err != nil {
 		return nil, err
 	}
-	inst, err := m.backend.Create(ctx, sandboxID, cfg)
+	if cfg.CreateRunner != "" && m.BackendName() != "firecracker-agent" {
+		return nil, fmt.Errorf("%w: configured backend cannot contact assigned runner", ErrCreateOutcomeUnknown)
+	}
+	inst, err := m.createBackendInstance(ctx, sandboxID, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -251,38 +263,47 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 // but cannot be restored, the revive fails with ErrWorkspaceRestoreFailed
 // instead of booting an empty workspace.
 func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotRef, archiveRef string) (*Instance, error) {
+	return m.executeRevive(ctx, sandboxID, snapshotRef, archiveRef, "", "")
+}
+
+type assignedReviveBackend interface {
+	SelectReviveRunner(context.Context) (string, error)
+	CheckAssignedRevive(context.Context, string, InstanceConfig) (*Instance, string, error)
+	ReviveAssigned(context.Context, string, InstanceConfig, string, string) (*Instance, error)
+}
+
+func (m *SandboxManager) SelectReviveRunner(ctx context.Context) (string, error) {
+	b, ok := m.backend.(assignedReviveBackend)
+	if !ok {
+		return "", ErrUnsupportedBackend
+	}
+	return b.SelectReviveRunner(ctx)
+}
+
+func (m *SandboxManager) ExecuteAssignedRevive(ctx context.Context, sandboxID, snapshotRef, archiveRef, runner, allocationID string) (*Instance, error) {
+	if runner == "" || allocationID == "" {
+		return nil, fmt.Errorf("%w: missing revive assignment", ErrCreateOutcomeUnknown)
+	}
+	return m.executeRevive(ctx, sandboxID, snapshotRef, archiveRef, runner, allocationID)
+}
+
+func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotRef, archiveRef, runner, allocationID string) (*Instance, error) {
 	savedConfig, sessionID, err := m.GetInstanceConfig(ctx, sandboxID)
 	if err != nil {
+		if runner != "" {
+			return nil, fmt.Errorf("%w: load saved config: %v", ErrCreateOutcomeUnknown, err)
+		}
 		return nil, fmt.Errorf("load saved config: %w", err)
 	}
-	m.shadowAdmitCompute(savedConfig.TenantID, ComputeSurfaceSandboxRevive)
-	if err := m.RequireSandboxBilling(savedConfig.TenantID); err != nil {
-		return nil, err
-	}
-	if err := m.RequireConcurrentSandboxSlot(ctx, savedConfig.TenantID, sandboxID); err != nil {
-		return nil, err
-	}
-	fittedConfig, err := m.fitExistingInstanceMachineProfile(*savedConfig)
-	if err != nil {
-		return nil, err
-	}
-	sizeChanged := fittedConfig.CPULimit != savedConfig.CPULimit || fittedConfig.MemoryMB != savedConfig.MemoryMB
-	savedConfig = &fittedConfig
 	prevInst := m.findInstanceBySandboxID(sandboxID)
-
-	owner := m.resolveTenantID(ctx, sandboxID, savedConfig.TenantID)
-	snapshotPath, downloaded, err := m.materializeWorkspace(ctx, owner, sandboxID, snapshotRef, archiveRef)
+	if err := m.prepareWakeIdentity(ctx, sandboxID, savedConfig); err != nil {
+		return nil, err
+	}
+	inst, err := m.provisionRevive(ctx, sandboxID, snapshotRef, archiveRef, runner, allocationID, *savedConfig)
 	if err != nil {
 		return nil, err
 	}
-	if downloaded {
-		defer func() { _ = os.Remove(snapshotPath) }()
-	}
-
-	inst, err := m.backend.Create(ctx, sandboxID, *savedConfig)
-	if err != nil {
-		return nil, fmt.Errorf("create for revive: %w", err)
-	}
+	savedConfig.CPULimit, savedConfig.MemoryMB = inst.Config.CPULimit, inst.Config.MemoryMB
 	// Preserve trooper metadata across revive.
 	if prevInst != nil {
 		inst.Persistent = prevInst.Persistent
@@ -300,54 +321,8 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 	if strings.TrimSpace(inst.AgentID) != "" {
 		inst.Persistent = true
 	}
-	inst.BillingStartedAt = time.Now().UTC()
 	inst.BillingEndedAt = time.Time{}
 	m.seedRouteFromInstance(inst)
-
-	// Restore /workspace from the verified tarball. "" means no workspace
-	// was ever saved (first boot after a dead-guest stop), not a lost one.
-	if snapshotPath != "" {
-		restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		defer cancel()
-		var restoreErr error
-		switch {
-		case backendImplementsSnapshotter(m.backend):
-			restoreErr = m.backend.(Snapshotter).Restore(restoreCtx, sandboxID, snapshotPath, "/workspace")
-		case m.backend.Name() == "docker":
-			restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
-		default:
-			restoreErr = m.execRestore(restoreCtx, sandboxID, snapshotPath)
-		}
-		if restoreErr != nil {
-			// Self-clean the half-created VM; the reconciler retries
-			// the whole revive from scratch.
-			_ = m.backend.Destroy(ctx, sandboxID)
-			return nil, fmt.Errorf("workspace restore failed: %w", restoreErr)
-		}
-	} else {
-		logger.WithFields("sandbox_id", sandboxID).
-			Info("sandbox_executor: no saved workspace on the row; reviving with a fresh /workspace")
-	}
-
-	// Git-imported sandboxes: verify the host-side repo still matches.
-	if savedConfig.RepoHostPath != "" {
-		repoDir := savedConfig.RepoHostPath
-		if _, err := os.Stat(repoDir); os.IsNotExist(err) {
-			_ = m.backend.Destroy(ctx, sandboxID)
-			return nil, fmt.Errorf("repo directory missing: %s", repoDir)
-		}
-		shaOutput, shaErr := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
-		if shaErr != nil {
-			_ = m.backend.Destroy(ctx, sandboxID)
-			return nil, fmt.Errorf("read HEAD SHA for verification: %w", shaErr)
-		}
-		actualSHA := strings.TrimSpace(string(shaOutput))
-		if savedConfig.GitCommitSHA != "" && actualSHA != savedConfig.GitCommitSHA {
-			_ = m.backend.Destroy(ctx, sandboxID)
-			return nil, fmt.Errorf("repo SHA mismatch: expected %s, got %s", savedConfig.GitCommitSHA, actualSHA)
-		}
-	}
-
 	inst.LifecycleState = LifecycleRunning
 	inst.Status = StatusRunning
 	inst.LastUsedAt = time.Now()
@@ -359,23 +334,127 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 		_, _ = m.db.ExecContext(ctx, `
 			UPDATE troopers SET status = 'running', updated_at = NOW()
 			WHERE sandbox_id = $1 AND deleted_at IS NULL`, sandboxID)
-		// The reconciler never rewrites the config column, and the usage
-		// meter prices open windows from it, so record the size the VM
-		// actually got when the plan clamped it.
-		if sizeChanged {
-			if configJSON, err := json.Marshal(*savedConfig); err == nil {
-				if _, err := m.db.ExecContext(ctx,
-					`UPDATE sandbox_instances SET config = $2 WHERE id = $1`,
-					sandboxID, configJSON); err != nil {
-					logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
-						Warn("sandbox_executor: failed to persist plan-clamped revive size")
-				}
-			}
-		}
 	}
 
 	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_executor: revive executed")
 	return inst, nil
+}
+
+func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, archiveRef, runner, allocationID string, cfg InstanceConfig) (inst *Instance, err error) {
+	var fleet assignedReviveBackend
+	var probeToken string
+	if runner != "" {
+		var ok bool
+		fleet, ok = m.backend.(assignedReviveBackend)
+		if !ok || cfg.MachineClass != LinuxCPUClass {
+			return nil, fmt.Errorf("%w: assigned revive unsupported", ErrCreateOutcomeUnknown)
+		}
+		cfg.CreateRunner, cfg.AllocationID = runner, allocationID
+		var found *Instance
+		found, probeToken, err = fleet.CheckAssignedRevive(ctx, id, cfg)
+		if err != nil {
+			return nil, fmt.Errorf("%w: check revive receipt: %v", ErrCreateOutcomeUnknown, err)
+		}
+		if found != nil {
+			if !found.BillingStartedAt.IsZero() {
+				return found, nil
+			}
+			// The VM exists. Keep the assignment and quota through preflight
+			// failures until its restore completes or the operator intervenes.
+			defer func() {
+				if err != nil {
+					err = fmt.Errorf("%w: unfinished revive: %v", ErrCreateOutcomeUnknown, err)
+				}
+			}()
+		}
+	}
+	m.shadowAdmitCompute(cfg.TenantID, ComputeSurfaceSandboxRevive)
+	if err := m.RequireSandboxBilling(cfg.TenantID); err != nil {
+		return nil, err
+	}
+	if err := m.RequireConcurrentSandboxSlot(ctx, cfg.TenantID, id); err != nil {
+		return nil, err
+	}
+	cfg, err = m.fitExistingInstanceMachineProfile(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyReviveRepo(ctx, cfg); err != nil {
+		return nil, err
+	}
+	owner := m.resolveTenantID(ctx, id, cfg.TenantID)
+	snapshotPath, downloaded, err := m.materializeWorkspace(ctx, owner, id, snapshotRef, archiveRef)
+	if err != nil {
+		return nil, err
+	}
+	if downloaded {
+		defer os.Remove(snapshotPath)
+	}
+	if fleet != nil {
+		var current bool
+		err := m.db.GetContext(ctx, &current, `SELECT EXISTS (SELECT 1 FROM sandbox_instances WHERE id = $1 AND workspace_run_id = $2 AND revive_runner = $3 AND lifecycle_state = 'reviving')`, id, allocationID, runner)
+		if err != nil || !current {
+			return nil, fmt.Errorf("%w: verify current revive assignment: %v", ErrCreateOutcomeUnknown, err)
+		}
+		inst, err := fleet.ReviveAssigned(ctx, id, cfg, probeToken, snapshotPath)
+		if err != nil {
+			return nil, fmt.Errorf("%w: dispatch revive: %w", ErrCreateOutcomeUnknown, err)
+		}
+		return inst, nil
+	}
+	inst, err = m.createBackendInstance(ctx, id, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create for revive: %w", err)
+	}
+	m.seedRouteFromInstance(inst)
+	// Restore /workspace from the verified tarball. "" means no workspace
+	// was ever saved (first boot after a dead-guest stop), not a lost one.
+	if snapshotPath != "" {
+		restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		var restoreErr error
+		switch {
+		case backendImplementsSnapshotter(m.backend):
+			restoreErr = m.backend.(Snapshotter).Restore(restoreCtx, id, snapshotPath, "/workspace")
+		case m.backend.Name() == "docker":
+			restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
+		default:
+			restoreErr = m.execRestore(restoreCtx, id, snapshotPath)
+		}
+		if restoreErr != nil {
+			// Self-clean the half-created VM; the reconciler retries
+			// the whole revive from scratch.
+			_ = m.backend.Destroy(ctx, id)
+			return nil, fmt.Errorf("workspace restore failed: %w", restoreErr)
+		}
+	} else {
+		logger.WithFields("sandbox_id", id).
+			Info("sandbox_executor: no saved workspace on the row; reviving with a fresh /workspace")
+	}
+
+	inst.BillingStartedAt = time.Now().UTC()
+	inst.Config.CPULimit, inst.Config.MemoryMB = cfg.CPULimit, cfg.MemoryMB
+	return inst, nil
+}
+
+func verifyReviveRepo(ctx context.Context, cfg InstanceConfig) error {
+	// Git-imported sandboxes: verify the host-side repo still matches.
+	if cfg.RepoHostPath != "" {
+		repoDir := cfg.RepoHostPath
+		if _, err := os.Stat(repoDir); os.IsNotExist(err) {
+			return fmt.Errorf("repo directory missing: %s", repoDir)
+		}
+		shaOutput, shaErr := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
+		if shaErr != nil {
+			return fmt.Errorf("read HEAD SHA for verification: %w", shaErr)
+		}
+		actualSHA := strings.TrimSpace(string(shaOutput))
+		if cfg.GitCommitSHA != "" && actualSHA != cfg.GitCommitSHA {
+			return fmt.Errorf("repo SHA mismatch: expected %s, got %s", cfg.GitCommitSHA, actualSHA)
+		}
+	}
+
+	return nil
 }
 
 // ExecuteArchive makes sure the stopped sandbox's workspace lives in
@@ -597,4 +676,11 @@ func (m *SandboxManager) registerInstanceInMemory(inst *Instance, sessionID stri
 	if inst.Persistent && inst.AgentID != "" {
 		m.troopers[inst.AgentID] = inst
 	}
+}
+
+func (m *SandboxManager) RemoteSandboxMissing(ctx context.Context, id, owner, node string) bool {
+	b, ok := m.Backend().(interface {
+		RemoteSandboxMissing(context.Context, string, string, string) bool
+	})
+	return ok && b.RemoteSandboxMissing(ctx, id, owner, node)
 }

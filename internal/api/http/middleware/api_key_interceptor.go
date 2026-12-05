@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"net/http"
 	"strconv"
 	"strings"
@@ -43,6 +45,7 @@ type APIKeyInterceptor struct {
 	cache        map[string]apiKeyCacheEntry
 	mu           sync.RWMutex
 	cacheTTL     time.Duration
+	entryDB      *sqlx.DB // authoritative platform policy DB, explicitly wired
 	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode
 	sessionCache sync.Map // map[token]sessionAuth
 	// lookups shares concurrent key lookups and briefly remembers failed
@@ -80,6 +83,7 @@ type apiKeyCacheEntry struct {
 // stop trusting the request body for tenant id, which is what caused the
 // 2026-05-06 cross-tenant leak.
 type sessionAuth struct {
+	instance  bool // selected tenant_config rather than a standalone org
 	valid     bool
 	userID    string
 	tenantID  string
@@ -98,6 +102,7 @@ const sessionCacheTTL = sessionlive.MaxCacheTTL
 
 // WithAPIKeyValidation wraps an http.Handler with API key validation
 func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler {
+	protected := retention.WrapHTTP(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
@@ -131,7 +136,13 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"path":           path,
 					"correlation_id": correlationID,
 				}).Debug("Bypassing API key validation per policy")
-				next.ServeHTTP(w, r)
+				if anonHosting {
+					// Anonymous publication still belongs to this local instance.
+					// It must not bypass the instance's content-persistence policy.
+					protected.ServeHTTP(w, r)
+				} else {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 		}
@@ -156,7 +167,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				}
 				r = r.WithContext(ctx)
 			}
-			next.ServeHTTP(w, r)
+			protected.ServeHTTP(w, r)
 			return
 		}
 
@@ -175,7 +186,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				auth := i.resolveSession(r.Context(), cookie.Value)
 				if auth.valid {
 					r = applySessionAuth(r, auth)
-					next.ServeHTTP(w, r)
+					protected.ServeHTTP(w, r)
 					return
 				}
 				sessionUnavailable = sessionUnavailable || auth.unavailable
@@ -206,7 +217,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				ctx = database.WithTenantSchema(ctx, tid)
 			}
 			r = r.WithContext(ctx)
-			next.ServeHTTP(w, r)
+			protected.ServeHTTP(w, r)
 			return
 		}
 
@@ -312,9 +323,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Cache fast-path
 		cacheStart := time.Now()
 		if orgID, keyID, surfaces, rpm, valid, hit := i.lookupCache(hash); hit {
-			// A key of a deleted managed instance stops working even while
-			// its positive answer is cached (managed gateways only).
-			if valid && tenantlive.Deleted(orgID) {
+			// A key of a deleted managed instance, a suspended organisation
+			// or a banned user stops working even while its positive answer
+			// is cached (managed gateways only).
+			if valid && (tenantlive.Deleted(orgID) || tenantlive.Moderated(orgID, keyID, "")) {
 				valid = false
 			}
 			// A valid key on another tenant's hostname is answered exactly
@@ -349,7 +361,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					return
 				}
 				r = r.WithContext(authCtx)
-				next.ServeHTTP(w, r)
+				protected.ServeHTTP(w, r)
 				return
 			}
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
@@ -361,6 +373,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		revision := apikeylib.CacheRevision()
 		dbStart := time.Now()
 		q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
+		q.SetCandidates(apikeylib.HashCandidatesFromContext(r.Context(), apiKey))
 		q.CallerEnforces = true
 		resp, qerr := i.lookups.Do(ctx, hash, func(lctx context.Context) (interface{}, error) {
 			return sys.QueryBus.Execute(lctx, q)
@@ -380,7 +393,8 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
-		var resolvedOrgID, resolvedKeyID string
+		var resolvedOrgID, resolvedKeyID, resolvedUserID string
+		var keyExpiresAt *time.Time
 		var surfaces []string
 		var rpm *int
 		if qr, ok := resp.(*query.Response); ok {
@@ -391,6 +405,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			}
 			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
 				resolvedKeyID = rm.ID
+				keyExpiresAt = rm.ExpiresAt
+				if rm.UserID != nil {
+					resolvedUserID = *rm.UserID
+				}
 				surfaces = rm.Surfaces
 				rpm = rm.RateLimitRPM
 				if rm.InstanceID != nil && *rm.InstanceID != "" {
@@ -408,7 +426,14 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces, rpm) {
+			// A suspended organisation's or a banned user's key. Not cached
+			// as invalid, so lifting the ban or suspension applies at once;
+			// the revoke sweep makes the refusal permanent within a minute.
+			if tenantlive.Moderated(resolvedOrgID, resolvedKeyID, resolvedUserID) {
+				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
+				return
+			}
+			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces, keyExpiresAt, rpm) {
 				i.writeErrorResponse(w, http.StatusUnauthorized, "API key changed; retry request", correlationID)
 				return
 			}
@@ -455,7 +480,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		}).Debug("API key validation profiling (cache miss)")
 
 		// Call the next handler
-		next.ServeHTTP(w, r)
+		protected.ServeHTTP(w, r)
 	})
 }
 
@@ -531,9 +556,12 @@ func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, []string, 
 }
 
 func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) {
-	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces, rateLimits...)
+	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces, nil, rateLimits...)
 }
-func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) bool {
+
+// rememberCacheAt caches a lookup answer. keyExpiresAt, when set, caps how
+// long a valid answer is reused so a key stops working as it expires.
+func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string, keyExpiresAt *time.Time, rateLimits ...*int) bool {
 	var rpm *int
 	if len(rateLimits) > 0 {
 		rpm = rateLimits[0]
@@ -541,7 +569,7 @@ func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid 
 	return apikeylib.WithCacheRevision(revision, func() {
 		i.mu.Lock()
 		defer i.mu.Unlock()
-		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, rateLimitRPM: rpm, expiresAt: time.Now().Add(apikeylib.CacheTTL(surfaces, i.cacheTTL))}
+		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, rateLimitRPM: rpm, expiresAt: apikeylib.CacheUntil(time.Now(), apikeylib.CacheTTL(surfaces, i.cacheTTL), keyExpiresAt)}
 	})
 }
 func (i *APIKeyInterceptor) registerCacheInvalidation() {
@@ -655,6 +683,7 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyIn
 		cache:        make(map[string]apiKeyCacheEntry, 1024),
 		cacheTTL:     60 * time.Second,
 		sessionDB:    db,
+		entryDB:      db,
 		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 	interceptor.registerCacheInvalidation()
@@ -671,7 +700,21 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyIn
 // UI today reads `session.user.organizations[0]`, which is also ordered by
 // joined_at. A future "active org" concept (header / cookie field) would
 // override this; until then we mirror what the FE already does.
-func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) sessionAuth {
+func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) (authResult sessionAuth) {
+	defer func() {
+		if !authResult.valid {
+			return
+		}
+		target := entryaccess.Target{}
+		if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+			target = entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}
+		} else if authResult.instance {
+			target.InstanceID = authResult.tenantID
+		}
+		if !entryaccess.AllowedLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "http_cookie") {
+			authResult = sessionAuth{}
+		}
+	}()
 	// A hostname-selected instance changes the answer, so it is part of the
 	// cache key: the same cookie on tenant B's host must not reuse tenant A.
 	hostScope, hasHostScope := contextkeys.RequestInstanceScopeFromContext(ctx)
@@ -716,6 +759,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 	}
 
 	var tenantID, role string
+	resolvedInstance := false
 	if hasHostScope {
 		// The Host selected an instance: the session is valid for THAT
 		// instance only if the user is a member of its organization. Never
@@ -746,6 +790,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 	// tenant-scoped in the first place. Prefer instance_id from tenant_config
 	// (cloud multi-instance mode), deterministically ordered; fall back to
 	// organization_id for self-hosted (single-instance) deployments.
+	resolvedInstance = true
 	if err := i.sessionDB.QueryRowContext(queryCtx,
 		`SELECT tc.instance_id::text, COALESCE(om.role, '')
 		 FROM everstack.tenant_config tc
@@ -754,6 +799,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 		 ORDER BY om.joined_at ASC, tc.instance_id ASC
 		 LIMIT 1`, userID,
 	).Scan(&tenantID, &role); err != nil {
+		resolvedInstance = false
 		tenantID, role = "", ""
 		if err := i.sessionDB.QueryRowContext(queryCtx,
 			`SELECT organization_id::text, COALESCE(role, '') FROM everstack.organization_members
@@ -768,7 +814,10 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 		}
 	}
 
+	// The first lookup returns an instance; the fallback returns an org.
+
 	auth := sessionAuth{
+		instance:  resolvedInstance,
 		valid:     true,
 		userID:    userID,
 		tenantID:  tenantID,
@@ -826,3 +875,6 @@ func (i *APIKeyInterceptor) rateLimited(w http.ResponseWriter, ctx context.Conte
 	}
 	return false
 }
+
+// SetEntryAuthorizationDB separates Controls policy reads from local sessions.
+func (i *APIKeyInterceptor) SetEntryAuthorizationDB(db *sqlx.DB) { i.entryDB = db }

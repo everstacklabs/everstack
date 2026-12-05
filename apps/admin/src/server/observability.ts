@@ -16,6 +16,7 @@ import type {
   GetTraceUserRequest,
   GetTraceUserResponse,
   GetMetricsBreakdownResponse,
+  GetMetricsTableResponse,
   MetricsDashboard,
   MetricsTimeSeries,
   TraceSession,
@@ -25,12 +26,20 @@ import {
   GetMetricsDashboardRequestSchema,
   GetMetricsTimeSeriesRequestSchema,
   GetMetricsBreakdownRequestSchema,
+  GetMetricsTableRequestSchema,
   ListTraceSessionsRequestSchema,
   GetTraceSessionRequestSchema,
   ListTraceUsersRequestSchema,
   GetTraceUserRequestSchema,
   GetOutcomeDashboardRequestSchema,
   GetOutcomeTimeSeriesRequestSchema,
+  ListCustomDashboardsRequestSchema,
+  GetCustomDashboardRequestSchema,
+  CreateCustomDashboardRequestSchema,
+  UpdateCustomDashboardRequestSchema,
+  DeleteCustomDashboardRequestSchema,
+  type CustomDashboard,
+  type DashboardWidget,
 } from '@everstack/proto/everstack/traces/v1/observability_pb'
 function timestampFromDate(date: Date) {
   const ms = date.getTime()
@@ -61,6 +70,8 @@ export type MetricsFilter = {
   models?: string[]
   providers?: string[]
   environments?: string[]
+  /** Request kinds (gateway, agent, workflow, sandbox, llm, other); empty means all. */
+  kinds?: string[]
 }
 
 export async function getMetricsDashboard(
@@ -78,6 +89,7 @@ export async function getMetricsDashboard(
         models: filter.models ?? [],
         providers: filter.providers ?? [],
         environments: filter.environments ?? [],
+        kinds: filter.kinds ?? [],
       },
       compare,
     },
@@ -93,6 +105,8 @@ export type TimeSeriesParams = {
   groupBy?: string
   granularity?: string
   compare?: boolean
+  /** Groups returned as their own series when grouped (server default 8, max 25). */
+  limit?: number
 }
 
 export async function getMetricsTimeSeries(
@@ -111,11 +125,13 @@ export async function getMetricsTimeSeries(
         models: params.filter.models ?? [],
         providers: params.filter.providers ?? [],
         environments: params.filter.environments ?? [],
+        kinds: params.filter.kinds ?? [],
       },
       metric: params.metric ?? 'request_count',
       groupBy: params.groupBy ?? '',
       granularity: params.granularity ?? 'hour',
       compare: params.compare ?? false,
+      limit: params.limit ?? 0,
     },
   )
   return observabilityClient.getMetricsTimeSeries(req)
@@ -145,6 +161,7 @@ export async function getMetricsBreakdown(
       models: params.filter.models ?? [],
       providers: params.filter.providers ?? [],
       environments: params.filter.environments ?? [],
+      kinds: params.filter.kinds ?? [],
     },
     metric: params.metric,
     groupBy: params.groupBy,
@@ -152,6 +169,45 @@ export async function getMetricsBreakdown(
     compare: params.compare ?? false,
   })
   return observabilityClient.getMetricsBreakdown(req)
+}
+
+// ─── Metrics Table ─────────────────────────────────────────────────
+
+export type MetricsTableParams = {
+  filter: MetricsFilter
+  groupBy: string
+  /** 1 to 10 metrics, each valid for groupBy. */
+  metrics: string[]
+  sortBy?: string
+  ascending?: boolean
+  limit?: number
+  compare?: boolean
+}
+
+export async function getMetricsTable(
+  params: MetricsTableParams,
+): Promise<GetMetricsTableResponse> {
+  const req = create(GetMetricsTableRequestSchema, {
+    filter: {
+      startTime: params.filter.startTime
+        ? timestampFromDate(params.filter.startTime)
+        : undefined,
+      endTime: params.filter.endTime
+        ? timestampFromDate(params.filter.endTime)
+        : undefined,
+      models: params.filter.models ?? [],
+      providers: params.filter.providers ?? [],
+      environments: params.filter.environments ?? [],
+      kinds: params.filter.kinds ?? [],
+    },
+    groupBy: params.groupBy,
+    metrics: params.metrics,
+    sortBy: params.sortBy ?? '',
+    ascending: params.ascending ?? false,
+    limit: params.limit ?? 10,
+    compare: params.compare ?? false,
+  })
+  return observabilityClient.getMetricsTable(req)
 }
 
 // ─── Sessions ───────────────────────────────────────────────────────
@@ -280,4 +336,85 @@ export async function getOutcomeTimeSeries(params: OutcomeTimeSeriesParams) {
   return observabilityClient.getOutcomeTimeSeries(req)
 }
 
-export type { MetricsDashboard, MetricsTimeSeries, TraceSession, TraceUser }
+// ─── Custom dashboards ───────────────────────────────────────────────
+
+/** A DashboardWidget as plain data, every field set. */
+export type DashboardWidgetInit = Omit<DashboardWidget, '$typeName' | '$unknown'>
+
+export type CustomDashboardList = {
+  dashboards: CustomDashboard[]
+  /**
+   * Whether the caller's plan lets it create and change dashboards. The
+   * server decides; the console's own edition check is wrong on Cloud.
+   */
+  canCreate: boolean
+}
+
+export async function listCustomDashboards(): Promise<CustomDashboardList> {
+  const resp = await observabilityClient.listCustomDashboards(
+    create(ListCustomDashboardsRequestSchema, {}),
+  )
+  return { dashboards: resp.dashboards, canCreate: resp.canCreate }
+}
+
+export async function getCustomDashboard(id: string): Promise<CustomDashboard | undefined> {
+  const resp = await observabilityClient.getCustomDashboard(
+    create(GetCustomDashboardRequestSchema, { id }),
+  )
+  return resp.dashboard
+}
+
+export type CreateCustomDashboardParams = {
+  name: string
+  description?: string
+  widgets?: DashboardWidgetInit[]
+  shared?: boolean
+}
+
+export async function createCustomDashboard(
+  params: CreateCustomDashboardParams,
+): Promise<CustomDashboard | undefined> {
+  const resp = await observabilityClient.createCustomDashboard(
+    create(CreateCustomDashboardRequestSchema, {
+      name: params.name,
+      description: params.description ?? '',
+      widgets: params.widgets ?? [],
+      shared: params.shared ?? false,
+    }),
+  )
+  return resp.dashboard
+}
+
+/**
+ * Only the fields present are sent. An absent widgets list leaves the
+ * widgets alone, and an empty one removes them all, so a rename never
+ * touches widgets and an unshare is exactly { id, shared: false }.
+ */
+export type UpdateCustomDashboardParams = {
+  id: string
+  name?: string
+  description?: string
+  widgets?: DashboardWidgetInit[]
+  shared?: boolean
+}
+
+export async function updateCustomDashboard(
+  params: UpdateCustomDashboardParams,
+): Promise<CustomDashboard | undefined> {
+  const resp = await observabilityClient.updateCustomDashboard(
+    create(UpdateCustomDashboardRequestSchema, {
+      id: params.id,
+      ...(params.name !== undefined ? { name: params.name } : {}),
+      ...(params.description !== undefined ? { description: params.description } : {}),
+      ...(params.shared !== undefined ? { shared: params.shared } : {}),
+      ...(params.widgets !== undefined ? { widgets: { widgets: params.widgets } } : {}),
+    }),
+  )
+  return resp.dashboard
+}
+
+export async function deleteCustomDashboard(id: string): Promise<void> {
+  await observabilityClient.deleteCustomDashboard(create(DeleteCustomDashboardRequestSchema, { id }))
+}
+
+export type { MetricsDashboard, MetricsTimeSeries, TraceSession, TraceUser, CustomDashboard, DashboardWidget }

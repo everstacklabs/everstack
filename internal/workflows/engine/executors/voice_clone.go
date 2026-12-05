@@ -17,7 +17,6 @@ import (
 // VoiceCloneExecutor handles voice cloning nodes — clones a voice from reference
 // audio and synthesizes speech with the cloned voice.
 type VoiceCloneExecutor struct {
-	Registry       *gw.Registry
 	VoiceCloneRepo voice_clone.Repository
 	StorageServer  *storagesvc.Server
 }
@@ -25,15 +24,20 @@ type VoiceCloneExecutor struct {
 func (e *VoiceCloneExecutor) NodeType() string { return "voiceClone" }
 
 func (e *VoiceCloneExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec *engine.ExecutionContext) engine.NodeResult {
+	registry, _, err := ec.Gateway.ProvidersForContext(ctx)
+	if err != nil {
+		return engine.NodeResult{Error: err}
+	}
+
 	// Route to the configured provider (default: qwen for voice cloning).
 	providerName := node.GetConfigString("provider")
 	if providerName == "" {
 		providerName = "qwen"
 	}
-	provider, ok := e.Registry.GetAudioProvider(providerName)
+	provider, ok := registry.GetAudioProvider(providerName)
 	if !ok {
 		// Fall back to scanning all providers.
-		provider, providerName, ok = e.Registry.FindAudioProvider()
+		provider, providerName, ok = registry.FindAudioProvider()
 		if !ok {
 			return engine.NodeResult{Error: fmt.Errorf("voiceClone: no audio provider available")}
 		}

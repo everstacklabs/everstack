@@ -76,7 +76,7 @@ func (s *Server) SearchModels(ctx context.Context, req *connect.Request[provider
 		providerConfig, err := s.providerRepo.GetForOrg(ctx, tenantID, req.Msg.ProviderName)
 		if err == nil {
 			// Provider config exists, use its API key
-			apiKey = providerConfig.APIKeyEncrypted // TODO: Decrypt this
+			apiKey = providerConfig.APIKeyEncrypted // The repository returns decrypted runtime credentials.
 
 			// If no API key in config, try to get from API keys table
 			if apiKey == "" && s.apiKeyRepo != nil {

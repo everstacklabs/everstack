@@ -266,6 +266,144 @@ var _ interface {
 	ErrorName() string
 } = CreateSandboxRequestValidationError{}
 
+// Validate checks the field values on CreateAssignedSandboxRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *CreateAssignedSandboxRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on CreateAssignedSandboxRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// CreateAssignedSandboxRequestMultiError, or nil if none found.
+func (m *CreateAssignedSandboxRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *CreateAssignedSandboxRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	if all {
+		switch v := interface{}(m.GetConfig()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, CreateAssignedSandboxRequestValidationError{
+					field:  "Config",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, CreateAssignedSandboxRequestValidationError{
+					field:  "Config",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetConfig()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return CreateAssignedSandboxRequestValidationError{
+				field:  "Config",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for ExpectedNode
+
+	// no validation rules for AllocationId
+
+	if len(errors) > 0 {
+		return CreateAssignedSandboxRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// CreateAssignedSandboxRequestMultiError is an error wrapping multiple
+// validation errors returned by CreateAssignedSandboxRequest.ValidateAll() if
+// the designated constraints aren't met.
+type CreateAssignedSandboxRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m CreateAssignedSandboxRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m CreateAssignedSandboxRequestMultiError) AllErrors() []error { return m }
+
+// CreateAssignedSandboxRequestValidationError is the validation error returned
+// by CreateAssignedSandboxRequest.Validate if the designated constraints
+// aren't met.
+type CreateAssignedSandboxRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e CreateAssignedSandboxRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e CreateAssignedSandboxRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e CreateAssignedSandboxRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e CreateAssignedSandboxRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e CreateAssignedSandboxRequestValidationError) ErrorName() string {
+	return "CreateAssignedSandboxRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e CreateAssignedSandboxRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sCreateAssignedSandboxRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = CreateAssignedSandboxRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = CreateAssignedSandboxRequestValidationError{}
+
 // Validate checks the field values on SandboxConfig with the rules defined in
 // the proto definition for this message. If any rules are violated, the first
 // error encountered is returned, or nil if there are no violations.
@@ -313,6 +451,10 @@ func (m *SandboxConfig) validate(all bool) error {
 	// no validation rules for AgentId
 
 	// no validation rules for SshEnabled
+
+	// no validation rules for OwnerRunId
+
+	// no validation rules for ProvisioningOperationId
 
 	if len(errors) > 0 {
 		return SandboxConfigMultiError(errors)
@@ -431,6 +573,10 @@ func (m *SandboxInstance) validate(all bool) error {
 	// no validation rules for Name
 
 	// no validation rules for AgentHealthy
+
+	// no validation rules for OwnerRunId
+
+	// no validation rules for TenantId
 
 	if len(errors) > 0 {
 		return SandboxInstanceMultiError(errors)
@@ -4600,6 +4746,276 @@ var _ interface {
 	ErrorName() string
 } = SnapshotChunkValidationError{}
 
+// Validate checks the field values on ReviveChunk with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *ReviveChunk) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ReviveChunk with the rules defined in
+// the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in ReviveChunkMultiError, or
+// nil if none found.
+func (m *ReviveChunk) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ReviveChunk) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetAssignment()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ReviveChunkValidationError{
+					field:  "Assignment",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ReviveChunkValidationError{
+					field:  "Assignment",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetAssignment()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ReviveChunkValidationError{
+				field:  "Assignment",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for Data
+
+	// no validation rules for ProbeToken
+
+	// no validation rules for ArchiveSize
+
+	if len(errors) > 0 {
+		return ReviveChunkMultiError(errors)
+	}
+
+	return nil
+}
+
+// ReviveChunkMultiError is an error wrapping multiple validation errors
+// returned by ReviveChunk.ValidateAll() if the designated constraints aren't met.
+type ReviveChunkMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ReviveChunkMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ReviveChunkMultiError) AllErrors() []error { return m }
+
+// ReviveChunkValidationError is the validation error returned by
+// ReviveChunk.Validate if the designated constraints aren't met.
+type ReviveChunkValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ReviveChunkValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ReviveChunkValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ReviveChunkValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ReviveChunkValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ReviveChunkValidationError) ErrorName() string { return "ReviveChunkValidationError" }
+
+// Error satisfies the builtin error interface
+func (e ReviveChunkValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sReviveChunk.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ReviveChunkValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ReviveChunkValidationError{}
+
+// Validate checks the field values on ReviveResult with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *ReviveResult) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ReviveResult with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in ReviveResultMultiError, or
+// nil if none found.
+func (m *ReviveResult) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ReviveResult) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetInstance()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ReviveResultValidationError{
+					field:  "Instance",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ReviveResultValidationError{
+					field:  "Instance",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetInstance()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ReviveResultValidationError{
+				field:  "Instance",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for ReadyUnixNano
+
+	// no validation rules for CpuLimit
+
+	// no validation rules for MemoryMb
+
+	// no validation rules for ProbeToken
+
+	if len(errors) > 0 {
+		return ReviveResultMultiError(errors)
+	}
+
+	return nil
+}
+
+// ReviveResultMultiError is an error wrapping multiple validation errors
+// returned by ReviveResult.ValidateAll() if the designated constraints aren't met.
+type ReviveResultMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ReviveResultMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ReviveResultMultiError) AllErrors() []error { return m }
+
+// ReviveResultValidationError is the validation error returned by
+// ReviveResult.Validate if the designated constraints aren't met.
+type ReviveResultValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ReviveResultValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ReviveResultValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ReviveResultValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ReviveResultValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ReviveResultValidationError) ErrorName() string { return "ReviveResultValidationError" }
+
+// Error satisfies the builtin error interface
+func (e ReviveResultValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sReviveResult.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ReviveResultValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ReviveResultValidationError{}
+
 // Validate checks the field values on RestoreChunk with the rules defined in
 // the proto definition for this message. If any rules are violated, the first
 // error encountered is returned, or nil if there are no violations.
@@ -4844,6 +5260,10 @@ func (m *NodeInfoResponse) validate(all bool) error {
 	// no validation rules for MaxTotal
 
 	// no validation rules for TimestampUnix
+
+	// no validation rules for AssignedCreate
+
+	// no validation rules for AssignedRevive
 
 	if len(errors) > 0 {
 		return NodeInfoResponseMultiError(errors)
@@ -5146,3 +5566,391 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = ReportRootfsReferencesRequestValidationError{}
+
+// Validate checks the field values on ForkFilesystemRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ForkFilesystemRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ForkFilesystemRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ForkFilesystemRequestMultiError, or nil if none found.
+func (m *ForkFilesystemRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ForkFilesystemRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SourceSandboxId
+
+	// no validation rules for SourceRunId
+
+	// no validation rules for ChildSandboxId
+
+	if all {
+		switch v := interface{}(m.GetConfig()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ForkFilesystemRequestValidationError{
+					field:  "Config",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ForkFilesystemRequestValidationError{
+					field:  "Config",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetConfig()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ForkFilesystemRequestValidationError{
+				field:  "Config",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for RequireReflink
+
+	if len(errors) > 0 {
+		return ForkFilesystemRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ForkFilesystemRequestMultiError is an error wrapping multiple validation
+// errors returned by ForkFilesystemRequest.ValidateAll() if the designated
+// constraints aren't met.
+type ForkFilesystemRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ForkFilesystemRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ForkFilesystemRequestMultiError) AllErrors() []error { return m }
+
+// ForkFilesystemRequestValidationError is the validation error returned by
+// ForkFilesystemRequest.Validate if the designated constraints aren't met.
+type ForkFilesystemRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ForkFilesystemRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ForkFilesystemRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ForkFilesystemRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ForkFilesystemRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ForkFilesystemRequestValidationError) ErrorName() string {
+	return "ForkFilesystemRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ForkFilesystemRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sForkFilesystemRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ForkFilesystemRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ForkFilesystemRequestValidationError{}
+
+// Validate checks the field values on ExportFilesystemRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ExportFilesystemRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ExportFilesystemRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ExportFilesystemRequestMultiError, or nil if none found.
+func (m *ExportFilesystemRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ExportFilesystemRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SandboxId
+
+	// no validation rules for TenantId
+
+	// no validation rules for SourceRunId
+
+	// no validation rules for MaxBytes
+
+	if len(errors) > 0 {
+		return ExportFilesystemRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ExportFilesystemRequestMultiError is an error wrapping multiple validation
+// errors returned by ExportFilesystemRequest.ValidateAll() if the designated
+// constraints aren't met.
+type ExportFilesystemRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ExportFilesystemRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ExportFilesystemRequestMultiError) AllErrors() []error { return m }
+
+// ExportFilesystemRequestValidationError is the validation error returned by
+// ExportFilesystemRequest.Validate if the designated constraints aren't met.
+type ExportFilesystemRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ExportFilesystemRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ExportFilesystemRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ExportFilesystemRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ExportFilesystemRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ExportFilesystemRequestValidationError) ErrorName() string {
+	return "ExportFilesystemRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ExportFilesystemRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sExportFilesystemRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ExportFilesystemRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ExportFilesystemRequestValidationError{}
+
+// Validate checks the field values on ImportFilesystemChunk with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ImportFilesystemChunk) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ImportFilesystemChunk with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ImportFilesystemChunkMultiError, or nil if none found.
+func (m *ImportFilesystemChunk) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ImportFilesystemChunk) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SandboxId
+
+	if all {
+		switch v := interface{}(m.GetConfig()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ImportFilesystemChunkValidationError{
+					field:  "Config",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ImportFilesystemChunkValidationError{
+					field:  "Config",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetConfig()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ImportFilesystemChunkValidationError{
+				field:  "Config",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for SizeBytes
+
+	// no validation rules for Sha256
+
+	// no validation rules for Data
+
+	if len(errors) > 0 {
+		return ImportFilesystemChunkMultiError(errors)
+	}
+
+	return nil
+}
+
+// ImportFilesystemChunkMultiError is an error wrapping multiple validation
+// errors returned by ImportFilesystemChunk.ValidateAll() if the designated
+// constraints aren't met.
+type ImportFilesystemChunkMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ImportFilesystemChunkMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ImportFilesystemChunkMultiError) AllErrors() []error { return m }
+
+// ImportFilesystemChunkValidationError is the validation error returned by
+// ImportFilesystemChunk.Validate if the designated constraints aren't met.
+type ImportFilesystemChunkValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ImportFilesystemChunkValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ImportFilesystemChunkValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ImportFilesystemChunkValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ImportFilesystemChunkValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ImportFilesystemChunkValidationError) ErrorName() string {
+	return "ImportFilesystemChunkValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ImportFilesystemChunkValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sImportFilesystemChunk.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ImportFilesystemChunkValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ImportFilesystemChunkValidationError{}

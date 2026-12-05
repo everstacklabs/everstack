@@ -23,22 +23,31 @@ Synchronous:
 ```python
 from everstack import Everstack
 
-client = Everstack(api_key="pk_...")
+client = Everstack(
+    api_key="pk_...",
+    base_url="https://{instance}.{region}.everstack.ai",
+)
 ```
+
+With `EVERSTACK_API_KEY` and `EVERSTACK_BASE_URL` set in the environment, `Everstack()` needs no arguments. There is no built-in default gateway: the constructor raises `ValueError` if no base URL is configured.
+
 
 Asynchronous:
 
 ```python
 from everstack import AsyncEverstack
 
-async with AsyncEverstack(api_key="pk_...") as client:
+async with AsyncEverstack(
+    api_key="pk_...",
+    base_url="https://{instance}.{region}.everstack.ai",
+) as client:
     response = await client.chat.completions.create(...)
 ```
 
 Both clients accept the same options:
 
-- `api_key` (required) -- authentication token
-- `base_url` -- gateway URL (defaults to `https://{instance}.{region}.everstack.ai`)
+- `api_key` -- authentication token (defaults to `EVERSTACK_API_KEY`)
+- `base_url` -- your gateway URL, e.g. `https://{instance}.{region}.everstack.ai` or your self-hosted host (defaults to `EVERSTACK_BASE_URL`; required)
 - `provider` -- default provider for routing (e.g., `"@openai"`)
 - `org_id` -- organization ID for multi-tenant setups
 - `user_id` -- user ID for tracking

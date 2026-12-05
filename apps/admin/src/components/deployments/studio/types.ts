@@ -16,6 +16,8 @@ export type StudioNodeType =
   | 'httpRequest'
   | 'webhook'
   | 'ifElse'
+  | 'state'
+  | 'notify'
   | 'memory'
   | 'response'
   | 'tts'
@@ -162,6 +164,21 @@ export interface IfElseConfig {
   conditionExpression: string
 }
 
+export interface StateConfig {
+  operation: 'get' | 'set' | 'detect_change'
+  key: string
+  value: string
+  normalize: 'text' | 'raw'
+}
+
+export interface NotifyConfig {
+  target: 'channel' | 'webhook'
+  channelConfigId: string
+  channelRef: string
+  webhookUrl: string
+  message: string
+}
+
 export interface MemoryConfig {
   operation: 'store' | 'query'
   collection: string
@@ -237,6 +254,8 @@ export type NodeConfig =
   | HttpRequestConfig
   | WebhookConfig
   | IfElseConfig
+  | StateConfig
+  | NotifyConfig
   | MemoryConfig
   | TTSConfig
   | STTConfig

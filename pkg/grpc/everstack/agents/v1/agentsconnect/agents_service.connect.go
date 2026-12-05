@@ -84,6 +84,33 @@ const (
 	// AgentsServiceListReviewsProcedure is the fully-qualified name of the AgentsService's ListReviews
 	// RPC.
 	AgentsServiceListReviewsProcedure = "/everstack.agents.v1.AgentsService/ListReviews"
+	// AgentsServiceForkSandboxProcedure is the fully-qualified name of the AgentsService's ForkSandbox
+	// RPC.
+	AgentsServiceForkSandboxProcedure = "/everstack.agents.v1.AgentsService/ForkSandbox"
+	// AgentsServiceCaptureSandboxCheckpointProcedure is the fully-qualified name of the AgentsService's
+	// CaptureSandboxCheckpoint RPC.
+	AgentsServiceCaptureSandboxCheckpointProcedure = "/everstack.agents.v1.AgentsService/CaptureSandboxCheckpoint"
+	// AgentsServiceGetSandboxRecoveryOperationProcedure is the fully-qualified name of the
+	// AgentsService's GetSandboxRecoveryOperation RPC.
+	AgentsServiceGetSandboxRecoveryOperationProcedure = "/everstack.agents.v1.AgentsService/GetSandboxRecoveryOperation"
+	// AgentsServiceListSandboxCheckpointsProcedure is the fully-qualified name of the AgentsService's
+	// ListSandboxCheckpoints RPC.
+	AgentsServiceListSandboxCheckpointsProcedure = "/everstack.agents.v1.AgentsService/ListSandboxCheckpoints"
+	// AgentsServiceDeleteSandboxCheckpointProcedure is the fully-qualified name of the AgentsService's
+	// DeleteSandboxCheckpoint RPC.
+	AgentsServiceDeleteSandboxCheckpointProcedure = "/everstack.agents.v1.AgentsService/DeleteSandboxCheckpoint"
+	// AgentsServiceRestoreSandboxCheckpointProcedure is the fully-qualified name of the AgentsService's
+	// RestoreSandboxCheckpoint RPC.
+	AgentsServiceRestoreSandboxCheckpointProcedure = "/everstack.agents.v1.AgentsService/RestoreSandboxCheckpoint"
+	// AgentsServiceGetSandboxBackupSettingsProcedure is the fully-qualified name of the AgentsService's
+	// GetSandboxBackupSettings RPC.
+	AgentsServiceGetSandboxBackupSettingsProcedure = "/everstack.agents.v1.AgentsService/GetSandboxBackupSettings"
+	// AgentsServiceUpdateSandboxBackupPolicyProcedure is the fully-qualified name of the
+	// AgentsService's UpdateSandboxBackupPolicy RPC.
+	AgentsServiceUpdateSandboxBackupPolicyProcedure = "/everstack.agents.v1.AgentsService/UpdateSandboxBackupPolicy"
+	// AgentsServiceEstimateSandboxRecoveryCostProcedure is the fully-qualified name of the
+	// AgentsService's EstimateSandboxRecoveryCost RPC.
+	AgentsServiceEstimateSandboxRecoveryCostProcedure = "/everstack.agents.v1.AgentsService/EstimateSandboxRecoveryCost"
 	// AgentsServiceCreateSandboxProcedure is the fully-qualified name of the AgentsService's
 	// CreateSandbox RPC.
 	AgentsServiceCreateSandboxProcedure = "/everstack.agents.v1.AgentsService/CreateSandbox"
@@ -108,6 +135,9 @@ const (
 	// AgentsServiceRecreateSandboxProcedure is the fully-qualified name of the AgentsService's
 	// RecreateSandbox RPC.
 	AgentsServiceRecreateSandboxProcedure = "/everstack.agents.v1.AgentsService/RecreateSandbox"
+	// AgentsServiceListSandboxMachinesProcedure is the fully-qualified name of the AgentsService's
+	// ListSandboxMachines RPC.
+	AgentsServiceListSandboxMachinesProcedure = "/everstack.agents.v1.AgentsService/ListSandboxMachines"
 	// AgentsServiceListSandboxTemplatesProcedure is the fully-qualified name of the AgentsService's
 	// ListSandboxTemplates RPC.
 	AgentsServiceListSandboxTemplatesProcedure = "/everstack.agents.v1.AgentsService/ListSandboxTemplates"
@@ -289,6 +319,9 @@ const (
 	// AgentsServiceListAgentTriggersProcedure is the fully-qualified name of the AgentsService's
 	// ListAgentTriggers RPC.
 	AgentsServiceListAgentTriggersProcedure = "/everstack.agents.v1.AgentsService/ListAgentTriggers"
+	// AgentsServiceListWorkflowTriggersProcedure is the fully-qualified name of the AgentsService's
+	// ListWorkflowTriggers RPC.
+	AgentsServiceListWorkflowTriggersProcedure = "/everstack.agents.v1.AgentsService/ListWorkflowTriggers"
 	// AgentsServiceGetAgentTriggerProcedure is the fully-qualified name of the AgentsService's
 	// GetAgentTrigger RPC.
 	AgentsServiceGetAgentTriggerProcedure = "/everstack.agents.v1.AgentsService/GetAgentTrigger"
@@ -418,6 +451,15 @@ type AgentsServiceClient interface {
 	GetReview(context.Context, *connect.Request[v1.GetReviewRequest]) (*connect.Response[v1.GetReviewResponse], error)
 	ListReviews(context.Context, *connect.Request[v1.ListReviewsRequest]) (*connect.Response[v1.ListReviewsResponse], error)
 	// Sandbox Management
+	ForkSandbox(context.Context, *connect.Request[v1.ForkSandboxRequest]) (*connect.Response[v1.ForkSandboxResponse], error)
+	CaptureSandboxCheckpoint(context.Context, *connect.Request[v1.CaptureSandboxCheckpointRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error)
+	GetSandboxRecoveryOperation(context.Context, *connect.Request[v1.GetSandboxRecoveryOperationRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error)
+	ListSandboxCheckpoints(context.Context, *connect.Request[v1.ListSandboxCheckpointsRequest]) (*connect.Response[v1.ListSandboxCheckpointsResponse], error)
+	DeleteSandboxCheckpoint(context.Context, *connect.Request[v1.DeleteSandboxCheckpointRequest]) (*connect.Response[v1.DeleteSandboxCheckpointResponse], error)
+	RestoreSandboxCheckpoint(context.Context, *connect.Request[v1.RestoreSandboxCheckpointRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error)
+	GetSandboxBackupSettings(context.Context, *connect.Request[v1.GetSandboxBackupSettingsRequest]) (*connect.Response[v1.SandboxBackupSettings], error)
+	UpdateSandboxBackupPolicy(context.Context, *connect.Request[v1.UpdateSandboxBackupPolicyRequest]) (*connect.Response[v1.SandboxBackupSettings], error)
+	EstimateSandboxRecoveryCost(context.Context, *connect.Request[v1.EstimateSandboxRecoveryCostRequest]) (*connect.Response[v1.EstimateSandboxRecoveryCostResponse], error)
 	CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error)
 	GetSandboxOverview(context.Context, *connect.Request[v1.GetSandboxOverviewRequest]) (*connect.Response[v1.GetSandboxOverviewResponse], error)
 	ListSandboxInstances(context.Context, *connect.Request[v1.ListSandboxInstancesRequest]) (*connect.Response[v1.ListSandboxInstancesResponse], error)
@@ -426,6 +468,7 @@ type AgentsServiceClient interface {
 	ListSandboxExecutions(context.Context, *connect.Request[v1.ListSandboxExecutionsRequest]) (*connect.Response[v1.ListSandboxExecutionsResponse], error)
 	GetSandboxStats(context.Context, *connect.Request[v1.GetSandboxStatsRequest]) (*connect.Response[v1.GetSandboxStatsResponse], error)
 	RecreateSandbox(context.Context, *connect.Request[v1.RecreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error)
+	ListSandboxMachines(context.Context, *connect.Request[v1.ListSandboxMachinesRequest]) (*connect.Response[v1.ListSandboxMachinesResponse], error)
 	// Sandbox Templates (read-only catalog)
 	ListSandboxTemplates(context.Context, *connect.Request[v1.ListSandboxTemplatesRequest]) (*connect.Response[v1.ListSandboxTemplatesResponse], error)
 	GetSandboxTemplate(context.Context, *connect.Request[v1.GetSandboxTemplateRequest]) (*connect.Response[v1.GetSandboxTemplateResponse], error)
@@ -498,6 +541,7 @@ type AgentsServiceClient interface {
 	ListDeploymentInvocations(context.Context, *connect.Request[v1.ListDeploymentInvocationsRequest]) (*connect.Response[v1.ListDeploymentInvocationsResponse], error)
 	CreateAgentTrigger(context.Context, *connect.Request[v1.CreateAgentTriggerRequest]) (*connect.Response[v1.CreateAgentTriggerResponse], error)
 	ListAgentTriggers(context.Context, *connect.Request[v1.ListAgentTriggersRequest]) (*connect.Response[v1.ListAgentTriggersResponse], error)
+	ListWorkflowTriggers(context.Context, *connect.Request[v1.ListWorkflowTriggersRequest]) (*connect.Response[v1.ListWorkflowTriggersResponse], error)
 	GetAgentTrigger(context.Context, *connect.Request[v1.GetAgentTriggerRequest]) (*connect.Response[v1.GetAgentTriggerResponse], error)
 	UpdateAgentTrigger(context.Context, *connect.Request[v1.UpdateAgentTriggerRequest]) (*connect.Response[v1.UpdateAgentTriggerResponse], error)
 	DeleteAgentTrigger(context.Context, *connect.Request[v1.DeleteAgentTriggerRequest]) (*connect.Response[v1.DeleteAgentTriggerResponse], error)
@@ -669,6 +713,60 @@ func NewAgentsServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(agentsServiceMethods.ByName("ListReviews")),
 			connect.WithClientOptions(opts...),
 		),
+		forkSandbox: connect.NewClient[v1.ForkSandboxRequest, v1.ForkSandboxResponse](
+			httpClient,
+			baseURL+AgentsServiceForkSandboxProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("ForkSandbox")),
+			connect.WithClientOptions(opts...),
+		),
+		captureSandboxCheckpoint: connect.NewClient[v1.CaptureSandboxCheckpointRequest, v1.SandboxRecoveryOperation](
+			httpClient,
+			baseURL+AgentsServiceCaptureSandboxCheckpointProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("CaptureSandboxCheckpoint")),
+			connect.WithClientOptions(opts...),
+		),
+		getSandboxRecoveryOperation: connect.NewClient[v1.GetSandboxRecoveryOperationRequest, v1.SandboxRecoveryOperation](
+			httpClient,
+			baseURL+AgentsServiceGetSandboxRecoveryOperationProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("GetSandboxRecoveryOperation")),
+			connect.WithClientOptions(opts...),
+		),
+		listSandboxCheckpoints: connect.NewClient[v1.ListSandboxCheckpointsRequest, v1.ListSandboxCheckpointsResponse](
+			httpClient,
+			baseURL+AgentsServiceListSandboxCheckpointsProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("ListSandboxCheckpoints")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteSandboxCheckpoint: connect.NewClient[v1.DeleteSandboxCheckpointRequest, v1.DeleteSandboxCheckpointResponse](
+			httpClient,
+			baseURL+AgentsServiceDeleteSandboxCheckpointProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("DeleteSandboxCheckpoint")),
+			connect.WithClientOptions(opts...),
+		),
+		restoreSandboxCheckpoint: connect.NewClient[v1.RestoreSandboxCheckpointRequest, v1.SandboxRecoveryOperation](
+			httpClient,
+			baseURL+AgentsServiceRestoreSandboxCheckpointProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("RestoreSandboxCheckpoint")),
+			connect.WithClientOptions(opts...),
+		),
+		getSandboxBackupSettings: connect.NewClient[v1.GetSandboxBackupSettingsRequest, v1.SandboxBackupSettings](
+			httpClient,
+			baseURL+AgentsServiceGetSandboxBackupSettingsProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("GetSandboxBackupSettings")),
+			connect.WithClientOptions(opts...),
+		),
+		updateSandboxBackupPolicy: connect.NewClient[v1.UpdateSandboxBackupPolicyRequest, v1.SandboxBackupSettings](
+			httpClient,
+			baseURL+AgentsServiceUpdateSandboxBackupPolicyProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("UpdateSandboxBackupPolicy")),
+			connect.WithClientOptions(opts...),
+		),
+		estimateSandboxRecoveryCost: connect.NewClient[v1.EstimateSandboxRecoveryCostRequest, v1.EstimateSandboxRecoveryCostResponse](
+			httpClient,
+			baseURL+AgentsServiceEstimateSandboxRecoveryCostProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("EstimateSandboxRecoveryCost")),
+			connect.WithClientOptions(opts...),
+		),
 		createSandbox: connect.NewClient[v1.CreateSandboxRequest, v1.CreateSandboxResponse](
 			httpClient,
 			baseURL+AgentsServiceCreateSandboxProcedure,
@@ -715,6 +813,12 @@ func NewAgentsServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			httpClient,
 			baseURL+AgentsServiceRecreateSandboxProcedure,
 			connect.WithSchema(agentsServiceMethods.ByName("RecreateSandbox")),
+			connect.WithClientOptions(opts...),
+		),
+		listSandboxMachines: connect.NewClient[v1.ListSandboxMachinesRequest, v1.ListSandboxMachinesResponse](
+			httpClient,
+			baseURL+AgentsServiceListSandboxMachinesProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("ListSandboxMachines")),
 			connect.WithClientOptions(opts...),
 		),
 		listSandboxTemplates: connect.NewClient[v1.ListSandboxTemplatesRequest, v1.ListSandboxTemplatesResponse](
@@ -1083,6 +1187,12 @@ func NewAgentsServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(agentsServiceMethods.ByName("ListAgentTriggers")),
 			connect.WithClientOptions(opts...),
 		),
+		listWorkflowTriggers: connect.NewClient[v1.ListWorkflowTriggersRequest, v1.ListWorkflowTriggersResponse](
+			httpClient,
+			baseURL+AgentsServiceListWorkflowTriggersProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("ListWorkflowTriggers")),
+			connect.WithClientOptions(opts...),
+		),
 		getAgentTrigger: connect.NewClient[v1.GetAgentTriggerRequest, v1.GetAgentTriggerResponse](
 			httpClient,
 			baseURL+AgentsServiceGetAgentTriggerProcedure,
@@ -1292,127 +1402,138 @@ func NewAgentsServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // agentsServiceClient implements AgentsServiceClient.
 type agentsServiceClient struct {
-	createAgent                *connect.Client[v1.CreateAgentRequest, v1.CreateAgentResponse]
-	getAgent                   *connect.Client[v1.GetAgentRequest, v1.GetAgentResponse]
-	listAgents                 *connect.Client[v1.ListAgentsRequest, v1.ListAgentsResponse]
-	updateAgent                *connect.Client[v1.UpdateAgentRequest, v1.UpdateAgentResponse]
-	deleteAgent                *connect.Client[v1.DeleteAgentRequest, v1.DeleteAgentResponse]
-	importAgentFromOpencode    *connect.Client[v1.ImportAgentFromOpencodeRequest, v1.ImportAgentFromOpencodeResponse]
-	exportAgentToOpencode      *connect.Client[v1.ExportAgentToOpencodeRequest, v1.ExportAgentToOpencodeResponse]
-	createSession              *connect.Client[v1.CreateSessionRequest, v1.CreateSessionResponse]
-	getSession                 *connect.Client[v1.GetSessionRequest, v1.GetSessionResponse]
-	listSessions               *connect.Client[v1.ListSessionsRequest, v1.ListSessionsResponse]
-	runTurn                    *connect.Client[v1.RunTurnRequest, v1.RunTurnResponse]
-	cancelSession              *connect.Client[v1.CancelSessionRequest, v1.CancelSessionResponse]
-	completeSession            *connect.Client[v1.CompleteSessionRequest, v1.CompleteSessionResponse]
-	runTurnStream              *connect.Client[v1.RunTurnStreamRequest, v1.AgentEvent]
-	steerSession               *connect.Client[v1.SteerSessionRequest, v1.SteerSessionResponse]
-	submitReview               *connect.Client[v1.SubmitReviewRequest, v1.SubmitReviewResponse]
-	getReview                  *connect.Client[v1.GetReviewRequest, v1.GetReviewResponse]
-	listReviews                *connect.Client[v1.ListReviewsRequest, v1.ListReviewsResponse]
-	createSandbox              *connect.Client[v1.CreateSandboxRequest, v1.CreateSandboxResponse]
-	getSandboxOverview         *connect.Client[v1.GetSandboxOverviewRequest, v1.GetSandboxOverviewResponse]
-	listSandboxInstances       *connect.Client[v1.ListSandboxInstancesRequest, v1.ListSandboxInstancesResponse]
-	getSandboxInstance         *connect.Client[v1.GetSandboxInstanceRequest, v1.GetSandboxInstanceResponse]
-	destroySandbox             *connect.Client[v1.DestroySandboxRequest, v1.DestroySandboxResponse]
-	listSandboxExecutions      *connect.Client[v1.ListSandboxExecutionsRequest, v1.ListSandboxExecutionsResponse]
-	getSandboxStats            *connect.Client[v1.GetSandboxStatsRequest, v1.GetSandboxStatsResponse]
-	recreateSandbox            *connect.Client[v1.RecreateSandboxRequest, v1.CreateSandboxResponse]
-	listSandboxTemplates       *connect.Client[v1.ListSandboxTemplatesRequest, v1.ListSandboxTemplatesResponse]
-	getSandboxTemplate         *connect.Client[v1.GetSandboxTemplateRequest, v1.GetSandboxTemplateResponse]
-	getSpawnTree               *connect.Client[v1.GetSpawnTreeRequest, v1.GetSpawnTreeResponse]
-	listSpawnNodes             *connect.Client[v1.ListSpawnNodesRequest, v1.ListSpawnNodesResponse]
-	listSandboxEvents          *connect.Client[v1.ListSandboxEventsRequest, v1.ListSandboxEventsResponse]
-	exposePort                 *connect.Client[v1.ExposePortRequest, v1.ExposePortResponse]
-	unexposePort               *connect.Client[v1.UnexposePortRequest, v1.UnexposePortResponse]
-	listExposedPorts           *connect.Client[v1.ListExposedPortsRequest, v1.ListExposedPortsResponse]
-	detectListeningPorts       *connect.Client[v1.DetectListeningPortsRequest, v1.DetectListeningPortsResponse]
-	createCron                 *connect.Client[v1.CreateCronRequest, v1.CreateCronResponse]
-	updateCron                 *connect.Client[v1.UpdateCronRequest, v1.UpdateCronResponse]
-	deleteCron                 *connect.Client[v1.DeleteCronRequest, v1.DeleteCronResponse]
-	listCrons                  *connect.Client[v1.ListCronsRequest, v1.ListCronsResponse]
-	createWebhook              *connect.Client[v1.CreateWebhookRequest, v1.CreateWebhookResponse]
-	deleteWebhook              *connect.Client[v1.DeleteWebhookRequest, v1.DeleteWebhookResponse]
-	listWebhooks               *connect.Client[v1.ListWebhooksRequest, v1.ListWebhooksResponse]
-	listTriggers               *connect.Client[v1.ListTriggersRequest, v1.ListTriggersResponse]
-	setupMemory                *connect.Client[v1.SetupMemoryRequest, v1.SetupMemoryResponse]
-	listGitHubInstallations    *connect.Client[v1.ListGitHubInstallationsRequest, v1.ListGitHubInstallationsResponse]
-	removeGitHubInstallation   *connect.Client[v1.RemoveGitHubInstallationRequest, v1.RemoveGitHubInstallationResponse]
-	linkGitHubInstallation     *connect.Client[v1.LinkGitHubInstallationRequest, v1.LinkGitHubInstallationResponse]
-	listGitHubRepositories     *connect.Client[v1.ListGitHubRepositoriesRequest, v1.ListGitHubRepositoriesResponse]
-	listGitHubBranches         *connect.Client[v1.ListGitHubBranchesRequest, v1.ListGitHubBranchesResponse]
-	stopSandbox                *connect.Client[v1.StopSandboxRequest, v1.StopSandboxResponse]
-	reviveSandbox              *connect.Client[v1.ReviveSandboxRequest, v1.ReviveSandboxResponse]
-	terminateSandbox           *connect.Client[v1.TerminateSandboxRequest, v1.TerminateSandboxResponse]
-	updateSandboxAutoIntervals *connect.Client[v1.UpdateSandboxAutoIntervalsRequest, v1.UpdateSandboxAutoIntervalsResponse]
-	addSSHKey                  *connect.Client[v1.AddSSHKeyRequest, v1.AddSSHKeyResponse]
-	listSSHKeys                *connect.Client[v1.ListSSHKeysRequest, v1.ListSSHKeysResponse]
-	deleteSSHKey               *connect.Client[v1.DeleteSSHKeyRequest, v1.DeleteSSHKeyResponse]
-	grantSandboxSSHAccess      *connect.Client[v1.GrantSandboxSSHAccessRequest, v1.GrantSandboxSSHAccessResponse]
-	revokeSandboxSSHAccess     *connect.Client[v1.RevokeSandboxSSHAccessRequest, v1.RevokeSandboxSSHAccessResponse]
-	getSandboxSSHInfo          *connect.Client[v1.GetSandboxSSHInfoRequest, v1.GetSandboxSSHInfoResponse]
-	createSandboxSSHToken      *connect.Client[v1.CreateSandboxSSHTokenRequest, v1.CreateSandboxSSHTokenResponse]
-	listSandboxSSHTokens       *connect.Client[v1.ListSandboxSSHTokensRequest, v1.ListSandboxSSHTokensResponse]
-	revokeSandboxSSHToken      *connect.Client[v1.RevokeSandboxSSHTokenRequest, v1.RevokeSandboxSSHTokenResponse]
-	getSandboxPreviewUrl       *connect.Client[v1.GetSandboxPreviewUrlRequest, v1.GetSandboxPreviewUrlResponse]
-	resizeSandbox              *connect.Client[v1.ResizeSandboxRequest, v1.ResizeSandboxResponse]
-	contentSearch              *connect.Client[v1.ContentSearchRequest, v1.ContentSearchResponse]
-	globalReplace              *connect.Client[v1.GlobalReplaceRequest, v1.GlobalReplaceResponse]
-	sandboxLSP                 *connect.Client[v1.SandboxLSPRequest, v1.SandboxLSPResponse]
-	sandboxLSPInfo             *connect.Client[v1.SandboxLSPInfoRequest, v1.SandboxLSPInfoResponse]
-	sandboxMetricsHistory      *connect.Client[v1.SandboxMetricsHistoryRequest, v1.SandboxMetricsHistoryResponse]
-	sandboxMetricsBatch        *connect.Client[v1.SandboxMetricsBatchRequest, v1.SandboxMetricsBatchResponse]
-	computerUse                *connect.Client[v1.ComputerUseRequest, v1.ComputerUseResponse]
-	computerUseInfo            *connect.Client[v1.ComputerUseInfoRequest, v1.ComputerUseInfoResponse]
-	listAgentMemories          *connect.Client[v1.ListAgentMemoriesRequest, v1.ListAgentMemoriesResponse]
-	createAgentMemory          *connect.Client[v1.CreateAgentMemoryRequest, v1.CreateAgentMemoryResponse]
-	updateAgentMemory          *connect.Client[v1.UpdateAgentMemoryRequest, v1.UpdateAgentMemoryResponse]
-	deactivateAgentMemory      *connect.Client[v1.DeactivateAgentMemoryRequest, v1.DeactivateAgentMemoryResponse]
-	deleteAgentMemory          *connect.Client[v1.DeleteAgentMemoryRequest, v1.DeleteAgentMemoryResponse]
-	deployAgent                *connect.Client[v1.DeployAgentRequest, v1.DeployAgentResponse]
-	listDeployments            *connect.Client[v1.ListDeploymentsRequest, v1.ListDeploymentsResponse]
-	getDeployment              *connect.Client[v1.GetDeploymentRequest, v1.GetDeploymentResponse]
-	updateDeployment           *connect.Client[v1.UpdateDeploymentRequest, v1.UpdateDeploymentResponse]
-	createDeploymentKey        *connect.Client[v1.CreateDeploymentKeyRequest, v1.CreateDeploymentKeyResponse]
-	listDeploymentKeys         *connect.Client[v1.ListDeploymentKeysRequest, v1.ListDeploymentKeysResponse]
-	revokeDeploymentKey        *connect.Client[v1.RevokeDeploymentKeyRequest, v1.RevokeDeploymentKeyResponse]
-	listDeploymentInvocations  *connect.Client[v1.ListDeploymentInvocationsRequest, v1.ListDeploymentInvocationsResponse]
-	createAgentTrigger         *connect.Client[v1.CreateAgentTriggerRequest, v1.CreateAgentTriggerResponse]
-	listAgentTriggers          *connect.Client[v1.ListAgentTriggersRequest, v1.ListAgentTriggersResponse]
-	getAgentTrigger            *connect.Client[v1.GetAgentTriggerRequest, v1.GetAgentTriggerResponse]
-	updateAgentTrigger         *connect.Client[v1.UpdateAgentTriggerRequest, v1.UpdateAgentTriggerResponse]
-	deleteAgentTrigger         *connect.Client[v1.DeleteAgentTriggerRequest, v1.DeleteAgentTriggerResponse]
-	testAgentTrigger           *connect.Client[v1.TestAgentTriggerRequest, v1.TestAgentTriggerResponse]
-	listAgentTriggerExecutions *connect.Client[v1.ListAgentTriggerExecutionsRequest, v1.ListAgentTriggerExecutionsResponse]
-	provisionAgent             *connect.Client[v1.ProvisionAgentRequest, v1.ProvisionAgentResponse]
-	sleepAgent                 *connect.Client[v1.SleepAgentRequest, v1.SleepAgentResponse]
-	wakeAgent                  *connect.Client[v1.WakeAgentRequest, v1.WakeAgentResponse]
-	createAgentLink            *connect.Client[v1.CreateAgentLinkRequest, v1.CreateAgentLinkResponse]
-	listAgentLinks             *connect.Client[v1.ListAgentLinksRequest, v1.ListAgentLinksResponse]
-	deleteAgentLink            *connect.Client[v1.DeleteAgentLinkRequest, v1.DeleteAgentLinkResponse]
-	bindAgentChannel           *connect.Client[v1.BindAgentChannelRequest, v1.BindAgentChannelResponse]
-	unbindAgentChannel         *connect.Client[v1.UnbindAgentChannelRequest, v1.UnbindAgentChannelResponse]
-	listAgentChannelBindings   *connect.Client[v1.ListAgentChannelBindingsRequest, v1.ListAgentChannelBindingsResponse]
-	createTrooper              *connect.Client[v1.CreateTrooperRequest, v1.CreateTrooperResponse]
-	getTrooper                 *connect.Client[v1.GetTrooperRequest, v1.GetTrooperResponse]
-	listTroopers               *connect.Client[v1.ListTroopersRequest, v1.ListTroopersResponse]
-	updateTrooper              *connect.Client[v1.UpdateTrooperRequest, v1.UpdateTrooperResponse]
-	deleteTrooper              *connect.Client[v1.DeleteTrooperRequest, v1.DeleteTrooperResponse]
-	provisionTrooper           *connect.Client[v1.ProvisionTrooperRequest, v1.ProvisionTrooperResponse]
-	sleepTrooper               *connect.Client[v1.SleepTrooperRequest, v1.SleepTrooperResponse]
-	wakeTrooper                *connect.Client[v1.WakeTrooperRequest, v1.WakeTrooperResponse]
-	createTrooperLink          *connect.Client[v1.CreateTrooperLinkRequest, v1.CreateTrooperLinkResponse]
-	listTrooperLinks           *connect.Client[v1.ListTrooperLinksRequest, v1.ListTrooperLinksResponse]
-	deleteTrooperLink          *connect.Client[v1.DeleteTrooperLinkRequest, v1.DeleteTrooperLinkResponse]
-	bindChannelToTrooper       *connect.Client[v1.BindChannelToTrooperRequest, v1.BindChannelToTrooperResponse]
-	unbindChannelFromTrooper   *connect.Client[v1.UnbindChannelFromTrooperRequest, v1.UnbindChannelFromTrooperResponse]
-	listTrooperChannelBindings *connect.Client[v1.ListTrooperChannelBindingsRequest, v1.ListTrooperChannelBindingsResponse]
-	listSandboxVolumes         *connect.Client[v1.ListSandboxVolumesRequest, v1.ListSandboxVolumesResponse]
-	createSandboxVolume        *connect.Client[v1.CreateSandboxVolumeRequest, v1.CreateSandboxVolumeResponse]
-	deleteSandboxVolume        *connect.Client[v1.DeleteSandboxVolumeRequest, v1.DeleteSandboxVolumeResponse]
-	createAgentRevision        *connect.Client[v1.CreateAgentRevisionRequest, v1.CreateAgentRevisionResponse]
-	getActiveAgentRevision     *connect.Client[v1.GetActiveAgentRevisionRequest, v1.GetActiveAgentRevisionResponse]
-	getAgentRevision           *connect.Client[v1.GetAgentRevisionRequest, v1.GetAgentRevisionResponse]
+	createAgent                 *connect.Client[v1.CreateAgentRequest, v1.CreateAgentResponse]
+	getAgent                    *connect.Client[v1.GetAgentRequest, v1.GetAgentResponse]
+	listAgents                  *connect.Client[v1.ListAgentsRequest, v1.ListAgentsResponse]
+	updateAgent                 *connect.Client[v1.UpdateAgentRequest, v1.UpdateAgentResponse]
+	deleteAgent                 *connect.Client[v1.DeleteAgentRequest, v1.DeleteAgentResponse]
+	importAgentFromOpencode     *connect.Client[v1.ImportAgentFromOpencodeRequest, v1.ImportAgentFromOpencodeResponse]
+	exportAgentToOpencode       *connect.Client[v1.ExportAgentToOpencodeRequest, v1.ExportAgentToOpencodeResponse]
+	createSession               *connect.Client[v1.CreateSessionRequest, v1.CreateSessionResponse]
+	getSession                  *connect.Client[v1.GetSessionRequest, v1.GetSessionResponse]
+	listSessions                *connect.Client[v1.ListSessionsRequest, v1.ListSessionsResponse]
+	runTurn                     *connect.Client[v1.RunTurnRequest, v1.RunTurnResponse]
+	cancelSession               *connect.Client[v1.CancelSessionRequest, v1.CancelSessionResponse]
+	completeSession             *connect.Client[v1.CompleteSessionRequest, v1.CompleteSessionResponse]
+	runTurnStream               *connect.Client[v1.RunTurnStreamRequest, v1.AgentEvent]
+	steerSession                *connect.Client[v1.SteerSessionRequest, v1.SteerSessionResponse]
+	submitReview                *connect.Client[v1.SubmitReviewRequest, v1.SubmitReviewResponse]
+	getReview                   *connect.Client[v1.GetReviewRequest, v1.GetReviewResponse]
+	listReviews                 *connect.Client[v1.ListReviewsRequest, v1.ListReviewsResponse]
+	forkSandbox                 *connect.Client[v1.ForkSandboxRequest, v1.ForkSandboxResponse]
+	captureSandboxCheckpoint    *connect.Client[v1.CaptureSandboxCheckpointRequest, v1.SandboxRecoveryOperation]
+	getSandboxRecoveryOperation *connect.Client[v1.GetSandboxRecoveryOperationRequest, v1.SandboxRecoveryOperation]
+	listSandboxCheckpoints      *connect.Client[v1.ListSandboxCheckpointsRequest, v1.ListSandboxCheckpointsResponse]
+	deleteSandboxCheckpoint     *connect.Client[v1.DeleteSandboxCheckpointRequest, v1.DeleteSandboxCheckpointResponse]
+	restoreSandboxCheckpoint    *connect.Client[v1.RestoreSandboxCheckpointRequest, v1.SandboxRecoveryOperation]
+	getSandboxBackupSettings    *connect.Client[v1.GetSandboxBackupSettingsRequest, v1.SandboxBackupSettings]
+	updateSandboxBackupPolicy   *connect.Client[v1.UpdateSandboxBackupPolicyRequest, v1.SandboxBackupSettings]
+	estimateSandboxRecoveryCost *connect.Client[v1.EstimateSandboxRecoveryCostRequest, v1.EstimateSandboxRecoveryCostResponse]
+	createSandbox               *connect.Client[v1.CreateSandboxRequest, v1.CreateSandboxResponse]
+	getSandboxOverview          *connect.Client[v1.GetSandboxOverviewRequest, v1.GetSandboxOverviewResponse]
+	listSandboxInstances        *connect.Client[v1.ListSandboxInstancesRequest, v1.ListSandboxInstancesResponse]
+	getSandboxInstance          *connect.Client[v1.GetSandboxInstanceRequest, v1.GetSandboxInstanceResponse]
+	destroySandbox              *connect.Client[v1.DestroySandboxRequest, v1.DestroySandboxResponse]
+	listSandboxExecutions       *connect.Client[v1.ListSandboxExecutionsRequest, v1.ListSandboxExecutionsResponse]
+	getSandboxStats             *connect.Client[v1.GetSandboxStatsRequest, v1.GetSandboxStatsResponse]
+	recreateSandbox             *connect.Client[v1.RecreateSandboxRequest, v1.CreateSandboxResponse]
+	listSandboxMachines         *connect.Client[v1.ListSandboxMachinesRequest, v1.ListSandboxMachinesResponse]
+	listSandboxTemplates        *connect.Client[v1.ListSandboxTemplatesRequest, v1.ListSandboxTemplatesResponse]
+	getSandboxTemplate          *connect.Client[v1.GetSandboxTemplateRequest, v1.GetSandboxTemplateResponse]
+	getSpawnTree                *connect.Client[v1.GetSpawnTreeRequest, v1.GetSpawnTreeResponse]
+	listSpawnNodes              *connect.Client[v1.ListSpawnNodesRequest, v1.ListSpawnNodesResponse]
+	listSandboxEvents           *connect.Client[v1.ListSandboxEventsRequest, v1.ListSandboxEventsResponse]
+	exposePort                  *connect.Client[v1.ExposePortRequest, v1.ExposePortResponse]
+	unexposePort                *connect.Client[v1.UnexposePortRequest, v1.UnexposePortResponse]
+	listExposedPorts            *connect.Client[v1.ListExposedPortsRequest, v1.ListExposedPortsResponse]
+	detectListeningPorts        *connect.Client[v1.DetectListeningPortsRequest, v1.DetectListeningPortsResponse]
+	createCron                  *connect.Client[v1.CreateCronRequest, v1.CreateCronResponse]
+	updateCron                  *connect.Client[v1.UpdateCronRequest, v1.UpdateCronResponse]
+	deleteCron                  *connect.Client[v1.DeleteCronRequest, v1.DeleteCronResponse]
+	listCrons                   *connect.Client[v1.ListCronsRequest, v1.ListCronsResponse]
+	createWebhook               *connect.Client[v1.CreateWebhookRequest, v1.CreateWebhookResponse]
+	deleteWebhook               *connect.Client[v1.DeleteWebhookRequest, v1.DeleteWebhookResponse]
+	listWebhooks                *connect.Client[v1.ListWebhooksRequest, v1.ListWebhooksResponse]
+	listTriggers                *connect.Client[v1.ListTriggersRequest, v1.ListTriggersResponse]
+	setupMemory                 *connect.Client[v1.SetupMemoryRequest, v1.SetupMemoryResponse]
+	listGitHubInstallations     *connect.Client[v1.ListGitHubInstallationsRequest, v1.ListGitHubInstallationsResponse]
+	removeGitHubInstallation    *connect.Client[v1.RemoveGitHubInstallationRequest, v1.RemoveGitHubInstallationResponse]
+	linkGitHubInstallation      *connect.Client[v1.LinkGitHubInstallationRequest, v1.LinkGitHubInstallationResponse]
+	listGitHubRepositories      *connect.Client[v1.ListGitHubRepositoriesRequest, v1.ListGitHubRepositoriesResponse]
+	listGitHubBranches          *connect.Client[v1.ListGitHubBranchesRequest, v1.ListGitHubBranchesResponse]
+	stopSandbox                 *connect.Client[v1.StopSandboxRequest, v1.StopSandboxResponse]
+	reviveSandbox               *connect.Client[v1.ReviveSandboxRequest, v1.ReviveSandboxResponse]
+	terminateSandbox            *connect.Client[v1.TerminateSandboxRequest, v1.TerminateSandboxResponse]
+	updateSandboxAutoIntervals  *connect.Client[v1.UpdateSandboxAutoIntervalsRequest, v1.UpdateSandboxAutoIntervalsResponse]
+	addSSHKey                   *connect.Client[v1.AddSSHKeyRequest, v1.AddSSHKeyResponse]
+	listSSHKeys                 *connect.Client[v1.ListSSHKeysRequest, v1.ListSSHKeysResponse]
+	deleteSSHKey                *connect.Client[v1.DeleteSSHKeyRequest, v1.DeleteSSHKeyResponse]
+	grantSandboxSSHAccess       *connect.Client[v1.GrantSandboxSSHAccessRequest, v1.GrantSandboxSSHAccessResponse]
+	revokeSandboxSSHAccess      *connect.Client[v1.RevokeSandboxSSHAccessRequest, v1.RevokeSandboxSSHAccessResponse]
+	getSandboxSSHInfo           *connect.Client[v1.GetSandboxSSHInfoRequest, v1.GetSandboxSSHInfoResponse]
+	createSandboxSSHToken       *connect.Client[v1.CreateSandboxSSHTokenRequest, v1.CreateSandboxSSHTokenResponse]
+	listSandboxSSHTokens        *connect.Client[v1.ListSandboxSSHTokensRequest, v1.ListSandboxSSHTokensResponse]
+	revokeSandboxSSHToken       *connect.Client[v1.RevokeSandboxSSHTokenRequest, v1.RevokeSandboxSSHTokenResponse]
+	getSandboxPreviewUrl        *connect.Client[v1.GetSandboxPreviewUrlRequest, v1.GetSandboxPreviewUrlResponse]
+	resizeSandbox               *connect.Client[v1.ResizeSandboxRequest, v1.ResizeSandboxResponse]
+	contentSearch               *connect.Client[v1.ContentSearchRequest, v1.ContentSearchResponse]
+	globalReplace               *connect.Client[v1.GlobalReplaceRequest, v1.GlobalReplaceResponse]
+	sandboxLSP                  *connect.Client[v1.SandboxLSPRequest, v1.SandboxLSPResponse]
+	sandboxLSPInfo              *connect.Client[v1.SandboxLSPInfoRequest, v1.SandboxLSPInfoResponse]
+	sandboxMetricsHistory       *connect.Client[v1.SandboxMetricsHistoryRequest, v1.SandboxMetricsHistoryResponse]
+	sandboxMetricsBatch         *connect.Client[v1.SandboxMetricsBatchRequest, v1.SandboxMetricsBatchResponse]
+	computerUse                 *connect.Client[v1.ComputerUseRequest, v1.ComputerUseResponse]
+	computerUseInfo             *connect.Client[v1.ComputerUseInfoRequest, v1.ComputerUseInfoResponse]
+	listAgentMemories           *connect.Client[v1.ListAgentMemoriesRequest, v1.ListAgentMemoriesResponse]
+	createAgentMemory           *connect.Client[v1.CreateAgentMemoryRequest, v1.CreateAgentMemoryResponse]
+	updateAgentMemory           *connect.Client[v1.UpdateAgentMemoryRequest, v1.UpdateAgentMemoryResponse]
+	deactivateAgentMemory       *connect.Client[v1.DeactivateAgentMemoryRequest, v1.DeactivateAgentMemoryResponse]
+	deleteAgentMemory           *connect.Client[v1.DeleteAgentMemoryRequest, v1.DeleteAgentMemoryResponse]
+	deployAgent                 *connect.Client[v1.DeployAgentRequest, v1.DeployAgentResponse]
+	listDeployments             *connect.Client[v1.ListDeploymentsRequest, v1.ListDeploymentsResponse]
+	getDeployment               *connect.Client[v1.GetDeploymentRequest, v1.GetDeploymentResponse]
+	updateDeployment            *connect.Client[v1.UpdateDeploymentRequest, v1.UpdateDeploymentResponse]
+	createDeploymentKey         *connect.Client[v1.CreateDeploymentKeyRequest, v1.CreateDeploymentKeyResponse]
+	listDeploymentKeys          *connect.Client[v1.ListDeploymentKeysRequest, v1.ListDeploymentKeysResponse]
+	revokeDeploymentKey         *connect.Client[v1.RevokeDeploymentKeyRequest, v1.RevokeDeploymentKeyResponse]
+	listDeploymentInvocations   *connect.Client[v1.ListDeploymentInvocationsRequest, v1.ListDeploymentInvocationsResponse]
+	createAgentTrigger          *connect.Client[v1.CreateAgentTriggerRequest, v1.CreateAgentTriggerResponse]
+	listAgentTriggers           *connect.Client[v1.ListAgentTriggersRequest, v1.ListAgentTriggersResponse]
+	listWorkflowTriggers        *connect.Client[v1.ListWorkflowTriggersRequest, v1.ListWorkflowTriggersResponse]
+	getAgentTrigger             *connect.Client[v1.GetAgentTriggerRequest, v1.GetAgentTriggerResponse]
+	updateAgentTrigger          *connect.Client[v1.UpdateAgentTriggerRequest, v1.UpdateAgentTriggerResponse]
+	deleteAgentTrigger          *connect.Client[v1.DeleteAgentTriggerRequest, v1.DeleteAgentTriggerResponse]
+	testAgentTrigger            *connect.Client[v1.TestAgentTriggerRequest, v1.TestAgentTriggerResponse]
+	listAgentTriggerExecutions  *connect.Client[v1.ListAgentTriggerExecutionsRequest, v1.ListAgentTriggerExecutionsResponse]
+	provisionAgent              *connect.Client[v1.ProvisionAgentRequest, v1.ProvisionAgentResponse]
+	sleepAgent                  *connect.Client[v1.SleepAgentRequest, v1.SleepAgentResponse]
+	wakeAgent                   *connect.Client[v1.WakeAgentRequest, v1.WakeAgentResponse]
+	createAgentLink             *connect.Client[v1.CreateAgentLinkRequest, v1.CreateAgentLinkResponse]
+	listAgentLinks              *connect.Client[v1.ListAgentLinksRequest, v1.ListAgentLinksResponse]
+	deleteAgentLink             *connect.Client[v1.DeleteAgentLinkRequest, v1.DeleteAgentLinkResponse]
+	bindAgentChannel            *connect.Client[v1.BindAgentChannelRequest, v1.BindAgentChannelResponse]
+	unbindAgentChannel          *connect.Client[v1.UnbindAgentChannelRequest, v1.UnbindAgentChannelResponse]
+	listAgentChannelBindings    *connect.Client[v1.ListAgentChannelBindingsRequest, v1.ListAgentChannelBindingsResponse]
+	createTrooper               *connect.Client[v1.CreateTrooperRequest, v1.CreateTrooperResponse]
+	getTrooper                  *connect.Client[v1.GetTrooperRequest, v1.GetTrooperResponse]
+	listTroopers                *connect.Client[v1.ListTroopersRequest, v1.ListTroopersResponse]
+	updateTrooper               *connect.Client[v1.UpdateTrooperRequest, v1.UpdateTrooperResponse]
+	deleteTrooper               *connect.Client[v1.DeleteTrooperRequest, v1.DeleteTrooperResponse]
+	provisionTrooper            *connect.Client[v1.ProvisionTrooperRequest, v1.ProvisionTrooperResponse]
+	sleepTrooper                *connect.Client[v1.SleepTrooperRequest, v1.SleepTrooperResponse]
+	wakeTrooper                 *connect.Client[v1.WakeTrooperRequest, v1.WakeTrooperResponse]
+	createTrooperLink           *connect.Client[v1.CreateTrooperLinkRequest, v1.CreateTrooperLinkResponse]
+	listTrooperLinks            *connect.Client[v1.ListTrooperLinksRequest, v1.ListTrooperLinksResponse]
+	deleteTrooperLink           *connect.Client[v1.DeleteTrooperLinkRequest, v1.DeleteTrooperLinkResponse]
+	bindChannelToTrooper        *connect.Client[v1.BindChannelToTrooperRequest, v1.BindChannelToTrooperResponse]
+	unbindChannelFromTrooper    *connect.Client[v1.UnbindChannelFromTrooperRequest, v1.UnbindChannelFromTrooperResponse]
+	listTrooperChannelBindings  *connect.Client[v1.ListTrooperChannelBindingsRequest, v1.ListTrooperChannelBindingsResponse]
+	listSandboxVolumes          *connect.Client[v1.ListSandboxVolumesRequest, v1.ListSandboxVolumesResponse]
+	createSandboxVolume         *connect.Client[v1.CreateSandboxVolumeRequest, v1.CreateSandboxVolumeResponse]
+	deleteSandboxVolume         *connect.Client[v1.DeleteSandboxVolumeRequest, v1.DeleteSandboxVolumeResponse]
+	createAgentRevision         *connect.Client[v1.CreateAgentRevisionRequest, v1.CreateAgentRevisionResponse]
+	getActiveAgentRevision      *connect.Client[v1.GetActiveAgentRevisionRequest, v1.GetActiveAgentRevisionResponse]
+	getAgentRevision            *connect.Client[v1.GetAgentRevisionRequest, v1.GetAgentRevisionResponse]
 }
 
 // CreateAgent calls everstack.agents.v1.AgentsService.CreateAgent.
@@ -1505,6 +1626,51 @@ func (c *agentsServiceClient) ListReviews(ctx context.Context, req *connect.Requ
 	return c.listReviews.CallUnary(ctx, req)
 }
 
+// ForkSandbox calls everstack.agents.v1.AgentsService.ForkSandbox.
+func (c *agentsServiceClient) ForkSandbox(ctx context.Context, req *connect.Request[v1.ForkSandboxRequest]) (*connect.Response[v1.ForkSandboxResponse], error) {
+	return c.forkSandbox.CallUnary(ctx, req)
+}
+
+// CaptureSandboxCheckpoint calls everstack.agents.v1.AgentsService.CaptureSandboxCheckpoint.
+func (c *agentsServiceClient) CaptureSandboxCheckpoint(ctx context.Context, req *connect.Request[v1.CaptureSandboxCheckpointRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error) {
+	return c.captureSandboxCheckpoint.CallUnary(ctx, req)
+}
+
+// GetSandboxRecoveryOperation calls everstack.agents.v1.AgentsService.GetSandboxRecoveryOperation.
+func (c *agentsServiceClient) GetSandboxRecoveryOperation(ctx context.Context, req *connect.Request[v1.GetSandboxRecoveryOperationRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error) {
+	return c.getSandboxRecoveryOperation.CallUnary(ctx, req)
+}
+
+// ListSandboxCheckpoints calls everstack.agents.v1.AgentsService.ListSandboxCheckpoints.
+func (c *agentsServiceClient) ListSandboxCheckpoints(ctx context.Context, req *connect.Request[v1.ListSandboxCheckpointsRequest]) (*connect.Response[v1.ListSandboxCheckpointsResponse], error) {
+	return c.listSandboxCheckpoints.CallUnary(ctx, req)
+}
+
+// DeleteSandboxCheckpoint calls everstack.agents.v1.AgentsService.DeleteSandboxCheckpoint.
+func (c *agentsServiceClient) DeleteSandboxCheckpoint(ctx context.Context, req *connect.Request[v1.DeleteSandboxCheckpointRequest]) (*connect.Response[v1.DeleteSandboxCheckpointResponse], error) {
+	return c.deleteSandboxCheckpoint.CallUnary(ctx, req)
+}
+
+// RestoreSandboxCheckpoint calls everstack.agents.v1.AgentsService.RestoreSandboxCheckpoint.
+func (c *agentsServiceClient) RestoreSandboxCheckpoint(ctx context.Context, req *connect.Request[v1.RestoreSandboxCheckpointRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error) {
+	return c.restoreSandboxCheckpoint.CallUnary(ctx, req)
+}
+
+// GetSandboxBackupSettings calls everstack.agents.v1.AgentsService.GetSandboxBackupSettings.
+func (c *agentsServiceClient) GetSandboxBackupSettings(ctx context.Context, req *connect.Request[v1.GetSandboxBackupSettingsRequest]) (*connect.Response[v1.SandboxBackupSettings], error) {
+	return c.getSandboxBackupSettings.CallUnary(ctx, req)
+}
+
+// UpdateSandboxBackupPolicy calls everstack.agents.v1.AgentsService.UpdateSandboxBackupPolicy.
+func (c *agentsServiceClient) UpdateSandboxBackupPolicy(ctx context.Context, req *connect.Request[v1.UpdateSandboxBackupPolicyRequest]) (*connect.Response[v1.SandboxBackupSettings], error) {
+	return c.updateSandboxBackupPolicy.CallUnary(ctx, req)
+}
+
+// EstimateSandboxRecoveryCost calls everstack.agents.v1.AgentsService.EstimateSandboxRecoveryCost.
+func (c *agentsServiceClient) EstimateSandboxRecoveryCost(ctx context.Context, req *connect.Request[v1.EstimateSandboxRecoveryCostRequest]) (*connect.Response[v1.EstimateSandboxRecoveryCostResponse], error) {
+	return c.estimateSandboxRecoveryCost.CallUnary(ctx, req)
+}
+
 // CreateSandbox calls everstack.agents.v1.AgentsService.CreateSandbox.
 func (c *agentsServiceClient) CreateSandbox(ctx context.Context, req *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error) {
 	return c.createSandbox.CallUnary(ctx, req)
@@ -1543,6 +1709,11 @@ func (c *agentsServiceClient) GetSandboxStats(ctx context.Context, req *connect.
 // RecreateSandbox calls everstack.agents.v1.AgentsService.RecreateSandbox.
 func (c *agentsServiceClient) RecreateSandbox(ctx context.Context, req *connect.Request[v1.RecreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error) {
 	return c.recreateSandbox.CallUnary(ctx, req)
+}
+
+// ListSandboxMachines calls everstack.agents.v1.AgentsService.ListSandboxMachines.
+func (c *agentsServiceClient) ListSandboxMachines(ctx context.Context, req *connect.Request[v1.ListSandboxMachinesRequest]) (*connect.Response[v1.ListSandboxMachinesResponse], error) {
+	return c.listSandboxMachines.CallUnary(ctx, req)
 }
 
 // ListSandboxTemplates calls everstack.agents.v1.AgentsService.ListSandboxTemplates.
@@ -1850,6 +2021,11 @@ func (c *agentsServiceClient) ListAgentTriggers(ctx context.Context, req *connec
 	return c.listAgentTriggers.CallUnary(ctx, req)
 }
 
+// ListWorkflowTriggers calls everstack.agents.v1.AgentsService.ListWorkflowTriggers.
+func (c *agentsServiceClient) ListWorkflowTriggers(ctx context.Context, req *connect.Request[v1.ListWorkflowTriggersRequest]) (*connect.Response[v1.ListWorkflowTriggersResponse], error) {
+	return c.listWorkflowTriggers.CallUnary(ctx, req)
+}
+
 // GetAgentTrigger calls everstack.agents.v1.AgentsService.GetAgentTrigger.
 func (c *agentsServiceClient) GetAgentTrigger(ctx context.Context, req *connect.Request[v1.GetAgentTriggerRequest]) (*connect.Response[v1.GetAgentTriggerResponse], error) {
 	return c.getAgentTrigger.CallUnary(ctx, req)
@@ -2074,6 +2250,15 @@ type AgentsServiceHandler interface {
 	GetReview(context.Context, *connect.Request[v1.GetReviewRequest]) (*connect.Response[v1.GetReviewResponse], error)
 	ListReviews(context.Context, *connect.Request[v1.ListReviewsRequest]) (*connect.Response[v1.ListReviewsResponse], error)
 	// Sandbox Management
+	ForkSandbox(context.Context, *connect.Request[v1.ForkSandboxRequest]) (*connect.Response[v1.ForkSandboxResponse], error)
+	CaptureSandboxCheckpoint(context.Context, *connect.Request[v1.CaptureSandboxCheckpointRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error)
+	GetSandboxRecoveryOperation(context.Context, *connect.Request[v1.GetSandboxRecoveryOperationRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error)
+	ListSandboxCheckpoints(context.Context, *connect.Request[v1.ListSandboxCheckpointsRequest]) (*connect.Response[v1.ListSandboxCheckpointsResponse], error)
+	DeleteSandboxCheckpoint(context.Context, *connect.Request[v1.DeleteSandboxCheckpointRequest]) (*connect.Response[v1.DeleteSandboxCheckpointResponse], error)
+	RestoreSandboxCheckpoint(context.Context, *connect.Request[v1.RestoreSandboxCheckpointRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error)
+	GetSandboxBackupSettings(context.Context, *connect.Request[v1.GetSandboxBackupSettingsRequest]) (*connect.Response[v1.SandboxBackupSettings], error)
+	UpdateSandboxBackupPolicy(context.Context, *connect.Request[v1.UpdateSandboxBackupPolicyRequest]) (*connect.Response[v1.SandboxBackupSettings], error)
+	EstimateSandboxRecoveryCost(context.Context, *connect.Request[v1.EstimateSandboxRecoveryCostRequest]) (*connect.Response[v1.EstimateSandboxRecoveryCostResponse], error)
 	CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error)
 	GetSandboxOverview(context.Context, *connect.Request[v1.GetSandboxOverviewRequest]) (*connect.Response[v1.GetSandboxOverviewResponse], error)
 	ListSandboxInstances(context.Context, *connect.Request[v1.ListSandboxInstancesRequest]) (*connect.Response[v1.ListSandboxInstancesResponse], error)
@@ -2082,6 +2267,7 @@ type AgentsServiceHandler interface {
 	ListSandboxExecutions(context.Context, *connect.Request[v1.ListSandboxExecutionsRequest]) (*connect.Response[v1.ListSandboxExecutionsResponse], error)
 	GetSandboxStats(context.Context, *connect.Request[v1.GetSandboxStatsRequest]) (*connect.Response[v1.GetSandboxStatsResponse], error)
 	RecreateSandbox(context.Context, *connect.Request[v1.RecreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error)
+	ListSandboxMachines(context.Context, *connect.Request[v1.ListSandboxMachinesRequest]) (*connect.Response[v1.ListSandboxMachinesResponse], error)
 	// Sandbox Templates (read-only catalog)
 	ListSandboxTemplates(context.Context, *connect.Request[v1.ListSandboxTemplatesRequest]) (*connect.Response[v1.ListSandboxTemplatesResponse], error)
 	GetSandboxTemplate(context.Context, *connect.Request[v1.GetSandboxTemplateRequest]) (*connect.Response[v1.GetSandboxTemplateResponse], error)
@@ -2154,6 +2340,7 @@ type AgentsServiceHandler interface {
 	ListDeploymentInvocations(context.Context, *connect.Request[v1.ListDeploymentInvocationsRequest]) (*connect.Response[v1.ListDeploymentInvocationsResponse], error)
 	CreateAgentTrigger(context.Context, *connect.Request[v1.CreateAgentTriggerRequest]) (*connect.Response[v1.CreateAgentTriggerResponse], error)
 	ListAgentTriggers(context.Context, *connect.Request[v1.ListAgentTriggersRequest]) (*connect.Response[v1.ListAgentTriggersResponse], error)
+	ListWorkflowTriggers(context.Context, *connect.Request[v1.ListWorkflowTriggersRequest]) (*connect.Response[v1.ListWorkflowTriggersResponse], error)
 	GetAgentTrigger(context.Context, *connect.Request[v1.GetAgentTriggerRequest]) (*connect.Response[v1.GetAgentTriggerResponse], error)
 	UpdateAgentTrigger(context.Context, *connect.Request[v1.UpdateAgentTriggerRequest]) (*connect.Response[v1.UpdateAgentTriggerResponse], error)
 	DeleteAgentTrigger(context.Context, *connect.Request[v1.DeleteAgentTriggerRequest]) (*connect.Response[v1.DeleteAgentTriggerResponse], error)
@@ -2321,6 +2508,60 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(agentsServiceMethods.ByName("ListReviews")),
 		connect.WithHandlerOptions(opts...),
 	)
+	agentsServiceForkSandboxHandler := connect.NewUnaryHandler(
+		AgentsServiceForkSandboxProcedure,
+		svc.ForkSandbox,
+		connect.WithSchema(agentsServiceMethods.ByName("ForkSandbox")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceCaptureSandboxCheckpointHandler := connect.NewUnaryHandler(
+		AgentsServiceCaptureSandboxCheckpointProcedure,
+		svc.CaptureSandboxCheckpoint,
+		connect.WithSchema(agentsServiceMethods.ByName("CaptureSandboxCheckpoint")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceGetSandboxRecoveryOperationHandler := connect.NewUnaryHandler(
+		AgentsServiceGetSandboxRecoveryOperationProcedure,
+		svc.GetSandboxRecoveryOperation,
+		connect.WithSchema(agentsServiceMethods.ByName("GetSandboxRecoveryOperation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceListSandboxCheckpointsHandler := connect.NewUnaryHandler(
+		AgentsServiceListSandboxCheckpointsProcedure,
+		svc.ListSandboxCheckpoints,
+		connect.WithSchema(agentsServiceMethods.ByName("ListSandboxCheckpoints")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceDeleteSandboxCheckpointHandler := connect.NewUnaryHandler(
+		AgentsServiceDeleteSandboxCheckpointProcedure,
+		svc.DeleteSandboxCheckpoint,
+		connect.WithSchema(agentsServiceMethods.ByName("DeleteSandboxCheckpoint")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceRestoreSandboxCheckpointHandler := connect.NewUnaryHandler(
+		AgentsServiceRestoreSandboxCheckpointProcedure,
+		svc.RestoreSandboxCheckpoint,
+		connect.WithSchema(agentsServiceMethods.ByName("RestoreSandboxCheckpoint")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceGetSandboxBackupSettingsHandler := connect.NewUnaryHandler(
+		AgentsServiceGetSandboxBackupSettingsProcedure,
+		svc.GetSandboxBackupSettings,
+		connect.WithSchema(agentsServiceMethods.ByName("GetSandboxBackupSettings")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceUpdateSandboxBackupPolicyHandler := connect.NewUnaryHandler(
+		AgentsServiceUpdateSandboxBackupPolicyProcedure,
+		svc.UpdateSandboxBackupPolicy,
+		connect.WithSchema(agentsServiceMethods.ByName("UpdateSandboxBackupPolicy")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceEstimateSandboxRecoveryCostHandler := connect.NewUnaryHandler(
+		AgentsServiceEstimateSandboxRecoveryCostProcedure,
+		svc.EstimateSandboxRecoveryCost,
+		connect.WithSchema(agentsServiceMethods.ByName("EstimateSandboxRecoveryCost")),
+		connect.WithHandlerOptions(opts...),
+	)
 	agentsServiceCreateSandboxHandler := connect.NewUnaryHandler(
 		AgentsServiceCreateSandboxProcedure,
 		svc.CreateSandbox,
@@ -2367,6 +2608,12 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 		AgentsServiceRecreateSandboxProcedure,
 		svc.RecreateSandbox,
 		connect.WithSchema(agentsServiceMethods.ByName("RecreateSandbox")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceListSandboxMachinesHandler := connect.NewUnaryHandler(
+		AgentsServiceListSandboxMachinesProcedure,
+		svc.ListSandboxMachines,
+		connect.WithSchema(agentsServiceMethods.ByName("ListSandboxMachines")),
 		connect.WithHandlerOptions(opts...),
 	)
 	agentsServiceListSandboxTemplatesHandler := connect.NewUnaryHandler(
@@ -2735,6 +2982,12 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(agentsServiceMethods.ByName("ListAgentTriggers")),
 		connect.WithHandlerOptions(opts...),
 	)
+	agentsServiceListWorkflowTriggersHandler := connect.NewUnaryHandler(
+		AgentsServiceListWorkflowTriggersProcedure,
+		svc.ListWorkflowTriggers,
+		connect.WithSchema(agentsServiceMethods.ByName("ListWorkflowTriggers")),
+		connect.WithHandlerOptions(opts...),
+	)
 	agentsServiceGetAgentTriggerHandler := connect.NewUnaryHandler(
 		AgentsServiceGetAgentTriggerProcedure,
 		svc.GetAgentTrigger,
@@ -2977,6 +3230,24 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 			agentsServiceGetReviewHandler.ServeHTTP(w, r)
 		case AgentsServiceListReviewsProcedure:
 			agentsServiceListReviewsHandler.ServeHTTP(w, r)
+		case AgentsServiceForkSandboxProcedure:
+			agentsServiceForkSandboxHandler.ServeHTTP(w, r)
+		case AgentsServiceCaptureSandboxCheckpointProcedure:
+			agentsServiceCaptureSandboxCheckpointHandler.ServeHTTP(w, r)
+		case AgentsServiceGetSandboxRecoveryOperationProcedure:
+			agentsServiceGetSandboxRecoveryOperationHandler.ServeHTTP(w, r)
+		case AgentsServiceListSandboxCheckpointsProcedure:
+			agentsServiceListSandboxCheckpointsHandler.ServeHTTP(w, r)
+		case AgentsServiceDeleteSandboxCheckpointProcedure:
+			agentsServiceDeleteSandboxCheckpointHandler.ServeHTTP(w, r)
+		case AgentsServiceRestoreSandboxCheckpointProcedure:
+			agentsServiceRestoreSandboxCheckpointHandler.ServeHTTP(w, r)
+		case AgentsServiceGetSandboxBackupSettingsProcedure:
+			agentsServiceGetSandboxBackupSettingsHandler.ServeHTTP(w, r)
+		case AgentsServiceUpdateSandboxBackupPolicyProcedure:
+			agentsServiceUpdateSandboxBackupPolicyHandler.ServeHTTP(w, r)
+		case AgentsServiceEstimateSandboxRecoveryCostProcedure:
+			agentsServiceEstimateSandboxRecoveryCostHandler.ServeHTTP(w, r)
 		case AgentsServiceCreateSandboxProcedure:
 			agentsServiceCreateSandboxHandler.ServeHTTP(w, r)
 		case AgentsServiceGetSandboxOverviewProcedure:
@@ -2993,6 +3264,8 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 			agentsServiceGetSandboxStatsHandler.ServeHTTP(w, r)
 		case AgentsServiceRecreateSandboxProcedure:
 			agentsServiceRecreateSandboxHandler.ServeHTTP(w, r)
+		case AgentsServiceListSandboxMachinesProcedure:
+			agentsServiceListSandboxMachinesHandler.ServeHTTP(w, r)
 		case AgentsServiceListSandboxTemplatesProcedure:
 			agentsServiceListSandboxTemplatesHandler.ServeHTTP(w, r)
 		case AgentsServiceGetSandboxTemplateProcedure:
@@ -3115,6 +3388,8 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 			agentsServiceCreateAgentTriggerHandler.ServeHTTP(w, r)
 		case AgentsServiceListAgentTriggersProcedure:
 			agentsServiceListAgentTriggersHandler.ServeHTTP(w, r)
+		case AgentsServiceListWorkflowTriggersProcedure:
+			agentsServiceListWorkflowTriggersHandler.ServeHTTP(w, r)
 		case AgentsServiceGetAgentTriggerProcedure:
 			agentsServiceGetAgentTriggerHandler.ServeHTTP(w, r)
 		case AgentsServiceUpdateAgentTriggerProcedure:
@@ -3264,6 +3539,42 @@ func (UnimplementedAgentsServiceHandler) ListReviews(context.Context, *connect.R
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ListReviews is not implemented"))
 }
 
+func (UnimplementedAgentsServiceHandler) ForkSandbox(context.Context, *connect.Request[v1.ForkSandboxRequest]) (*connect.Response[v1.ForkSandboxResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ForkSandbox is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) CaptureSandboxCheckpoint(context.Context, *connect.Request[v1.CaptureSandboxCheckpointRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.CaptureSandboxCheckpoint is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) GetSandboxRecoveryOperation(context.Context, *connect.Request[v1.GetSandboxRecoveryOperationRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.GetSandboxRecoveryOperation is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) ListSandboxCheckpoints(context.Context, *connect.Request[v1.ListSandboxCheckpointsRequest]) (*connect.Response[v1.ListSandboxCheckpointsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ListSandboxCheckpoints is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) DeleteSandboxCheckpoint(context.Context, *connect.Request[v1.DeleteSandboxCheckpointRequest]) (*connect.Response[v1.DeleteSandboxCheckpointResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.DeleteSandboxCheckpoint is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) RestoreSandboxCheckpoint(context.Context, *connect.Request[v1.RestoreSandboxCheckpointRequest]) (*connect.Response[v1.SandboxRecoveryOperation], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.RestoreSandboxCheckpoint is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) GetSandboxBackupSettings(context.Context, *connect.Request[v1.GetSandboxBackupSettingsRequest]) (*connect.Response[v1.SandboxBackupSettings], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.GetSandboxBackupSettings is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) UpdateSandboxBackupPolicy(context.Context, *connect.Request[v1.UpdateSandboxBackupPolicyRequest]) (*connect.Response[v1.SandboxBackupSettings], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.UpdateSandboxBackupPolicy is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) EstimateSandboxRecoveryCost(context.Context, *connect.Request[v1.EstimateSandboxRecoveryCostRequest]) (*connect.Response[v1.EstimateSandboxRecoveryCostResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.EstimateSandboxRecoveryCost is not implemented"))
+}
+
 func (UnimplementedAgentsServiceHandler) CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.CreateSandbox is not implemented"))
 }
@@ -3294,6 +3605,10 @@ func (UnimplementedAgentsServiceHandler) GetSandboxStats(context.Context, *conne
 
 func (UnimplementedAgentsServiceHandler) RecreateSandbox(context.Context, *connect.Request[v1.RecreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.RecreateSandbox is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) ListSandboxMachines(context.Context, *connect.Request[v1.ListSandboxMachinesRequest]) (*connect.Response[v1.ListSandboxMachinesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ListSandboxMachines is not implemented"))
 }
 
 func (UnimplementedAgentsServiceHandler) ListSandboxTemplates(context.Context, *connect.Request[v1.ListSandboxTemplatesRequest]) (*connect.Response[v1.ListSandboxTemplatesResponse], error) {
@@ -3538,6 +3853,10 @@ func (UnimplementedAgentsServiceHandler) CreateAgentTrigger(context.Context, *co
 
 func (UnimplementedAgentsServiceHandler) ListAgentTriggers(context.Context, *connect.Request[v1.ListAgentTriggersRequest]) (*connect.Response[v1.ListAgentTriggersResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ListAgentTriggers is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) ListWorkflowTriggers(context.Context, *connect.Request[v1.ListWorkflowTriggersRequest]) (*connect.Response[v1.ListWorkflowTriggersResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ListWorkflowTriggers is not implemented"))
 }
 
 func (UnimplementedAgentsServiceHandler) GetAgentTrigger(context.Context, *connect.Request[v1.GetAgentTriggerRequest]) (*connect.Response[v1.GetAgentTriggerResponse], error) {

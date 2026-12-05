@@ -1,16 +1,27 @@
 package agents
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
 
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/cli/modelselect"
+	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	"github.com/spf13/cobra"
 )
 
+const defaultInitModel = "claude-sonnet-5"
+
+var initModelLookupTimeout = 5 * time.Second
+
 func newInitCmd() *cobra.Command {
-	return &cobra.Command{
+	var requestedModel string
+	cmd := &cobra.Command{
 		Use:   "init [name]",
 		Short: "Scaffold a new agent project directory",
 		Long: `Scaffold a directory-based agent project.
@@ -29,8 +40,23 @@ and an example skill. Deploy it with:
 				return fmt.Errorf("directory %s already exists", name)
 			}
 
+			model := requestedModel
+			modelChosen := false
+			if model == "" {
+				model = defaultInitModel
+				ctx, cancel := context.WithTimeout(cmd.Context(), initModelLookupTimeout)
+				factory, _, factoryErr := cmdutil.NewFactory(cmd, cliruntime.Overrides{}, initModelLookupTimeout)
+				if factoryErr == nil {
+					if selected, _, lookupErr := modelselect.Resolve(ctx, factory.Gateway(), ""); lookupErr == nil {
+						model = selected
+						modelChosen = true
+					}
+				}
+				cancel()
+			}
+
 			files := map[string]string{
-				"agent.yaml":            initAgentYAML(name),
+				"agent.yaml":            initAgentYAML(name, model),
 				"instructions.md":       initInstructions,
 				"src/get_time.ts":       initTool,
 				"skills/style/SKILL.md": initSkill,
@@ -52,16 +78,23 @@ and an example skill. Deploy it with:
 			fmt.Fprintf(out, "  %s/src/              project code executed in the agent sandbox\n", name)
 			fmt.Fprintf(out, "  %s/skills/           markdown playbooks, loaded on demand\n", name)
 			fmt.Fprintf(out, "  %s/subagents/        optional nested agent projects\n\n", name)
+			if modelChosen {
+				fmt.Fprintf(out, "Selected model %s, chosen from the models this gateway lists. Run `evs models list` to review them.\n\n", model)
+			} else if requestedModel == "" {
+				fmt.Fprintf(out, "Note: model %s in agent.yaml was used because no chat model could be chosen from the models this gateway lists. Run `evs models list` to review listed models, or `evs providers add <name>` to add a provider.\n\n", model)
+			}
 			fmt.Fprintf(out, "Next: cd %s && evs deploy\n", name)
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&requestedModel, "model", "", "model ID to write to agent.yaml")
+	return cmd
 }
 
-func initAgentYAML(name string) string {
+func initAgentYAML(name, model string) string {
 	return `name: ` + strconv.Quote(name) + `
 description: Describe what this agent does
-model: claude-sonnet-5
+model: ` + yamlScalar(model) + `
 
 # The system prompt lives in a plain markdown file.
 instructions: ./instructions.md
@@ -119,6 +152,13 @@ skills:
 #   - type: webhook
 #     name: inbound
 `
+}
+
+func yamlScalar(value string) string {
+	if value == "" || strings.TrimSpace(value) != value || strings.ContainsAny(value, "@:#\n\r\t") {
+		return strconv.Quote(value)
+	}
+	return value
 }
 
 const initInstructions = `# Role

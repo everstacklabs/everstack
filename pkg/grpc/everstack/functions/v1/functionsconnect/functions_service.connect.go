@@ -39,6 +39,15 @@ const (
 	// FunctionsServiceGetFunctionProcedure is the fully-qualified name of the FunctionsService's
 	// GetFunction RPC.
 	FunctionsServiceGetFunctionProcedure = "/everstack.functions.v1.FunctionsService/GetFunction"
+	// FunctionsServiceInvokeFunctionProcedure is the fully-qualified name of the FunctionsService's
+	// InvokeFunction RPC.
+	FunctionsServiceInvokeFunctionProcedure = "/everstack.functions.v1.FunctionsService/InvokeFunction"
+	// FunctionsServiceListFunctionExecutionsProcedure is the fully-qualified name of the
+	// FunctionsService's ListFunctionExecutions RPC.
+	FunctionsServiceListFunctionExecutionsProcedure = "/everstack.functions.v1.FunctionsService/ListFunctionExecutions"
+	// FunctionsServiceGetFunctionExecutionProcedure is the fully-qualified name of the
+	// FunctionsService's GetFunctionExecution RPC.
+	FunctionsServiceGetFunctionExecutionProcedure = "/everstack.functions.v1.FunctionsService/GetFunctionExecution"
 	// FunctionsServiceGetFunctionByNameProcedure is the fully-qualified name of the FunctionsService's
 	// GetFunctionByName RPC.
 	FunctionsServiceGetFunctionByNameProcedure = "/everstack.functions.v1.FunctionsService/GetFunctionByName"
@@ -60,6 +69,9 @@ const (
 type FunctionsServiceClient interface {
 	CreateFunction(context.Context, *connect.Request[v1.CreateFunctionRequest]) (*connect.Response[v1.CreateFunctionResponse], error)
 	GetFunction(context.Context, *connect.Request[v1.GetFunctionRequest]) (*connect.Response[v1.GetFunctionResponse], error)
+	InvokeFunction(context.Context, *connect.Request[v1.InvokeFunctionRequest]) (*connect.Response[v1.InvokeFunctionResponse], error)
+	ListFunctionExecutions(context.Context, *connect.Request[v1.ListFunctionExecutionsRequest]) (*connect.Response[v1.ListFunctionExecutionsResponse], error)
+	GetFunctionExecution(context.Context, *connect.Request[v1.GetFunctionExecutionRequest]) (*connect.Response[v1.FunctionExecution], error)
 	GetFunctionByName(context.Context, *connect.Request[v1.GetFunctionByNameRequest]) (*connect.Response[v1.GetFunctionByNameResponse], error)
 	ListFunctions(context.Context, *connect.Request[v1.ListFunctionsRequest]) (*connect.Response[v1.ListFunctionsResponse], error)
 	UpdateFunction(context.Context, *connect.Request[v1.UpdateFunctionRequest]) (*connect.Response[v1.UpdateFunctionResponse], error)
@@ -88,6 +100,24 @@ func NewFunctionsServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			httpClient,
 			baseURL+FunctionsServiceGetFunctionProcedure,
 			connect.WithSchema(functionsServiceMethods.ByName("GetFunction")),
+			connect.WithClientOptions(opts...),
+		),
+		invokeFunction: connect.NewClient[v1.InvokeFunctionRequest, v1.InvokeFunctionResponse](
+			httpClient,
+			baseURL+FunctionsServiceInvokeFunctionProcedure,
+			connect.WithSchema(functionsServiceMethods.ByName("InvokeFunction")),
+			connect.WithClientOptions(opts...),
+		),
+		listFunctionExecutions: connect.NewClient[v1.ListFunctionExecutionsRequest, v1.ListFunctionExecutionsResponse](
+			httpClient,
+			baseURL+FunctionsServiceListFunctionExecutionsProcedure,
+			connect.WithSchema(functionsServiceMethods.ByName("ListFunctionExecutions")),
+			connect.WithClientOptions(opts...),
+		),
+		getFunctionExecution: connect.NewClient[v1.GetFunctionExecutionRequest, v1.FunctionExecution](
+			httpClient,
+			baseURL+FunctionsServiceGetFunctionExecutionProcedure,
+			connect.WithSchema(functionsServiceMethods.ByName("GetFunctionExecution")),
 			connect.WithClientOptions(opts...),
 		),
 		getFunctionByName: connect.NewClient[v1.GetFunctionByNameRequest, v1.GetFunctionByNameResponse](
@@ -125,13 +155,16 @@ func NewFunctionsServiceClient(httpClient connect.HTTPClient, baseURL string, op
 
 // functionsServiceClient implements FunctionsServiceClient.
 type functionsServiceClient struct {
-	createFunction     *connect.Client[v1.CreateFunctionRequest, v1.CreateFunctionResponse]
-	getFunction        *connect.Client[v1.GetFunctionRequest, v1.GetFunctionResponse]
-	getFunctionByName  *connect.Client[v1.GetFunctionByNameRequest, v1.GetFunctionByNameResponse]
-	listFunctions      *connect.Client[v1.ListFunctionsRequest, v1.ListFunctionsResponse]
-	updateFunction     *connect.Client[v1.UpdateFunctionRequest, v1.UpdateFunctionResponse]
-	deleteFunction     *connect.Client[v1.DeleteFunctionRequest, v1.DeleteFunctionResponse]
-	getIsolationStatus *connect.Client[v1.GetIsolationStatusRequest, v1.GetIsolationStatusResponse]
+	createFunction         *connect.Client[v1.CreateFunctionRequest, v1.CreateFunctionResponse]
+	getFunction            *connect.Client[v1.GetFunctionRequest, v1.GetFunctionResponse]
+	invokeFunction         *connect.Client[v1.InvokeFunctionRequest, v1.InvokeFunctionResponse]
+	listFunctionExecutions *connect.Client[v1.ListFunctionExecutionsRequest, v1.ListFunctionExecutionsResponse]
+	getFunctionExecution   *connect.Client[v1.GetFunctionExecutionRequest, v1.FunctionExecution]
+	getFunctionByName      *connect.Client[v1.GetFunctionByNameRequest, v1.GetFunctionByNameResponse]
+	listFunctions          *connect.Client[v1.ListFunctionsRequest, v1.ListFunctionsResponse]
+	updateFunction         *connect.Client[v1.UpdateFunctionRequest, v1.UpdateFunctionResponse]
+	deleteFunction         *connect.Client[v1.DeleteFunctionRequest, v1.DeleteFunctionResponse]
+	getIsolationStatus     *connect.Client[v1.GetIsolationStatusRequest, v1.GetIsolationStatusResponse]
 }
 
 // CreateFunction calls everstack.functions.v1.FunctionsService.CreateFunction.
@@ -142,6 +175,21 @@ func (c *functionsServiceClient) CreateFunction(ctx context.Context, req *connec
 // GetFunction calls everstack.functions.v1.FunctionsService.GetFunction.
 func (c *functionsServiceClient) GetFunction(ctx context.Context, req *connect.Request[v1.GetFunctionRequest]) (*connect.Response[v1.GetFunctionResponse], error) {
 	return c.getFunction.CallUnary(ctx, req)
+}
+
+// InvokeFunction calls everstack.functions.v1.FunctionsService.InvokeFunction.
+func (c *functionsServiceClient) InvokeFunction(ctx context.Context, req *connect.Request[v1.InvokeFunctionRequest]) (*connect.Response[v1.InvokeFunctionResponse], error) {
+	return c.invokeFunction.CallUnary(ctx, req)
+}
+
+// ListFunctionExecutions calls everstack.functions.v1.FunctionsService.ListFunctionExecutions.
+func (c *functionsServiceClient) ListFunctionExecutions(ctx context.Context, req *connect.Request[v1.ListFunctionExecutionsRequest]) (*connect.Response[v1.ListFunctionExecutionsResponse], error) {
+	return c.listFunctionExecutions.CallUnary(ctx, req)
+}
+
+// GetFunctionExecution calls everstack.functions.v1.FunctionsService.GetFunctionExecution.
+func (c *functionsServiceClient) GetFunctionExecution(ctx context.Context, req *connect.Request[v1.GetFunctionExecutionRequest]) (*connect.Response[v1.FunctionExecution], error) {
+	return c.getFunctionExecution.CallUnary(ctx, req)
 }
 
 // GetFunctionByName calls everstack.functions.v1.FunctionsService.GetFunctionByName.
@@ -174,6 +222,9 @@ func (c *functionsServiceClient) GetIsolationStatus(ctx context.Context, req *co
 type FunctionsServiceHandler interface {
 	CreateFunction(context.Context, *connect.Request[v1.CreateFunctionRequest]) (*connect.Response[v1.CreateFunctionResponse], error)
 	GetFunction(context.Context, *connect.Request[v1.GetFunctionRequest]) (*connect.Response[v1.GetFunctionResponse], error)
+	InvokeFunction(context.Context, *connect.Request[v1.InvokeFunctionRequest]) (*connect.Response[v1.InvokeFunctionResponse], error)
+	ListFunctionExecutions(context.Context, *connect.Request[v1.ListFunctionExecutionsRequest]) (*connect.Response[v1.ListFunctionExecutionsResponse], error)
+	GetFunctionExecution(context.Context, *connect.Request[v1.GetFunctionExecutionRequest]) (*connect.Response[v1.FunctionExecution], error)
 	GetFunctionByName(context.Context, *connect.Request[v1.GetFunctionByNameRequest]) (*connect.Response[v1.GetFunctionByNameResponse], error)
 	ListFunctions(context.Context, *connect.Request[v1.ListFunctionsRequest]) (*connect.Response[v1.ListFunctionsResponse], error)
 	UpdateFunction(context.Context, *connect.Request[v1.UpdateFunctionRequest]) (*connect.Response[v1.UpdateFunctionResponse], error)
@@ -198,6 +249,24 @@ func NewFunctionsServiceHandler(svc FunctionsServiceHandler, opts ...connect.Han
 		FunctionsServiceGetFunctionProcedure,
 		svc.GetFunction,
 		connect.WithSchema(functionsServiceMethods.ByName("GetFunction")),
+		connect.WithHandlerOptions(opts...),
+	)
+	functionsServiceInvokeFunctionHandler := connect.NewUnaryHandler(
+		FunctionsServiceInvokeFunctionProcedure,
+		svc.InvokeFunction,
+		connect.WithSchema(functionsServiceMethods.ByName("InvokeFunction")),
+		connect.WithHandlerOptions(opts...),
+	)
+	functionsServiceListFunctionExecutionsHandler := connect.NewUnaryHandler(
+		FunctionsServiceListFunctionExecutionsProcedure,
+		svc.ListFunctionExecutions,
+		connect.WithSchema(functionsServiceMethods.ByName("ListFunctionExecutions")),
+		connect.WithHandlerOptions(opts...),
+	)
+	functionsServiceGetFunctionExecutionHandler := connect.NewUnaryHandler(
+		FunctionsServiceGetFunctionExecutionProcedure,
+		svc.GetFunctionExecution,
+		connect.WithSchema(functionsServiceMethods.ByName("GetFunctionExecution")),
 		connect.WithHandlerOptions(opts...),
 	)
 	functionsServiceGetFunctionByNameHandler := connect.NewUnaryHandler(
@@ -236,6 +305,12 @@ func NewFunctionsServiceHandler(svc FunctionsServiceHandler, opts ...connect.Han
 			functionsServiceCreateFunctionHandler.ServeHTTP(w, r)
 		case FunctionsServiceGetFunctionProcedure:
 			functionsServiceGetFunctionHandler.ServeHTTP(w, r)
+		case FunctionsServiceInvokeFunctionProcedure:
+			functionsServiceInvokeFunctionHandler.ServeHTTP(w, r)
+		case FunctionsServiceListFunctionExecutionsProcedure:
+			functionsServiceListFunctionExecutionsHandler.ServeHTTP(w, r)
+		case FunctionsServiceGetFunctionExecutionProcedure:
+			functionsServiceGetFunctionExecutionHandler.ServeHTTP(w, r)
 		case FunctionsServiceGetFunctionByNameProcedure:
 			functionsServiceGetFunctionByNameHandler.ServeHTTP(w, r)
 		case FunctionsServiceListFunctionsProcedure:
@@ -261,6 +336,18 @@ func (UnimplementedFunctionsServiceHandler) CreateFunction(context.Context, *con
 
 func (UnimplementedFunctionsServiceHandler) GetFunction(context.Context, *connect.Request[v1.GetFunctionRequest]) (*connect.Response[v1.GetFunctionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.functions.v1.FunctionsService.GetFunction is not implemented"))
+}
+
+func (UnimplementedFunctionsServiceHandler) InvokeFunction(context.Context, *connect.Request[v1.InvokeFunctionRequest]) (*connect.Response[v1.InvokeFunctionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.functions.v1.FunctionsService.InvokeFunction is not implemented"))
+}
+
+func (UnimplementedFunctionsServiceHandler) ListFunctionExecutions(context.Context, *connect.Request[v1.ListFunctionExecutionsRequest]) (*connect.Response[v1.ListFunctionExecutionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.functions.v1.FunctionsService.ListFunctionExecutions is not implemented"))
+}
+
+func (UnimplementedFunctionsServiceHandler) GetFunctionExecution(context.Context, *connect.Request[v1.GetFunctionExecutionRequest]) (*connect.Response[v1.FunctionExecution], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.functions.v1.FunctionsService.GetFunctionExecution is not implemented"))
 }
 
 func (UnimplementedFunctionsServiceHandler) GetFunctionByName(context.Context, *connect.Request[v1.GetFunctionByNameRequest]) (*connect.Response[v1.GetFunctionByNameResponse], error) {

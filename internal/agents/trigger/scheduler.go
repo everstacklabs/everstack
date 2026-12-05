@@ -67,13 +67,28 @@ func (s *Scheduler) Stop() {
 }
 
 func (s *Scheduler) tick(ctx context.Context) {
-	// Try to acquire advisory lock for single-leader election
-	var locked bool
-	_ = s.db.GetContext(ctx, &locked, `SELECT pg_try_advisory_lock(hashtext('agent_trigger_scheduler'))`)
-	if !locked {
+	// Single-leader election with a session-level advisory lock. The lock
+	// belongs to one database connection, so take and release it on the same
+	// pinned connection. Running them through the pool let the unlock land on
+	// another connection: the lock leaked on the first one and every later
+	// tick that drew a different connection skipped, missing cron fires.
+	conn, err := s.db.Connx(ctx)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Debug("trigger_scheduler: failed to get a connection for the leader lock")
 		return
 	}
-	defer s.db.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtext('agent_trigger_scheduler'))`)
+	defer conn.Close()
+	var locked bool
+	if err := conn.GetContext(ctx, &locked, `SELECT pg_try_advisory_lock(hashtext('agent_trigger_scheduler'))`); err != nil || !locked {
+		return
+	}
+	defer func() {
+		// Background context: a cancelled tick must still release the lock
+		// before the connection returns to the pool.
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = conn.ExecContext(unlockCtx, `SELECT pg_advisory_unlock(hashtext('agent_trigger_scheduler'))`)
+	}()
 
 	tickCtx, cancel := context.WithTimeout(ctx, schedulerTimeout)
 	defer cancel()

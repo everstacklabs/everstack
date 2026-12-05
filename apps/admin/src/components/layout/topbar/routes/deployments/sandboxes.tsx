@@ -1,4 +1,5 @@
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -88,27 +89,22 @@ export const DeploymentsSandboxesDetailActions: ActionGroup[] = [
 function RefreshSandboxesButton() {
     const queryClient = useQueryClient()
     return (
-        <Button
+        <PrimaryAction
+            label="Refresh"
             variant="outline"
-            size="default"
+            icon={<Iconify.Icon icon="heroicons:arrow-path" className="size-4" />}
             onClick={() => queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })}
         >
             <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
             Refresh
-        </Button>
+        </PrimaryAction>
     )
 }
 
 function CreateSandboxButton() {
     const navigate = useNavigate()
     return (
-        <Button
-            variant="default"
-            size="default"
-            onClick={() => navigate({ to: '/deployments/sandboxes/new' })}
-        >
-            Create Sandbox
-        </Button>
+        <PrimaryAction label="Create Sandbox" onClick={() => navigate({ to: '/deployments/sandboxes/new' })} />
     )
 }
 

@@ -36,6 +36,8 @@ type (
 	CreditReversalKind        = service.CreditReversalKind
 	AutoTopUpParams           = service.AutoTopUpParams
 	SpendLimitParams          = service.SpendLimitParams
+	AlertParams               = service.AlertParams
+	AlertField                = service.AlertField
 	AutoTopUpOutcome          = service.AutoTopUpOutcome
 )
 
@@ -129,6 +131,7 @@ type Sender interface {
 	SendCreditReversed(ctx context.Context, p CreditReversalParams) error
 	SendAutoTopUp(ctx context.Context, p AutoTopUpParams) error
 	SendSpendLimit(ctx context.Context, p SpendLimitParams) error
+	SendAlert(ctx context.Context, p AlertParams) error
 	SendCardNotice(ctx context.Context, p CardNoticeParams) error
 	SendBillingContactChanged(ctx context.Context, p BillingContactChangedParams) error
 }

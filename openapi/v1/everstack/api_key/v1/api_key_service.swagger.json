@@ -145,40 +145,12 @@
         },
         "parameters": [
           {
-            "name": "id",
-            "in": "query",
-            "required": false,
-            "type": "string"
-          },
-          {
-            "name": "name",
-            "in": "query",
-            "required": false,
-            "type": "string"
-          },
-          {
-            "name": "userId",
-            "in": "query",
-            "required": false,
-            "type": "string"
-          },
-          {
-            "name": "orgId",
-            "in": "query",
-            "required": false,
-            "type": "string"
-          },
-          {
-            "name": "type",
-            "in": "query",
-            "required": false,
-            "type": "string",
-            "enum": [
-              "API_KEY_TYPE_UNSPECIFIED",
-              "API_KEY_TYPE_USER",
-              "API_KEY_TYPE_ORG"
-            ],
-            "default": "API_KEY_TYPE_UNSPECIFIED"
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1UpdateApiKeyRequest"
+            }
           }
         ],
         "tags": [
@@ -309,8 +281,118 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "permissions": {
+          "$ref": "#/definitions/v1ApiKeyPermissions"
+        },
+        "requestsToday": {
+          "type": "string",
+          "format": "int64",
+          "description": "Approximate accepted API calls, refreshed asynchronously. UTC windows.\nThese are operational counters, never the source for spend enforcement."
+        },
+        "requestsMonth": {
+          "type": "string",
+          "format": "int64"
+        },
+        "localSpend": {
+          "$ref": "#/definitions/v1ApiKeyLocalSpend",
+          "description": "Present only when local spend controls are available on this self-hosted gateway."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Unset when the key never expires. Expired keys are listed but refused."
         }
       }
+    },
+    "v1ApiKeyLocalSpend": {
+      "type": "object",
+      "properties": {
+        "limits": {
+          "$ref": "#/definitions/v1ApiKeyLocalSpendLimits"
+        },
+        "today": {
+          "$ref": "#/definitions/v1ApiKeyLocalSpendWindow"
+        },
+        "month": {
+          "$ref": "#/definitions/v1ApiKeyLocalSpendWindow"
+        },
+        "available": {
+          "type": "boolean"
+        }
+      }
+    },
+    "v1ApiKeyLocalSpendLimits": {
+      "type": "object",
+      "properties": {
+        "dailyMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "monthlyMicros": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "Local budgets use integer millionths of a USD to avoid rounding at admission."
+    },
+    "v1ApiKeyLocalSpendWindow": {
+      "type": "object",
+      "properties": {
+        "spentMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "pendingMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "inputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "outputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "attempts": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unpricedAttempts": {
+          "type": "string",
+          "format": "int64"
+        },
+        "resetsAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "v1ApiKeyPermissionMode": {
+      "type": "string",
+      "enum": [
+        "API_KEY_PERMISSION_MODE_UNSPECIFIED",
+        "API_KEY_PERMISSION_MODE_ALL",
+        "API_KEY_PERMISSION_MODE_READ_ONLY",
+        "API_KEY_PERMISSION_MODE_RESTRICTED"
+      ],
+      "default": "API_KEY_PERMISSION_MODE_UNSPECIFIED"
+    },
+    "v1ApiKeyPermissions": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/definitions/v1ApiKeyPermissionMode"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Scopes are resource.action, for example models.read or inference.write.\nRestricted with no scopes denies all access. Writes never imply reads."
     },
     "v1ApiKeyType": {
       "type": "string",
@@ -335,6 +417,14 @@
         },
         "type": {
           "$ref": "#/definitions/v1ApiKeyType"
+        },
+        "permissions": {
+          "$ref": "#/definitions/v1ApiKeyPermissions"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional, must be in the future. Fixed for the life of the key."
         }
       }
     },
@@ -382,6 +472,33 @@
       "properties": {
         "apiKey": {
           "$ref": "#/definitions/v1ApiKey"
+        }
+      }
+    },
+    "v1UpdateApiKeyRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/v1ApiKeyType"
+        },
+        "permissions": {
+          "$ref": "#/definitions/v1ApiKeyPermissions"
+        },
+        "localSpendLimits": {
+          "$ref": "#/definitions/v1ApiKeyLocalSpendLimits",
+          "description": "Self-hosted only. Omitted windows remain unchanged; zero removes the limit."
         }
       }
     },

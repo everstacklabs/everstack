@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/protobuf/proto"
 )
 
 // CreateSandbox implements AgentsServiceHandler.CreateSandbox via ConnectRPC.
@@ -42,7 +44,37 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		sessionID = "manual_" + uuid.New().String()
 	}
 	logger.WithFields("sandbox_id", "sbx_"+sessionID).Info("CreateSandbox: resolving tenant")
-	tenantID, _ := s.resolveTenantID(ctx, msg.GetTenantId())
+	tenantID, tenantErr := s.resolveTenantID(ctx, msg.GetTenantId())
+	var fingerprint string
+	if msg.GetRequestId() != "" {
+		if tenantErr != nil {
+			return nil, tenantErr
+		}
+		if !s.LifecycleRepoEnabled() {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("request_id requires the sandbox reconciler"))
+		}
+		key, err := uuid.Parse(msg.GetRequestId())
+		if err != nil || msg.GetSessionId() != "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("provide a UUID request_id and omit session_id"))
+		}
+		identity := sha256.Sum256([]byte(tenantID + "\x00" + s.resolveUserID(ctx) + "\x00" + key.String()))
+		sessionID = fmt.Sprintf("request_%x", identity[:16])
+		wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		fingerprint = fmt.Sprintf("%x", sha256.Sum256(wire))
+		existing, err := s.lifecycleRepo.GetByID(ctx, "sbx_"+sessionID)
+		if err == nil {
+			if existing.TenantID != tenantID || existing.CreateFingerprint != fingerprint {
+				return nil, connect.NewError(connect.CodeAlreadyExists, sandboxlc.ErrIdentityConflict)
+			}
+			return createRowResponse(existing), nil
+		}
+		if !errors.Is(err, sandboxlc.ErrNotFound) {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+	}
 	logger.WithFields("tenant_id", tenantID, "session_id", sessionID).Info("CreateSandbox: tenant resolved, building config")
 	spanCtx, span := telemetry.StartSandboxCreateSpan(ctx, sessionID, "", "",
 		telemetry.WithTenantID(tenantID),
@@ -54,6 +86,13 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		err := connect.NewError(connect.CodeUnavailable, errSandboxNotEnabled)
 		telemetry.RecordError(span, err)
 		return nil, err
+	}
+	if class := msg.GetMachineClass(); class != "" && !s.sandboxMgr.SupportsMachineClass(class) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unsupported sandbox machine class %q", class))
+	}
+	if err := sandbox.ValidateUserSandboxIdentity(sessionID, msg.GetName()); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	if err := validateSandboxName(msg.GetName()); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
@@ -258,6 +297,10 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.EnvVars["SANDBOX_COMPUTER_USE"] = "1"
 		cfg.ComputerUse = true
 	}
+	if err := sandbox.ValidateUserSandboxIdentity(sessionID, cfg.Name); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	// The async lifecycle path writes directly to the reconciler repository
 	// instead of passing through SandboxManager.GetOrCreate. Apply the same
@@ -270,15 +313,18 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	}
 	admissionCtx, admissionCancel := context.WithTimeout(ctx, 3*time.Second)
 	defer admissionCancel()
-	if err := s.sandboxMgr.RequireConcurrentSandboxSlot(admissionCtx, tenantID, ""); err != nil {
-		telemetry.RecordError(span, err)
-		if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
-			return nil, connect.NewError(connect.CodeResourceExhausted, err)
+	if fingerprint == "" {
+		if err := s.sandboxMgr.RequireConcurrentSandboxSlot(admissionCtx, tenantID, ""); err != nil {
+			telemetry.RecordError(span, err)
+			if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
+				return nil, connect.NewError(connect.CodeResourceExhausted, err)
+			}
+			return nil, connect.NewError(connect.CodeInternal, err)
 		}
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if err := s.sessionIDAvailableToTenant(admissionCtx, sessionID, tenantID); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		if err := s.sessionIDAvailableToTenant(admissionCtx, sessionID, tenantID); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+
 	}
 
 	s.injectPortExposureDomain(&cfg)
@@ -292,7 +338,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	//
 	// See docs/design/sandbox-reconciler.md.
 	if s.LifecycleRepoEnabled() {
-		return s.createSandboxAsync(ctx, span, sessionID, tenantID, cfg)
+		return s.createSandboxAsync(ctx, span, sessionID, tenantID, cfg, msg.GetMachineClass(), fingerprint)
 	}
 
 	// Sync path: blocks until the backend reports the sandbox is running.
@@ -324,6 +370,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 			return nil, connect.NewError(connect.CodeResourceExhausted, err)
 		}
 		if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		if sandbox.IsValidationError(err) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -380,6 +429,7 @@ func (s *Server) createSandboxAsync(
 	span trace.Span,
 	sessionID, tenantID string,
 	cfg sandbox.SandboxConfig,
+	machineClass, fingerprint string,
 ) (*connect.Response[agentspb.CreateSandboxResponse], error) {
 	if s.lifecycleRepo == nil {
 		err := connect.NewError(connect.CodeInternal, errors.New("lifecycle repo not configured"))
@@ -406,6 +456,8 @@ func (s *Server) createSandboxAsync(
 	}
 
 	instCfg := sandbox.InstanceConfig{
+		MachineClass:      machineClass,
+		OwnerRunID:        uuid.NewString(),
 		Image:             cfg.Image,
 		CPULimit:          cfg.CPULimit,
 		MemoryMB:          cfg.MemoryMB,
@@ -492,6 +544,7 @@ func (s *Server) createSandboxAsync(
 
 	now := time.Now()
 	row := sandboxlc.Row{
+		CreateFingerprint:    fingerprint,
 		ID:                   "sbx_" + sessionID,
 		TenantID:             tenantID,
 		SessionID:            sessionID,
@@ -518,6 +571,9 @@ func (s *Server) createSandboxAsync(
 	concurrentLimit := s.sandboxMgr.ConcurrentSandboxLimit(tenantID)
 	concurrencyScope := s.sandboxMgr.ConcurrencyScope(insCtx, tenantID)
 	inserted, err := s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit, concurrencyScope)
+	if errors.Is(err, sandboxlc.ErrTerminalRow) && fingerprint != "" {
+		return createRowResponse(inserted), nil
+	}
 	if errors.Is(err, sandboxlc.ErrTerminalRow) {
 		// A previous sandbox with this id terminated; can't resurrect.
 		// Append a uniqueness suffix and try once more — most callers
@@ -527,6 +583,9 @@ func (s *Server) createSandboxAsync(
 		inserted, err = s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit, concurrencyScope)
 	}
 	if err != nil {
+		if errors.Is(err, sandboxlc.ErrIdentityConflict) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, sandboxlc.ErrIdentityConflict)
+		}
 		logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
 			Error("createSandboxAsync: InsertPending failed")
 		telemetry.RecordError(span, err)
@@ -576,18 +635,22 @@ func (s *Server) createSandboxAsync(
 		}
 	}
 
+	return createRowResponse(inserted), nil
+}
+
+func createRowResponse(inserted sandboxlc.Row) *connect.Response[agentspb.CreateSandboxResponse] {
 	return connect.NewResponse(&agentspb.CreateSandboxResponse{
 		Id:          inserted.ID,
-		SessionId:   sessionID,
-		TenantId:    tenantID,
-		ContainerId: "",
+		SessionId:   inserted.SessionID,
+		TenantId:    inserted.TenantID,
+		ContainerId: inserted.ContainerID.String,
 		Status:      string(inserted.Status),
 		Backend:     publicBackendLabel(inserted.Backend),
 		Image:       inserted.Image,
 		CreatedAt:   inserted.CreatedAt.Format(time.RFC3339),
 		ExpiresAt:   "",
 		Name:        inserted.Name,
-	}), nil
+	})
 }
 
 func backendNameOrEmpty(m *sandbox.SandboxManager) string {
@@ -706,6 +769,41 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		ExpiresAt:   inst.ExpiresAt.Format(time.RFC3339),
 		Name:        inst.Name,
 	}), nil
+}
+
+func (s *Server) ListSandboxMachines(ctx context.Context, _ *connect.Request[agentspb.ListSandboxMachinesRequest]) (*connect.Response[agentspb.ListSandboxMachinesResponse], error) {
+	tenant, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	out := &agentspb.ListSandboxMachinesResponse{}
+	if !s.sandboxMgr.SupportsMachineClass(sandbox.LinuxCPUClass) {
+		return connect.NewResponse(out), nil
+	}
+	sizes, custom := s.sandboxMgr.MachineSizes(tenant)
+	machine := &agentspb.SandboxMachineClass{Id: sandbox.LinuxCPUClass, GuestOs: "linux", CustomSizes: custom}
+	for _, size := range sizes {
+		machine.Sizes = append(machine.Sizes, &agentspb.SandboxMachineSize{Id: size.ID, CpuLimit: size.CPU, MemoryMb: size.MemoryMB, DiskMb: size.DiskMB})
+	}
+	f := sandbox.CapabilitiesForBackend(s.sandboxMgr.Backend()).Features
+	machine.Capabilities = []string{"exec", "files"}
+	for _, capability := range []struct {
+		name      string
+		supported bool
+	}{
+		{"persistent_shell", f.PersistentShell},
+		{"ssh", f.SSH},
+		{"port_exposure", f.PortExposure},
+		{"volumes", f.Volumes},
+		{"computer_use", f.ComputerUse},
+		{"workspace_snapshot", f.WorkspaceSnapshot},
+	} {
+		if capability.supported {
+			machine.Capabilities = append(machine.Capabilities, capability.name)
+		}
+	}
+	out.Machines = append(out.Machines, machine)
+	return connect.NewResponse(out), nil
 }
 
 // ListSandboxTemplates implements AgentsServiceHandler.ListSandboxTemplates via ConnectRPC.

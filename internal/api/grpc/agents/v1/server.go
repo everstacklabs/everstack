@@ -119,6 +119,7 @@ type Server struct {
 	githubStore *ghpkg.Store
 
 	// SSH integration (may be nil if not configured)
+	entryAuthorizationDB  *sqlx.DB // authoritative platform DB for human SSH admission
 	sshKeyStore           *sshpkg.KeyStore
 	sshProxy              *sshpkg.Proxy
 	sshEndpointConfigured bool
@@ -143,6 +144,8 @@ type Server struct {
 	// Agent trigger store and executor (may be nil if not configured)
 	triggerStore         agenttrigger.Store
 	triggerExecutor      *agenttrigger.Executor
+	workflowService      agenttools.WorkflowService
+	channelDirectory     agenttools.ChannelDirectory
 	runCronNow           func(context.Context, int64, string) error
 	steerSession         func(string, string, agentrt.SteerMessage) error
 	submitReview         func(context.Context, string, string, agentrt.ApprovalDecision) error
@@ -374,6 +377,16 @@ func (s *Server) GetDeploymentStore() agentdeploy.Store {
 // SetTriggerStore sets the agent trigger store.
 func (s *Server) SetTriggerStore(store agenttrigger.Store) {
 	s.triggerStore = store
+}
+
+// SetWorkflowService enables tenant-scoped workflow tools in admin chat.
+func (s *Server) SetWorkflowService(service agenttools.WorkflowService) {
+	s.workflowService = service
+}
+
+// SetChannelDirectory enables safe channel target discovery for workflow tools.
+func (s *Server) SetChannelDirectory(directory agenttools.ChannelDirectory) {
+	s.channelDirectory = directory
 }
 
 // SetTriggerExecutor sets the agent trigger executor.
@@ -983,6 +996,14 @@ func (g *GrpcServer) RecreateSandbox(ctx context.Context, req *agentspb.Recreate
 	}
 	cReq := &connect.Request[agentspb.RecreateSandboxRequest]{Msg: req}
 	resp, err := g.base.RecreateSandbox(ctx, cReq)
+	if err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListSandboxMachines(ctx context.Context, req *agentspb.ListSandboxMachinesRequest) (*agentspb.ListSandboxMachinesResponse, error) {
+	resp, err := g.base.ListSandboxMachines(ctx, connect.NewRequest(req))
 	if err != nil {
 		return nil, connectToGRPCStatus(err)
 	}
@@ -1836,6 +1857,18 @@ func (g *GrpcServer) ListAgentTriggers(ctx context.Context, req *agentspb.ListAg
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) ListWorkflowTriggers(ctx context.Context, req *agentspb.ListWorkflowTriggersRequest) (*agentspb.ListWorkflowTriggersResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	cReq := &connect.Request[agentspb.ListWorkflowTriggersRequest]{Msg: req}
+	resp, err := g.base.ListWorkflowTriggers(ctx, cReq)
+	if err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	return resp.Msg, nil
+}
+
 func (g *GrpcServer) GetAgentTrigger(ctx context.Context, req *agentspb.GetAgentTriggerRequest) (*agentspb.GetAgentTriggerResponse, error) {
 	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
@@ -2175,3 +2208,6 @@ func parseOwnerRepo(repoURL string) (string, string) {
 	}
 	return parts[0], parts[1]
 }
+
+// SetEntryAuthorizationDB wires platform policy for SSH-signature HTTP routes.
+func (s *Server) SetEntryAuthorizationDB(db *sqlx.DB) { s.entryAuthorizationDB = db }

@@ -296,17 +296,17 @@ export function useSteerSession(): UseMutationResult<SteerSessionResponse, Error
 
 // ─── Review Hooks ───────────────────────────────────────────────────
 
-export function useReviews(params: Omit<ListReviewsParams, 'tenantId'> = {}): UseQueryResult<ApprovalReview[], Error> {
+export function useReviews(params: Omit<ListReviewsParams, 'tenantId'> & { enabled?: boolean } = {}): UseQueryResult<ApprovalReview[], Error> {
     const orgId = useOrganizationId()
-    const { sessionId, status, limit, offset } = params
+    const { sessionId, status, limit, offset, enabled = true } = params
 
     return useQuery({
         queryKey: [...REVIEWS_QUERY_KEY, orgId, sessionId ?? null, status ?? null, limit ?? null, offset ?? null],
         queryFn: async () => {
-            const response = await listReviews({ ...params, tenantId: orgId })
+            const response = await listReviews({ sessionId, status, limit, offset, tenantId: orgId })
             return response.reviews ?? []
         },
-        enabled: !!orgId,
+        enabled: !!orgId && enabled,
         refetchOnWindowFocus: true,
         refetchOnMount: true,
         staleTime: 0,
@@ -442,6 +442,7 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number, pers
     const browserStreamActive = entry?.browserStreamActive ?? false
     const browserStreamSessionId = entry?.browserStreamSessionId ?? null
     const browserScreenshotBase64 = entry?.browserScreenshotBase64 ?? null
+    const pendingApproval = entry?.pendingApproval ?? null
 
     // Hydrate from IndexedDB, passing persisted turn numbers so stale data is filtered out.
     // Re-runs when persistedTurns changes (e.g. CQRS projection catches up after page load).
@@ -489,5 +490,5 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number, pers
         useAgentSessionStore.getState().discardTurnEvents(sessionId, turnNumber)
     }, [sessionId])
 
-    return { events, isStreaming, startTurn, stopStream, clearEvents, discardTurnEvents, toolResultsCache, exposedURLs, browserStreamActive, browserStreamSessionId, browserScreenshotBase64, hydrationDone }
+    return { events, isStreaming, startTurn, stopStream, clearEvents, discardTurnEvents, toolResultsCache, exposedURLs, browserStreamActive, browserStreamSessionId, browserScreenshotBase64, pendingApproval, hydrationDone }
 }

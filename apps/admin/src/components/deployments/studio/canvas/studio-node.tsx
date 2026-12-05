@@ -1,8 +1,8 @@
-import { memo, useCallback, useMemo, useRef, type ComponentProps } from 'react'
-import { Handle, Position, type NodeProps } from '@xyflow/react'
+import { memo, useCallback, useEffect, useMemo, useRef, type ComponentProps } from 'react'
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
 import { Icon } from '@iconify/react'
 import type { StudioNode, StudioNodeData } from '../types'
-import { NODE_REGISTRY } from '../node-registry'
+import { NODE_REGISTRY, getNodeHandles } from '../node-registry'
 import { useStudioStore } from '@/stores/studio-store'
 import { useExecutionStore } from '@/stores/execution-store'
 import { useVersionDiffContext } from './version-diff-context'
@@ -70,13 +70,23 @@ function StudioNodeComponent({ id, data, selected }: NodeProps<StudioNode>) {
     const isCompleted = completedNodeIds.includes(id)
     const isError = errorNodeId === id
 
-    const sourceHandles = useMemo(
-        () => meta.handles.filter((h) => h.type === 'source'),
-        [meta.handles]
+    const handles = useMemo(
+        () => getNodeHandles(nodeData.nodeType, nodeData.config),
+        [nodeData.nodeType, nodeData.config]
     )
+    const sourceHandles = useMemo(
+        () => handles.filter((h) => h.type === 'source'),
+        [handles]
+    )
+    // React Flow caches handle positions; refresh them when the handle set changes.
+    const updateNodeInternals = useUpdateNodeInternals()
+    const handleKey = handles.map((h) => h.id).join(',')
+    useEffect(() => {
+        updateNodeInternals(id)
+    }, [id, handleKey, updateNodeInternals])
     const targetHandles = useMemo(
-        () => meta.handles.filter((h) => h.type === 'target'),
-        [meta.handles]
+        () => handles.filter((h) => h.type === 'target'),
+        [handles]
     )
 
     const handleClick = () => {
@@ -233,6 +243,15 @@ function ConfigSummary({ nodeType, config }: { nodeType: string; config: Record<
             summary = cExpr ? `${cType}: ${cExpr}` : cType
             break
         }
+        case 'state': {
+            const opLabels: Record<string, string> = { get: 'Get', set: 'Set', detect_change: 'Detect change' }
+            const op = opLabels[config.operation ?? 'get'] ?? config.operation
+            summary = config.key ? `${op}: ${config.key}` : op
+            break
+        }
+        case 'notify':
+            summary = config.target === 'webhook' ? 'Webhook' : (config.channelRef ? `Channel ${config.channelRef}` : 'Channel')
+            break
         case 'response':
             summary = config.streaming ? 'Streaming' : 'Batch'
             break

@@ -1,4 +1,4 @@
-import { useState, useMemo, lazy, Suspense } from 'react'
+import { useState, useMemo, lazy, Suspense, type ReactNode } from 'react'
 import { replayMask, replayBlock } from '@/lib/replay-privacy'
 import {
   Terminal,
@@ -12,11 +12,15 @@ import {
   Workflow,
   Sparkles,
   Clock,
+  Wrench,
+  CircleCheck,
+  CircleX,
 } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 
 import { AgentMarkdown } from './agent-markdown'
+import { WorkflowRunCard } from './workflow-run-card'
 
 const WorkflowResultCard = lazy(() =>
   import('./workflow-result-card').then((m) => ({
@@ -55,7 +59,17 @@ export const SANDBOX_TOOL_LABELS: Record<string, string> = {
 const SPAWN_TOOLS = new Set(['spawn_agent'])
 const MEMORY_TOOLS = new Set(['memory_store', 'memory_query', 'memory_search'])
 const WEB_TOOLS = new Set(['web_search', 'web_fetch'])
-const WORKFLOW_TOOLS = new Set(['create_workflow'])
+const WORKFLOW_TOOLS = new Set<string>([
+  'create_workflow',
+  'list_workflows',
+  'get_workflow',
+  'update_workflow',
+  'publish_workflow',
+  'run_workflow',
+  'get_workflow_run',
+  'schedule_workflow',
+  'list_notify_targets',
+])
 const SKILL_TOOLS = new Set(['use_skill'])
 
 const TOOL_LABELS: Record<string, string> = {
@@ -84,6 +98,14 @@ const TOOL_LABELS: Record<string, string> = {
   web_search: 'Web Search',
   web_fetch: 'Web Fetch',
   create_workflow: 'Create Workflow',
+  list_workflows: 'List Workflows',
+  get_workflow: 'Get Workflow',
+  update_workflow: 'Update Workflow',
+  publish_workflow: 'Publish Workflow',
+  run_workflow: 'Run Workflow',
+  get_workflow_run: 'Workflow Run',
+  schedule_workflow: 'Schedule Workflow',
+  list_notify_targets: 'Notify Targets',
   spawn_agent: 'Spawn Agent',
   memory_store: 'Store Memory',
   memory_query: 'Query Memory',
@@ -117,6 +139,16 @@ interface ToolCallCardProps {
   sandboxParentDurationMs?: number
   sessionId?: string
   agentId?: string
+  /**
+   * 'console' renders the trace detail pane's card: kind tile with the tool
+   * family icon, friendly label, raw name, status chip, a trailing slot (the
+   * "Open span" link) and neutral, uncapped JSON. 'default' is unchanged.
+   */
+  appearance?: 'default' | 'console'
+  defaultOpen?: boolean
+  trailing?: ReactNode
+  /** Tile colour classes for the console look (the tool kind tone). */
+  tileClassName?: string
 }
 
 function tryParseJson(str: string | undefined): any | null {
@@ -932,10 +964,20 @@ function SkillResult({ result }: { result: string }) {
 function GenericJson({
   text,
   label = 'Arguments',
+  quiet = false,
 }: {
   text: string
   label?: string
+  /** Trace console look: no caption, main-text JSON, no height cap. */
+  quiet?: boolean
 }) {
+  if (quiet) {
+    return (
+      <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.55] text-brand-main-100">
+        {text}
+      </pre>
+    )
+  }
   return (
     <div>
       <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
@@ -947,6 +989,24 @@ function GenericJson({
     </div>
   )
 }
+
+/**
+ * The trace console keeps hue for kind tiles, logos and failures only, so the
+ * special argument views' accent tokens resolve to neutral greys inside it.
+ */
+const CONSOLE_NEUTRAL_TOKENS = {
+  '--color-info': 'var(--color-brand-main-100)',
+  '--color-info-surface': 'var(--es-control-bg)',
+  '--color-info-border': 'var(--es-edge)',
+  '--color-info-solid': 'var(--color-brand-main-300)',
+  '--color-warning': 'var(--color-brand-main-300)',
+  '--color-brand-secondary-200': 'var(--color-brand-main-100)',
+  '--color-brand-secondary-300': 'var(--color-brand-main-200)',
+  '--color-brand-secondary-400': 'var(--color-brand-main-300)',
+  '--color-brand-secondary-500': 'var(--color-brand-main-400)',
+  '--color-violet-300': 'var(--color-brand-main-200)',
+  '--color-violet-400': 'var(--color-brand-main-300)',
+} as React.CSSProperties
 
 export function ToolCallCard({
   toolName,
@@ -961,8 +1021,13 @@ export function ToolCallCard({
   sandboxParentDurationMs,
   sessionId,
   agentId,
+  appearance = 'default',
+  defaultOpen = false,
+  trailing,
+  tileClassName,
 }: ToolCallCardProps) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
+  const quiet = appearance === 'console'
 
   const isSandbox = SANDBOX_TOOLS.has(toolName)
   const isPortTool =
@@ -973,6 +1038,11 @@ export function ToolCallCard({
   const isMemory = MEMORY_TOOLS.has(toolName)
   const isWeb = WEB_TOOLS.has(toolName)
   const isWorkflow = WORKFLOW_TOOLS.has(toolName)
+  // Only create/update carry a graph in their arguments; only create returns one.
+  const hasWorkflowGraphArgs =
+    toolName === 'create_workflow' || toolName === 'update_workflow'
+  const isWorkflowRun =
+    toolName === 'run_workflow' || toolName === 'get_workflow_run'
   const isSkill = SKILL_TOOLS.has(toolName)
   const isAutomationTool =
     toolName === 'create_trigger' || toolName === 'schedule_cron'
@@ -1011,12 +1081,16 @@ export function ToolCallCard({
   const workflowMeta = useMemo(() => {
     if (!isWorkflow || !toolResult) return null
     const parsed = tryParseJson(toolResult)
-    if (!parsed?.workflow_id) return null
+    // Most workflow tools return workflow_id; run_workflow only has it in its
+    // arguments. Skip the argument fallback for failed calls (e.g. not found).
+    const args = toolSuccess === false ? null : tryParseJson(toolArgs)
+    const id = parsed?.workflow_id ?? args?.workflow_id
+    if (typeof id !== 'string' || !id) return null
     return {
-      id: parsed.workflow_id as string,
-      name: (parsed.name ?? 'Workflow') as string,
+      id,
+      name: (parsed?.name ?? args?.name ?? 'Workflow') as string,
     }
-  }, [isWorkflow, toolResult])
+  }, [isWorkflow, toolResult, toolArgs, toolSuccess])
 
   const automationMeta = useMemo(() => {
     if (!isAutomationTool || !toolResult || !agentId) return null
@@ -1091,6 +1165,161 @@ export function ToolCallCard({
       ? 'text-brand-main-100'
       : 'text-white/40 light:text-black/40'
 
+  const details = (
+    <>
+      {/* Arguments */}
+      {toolArgs &&
+        (isPortTool ? (
+          <PortArgs args={toolArgs} toolName={toolName} />
+        ) : isSandbox ? (
+          <SandboxArgs args={toolArgs} toolName={toolName} />
+        ) : isSpawn ? (
+          <SpawnArgs args={toolArgs} />
+        ) : isMemory ? (
+          <MemoryArgs args={toolArgs} />
+        ) : isWeb ? (
+          toolName === 'web_search' ? (
+            <WebSearchArgs args={toolArgs} />
+          ) : (
+            <WebFetchArgs args={toolArgs} />
+          )
+        ) : hasWorkflowGraphArgs ? (
+          <WorkflowArgs args={toolArgs} />
+        ) : isSkill ? (
+          <SkillArgs args={toolArgs} />
+        ) : (
+          <GenericJson text={formattedArgs!} quiet={quiet} />
+        ))}
+
+      {/* Result */}
+      {toolResult &&
+        (isPortTool ? (
+          <PortResult result={toolResult} />
+        ) : isSandbox ? (
+          <SandboxResult result={toolResult} />
+        ) : isSpawn ? (
+          <SpawnResult result={toolResult} />
+        ) : isMemory ? (
+          <MemoryResult result={toolResult} />
+        ) : isWeb ? (
+          toolName === 'web_search' ? (
+            <WebSearchResult result={toolResult} />
+          ) : (
+            <WebFetchResult result={toolResult} />
+          )
+        ) : isWorkflowRun ? (
+          <WorkflowRunCard result={toolResult} />
+        ) : toolName === 'create_workflow' ? (
+          <Suspense
+            fallback={
+              <div className="text-[11px] text-white/30 light:text-black/30">
+                Loading workflow preview...
+              </div>
+            }
+          >
+            <WorkflowResultCard resultJson={toolResult} />
+          </Suspense>
+        ) : isSkill ? (
+          <SkillResult result={toolResult} />
+        ) : (
+          <GenericJson text={formattedResult!} label="Result" quiet={quiet} />
+        ))}
+    </>
+  )
+
+  if (quiet) {
+    const FamilyIcon = isSandbox
+      ? Terminal
+      : isSpawn
+        ? GitBranch
+        : isMemory
+          ? Database
+          : isWeb
+            ? Globe
+            : isWorkflow
+              ? Workflow
+              : isSkill
+                ? Sparkles
+                : Wrench
+    const failed = status === 'failed' || toolSuccess === false
+    return (
+      <Collapsible {...replayMask} open={open} onOpenChange={setOpen}>
+        <div
+          data-slot="tool-call-card"
+          className="rounded-[8px] bg-black/[0.18] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] light:bg-black/[0.03]"
+          style={CONSOLE_NEUTRAL_TOKENS}
+        >
+          <div className="flex h-8 min-w-0 items-center gap-[7px] pr-1 pl-[9px] text-[12.5px]">
+            <span
+              className={`grid size-[18px] shrink-0 place-items-center self-center rounded-[5px] ${tileClassName ?? 'bg-[var(--es-control-bg)] text-brand-main-300'}`}
+            >
+              <FamilyIcon className="size-[11px]" strokeWidth={2.2} aria-hidden />
+            </span>
+            <b className="shrink-0 font-medium text-brand-main-50">
+              {isSkill && skillLabel
+                ? `Skill: ${skillLabel}`
+                : (TOOL_LABELS[toolName] ?? humanizeToolName(toolName))}
+            </b>
+            <span className="min-w-0 truncate font-mono text-[11.5px] text-brand-main-450">
+              {toolName}
+            </span>
+            {(status !== 'done' || toolSuccess !== undefined || (toolDurationMs ?? 0) > 0) && (
+              <span
+                className={`inline-flex h-[18px] shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-medium tabular-nums ${failed ? 'bg-danger-surface text-danger' : 'bg-[var(--es-control-bg)] text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]'}`}
+              >
+                {failed ? (
+                  <CircleX className="size-3" aria-hidden />
+                ) : status === 'running' ? (
+                  <span className="size-1.5 animate-pulse rounded-full bg-brand-main-300" />
+                ) : (
+                  <CircleCheck className="size-3 text-success" aria-hidden />
+                )}
+                {toolDurationMs != null && toolDurationMs > 0
+                  ? toolDurationMs >= 1000
+                    ? `${(toolDurationMs / 1000).toFixed(2)}s`
+                    : `${Math.round(toolDurationMs)}ms`
+                  : failed
+                    ? 'Failed'
+                    : status === 'running'
+                      ? 'Running'
+                      : 'Done'}
+              </span>
+            )}
+            <span className="ml-auto flex shrink-0 items-center gap-1 pl-1">
+              {trailing}
+              <CollapsibleTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={open ? 'Collapse tool call' : 'Expand tool call'}
+                  className="grid size-6 place-items-center rounded-md text-brand-main-400 outline-none hover:bg-[var(--es-hover)] hover:text-brand-main-50"
+                >
+                  {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                </button>
+              </CollapsibleTrigger>
+            </span>
+          </div>
+          {isSandbox && sandboxId && (
+            <SandboxBanner
+              sandboxId={sandboxId}
+              sandboxExitCode={sandboxExitCode}
+              sandboxDurationMs={sandboxDurationMs}
+              sandboxParentDurationMs={sandboxParentDurationMs}
+              sessionId={sessionId}
+              status={status}
+            />
+          )}
+          <CollapsibleContent>
+            {(toolArgs || toolResult) && (
+              <div className="space-y-3 px-[11px] py-2 text-xs shadow-[inset_0_0.5px_0_var(--es-edge)]">
+                {details}
+              </div>
+            )}
+          </CollapsibleContent>
+        </div>
+      </Collapsible>
+    )
+  }
+
   return (
     <Collapsible {...replayMask} open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger asChild>
@@ -1164,61 +1393,7 @@ export function ToolCallCard({
       )}
       <CollapsibleContent>
         <div className="mt-1 rounded bg-brand-main-900/40 border border-brand-main-800/20 p-3 space-y-3 text-xs">
-          {/* Arguments */}
-          {toolArgs &&
-            (isPortTool ? (
-              <PortArgs args={toolArgs} toolName={toolName} />
-            ) : isSandbox ? (
-              <SandboxArgs args={toolArgs} toolName={toolName} />
-            ) : isSpawn ? (
-              <SpawnArgs args={toolArgs} />
-            ) : isMemory ? (
-              <MemoryArgs args={toolArgs} />
-            ) : isWeb ? (
-              toolName === 'web_search' ? (
-                <WebSearchArgs args={toolArgs} />
-              ) : (
-                <WebFetchArgs args={toolArgs} />
-              )
-            ) : isWorkflow ? (
-              <WorkflowArgs args={toolArgs} />
-            ) : isSkill ? (
-              <SkillArgs args={toolArgs} />
-            ) : (
-              <GenericJson text={formattedArgs!} />
-            ))}
-
-          {/* Result */}
-          {toolResult &&
-            (isPortTool ? (
-              <PortResult result={toolResult} />
-            ) : isSandbox ? (
-              <SandboxResult result={toolResult} />
-            ) : isSpawn ? (
-              <SpawnResult result={toolResult} />
-            ) : isMemory ? (
-              <MemoryResult result={toolResult} />
-            ) : isWeb ? (
-              toolName === 'web_search' ? (
-                <WebSearchResult result={toolResult} />
-              ) : (
-                <WebFetchResult result={toolResult} />
-              )
-            ) : isWorkflow ? (
-              <Suspense
-                fallback={
-                  <div className="text-[11px] text-white/30 light:text-black/30">
-                    Loading workflow preview...
-                  </div>
-                }
-              >
-                <WorkflowResultCard resultJson={toolResult} />
-              </Suspense>
-            ) : isSkill ? (
-              <SkillResult result={toolResult} />
-            ) : (
-              <GenericJson text={formattedResult!} label="Result" />
-            ))}
+          {details}
         </div>
       </CollapsibleContent>
     </Collapsible>

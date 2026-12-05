@@ -1,17 +1,19 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useRef, useEffect } from 'react'
+import { useMemo, useRef, useEffect, useState } from 'react'
 import { streamLogs } from '@/server/logs'
 import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { LogsConsole } from '@/components/logs/logs-console'
-import { LogsControls } from '@/components/logs/logs-controls'
-import { LogColumnManager } from '@/components/logs/log-column-manager'
-import { SavedViews } from '@/components/traces/saved-views'
+import { LogsViewControls, rangePhrase } from '@/components/logs/logs-view-controls'
+import { LogTimeline } from '@/components/logs/log-timeline'
+import { LogsSummary } from '@/components/logs/logs-summary'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
+import { useNow, useTimelinePreference } from '@/hooks/use-timeline-preference'
 
 // URL search params schema
 const logsSearchSchema = z.object({
@@ -21,7 +23,17 @@ const logsSearchSchema = z.object({
     to: z.string().optional(),
     query: z.string().optional(),
     log: z.string().optional(), // Selected log correlation ID
+    status: z.enum(['error']).optional(), // Show failed requests only
 })
+
+const PAGE_SIZE = 500
+const TIMELINE_KEY = 'evs.logs.timeline'
+
+function logMs(log: RequestLog): number {
+    const s = log.timestamp?.seconds
+    if (!s) return 0
+    return (typeof s === 'bigint' ? safeBigIntToNumber(s) : Number(s)) * 1000
+}
 
 export const Route = createFileRoute('/observability/logs')({
     component: Logs,
@@ -100,14 +112,14 @@ function Logs() {
     const { hasInstanceData } = useInstanceHasData('logs')
 
     // Use streaming query hook
-    const { data: logs = [], isLoading, isFetching, refetch, fetchNextPage, isFetchingMore } = useStreamingQuery<RequestLog>({
+    const { data: logs = [], isLoading, isFetching, refetch, fetchNextPage, isFetchingMore, hasMore } = useStreamingQuery<RequestLog>({
         queryKeyPrefix: 'logs',
         from: stableFrom,
         to: stableTo,
         isLiveMode,
         enableInfiniteScroll: true,
-        pageSize: 500,
-        streamFn: async function* (signal, offset = 0, limit = 500) {
+        pageSize: PAGE_SIZE,
+        streamFn: async function* (signal, offset = 0, limit = PAGE_SIZE) {
             // Capture current values to avoid closure issues
             const currentFrom = stableFrom
             const currentTo = stableTo
@@ -183,30 +195,100 @@ function Logs() {
     // Only show loading if we're fetching AND don't have any data (prevents flash with cached data)
     const showLoading = !isLiveMode && (isLoading || isFetching) && logs.length === 0
 
+    const [timelineOpen, toggleTimeline] = useTimelinePreference(TIMELINE_KEY)
+    const [rangeOpen, setRangeOpen] = useState(false)
+    const clock = useNow(isLiveMode && timelineOpen)
+    const errorsOnly = search.status === 'error'
+
+    // Older logs in the window are still to load (the live tail never
+    // reports the end, so a short first page counts as complete).
+    const partial = hasMore && sortedLogs.length >= PAGE_SIZE
+
+    const summary = useMemo(() => {
+        let failed = 0
+        const latencies: number[] = []
+        for (const log of sortedLogs) {
+            if (log.status === 'error') failed++
+            const l = Number(log.latencyMs)
+            if (l > 0) latencies.push(l)
+        }
+        latencies.sort((a, b) => a - b)
+        const p50 = latencies.length ? latencies[Math.floor((latencies.length - 1) / 2)] : null
+        return { failed, p50 }
+    }, [sortedLogs])
+
+    const points = useMemo(
+        () => sortedLogs.map((log) => ({ t: logMs(log), error: log.status === 'error' })),
+        [sortedLogs],
+    )
+
+    const visibleLogs = useMemo(
+        () => (errorsOnly ? sortedLogs.filter((log) => log.status === 'error') : sortedLogs),
+        [sortedLogs, errorsOnly],
+    )
+
+    const setSearch = (patch: Record<string, unknown>, replace = false) =>
+        navigate({ search: (prev) => ({ ...prev, ...patch }) as never, replace })
+    const toggleLive = () =>
+        setSearch(isLiveMode ? { live: 'false' } : { live: 'true', range: '15m', from: undefined, to: undefined })
+
     return (
-        <div data-density="compact" className="flex flex-col h-screen w-full overflow-hidden">
-            <LogsControls isLoading={showLoading} onRefresh={() => {
-                refetch({ cancelRefetch: false })
-            }} />
-            <div className="flex items-center justify-end gap-2 px-2 py-1.5 -mt-0.5 border-y border-brand-main-500 bg-brand-main-950">
-                <LogColumnManager />
-                <SavedViews
-                    path="/observability/logs"
+        <div data-density="compact" className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
+            <PageTabsTrailing>
+                <LogsViewControls
                     search={search as Record<string, unknown>}
-                    onApply={(s) => navigate({ search: () => s as any, replace: true })}
+                    navigate={(o) => navigate({ search: () => o.search as never, replace: o.replace })}
+                    isLive={isLiveMode}
+                    isLoading={isFetching && !isLiveMode}
+                    onRefresh={() => refetch({ cancelRefetch: false })}
+                    timelineOpen={timelineOpen}
+                    onTimelineToggle={toggleTimeline}
+                    rangeOpen={rangeOpen}
+                    onRangeOpenChange={setRangeOpen}
                 />
-            </div>
+            </PageTabsTrailing>
+            {timelineOpen && (
+                <LogTimeline
+                    points={points}
+                    from={new Date(stableFrom).getTime()}
+                    to={isLiveMode ? Math.max(clock, Date.now()) : new Date(stableTo).getTime()}
+                    isLive={isLiveMode}
+                    partial={partial}
+                    onZoom={(r) =>
+                        setSearch({ range: 'custom', from: r.start.toISOString(), to: r.end.toISOString(), live: 'false' })
+                    }
+                />
+            )}
             <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                 <LogsConsole
-                    pageLogs={sortedLogs}
+                    pageLogs={visibleLogs}
                     isLiveMode={isLiveMode}
                     isLoading={showLoading}
                     selectedLogId={search.log}
                     hasInstanceData={hasInstanceData}
-                    fetchNextPage={fetchNextPage}
+                    // A filter that leaves few rows would page through the
+                    // whole window on its own; while filtered, older logs
+                    // load from the footer instead.
+                    fetchNextPage={errorsOnly ? undefined : fetchNextPage}
                     isFetchingMore={isFetchingMore}
                 />
             </div>
+            {(sortedLogs.length > 0 || !showLoading) && hasInstanceData !== false && (
+                <LogsSummary
+                    total={sortedLogs.length}
+                    failed={summary.failed}
+                    p50={summary.p50}
+                    partial={partial}
+                    rangeText={rangePhrase(timeRange, search.from, search.to)}
+                    isLive={isLiveMode}
+                    errorsOnly={errorsOnly}
+                    onRangeClick={() => setRangeOpen(true)}
+                    onErrorsToggle={() => setSearch({ status: errorsOnly ? undefined : 'error' })}
+                    onLiveToggle={toggleLive}
+                    onLoadMore={fetchNextPage}
+                    isFetchingMore={isFetchingMore}
+                />
+            )}
         </div>
     )
 }

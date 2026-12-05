@@ -10,6 +10,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
+	"github.com/google/uuid"
 )
 
 // SnapshotTrigger labels why a snapshot was taken so the manifest /
@@ -23,9 +24,8 @@ const (
 	TriggerShutdown SnapshotTrigger = "shutdown"
 )
 
-// SaveSnapshot pauses the VM, writes a firecracker snapshot to disk,
-// streams (state file, memory image, rootfs overlay) to the
-// snapshot.Store, then resumes the VM. On error the VM is best-effort
+// SaveSnapshot pauses the VM, captures state, memory and an immutable root
+// disk, resumes the VM, then uploads only those captured files. On error it is best-effort
 // resumed so a failed snapshot doesn't leave a running sandbox stuck
 // in the Paused state.
 //
@@ -34,6 +34,8 @@ const (
 // in newer versions — we treat the error as fatal so callers don't
 // silently snapshot a VM whose state they didn't intend to change).
 func SaveSnapshot(ctx context.Context, vm *MicroVM, tenantID, agentID string, store snapshot.Store, trigger SnapshotTrigger) (*snapshot.Manifest, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	if vm == nil {
 		return nil, errors.New("firecracker.SaveSnapshot: nil vm")
 	}
@@ -44,14 +46,40 @@ func SaveSnapshot(ctx context.Context, vm *MicroVM, tenantID, agentID string, st
 		return nil, errors.New("firecracker.SaveSnapshot: tenantID required")
 	}
 
+	if vm.Config.TenantID != tenantID {
+		return nil, errors.New("firecracker.SaveSnapshot: tenant ownership mismatch")
+	}
+	if _, disabled := store.(*snapshot.Disabled); disabled {
+		return nil, errors.New("firecracker.SaveSnapshot: snapshot storage disabled")
+	}
+	if err := vm.lockOperation(ctx); err != nil {
+		return nil, err
+	}
+	defer vm.operationMu.Unlock()
+	if vm.Lifecycle.Load() == LifecycleTerminating || vm.Lifecycle.Load() == LifecycleTerminated {
+		return nil, errors.New("firecracker.SaveSnapshot: VM is terminating")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(vm.RootfsPath)
+	if err != nil {
+		return nil, err
+	}
+	release, err := reserveCheckpointDisk(filepath.Dir(vm.workDir), info.Size()+max(0, vm.MemoryMB)*(1<<20)+(1<<20), 0)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	client := newVMAPIClient(vm.SocketPath)
 
 	// Stage local file paths inside the VM's workdir so cleanup is
 	// scoped and snapshots from one VM never collide with another.
-	stage := filepath.Join(vm.workDir, "snapshot")
-	if err := os.MkdirAll(stage, 0o750); err != nil {
+	stage, err := os.MkdirTemp(vm.workDir, "capture-")
+	if err != nil {
 		return nil, fmt.Errorf("firecracker.SaveSnapshot: stage dir: %w", err)
 	}
+	defer os.RemoveAll(stage)
 	statePath := filepath.Join(stage, "state.fcsnap")
 	memPath := filepath.Join(stage, "memory.bin")
 
@@ -83,11 +111,14 @@ func SaveSnapshot(ctx context.Context, vm *MicroVM, tenantID, agentID string, st
 		return nil, fmt.Errorf("firecracker.SaveSnapshot: create: %w", err)
 	}
 
-	// Resume now — the snapshot files are on disk, the VM can keep
-	// serving traffic while we upload. Upload failures don't roll
-	// back the snapshot (firecracker has no concept of un-snapshot),
-	// they just leave us without a remote copy this cycle. The next
-	// trigger will try again.
+	// Freeze the disk while the CPUs remain paused. Uploading the live
+	// rootfs after resume mixes old RAM with newer filesystem contents.
+	rootfsPath := filepath.Join(stage, "rootfs.ext4")
+	if err := freezeRootfs(ctx, vm.RootfsPath, rootfsPath, false); err != nil {
+		return nil, fmt.Errorf("firecracker.SaveSnapshot: freeze disk: %w", err)
+	}
+	capturedAt := time.Now().UTC()
+
 	resumeCtx, resumeCancel := context.WithTimeout(ctx, 5*time.Second)
 	if err := client.Resume(resumeCtx); err != nil {
 		resumeCancel()
@@ -97,13 +128,29 @@ func SaveSnapshot(ctx context.Context, vm *MicroVM, tenantID, agentID string, st
 	resumed = true
 
 	manifest := &snapshot.Manifest{
-		SandboxID: vm.ID,
-		TenantID:  tenantID,
-		AgentID:   agentID,
-		Backend:   "firecracker",
-		TakenAt:   time.Now().UTC(),
-		Trigger:   string(trigger),
+		Version:    2,
+		Generation: uuid.NewString(),
+		VCPUs:      vm.VCPUs,
+		MemoryMB:   vm.MemoryMB,
+		SandboxID:  vm.ID,
+		TenantID:   tenantID,
+		AgentID:    agentID,
+		Backend:    "firecracker",
+		TakenAt:    capturedAt,
+		Trigger:    string(trigger),
 	}
+	published := false
+	defer func() {
+		if !published {
+			if cleaner, ok := store.(interface {
+				DiscardUnpublished(context.Context, *snapshot.Manifest) error
+			}); ok {
+				cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_ = cleaner.DiscardUnpublished(cleanup, manifest)
+			}
+		}
+	}()
 	// Capture network identity so the restore path can patch the
 	// firecracker config with a matching guest MAC + iface_id before
 	// load_snapshot. Without this the restored VM either boots with a
@@ -132,7 +179,7 @@ func SaveSnapshot(ctx context.Context, vm *MicroVM, tenantID, agentID string, st
 	}{
 		{snapshot.KindState, statePath, "application/octet-stream"},
 		{snapshot.KindMemory, memPath, "application/octet-stream"},
-		{snapshot.KindRootfs, vm.RootfsPath, "application/octet-stream"},
+		{snapshot.KindRootfs, rootfsPath, "application/octet-stream"},
 	} {
 		rec, err := streamFileToStore(ctx, store, tenantID, vm.ID, item.kind, item.contentType, item.localPath)
 		if err != nil {
@@ -144,6 +191,7 @@ func SaveSnapshot(ctx context.Context, vm *MicroVM, tenantID, agentID string, st
 	if err := store.PutManifest(ctx, *manifest); err != nil {
 		return nil, fmt.Errorf("firecracker.SaveSnapshot: manifest: %w", err)
 	}
+	published = true
 
 	// Snapshot files are reproducible from R2 now — drop the local
 	// copies so we don't bloat the host. Keep rootfs (vm.RootfsPath)

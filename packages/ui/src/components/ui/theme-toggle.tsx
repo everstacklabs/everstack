@@ -18,13 +18,16 @@ export const THEME_STORAGE_KEY = "everstack-theme"
 
 export function EverstackThemeProvider({
   children,
+  defaultTheme = "dark",
 }: {
   children: React.ReactNode
+  /** The theme for someone who has never picked one. */
+  defaultTheme?: "dark" | "light"
 }) {
   return (
     <NextThemesProvider
       attribute="data-theme"
-      defaultTheme="dark"
+      defaultTheme={defaultTheme}
       storageKey={THEME_STORAGE_KEY}
       enableSystem
       disableTransitionOnChange

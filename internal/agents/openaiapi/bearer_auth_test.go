@@ -30,6 +30,8 @@ func TestDeviceBearerResolvesVerifiedIdentityLink(t *testing.T) {
 	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 		WithArgs("stable-user").
 		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("stable-user").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM everstack.tenant_config").
 		WithArgs(bearerTestInstance, bearerTestOrg).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
@@ -47,12 +49,33 @@ func TestDeviceBearerDirectMemberStillWorks(t *testing.T) {
 	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 		WithArgs("stable-user").
 		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("stable-user").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM everstack.tenant_config").
 		WithArgs(bearerTestInstance, bearerTestOrg).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
 	status, reachedUser := serveBearer(t, db, deviceauth.Identity{UserID: "stable-user", OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance})
 	if status != http.StatusNoContent || reachedUser != "stable-user" {
 		t.Fatalf("status=%d downstream user=%q", status, reachedUser)
+	}
+}
+
+// A banned user's token is refused although it was issued after any
+// revocation stamp.
+func TestDeviceBearerBannedMemberRefused(t *testing.T) {
+	db, mock := newBearerAuthMock(t)
+	mock.ExpectQuery("SELECT COALESCE\\(role,''\\) AS role, user_id::text AS user_id").
+		WithArgs("stable-user", bearerTestOrg).
+		WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("member", "stable-user"))
+	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
+		WithArgs("stable-user").
+		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(time.Now().Add(-24 * time.Hour)))
+	mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("stable-user").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+
+	status, reachedUser := serveBearer(t, db, deviceauth.Identity{UserID: "stable-user", OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance})
+	if status != http.StatusUnauthorized || reachedUser != "" {
+		t.Fatalf("status=%d downstream user=%q; want 401 and no downstream call", status, reachedUser)
 	}
 }
 
@@ -71,7 +94,7 @@ func TestDeviceBearerIdentityLinkDenialAndDatabaseFailure(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+token)
 		req = req.WithContext(contextkeys.WithRequestInstanceScope(context.Background(), contextkeys.RequestInstanceScope{OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance}))
 		rr := httptest.NewRecorder()
-		WithDeviceTokenAuth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("foreign instance reached handler") }), tokens, db).ServeHTTP(rr, req)
+		WithDeviceTokenAuth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("foreign instance reached handler") }), tokens, db, db).ServeHTTP(rr, req)
 		if rr.Code != http.StatusForbidden {
 			t.Fatalf("status=%d, want 403", rr.Code)
 		}
@@ -100,6 +123,8 @@ func TestDeviceBearerIdentityLinkDenialAndDatabaseFailure(t *testing.T) {
 		mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 			WithArgs("stable-user").
 			WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+		mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("stable-user").
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 		mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM everstack.tenant_config").
 			WillReturnError(errors.New("database unavailable"))
 		status, _ := serveBearer(t, db, deviceauth.Identity{UserID: "stable-user", OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance})
@@ -138,7 +163,7 @@ func serveBearer(t *testing.T, db *sqlx.DB, identity deviceauth.Identity) (int, 
 	handler := WithDeviceTokenAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reachedUser = contextkeys.GetUserID(r.Context())
 		w.WriteHeader(http.StatusNoContent)
-	}), tokens, db)
+	}), tokens, db, db)
 	req := httptest.NewRequest(http.MethodGet, "http://instance.test/v1/openai-agents/connections", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req = req.WithContext(contextkeys.WithRequestInstanceScope(context.Background(), contextkeys.RequestInstanceScope{OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance}))

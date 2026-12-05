@@ -178,6 +178,13 @@
             "in": "query",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "provider",
+            "description": "Optional, and only with kind \"model\": the serving provider to narrow the\nmodel's report to. Empty means every provider that serves the model.",
+            "in": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "tags": [
@@ -298,6 +305,10 @@
         },
         "coverage": {
           "$ref": "#/definitions/v1PublicMetricsCoverage"
+        },
+        "provider": {
+          "type": "string",
+          "description": "The serving provider the report was narrowed to, when one was asked for."
         }
       }
     },
@@ -471,6 +482,24 @@
         "successRate": {
           "type": "number",
           "format": "double"
+        },
+        "providerErrors": {
+          "type": "string",
+          "format": "uint64",
+          "description": "Failures split by whose fault they were. provider_errors: 5xx, overload,\na cut stream, an upstream timeout. caller_errors: bad key, bad request,\nthe caller's own rate limit, a client that left. unclassified_errors: no\nevidence either way. They add up to errors."
+        },
+        "callerErrors": {
+          "type": "string",
+          "format": "uint64"
+        },
+        "unclassifiedErrors": {
+          "type": "string",
+          "format": "uint64"
+        },
+        "uptime": {
+          "type": "number",
+          "format": "double",
+          "description": "successes / (successes + provider_errors): the share of requests the\nprovider could be judged on that it served. Unset when nothing was\njudged, which is not the same as down. Only calls to a provider's\nofficial API count toward any public metric."
         }
       },
       "description": "PublicMetricValues contains privacy-safe aggregate values. Counts are\nadditive; averages and rates are derived from additive samples."

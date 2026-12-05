@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import {
@@ -19,6 +20,7 @@ import { Button, Loader, toast } from '@everstack/ui/components'
 import { Trash2, Download, Folder, File, ChevronRight, Pencil } from 'lucide-react'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { storageConfigActionPolicy } from './-storage-config-view-model'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const {
     Card,
@@ -33,7 +35,6 @@ const {
     Badge,
     Progress,
     Tabs,
-    TabsList,
     TabsTrigger,
     TabsContent,
     Sheet,
@@ -78,7 +79,6 @@ const PURPOSE_LABELS: Record<number, string> = {
     [ObjectPurpose.EVAL_RESULT]: 'eval_result',
 }
 
-const TAB_TRIGGER_CLASS = 'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 function MetricCard({ label, value, subtext }: { label: string; value: string; subtext: string }) {
     return (
@@ -138,11 +138,13 @@ function StoragePage() {
         <div className="flex flex-col h-full w-full">
             <div className="flex-1 overflow-y-auto space-y-4 flex flex-col">
                 <Tabs defaultValue="configurations" className="w-full flex flex-col flex-1 h-full">
-                    <TabsList className="w-fit bg-brand-main-800/50 mx-3 mt-2 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                        <TabsTrigger className={TAB_TRIGGER_CLASS} value="configurations">Configurations</TabsTrigger>
-                        <TabsTrigger className={TAB_TRIGGER_CLASS} value="objects">Objects</TabsTrigger>
-                        <TabsTrigger className={TAB_TRIGGER_CLASS} value="usage">Usage</TabsTrigger>
-                    </TabsList>
+                    <PageToolbar>
+                    <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="configurations">Configurations</TabsTrigger>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="objects">Objects</TabsTrigger>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="usage">Usage</TabsTrigger>
+                    </SlidingTabsList>
+                    </PageToolbar>
 
                     <TabsContent value="configurations" className="space-y-6 mt-4 flex-1 flex flex-col">
                         <ConfigurationsTab />

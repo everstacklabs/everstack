@@ -78,6 +78,13 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 		}
 		return nil
 	}
+	// Recovery requests can outlive their source sandbox. Only a durable
+	// request or checkpoint in this exact scope may authorize that fallback.
+	if owned, err := s.ownsHistoricalRecoveryRequest(ctx, scope, msg); err != nil {
+		return recoveryError(err)
+	} else if owned {
+		return nil
+	}
 	if s.sandboxOwnershipEnforce {
 		// Return 404 so the response does not confirm whether a sandbox exists
 		// outside the caller's tenant and instance scope.

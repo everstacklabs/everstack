@@ -32,7 +32,7 @@ const Column = "StatusCode"
 var (
 	errorSpellings = []string{"error", "status_code_error"}
 	okSpellings    = []string{"ok", "status_code_ok"}
-	unsetSpellings = []string{"unset", "status_code_unset"}
+	unsetSpellings = []string{"unset", "status_code_unset", ""}
 )
 
 // IsErrorValue reports whether a status value read back from ClickHouse is an
@@ -130,6 +130,16 @@ func Normalize(value string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// Canonical is the status vocabulary returned on API spans. Uppercase short
+// names match the existing admin tree, timeline, chart and filter vocabulary,
+// minimising frontend churn. Empty or unknown stored values have no status.
+func Canonical(value string) string {
+	if canonical, ok := Normalize(value); ok {
+		return canonical
+	}
+	return CanonicalUnset
 }
 
 // Equals renders an equality predicate for a caller-supplied status value.

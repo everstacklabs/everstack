@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useEffect } from 'react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
@@ -14,7 +15,7 @@ const {
     Button, Input, Label,
     Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
     Switch,
-    Tabs, TabsList, TabsTrigger, TabsContent,
+    Tabs, TabsTrigger, TabsContent,
 } = ui
 
 interface ChannelConfigSheetProps {
@@ -208,26 +209,26 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                 <SheetBody className="py-4">
                     <form onSubmit={handleSubmit} className="space-y-4">
                         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-                            <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
+                            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
                                 <TabsTrigger
                                     value="general"
-                                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
+                                    className={SEGMENTED_TRIGGER_CLASS}
                                 >
                                     General
                                 </TabsTrigger>
                                 <TabsTrigger
                                     value="credentials"
-                                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
+                                    className={SEGMENTED_TRIGGER_CLASS}
                                 >
                                     Credentials
                                 </TabsTrigger>
                                 <TabsTrigger
                                     value="advanced"
-                                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
+                                    className={SEGMENTED_TRIGGER_CLASS}
                                 >
                                     Advanced
                                 </TabsTrigger>
-                            </TabsList>
+                            </SlidingTabsList>
 
                             {/* General Tab */}
                             <TabsContent value="general" className="space-y-4 mt-0">

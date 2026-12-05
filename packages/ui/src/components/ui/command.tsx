@@ -182,3 +182,7 @@ export {
   CommandShortcut,
   CommandSeparator,
 }
+
+// cmdk's own fuzzy scorer, for a custom `filter` that pins a row and
+// scores the rest as usual.
+export { defaultFilter as commandDefaultFilter } from "cmdk"

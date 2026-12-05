@@ -1,5 +1,5 @@
 import type { StudioNode, StudioEdge, StudioNodeType, NodeConfig } from '../types'
-import { getDefaultConfig, NODE_REGISTRY } from '../node-registry'
+import { getDefaultConfig, getNodeHandles, NODE_REGISTRY } from '../node-registry'
 import type { WorkflowNode, WorkflowEdge } from '@/server/workflows'
 
 /**
@@ -46,9 +46,11 @@ export function convertProtoNodesToStudio(protoNodes: WorkflowNode[]): StudioNod
 export function convertProtoEdgesToStudio(protoEdges: WorkflowEdge[], protoNodes?: WorkflowNode[]): StudioEdge[] {
     // Build a lookup: nodeId → nodeType for resolving default handles
     const nodeTypeMap = new Map<string, StudioNodeType>()
+    const nodeConfigMap = new Map<string, unknown>()
     if (protoNodes) {
         for (const n of protoNodes) {
             nodeTypeMap.set(n.id, mapNodeType(n.type))
+            nodeConfigMap.set(n.id, n.config)
         }
     }
 
@@ -60,8 +62,7 @@ export function convertProtoEdgesToStudio(protoEdges: WorkflowEdge[], protoNodes
         if (!sourceHandle || sourceHandle === 'null') {
             const sourceType = nodeTypeMap.get(e.source)
             if (sourceType) {
-                const meta = NODE_REGISTRY[sourceType]
-                const firstSource = meta?.handles.find((h) => h.type === 'source')
+                const firstSource = getNodeHandles(sourceType, nodeConfigMap.get(e.source)).find((h) => h.type === 'source')
                 sourceHandle = firstSource?.id ?? 'out'
             } else {
                 sourceHandle = 'out'

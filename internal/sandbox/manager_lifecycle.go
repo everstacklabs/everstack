@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -444,10 +445,14 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		return nil, err
 	}
 	savedConfig = &fittedConfig
+	if err := m.prepareWakeIdentity(ctx, sandboxID, savedConfig); err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
+		return nil, err
+	}
 	prevInst := m.findInstanceBySandboxID(sandboxID)
 
 	// Phase 2a: Create new container with same config
-	inst, err := m.backend.Create(ctx, sandboxID, *savedConfig)
+	inst, err := m.createBackendInstance(ctx, sandboxID, *savedConfig)
 	if err != nil {
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to create container for revive: %w", err)
@@ -534,6 +539,10 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	}
 
 	// Phase 3: Finalize (reviving → running)
+	configJSON, err := json.Marshal(inst.Config)
+	if err != nil {
+		return nil, err
+	}
 	billingStartedAt := time.Now().UTC()
 	inst.BillingStartedAt = billingStartedAt
 	inst.BillingEndedAt = time.Time{}
@@ -543,9 +552,10 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		    agent_target = COALESCE($3, agent_target),
 		    stopped_at = NULL, workspace_snapshot_ref = NULL,
 		    billing_started_at = $4, billing_ended_at = NULL,
+ config=$5,workspace_run_id=gen_random_uuid()::text,
 		    last_used_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND lifecycle_state = 'reviving'`,
-		sandboxID, inst.ContainerID, nullableString(strings.TrimSpace(inst.AgentTarget)), billingStartedAt)
+		sandboxID, inst.ContainerID, nullableString(strings.TrimSpace(inst.AgentTarget)), billingStartedAt, configJSON)
 	if err != nil {
 		return nil, fmt.Errorf("failed to finalize revive: %w", err)
 	}

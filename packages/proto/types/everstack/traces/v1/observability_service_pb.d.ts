@@ -3,7 +3,7 @@
 /* eslint-disable */
 
 import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
-import type { GetMetricsBreakdownRequestSchema, GetMetricsBreakdownResponseSchema, GetMetricsDashboardRequestSchema, GetMetricsDashboardResponseSchema, GetMetricsTimeSeriesRequestSchema, GetMetricsTimeSeriesResponseSchema, GetOutcomeDashboardRequestSchema, GetOutcomeDashboardResponseSchema, GetOutcomeTimeSeriesRequestSchema, GetOutcomeTimeSeriesResponseSchema, GetTraceSessionRequestSchema, GetTraceSessionResponseSchema, GetTraceUserRequestSchema, GetTraceUserResponseSchema, ListTraceSessionsRequestSchema, ListTraceSessionsResponseSchema, ListTraceUsersRequestSchema, ListTraceUsersResponseSchema } from "./observability_pb.js";
+import type { CreateCustomDashboardRequestSchema, CreateCustomDashboardResponseSchema, DeleteCustomDashboardRequestSchema, DeleteCustomDashboardResponseSchema, GetCustomDashboardRequestSchema, GetCustomDashboardResponseSchema, GetMetricsBreakdownRequestSchema, GetMetricsBreakdownResponseSchema, GetMetricsDashboardRequestSchema, GetMetricsDashboardResponseSchema, GetMetricsTableRequestSchema, GetMetricsTableResponseSchema, GetMetricsTimeSeriesRequestSchema, GetMetricsTimeSeriesResponseSchema, GetOutcomeDashboardRequestSchema, GetOutcomeDashboardResponseSchema, GetOutcomeTimeSeriesRequestSchema, GetOutcomeTimeSeriesResponseSchema, GetTraceSessionRequestSchema, GetTraceSessionResponseSchema, GetTraceUserRequestSchema, GetTraceUserResponseSchema, ListCustomDashboardsRequestSchema, ListCustomDashboardsResponseSchema, ListTraceSessionsRequestSchema, ListTraceSessionsResponseSchema, ListTraceUsersRequestSchema, ListTraceUsersResponseSchema, UpdateCustomDashboardRequestSchema, UpdateCustomDashboardResponseSchema } from "./observability_pb.js";
 
 /**
  * Describes the file everstack/traces/v1/observability_service.proto.
@@ -45,6 +45,17 @@ export declare const ObservabilityService: GenService<{
     methodKind: "unary";
     input: typeof GetMetricsBreakdownRequestSchema;
     output: typeof GetMetricsBreakdownResponseSchema;
+  },
+  /**
+   * GetMetricsTable returns several metrics side by side for the top groups
+   * of one dimension (a model leaderboard, latency per request kind).
+   *
+   * @generated from rpc everstack.traces.v1.ObservabilityService.GetMetricsTable
+   */
+  getMetricsTable: {
+    methodKind: "unary";
+    input: typeof GetMetricsTableRequestSchema;
+    output: typeof GetMetricsTableResponseSchema;
   },
   /**
    * ListTraceSessions returns paginated session aggregations
@@ -105,6 +116,52 @@ export declare const ObservabilityService: GenService<{
     methodKind: "unary";
     input: typeof GetOutcomeTimeSeriesRequestSchema;
     output: typeof GetOutcomeTimeSeriesResponseSchema;
+  },
+  /**
+   * ListCustomDashboards returns the caller's own dashboards and those shared
+   * with the workspace, most recently updated first.
+   *
+   * @generated from rpc everstack.traces.v1.ObservabilityService.ListCustomDashboards
+   */
+  listCustomDashboards: {
+    methodKind: "unary";
+    input: typeof ListCustomDashboardsRequestSchema;
+    output: typeof ListCustomDashboardsResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.traces.v1.ObservabilityService.GetCustomDashboard
+   */
+  getCustomDashboard: {
+    methodKind: "unary";
+    input: typeof GetCustomDashboardRequestSchema;
+    output: typeof GetCustomDashboardResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.traces.v1.ObservabilityService.CreateCustomDashboard
+   */
+  createCustomDashboard: {
+    methodKind: "unary";
+    input: typeof CreateCustomDashboardRequestSchema;
+    output: typeof CreateCustomDashboardResponseSchema;
+  },
+  /**
+   * UpdateCustomDashboard changes the fields that are set; unset fields keep
+   * their value. widgets, when set, replaces the whole list.
+   *
+   * @generated from rpc everstack.traces.v1.ObservabilityService.UpdateCustomDashboard
+   */
+  updateCustomDashboard: {
+    methodKind: "unary";
+    input: typeof UpdateCustomDashboardRequestSchema;
+    output: typeof UpdateCustomDashboardResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.traces.v1.ObservabilityService.DeleteCustomDashboard
+   */
+  deleteCustomDashboard: {
+    methodKind: "unary";
+    input: typeof DeleteCustomDashboardRequestSchema;
+    output: typeof DeleteCustomDashboardResponseSchema;
   },
 }>;
 

@@ -1161,13 +1161,18 @@ func (s *Server) ListObjects(ctx context.Context, req *connect.Request[storagepb
 		return nil, err
 	}
 
+	offset, err := parseListObjectsPageToken(req.Msg.GetPageToken())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	pageSize := listObjectsPageSize(req.Msg.GetPageSize())
 	q := storagequery.NewListObjectsQuery(
 		tenantID,
-		purposeToString(req.Msg.GetPurpose()),
+		listObjectsPurpose(req.Msg.GetPurpose()),
 		req.Msg.GetReferenceId(),
 		req.Msg.GetReferenceType(),
-		int(req.Msg.GetPageSize()),
-		0,
+		pageSize,
+		offset,
 	)
 
 	res, err := sys.QueryBus.Execute(ctx, q)
@@ -1188,10 +1193,47 @@ func (s *Server) ListObjects(ctx context.Context, req *connect.Request[storagepb
 		}
 	}
 
+	nextPageToken := ""
+	if len(objects) == pageSize {
+		nextPageToken = strconv.Itoa(offset + len(objects))
+	}
 	return connect.NewResponse(&storagepb.ListObjectsResponse{
-		Objects:    objects,
-		TotalCount: int32(len(objects)),
+		Objects:       objects,
+		NextPageToken: nextPageToken,
+		TotalCount:    int32(len(objects)),
 	}), nil
+}
+
+// listObjectsPurpose maps the request filter to the query filter. Unlike
+// purposeToString, which picks a purpose for a new object, an unspecified
+// filter means every purpose.
+func listObjectsPurpose(p storagepb.ObjectPurpose) string {
+	if p == storagepb.ObjectPurpose_OBJECT_PURPOSE_UNSPECIFIED {
+		return ""
+	}
+	return purposeToString(p)
+}
+
+// listObjectsPageSize mirrors the query handler's bounds so the response can
+// tell a full page, which may have more after it, from the last one.
+func listObjectsPageSize(requested int32) int {
+	if requested <= 0 || requested > 100 {
+		return 50
+	}
+	return int(requested)
+}
+
+// List page tokens are the offset of the next page, in decimal.
+func parseListObjectsPageToken(token string) (int, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return 0, nil
+	}
+	offset, err := strconv.Atoi(token)
+	if err != nil || offset < 0 || offset > 1_000_000 {
+		return 0, errors.New("invalid page_token")
+	}
+	return offset, nil
 }
 
 func (s *Server) GetStorageUsage(ctx context.Context, req *connect.Request[storagepb.GetStorageUsageRequest]) (*connect.Response[storagepb.GetStorageUsageResponse], error) {

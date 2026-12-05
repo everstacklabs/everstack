@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	ort "github.com/yalue/onnxruntime_go"
 )
 
@@ -128,6 +129,9 @@ func (c *ONNXCache) Get(partition, query string) (*CachedResponse, bool) {
 // GetWithContext finds a similar cached response using cosine similarity with context support.
 // Note: Tracing is handled at the fastpath engine layer to avoid import cycles.
 func (c *ONNXCache) GetWithContext(ctx context.Context, partition, query string) (*CachedResponse, bool) {
+	if retention.Enabled(ctx) {
+		return nil, false
+	}
 	_ = ctx // Context reserved for future use
 	if partition == "" {
 		c.misses.Add(1)
@@ -206,6 +210,9 @@ func (c *ONNXCache) Put(partition, query string, response *CachedResponse) {
 // PutWithContext stores a response with its embedding with context support.
 // Note: Tracing is handled at the fastpath engine layer to avoid import cycles.
 func (c *ONNXCache) PutWithContext(ctx context.Context, partition, query string, response *CachedResponse) {
+	if retention.Enabled(ctx) {
+		return
+	}
 	_ = ctx // Context reserved for future use
 	if partition == "" {
 		return

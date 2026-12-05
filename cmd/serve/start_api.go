@@ -75,6 +75,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/auth/m2m"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
@@ -102,18 +103,21 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
 	edgefeatures "github.com/everstacklabs/everstack/internal/features"
-	functionexecutor "github.com/everstacklabs/everstack/internal/functions/executor"
+	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
+	"github.com/everstacklabs/everstack/internal/functions/isolation/sandboxenv"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/interop"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
+	issuealertspkg "github.com/everstacklabs/everstack/internal/issues/issuealerts"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
+	"github.com/everstacklabs/everstack/internal/lib/keyidentity"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/metricsserver"
 	"github.com/everstacklabs/everstack/internal/lib/region"
@@ -131,6 +135,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/query"
 	licenseQuery "github.com/everstacklabs/everstack/internal/query/handlers/license"
+	"github.com/everstacklabs/everstack/internal/retention"
+	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
@@ -156,7 +162,7 @@ import (
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	s3pkg "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/telemetry"
-	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
+	"github.com/everstacklabs/everstack/internal/telemetry/backfill"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
@@ -183,6 +189,7 @@ var (
 	globalOTELShutdown         func()
 	globalCollectorShutdown    func() error
 	globalAgentsShutdown       func(context.Context) error
+	globalFunctionsShutdown    func(context.Context) error
 	globalEventsShutdown       func(context.Context) error
 	globalSandboxProxyShutdown func(context.Context) error
 )
@@ -344,7 +351,7 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 
 // stdLogger returns a stdlib logger backed by our logger
 func stdLogger() *log.Logger {
-	l := log.New(os.Stderr, "proxy ", log.LstdFlags)
+	l := log.New(logger.RetentionWriter(os.Stderr), "proxy ", log.LstdFlags)
 	return l
 }
 
@@ -452,7 +459,12 @@ func StartAPI(ctx context.Context, config *validator.Config, configPath string, 
 // gateway API. Embedders that serve the router themselves must install these
 // wrappers after their tenant-authentication middleware.
 type GatewayAPIRuntime struct {
+	TelemetryBackfill *backfill.Service
+
 	managedStorageDefaults storagepkg.ManagedDefaultEnsurer
+	// Entry policy storage must survive startAPI's local context enrichment.
+	// Keep explicit nil when the configured platform pool is unavailable.
+	entryPolicyDB *sqlx.DB
 }
 
 // StartAPIWithRuntime builds the gateway API and returns the request runtime
@@ -529,6 +541,7 @@ func authModeStartupError(mode string, injectedProvider, primaryDB bool) error {
 }
 
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router, runtime *GatewayAPIRuntime) (*api.API, error) {
+	emailSender := email.NewSenderFromEnv()
 	// Refuse an auth mode that cannot authenticate before anything starts.
 	if config != nil && config.Auth != nil {
 		if err := authModeStartupError(config.Auth.Mode, true, true); err != nil {
@@ -538,12 +551,26 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
 	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
+	if err := apikeylib.ValidateHashConfiguration(); err != nil {
+		return nil, err
+	}
 	if !sharedMode && !apikeylib.SecretPresent() {
 		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or EVS_API_KEY_HASH_SECRET")
 	}
 	// Store managed mode in context so request-scoped components, including
 	// provider routing, use tenant bundles for both supported cloud topologies.
 	ctx, managedGateway := gatewayRuntimeContext(ctx, sharedMode)
+	credentialCipher, credentialErr := encryption.LoadCredentialCipher(managedGateway, apikeylib.GetSecret())
+	if credentialErr != nil {
+		return nil, fmt.Errorf("configure independent credential keyring: %w", credentialErr)
+	}
+	if _, err := encryption.LoadProviderCredentialCipher(apikeylib.GetSecret()); err != nil {
+		return nil, fmt.Errorf("configure provider credential rollout: %w", err)
+	}
+	if err := keyidentity.Validate(); err != nil {
+		return nil, err
+	}
+
 	// Only a self-hosted gateway serves one organization; see
 	// toolloop.SetSingleTenant for what that permits.
 	toolloop.SetSingleTenant(!managedGateway)
@@ -744,6 +771,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// (services-deployment.yaml uses the same secret). Fall back to
 	// the primary pool when unset so single-binary CE deployments —
 	// where both DBs collapse to one — still work.
+	var retentionPolicyDB *sqlx.DB
 	if platformDSN := strings.TrimSpace(os.Getenv("EVS_PLATFORM_DSN")); platformDSN != "" {
 		platformConn, platformErr := database.Open(ctx, database.Config{
 			Type: database.TypePostgres,
@@ -753,8 +781,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithError(platformErr).Warn("cookie_session_auth: EVS_PLATFORM_DSN open failed, falling back to primary pool")
 		} else if platformConn != nil && platformConn.RW != nil {
 			cookieSessionAuthDB = platformConn.RW
+			retentionPolicyDB = platformConn.RW
 			logger.Info("cookie_session_auth: using platform DB for cloud session lookups")
 		}
+	} else if initRes != nil && initRes.Primary != nil {
+		retentionPolicyDB = initRes.Primary.RW
 	}
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		globalActivityRecorder = activity.New(initRes.Primary.RW)
@@ -767,6 +798,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
+	}
+
+	if runtime != nil {
+		runtime.entryPolicyDB = retentionPolicyDB
+	}
+	entryaccess.LogMode()
+	if managedGateway {
+		ctx = entryaccess.WithAuthorizationDB(ctx, retentionPolicyDB)
+	}
+
+	// Owner-managed policy is read from shared platform metadata. Each request
+	// resolves its own organization/instance; no tenant policy is global state.
+	var retentionStore *retentionsettings.Store
+	if initRes != nil && initRes.Primary != nil {
+		// A configured but unavailable platform DB must never fall back to an
+		// empty policy table in the tenant DB. A nil policy DB fails closed.
+		retentionStore = retentionsettings.NewStore(retentionPolicyDB, initRes.Primary.RW, managedGateway)
+		retention.SetResolver(retentionStore.Resolve, retentionStore.AnyEnabled)
+		logger.InstallRetentionLogging()
+	}
+	if router != nil {
+		router.Use(middleware.WrapResolvedHTTP)
 	}
 
 	// Managed gateways never receive tenant config, so until now every
@@ -901,9 +954,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						logger.Info("Trace handlers registered successfully")
 					}
 
-					// Start background observability aggregator (sessions + users)
-					obsAggregator := aggregator.New(chConn)
-					obsAggregator.Start(ctx)
+					// Sessions and users query raw traces live. The legacy rollup
+					// writers stay stopped; see docs/design/observability-consistency.md, 1b.
 
 					// OTLP/HTTP receiver — Langfuse-compatible customer ingestion path.
 					// Mount at /api/public/otel/v1/traces (mirrors Langfuse's
@@ -2175,7 +2227,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	globalShutdownDrainTimeout = shutdownDrainTimeoutFromConfig(config)
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
-	serviceRegistry := registry.New()
+	serviceRegistry, cliDeviceTokens := newGatewayServiceRegistry(config, embeddedDefaults, cookieSessionAuthDB)
 	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
 	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
 	// still serves other people's tenants. Keying it off sharedMode alone left
@@ -2184,6 +2236,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// exists in no database. The HTTP router's equivalent was fixed in #449;
 	// this is the second injector.
 	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
+	serviceRegistry.SetEntryAuthorizationDB(retentionPolicyDB)
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
 		// Wire the central ReBAC enforcement point. No-op (nil) unless
@@ -2191,7 +2244,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
 		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
 	}
-	serviceRegistry.SetCLIAuthorizationDB(cookieSessionAuthDB)
 	apis.SetRegistry(serviceRegistry)
 	// Provide shared license enforcer/policy to Connect interceptor registry.
 	// The registry expects concrete types — unwrap from the adapter in EE builds.
@@ -2257,15 +2309,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// in the services pod and cannot reach this table).
 		if cookieSessionAuthDB != nil {
 			startDeletedInstanceKeyGuard(ctx, cookieSessionAuthDB, initRes.Primary.RW, time.Minute)
+			// Keys of banned users and suspended organisations: refused at
+			// auth time, revoked in the gateway DB within a minute.
+			startModerationKeyGuard(ctx, cookieSessionAuthDB, initRes.Primary.RW, time.Minute)
 		}
 	}
 
-	// Set isolation availability in context for functions service to check
-	isolationAvailable := false
-	if tlm := gwServer.GetToolLoopManager(); tlm != nil && tlm.HasIsolationBackend() {
-		isolationAvailable = true
+	// Store the live manager so functions read isolation availability at request time.
+	if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+		ctx = context.WithValue(ctx, contextkeys.IsolationAvailable, toolLoopMgr)
+	} else {
+		ctx = context.WithValue(ctx, contextkeys.IsolationAvailable, false)
 	}
-	ctx = context.WithValue(ctx, contextkeys.IsolationAvailable, isolationAvailable)
 
 	if err := apis.RegisterService(ctx, gwServer); err != nil {
 		return nil, err
@@ -2478,6 +2533,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize config validation service: %w", err)
 		}
+		cfgServer.SetRetentionStore(retentionStore)
 		if err := apis.RegisterService(ctx, cfgServer); err != nil {
 			return nil, err
 		}
@@ -2515,27 +2571,26 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
-	// The auth service issues and the CLI service verifies with the same
-	// manager. Hosted instances derive a CLI key from their sealed M2M key;
-	// local self-hosted installs can fall back to the session secret.
-	cliDeviceTokens := newCLIDeviceTokenManager(
-		config,
-		embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil,
-	)
-	serviceRegistry.SetCLIDeviceTokenManager(cliDeviceTokens)
-
 	// Register CLI gRPC service (evs push/sandbox/whoami)
 	var cliServer *clisvc.CLIServer
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cliServer = clisvc.NewCLIServer(initRes.Primary.RW, cliDeviceTokens)
 		cliServer.SetAuthorizationDB(cookieSessionAuthDB)
+		cliServer.SetEntryAuthorizationDB(retentionPolicyDB)
 		if err := apis.RegisterService(ctx, cliServer); err != nil {
 			return nil, err
 		}
 	}
 
 	// Register Functions gRPC service (for serverless function management)
+	var directFunctionInvoker *functioninvoker.Invoker
+	if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+		directFunctionInvoker = toolLoopMgr.Invoker()
+	}
 	functionsServer := functions.CreateServerWithContext(ctx)
+	if directFunctionInvoker != nil {
+		functionsServer = functions.CreateServerWithContext(ctx, directFunctionInvoker)
+	}
 	if err := apis.RegisterService(ctx, functionsServer); err != nil {
 		return nil, err
 	}
@@ -2546,7 +2601,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		workflowsDB = initRes.Primary.RW
 	}
-	workflowsServer := workflows.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), workflowsDB)
+	if evalClickHouseConn != nil && workflowsDB != nil {
+		runtime.TelemetryBackfill = backfill.New(evalClickHouseConn, workflowsDB)
+	}
+	workflowsServer := workflows.CreateServerWithDeps(ctx, gwServer, gwServer.GetToolLoopManager(), workflowsDB)
 	if err := apis.RegisterService(ctx, workflowsServer); err != nil {
 		return nil, err
 	}
@@ -2580,8 +2638,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		agentsRedis = redisClient.Client()
 	}
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
+	if managedGateway {
+		agentsServer.SetEntryAuthorizationDB(retentionPolicyDB)
+	}
 	agentsServer.SetStorageCredentialStore(storageCredentialStore)
 	agentsServer.SetProviderRefresher(gwServer)
+	agentsServer.SetWorkflowService(workflowsServer)
 
 	// Sandbox ownership enforcement: reject (instead of audit-logging)
 	// cross-tenant sandbox RPCs. Default stays audit-only so production
@@ -2639,6 +2701,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		triggerExecutor := agenttrigger.NewExecutor(triggerStore, agentsServer.GetSessionManager(), triggerCmdBus, triggerQryBus)
 		agentsServer.SetTriggerExecutor(triggerExecutor)
+		triggerExecutor.SetWorkflowRunner(workflows.NewTriggerRunner(workflowsServer))
 		if pausedTenants != nil {
 			// Cron, webhook, event and workflow triggers all execute here.
 			triggerExecutor.SetTenantActiveFn(pausedTenants.ActiveFn())
@@ -2681,8 +2744,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if sessionRawAuthDB == nil {
 		sessionRawAuthDB = agentsDB
 	}
-	userInputHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP), cliDeviceTokens, sessionRawAuthDB)
-	stopTurnHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP), cliDeviceTokens, sessionRawAuthDB)
+	userInputHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP), cliDeviceTokens, sessionRawAuthDB, retentionPolicyDB)
+	stopTurnHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP), cliDeviceTokens, sessionRawAuthDB, retentionPolicyDB)
 	agentCapabilitiesHandler = http.HandlerFunc(agentsServer.HandleAgentCapabilitiesHTTP)
 
 	// Initialize sandbox backend if Docker or Kubernetes is available
@@ -2692,6 +2755,46 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxCfg = &config.Features.Sandbox
 	}
 	sandboxMgr := initSandboxManager(sandboxCfg, managedGateway)
+	if gwServer.UsesSandboxIsolationBackend() {
+		toolLoopMgr := gwServer.GetToolLoopManager()
+		switch {
+		case toolLoopMgr == nil:
+			logger.Warn("gateway: sandbox-backed functions unavailable because the tool loop manager is disabled")
+		case sandboxMgr == nil:
+			logger.Warn("gateway: sandbox-backed functions unavailable because no sandbox backend is configured")
+		default:
+			functionCfg := sandboxenv.DefaultConfig()
+			functionCfg.Image = sandboxMgr.DefaultImage()
+			functionCfg.DNSServers = sandboxMgr.DNSServers()
+			if config.Features != nil {
+				isolated := config.Features.IsolatedFunctions
+				if isolated.Image != "" {
+					functionCfg.Image = isolated.Image
+				}
+				if isolated.DefaultTimeoutMs > 0 {
+					functionCfg.DefaultTimeoutMS = isolated.DefaultTimeoutMs
+				}
+				if isolated.DefaultMemoryMb > 0 {
+					functionCfg.DefaultMemoryMB = isolated.DefaultMemoryMb
+				}
+				if isolated.MaxEnvironments > 0 {
+					functionCfg.MaxEnvs = isolated.MaxEnvironments
+				}
+				if isolated.MaxEnvironmentsPerTenant > 0 {
+					functionCfg.MaxEnvsPerTenant = isolated.MaxEnvironmentsPerTenant
+				}
+			}
+			functionBackend, backendErr := sandboxenv.New(sandboxMgr.Backend(), sandboxMgr.BackendName(), functionCfg)
+			if backendErr != nil {
+				logger.WithFields("error", backendErr.Error()).Warn("gateway: failed to create sandbox-backed functions backend")
+			} else if bindErr := toolLoopMgr.SetIsolationBackend(ctx, functionBackend); bindErr != nil {
+				logger.WithFields("error", bindErr.Error()).Warn("gateway: failed to bind sandbox-backed functions backend")
+			} else {
+				logger.WithFields("sandbox_backend", sandboxMgr.BackendName(), "image", functionCfg.Image).
+					Info("gateway: sandbox-backed functions initialized")
+			}
+		}
+	}
 	if sandboxMgr != nil && pausedTenants != nil {
 		// Allocation, revival, connect and exec refuse a paused instance;
 		// sandbox crons and webhooks fall back to the same gate.
@@ -3003,6 +3106,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				} else {
 					sandboxMgr.SetSnapshotStore(snapshot.NewFromObjectStore(objectStore, bucket))
 					sandboxMgr.StartSnapshotGC()
+					sandboxMgr.StartRecovery(ctx)
 					logger.WithFields("bucket", bucket, "workspace_max_bytes", sandboxMgr.WorkspaceMaxBytes()).
 						Info("sandbox: R2 snapshot store enabled; sleeping workspaces are persisted to object storage")
 
@@ -3238,10 +3342,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			rawAuthDB = agentsDB
 		}
 		rawSandboxOwned := func(h http.HandlerFunc) http.Handler {
-			return withRawDeviceTokenAuth(agentsServer.RequireSandboxOwnership(h), cliDeviceTokens, rawAuthDB)
+			return withRawDeviceTokenAuth(agentsServer.RequireSandboxOwnership(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
 		rawTenantVerified := func(h http.HandlerFunc) http.Handler {
-			return withRawDeviceTokenAuth(agentsServer.RequireVerifiedTenant(h), cliDeviceTokens, rawAuthDB)
+			return withRawDeviceTokenAuth(agentsServer.RequireVerifiedTenant(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
 		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
 		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
@@ -3466,10 +3570,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// credential encryption. Its route was reserved before the generic /v1
 	// gateway so it cannot shadow native agent sessions.
 	if agentsDB != nil {
-		cipher, cipherErr := encryption.NewService(apikeylib.GetSecret())
+		cipher := credentialCipher
 		store, storeErr := openaiapi.NewPostgresStore(agentsDB)
-		if cipherErr != nil || storeErr != nil {
-			logger.WithFields("cipher_error", cipherErr, "store_error", storeErr).Warn("openai agents API unavailable")
+		if storeErr != nil {
+			logger.WithFields("store_error", storeErr).Warn("openai agents API unavailable")
 		} else {
 			var environmentManager openaiapi.EnvironmentManager
 			if sandboxMgr != nil && openaiapiexe.SupportedBackend(sandboxMgr.BackendName()) {
@@ -3510,14 +3614,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					authorizationDB = agentsDB
 				}
 				apiKeyInterceptor := middleware.NewAPIKeyInterceptorWithSessionDB(false, authorizationDB)
+				apiKeyInterceptor.SetEntryAuthorizationDB(retentionPolicyDB)
 				var handler http.Handler = openaiapi.NewHTTPHandler(service)
 				handler = apiKeyInterceptor.WithAPIKeyValidation(handler)
-				if recoveryAuthorizer, recoveryAuthErr := openaiapi.NewPostgresRecoveryAuthorizer(authorizationDB); recoveryAuthErr == nil {
+				if recoveryAuthorizer, recoveryAuthErr := openaiapi.NewPostgresRecoveryAuthorizer(authorizationDB, retentionPolicyDB); recoveryAuthErr == nil {
 					service.SetRecoveryAuthorizer(recoveryAuthorizer)
 				} else {
 					logger.WithError(recoveryAuthErr).Warn("openai agents background authorization unavailable")
 				}
-				handler = openaiapi.WithDeviceTokenAuth(handler, cliDeviceTokens, authorizationDB)
+				handler = openaiapi.WithDeviceTokenAuth(handler, cliDeviceTokens, authorizationDB, retentionPolicyDB)
 				handler = enterprise.LicenseEnforcerFromContext(ctx).WithLicenseEnforcement(handler)
 				base := handler
 				handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3546,6 +3651,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}
 	}
+
+	// Issues reach the GitHub integration through these: the store and the
+	// legacy shared App, when configured.
+	var issuesGitHubStore *ghpkg.Store
+	var issuesGitHubApp *ghpkg.App
 
 	// Initialize GitHub App integration if env vars are configured.
 	// Webhook endpoint is registered before auth middleware (uses own HMAC verification).
@@ -3587,6 +3697,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 
 			agentsServer.SetGitHubApp(ghApp, ghStore)
+			issuesGitHubStore, issuesGitHubApp = ghStore, ghApp
+			ghpkg.LogAPIBaseOverride()
 
 			// Manifest flow endpoints (Dokploy-style): start + callback.
 			manifestHandler := ghpkg.NewManifestHandler(ghStore)
@@ -3647,11 +3759,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					if err != nil {
 						logger.WithError(err).Error("ssh: failed to generate/load gateway host key")
 					} else {
+						var sshAuthorizationDB *sqlx.DB
+						if managedGateway {
+							sshAuthorizationDB = retentionPolicyDB
+						}
 						proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
-							ListenAddr:     sshCfg.ListenAddr,
-							HostKeySigner:  hostKeySigner,
-							KeyStore:       sshKeyStore,
-							SandboxManager: sandboxMgr,
+							ListenAddr:      sshCfg.ListenAddr,
+							HostKeySigner:   hostKeySigner,
+							KeyStore:        sshKeyStore,
+							AuthorizationDB: sshAuthorizationDB,
+							SandboxManager:  sandboxMgr,
 						})
 						if pausedTenants != nil {
 							proxy.SetTenantActiveFn(pausedTenants.ActiveFn())
@@ -3840,12 +3957,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// ─── Channel Connectors (Discord, Slack, Telegram) ──────────────
 	var channelMgr *channelpkg.ChannelManager
+	// channelConfigStore stays nil without agentsDB; the alerts server then
+	// refuses channel targets rather than skipping the ownership check.
+	var channelConfigStore *channelpkg.PostgresStore
 	if agentsDB != nil {
 		channelStore := channelpkg.NewPostgresStore(agentsDB)
+		channelConfigStore = channelStore
 		hostName, _ := os.Hostname()
 		agentLister := channelpkg.NewDBAgentLister(agentsDB)
 		dispatcher := channelpkg.NewAgentDispatcher(agentLister, agentsDB)
 		channelMgr = channelpkg.NewChannelManager(channelStore, agentsServer, agentsDB, hostName, nil, dispatcher, agentLister)
+		workflowsServer.SetNotifier(channelpkg.NewWorkflowNotifier(channelStore, channelMgr))
+		agentsServer.SetChannelDirectory(channelpkg.NewWorkflowChannelDirectory(channelStore, channelMgr))
 		// Connector events carry no request context, so the manager resolves
 		// MESSAGES_MONTHLY from the monitor directly rather than from a tenant
 		// config it will never see.
@@ -3908,8 +4031,22 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr, alertDashboardURL)
+		alertNotifier.SetEmailSender(emailSender)
 		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
 
+		// The alerts feature check. Applied inside the handlers with
+		// CheckWithPlan (as custom dashboards do), not as a service
+		// interceptor: those run before the caller is authenticated, so a
+		// Cloud plan check there would see no tenant. On managed gateways
+		// the tenant's Cloud plan decides; elsewhere the gateway license.
+		alertsGate := grpcmw.NewFeatureGateInterceptor(
+			enterprise.LicenseMonitorFromContext(ctx),
+			"alerts",
+			"Alerts",
+			enterprise.Edition(),
+		)
+		tenantAlerts := alertpkg.GateFromCheck(alertsGate.CheckWithPlan)
+		alertEvaluator.SetGate(tenantAlerts)
 		go func() {
 			if err := alertEvaluator.Start(ctx); err != nil {
 				logger.WithError(err).Error("alerts: failed to start evaluator")
@@ -3917,12 +4054,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}()
 
 		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
-		alertsServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
-			enterprise.LicenseMonitorFromContext(ctx),
-			"alerts",
-			"Alerts",
-			enterprise.Edition(),
-		))
+		alertsServer.SetFeatureGate(alertsGate.CheckWithPlan)
+		if channelConfigStore != nil {
+			alertsServer.SetChannelConfigs(channelConfigStore)
+		}
 		if err := apis.RegisterService(ctx, alertsServer); err != nil {
 			logger.WithError(err).Warn("alerts: failed to register alerts service")
 		}
@@ -3931,6 +4066,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Wire regression detection → alert system
 		if evalRunner != nil {
 			regNotifier := evalrunner.NewAlertRegressionNotifier(alertStore, alertNotifier)
+			regNotifier.SetGate(tenantAlerts)
 			evalRunner.SetRegressionNotifier(regNotifier)
 			logger.Info("alerts: eval regression notifier wired")
 		}
@@ -3939,13 +4075,49 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Derives issue groups from error spans in the trace store; triage
 		// state lives in Postgres (agentsDB). Needs the eval ClickHouse conn.
 		if evalClickHouseConn != nil {
-			issuesSvc := issuepkg.NewService(evalClickHouseConn, agentsDB)
+			issuesSvc := issuepkg.NewService(evalClickHouseConn, agentsDB).WithProviderSource(gwServer)
+			if cat, ok := ctx.Value(contextkeys.CatalogService).(*catalogsvc.Service); ok && cat != nil {
+				issuesSvc.WithModelCatalog(cat.GetCache())
+			}
+			// The timeline names people from their user ids, read from the
+			// platform DB (everstack.users and organization_members) that
+			// the session check uses, never from what a request claims.
+			if cookieSessionAuthDB != nil {
+				issuesSvc.WithDisplayResolver(issuepkg.NewPGDisplayResolver(cookieSessionAuthDB))
+			}
 			issuesServer := issuessvc.CreateServer(ctx, issuesSvc)
+			// GitHub issues are created in the workspace's own repositories
+			// through its GitHub App installations.
+			if issuesGitHubStore != nil {
+				var instanceOrg ghpkg.TenantKeyResolver
+				if cookieSessionAuthDB != nil {
+					instanceOrg = ghpkg.NewInstanceOrgResolver(cookieSessionAuthDB)
+				}
+				consoleURL := issuesConsoleURL(config)
+				issuesServer.WithGitHub(issuepkg.NewGitHubService(issuesSvc,
+					ghpkg.NewIssueIntegration(issuesGitHubStore, issuesGitHubApp), consoleURL, instanceOrg))
+				switch {
+				case enterprise.ManagedGateway():
+					logger.Info("issues: managed gateway; GitHub issues do not link back to the console")
+				case issuepkg.NormalizeConsoleURL(consoleURL) == "":
+					logger.Warn("issues: no public console URL (server.config.console_url, or external_domain); GitHub issues will not link back to Everstack")
+				}
+			}
 			if err := apis.RegisterService(ctx, issuesServer); err != nil {
 				logger.WithError(err).Warn("issues: failed to register issues service")
 			} else {
 				logger.Info("issues: error-tracking service initialized")
 			}
+
+			// Issue alerts (issue.new, issue.regressed, issue.spike): a
+			// leader-elected loop keeps the first-seen registry and sends
+			// the notifications, per tenant with the alerts feature. Links
+			// follow the GitHub issue rule: the self-hosted console URL,
+			// none on managed gateways.
+			issueAlerts := issuealertspkg.New(agentsDB, issuesSvc, alertStore, alertNotifier,
+				tenantAlerts,
+				issuepkg.NormalizeConsoleURL(issuesConsoleURL(config)))
+			go issueAlerts.Run(ctx)
 		}
 	}
 
@@ -4037,9 +4209,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		logger.Info("voice: voice clone service initialized")
 	}
 
-	// Register graceful shutdown for agent sessions, sandboxes, channels, and cron scheduler
-	if mgr := agentsServer.GetSessionManager(); mgr != nil {
-		origShutdown := mgr.GracefulShutdown
+	// Register graceful shutdown for agent sessions, functions, sandboxes, channels, and cron scheduler.
+	{
+		var sessionShutdown func(context.Context) error
+		if mgr := agentsServer.GetSessionManager(); mgr != nil {
+			sessionShutdown = mgr.GracefulShutdown
+		}
 		globalAgentsShutdown = func(shutdownCtx context.Context) error {
 			if openAIAgentsService != nil {
 				_ = openAIAgentsService.Close(shutdownCtx)
@@ -4050,16 +4225,30 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if sandboxCronScheduler != nil {
 				sandboxCronScheduler.Stop()
 			}
-			err := origShutdown(shutdownCtx)
+			var shutdownErr error
+			if sessionShutdown != nil {
+				shutdownErr = sessionShutdown(shutdownCtx)
+			}
+			return shutdownErr
+		}
+		globalFunctionsShutdown = func(shutdownCtx context.Context) error {
+			var shutdownErr error
+			if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+				if err := toolLoopMgr.StopIsolationBackend(shutdownCtx); err != nil {
+					shutdownErr = errors.Join(shutdownErr, err)
+				}
+			}
 			if sandboxMgr != nil {
-				_ = sandboxMgr.DestroyAll(shutdownCtx)
+				if err := sandboxMgr.DestroyAll(shutdownCtx); err != nil {
+					shutdownErr = errors.Join(shutdownErr, err)
+				}
 			}
 			if browserPool != nil {
 				if closeErr := browserPool.Close(); closeErr != nil {
 					logger.WithFields("error", closeErr.Error()).Warn("browser pool: failed to close")
 				}
 			}
-			return err
+			return shutdownErr
 		}
 	}
 
@@ -4081,10 +4270,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if openAIAgentsService != nil {
 			toolStore, toolStoreErr := openaiapitools.NewPostgresStore(agentsDB, 2*time.Minute)
 			approvalGate, approvalErr := openaiapitools.NewPostgresApprovalGate(agentsDB, 15*time.Minute)
-			functionRegistry := functionexecutor.NewRegistry()
-			functionRegistry.RegisterExecutor(functionexecutor.NewWebhookExecutor())
-			functionRegistry.RegisterExecutor(functionexecutor.NewProxyExecutor())
-			functionAdapter, functionErr := openaiapitools.NewFunctionAdapter(agentsDB, functionRegistry)
+			var functionAdapter *openaiapitools.FunctionAdapter
+			var functionErr error
+			if toolLoopMgr := gwServer.GetToolLoopManager(); toolLoopMgr != nil {
+				functionAdapter, functionErr = openaiapitools.NewFunctionAdapter(toolLoopMgr.Invoker())
+			} else {
+				functionErr = errors.New("function invoker is unavailable")
+			}
 			toolManager, toolErr := openaiapitools.NewManager(toolStore, functionAdapter, mcpRegistry, approvalGate, 30*time.Second)
 			if toolStoreErr == nil && approvalErr == nil && functionErr == nil && toolErr == nil {
 				adapter := openaiapi.ToolsAdapter{Manager: toolManager, Approvals: approvalGate}
@@ -4305,12 +4497,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				SessionSameSite:   sessionSameSite,
 				ExternalURL:       authExternalURL(config.Server),
 				DeviceTokens:      cliDeviceTokens,
+				AuthorizationDB:   retentionPolicyDB,
 			}
-			// Built here from the environment rather than injected. The
-			// gateway runs as its own binary on instance hosts, so anything
-			// handed in by the cloud process would not reach them.
-			if sender := email.NewSenderFromEnv(); sender != nil {
-				authConfig.EmailSender = sender
+			// Reuse the sender constructed from this gateway's environment.
+			// The gateway runs as its own binary on instance hosts.
+			if emailSender != nil {
+				authConfig.EmailSender = emailSender
 			}
 			if authConfig.EmailSender == nil {
 				// Worth saying out loud: without this, magic-link and invitation
@@ -4408,6 +4600,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register Observability gRPC service (Connect) - metrics/sessions/users dashboards
 	observabilityServer := observability.CreateServerWithContext(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		observabilityServer.SetDB(initRes.Primary.RW)
+	}
+	// Only creating and changing custom dashboards is gated, inside the
+	// handlers; the metrics, sessions and users RPCs on this service are not.
+	observabilityServer.SetDashboardGate(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"custom_dashboards",
+		"Custom dashboards",
+		enterprise.Edition(),
+	).CheckWithPlan)
 	if err := apis.RegisterService(ctx, observabilityServer); err != nil {
 		return nil, err
 	}
@@ -4777,6 +4980,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Auth Service proxy for managed (cloud) instances.
 	// Proxies browser auth, OAuth PKCE, and AuthService RPCs to the auth service.
 	// OAuth callbacks therefore set cookies on the instance's domain.
+	var cliAuthIssuer http.Handler
 	if authServiceURL := os.Getenv("EVS_AUTH_SERVICE_URL"); authServiceURL != "" {
 		authTarget, err := url.Parse(authServiceURL)
 		if err != nil {
@@ -4807,7 +5011,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				req.Host = authTarget.Host
 			}
 			authProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
-				logger.WithFields("path", r.URL.Path, "error", e.Error()).Error("auth proxy error")
+				// Transport errors can contain OAuth query parameters. Log only
+				// the route, never an authorization code or other credential.
+				logger.WithFields("path", r.URL.Path).Error("auth proxy error")
 				http.Error(w, "Auth service unavailable", http.StatusBadGateway)
 			}
 
@@ -4817,6 +5023,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			authHTTPHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				authProxy.ServeHTTP(w, r)
 			})
+			cliAuthIssuer = authHTTPHandler
 			router.PathPrefix("/api/auth/").Handler(authHTTPHandler)
 			router.PathPrefix("/oauth/").Handler(authHTTPHandler)
 			router.Handle("/.well-known/oauth-authorization-server", authHTTPHandler)
@@ -4828,6 +5035,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithFields("url", authServiceURL).Info("Auth service proxy registered for managed instance")
 		}
 	}
+	// A later proxy route cannot replace an earlier builtin route. Keep CLI
+	// authorization on the cloud issuer without rerouting instance sessions.
+	router.Use(managedCLIAuthRouting(managedGateway, cliAuthIssuer))
 
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
 	// or EVS_UI_DIST if provided, with index.html fallback for client routes.
@@ -4910,7 +5120,7 @@ func shouldStartSelfHostedCloudLicensing(managedGateway bool) bool {
 
 // legacy loader removed; activation now uses services/config/config.yaml
 
-func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal, managedStorageDefaults storagepkg.ManagedDefaultEnsurer) error {
+func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal, managedStorageDefaults storagepkg.ManagedDefaultEnsurer, entryPolicyDB *sqlx.DB) error {
 	http2Server := &http2.Server{}
 	// Cookie-session enrichment must wrap the WHOLE handler tree, not
 	// be installed via router.Use(). gorilla/mux's Use() does not
@@ -4920,7 +5130,7 @@ func listenAndServe(ctx context.Context, router *mux.Router, port uint16, extern
 	// wrap, calls to /everstack.agents.v1.AgentsService/* never see
 	// the middleware → cloud_user_id stays empty → resolveUserID
 	// falls through to "admin" on every cookie-authenticated request.
-	cookieAuth := cookieSessionAuthMiddleware(func() *sqlx.DB { return cookieSessionAuthDB })
+	cookieAuth := cookieSessionAuthMiddleware(func() *sqlx.DB { return cookieSessionAuthDB }, func() *sqlx.DB { return entryPolicyDB })
 	managedStorageBootstrap := newManagedStorageTenantBootstrap(managedStorageDefaults)
 	// The paused-instance guard sits outside auth so a paused tenant's host
 	// is refused before any credential or route is looked at.
@@ -5018,6 +5228,21 @@ func newCLIDeviceTokenManager(config *validator.Config, cloudAuthProvider bool) 
 		return nil
 	}
 	return manager
+}
+
+// issuesConsoleURL is the console URL GitHub issue bodies link back to, on
+// a self-hosted gateway only: server.config.console_url, else the
+// external_domain URL. A managed gateway serves many instances, each with
+// its own console host (and the Cloud app has no Issues page), so one URL
+// cannot be right for all of them: it gets none, and bodies say so.
+func issuesConsoleURL(config *validator.Config) string {
+	if config == nil || config.Server == nil || enterprise.ManagedGateway() {
+		return ""
+	}
+	if v := strings.TrimSpace(config.Server.Config.ConsoleURL); v != "" {
+		return v
+	}
+	return authExternalURL(config.Server)
 }
 
 func authExternalURL(server *validator.ServerConfig) string {

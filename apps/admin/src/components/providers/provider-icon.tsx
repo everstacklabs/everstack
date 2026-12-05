@@ -148,7 +148,8 @@ export function ProviderImage({
         className={cn(
           sizeClasses[size],
           'object-contain',
-          asset.light && 'brightness-0 invert',
+          // Light marks are drawn white for dark surfaces; on light ones black.
+          asset.light && 'brightness-0 invert light:invert-0',
         )}
         onError={(e) => {
           // Hide image and show fallback icon

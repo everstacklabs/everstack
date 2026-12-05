@@ -159,6 +159,9 @@ func (r *Runner) ExecuteSamplingRule(ctx context.Context, tenantID, ruleID strin
 			if score == nil {
 				continue
 			}
+			// The rule's tenant owns the score; Environment is the trace's
+			// deployment environment, which the customer controls.
+			score.TenantID = tenantID
 			if err := r.scoreRecorder.Record(ctx, score); err != nil {
 				logger.WithError(err).WithFields(map[string]interface{}{
 					"rule_id":  rule.ID,

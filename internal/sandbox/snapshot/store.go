@@ -7,9 +7,12 @@
 // Layout under a single shared bucket:
 //
 //	tenants/{tenant_id}/sandboxes/{sandbox_id}/manifest.json
-//	tenants/{tenant_id}/sandboxes/{sandbox_id}/state.json
-//	tenants/{tenant_id}/sandboxes/{sandbox_id}/memory.bin
-//	tenants/{tenant_id}/sandboxes/{sandbox_id}/rootfs.img
+//	tenants/{tenant_id}/sandboxes/{sandbox_id}/generations/{generation}/manifest.json
+//	tenants/{tenant_id}/sandboxes/{sandbox_id}/objects/{object_id}/{stream_kind}
+//
+// The fixed state.json/memory.bin/rootfs.img keys remain readable for legacy
+// manifests. New filesystem checkpoints use the separate tenant checkpoints
+// and checkpoint-objects namespaces so ordinary workspace GC cannot erase them.
 //
 // Isolation is enforced at the prefix level by the surrounding policy
 // (bucket IAM + this package only ever computing keys from the caller's
@@ -28,7 +31,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/storage"
+	"github.com/google/uuid"
 )
 
 // Kind identifies one of the streams that make up a sandbox snapshot.
@@ -57,13 +62,17 @@ const (
 // the restore path fetches: if no manifest exists, there's nothing to
 // restore. Manifests are also what the GC walks.
 type Manifest struct {
-	SandboxID string         `json:"sandbox_id"`
-	TenantID  string         `json:"tenant_id"`
-	AgentID   string         `json:"agent_id,omitempty"`
-	Backend   string         `json:"backend"`
-	TakenAt   time.Time      `json:"taken_at"`
-	Trigger   string         `json:"trigger,omitempty"` // "sleep", "periodic", "shutdown"
-	Streams   []StreamRecord `json:"streams"`
+	Version    int            `json:"version,omitempty"`
+	Generation string         `json:"generation,omitempty"`
+	VCPUs      int            `json:"vcpus,omitempty"`
+	MemoryMB   int64          `json:"memory_mb,omitempty"`
+	SandboxID  string         `json:"sandbox_id"`
+	TenantID   string         `json:"tenant_id"`
+	AgentID    string         `json:"agent_id,omitempty"`
+	Backend    string         `json:"backend"`
+	TakenAt    time.Time      `json:"taken_at"`
+	Trigger    string         `json:"trigger,omitempty"` // "sleep", "periodic", "shutdown"
+	Streams    []StreamRecord `json:"streams"`
 	// Network captures the guest-visible network identity at snapshot
 	// time so a restore on a different host can recreate the same MAC
 	// and iface_id before load_snapshot. Nil when the sandbox was in
@@ -81,11 +90,11 @@ type Manifest struct {
 // guest's view: the MAC must match the snapshot or the guest kernel
 // will see the interface as flapped and applications may stall.
 type NetworkSpec struct {
-	IfaceID    string   `json:"iface_id"`  // logical name in the firecracker config (typically "eth0")
-	GuestMAC   string   `json:"guest_mac"` // pinned across snapshot/restore
-	GuestIP    string   `json:"guest_ip,omitempty"`
-	HostIP     string   `json:"host_ip,omitempty"`
-	MTU        int      `json:"mtu,omitempty"`
+	IfaceID  string `json:"iface_id"`  // logical name in the firecracker config (typically "eth0")
+	GuestMAC string `json:"guest_mac"` // pinned across snapshot/restore
+	GuestIP  string `json:"guest_ip,omitempty"`
+	HostIP   string `json:"host_ip,omitempty"`
+	MTU      int    `json:"mtu,omitempty"`
 	// DNSServers is legacy and ignored on restore. Older manifests hold
 	// the guest's resolver here (its old TAP host IP), which must never
 	// be used as a DNS upstream. Kept so those manifests still decode;
@@ -96,6 +105,8 @@ type NetworkSpec struct {
 // StreamRecord captures the per-kind upload metadata so the restore
 // path can verify integrity before booting.
 type StreamRecord struct {
+	Key         string `json:"key,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
 	Kind        Kind   `json:"kind"`
 	SizeBytes   int64  `json:"size_bytes"`
 	ETag        string `json:"etag,omitempty"`
@@ -198,78 +209,148 @@ func manifestKey(tenantID, sandboxID string) string {
 }
 
 func (s *ObjectStoreBacked) PutStream(ctx context.Context, tenantID, sandboxID string, kind Kind, contentType string, body io.Reader) (StreamRecord, error) {
-	if tenantID == "" || sandboxID == "" {
-		return StreamRecord{}, errors.New("snapshot: tenantID and sandboxID required")
+	if err := validateOwner(tenantID, sandboxID); err != nil {
+		return StreamRecord{}, err
+	}
+	if !validStreamKind(kind) || body == nil {
+		return StreamRecord{}, errors.New("snapshot: invalid stream")
 	}
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	counted := &countingReader{r: body}
-	etag, err := s.store.Put(ctx, s.bucket, key(tenantID, sandboxID, kind), contentType, counted)
+	objectKey := sandboxPrefix(tenantID, sandboxID) + "/objects/" + uuid.NewString() + "/" + string(kind)
+	uploaded := false
+	defer func() {
+		if !uploaded {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			_ = s.store.Delete(cleanup, s.bucket, objectKey)
+		}
+	}()
+	rec, err := s.uploadStream(ctx, objectKey, contentType, body)
 	if err != nil {
-		return StreamRecord{}, fmt.Errorf("snapshot: put %s/%s: %w", sandboxID, kind, err)
+		return StreamRecord{}, err
 	}
-	return StreamRecord{
-		Kind:        kind,
-		SizeBytes:   counted.n,
-		ETag:        etag,
-		ContentType: contentType,
-	}, nil
+	rec.Kind = kind
+	// A successful PUT alone does not prove recoverability. Verify the stored
+	// bytes before allowing the caller to publish a durable manifest.
+	rc, err := s.openRecord(ctx, tenantID, sandboxID, rec)
+	if err != nil {
+		return StreamRecord{}, err
+	}
+	_, readErr := io.Copy(io.Discard, rc)
+	closeErr := rc.Close()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		return StreamRecord{}, err
+	}
+	uploaded = true
+	return rec, nil
 }
 
 func (s *ObjectStoreBacked) PutManifest(ctx context.Context, m Manifest) error {
-	if m.TenantID == "" || m.SandboxID == "" {
-		return errors.New("snapshot: manifest TenantID and SandboxID required")
+	if m.Generation == "" {
+		m.Generation = uuid.NewString()
 	}
+	m.Version = 2
 	if m.TakenAt.IsZero() {
 		m.TakenAt = time.Now().UTC()
+	}
+	if err := ValidateManifest(&m, m.TenantID, m.SandboxID); err != nil {
+		return err
+	}
+	previous, err := s.GetManifest(ctx, m.TenantID, m.SandboxID)
+	if err != nil && !errors.Is(err, ErrSnapshotMissing) {
+		return err
 	}
 	payload, err := json.Marshal(m)
 	if err != nil {
 		return fmt.Errorf("snapshot: marshal manifest: %w", err)
 	}
+	// Publish the immutable generation first. A failed replacement must never
+	// change any objects used by the last good manifest or an in-flight restore.
+	generationKey := sandboxPrefix(m.TenantID, m.SandboxID) + "/generations/" + m.Generation + "/manifest.json"
+	blob, err := storage.RequireBlobPlane(s.store)
+	if err != nil {
+		return fmt.Errorf("snapshot: immutable storage required: %w", err)
+	}
+	size := int64(len(payload))
+	if _, err := blob.PutIfAbsent(ctx, s.bucket, generationKey, bytesReader(payload), storage.PutOptions{ContentType: "application/json", ExpectedSize: &size, Checksum: storage.NewSHA256Checksum(payload)}); err != nil {
+		return err
+	}
 	if _, err := s.store.Put(ctx, s.bucket, manifestKey(m.TenantID, m.SandboxID), "application/json", bytesReader(payload)); err != nil {
-		return fmt.Errorf("snapshot: put manifest: %w", err)
+		return fmt.Errorf("snapshot: publish manifest: %w", err)
+	}
+	if err := s.retireGeneration(ctx, previous); err != nil {
+		logger.WithError(err).Warn("snapshot: retired generation marker failed; preserving old objects")
+	}
+	if err := s.PruneRetiredGenerations(ctx, m.TenantID, m.SandboxID, time.Now().UTC()); err != nil {
+		logger.WithError(err).Warn("snapshot: retired generation cleanup failed")
 	}
 	return nil
 }
 
 func (s *ObjectStoreBacked) GetManifest(ctx context.Context, tenantID, sandboxID string) (*Manifest, error) {
-	rc, err := s.GetStream(ctx, tenantID, sandboxID, Kind("manifest.json"))
+	if err := validateOwner(tenantID, sandboxID); err != nil {
+		return nil, err
+	}
+	rc, err := s.getObject(ctx, manifestKey(tenantID, sandboxID))
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	body, err := io.ReadAll(io.LimitReader(rc, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(rc, (1<<20)+1))
 	if err != nil {
 		return nil, fmt.Errorf("snapshot: read manifest: %w", err)
+	}
+	if len(body) > 1<<20 {
+		return nil, errors.New("snapshot: manifest too large")
 	}
 	var m Manifest
 	if err := json.Unmarshal(body, &m); err != nil {
 		return nil, fmt.Errorf("snapshot: decode manifest: %w", err)
 	}
+	if err := ValidateManifest(&m, tenantID, sandboxID); err != nil {
+		return nil, err
+	}
 	return &m, nil
 }
 
 func (s *ObjectStoreBacked) GetStream(ctx context.Context, tenantID, sandboxID string, kind Kind) (io.ReadCloser, error) {
+	if err := validateOwner(tenantID, sandboxID); err != nil {
+		return nil, err
+	}
+	if kind == KindWorkspace {
+		return s.getObject(ctx, key(tenantID, sandboxID, kind))
+	}
+	if !validStreamKind(kind) {
+		return nil, errors.New("snapshot: invalid stream kind")
+	}
+	m, err := s.GetManifest(ctx, tenantID, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	return OpenStream(ctx, s, m, kind)
+}
+
+func (s *ObjectStoreBacked) getObject(ctx context.Context, objectKey string) (io.ReadCloser, error) {
 	// Prefer a direct SDK read: it streams without buffering and never
 	// materialises a presigned URL that could end up in an error string
 	// or a log line.
 	if blob, err := storage.RequireBlobPlane(s.store); err == nil {
-		obj, err := blob.Get(ctx, s.bucket, key(tenantID, sandboxID, kind))
+		obj, err := blob.Get(ctx, s.bucket, objectKey)
 		if err != nil {
 			if storage.IsCode(err, storage.ErrorNotFound) {
 				return nil, ErrSnapshotMissing
 			}
-			return nil, fmt.Errorf("snapshot: get %s/%s: %w", sandboxID, kind, err)
+			return nil, fmt.Errorf("snapshot: get object: %w", err)
 		}
 		return obj.Body, nil
 	}
 	// Legacy ObjectStore without direct reads: presigned GET. The URL is a
 	// bearer credential, so it is stripped from any transport error.
-	signedURL, err := s.store.GetPresignedURL(ctx, s.bucket, key(tenantID, sandboxID, kind), 10*time.Minute)
+	signedURL, err := s.store.GetPresignedURL(ctx, s.bucket, objectKey, 10*time.Minute)
 	if err != nil {
-		return nil, fmt.Errorf("snapshot: presign %s/%s: %w", sandboxID, kind, err)
+		return nil, fmt.Errorf("snapshot: presign object: %w", err)
 	}
 	resp, err := defaultHTTPDo(ctx, signedURL)
 	if err != nil {
@@ -281,7 +362,7 @@ func (s *ObjectStoreBacked) GetStream(ctx context.Context, tenantID, sandboxID s
 	}
 	if resp.StatusCode >= 400 {
 		resp.Body.Close()
-		return nil, fmt.Errorf("snapshot: get %s/%s: status %d", sandboxID, kind, resp.StatusCode)
+		return nil, fmt.Errorf("snapshot: get object: status %d", resp.StatusCode)
 	}
 	return resp.Body, nil
 }
@@ -298,6 +379,9 @@ func (s *ObjectStoreBacked) Delete(ctx context.Context, tenantID, sandboxID stri
 		firstErr = fmt.Errorf("snapshot: list sandbox objects: %w", err)
 	} else {
 		for _, obj := range objects {
+			if !strings.HasPrefix(obj.Key, sandboxPrefix(tenantID, sandboxID)+"/") {
+				return errors.New("snapshot: listed object outside owner prefix")
+			}
 			seen[obj.Key] = true
 			if err := s.store.Delete(ctx, s.bucket, obj.Key); err != nil && firstErr == nil {
 				firstErr = err
@@ -323,8 +407,8 @@ func (s *ObjectStoreBacked) Delete(ctx context.Context, tenantID, sandboxID stri
 }
 
 func (s *ObjectStoreBacked) ListByTenant(ctx context.Context, tenantID string) ([]storage.BucketObject, error) {
-	if tenantID == "" {
-		return nil, errors.New("snapshot: tenantID required")
+	if err := validateOwnerSegment(tenantID); err != nil {
+		return nil, err
 	}
 	return s.store.List(ctx, s.bucket, path.Join("tenants", tenantID, "sandboxes")+"/")
 }

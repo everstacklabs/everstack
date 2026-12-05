@@ -88,7 +88,7 @@ func TestListExcludesBotKeysInSQL(t *testing.T) {
 	db := sqlx.NewDb(raw, "sqlmock")
 	q := NewListApiKeysQuery("", "tenant", "", "", "")
 	q.ExcludeSurfaceLimited = true
-	mock.ExpectQuery(regexp.QuoteMeta("FROM api_keys WHERE COALESCE(revoked, FALSE) = FALSE AND surfaces IS NULL AND org_id = $1 ORDER BY created_at DESC")).WithArgs("tenant").WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow("ordinary", time.Now()))
+	mock.ExpectQuery(regexp.QuoteMeta("FROM api_keys WHERE COALESCE(revoked, FALSE) = FALSE AND (surfaces IS NULL OR surfaces && ARRAY['api:read_only','api:restricted']::text[]) AND org_id = $1 ORDER BY created_at DESC")).WithArgs("tenant").WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow("ordinary", time.Now()))
 	if _, err := NewListApiKeysQueryHandler(db).Handle(context.Background(), q); err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ export function StudioLayout({ previewVersion = null }: StudioLayoutProps) {
 
     if (!isTestPanelOpen) {
         return (
-            <div className="flex h-screen flex-col bg-brand-main-950">
+            <div className="flex h-full min-h-0 flex-col">
                 <StudioToolbar />
                 <div className="flex flex-1 h-full overflow-hidden">
                     <div className="flex flex-1 flex-col overflow-hidden">
@@ -36,7 +36,7 @@ export function StudioLayout({ previewVersion = null }: StudioLayoutProps) {
 
     if (panelPosition === 'bottom') {
         return (
-            <div className="flex h-screen flex-col bg-brand-main-950">
+            <div className="flex h-full min-h-0 flex-col">
                 <StudioToolbar />
                 <ResizablePanelGroup
                     key="bottom"
@@ -59,7 +59,7 @@ export function StudioLayout({ previewVersion = null }: StudioLayoutProps) {
 
     // Right position (default)
     return (
-        <div className="flex h-screen flex-col bg-brand-main-950">
+        <div className="flex h-full min-h-0 flex-col">
             <StudioToolbar />
             <ResizablePanelGroup
                 key="right"

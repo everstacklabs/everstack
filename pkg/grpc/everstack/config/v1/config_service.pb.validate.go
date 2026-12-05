@@ -35,6 +35,490 @@ var (
 	_ = sort.Sort
 )
 
+// Validate checks the field values on GetDataRetentionRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *GetDataRetentionRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetDataRetentionRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// GetDataRetentionRequestMultiError, or nil if none found.
+func (m *GetDataRetentionRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetDataRetentionRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return GetDataRetentionRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetDataRetentionRequestMultiError is an error wrapping multiple validation
+// errors returned by GetDataRetentionRequest.ValidateAll() if the designated
+// constraints aren't met.
+type GetDataRetentionRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetDataRetentionRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetDataRetentionRequestMultiError) AllErrors() []error { return m }
+
+// GetDataRetentionRequestValidationError is the validation error returned by
+// GetDataRetentionRequest.Validate if the designated constraints aren't met.
+type GetDataRetentionRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetDataRetentionRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetDataRetentionRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetDataRetentionRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetDataRetentionRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetDataRetentionRequestValidationError) ErrorName() string {
+	return "GetDataRetentionRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetDataRetentionRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetDataRetentionRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetDataRetentionRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetDataRetentionRequestValidationError{}
+
+// Validate checks the field values on DataRetentionSetting with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DataRetentionSetting) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DataRetentionSetting with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// DataRetentionSettingMultiError, or nil if none found.
+func (m *DataRetentionSetting) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DataRetentionSetting) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for ZeroDataRetention
+
+	// no validation rules for Version
+
+	if len(errors) > 0 {
+		return DataRetentionSettingMultiError(errors)
+	}
+
+	return nil
+}
+
+// DataRetentionSettingMultiError is an error wrapping multiple validation
+// errors returned by DataRetentionSetting.ValidateAll() if the designated
+// constraints aren't met.
+type DataRetentionSettingMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DataRetentionSettingMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DataRetentionSettingMultiError) AllErrors() []error { return m }
+
+// DataRetentionSettingValidationError is the validation error returned by
+// DataRetentionSetting.Validate if the designated constraints aren't met.
+type DataRetentionSettingValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DataRetentionSettingValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DataRetentionSettingValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DataRetentionSettingValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DataRetentionSettingValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DataRetentionSettingValidationError) ErrorName() string {
+	return "DataRetentionSettingValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DataRetentionSettingValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDataRetentionSetting.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DataRetentionSettingValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DataRetentionSettingValidationError{}
+
+// Validate checks the field values on DataRetentionSettings with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DataRetentionSettings) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DataRetentionSettings with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// DataRetentionSettingsMultiError, or nil if none found.
+func (m *DataRetentionSettings) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DataRetentionSettings) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OrganizationId
+
+	// no validation rules for InstanceId
+
+	if all {
+		switch v := interface{}(m.GetOrganization()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, DataRetentionSettingsValidationError{
+					field:  "Organization",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, DataRetentionSettingsValidationError{
+					field:  "Organization",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetOrganization()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return DataRetentionSettingsValidationError{
+				field:  "Organization",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetInstance()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, DataRetentionSettingsValidationError{
+					field:  "Instance",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, DataRetentionSettingsValidationError{
+					field:  "Instance",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetInstance()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return DataRetentionSettingsValidationError{
+				field:  "Instance",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for EffectiveZeroDataRetention
+
+	// no validation rules for CanManage
+
+	if len(errors) > 0 {
+		return DataRetentionSettingsMultiError(errors)
+	}
+
+	return nil
+}
+
+// DataRetentionSettingsMultiError is an error wrapping multiple validation
+// errors returned by DataRetentionSettings.ValidateAll() if the designated
+// constraints aren't met.
+type DataRetentionSettingsMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DataRetentionSettingsMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DataRetentionSettingsMultiError) AllErrors() []error { return m }
+
+// DataRetentionSettingsValidationError is the validation error returned by
+// DataRetentionSettings.Validate if the designated constraints aren't met.
+type DataRetentionSettingsValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DataRetentionSettingsValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DataRetentionSettingsValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DataRetentionSettingsValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DataRetentionSettingsValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DataRetentionSettingsValidationError) ErrorName() string {
+	return "DataRetentionSettingsValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DataRetentionSettingsValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDataRetentionSettings.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DataRetentionSettingsValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DataRetentionSettingsValidationError{}
+
+// Validate checks the field values on UpdateDataRetentionRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *UpdateDataRetentionRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on UpdateDataRetentionRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// UpdateDataRetentionRequestMultiError, or nil if none found.
+func (m *UpdateDataRetentionRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *UpdateDataRetentionRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Scope
+
+	// no validation rules for ZeroDataRetention
+
+	// no validation rules for ExpectedVersion
+
+	if len(errors) > 0 {
+		return UpdateDataRetentionRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// UpdateDataRetentionRequestMultiError is an error wrapping multiple
+// validation errors returned by UpdateDataRetentionRequest.ValidateAll() if
+// the designated constraints aren't met.
+type UpdateDataRetentionRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m UpdateDataRetentionRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m UpdateDataRetentionRequestMultiError) AllErrors() []error { return m }
+
+// UpdateDataRetentionRequestValidationError is the validation error returned
+// by UpdateDataRetentionRequest.Validate if the designated constraints aren't met.
+type UpdateDataRetentionRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e UpdateDataRetentionRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e UpdateDataRetentionRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e UpdateDataRetentionRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e UpdateDataRetentionRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e UpdateDataRetentionRequestValidationError) ErrorName() string {
+	return "UpdateDataRetentionRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e UpdateDataRetentionRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sUpdateDataRetentionRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = UpdateDataRetentionRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = UpdateDataRetentionRequestValidationError{}
+
 // Validate checks the field values on ValidateYAMLRequest with the rules
 // defined in the proto definition for this message. If any rules are
 // violated, the first error encountered is returned, or nil if there are no violations.

@@ -19,7 +19,6 @@ import {
 } from '@/server/agents'
 import { ChatSessionSwitcher } from '@/components/deployments/agents/chat-session-switcher'
 import { Loader } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getSandboxInstance } from '@/server/sandbox'
@@ -39,10 +38,6 @@ import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 export const Route = createFileRoute('/deployments/agents/$agentId')({
   component: AgentDetailLayout,
 })
-
-const { Tabs, TabsList, TabsTrigger } = ui
-const TAB_TRIGGER_CLASS =
-  'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 const STATUS_STYLES: Record<number, { label: string; className: string }> = {
   [SessionStatus.CREATED]: {
@@ -234,7 +229,9 @@ function SandboxHealthIndicator({
       <div className="mx-4 mt-2">
         <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
           <span className="h-3.5 w-3.5 rounded-full border-[1.5px] border-brand-secondary-400 border-t-transparent animate-spin shrink-0" />
-          <span className="text-xs text-white/50 light:text-black/50">{health.message}</span>
+          <span className="text-xs text-white/50 light:text-black/50">
+            {health.message}
+          </span>
         </div>
       </div>
     )
@@ -246,7 +243,9 @@ function SandboxHealthIndicator({
       <div className="mx-4 mt-2">
         <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
           <Moon className="w-3.5 h-3.5 text-white/30 light:text-black/30 shrink-0" />
-          <span className="text-xs text-white/50 light:text-black/50">{health.message}</span>
+          <span className="text-xs text-white/50 light:text-black/50">
+            {health.message}
+          </span>
         </div>
       </div>
     )
@@ -307,7 +306,6 @@ function SandboxHealthIndicator({
 
 function AgentDetailLayout() {
   const { agentId } = Route.useParams()
-  const navigate = Route.useNavigate()
   const { data: agent, isLoading, error } = useAgent(agentId)
   const matchRoute = useMatchRoute()
   const queryClient = useQueryClient()
@@ -397,92 +395,18 @@ function AgentDetailLayout() {
     sandboxHealth.status !== 'healthy' &&
     sandboxHealth.status !== 'loading'
 
-  const tabs: {
-    value:
-      | 'chat'
-      | 'overview'
-      | 'settings'
-      | 'memory'
-      | 'automations'
-      | 'api'
-      | 'a2a'
-    to:
-      | '/deployments/agents/$agentId/chat'
-      | '/deployments/agents/$agentId/overview'
-      | '/deployments/agents/$agentId/settings'
-      | '/deployments/agents/$agentId/memory'
-      | '/deployments/agents/$agentId/automations'
-      | '/deployments/agents/$agentId/api'
-      | '/deployments/agents/$agentId/a2a'
-    label: string
-  }[] = [
-    { value: 'chat', to: '/deployments/agents/$agentId/chat', label: 'Chat' },
-    {
-      value: 'overview',
-      to: '/deployments/agents/$agentId/overview',
-      label: 'Overview',
-    },
-    ...(isPersistent
-      ? [
-          {
-            value: 'settings' as const,
-            to: '/deployments/agents/$agentId/settings' as const,
-            label: 'Settings',
-          },
-        ]
-      : []),
-    {
-      value: 'memory',
-      to: '/deployments/agents/$agentId/memory',
-      label: 'Memory',
-    },
-    {
-      value: 'automations',
-      to: '/deployments/agents/$agentId/automations',
-      label: 'Automations',
-    },
-    { value: 'api', to: '/deployments/agents/$agentId/api', label: 'API' },
-    { value: 'a2a', to: '/deployments/agents/$agentId/a2a', label: 'A2A' },
-  ]
-
-  const currentTab: (typeof tabs)[number]['value'] =
-    tabs.find((tab) => !!matchRoute({ to: tab.to, params: { agentId } }))
-      ?.value ?? 'chat'
-
+  // The agent's pages are the shell's frame tabs; the chat tab keeps its
+  // session controls in a slim row under them.
   return (
     <div className="flex flex-col h-full w-full">
-      <div className="shrink-0 px-3 py-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Tabs
-              value={currentTab}
-              onValueChange={(value) => {
-                const selected = tabs.find((tab) => tab.value === value)
-                if (!selected) return
-                navigate({ to: selected.to, params: { agentId } })
-              }}
-            >
-              <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                {tabs.map((tab) => (
-                  <TabsTrigger
-                    key={tab.to}
-                    value={tab.value}
-                    className={TAB_TRIGGER_CLASS}
-                  >
-                    {tab.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-          </div>
-          {isOnChatTab && !isProvisioning && (
-            <ChatStatusBar
-              agentId={agentId}
-              primarySessionId={agent.primarySessionId}
-            />
-          )}
+      {isOnChatTab && !isProvisioning && (
+        <div className="flex shrink-0 items-center justify-end px-3 py-2">
+          <ChatStatusBar
+            agentId={agentId}
+            primarySessionId={agent.primarySessionId}
+          />
         </div>
-      </div>
+      )}
 
       {showHealthIndicator && (
         <SandboxHealthIndicator

@@ -1,3 +1,6 @@
+# Verified 2026-12-02.
+# Source: https://cloud.google.com/vertex-ai/generative-ai/pricing ("Starting December 1, 2026":
+#   global 4.00 input, 0.20 cache read, 20.00 output per 1M; non-global endpoints 10% more).
 name: "gemini-4-argon"
 display_name: "Gemini 4 Argon (Vertex)"
 family: "gemini"
@@ -5,9 +8,9 @@ status: "stable"
 release_date: "2026-10-13"
 
 cost:
-  input_per_1k: 0.002
-  output_per_1k: 0.01
-  cache_read_per_1k: 0.0001
+  input_per_1k: 0.004
+  output_per_1k: 0.02
+  cache_read_per_1k: 0.0002
 
 limits:
   max_tokens: 1048576
@@ -24,7 +27,7 @@ modalities:
   output: ["text"]
 
 knowledge_cutoff: "2026-03"
-notes: "Google's flagship reasoning model for complex software engineering, deep math and science, and long-horizon autonomous agents"
+notes: "Google's flagship reasoning model for complex software engineering, deep math and science, and long-horizon autonomous agents. Prices are the global endpoint; regional endpoints cost 10% more."
 structured_output: true
 parameters:
   - key: "max_output_tokens"

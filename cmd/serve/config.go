@@ -157,8 +157,8 @@ func resolveConfigPath() string {
 	// 5. No config found - provide helpful error message
 	logger.Fatal(`No configuration found. Please provide a config using one of these methods:
 
-  1. --config flag:     mf serve --config /path/to/gateway.yaml
-  2. --config with URL: mf serve --config https://example.com/gateway.yaml
+  1. --config flag:     evs serve --config /path/to/gateway.yaml
+  2. --config with URL: evs serve --config https://example.com/gateway.yaml
   3. Environment var:   export EVS_CONFIG_URL=https://example.com/gateway.yaml
   4. Mount volume:      docker run -v ./gateway.yaml:/app/config/gateway.yaml ...
 

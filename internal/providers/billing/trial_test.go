@@ -210,6 +210,33 @@ func TestTrialValidationRefusesBeforeTaking(t *testing.T) {
 			gw.NewMessage(gw.RoleSystem, gw.Text(strings.Repeat("a", 2001))),
 			gw.NewMessage(gw.RoleUser, gw.Text(strings.Repeat("b", 2000)))}}, billingmeter.ReasonModelTrialInputTooLarge},
 	}
+	// The byte cap alone is not a token bound: every message costs framing
+	// tokens whatever its text. Many tiny or empty messages and parts are
+	// refused although their text is far under max_input_bytes.
+	manyMessages := gw.ChatCompletionRequest{Model: "gpt-5.4-mini"}
+	for i := 0; i < trialMaxMessageParts+1; i++ {
+		manyMessages.Messages = append(manyMessages.Messages, gw.NewMessage(gw.RoleUser, gw.Text("a")))
+	}
+	manyEmpty := gw.ChatCompletionRequest{Model: "gpt-5.4-mini"}
+	for i := 0; i < 5000; i++ {
+		manyEmpty.Messages = append(manyEmpty.Messages, gw.NewMessage(gw.RoleUser, gw.Text("")))
+	}
+	manyParts := gw.ChatCompletionRequest{Model: "gpt-5.4-mini", Messages: []gw.Message{{Role: gw.RoleUser}}}
+	for i := 0; i < trialMaxMessageParts+1; i++ {
+		manyParts.Messages[0].Content = append(manyParts.Messages[0].Content, gw.Text(""))
+	}
+	cases["too many one-byte messages"] = struct {
+		req    gw.ChatCompletionRequest
+		reason string
+	}{manyMessages, billingmeter.ReasonModelTrialInputTooLarge}
+	cases["thousands of empty messages"] = struct {
+		req    gw.ChatCompletionRequest
+		reason string
+	}{manyEmpty, billingmeter.ReasonModelTrialInputTooLarge}
+	cases["too many empty parts in one message"] = struct {
+		req    gw.ChatCompletionRequest
+		reason string
+	}{manyParts, billingmeter.ReasonModelTrialInputTooLarge}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			sink := newTrialSink()
@@ -238,11 +265,16 @@ func TestTrialShapesTheRequestAndNotesRemaining(t *testing.T) {
 	req.Sampling.ReasoningEffort = "high"
 	req.Metadata = map[string]any{"user": "x"}
 	req.UseResponsesAPI = true
+	parallel := true
+	req.ParallelToolCalls = &parallel
 	ctx, note := billingmeter.WithModelTrialNote(tenantCtx("tenant-a"))
 	if _, err := p.Chat(ctx, req); err != nil {
 		t.Fatal(err)
 	}
 	got := base.got
+	if got.ParallelToolCalls != nil {
+		t.Fatal("parallel_tool_calls reached the provider on a request with no tools")
+	}
 	if got.Sampling.MaxCompletionTokens != 300 || got.Sampling.MaxTokens != 0 {
 		t.Fatalf("max tokens = %d/%d, want 300/0", got.Sampling.MaxCompletionTokens, got.Sampling.MaxTokens)
 	}
@@ -251,6 +283,21 @@ func TestTrialShapesTheRequestAndNotesRemaining(t *testing.T) {
 	}
 	if n, ok := note.Remaining(); !ok || n != 19 {
 		t.Fatalf("remaining = %d, %v; want 19", n, ok)
+	}
+	// A conversation at the message bound is served, and its refusal just
+	// past it says what the limit is without naming the organization.
+	atBound := gw.ChatCompletionRequest{Model: "gpt-5.4-mini"}
+	for i := 0; i < trialMaxMessageParts; i++ {
+		atBound.Messages = append(atBound.Messages, gw.NewMessage(gw.RoleUser, gw.Text("hi")))
+	}
+	if _, err := p.Chat(tenantCtx("tenant-a"), atBound); err != nil {
+		t.Fatalf("a request of %d messages was refused: %v", trialMaxMessageParts, err)
+	}
+	atBound.Messages = append(atBound.Messages, gw.NewMessage(gw.RoleUser, gw.Text("hi")))
+	_, err := p.Chat(tenantCtx("tenant-a"), atBound)
+	r := wantRefusal(t, err, billingmeter.ReasonModelTrialInputTooLarge)
+	if !strings.Contains(r.Error(), "32 messages") || strings.Contains(r.Error(), "org-a") || r.HTTPStatusCode() != 402 {
+		t.Fatalf("refusal = %q (%d)", r.Error(), r.HTTPStatusCode())
 	}
 	// A smaller request is kept.
 	req2 := textReq("gpt-5.4-mini", "hi")

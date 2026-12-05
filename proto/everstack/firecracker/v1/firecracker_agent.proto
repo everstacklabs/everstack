@@ -15,6 +15,16 @@ option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/firec
 service FirecrackerAgent {
   // CreateSandbox provisions a new Firecracker microVM.
   rpc CreateSandbox(CreateSandboxRequest) returns (SandboxInstance);
+  // Older runners reject this method before allocating anything.
+  rpc CreateAssignedSandbox(CreateAssignedSandboxRequest) returns (SandboxInstance);
+  // The first frame carries the assignment, followed by the workspace archive.
+  rpc ReviveAssignedSandbox(stream ReviveChunk) returns (ReviveResult);
+  rpc CheckAssignedRevive(CreateAssignedSandboxRequest) returns (ReviveResult);
+
+  // Cold-boot a tenant-owned filesystem copy with fresh identity, in quarantine.
+  rpc ForkFilesystem(ForkFilesystemRequest) returns (SandboxInstance);
+  rpc ExportFilesystem(ExportFilesystemRequest) returns (stream SnapshotChunk);
+  rpc ImportFilesystem(stream ImportFilesystemChunk) returns (SandboxInstance);
 
   // Exec runs a command inside a running microVM.
   rpc Exec(ExecRequest) returns (ExecResult);
@@ -116,6 +126,13 @@ message CreateSandboxRequest {
   SandboxConfig config = 2;
 }
 
+message CreateAssignedSandboxRequest {
+  string id = 1;
+  SandboxConfig config = 2;
+  string expected_node = 3;
+  string allocation_id = 4;
+}
+
 message SandboxConfig {
   string image = 1;
   double cpu_limit = 2;
@@ -132,6 +149,8 @@ message SandboxConfig {
   string name = 13;
   string agent_id = 14;
   bool ssh_enabled = 15;
+  string owner_run_id = 16;
+  string provisioning_operation_id = 17;
 }
 
 message SandboxInstance {
@@ -155,6 +174,8 @@ message SandboxInstance {
   // Deny-mode Firecracker) the field is always true — those code paths
   // have their own health stories that don't map onto this signal.
   bool agent_healthy = 9;
+  string owner_run_id = 10;
+  string tenant_id = 11;
 }
 
 message DestroySandboxRequest {
@@ -458,6 +479,24 @@ message SnapshotChunk {
   bytes data = 1;
 }
 
+message ReviveChunk {
+  CreateAssignedSandboxRequest assignment = 1;
+  bytes data = 2;
+  string probe_token = 3;
+  // Header only. Zero selects a fresh workspace.
+  int64 archive_size = 4;
+}
+
+message ReviveResult {
+  // Absent when the allocation does not exist on the assigned runner.
+  SandboxInstance instance = 1;
+  // Zero while the workspace is still being restored.
+  int64 ready_unix_nano = 2;
+  double cpu_limit = 3;
+  int64 memory_mb = 4;
+  string probe_token = 5;
+}
+
 message RestoreChunk {
   // First frame: sandbox_id + dest_path are required. Subsequent
   // frames may leave them empty; the server reads them only from the
@@ -483,6 +522,8 @@ message NodeInfoResponse {
   int32 active_vms = 4;
   int32 max_total = 5;
   int64 timestamp_unix = 6;
+  bool assigned_create = 7;
+  bool assigned_revive = 8;
 }
 
 // NodeHealth is the host's self-reported pressure signal. Returned by
@@ -536,4 +577,27 @@ message ReportRootfsReferencesRequest {
   // because its executor image is not configured. While any unexpired
   // report is unknown the agent's GC keeps every tag image.
   bool unknown = 3;
+}
+
+message ForkFilesystemRequest {
+  string source_sandbox_id = 1;
+  string source_run_id = 2;
+  string child_sandbox_id = 3;
+  SandboxConfig config = 4;
+  bool require_reflink = 5;
+}
+
+message ExportFilesystemRequest {
+ string sandbox_id = 1;
+ string tenant_id = 2;
+ string source_run_id = 3;
+ int64 max_bytes = 4;
+}
+message ImportFilesystemChunk {
+ // The first frame supplies all metadata; subsequent frames contain data only.
+ string sandbox_id = 1;
+ SandboxConfig config = 2;
+ int64 size_bytes = 3;
+ string sha256 = 4;
+ bytes data = 5;
 }

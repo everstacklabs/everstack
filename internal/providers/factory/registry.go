@@ -27,6 +27,8 @@ type SummarizerResolver func(ctx context.Context, model string) (gw.ChatProvider
 // gateway.yaml entries. The factory should fill in defaults as needed and
 // return a configured gw.Provider.
 type AggregatedInput struct {
+	// TenantOwned identifies shared-gateway configurations owned by an organization.
+	TenantOwned  bool
 	Provider     string
 	APIKey       string        // Legacy: single key
 	APIKeys      []APIKeyInput // New: multiple keys from DB or YAML

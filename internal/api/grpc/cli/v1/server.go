@@ -14,17 +14,21 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	gwruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	clipb "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 	"github.com/everstacklabs/everstack/pkg/tenant"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -34,6 +38,7 @@ type CLIServer struct {
 	db           *sqlx.DB
 	sandboxMgr   *sandbox.SandboxManager
 	deviceTokens *deviceauth.TokenManager
+	entryDB      *sqlx.DB // platform policy only; nil fails closed on managed gateways
 	authDB       *sqlx.DB // platform DB owning organization_members; nil = no recheck
 }
 
@@ -100,17 +105,46 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 	}
 
 	var result apiKeyContext
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL`,
-		keyHash,
-	).Scan(&result.UserID, &result.OrgID)
+	q := apikeyq.NewGetApiKeyByHashQuery(keyHash, "", "")
+	q.SetCandidates(apikeylib.HashCandidatesFromContext(ctx, apiKey))
+	var err error
+	if len(q.Candidates) > 0 {
+		var value interface{}
+		value, err = apikeyq.NewApiKeyByHashQueryHandler(s.db).Handle(ctx, q)
+		if err == nil {
+			row, ok := value.(apikeyq.APIKeyReadModel)
+			if !ok || row.Surfaces != nil {
+				err = sql.ErrNoRows
+			} else {
+				if row.UserID != nil {
+					result.UserID = *row.UserID
+				}
+				if row.OrgID != nil {
+					result.OrgID = *row.OrgID
+				}
+				tenantID := result.OrgID
+				if row.InstanceID != nil && *row.InstanceID != "" {
+					tenantID = *row.InstanceID
+				}
+				if !contextkeys.HostScopeAdmitsTenant(ctx, tenantID) || tenantlive.Deleted(tenantID) ||
+					tenantlive.Moderated(tenantID, row.ID, result.UserID) {
+					err = sql.ErrNoRows
+				}
+			}
+		}
+	} else {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL AND `+apikeylib.NotExpiredSQL,
+			keyHash,
+		).Scan(&result.UserID, &result.OrgID)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resolve API key: %w", err))
 	}
-	if tenantlive.Deleted(result.OrgID) {
+	if tenantlive.Deleted(result.OrgID) || tenantlive.Moderated(result.OrgID, "", result.UserID) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 	}
 
@@ -144,6 +178,16 @@ func (s *CLIServer) AppName() string {
 
 func (s *CLIServer) MethodPrefix() string {
 	return cliconnect.CLIServiceName
+}
+
+// RegisterGateway mounts the CLIService REST routes (GET /v1/cli/whoami and
+// the rest of its google.api.http options) on the JSON gateway mux, for
+// API-key callers such as the SDKs. They forward to the Connect handler, so
+// its API-key resolution runs unchanged. The gateway's HTTP middleware
+// rejects bearer tokens on these routes, so device-flow callers stay on
+// Connect.
+func (s *CLIServer) RegisterGateway(ctx context.Context, mux *gwruntime.ServeMux, endpoint string, opts []grpc.DialOption) error {
+	return clipb.RegisterCLIServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
 }
 
 // resolveJWTContext verifies a CLI device-flow token and extracts its identity.
@@ -199,12 +243,15 @@ func requestOrganizationID(ctx context.Context) string {
 	return ""
 }
 
-// SetAuthorizationDB wires the platform database that owns
+// SetAuthorizationDB wires the existing membership database that owns
 // everstack.organization_members so device-JWT principals are checked for
 // current membership on every call.
 func (s *CLIServer) SetAuthorizationDB(db *sqlx.DB) {
 	s.authDB = db
 }
+
+// SetEntryAuthorizationDB separates platform policy from credential checks.
+func (s *CLIServer) SetEntryAuthorizationDB(db *sqlx.DB) { s.entryDB = db }
 
 func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *deviceauth.Identity) error {
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -244,6 +291,17 @@ func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *devi
 	}
 	if revoked {
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
+	}
+	target := entryaccess.Target{}
+	if tc := tenant.ConfigFromContext(ctx); tc != nil {
+		target = entryaccess.Target{OrganizationID: tc.OrganizationID, OrganizationSlug: tc.OrgSlug, InstanceID: tc.InstanceID}
+	} else if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+		target = entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}
+	} else {
+		target.InstanceID = identity.InstanceID
+	}
+	if !entryaccess.Allowed(queryCtx, s.entryDB, membership.UserID, target, "cli_handler") {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
 	}
 	return nil
 }

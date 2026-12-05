@@ -141,6 +141,15 @@ func (s *PostgresStore) ListTriggers(ctx context.Context, agentID, tenantID stri
 	return materializeTriggers(rows), nil
 }
 
+func (s *PostgresStore) ListTriggersByWorkflow(ctx context.Context, workflowID, tenantID string) ([]*Trigger, error) {
+	var rows []postgresTriggerRow
+	q := `SELECT * FROM agent_triggers WHERE workflow_id = $1 AND tenant_id = $2 ORDER BY created_at DESC`
+	if err := s.db.SelectContext(ctx, &rows, q, workflowID, tenantID); err != nil {
+		return nil, fmt.Errorf("list workflow triggers: %w", err)
+	}
+	return materializeTriggers(rows), nil
+}
+
 func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
 	q := `
 		UPDATE agent_triggers SET
@@ -157,15 +166,16 @@ func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
 			retry_delay_seconds = $12,
 			timeout_seconds = $13,
 			max_concurrent = $14,
+			workflow_id = NULLIF($15, '')::UUID,
 			updated_at = NOW()
-		WHERE id = $1 AND tenant_id = $15
+		WHERE id = $1 AND tenant_id = $16
 		RETURNING updated_at`
 	return s.db.QueryRowxContext(ctx, q,
 		t.ID, t.Name, t.Enabled,
 		t.CronExpression, t.CronTimezone,
 		t.WebhookPath,
 		t.EventSourceAgentID, t.EventType, t.EventFilter,
-		t.InputTemplate, t.MaxRetries, t.RetryDelaySeconds, t.TimeoutSeconds, t.MaxConcurrent,
+		t.InputTemplate, t.MaxRetries, t.RetryDelaySeconds, t.TimeoutSeconds, t.MaxConcurrent, t.WorkflowID,
 		t.TenantID,
 	).Scan(&t.UpdatedAt)
 }
@@ -186,8 +196,14 @@ func (s *PostgresStore) DeleteTrigger(ctx context.Context, id, tenantID string) 
 
 func (s *PostgresStore) ListEnabledCronTriggers(ctx context.Context) ([]*Trigger, error) {
 	var rows []postgresTriggerRow
-	q := `SELECT * FROM agent_triggers WHERE trigger_type = 'cron' AND enabled = TRUE AND circuit_state != 'open'`
-	if err := s.db.SelectContext(ctx, &rows, q); err != nil {
+	// Open circuits whose reset period has passed must still be listed: the
+	// executor moves them to half-open and probes once. Filtering every open
+	// circuit here meant a single failure (with the default of no retries)
+	// disabled a schedule permanently.
+	q := `SELECT * FROM agent_triggers
+		WHERE trigger_type = 'cron' AND enabled = TRUE
+		  AND (circuit_state != 'open' OR circuit_opened_at <= NOW() - $1 * INTERVAL '1 second')`
+	if err := s.db.SelectContext(ctx, &rows, q, int(circuitResetPeriod/time.Second)); err != nil {
 		return nil, fmt.Errorf("list cron triggers: %w", err)
 	}
 	return materializeTriggers(rows), nil
@@ -209,9 +225,10 @@ func (s *PostgresStore) GetTriggerByWebhookPath(ctx context.Context, path string
 func (s *PostgresStore) ListEventTriggers(ctx context.Context, sourceAgentID, eventType, tenantID string) ([]*Trigger, error) {
 	var rows []postgresTriggerRow
 	q := `SELECT * FROM agent_triggers
-		WHERE trigger_type = 'event' AND enabled = TRUE AND circuit_state != 'open'
+		WHERE trigger_type = 'event' AND enabled = TRUE
+		AND (circuit_state != 'open' OR circuit_opened_at <= NOW() - $4 * INTERVAL '1 second')
 		AND event_source_agent_id = $1::UUID AND event_type = $2 AND tenant_id = $3`
-	if err := s.db.SelectContext(ctx, &rows, q, sourceAgentID, eventType, tenantID); err != nil {
+	if err := s.db.SelectContext(ctx, &rows, q, sourceAgentID, eventType, tenantID, int(circuitResetPeriod/time.Second)); err != nil {
 		return nil, fmt.Errorf("list event triggers: %w", err)
 	}
 	return materializeTriggers(rows), nil
@@ -242,9 +259,18 @@ func (s *PostgresStore) OpenCircuit(ctx context.Context, id string) error {
 }
 
 func (s *PostgresStore) HalfOpenCircuit(ctx context.Context, id string) error {
-	q := `UPDATE agent_triggers SET circuit_state = 'half_open', updated_at = NOW() WHERE id = $1`
-	_, err := s.db.ExecContext(ctx, q, id)
-	return err
+	// Conditional so only one caller wins the move to half-open: a burst of
+	// events for the same trigger must produce one probe, not one each.
+	q := `UPDATE agent_triggers SET circuit_state = 'half_open', updated_at = NOW()
+		WHERE id = $1 AND circuit_state = 'open' AND circuit_opened_at <= NOW() - $2 * INTERVAL '1 second'`
+	res, err := s.db.ExecContext(ctx, q, id, int(circuitResetPeriod/time.Second))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return ErrCircuitNotOpen
+	}
+	return nil
 }
 
 func (s *PostgresStore) CloseCircuit(ctx context.Context, id string) error {
@@ -294,7 +320,21 @@ func (s *PostgresStore) ListExecutions(ctx context.Context, triggerID, tenantID 
 	}
 
 	var executions []*Execution
-	q := `SELECT * FROM agent_trigger_executions WHERE trigger_id = $1 AND tenant_id = $2 ORDER BY started_at DESC LIMIT $3 OFFSET $4`
+	// Explicit, NULL-safe columns: cron fires store no payload, successful
+	// runs store no error, and running rows have no preview or duration yet.
+	// Scanning those NULLs into the struct's plain fields failed the whole
+	// list, so a trigger's history could not be read once it had fired.
+	q := `SELECT id, tenant_id, trigger_id, session_id, status,
+			COALESCE(trigger_payload, 'null'::jsonb) AS trigger_payload,
+			COALESCE(input_rendered, '') AS input_rendered,
+			COALESCE(output_preview, '') AS output_preview,
+			COALESCE(error_message, '') AS error_message,
+			COALESCE(attempt, 1) AS attempt,
+			COALESCE(duration_ms, 0) AS duration_ms,
+			started_at, completed_at
+		FROM agent_trigger_executions
+		WHERE trigger_id = $1 AND tenant_id = $2
+		ORDER BY started_at DESC LIMIT $3 OFFSET $4`
 	if err := s.db.SelectContext(ctx, &executions, q, triggerID, tenantID, limit, offset); err != nil {
 		return nil, 0, fmt.Errorf("list executions: %w", err)
 	}
@@ -303,7 +343,12 @@ func (s *PostgresStore) ListExecutions(ctx context.Context, triggerID, tenantID 
 
 func (s *PostgresStore) CountRunningExecutions(ctx context.Context, triggerID string) (int, error) {
 	var count int
-	q := `SELECT COUNT(*) FROM agent_trigger_executions WHERE trigger_id = $1 AND status IN ('pending', 'running')`
+	q := `SELECT COUNT(*)
+		FROM agent_trigger_executions e
+		JOIN agent_triggers t ON t.id = e.trigger_id
+		WHERE e.trigger_id = $1
+		  AND e.status IN ('pending', 'running')
+		  AND e.started_at >= NOW() - (COALESCE(t.timeout_seconds, 300) + 60) * INTERVAL '1 second'`
 	if err := s.db.GetContext(ctx, &count, q, triggerID); err != nil {
 		return 0, fmt.Errorf("count running executions: %w", err)
 	}

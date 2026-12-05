@@ -12,13 +12,17 @@ import (
 
 // STTExecutor handles speech-to-text nodes.
 type STTExecutor struct {
-	Registry *gw.Registry
 }
 
 func (e *STTExecutor) NodeType() string { return "stt" }
 
 func (e *STTExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec *engine.ExecutionContext) engine.NodeResult {
-	provider, providerName, ok := e.Registry.FindAudioProvider()
+	registry, _, err := ec.Gateway.ProvidersForContext(ctx)
+	if err != nil {
+		return engine.NodeResult{Error: err}
+	}
+
+	provider, providerName, ok := registry.FindAudioProvider()
 	if !ok {
 		return engine.NodeResult{Error: fmt.Errorf("stt: no audio provider available")}
 	}

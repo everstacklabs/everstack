@@ -1,14 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
-import {
-    Bookmark,
-    BookmarkPlus,
-    Check,
-    Copy,
-    Link as LinkIcon,
-    Trash2,
-} from 'lucide-react'
+import dayjs from 'dayjs'
+import relativeTime from 'dayjs/plugin/relativeTime'
+import { Bookmark, Check, CornerDownLeft, Link as LinkIcon, Trash2 } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import {
     listTraceViews,
@@ -16,6 +11,9 @@ import {
     deleteTraceView,
 } from '@/server/traces'
 import type { TraceView } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import { QUIET_ICON_BUTTON } from '@/components/layout/shell/toolbar-controls'
+
+dayjs.extend(relativeTime)
 
 const { Button, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } = ui
 
@@ -47,6 +45,26 @@ type StoredConfig = {
     createdAt?: number
 }
 
+/** Params that only open a detail or arrange panels, not what is shown. */
+const LAYOUT_PARAMS = new Set(['log', 'trace', 'span', 'panelCollapsed', 'treeExpanded', 'timeline', 'graph', 'logs'])
+
+/** The params that decide what a view shows, for "is this the current one". */
+function viewParams(search: Record<string, unknown>) {
+    return Object.entries(search)
+        .filter(([k, v]) => !LAYOUT_PARAMS.has(k) && v !== undefined && v !== null && v !== '')
+        .map(([k, v]) => `${k}=${String(v)}`)
+        .sort()
+        .join('&')
+}
+
+const sameSearch = (a: Record<string, unknown>, b: Record<string, unknown>) => viewParams(a) === viewParams(b)
+
+function savedWhen(ms: number) {
+    if (!ms) return ''
+    const d = dayjs(ms)
+    return dayjs().diff(d, 'day') < 7 ? d.fromNow() : d.format(d.isSame(dayjs(), 'year') ? 'MMM D' : 'MMM D, YYYY')
+}
+
 function toSavedView(v: TraceView): SavedView | null {
     try {
         const cfg = JSON.parse(v.configJson) as StoredConfig
@@ -71,11 +89,19 @@ interface SavedViewsProps {
     /** Apply a saved view's search params back to the URL. */
     onApply: (search: Record<string, unknown>) => void
     className?: string
+    /** Bare icon buttons, for a page's controls in the tab row. */
+    quiet?: boolean
+    /** What saving now would keep, in a few words ("Paused", the range...). */
+    summary?: string[]
 }
 
-export function SavedViews({ path, search, onApply, className }: SavedViewsProps) {
+/** A bare icon button: no face until hovered. It lives with the shell's toolbar controls. */
+export { QUIET_ICON_BUTTON }
+
+export function SavedViews({ path, search, onApply, className, quiet = false, summary }: SavedViewsProps) {
     const queryClient = useQueryClient()
     const [pendingName, setPendingName] = useState('')
+    const nameRef = useRef<HTMLInputElement>(null)
     const [copied, setCopied] = useState(false)
 
     const { data: rawViews = EMPTY_VIEWS } = useQuery({
@@ -112,6 +138,24 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
         onSuccess: invalidate,
     })
 
+    const sorted = useMemo(() => ownViews.slice().sort((a, b) => b.createdAt - a.createdAt), [ownViews])
+    const [copiedId, setCopiedId] = useState<string | null>(null)
+
+    const copyViewLink = (v: SavedView) => {
+        const usp = new URLSearchParams()
+        for (const [k, val] of Object.entries(v.search)) {
+            if (val === undefined || val === null) continue
+            usp.set(k, String(val))
+        }
+        navigator.clipboard
+            .writeText(`${window.location.origin}${v.path}?${usp.toString()}`)
+            .then(() => {
+                setCopiedId(v.id)
+                setTimeout(() => setCopiedId(null), 1500)
+            })
+            .catch(() => {})
+    }
+
     const save = () => {
         const name = pendingName.trim()
         if (!name) return
@@ -133,114 +177,152 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
         <TooltipProvider>
             <div className={cn('flex items-center gap-1', className)}>
                 <Tooltip content="Copy a shareable link to this view">
-                    <Button
-                        variant="outline"
-                        className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50"
-                        onClick={copyLink}
-                    >
-                        {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <LinkIcon className="h-3.5 w-3.5" />}
-                    </Button>
+                    {quiet ? (
+                        <button type="button" aria-label="Copy link to this view" className={QUIET_ICON_BUTTON} onClick={copyLink}>
+                            {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <LinkIcon className="h-3.5 w-3.5" />}
+                        </button>
+                    ) : (
+                        <Button
+                            variant="outline"
+                            className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50"
+                            onClick={copyLink}
+                        >
+                            {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <LinkIcon className="h-3.5 w-3.5" />}
+                        </Button>
+                    )}
                 </Tooltip>
 
                 <Popover>
                     <Tooltip content="Saved views">
                         <PopoverTrigger asChild>
-                            <Button variant="outline" className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50">
-                                <Bookmark className="h-3.5 w-3.5" />
-                            </Button>
+                            {quiet ? (
+                                <button type="button" aria-label="Saved views" className={QUIET_ICON_BUTTON}>
+                                    <Bookmark className="h-3.5 w-3.5" />
+                                </button>
+                            ) : (
+                                <Button variant="outline" className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50">
+                                    <Bookmark className="h-3.5 w-3.5" />
+                                </Button>
+                            )}
                         </PopoverTrigger>
                     </Tooltip>
                     <PopoverContent
                         side="bottom"
                         align="end"
-                        className="w-72 p-2 bg-brand-main-900 border-brand-main-500"
+                        sideOffset={6}
+                        className="w-80 gap-0 p-0"
+                        onOpenAutoFocus={(e) => {
+                            // Start in the name field: opening is usually to save.
+                            e.preventDefault()
+                            nameRef.current?.focus()
+                        }}
                     >
-                        <div className="flex items-center gap-2 mb-2 pb-2 border-b border-brand-main-700">
-                            <BookmarkPlus className="h-3.5 w-3.5 text-brand-main-200" />
-                            <span className="text-xs font-medium text-brand-main-50 light:text-brand-main-50">Save current view</span>
+                        <div className="flex items-center justify-between px-3.5 pt-3 pb-1 text-xs text-brand-main-400">
+                            <span>Saved views</span>
+                            {sorted.length > 0 && <span className="tabular-nums">{sorted.length}</span>}
                         </div>
-                        <div className="flex items-center gap-1">
-                            <input
-                                type="text"
-                                placeholder="View name"
-                                value={pendingName}
-                                onChange={(e) => setPendingName(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter') save()
-                                }}
-                                className="flex-1 bg-brand-main-700/60 text-xs text-zinc-200 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
-                            />
-                            <Button
-                                size="sm"
-                                className="h-6 text-[11px] px-2"
-                                disabled={!pendingName.trim() || upsert.isPending}
-                                onClick={save}
-                            >
-                                Save
-                            </Button>
-                        </div>
-
-                        <div className="mt-3 pt-2 border-t border-brand-main-700">
-                            <div className="text-[10px] text-brand-main-50 uppercase tracking-wide mb-1.5 light:text-black">
-                                Saved ({ownViews.length})
-                            </div>
-                            {ownViews.length === 0 ? (
-                                <div className="text-xs text-brand-main-50 py-2 text-center light:text-black">No saved views yet.</div>
-                            ) : (
-                                <div className="space-y-0.5 max-h-60 overflow-auto">
-                                    {ownViews
-                                        .slice()
-                                        .sort((a, b) => b.createdAt - a.createdAt)
-                                        .map((v) => (
-                                            <div
-                                                key={v.id}
-                                                className="group/view flex items-center justify-between gap-1 px-1.5 py-1 rounded hover:bg-brand-main-700/40"
+                        {sorted.length === 0 ? (
+                            <p className="px-3.5 pt-1 pb-3 text-[13px] leading-relaxed text-brand-main-300">
+                                Save this filter and time range to come back to it, or share it with your team. Saved
+                                views are kept in your workspace.
+                            </p>
+                        ) : (
+                            <ul className="max-h-64 overflow-auto px-1.5 pb-1.5">
+                                {sorted.map((v) => {
+                                    const current = sameSearch(v.search, search)
+                                    return (
+                                        <li
+                                            key={v.id}
+                                            className="group/view flex h-9 items-center gap-1 rounded-md pr-1 hover:bg-[var(--es-hover)] focus-within:bg-[var(--es-hover)]"
+                                        >
+                                            <button
+                                                type="button"
+                                                onClick={() => onApply(v.search)}
+                                                className="flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md pl-2 text-left text-[13.5px] text-brand-main-50 outline-none"
                                             >
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onApply(v.search)}
-                                                    className="flex-1 min-w-0 text-left text-xs text-brand-main-50 hover:text-brand-main-50 truncate light:text-black light:hover:text-brand-main-50"
-                                                >
-                                                    {v.name}
-                                                </button>
-                                                <Tooltip content="Copy this view's link">
+                                                <Bookmark className="size-3.5 shrink-0 text-brand-main-400" />
+                                                <span className="truncate">{v.name}</span>
+                                                {current && (
+                                                    <span className="shrink-0 rounded-[5px] bg-brand-secondary-500/15 px-1.5 py-px text-[11px] text-brand-secondary-200">
+                                                        current
+                                                    </span>
+                                                )}
+                                            </button>
+                                            <span className="shrink-0 pr-1.5 text-xs text-brand-main-450 tabular-nums group-hover/view:hidden group-focus-within/view:hidden pointer-coarse:hidden">
+                                                {savedWhen(v.createdAt)}
+                                            </span>
+                                            <span className="hidden shrink-0 items-center group-hover/view:flex group-focus-within/view:flex pointer-coarse:flex">
+                                                <Tooltip content={copiedId === v.id ? 'Copied' : 'Copy link'}>
                                                     <button
                                                         type="button"
-                                                        onClick={(e) => {
-                                                            e.stopPropagation()
-                                                            const usp = new URLSearchParams()
-                                                            for (const [k, val] of Object.entries(v.search)) {
-                                                                if (val === undefined || val === null) continue
-                                                                usp.set(k, String(val))
-                                                            }
-                                                            const url = `${window.location.origin}${v.path}?${usp.toString()}`
-                                                            navigator.clipboard.writeText(url).catch(() => { })
-                                                        }}
-                                                        className="opacity-0 group-hover/view:opacity-100 transition-opacity text-brand-main-50 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50"
+                                                        aria-label={`Copy link to ${v.name}`}
+                                                        onClick={() => copyViewLink(v)}
+                                                        className={cn(QUIET_ICON_BUTTON, 'size-6')}
                                                     >
-                                                        <Copy className="h-3 w-3" />
+                                                        {copiedId === v.id ? (
+                                                            <Check className="size-3.5 text-success" />
+                                                        ) : (
+                                                            <LinkIcon className="size-3.5" />
+                                                        )}
                                                     </button>
                                                 </Tooltip>
                                                 <Tooltip content="Delete">
                                                     <button
                                                         type="button"
+                                                        aria-label={`Delete ${v.name}`}
                                                         disabled={remove.isPending}
-                                                        onClick={(e) => {
-                                                            e.stopPropagation()
-                                                            remove.mutate(v.id)
-                                                        }}
-                                                        className="opacity-0 group-hover/view:opacity-100 transition-opacity text-brand-main-50 hover:text-danger light:text-black"
+                                                        onClick={() => remove.mutate(v.id)}
+                                                        className={cn(QUIET_ICON_BUTTON, 'size-6 hover:text-danger')}
                                                     >
-                                                        <Trash2 className="h-3 w-3" />
+                                                        <Trash2 className="size-3.5" />
                                                     </button>
                                                 </Tooltip>
-                                            </div>
-                                        ))}
+                                            </span>
+                                        </li>
+                                    )
+                                })}
+                            </ul>
+                        )}
+                        <div className="border-t border-[var(--es-edge)] p-2">
+                            <label className="flex h-9 items-center gap-2 rounded-lg bg-[var(--es-control-bg)] pr-1.5 pl-2.5 shadow-[0_0_0_0.5px_var(--es-edge-strong)] focus-within:shadow-[0_0_0_1px_var(--color-brand-secondary-500),0_0_0_4px_color-mix(in_srgb,var(--color-brand-secondary-500)_14%,transparent)]">
+                                <input
+                                    ref={nameRef}
+                                    type="text"
+                                    aria-label="View name"
+                                    placeholder={sorted.length ? 'Save current view as…' : 'Name this view'}
+                                    value={pendingName}
+                                    maxLength={80}
+                                    onChange={(e) => setPendingName(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') save()
+                                    }}
+                                    className="min-w-0 flex-1 bg-transparent text-[13.5px] text-brand-main-50 outline-none placeholder:text-brand-main-450"
+                                />
+                                <button
+                                    type="button"
+                                    aria-label="Save view"
+                                    disabled={!pendingName.trim() || upsert.isPending}
+                                    onClick={save}
+                                    className="grid h-6 min-w-6 place-items-center rounded-[5px] px-1 text-brand-main-400 shadow-[0_0_0_0.5px_var(--es-edge-strong)] transition-colors enabled:hover:text-brand-main-50 disabled:opacity-60"
+                                >
+                                    <CornerDownLeft className="size-3.5" />
+                                </button>
+                            </label>
+                            {summary && summary.length > 0 && (
+                                <div className="flex flex-wrap gap-1 px-0.5 pt-1.5">
+                                    {summary.map((s) => (
+                                        <span
+                                            key={s}
+                                            className="rounded-[5px] bg-[var(--es-control-bg)] px-1.5 py-0.5 text-[11.5px] text-brand-main-300 shadow-[0_0_0_0.5px_var(--es-edge)]"
+                                        >
+                                            {s}
+                                        </span>
+                                    ))}
                                 </div>
                             )}
-                        </div>
-                        <div className="mt-2 pt-2 border-t border-brand-main-700 text-[10px] text-brand-main-50 leading-snug light:text-black">
-                            Saved to your workspace and shared across devices.
+                            {upsert.isError && (
+                                <p className="px-0.5 pt-1.5 text-xs text-danger">Could not save the view. Try again.</p>
+                            )}
                         </div>
                     </PopoverContent>
                 </Popover>

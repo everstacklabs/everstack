@@ -1,6 +1,8 @@
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
-import { ChevronDown, Search, Check } from 'lucide-react'
+import { ChevronDown, Check } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { getProviderAsset, formatProviderName } from './provider-icon'
@@ -19,10 +21,31 @@ function ProviderLogo({ provider, className }: { provider: string; className?: s
   return <Iconify.Icon icon={asset.value} className={className} />
 }
 
+const {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+  Command,
+  CommandInput,
+  CommandList,
+  CommandEmpty,
+  CommandGroup,
+  CommandItem,
+} = ui
+
+// Same Command (cmdk) and look as the ⌘K palette, so it gets arrows, Enter
+// and type-to-filter: a plain search line, quiet provider headings with the
+// logo once, 32px rows with a soft highlight and a check on the current one.
+const GROUP =
+  'p-0 pb-1 [&_[cmdk-group-heading]]:flex [&_[cmdk-group-heading]]:items-center [&_[cmdk-group-heading]]:gap-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-normal [&_[cmdk-group-heading]]:text-brand-main-400'
+const ITEM =
+  'h-8 gap-2 rounded-md px-2.5 py-0 text-sm text-brand-main-100 data-[selected=true]:bg-[var(--es-press)] data-[selected=true]:text-brand-main-50'
+
 interface ModelPickerProps {
   value: string
   onChange: (model: string) => void
-  variant?: 'default' | 'compact'
+  /** chip: the home composer's quiet picker (COMPOSER_CHIP in home-layout). */
+  variant?: 'default' | 'compact' | 'chip'
   className?: string
   placeholder?: string
 }
@@ -35,25 +58,7 @@ export function ModelPicker({
   placeholder = 'Select model',
 }: ModelPickerProps) {
   const [open, setOpen] = useState(false)
-  const [search, setSearch] = useState('')
-  const ref = useRef<HTMLDivElement>(null)
-  const searchRef = useRef<HTMLInputElement>(null)
-  const { data: providers, isLoading } = useGatewayModels()
-
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false)
-        setSearch('')
-      }
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [])
-
-  useEffect(() => {
-    if (open) searchRef.current?.focus()
-  }, [open])
+  const { data: providers, isLoading, isError } = useGatewayModels()
 
   const currentProvider = useMemo(() => {
     if (!providers || !value) return ''
@@ -63,108 +68,101 @@ export function ModelPicker({
     return ''
   }, [providers, value])
 
-  const filteredProviders = useMemo(() => {
-    if (!providers) return []
-    if (!search) return providers
-    const q = search.toLowerCase()
-    return providers
-      .map((group) => ({
-        ...group,
-        models: group.models.filter(
-          (m) => m.toLowerCase().includes(q) || group.provider.toLowerCase().includes(q),
-        ),
-      }))
-      .filter((group) => group.models.length > 0)
-  }, [providers, search])
-
   const displayName = value
     ? value.length > 24 ? value.slice(0, 22) + '...' : value
     : placeholder
 
   const isCompact = variant === 'compact'
+  const failed = isError && !providers
+  const noProviders = !isLoading && !failed && (providers?.length ?? 0) === 0
 
   return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className={cn(
-          'flex items-center gap-1.5 font-medium transition-colors',
-          isCompact
-            ? 'h-7 rounded px-2 text-[11px] border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600'
-            : 'rounded px-3 py-1.5 text-xs border border-brand-main-600 bg-brand-main-900/50 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-800',
-          className,
-        )}
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={cn(
+            'flex items-center gap-1.5 font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50',
+            variant === 'chip'
+              ? 'h-7 rounded-md px-2 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50 data-[state=open]:bg-[var(--es-hover)] data-[state=open]:text-brand-main-50'
+              : isCompact
+              ? 'h-7 rounded px-2 text-[11px] border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600'
+              : 'rounded px-3 py-1.5 text-xs border border-brand-main-600 bg-brand-main-900/50 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-800',
+            className,
+          )}
+        >
+          {currentProvider && <ProviderLogo provider={currentProvider} className="size-3.5 shrink-0" />}
+          <span className="truncate max-w-[120px]">{displayName}</span>
+          <ChevronDown className={cn('size-3 shrink-0 transition-transform', open && 'rotate-180')} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={6}
+        className="es-floating w-72 overflow-hidden rounded-xl border-0 p-0 text-brand-main-50"
       >
-        {currentProvider && <ProviderLogo provider={currentProvider} className="size-3.5 shrink-0" />}
-        <span className="truncate max-w-[120px]">{displayName}</span>
-        <ChevronDown className={cn('size-3 shrink-0 transition-transform', open && 'rotate-180')} />
-      </button>
-
-      {open && (
-        <div className="absolute bottom-full right-0 mb-1 w-auto max-h-80 rounded border border-brand-main-600 bg-brand-main-800 shadow-xl z-50 flex flex-col">
-          {/* Search */}
-          <div className="flex items-center gap-2 px-2.5 py-2 border-b border-brand-main-700">
-            <Search className="size-3.5 text-white/30 light:text-black/30 shrink-0" />
-            <input
-              ref={searchRef}
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search models..."
-              className="flex-1 bg-transparent text-xs text-white light:text-brand-main-50 placeholder:text-white/25 light:placeholder:text-black/25 focus:outline-none"
+        <Command className="rounded-none bg-transparent text-brand-main-50 [&_[data-slot=command-input-wrapper]]:h-10 [&_[data-slot=command-input-wrapper]]:gap-2 [&_[data-slot=command-input-wrapper]]:border-[var(--es-edge)] [&_[data-slot=command-input-wrapper]]:px-3 [&_[data-slot=command-input-wrapper]>svg]:size-3.5 [&_[data-slot=command-input-wrapper]>svg]:text-brand-main-400 [&_[data-slot=command-input-wrapper]>svg]:opacity-100">
+          {!noProviders && !failed && (
+            <CommandInput
+              placeholder="Search models"
+              className="h-10 py-0 text-sm placeholder:text-brand-main-400"
             />
-          </div>
-
-          {/* Model list */}
-          <div className="flex-1 overflow-y-auto overflow-x-hidden [&::-webkit-scrollbar]:w-[3px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-white/15 [&::-webkit-scrollbar-track]:bg-transparent">
-            {isLoading && (
-              <p className="px-3 py-4 text-center text-xs text-white/30 light:text-black/30">Loading models...</p>
-            )}
-
-            {!isLoading && filteredProviders.length === 0 && (
-              <div className="px-3 py-4 text-center space-y-1">
-                <p className="text-xs text-white/30 light:text-black/30">
-                  {providers?.length === 0 ? 'No providers configured' : 'No models match'}
-                </p>
-                {providers?.length === 0 && (
-                  <a href="/vault/llm-providers" className="text-[11px] text-brand-secondary-400 hover:text-brand-secondary-300">
-                    Connect a provider
-                  </a>
-                )}
+          )}
+          <CommandList className="max-h-72 scroll-py-1 px-1 py-1">
+            {isLoading ? (
+              <p className="py-6 text-center text-sm text-brand-main-400">Loading models…</p>
+            ) : failed ? (
+              <p className="py-6 text-center text-sm text-brand-main-400">Couldn't load models</p>
+            ) : noProviders ? (
+              <div className="space-y-1 py-6 text-center">
+                <p className="text-sm text-brand-main-400">No providers connected</p>
+                <Link
+                  to="/vault/llm-providers"
+                  onClick={() => setOpen(false)}
+                  className="text-xs font-medium text-brand-main-50 underline decoration-brand-main-500 underline-offset-4 hover:decoration-brand-main-50"
+                >
+                  Connect a provider
+                </Link>
               </div>
+            ) : (
+              <CommandEmpty className="py-6 text-center text-sm text-brand-main-400">
+                No models match.
+              </CommandEmpty>
             )}
-
-            {filteredProviders.map((group) => (
-              <div key={group.provider}>
-                <div className="flex items-center gap-2 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-white/30 light:text-black/30 sticky top-0 bg-brand-main-800">
-                  <ProviderLogo provider={group.provider} className="size-3.5 opacity-60" />
-                  {formatProviderName(group.provider)}
-                </div>
+            {(providers ?? []).map((group) => (
+              <CommandGroup
+                key={group.provider}
+                className={GROUP}
+                heading={
+                  <>
+                    <ProviderLogo provider={group.provider} className="size-3.5 shrink-0" />
+                    {formatProviderName(group.provider)}
+                  </>
+                }
+              >
                 {group.models.map((model) => (
-                  <button
+                  <CommandItem
                     key={model}
-                    onClick={() => {
+                    value={`${group.provider}/${model}`}
+                    keywords={[model, formatProviderName(group.provider)]}
+                    onSelect={() => {
                       onChange(model)
                       setOpen(false)
-                      setSearch('')
                     }}
-                    className={cn(
-                      'flex w-full items-center gap-2 px-2 py-1.5 rounded text-left transition-colors',
-                      model === value
-                        ? 'bg-brand-secondary-600/15 text-brand-secondary-300'
-                        : 'text-white/60 light:text-black/60 hover:bg-brand-main-700 hover:text-white/80 light:hover:text-black/80',
-                    )}
+                    className={ITEM}
                   >
-                    <ProviderLogo provider={group.provider} className="size-3.5 shrink-0" />
-                    <span className="text-xs truncate flex-1 min-w-0">{model}</span>
-                    {model === value && <Check className="size-3 shrink-0 text-brand-secondary-400" />}
-                  </button>
+                    <span className="min-w-0 flex-1 truncate">{model}</span>
+                    {model === value && (
+                      <Check className="size-3.5 shrink-0 text-brand-main-50" />
+                    )}
+                  </CommandItem>
                 ))}
-              </div>
+              </CommandGroup>
             ))}
-          </div>
-        </div>
-      )}
-    </div>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   )
 }

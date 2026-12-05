@@ -13,13 +13,14 @@ import (
 	"context"
 	"encoding/json"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/mcp"
+	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 const (
@@ -144,6 +145,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx = contextkeys.ReadAgentHop(ctx, r.Header)
+	ctx = contextkeys.WithTenantID(ctx, tenantID)
+	if retention.Enabled(ctx) {
+		http.Error(w, retention.ErrContentPersistence.Error(), http.StatusForbidden)
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
 	if err != nil {
 		writeResponse(w, errorResp(nil, codeParseError, "failed to read request body"))

@@ -22,7 +22,7 @@ type SubscriptionStartedParams struct {
 	PlanName       string    // display name, e.g. "Starter"
 	Price          string    // plan price as the catalog shows it, e.g. "$0", "$20", "Custom"
 	BillingPeriod  string    // "monthly" or "yearly"
-	SeatLimit      int       // 0 hides the row
+	SeatLimit      int       // 0 means unlimited
 	InstanceLimit  int       // 0 hides the row
 	IncludedCredit float64   // USD, self-hosted only; 0 or a Cloud plan hides the row
 	CreditOneTime  bool      // the included credit is a one-time starter grant, not per period
@@ -87,7 +87,7 @@ func subscriptionStartedData(p SubscriptionStartedParams) map[string]interface{}
 		"payment_method":    p.PaymentMethod,
 		"period_end":        p.PeriodEnd,
 		"self_hosted":       p.SelfHosted,
-		"seats":             "",
+		"seats":             "Unlimited seats",
 		"instances":         "",
 		"included_credit":   "",
 	}

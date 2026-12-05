@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/outboundguard"
 )
 
 // SSRF guard for untrusted-URL fetch tools (web_fetch).
@@ -51,6 +54,12 @@ func isDeniedDialIP(ip net.IP) bool {
 	// 100.64.0.0/10 — carrier-grade NAT, also the Tailscale CGNAT range this
 	// cluster is reached over. Never a legitimate web_fetch target.
 	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+		return true
+	}
+	// The platform's own public addresses (EVS_EGRESS_OWN_ADDRESSES). They are
+	// public, but a fetch to them from inside reaches host ports the edge
+	// firewall hides and passes ingress allow-lists that trust the pod network.
+	if addr, ok := netip.AddrFromSlice(ip); ok && outboundguard.IsOwnAddress(addr) {
 		return true
 	}
 	return false

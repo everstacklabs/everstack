@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { replayBlock } from '@/lib/replay-privacy'
 import { useState, type ReactNode } from 'react'
@@ -11,6 +12,7 @@ import { useDeleteSite, useSite, useUpdateSite } from '@/hooks/sites/use-sites'
 import type { Site, SiteAccess } from '@/server/sites'
 import { SiteStatusBadge } from '@/components/sites/site-status-badge'
 import { formatBytes } from '@/utils/trace-formatters'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const {
   Button,
@@ -26,7 +28,6 @@ const {
   Switch,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
 } = ui
 
@@ -39,8 +40,6 @@ export const Route = createFileRoute('/sites/$slug')({
   validateSearch: siteDetailSearchSchema,
 })
 
-const TAB_TRIGGER_CLASS =
-  'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 function StatCard({
   label,
@@ -517,16 +516,16 @@ function SiteDetailPage() {
         }
         className="flex flex-1 flex-col overflow-hidden"
       >
-        <div className="shrink-0 px-3 pt-2">
-          <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
-            <TabsTrigger className={TAB_TRIGGER_CLASS} value="overview">
+        <PageToolbar>
+          <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="overview">
               Overview
             </TabsTrigger>
-            <TabsTrigger className={TAB_TRIGGER_CLASS} value="settings">
+            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="settings">
               Settings
             </TabsTrigger>
-          </TabsList>
-        </div>
+          </SlidingTabsList>
+        </PageToolbar>
 
         <div className="min-h-0 flex-1 overflow-hidden">
           <TabsContent

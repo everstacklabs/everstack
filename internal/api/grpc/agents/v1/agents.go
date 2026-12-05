@@ -23,6 +23,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -63,8 +64,8 @@ import (
 //     (e.g. user_ssh_keys.user_id="anonymous"), which
 //     then prevents auth lookups from matching real
 //     grants.
-//  3. ExtractUserID — gRPC metadata headers + API-key hash derivation
-//     for programmatic clients.
+//  3. ExtractUserID — the verified API-key principal for programmatic clients.
+//     Legacy hash-derived identities remain during the staged reader rollout.
 //  4. "admin" — last-resort fallback for unauthenticated internal
 //     callers (cron sweeps, idle reapers).
 func (s *Server) resolveUserID(ctx context.Context) string {
@@ -101,6 +102,30 @@ func (s *Server) resolveUserID(ctx context.Context) string {
 		}
 	}
 	return userID
+}
+
+type workflowToolAccess struct {
+	Read  bool
+	Write bool
+}
+
+func workflowToolAccessForContext(ctx context.Context) workflowToolAccess {
+	capabilities := contextkeys.GetAPIKeySurfaces(ctx)
+	return workflowToolAccess{
+		Read:  apikey.Permits(capabilities, "workflows.read"),
+		Write: apikey.Permits(capabilities, "workflows.write"),
+	}
+}
+
+func workflowToolPermitted(name string, access workflowToolAccess) bool {
+	switch name {
+	case "list_workflows", "get_workflow", "get_workflow_run":
+		return access.Read
+	case "create_workflow", "update_workflow", "publish_workflow", "run_workflow", "schedule_workflow":
+		return access.Write
+	default:
+		return true
+	}
 }
 
 // resolveTenantID returns the tenant id for the current request.
@@ -2212,6 +2237,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		return err
 	}
 	ctx = contextkeys.WithTenantID(ctx, tenantID)
+	workflowAccess := workflowToolAccessForContext(ctx)
 	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 	logger.WithFields("session_id", req.Msg.GetSessionId(), "tenant_id", tenantID).
 		Info("agents: tenant resolved, refreshing providers")
@@ -2519,11 +2545,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		MaxSteps:           maxSteps,
 	}
 
-	// Parse HITL config from agent definition
-	hitlConfig := agentrt.ParseHITLConfig(agentConfig)
-	if hitlConfig != nil {
-		loopInput.HITLConfig = hitlConfig
-	}
+	// Platform mutation tools are always human-gated in interactive admin
+	// chat, even when the agent definition has no explicit HITL config.
+	hitlConfig := agentrt.MergeBuiltinApprovals(agentrt.ParseHITLConfig(agentConfig))
+	loopInput.HITLConfig = hitlConfig
 
 	// Parse fallback config and API type from agent definition.
 	// If agent has no per-agent fallback, inherit from gateway config.
@@ -2666,10 +2691,14 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		"enable_web_search_toggle", enableWebSearch,
 	).Debug("agents: synthetic tool config")
 
-	// Always create interceptor — at minimum, create_workflow is always registered.
+	// Always create the interceptor; request permissions decide which platform
+	// and workflow handlers are registered below.
 	var interceptor *agenttools.ToolInterceptor
 	{
-		interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
+		interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop()).AllowApprovalTools()
+		loopInput.Tools = slices.DeleteFunc(loopInput.Tools, func(name string) bool {
+			return !workflowToolPermitted(name, workflowAccess)
+		})
 
 		// Register spawn handler
 		if spawnConfig.Enabled {
@@ -2885,24 +2914,35 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// Register trigger self-management tools (opt-in via agent tools allowlist)
 		if s.triggerStore != nil {
 			interceptor.RegisterHandler(&agenttools.TriggerCreateHandler{
-				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
+				Store: s.triggerStore, Workflows: s.workflowService, TenantID: tenantID, AgentID: agent.ID,
+				AllowWorkflowTarget: workflowAccess.Write,
 			})
 			interceptor.RegisterHandler(&agenttools.TriggerListHandler{
 				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
 			})
 			interceptor.RegisterHandler(&agenttools.TriggerDeleteHandler{
 				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
+				AllowWorkflowTarget: workflowAccess.Write,
 			})
 		}
 
-		// Register workflow creation tool (always available — every agent can create workflows)
-		if isRuntimeToolEnabled("create_workflow") {
+		// Workflow mutations require the caller's workflows.write permission.
+		if workflowAccess.Write && isRuntimeToolEnabled("create_workflow") {
 			interceptor.RegisterAlwaysInclude(&agenttools.CreateWorkflowHandler{
 				TenantID:  tenantID,
 				AgentID:   agent.ID,
+				UserID:    s.resolveUserID(ctx),
+				QueryBus:  sys.QueryBus,
 				ServerCtx: s.ctx,
 			})
 			loopInput.Tools = appendUnique(loopInput.Tools, "create_workflow")
+		}
+		if s.workflowService != nil {
+			for _, name := range agenttools.WorkflowToolNames {
+				if workflowToolPermitted(name, workflowAccess) && isRuntimeToolEnabled(name) {
+					loopInput.Tools = appendUnique(loopInput.Tools, name)
+				}
+			}
 		}
 
 		// Register storage artifact tools (available when tenant has storage configured)
@@ -3252,7 +3292,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	// Ensure an interceptor exists for ask_user (create one if needed)
 	if loopInput.Interceptor == nil {
-		loopInput.Interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
+		loopInput.Interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop()).AllowApprovalTools()
 	}
 
 	// Wire parent emitter into handlers now that we have it
@@ -3322,6 +3362,21 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				}
 				interceptor.RegisterHandler(h)
 				loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
+			}
+		}
+
+		if s.workflowService != nil {
+			workflowCtx := &agenttools.WorkflowToolContext{
+				TenantID: tenantID, AgentID: agent.ID, UserID: s.resolveUserID(ctx), SessionID: swt.Session.ID,
+				CommandBus: sys.CommandBus, QueryBus: sys.QueryBus, Workflows: s.workflowService,
+				Triggers: s.triggerStore, Channels: s.channelDirectory,
+			}
+			for _, handler := range agenttools.NewWorkflowHandlers(workflowCtx) {
+				if !workflowToolPermitted(handler.Name(), workflowAccess) || !isRuntimeToolEnabled(handler.Name()) {
+					continue
+				}
+				interceptor.RegisterHandler(handler)
+				loopInput.Tools = appendUnique(loopInput.Tools, handler.Name())
 			}
 		}
 
@@ -3606,6 +3661,16 @@ func (s *Server) SubmitReview(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeInternal, errors.New("agent session manager not initialized"))
 	}
 
+	var action string
+	switch req.Msg.GetAction() {
+	case agentspb.ApprovalAction_APPROVAL_ACTION_APPROVE:
+		action = "approve"
+	case agentspb.ApprovalAction_APPROVAL_ACTION_DENY:
+		action = "deny"
+	default:
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("action must be approve or deny"))
+	}
+
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
 		return nil, err
@@ -3614,17 +3679,17 @@ func (s *Server) SubmitReview(ctx context.Context, req *connect.Request[agentspb
 		return nil, err
 	}
 
-	action := "approve"
-	if req.Msg.GetAction() == agentspb.ApprovalAction_APPROVAL_ACTION_DENY {
-		action = "deny"
-	}
-
 	// Build per-tool decisions if provided
 	var perToolDecisions []agentrt.PerToolDecision
 	for _, d := range req.Msg.GetDecisions() {
-		ptAction := "approve"
-		if d.GetAction() == agentspb.ApprovalAction_APPROVAL_ACTION_DENY {
+		var ptAction string
+		switch d.GetAction() {
+		case agentspb.ApprovalAction_APPROVAL_ACTION_APPROVE:
+			ptAction = "approve"
+		case agentspb.ApprovalAction_APPROVAL_ACTION_DENY:
 			ptAction = "deny"
+		default:
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("tool decision action must be approve or deny"))
 		}
 		perToolDecisions = append(perToolDecisions, agentrt.PerToolDecision{
 			ToolCallID: d.GetToolCallId(),
@@ -4007,6 +4072,7 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 	hasStorage := false
 	hasHumanInteraction := false
 	hasPlatformMutation := false
+	hasWorkflow := false
 
 	for _, t := range tools {
 		switch agenttools.ToolCapabilityForName(t) {
@@ -4030,6 +4096,8 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 			hasHumanInteraction = true
 		case agenttools.ToolCapabilityPlatformMutation:
 			hasPlatformMutation = true
+		case agenttools.ToolCapabilityWorkflow:
+			hasWorkflow = true
 		}
 	}
 
@@ -4064,8 +4132,9 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
   RESILIENCE: If a browser tool fails, DO NOT give up. Retry the operation. If an element click fails, call browser_observe to refresh elements and try again. If the sandbox is starting up, wait and retry browser_navigate. Complex websites (SPAs, booking sites) require patience — use browser_wait for dynamic content, browser_scroll to find hidden elements, and browser_observe after every page change. NEVER suggest the user visit a URL themselves — you MUST complete the task using your browser tools.`)
 	}
 
-	// Workflow creation is always available (registered via AlwaysInclude)
-	capabilities = append(capabilities, "- **Workflow creation**: You can create Studio workflows using create_workflow. Compose nodes (start, provider, agent, cache, ifElse, response, etc.) and edges to build automation pipelines. Created workflows appear in Studio for further editing and execution.")
+	if hasWorkflow {
+		capabilities = append(capabilities, "- **Workflow lifecycle**: Build workflows directly: list_notify_targets when alerts are needed, create_workflow, run_workflow to test, update_workflow and rerun until correct, publish_workflow, then schedule_workflow. Each create, update, publish, run, or schedule pauses for user approval, so batch actions sensibly and explain the approval. Never send the user to Studio for work these tools can do.")
+	}
 
 	capBlock := "<capabilities>\nYou have access to the following capabilities:\n" +
 		strings.Join(capabilities, "\n") +

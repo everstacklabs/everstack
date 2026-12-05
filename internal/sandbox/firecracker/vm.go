@@ -13,10 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/google/uuid"
 )
 
 // MicroVM represents a running Firecracker microVM instance.
@@ -69,7 +71,8 @@ type MicroVM struct {
 	// empty → Process.Kill on the child we own.
 	ScopeName string
 
-	workDir string
+	operationMu sync.Mutex // serializes capture and teardown
+	workDir     string
 }
 
 // vmAPIClient wraps HTTP calls to the Firecracker REST API over a Unix socket.
@@ -129,6 +132,14 @@ func (c *vmAPIClient) do(ctx context.Context, method, path string, body interfac
 
 // CreateVM creates a new Firecracker microVM with the given configuration.
 func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConfig) (*MicroVM, error) {
+	return createVMFromRootfs(context.Background(), cfg, id, instanceCfg, "")
+}
+
+// frozenRootfs is an internal, host-selected immutable capture, never a user path.
+func createVMFromRootfs(parentCtx context.Context, cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConfig, frozenRootfs string) (*MicroVM, error) {
+	if err := validateVMID(id); err != nil {
+		return nil, err
+	}
 	networkMode, err := normalizeNetworkMode(instanceCfg.NetworkMode)
 	if err != nil {
 		return nil, err
@@ -136,7 +147,17 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	instanceCfg.NetworkMode = networkMode
 
 	vmWorkDir := filepath.Join(cfg.WorkDir, id)
-	if err := os.MkdirAll(vmWorkDir, 0750); err != nil {
+	ready := false
+	if frozenRootfs != "" {
+		if err := os.Mkdir(vmWorkDir, 0700); err != nil {
+			return nil, fmt.Errorf("create private fork workdir: %w", err)
+		}
+		defer func() {
+			if !ready {
+				_ = os.RemoveAll(vmWorkDir)
+			}
+		}()
+	} else if err := os.MkdirAll(vmWorkDir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create VM work directory: %w", err)
 	}
 
@@ -160,7 +181,13 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	}
 
 	// Create copy-on-write rootfs overlay
-	rootfsPath, err := createRootfsOverlay(cfg.RootfsDir, vmWorkDir, instanceCfg.Image, instanceCfg.DiskMB)
+	var rootfsPath string
+	if frozenRootfs == "" {
+		rootfsPath, err = createRootfsOverlay(cfg.RootfsDir, vmWorkDir, instanceCfg.Image, instanceCfg.DiskMB)
+	} else {
+		rootfsPath = filepath.Join(vmWorkDir, "rootfs.ext4")
+		err = freezeRootfs(parentCtx, frozenRootfs, rootfsPath, false)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to create rootfs overlay: %w", err)
 	}
@@ -232,7 +259,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	}
 
 	apiClient := newVMAPIClient(socketPath)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
 
 	// Configure VM via Firecracker API
@@ -254,6 +281,13 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	// virtio-rng device below provides ongoing entropy; this flag fixes the
 	// initial-seed blockage on every modern x86 host (RDRAND present).
 	bootArgs := "console=ttyS0 reboot=k panic=1 pci=off random.trust_cpu=on"
+	var childMachineID string
+	if frozenRootfs != "" {
+		childMachineID = strings.ReplaceAll(uuid.NewString(), "-", "")
+		// An imported rootfs can still contain /.dockerenv. Tell systemd PID 1
+		// that it booted a VM so it reads the machine ID from /proc/cmdline.
+		bootArgs += " container= systemd.machine_id=" + childMachineID
+	}
 	if err := apiClient.put(ctx, "/boot-source", map[string]interface{}{
 		"kernel_image_path": cfg.KernelPath,
 		"boot_args":         bootArgs,
@@ -369,6 +403,13 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		return nil, tokErr
 	}
 
+	if frozenRootfs != "" {
+		if err := initializeForkIdentity(ctx, vsockClient, agentToken, childMachineID); err != nil {
+			killAndReap()
+			return nil, err
+		}
+	}
+
 	if netCfg != nil {
 		var lastErr error
 		for attempt := 1; attempt <= 2; attempt++ {
@@ -450,11 +491,14 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		})
 	}
 
+	ready = true
 	return vm, nil
 }
 
 // Destroy halts the VM and cleans up all resources.
 func (vm *MicroVM) Destroy(ctx context.Context) error {
+	vm.operationMu.Lock()
+	defer vm.operationMu.Unlock()
 	vm.Status = sandbox.StatusStopped
 	_, _ = vm.Lifecycle.Transition(vm.ID, LifecycleTerminating)
 

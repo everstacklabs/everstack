@@ -14,9 +14,6 @@ import (
 
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
-	"github.com/gorilla/mux"
-	"github.com/jmoiron/sqlx"
-
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
@@ -29,6 +26,7 @@ import (
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	"github.com/everstacklabs/everstack/internal/enterprise"
@@ -37,8 +35,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/gorilla/mux"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/jmoiron/sqlx"
 	"google.golang.org/grpc"
 )
 
@@ -162,6 +163,12 @@ func NewAPI(
 		// For self-hosted: use DB-backed session validation so session cookies work behind reverse proxies
 		if db, ok := ctx.Value(contextkeys.PrimaryDB).(*sqlx.DB); ok && db != nil {
 			interceptor := httpmw.NewAPIKeyInterceptorWithSessionDB(false, db)
+			// The explicitly opened platform pool owns Controls; PrimaryDB owns
+			// gateway-local sessions and must not authorize cloud Controls.
+			platformDB, configured := entryaccess.AuthorizationDBFromContext(ctx)
+			if configured || enterprise.ManagedGateway() {
+				interceptor.SetEntryAuthorizationDB(platformDB)
+			}
 			handler = interceptor.WithAPIKeyValidation(handler)
 		} else {
 			handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key
@@ -359,6 +366,7 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 	} else {
 		interceptors = append(interceptors,
 			middleware.NewAPIKeyInterceptor(false), // require API key; adds correlation id and headers per Connect docs
+			retention.Interceptor{},
 			middleware.CallDurationHandler(),
 			middleware.ActivityInterceptor(),
 			middleware.LLMActivityInterceptor(),
@@ -1402,19 +1410,8 @@ func transformChatCompletionRequestChecked(r *http.Request) (*http.Request, stri
 		reqData["messages"] = messages
 	}
 
-	// Transform tool_choice: if it's a simple string, keep it in the "mode" field
-	if toolChoice, ok := reqData["tool_choice"].(string); ok {
-		reqData["tool_choice"] = map[string]interface{}{
-			"mode": toolChoice,
-		}
+	if normalizeToolChoice(reqData) {
 		modified = true
-	}
-
-	if tc, ok := reqData["tool_choice"].(map[string]interface{}); ok {
-		if tc["type"] == "function" {
-			reqData["tool_choice"] = map[string]interface{}{"specific_tool": tc}
-			modified = true
-		}
 	}
 	if user, ok := reqData["user"].(string); ok {
 		metadata, _ := reqData["metadata"].(map[string]interface{})
@@ -1504,7 +1501,8 @@ func transformChatCompletionRequestChecked(r *http.Request) (*http.Request, stri
 //   - an OpenAI role name (user, assistant, system, developer; developer is a
 //     system message): its proto enum name;
 //   - content as a string: one text part;
-//   - input_text and output_text parts: text parts.
+//   - input_text and output_text parts: text parts;
+//   - a function tool with its name on the tool itself: the nested form.
 //
 // Anything already in proto shape, and every other input item, is left as
 // it is. instructions is a plain string field and needs nothing.
@@ -1526,7 +1524,7 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 	if err := json.Unmarshal(bodyBytes, &reqData); err != nil {
 		return restore(bodyBytes)
 	}
-	modified := false
+	modified := normalizeToolChoice(reqData)
 	switch input := reqData["input"].(type) {
 	case string:
 		reqData["input"] = []interface{}{map[string]interface{}{
@@ -1542,6 +1540,13 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 			}
 		}
 	}
+	if tools, ok := reqData["tools"].([]interface{}); ok {
+		for _, raw := range tools {
+			if tool, ok := raw.(map[string]interface{}); ok && normalizeResponsesTool(tool) {
+				modified = true
+			}
+		}
+	}
 	if !modified {
 		return restore(bodyBytes)
 	}
@@ -1550,6 +1555,52 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 		return restore(bodyBytes)
 	}
 	return restore(out)
+}
+
+// normalizeToolChoice converts the OpenAI string and named-function forms
+// into the ToolChoice protobuf oneof used by both HTTP routes.
+func normalizeToolChoice(req map[string]interface{}) bool {
+	switch choice := req["tool_choice"].(type) {
+	case string:
+		req["tool_choice"] = map[string]interface{}{"mode": choice}
+	case map[string]interface{}:
+		if choice["type"] != "function" {
+			return false
+		}
+		normalizeResponsesTool(choice)
+		req["tool_choice"] = map[string]interface{}{"specific_tool": choice}
+	default:
+		return false
+	}
+	return true
+}
+
+// normalizeResponsesTool rewrites one OpenAI Responses function tool in
+// place into the proto shape and reports whether it changed anything. The
+// Responses API puts name, description, parameters and strict on the tool
+// itself; the proto (like Chat Completions) nests them under "function". A
+// tool that already has a function block, or is not a function, is left alone.
+func normalizeResponsesTool(tool map[string]interface{}) bool {
+	if typ, _ := tool["type"].(string); typ != "function" {
+		return false
+	}
+	if _, nested := tool["function"]; nested {
+		return false
+	}
+	if _, named := tool["name"].(string); !named {
+		return false
+	}
+	fn := map[string]interface{}{}
+	for _, key := range []string{"name", "description", "parameters", "strict"} {
+		if v, ok := tool[key]; ok {
+			if v != nil {
+				fn[key] = v
+			}
+			delete(tool, key)
+		}
+	}
+	tool["function"] = fn
+	return true
 }
 
 // normalizeResponsesInputItem rewrites one OpenAI input message in place

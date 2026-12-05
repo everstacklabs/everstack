@@ -26,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -63,6 +64,10 @@ func (h *TracesHandler) SetByteRecorder(fn func(tenantID string, byteCount int))
 
 // ServeHTTP implements http.Handler.
 func (h *TracesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if retention.Enabled(r.Context()) {
+		http.Error(w, retention.ErrContentPersistence.Error(), http.StatusForbidden)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -184,9 +189,9 @@ func (h *TracesHandler) insertSpans(ctx context.Context, tenantID string, rss []
 	for _, rs := range rss {
 		stripClientKeyAttributes(rs.ProtoReflect())
 		resAttrs := attrsToMap(rs.GetResource().GetAttributes())
-		// Tenant is always the authenticated caller's tenant — never trust
-		// the client-supplied tenant.id.
+		// Both tenant keys always identify the authenticated caller's tenant.
 		resAttrs["tenant.id"] = tenantID
+		resAttrs["tenant_id"] = tenantID
 		stampKey(ctx, resAttrs)
 		serviceName := resAttrs["service.name"]
 
@@ -200,8 +205,9 @@ func (h *TracesHandler) insertSpans(ctx context.Context, tenantID string, rss []
 					continue
 				}
 				spanAttrs := attrsToMap(span.GetAttributes())
-				// Same tenant stamp on span attributes — read handlers look at both.
+				// Read handlers also use the tenant keys on span attributes.
 				spanAttrs["tenant.id"] = tenantID
+				spanAttrs["tenant_id"] = tenantID
 				// Price LLM spans that arrive without a cost (coding agents
 				// report tokens but no cost — see enrichSpanCost).
 				enrichSpanCost(spanAttrs)

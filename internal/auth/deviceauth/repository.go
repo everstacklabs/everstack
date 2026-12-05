@@ -37,6 +37,7 @@ type Session struct {
 	Status              Status     `db:"status"`
 	UserID              *uuid.UUID `db:"user_id"`
 	OrgID               *uuid.UUID `db:"org_id"`
+	InstanceID          *uuid.UUID `db:"instance_id"`
 	ExpiresAt           time.Time  `db:"expires_at"`
 	CreatedAt           time.Time  `db:"created_at"`
 	LastPolledAt        *time.Time `db:"last_polled_at"`
@@ -54,7 +55,7 @@ var (
 )
 
 type Store interface {
-	Create(ctx context.Context, clientID, scope string, ttl time.Duration) (*Session, error)
+	Create(ctx context.Context, clientID, scope string, instanceID *uuid.UUID, ttl time.Duration) (*Session, error)
 	Redeem(ctx context.Context, deviceCode, clientID string, issue func(*Session) error) error
 	GetByUserCode(ctx context.Context, userCode string) (*Session, error)
 	Approve(ctx context.Context, userCode string, userID, orgID uuid.UUID) error
@@ -70,7 +71,7 @@ func NewRepository(db *sqlx.DB) *Repository {
 	return &Repository{db: db}
 }
 
-func (r *Repository) Create(ctx context.Context, clientID, scope string, ttl time.Duration) (*Session, error) {
+func (r *Repository) Create(ctx context.Context, clientID, scope string, instanceID *uuid.UUID, ttl time.Duration) (*Session, error) {
 	deviceCode, err := randomToken(32)
 	if err != nil {
 		return nil, fmt.Errorf("generate device code: %w", err)
@@ -86,15 +87,16 @@ func (r *Repository) Create(ctx context.Context, clientID, scope string, ttl tim
 		UserCode:   userCode,
 		ClientID:   clientID,
 		Scope:      scope,
+		InstanceID: instanceID,
 		Status:     StatusPending,
 		ExpiresAt:  time.Now().UTC().Add(ttl),
 	}
 	err = r.db.QueryRowxContext(ctx, `
 		INSERT INTO device_authorization_sessions (
-			id, device_code, user_code, client_id, scope, status, expires_at, last_polled_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+			id, device_code, user_code, client_id, scope, status, expires_at, instance_id, last_polled_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
 		RETURNING created_at, last_polled_at
-	`, session.ID, deviceCodeDigest(session.DeviceCode), session.UserCode, session.ClientID, session.Scope, session.Status, session.ExpiresAt).
+	`, session.ID, deviceCodeDigest(session.DeviceCode), session.UserCode, session.ClientID, session.Scope, session.Status, session.ExpiresAt, session.InstanceID).
 		Scan(&session.CreatedAt, &session.LastPolledAt)
 	if err != nil {
 		return nil, err
@@ -118,7 +120,7 @@ func (r *Repository) Redeem(ctx context.Context, deviceCode, clientID string, is
 
 	var session Session
 	err = tx.GetContext(ctx, &session, `
-		SELECT id, user_code, client_id, scope, status, user_id, org_id, expires_at, created_at,
+		SELECT id, user_code, client_id, scope, status, user_id, org_id, instance_id, expires_at, created_at,
 		       last_polled_at, poll_interval_seconds
 		FROM device_authorization_sessions
 		WHERE device_code = $1 OR device_code = $2
@@ -196,7 +198,7 @@ func (r *Repository) Redeem(ctx context.Context, deviceCode, clientID string, is
 func (r *Repository) GetByUserCode(ctx context.Context, userCode string) (*Session, error) {
 	var session Session
 	err := r.db.GetContext(ctx, &session, `
-		SELECT id, user_code, client_id, scope, status, user_id, org_id, expires_at, created_at,
+		SELECT id, user_code, client_id, scope, status, user_id, org_id, instance_id, expires_at, created_at,
 		       last_polled_at, poll_interval_seconds
 		FROM device_authorization_sessions
 		WHERE REPLACE(UPPER(user_code), '-', '') = $1

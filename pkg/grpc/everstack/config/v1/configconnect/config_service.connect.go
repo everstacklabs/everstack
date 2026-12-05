@@ -33,6 +33,12 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// ConfigServiceGetDataRetentionProcedure is the fully-qualified name of the ConfigService's
+	// GetDataRetention RPC.
+	ConfigServiceGetDataRetentionProcedure = "/everstack.config.v1.ConfigService/GetDataRetention"
+	// ConfigServiceUpdateDataRetentionProcedure is the fully-qualified name of the ConfigService's
+	// UpdateDataRetention RPC.
+	ConfigServiceUpdateDataRetentionProcedure = "/everstack.config.v1.ConfigService/UpdateDataRetention"
 	// ConfigServiceValidateYAMLProcedure is the fully-qualified name of the ConfigService's
 	// ValidateYAML RPC.
 	ConfigServiceValidateYAMLProcedure = "/everstack.config.v1.ConfigService/ValidateYAML"
@@ -69,6 +75,9 @@ const (
 
 // ConfigServiceClient is a client for the everstack.config.v1.ConfigService service.
 type ConfigServiceClient interface {
+	// Owner-managed policy for the authenticated organization and current instance.
+	GetDataRetention(context.Context, *connect.Request[v1.GetDataRetentionRequest]) (*connect.Response[v1.DataRetentionSettings], error)
+	UpdateDataRetention(context.Context, *connect.Request[v1.UpdateDataRetentionRequest]) (*connect.Response[v1.DataRetentionSettings], error)
 	// ValidateYAML validates a YAML configuration string
 	ValidateYAML(context.Context, *connect.Request[v1.ValidateYAMLRequest]) (*connect.Response[v1.ValidationResult], error)
 	// ValidateMap validates a configuration map
@@ -104,6 +113,18 @@ func NewConfigServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 	baseURL = strings.TrimRight(baseURL, "/")
 	configServiceMethods := v1.File_everstack_config_v1_config_service_proto.Services().ByName("ConfigService").Methods()
 	return &configServiceClient{
+		getDataRetention: connect.NewClient[v1.GetDataRetentionRequest, v1.DataRetentionSettings](
+			httpClient,
+			baseURL+ConfigServiceGetDataRetentionProcedure,
+			connect.WithSchema(configServiceMethods.ByName("GetDataRetention")),
+			connect.WithClientOptions(opts...),
+		),
+		updateDataRetention: connect.NewClient[v1.UpdateDataRetentionRequest, v1.DataRetentionSettings](
+			httpClient,
+			baseURL+ConfigServiceUpdateDataRetentionProcedure,
+			connect.WithSchema(configServiceMethods.ByName("UpdateDataRetention")),
+			connect.WithClientOptions(opts...),
+		),
 		validateYAML: connect.NewClient[v1.ValidateYAMLRequest, v1.ValidationResult](
 			httpClient,
 			baseURL+ConfigServiceValidateYAMLProcedure,
@@ -175,6 +196,8 @@ func NewConfigServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // configServiceClient implements ConfigServiceClient.
 type configServiceClient struct {
+	getDataRetention           *connect.Client[v1.GetDataRetentionRequest, v1.DataRetentionSettings]
+	updateDataRetention        *connect.Client[v1.UpdateDataRetentionRequest, v1.DataRetentionSettings]
 	validateYAML               *connect.Client[v1.ValidateYAMLRequest, v1.ValidationResult]
 	validateMap                *connect.Client[v1.ValidateMapRequest, v1.ValidationResult]
 	getValidationStatus        *connect.Client[v1.GetValidationStatusRequest, v1.ValidationStatus]
@@ -186,6 +209,16 @@ type configServiceClient struct {
 	getRuntimeConfigSection    *connect.Client[v1.GetRuntimeConfigSectionRequest, v1.ConfigSection]
 	updateRuntimeConfigSection *connect.Client[v1.UpdateRuntimeConfigSectionRequest, v1.ConfigSection]
 	resetRuntimeConfigSection  *connect.Client[v1.ResetRuntimeConfigSectionRequest, v1.ConfigSection]
+}
+
+// GetDataRetention calls everstack.config.v1.ConfigService.GetDataRetention.
+func (c *configServiceClient) GetDataRetention(ctx context.Context, req *connect.Request[v1.GetDataRetentionRequest]) (*connect.Response[v1.DataRetentionSettings], error) {
+	return c.getDataRetention.CallUnary(ctx, req)
+}
+
+// UpdateDataRetention calls everstack.config.v1.ConfigService.UpdateDataRetention.
+func (c *configServiceClient) UpdateDataRetention(ctx context.Context, req *connect.Request[v1.UpdateDataRetentionRequest]) (*connect.Response[v1.DataRetentionSettings], error) {
+	return c.updateDataRetention.CallUnary(ctx, req)
 }
 
 // ValidateYAML calls everstack.config.v1.ConfigService.ValidateYAML.
@@ -245,6 +278,9 @@ func (c *configServiceClient) ResetRuntimeConfigSection(ctx context.Context, req
 
 // ConfigServiceHandler is an implementation of the everstack.config.v1.ConfigService service.
 type ConfigServiceHandler interface {
+	// Owner-managed policy for the authenticated organization and current instance.
+	GetDataRetention(context.Context, *connect.Request[v1.GetDataRetentionRequest]) (*connect.Response[v1.DataRetentionSettings], error)
+	UpdateDataRetention(context.Context, *connect.Request[v1.UpdateDataRetentionRequest]) (*connect.Response[v1.DataRetentionSettings], error)
 	// ValidateYAML validates a YAML configuration string
 	ValidateYAML(context.Context, *connect.Request[v1.ValidateYAMLRequest]) (*connect.Response[v1.ValidationResult], error)
 	// ValidateMap validates a configuration map
@@ -276,6 +312,18 @@ type ConfigServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewConfigServiceHandler(svc ConfigServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	configServiceMethods := v1.File_everstack_config_v1_config_service_proto.Services().ByName("ConfigService").Methods()
+	configServiceGetDataRetentionHandler := connect.NewUnaryHandler(
+		ConfigServiceGetDataRetentionProcedure,
+		svc.GetDataRetention,
+		connect.WithSchema(configServiceMethods.ByName("GetDataRetention")),
+		connect.WithHandlerOptions(opts...),
+	)
+	configServiceUpdateDataRetentionHandler := connect.NewUnaryHandler(
+		ConfigServiceUpdateDataRetentionProcedure,
+		svc.UpdateDataRetention,
+		connect.WithSchema(configServiceMethods.ByName("UpdateDataRetention")),
+		connect.WithHandlerOptions(opts...),
+	)
 	configServiceValidateYAMLHandler := connect.NewUnaryHandler(
 		ConfigServiceValidateYAMLProcedure,
 		svc.ValidateYAML,
@@ -344,6 +392,10 @@ func NewConfigServiceHandler(svc ConfigServiceHandler, opts ...connect.HandlerOp
 	)
 	return "/everstack.config.v1.ConfigService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case ConfigServiceGetDataRetentionProcedure:
+			configServiceGetDataRetentionHandler.ServeHTTP(w, r)
+		case ConfigServiceUpdateDataRetentionProcedure:
+			configServiceUpdateDataRetentionHandler.ServeHTTP(w, r)
 		case ConfigServiceValidateYAMLProcedure:
 			configServiceValidateYAMLHandler.ServeHTTP(w, r)
 		case ConfigServiceValidateMapProcedure:
@@ -374,6 +426,14 @@ func NewConfigServiceHandler(svc ConfigServiceHandler, opts ...connect.HandlerOp
 
 // UnimplementedConfigServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedConfigServiceHandler struct{}
+
+func (UnimplementedConfigServiceHandler) GetDataRetention(context.Context, *connect.Request[v1.GetDataRetentionRequest]) (*connect.Response[v1.DataRetentionSettings], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.config.v1.ConfigService.GetDataRetention is not implemented"))
+}
+
+func (UnimplementedConfigServiceHandler) UpdateDataRetention(context.Context, *connect.Request[v1.UpdateDataRetentionRequest]) (*connect.Response[v1.DataRetentionSettings], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.config.v1.ConfigService.UpdateDataRetention is not implemented"))
+}
 
 func (UnimplementedConfigServiceHandler) ValidateYAML(context.Context, *connect.Request[v1.ValidateYAMLRequest]) (*connect.Response[v1.ValidationResult], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.config.v1.ConfigService.ValidateYAML is not implemented"))

@@ -2,8 +2,10 @@ package client
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -157,5 +159,45 @@ func TestAgentsStreamingInjectsBearerAndTenantHeaders(t *testing.T) {
 	}
 	if !stream.Receive() {
 		t.Fatalf("RunTurnStream() did not receive an event: %v", stream.Err())
+	}
+}
+
+type failingAccessTokenSource struct{ err error }
+
+func (s failingAccessTokenSource) AccessToken(context.Context) (string, error) {
+	return "", s.err
+}
+
+type countingStreamingAgentsHandler struct {
+	agentsconnect.UnimplementedAgentsServiceHandler
+	requests *atomic.Int32
+}
+
+func (h countingStreamingAgentsHandler) RunTurnStream(
+	context.Context,
+	*connect.Request[agentsv1.RunTurnStreamRequest],
+	*connect.ServerStream[agentsv1.AgentEvent],
+) error {
+	h.requests.Add(1)
+	return nil
+}
+
+func TestStreamingTokenRefreshFailureStopsBeforeRequest(t *testing.T) {
+	t.Parallel()
+	refreshErr := errors.New("refresh token expired")
+	var requests atomic.Int32
+	mux := http.NewServeMux()
+	path, handler := agentsconnect.NewAgentsServiceHandler(countingStreamingAgentsHandler{requests: &requests})
+	mux.Handle(path, handler)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	factory := New(Options{APIURL: server.URL, AccessTokenSource: failingAccessTokenSource{err: refreshErr}})
+	_, err := factory.AgentsStreaming().RunTurnStream(context.Background(), connect.NewRequest(&agentsv1.RunTurnStreamRequest{}))
+	if !errors.Is(err, refreshErr) {
+		t.Fatalf("RunTurnStream() error = %v, want refresh error", err)
+	}
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("server received %d request(s), want none", got)
 	}
 }

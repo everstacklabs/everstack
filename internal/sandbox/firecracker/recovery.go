@@ -141,6 +141,9 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 
 	var recovered, cleaned, skipped int
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !e.IsDir() {
 			continue
 		}
@@ -174,6 +177,12 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 			continue
 		}
 
+		// Warm VMs retain the directory they booted in after assignment.
+		// The persisted sandbox ID is the routing key used by the gateway.
+		if s.ID != "" {
+			id = s.ID
+		}
+
 		if !processAlive(s.PID) {
 			logger.WithFields("sandbox_id", id, "pid", s.PID).
 				Info("firecracker_recover: firecracker process gone, cleaning up")
@@ -189,6 +198,9 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		err = vsockClient.WaitReady(probeCtx, 3*time.Second)
 		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			logger.WithFields("sandbox_id", id, "pid", s.PID, "error", err.Error()).
 				Warn("firecracker_recover: vsock unresponsive; killing wedged VM and cleaning up")
@@ -310,6 +322,11 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 		}
 
 		b.mu.Lock()
+		if b.vms[id] == nil && b.pool != nil {
+			b.pool.mu.Lock()
+			b.pool.active++
+			b.pool.mu.Unlock()
+		}
 		b.vms[id] = vm
 		b.mu.Unlock()
 

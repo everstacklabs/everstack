@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { useCreateTrigger } from '@/hooks/deployments/use-agent-triggers'
 import { useAgents } from '@/hooks/deployments/use-agents'
+import { useWorkflows } from '@/hooks/deployments/use-workflows'
 import { ui } from '@everstack/ui'
 
 const { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } = ui
+
+const NO_WORKFLOW = '__agent__'
 
 type Props = {
     agentId: string
@@ -14,6 +17,7 @@ type Props = {
 export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
     const createTrigger = useCreateTrigger()
     const { data: agents = [] } = useAgents()
+    const { data: workflows = [] } = useWorkflows()
     const [step, setStep] = useState<'type' | 'config' | 'limits'>('type')
     const [triggerType, setTriggerType] = useState<string>('')
     const [name, setName] = useState('')
@@ -22,6 +26,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
     const [eventSourceAgentId, setEventSourceAgentId] = useState('')
     const [eventType, setEventType] = useState('session.end')
     const [inputTemplate, setInputTemplate] = useState('')
+    const [workflowId, setWorkflowId] = useState('')
     const [maxRetries, setMaxRetries] = useState(0)
     const [timeoutSeconds, setTimeoutSeconds] = useState(300)
     const [maxConcurrent, setMaxConcurrent] = useState(1)
@@ -37,6 +42,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
         setEventSourceAgentId('')
         setEventType('session.end')
         setInputTemplate('')
+        setWorkflowId('')
         setMaxRetries(0)
         setTimeoutSeconds(300)
         setMaxConcurrent(1)
@@ -53,6 +59,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
             eventSourceAgentId: triggerType === 'event' ? eventSourceAgentId : undefined,
             eventType: triggerType === 'event' ? eventType : undefined,
             inputTemplate: inputTemplate || undefined,
+            workflowId: workflowId || undefined,
             maxRetries,
             timeoutSeconds,
             maxConcurrent,
@@ -212,11 +219,43 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                         )}
 
                         <div className="space-y-2">
-                            <Label>Input Template (optional)</Label>
+                            <Label>Run a workflow instead (optional)</Label>
+                            <Select
+                                value={workflowId || NO_WORKFLOW}
+                                onValueChange={(v) => setWorkflowId(v === NO_WORKFLOW ? '' : v)}
+                            >
+                                <SelectTrigger>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value={NO_WORKFLOW}>No, run this agent</SelectItem>
+                                    {workflows.map((w) => (
+                                        <SelectItem key={w.id} value={w.id} disabled={!w.enabled}>
+                                            <span className="inline-flex items-center gap-1.5">
+                                                {w.name || w.id}
+                                                {!w.enabled && (
+                                                    <span className="text-[10px] text-white/40 light:text-black/40">Not published</span>
+                                                )}
+                                            </span>
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <p className="text-[11px] text-white/40 light:text-black/40">
+                                {workflowId
+                                    ? 'Runs the published version of the workflow.'
+                                    : 'Only published workflows can be selected.'}
+                            </p>
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label>{workflowId ? 'Input passed to the workflow (optional)' : 'Input Template (optional)'}</Label>
                             <Textarea
                                 value={inputTemplate}
                                 onChange={(e) => setInputTemplate(e.target.value)}
-                                placeholder={'Go template for agent input. Available: {{.trigger.name}}, {{.payload}}'}
+                                placeholder={workflowId
+                                    ? 'Go template for the workflow input. Available: {{.trigger.name}}, {{.payload}}'
+                                    : 'Go template for agent input. Available: {{.trigger.name}}, {{.payload}}'}
                                 rows={3}
                                 className="font-mono text-xs"
                             />

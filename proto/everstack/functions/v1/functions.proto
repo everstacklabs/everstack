@@ -39,7 +39,10 @@ message IsolatedConfig {
   string runtime = 1;
   string code = 2;
   repeated string packages = 3;
-  string docker_host = 4;
+  // Deprecated: ignored.
+  string docker_host = 4 [deprecated = true];
+  string network_mode = 5;
+  repeated string allowed_hosts = 6;
 }
 
 // Function represents a registered serverless function
@@ -87,6 +90,51 @@ message GetFunctionRequest {
 
 message GetFunctionResponse {
   Function function = 1;
+}
+
+message InvokeFunctionRequest {
+  string id = 1;
+  google.protobuf.Struct input = 2;
+}
+
+message InvokeFunctionResponse {
+  string execution_id = 1;
+  bool success = 2;
+  google.protobuf.Value result = 3;
+  string error = 4;
+  string error_type = 5;
+  int64 duration_ms = 6;
+}
+
+message FunctionExecution {
+  string id = 1;
+  string function_id = 2;
+  string request_id = 3;
+  string mode = 4;
+  string source = 5;
+  google.protobuf.Timestamp started_at = 6;
+  google.protobuf.Timestamp completed_at = 7;
+  int64 duration_ms = 8;
+  bool success = 9;
+  string error_type = 10;
+  string error_message = 11;
+  string input_preview = 12;
+  string output_preview = 13;
+}
+
+message ListFunctionExecutionsRequest {
+  string function_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListFunctionExecutionsResponse {
+  repeated FunctionExecution executions = 1;
+  string next_page_token = 2;
+}
+
+message GetFunctionExecutionRequest {
+  string id = 1;
 }
 
 message GetFunctionByNameRequest {
@@ -147,6 +195,7 @@ message GetIsolationStatusRequest {}
 // GetIsolationStatusResponse returns isolation backend availability
 message GetIsolationStatusResponse {
   bool available = 1;
-  string docker_host = 2;
+  // Deprecated: ignored.
+  string docker_host = 2 [deprecated = true];
   string message = 3;
 }

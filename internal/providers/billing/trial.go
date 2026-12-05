@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -235,12 +236,24 @@ func (t *trialMiddleware) admit(ctx context.Context, req gw.ChatCompletionReques
 	return shaped, &trialTake{org: org, res: res}, nil
 }
 
+// trialMaxMessageParts bounds how many messages and text parts one free
+// request may carry. The byte cap alone is not a token bound: the provider
+// bills a few framing tokens for every message whatever its text, so a
+// request made of thousands of empty or one-byte messages stays under
+// max_input_bytes while costing many times the worst case the daily ceiling
+// is priced on (docs/design/free-trial-onboarding.md 3.2). With at most 32
+// units the framing adds about 130 input tokens (roughly 4 per message plus
+// the reply priming), which keeps 430 requests a day inside both the $2 a
+// day decision and the $60 a month project budget.
+const trialMaxMessageParts = 32
+
 // shapeTrialRequest applies docs/design/free-trial-onboarding.md 3.5: the
 // post-route model must be the trial's model; text only; no tools, tool
 // messages or tool_choice; at most max_input_bytes of text summed over every
-// message; reasoning none; output clamped to min(requested, max). Metadata is
-// dropped (OpenAI stores any request that carries it) and the request goes
-// to Chat Completions, never the Responses API.
+// message, in at most trialMaxMessageParts messages and parts; reasoning
+// none; output clamped to min(requested, max). Metadata is dropped (OpenAI
+// stores any request that carries it) and the request goes to Chat
+// Completions, never the Responses API.
 func shapeTrialRequest(req gw.ChatCompletionRequest, s billingtrial.Settings) (gw.ChatCompletionRequest, *billingmeter.ModelTrialRefusedError) {
 	refusal := func(reason string) *billingmeter.ModelTrialRefusedError {
 		return billingmeter.ModelTrialRefusal(reason, s.Model, s.MaxInputBytes, 0, time.Time{})
@@ -251,8 +264,13 @@ func shapeTrialRequest(req gw.ChatCompletionRequest, s billingtrial.Settings) (g
 	if len(req.Tools) > 0 || req.ToolChoice != nil {
 		return req, refusal(billingmeter.ReasonModelTrialToolsUnsupported)
 	}
-	inputBytes := 0
+	inputBytes, units := 0, 0
 	for _, msg := range req.Messages {
+		// A message is one unit, and so is every text part after its first.
+		units++
+		if extra := len(msg.Content) - 1; extra > 0 {
+			units += extra
+		}
 		if msg.Role == gw.RoleTool || msg.Role == gw.RoleFunction || len(msg.ToolCalls) > 0 || msg.ToolCallID != "" {
 			return req, refusal(billingmeter.ReasonModelTrialToolsUnsupported)
 		}
@@ -270,6 +288,13 @@ func shapeTrialRequest(req gw.ChatCompletionRequest, s billingtrial.Settings) (g
 	if s.MaxInputBytes <= 0 || inputBytes > s.MaxInputBytes {
 		return req, refusal(billingmeter.ReasonModelTrialInputTooLarge)
 	}
+	if units > trialMaxMessageParts {
+		return req, &billingmeter.ModelTrialRefusedError{
+			Reason: billingmeter.ReasonModelTrialInputTooLarge,
+			Message: fmt.Sprintf("Free requests accept up to %d messages per request. Add your own key to send longer conversations.",
+				trialMaxMessageParts),
+		}
+	}
 	if s.MaxOutputTokens <= 0 {
 		return req, refusal(billingmeter.ReasonModelTrialPaused)
 	}
@@ -277,6 +302,7 @@ func shapeTrialRequest(req gw.ChatCompletionRequest, s billingtrial.Settings) (g
 	out := req
 	out.Model = s.Model
 	out.Tools, out.ToolChoice = nil, nil
+	out.ParallelToolCalls = nil
 	out.Metadata = nil
 	out.UseResponsesAPI = false
 	requested := req.Sampling.MaxCompletionTokens

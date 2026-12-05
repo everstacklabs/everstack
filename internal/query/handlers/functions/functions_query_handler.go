@@ -3,13 +3,18 @@ package functions
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 
-	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // FunctionReadModel maps to functions table
@@ -37,13 +42,229 @@ type FunctionReadModel struct {
 	NetworkMode          sql.NullString `db:"network_mode" json:"network_mode"`
 	AllowedHosts         pq.StringArray `db:"allowed_hosts" json:"allowed_hosts"`
 	VCPUs                int32          `db:"vcpus" json:"vcpus"`
-	DockerHost       sql.NullString `db:"docker_host" json:"docker_host"`
 	TimeoutMs            int32          `db:"timeout_ms" json:"timeout_ms"`
 	MemoryMB             int32          `db:"memory_mb" json:"memory_mb"`
 	MaxRetries           int32          `db:"max_retries" json:"max_retries"`
 	Enabled              bool           `db:"enabled" json:"enabled"`
 	CreatedAt            string         `db:"created_at" json:"created_at"`
 	UpdatedAt            string         `db:"updated_at" json:"updated_at"`
+}
+
+const FunctionReadColumns = `
+	id, tenant_id, name, description, mode, parameters,
+	webhook_url, webhook_method, webhook_headers, webhook_timeout_ms,
+	proxy_base_url, proxy_path, proxy_method, proxy_query_mapping,
+	proxy_header_mapping, proxy_body_mapping, proxy_response_mapping,
+	runtime, code, packages, network_mode, allowed_hosts, vcpus,
+	timeout_ms, memory_mb, max_retries, enabled, created_at, updated_at`
+
+const (
+	defaultExecutionPageSize = 50
+	maxExecutionPageSize     = 200
+)
+
+type FunctionExecutionReadModel struct {
+	ID            string         `db:"id" json:"id"`
+	FunctionID    string         `db:"function_id" json:"function_id"`
+	RequestID     string         `db:"request_id" json:"request_id"`
+	TenantID      string         `db:"tenant_id" json:"tenant_id"`
+	Mode          string         `db:"mode" json:"mode"`
+	Source        sql.NullString `db:"source" json:"source"`
+	StartedAt     time.Time      `db:"started_at" json:"started_at"`
+	CompletedAt   sql.NullTime   `db:"completed_at" json:"completed_at"`
+	DurationMs    sql.NullInt64  `db:"duration_ms" json:"duration_ms"`
+	Success       bool           `db:"success" json:"success"`
+	ErrorType     sql.NullString `db:"error_type" json:"error_type"`
+	ErrorMessage  sql.NullString `db:"error_message" json:"error_message"`
+	InputPreview  sql.NullString `db:"input_preview" json:"input_preview"`
+	OutputPreview sql.NullString `db:"output_preview" json:"output_preview"`
+}
+
+type functionExecutionCursor struct {
+	StartedAt time.Time `json:"started_at"`
+	ID        string    `json:"id"`
+}
+
+type ListFunctionExecutionsQuery struct {
+	query.BaseQuery
+	TenantID   string
+	FunctionID string
+	PageSize   int
+	Cursor     *functionExecutionCursor
+}
+
+func NewListFunctionExecutionsQuery(tenantID, functionID string, pageSize int, pageToken string) (*ListFunctionExecutionsQuery, error) {
+	if _, err := uuid.Parse(functionID); err != nil {
+		return nil, fmt.Errorf("invalid function id")
+	}
+	if pageSize <= 0 {
+		pageSize = defaultExecutionPageSize
+	}
+	if pageSize > maxExecutionPageSize {
+		pageSize = maxExecutionPageSize
+	}
+	var cursor *functionExecutionCursor
+	if pageToken != "" {
+		decoded, err := base64.RawURLEncoding.DecodeString(pageToken)
+		if err != nil {
+			return nil, fmt.Errorf("invalid page token")
+		}
+		var parsed functionExecutionCursor
+		if err := json.Unmarshal(decoded, &parsed); err != nil || parsed.StartedAt.IsZero() {
+			return nil, fmt.Errorf("invalid page token")
+		}
+		if _, err := uuid.Parse(parsed.ID); err != nil {
+			return nil, fmt.Errorf("invalid page token")
+		}
+		cursor = &parsed
+	}
+	return &ListFunctionExecutionsQuery{
+		BaseQuery:  query.BaseQuery{},
+		TenantID:   tenantID,
+		FunctionID: functionID,
+		PageSize:   pageSize,
+		Cursor:     cursor,
+	}, nil
+}
+
+func (q ListFunctionExecutionsQuery) QueryType() string { return "ListFunctionExecutions" }
+
+func (q ListFunctionExecutionsQuery) Validate() error {
+	if q.TenantID == "" {
+		return fmt.Errorf("tenant_id cannot be empty")
+	}
+	if q.FunctionID == "" {
+		return fmt.Errorf("function_id cannot be empty")
+	}
+	if _, err := uuid.Parse(q.FunctionID); err != nil {
+		return fmt.Errorf("function_id must be a UUID")
+	}
+	if q.Cursor != nil {
+		if _, err := uuid.Parse(q.Cursor.ID); err != nil {
+			return fmt.Errorf("cursor id must be a UUID")
+		}
+	}
+	return nil
+}
+
+type ListFunctionExecutionsResult struct {
+	Executions    []FunctionExecutionReadModel
+	NextPageToken string
+}
+
+type ListFunctionExecutionsQueryHandler struct {
+	db *sqlx.DB
+}
+
+func NewListFunctionExecutionsQueryHandler(db *sqlx.DB) *ListFunctionExecutionsQueryHandler {
+	return &ListFunctionExecutionsQueryHandler{db: db}
+}
+
+func (h *ListFunctionExecutionsQueryHandler) QueryType() string { return "ListFunctionExecutions" }
+
+func (h *ListFunctionExecutionsQueryHandler) Handle(ctx context.Context, raw query.Query) (interface{}, error) {
+	qry, ok := raw.(*ListFunctionExecutionsQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListFunctionExecutionsQuery")
+	}
+	if _, err := uuid.Parse(qry.FunctionID); err != nil {
+		return nil, fmt.Errorf("invalid function id")
+	}
+	if qry.Cursor != nil {
+		if _, err := uuid.Parse(qry.Cursor.ID); err != nil {
+			return nil, fmt.Errorf("invalid cursor id")
+		}
+	}
+	queryText := `
+		SELECT id, function_id, request_id, tenant_id, mode, source,
+			started_at, completed_at, duration_ms, success,
+			error_type, error_message, input_preview, output_preview
+		FROM function_executions
+		WHERE tenant_id = $1 AND function_id = $2
+	`
+	args := []interface{}{qry.TenantID, qry.FunctionID}
+	if qry.Cursor != nil {
+		queryText += ` AND (started_at, id) < ($3, $4)`
+		args = append(args, qry.Cursor.StartedAt, qry.Cursor.ID)
+	}
+	queryText += fmt.Sprintf(" ORDER BY started_at DESC, id DESC LIMIT $%d", len(args)+1)
+	args = append(args, qry.PageSize+1)
+
+	var rows []FunctionExecutionReadModel
+	if err := h.db.SelectContext(ctx, &rows, queryText, args...); err != nil {
+		return nil, fmt.Errorf("failed to list function executions: %w", err)
+	}
+	result := &ListFunctionExecutionsResult{Executions: rows}
+	if len(rows) > qry.PageSize {
+		result.Executions = rows[:qry.PageSize]
+		last := result.Executions[len(result.Executions)-1]
+		encoded, err := json.Marshal(functionExecutionCursor{StartedAt: last.StartedAt, ID: last.ID})
+		if err != nil {
+			return nil, fmt.Errorf("failed to encode page token: %w", err)
+		}
+		result.NextPageToken = base64.RawURLEncoding.EncodeToString(encoded)
+	}
+	return result, nil
+}
+
+type GetFunctionExecutionQuery struct {
+	query.BaseQuery
+	TenantID string
+	ID       string
+}
+
+func NewGetFunctionExecutionQuery(tenantID, id string) *GetFunctionExecutionQuery {
+	return &GetFunctionExecutionQuery{BaseQuery: query.BaseQuery{}, TenantID: tenantID, ID: id}
+}
+
+func (q GetFunctionExecutionQuery) QueryType() string { return "GetFunctionExecution" }
+
+func (q GetFunctionExecutionQuery) Validate() error {
+	if q.TenantID == "" {
+		return fmt.Errorf("tenant_id cannot be empty")
+	}
+	if q.ID == "" {
+		return fmt.Errorf("id cannot be empty")
+	}
+	if _, err := uuid.Parse(q.ID); err != nil {
+		return fmt.Errorf("id must be a UUID")
+	}
+	return nil
+}
+
+type GetFunctionExecutionQueryHandler struct {
+	db *sqlx.DB
+}
+
+func NewGetFunctionExecutionQueryHandler(db *sqlx.DB) *GetFunctionExecutionQueryHandler {
+	return &GetFunctionExecutionQueryHandler{db: db}
+}
+
+func (h *GetFunctionExecutionQueryHandler) QueryType() string { return "GetFunctionExecution" }
+
+func (h *GetFunctionExecutionQueryHandler) Handle(ctx context.Context, raw query.Query) (interface{}, error) {
+	qry, ok := raw.(*GetFunctionExecutionQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected GetFunctionExecutionQuery")
+	}
+	if _, err := uuid.Parse(qry.ID); err != nil {
+		return nil, nil
+	}
+	var execution FunctionExecutionReadModel
+	err := h.db.GetContext(ctx, &execution, `
+		SELECT id, function_id, request_id, tenant_id, mode, source,
+			started_at, completed_at, duration_ms, success,
+			error_type, error_message, input_preview, output_preview
+		FROM function_executions
+		WHERE id = $1 AND tenant_id = $2
+	`, qry.ID, qry.TenantID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get function execution: %w", err)
+	}
+	return &execution, nil
 }
 
 // GetFunctionByIDQuery retrieves a function by ID
@@ -66,6 +287,9 @@ func (q GetFunctionByIDQuery) QueryType() string { return "GetFunctionByID" }
 func (q GetFunctionByIDQuery) Validate() error {
 	if q.ID == "" {
 		return fmt.Errorf("id cannot be empty")
+	}
+	if _, err := uuid.Parse(q.ID); err != nil {
+		return fmt.Errorf("id must be a UUID")
 	}
 	// tenant_id is optional for self-hosted mode - will use "default" if empty
 	return nil
@@ -140,6 +364,9 @@ func (h *FunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected GetFunctionByIDQuery")
 	}
+	if _, err := uuid.Parse(qry.ID); err != nil {
+		return nil, nil
+	}
 
 	correlationID := correlation.GetCorrelationID(ctx)
 	logger.WithFields(
@@ -154,8 +381,7 @@ func (h *FunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	}
 
 	var out FunctionReadModel
-	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM functions
+	err := h.db.GetContext(ctx, &out, `SELECT `+FunctionReadColumns+` FROM functions
 		WHERE id = $1 AND tenant_id = $2
 	`, qry.ID, qry.TenantID)
 	if err != nil {
@@ -202,8 +428,7 @@ func (h *FunctionByNameQueryHandler) Handle(ctx context.Context, q query.Query) 
 	}
 
 	var out FunctionReadModel
-	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM functions
+	err := h.db.GetContext(ctx, &out, `SELECT `+FunctionReadColumns+` FROM functions
 		WHERE name = $1 AND tenant_id = $2 AND enabled = true
 	`, qry.Name, qry.TenantID)
 	if err != nil {
@@ -248,7 +473,7 @@ func (h *ListFunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (
 		return []FunctionReadModel{}, nil
 	}
 
-	queryStr := `SELECT * FROM functions WHERE tenant_id = $1`
+	queryStr := `SELECT ` + FunctionReadColumns + ` FROM functions WHERE tenant_id = $1`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 

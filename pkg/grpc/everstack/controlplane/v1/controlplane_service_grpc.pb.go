@@ -19,24 +19,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ControlPlaneService_ProvisionInstance_FullMethodName       = "/everstack.controlplane.v1.ControlPlaneService/ProvisionInstance"
-	ControlPlaneService_GetInstance_FullMethodName             = "/everstack.controlplane.v1.ControlPlaneService/GetInstance"
-	ControlPlaneService_ListInstances_FullMethodName           = "/everstack.controlplane.v1.ControlPlaneService/ListInstances"
-	ControlPlaneService_StartInstance_FullMethodName           = "/everstack.controlplane.v1.ControlPlaneService/StartInstance"
-	ControlPlaneService_StopInstance_FullMethodName            = "/everstack.controlplane.v1.ControlPlaneService/StopInstance"
-	ControlPlaneService_RestartInstance_FullMethodName         = "/everstack.controlplane.v1.ControlPlaneService/RestartInstance"
-	ControlPlaneService_DeleteInstance_FullMethodName          = "/everstack.controlplane.v1.ControlPlaneService/DeleteInstance"
-	ControlPlaneService_GetInstanceLogs_FullMethodName         = "/everstack.controlplane.v1.ControlPlaneService/GetInstanceLogs"
-	ControlPlaneService_PushConfig_FullMethodName              = "/everstack.controlplane.v1.ControlPlaneService/PushConfig"
-	ControlPlaneService_SetCustomDomain_FullMethodName         = "/everstack.controlplane.v1.ControlPlaneService/SetCustomDomain"
-	ControlPlaneService_VerifyCustomDomain_FullMethodName      = "/everstack.controlplane.v1.ControlPlaneService/VerifyCustomDomain"
-	ControlPlaneService_RemoveCustomDomain_FullMethodName      = "/everstack.controlplane.v1.ControlPlaneService/RemoveCustomDomain"
-	ControlPlaneService_ListRegions_FullMethodName             = "/everstack.controlplane.v1.ControlPlaneService/ListRegions"
-	ControlPlaneService_GetInstanceLimitStatus_FullMethodName  = "/everstack.controlplane.v1.ControlPlaneService/GetInstanceLimitStatus"
-	ControlPlaneService_PauseInstance_FullMethodName           = "/everstack.controlplane.v1.ControlPlaneService/PauseInstance"
-	ControlPlaneService_ResumeInstance_FullMethodName          = "/everstack.controlplane.v1.ControlPlaneService/ResumeInstance"
-	ControlPlaneService_SetInstanceExtraBilling_FullMethodName = "/everstack.controlplane.v1.ControlPlaneService/SetInstanceExtraBilling"
-	ControlPlaneService_GetOrgActivity_FullMethodName          = "/everstack.controlplane.v1.ControlPlaneService/GetOrgActivity"
+	ControlPlaneService_PreviewTelemetryBackfill_FullMethodName = "/everstack.controlplane.v1.ControlPlaneService/PreviewTelemetryBackfill"
+	ControlPlaneService_RunTelemetryBackfill_FullMethodName     = "/everstack.controlplane.v1.ControlPlaneService/RunTelemetryBackfill"
+	ControlPlaneService_UndoTelemetryBackfill_FullMethodName    = "/everstack.controlplane.v1.ControlPlaneService/UndoTelemetryBackfill"
+	ControlPlaneService_ProvisionInstance_FullMethodName        = "/everstack.controlplane.v1.ControlPlaneService/ProvisionInstance"
+	ControlPlaneService_GetInstance_FullMethodName              = "/everstack.controlplane.v1.ControlPlaneService/GetInstance"
+	ControlPlaneService_ListInstances_FullMethodName            = "/everstack.controlplane.v1.ControlPlaneService/ListInstances"
+	ControlPlaneService_StartInstance_FullMethodName            = "/everstack.controlplane.v1.ControlPlaneService/StartInstance"
+	ControlPlaneService_StopInstance_FullMethodName             = "/everstack.controlplane.v1.ControlPlaneService/StopInstance"
+	ControlPlaneService_RestartInstance_FullMethodName          = "/everstack.controlplane.v1.ControlPlaneService/RestartInstance"
+	ControlPlaneService_DeleteInstance_FullMethodName           = "/everstack.controlplane.v1.ControlPlaneService/DeleteInstance"
+	ControlPlaneService_GetInstanceLogs_FullMethodName          = "/everstack.controlplane.v1.ControlPlaneService/GetInstanceLogs"
+	ControlPlaneService_PushConfig_FullMethodName               = "/everstack.controlplane.v1.ControlPlaneService/PushConfig"
+	ControlPlaneService_SetCustomDomain_FullMethodName          = "/everstack.controlplane.v1.ControlPlaneService/SetCustomDomain"
+	ControlPlaneService_VerifyCustomDomain_FullMethodName       = "/everstack.controlplane.v1.ControlPlaneService/VerifyCustomDomain"
+	ControlPlaneService_RemoveCustomDomain_FullMethodName       = "/everstack.controlplane.v1.ControlPlaneService/RemoveCustomDomain"
+	ControlPlaneService_ListRegions_FullMethodName              = "/everstack.controlplane.v1.ControlPlaneService/ListRegions"
+	ControlPlaneService_GetInstanceLimitStatus_FullMethodName   = "/everstack.controlplane.v1.ControlPlaneService/GetInstanceLimitStatus"
+	ControlPlaneService_PauseInstance_FullMethodName            = "/everstack.controlplane.v1.ControlPlaneService/PauseInstance"
+	ControlPlaneService_ResumeInstance_FullMethodName           = "/everstack.controlplane.v1.ControlPlaneService/ResumeInstance"
+	ControlPlaneService_SetInstanceExtraBilling_FullMethodName  = "/everstack.controlplane.v1.ControlPlaneService/SetInstanceExtraBilling"
+	ControlPlaneService_GetOrgActivity_FullMethodName           = "/everstack.controlplane.v1.ControlPlaneService/GetOrgActivity"
 )
 
 // ControlPlaneServiceClient is the client API for ControlPlaneService service.
@@ -45,6 +48,10 @@ const (
 //
 // ControlPlaneService manages the lifecycle of gateway instances.
 type ControlPlaneServiceClient interface {
+	// Staff service credential only. Customer sessions and API keys are denied.
+	PreviewTelemetryBackfill(ctx context.Context, in *PreviewTelemetryBackfillRequest, opts ...grpc.CallOption) (*TelemetryBackfillResponse, error)
+	RunTelemetryBackfill(ctx context.Context, in *RunTelemetryBackfillRequest, opts ...grpc.CallOption) (*TelemetryBackfillResponse, error)
+	UndoTelemetryBackfill(ctx context.Context, in *UndoTelemetryBackfillRequest, opts ...grpc.CallOption) (*TelemetryBackfillResponse, error)
 	// ProvisionInstance triggers async provisioning of a new gateway instance.
 	ProvisionInstance(ctx context.Context, in *ProvisionInstanceRequest, opts ...grpc.CallOption) (*ProvisionInstanceResponse, error)
 	// GetInstance retrieves an instance by ID or workspace ID.
@@ -98,6 +105,36 @@ type controlPlaneServiceClient struct {
 
 func NewControlPlaneServiceClient(cc grpc.ClientConnInterface) ControlPlaneServiceClient {
 	return &controlPlaneServiceClient{cc}
+}
+
+func (c *controlPlaneServiceClient) PreviewTelemetryBackfill(ctx context.Context, in *PreviewTelemetryBackfillRequest, opts ...grpc.CallOption) (*TelemetryBackfillResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TelemetryBackfillResponse)
+	err := c.cc.Invoke(ctx, ControlPlaneService_PreviewTelemetryBackfill_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlPlaneServiceClient) RunTelemetryBackfill(ctx context.Context, in *RunTelemetryBackfillRequest, opts ...grpc.CallOption) (*TelemetryBackfillResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TelemetryBackfillResponse)
+	err := c.cc.Invoke(ctx, ControlPlaneService_RunTelemetryBackfill_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlPlaneServiceClient) UndoTelemetryBackfill(ctx context.Context, in *UndoTelemetryBackfillRequest, opts ...grpc.CallOption) (*TelemetryBackfillResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TelemetryBackfillResponse)
+	err := c.cc.Invoke(ctx, ControlPlaneService_UndoTelemetryBackfill_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *controlPlaneServiceClient) ProvisionInstance(ctx context.Context, in *ProvisionInstanceRequest, opts ...grpc.CallOption) (*ProvisionInstanceResponse, error) {
@@ -286,6 +323,10 @@ func (c *controlPlaneServiceClient) GetOrgActivity(ctx context.Context, in *GetO
 //
 // ControlPlaneService manages the lifecycle of gateway instances.
 type ControlPlaneServiceServer interface {
+	// Staff service credential only. Customer sessions and API keys are denied.
+	PreviewTelemetryBackfill(context.Context, *PreviewTelemetryBackfillRequest) (*TelemetryBackfillResponse, error)
+	RunTelemetryBackfill(context.Context, *RunTelemetryBackfillRequest) (*TelemetryBackfillResponse, error)
+	UndoTelemetryBackfill(context.Context, *UndoTelemetryBackfillRequest) (*TelemetryBackfillResponse, error)
 	// ProvisionInstance triggers async provisioning of a new gateway instance.
 	ProvisionInstance(context.Context, *ProvisionInstanceRequest) (*ProvisionInstanceResponse, error)
 	// GetInstance retrieves an instance by ID or workspace ID.
@@ -341,6 +382,15 @@ type ControlPlaneServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedControlPlaneServiceServer struct{}
 
+func (UnimplementedControlPlaneServiceServer) PreviewTelemetryBackfill(context.Context, *PreviewTelemetryBackfillRequest) (*TelemetryBackfillResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PreviewTelemetryBackfill not implemented")
+}
+func (UnimplementedControlPlaneServiceServer) RunTelemetryBackfill(context.Context, *RunTelemetryBackfillRequest) (*TelemetryBackfillResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RunTelemetryBackfill not implemented")
+}
+func (UnimplementedControlPlaneServiceServer) UndoTelemetryBackfill(context.Context, *UndoTelemetryBackfillRequest) (*TelemetryBackfillResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UndoTelemetryBackfill not implemented")
+}
 func (UnimplementedControlPlaneServiceServer) ProvisionInstance(context.Context, *ProvisionInstanceRequest) (*ProvisionInstanceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ProvisionInstance not implemented")
 }
@@ -414,6 +464,60 @@ func RegisterControlPlaneServiceServer(s grpc.ServiceRegistrar, srv ControlPlane
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&ControlPlaneService_ServiceDesc, srv)
+}
+
+func _ControlPlaneService_PreviewTelemetryBackfill_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PreviewTelemetryBackfillRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlPlaneServiceServer).PreviewTelemetryBackfill(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlPlaneService_PreviewTelemetryBackfill_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlPlaneServiceServer).PreviewTelemetryBackfill(ctx, req.(*PreviewTelemetryBackfillRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ControlPlaneService_RunTelemetryBackfill_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunTelemetryBackfillRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlPlaneServiceServer).RunTelemetryBackfill(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlPlaneService_RunTelemetryBackfill_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlPlaneServiceServer).RunTelemetryBackfill(ctx, req.(*RunTelemetryBackfillRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ControlPlaneService_UndoTelemetryBackfill_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UndoTelemetryBackfillRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlPlaneServiceServer).UndoTelemetryBackfill(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlPlaneService_UndoTelemetryBackfill_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlPlaneServiceServer).UndoTelemetryBackfill(ctx, req.(*UndoTelemetryBackfillRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _ControlPlaneService_ProvisionInstance_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -747,6 +851,18 @@ var ControlPlaneService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "everstack.controlplane.v1.ControlPlaneService",
 	HandlerType: (*ControlPlaneServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "PreviewTelemetryBackfill",
+			Handler:    _ControlPlaneService_PreviewTelemetryBackfill_Handler,
+		},
+		{
+			MethodName: "RunTelemetryBackfill",
+			Handler:    _ControlPlaneService_RunTelemetryBackfill_Handler,
+		},
+		{
+			MethodName: "UndoTelemetryBackfill",
+			Handler:    _ControlPlaneService_UndoTelemetryBackfill_Handler,
+		},
 		{
 			MethodName: "ProvisionInstance",
 			Handler:    _ControlPlaneService_ProvisionInstance_Handler,

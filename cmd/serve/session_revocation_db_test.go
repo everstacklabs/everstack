@@ -30,7 +30,7 @@ type cookieAuthObservation struct {
 func TestCookieSessionAuth_IdentitySessionRevocation(t *testing.T) {
 	e := sessionlivetest.NewPlatform(t)
 	e.AddOrgMembership(t, uuid.New(), "admin")
-	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return e.DB })
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return e.DB }, func() *sqlx.DB { return e.DB })
 
 	call := func(token string) cookieAuthObservation {
 		var obs cookieAuthObservation

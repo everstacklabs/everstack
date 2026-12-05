@@ -118,6 +118,28 @@ func TestKeyOfADeletedInstanceFailsClosed(t *testing.T) {
 	}
 }
 
+// A suspended organisation's key, or a banned user's key, does not
+// authenticate.
+func TestKeyOfABannedUserOrSuspendedOrgFailsClosed(t *testing.T) {
+	tenantlive.SetModerationCheck(func(tenantID, keyID, userID string) bool {
+		return tenantID == "inst-suspended" || userID == "user-banned"
+	})
+	t.Cleanup(func() { tenantlive.SetModerationCheck(nil) })
+	for name, rm := range map[string]apikey.APIKeyReadModel{
+		"suspended": {ID: "k1", InstanceID: strptr("inst-suspended")},
+		"banned":    {ID: "k2", InstanceID: strptr("inst-live"), UserID: strptr("user-banned")},
+	} {
+		a := newWithLookup(fakeLookup{result: rm}, nil)
+		if tid, ok := a.Authenticate(req(t, "Authorization", "Bearer sk-test")); ok || tid != "" {
+			t.Fatalf("%s: key authenticated as (%q,%v)", name, tid, ok)
+		}
+	}
+	a := newWithLookup(fakeLookup{result: apikey.APIKeyReadModel{ID: "k3", InstanceID: strptr("inst-live"), UserID: strptr("user-ok")}}, nil)
+	if tid, ok := a.Authenticate(req(t, "Authorization", "Bearer sk-test")); !ok || tid != "inst-live" {
+		t.Fatalf("live key: (%q,%v)", tid, ok)
+	}
+}
+
 // MCP and OTLP ingest authenticate keys here, outside the API-key
 // interceptors: a key bound to one tenant is refused on another tenant's
 // hostname exactly like an unknown key, and keeps working on its own host and

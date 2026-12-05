@@ -12,6 +12,48 @@ import type { Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
 export declare const file_everstack_api_key_v1_api_key: GenFile;
 
 /**
+ * Scopes are resource.action, for example models.read or inference.write.
+ * Restricted with no scopes denies all access. Writes never imply reads.
+ *
+ * @generated from message everstack.api_key.v1.ApiKeyPermissions
+ */
+export declare type ApiKeyPermissions = Message<"everstack.api_key.v1.ApiKeyPermissions"> & {
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyPermissionMode mode = 1;
+   */
+  mode: ApiKeyPermissionMode;
+
+  /**
+   * @generated from field: repeated string scopes = 2;
+   */
+  scopes: string[];
+};
+
+/**
+ * Scopes are resource.action, for example models.read or inference.write.
+ * Restricted with no scopes denies all access. Writes never imply reads.
+ *
+ * @generated from message everstack.api_key.v1.ApiKeyPermissions
+ */
+export declare type ApiKeyPermissionsJson = {
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyPermissionMode mode = 1;
+   */
+  mode?: ApiKeyPermissionModeJson;
+
+  /**
+   * @generated from field: repeated string scopes = 2;
+   */
+  scopes?: string[];
+};
+
+/**
+ * Describes the message everstack.api_key.v1.ApiKeyPermissions.
+ * Use `create(ApiKeyPermissionsSchema)` to create a new message.
+ */
+export declare const ApiKeyPermissionsSchema: GenMessage<ApiKeyPermissions, ApiKeyPermissionsJson>;
+
+/**
  * @generated from message everstack.api_key.v1.ApiKey
  */
 export declare type ApiKey = Message<"everstack.api_key.v1.ApiKey"> & {
@@ -64,6 +106,38 @@ export declare type ApiKey = Message<"everstack.api_key.v1.ApiKey"> & {
    * @generated from field: google.protobuf.Timestamp updated_at = 11;
    */
   updatedAt?: Timestamp;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyPermissions permissions = 12;
+   */
+  permissions?: ApiKeyPermissions;
+
+  /**
+   * Approximate accepted API calls, refreshed asynchronously. UTC windows.
+   * These are operational counters, never the source for spend enforcement.
+   *
+   * @generated from field: int64 requests_today = 13;
+   */
+  requestsToday: bigint;
+
+  /**
+   * @generated from field: int64 requests_month = 14;
+   */
+  requestsMonth: bigint;
+
+  /**
+   * Present only when local spend controls are available on this self-hosted gateway.
+   *
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpend local_spend = 15;
+   */
+  localSpend?: ApiKeyLocalSpend;
+
+  /**
+   * Unset when the key never expires. Expired keys are listed but refused.
+   *
+   * @generated from field: google.protobuf.Timestamp expires_at = 16;
+   */
+  expiresAt?: Timestamp;
 };
 
 /**
@@ -119,6 +193,38 @@ export declare type ApiKeyJson = {
    * @generated from field: google.protobuf.Timestamp updated_at = 11;
    */
   updatedAt?: TimestampJson;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyPermissions permissions = 12;
+   */
+  permissions?: ApiKeyPermissionsJson;
+
+  /**
+   * Approximate accepted API calls, refreshed asynchronously. UTC windows.
+   * These are operational counters, never the source for spend enforcement.
+   *
+   * @generated from field: int64 requests_today = 13;
+   */
+  requestsToday?: string;
+
+  /**
+   * @generated from field: int64 requests_month = 14;
+   */
+  requestsMonth?: string;
+
+  /**
+   * Present only when local spend controls are available on this self-hosted gateway.
+   *
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpend local_spend = 15;
+   */
+  localSpend?: ApiKeyLocalSpendJson;
+
+  /**
+   * Unset when the key never expires. Expired keys are listed but refused.
+   *
+   * @generated from field: google.protobuf.Timestamp expires_at = 16;
+   */
+  expiresAt?: TimestampJson;
 };
 
 /**
@@ -150,6 +256,18 @@ export declare type CreateApiKeyRequest = Message<"everstack.api_key.v1.CreateAp
    * @generated from field: everstack.api_key.v1.ApiKeyType type = 4;
    */
   type: ApiKeyType;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyPermissions permissions = 5;
+   */
+  permissions?: ApiKeyPermissions;
+
+  /**
+   * Optional, must be in the future. Fixed for the life of the key.
+   *
+   * @generated from field: google.protobuf.Timestamp expires_at = 6;
+   */
+  expiresAt?: Timestamp;
 };
 
 /**
@@ -175,6 +293,18 @@ export declare type CreateApiKeyRequestJson = {
    * @generated from field: everstack.api_key.v1.ApiKeyType type = 4;
    */
   type?: ApiKeyTypeJson;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyPermissions permissions = 5;
+   */
+  permissions?: ApiKeyPermissionsJson;
+
+  /**
+   * Optional, must be in the future. Fixed for the life of the key.
+   *
+   * @generated from field: google.protobuf.Timestamp expires_at = 6;
+   */
+  expiresAt?: TimestampJson;
 };
 
 /**
@@ -475,6 +605,18 @@ export declare type UpdateApiKeyRequest = Message<"everstack.api_key.v1.UpdateAp
    * @generated from field: optional everstack.api_key.v1.ApiKeyType type = 5;
    */
   type?: ApiKeyType;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyPermissions permissions = 6;
+   */
+  permissions?: ApiKeyPermissions;
+
+  /**
+   * Self-hosted only. Omitted windows remain unchanged; zero removes the limit.
+   *
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpendLimits local_spend_limits = 7;
+   */
+  localSpendLimits?: ApiKeyLocalSpendLimits;
 };
 
 /**
@@ -505,6 +647,18 @@ export declare type UpdateApiKeyRequestJson = {
    * @generated from field: optional everstack.api_key.v1.ApiKeyType type = 5;
    */
   type?: ApiKeyTypeJson;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyPermissions permissions = 6;
+   */
+  permissions?: ApiKeyPermissionsJson;
+
+  /**
+   * Self-hosted only. Omitted windows remain unchanged; zero removes the limit.
+   *
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpendLimits local_spend_limits = 7;
+   */
+  localSpendLimits?: ApiKeyLocalSpendLimitsJson;
 };
 
 /**
@@ -540,6 +694,188 @@ export declare type UpdateApiKeyResponseJson = {
 export declare const UpdateApiKeyResponseSchema: GenMessage<UpdateApiKeyResponse, UpdateApiKeyResponseJson>;
 
 /**
+ * Local budgets use integer millionths of a USD to avoid rounding at admission.
+ *
+ * @generated from message everstack.api_key.v1.ApiKeyLocalSpendLimits
+ */
+export declare type ApiKeyLocalSpendLimits = Message<"everstack.api_key.v1.ApiKeyLocalSpendLimits"> & {
+  /**
+   * @generated from field: optional int64 daily_micros = 1;
+   */
+  dailyMicros?: bigint;
+
+  /**
+   * @generated from field: optional int64 monthly_micros = 2;
+   */
+  monthlyMicros?: bigint;
+};
+
+/**
+ * Local budgets use integer millionths of a USD to avoid rounding at admission.
+ *
+ * @generated from message everstack.api_key.v1.ApiKeyLocalSpendLimits
+ */
+export declare type ApiKeyLocalSpendLimitsJson = {
+  /**
+   * @generated from field: optional int64 daily_micros = 1;
+   */
+  dailyMicros?: string;
+
+  /**
+   * @generated from field: optional int64 monthly_micros = 2;
+   */
+  monthlyMicros?: string;
+};
+
+/**
+ * Describes the message everstack.api_key.v1.ApiKeyLocalSpendLimits.
+ * Use `create(ApiKeyLocalSpendLimitsSchema)` to create a new message.
+ */
+export declare const ApiKeyLocalSpendLimitsSchema: GenMessage<ApiKeyLocalSpendLimits, ApiKeyLocalSpendLimitsJson>;
+
+/**
+ * @generated from message everstack.api_key.v1.ApiKeyLocalSpendWindow
+ */
+export declare type ApiKeyLocalSpendWindow = Message<"everstack.api_key.v1.ApiKeyLocalSpendWindow"> & {
+  /**
+   * @generated from field: int64 spent_micros = 1;
+   */
+  spentMicros: bigint;
+
+  /**
+   * @generated from field: int64 pending_micros = 2;
+   */
+  pendingMicros: bigint;
+
+  /**
+   * @generated from field: int64 input_tokens = 3;
+   */
+  inputTokens: bigint;
+
+  /**
+   * @generated from field: int64 output_tokens = 4;
+   */
+  outputTokens: bigint;
+
+  /**
+   * @generated from field: int64 attempts = 5;
+   */
+  attempts: bigint;
+
+  /**
+   * @generated from field: int64 unpriced_attempts = 6;
+   */
+  unpricedAttempts: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp resets_at = 7;
+   */
+  resetsAt?: Timestamp;
+};
+
+/**
+ * @generated from message everstack.api_key.v1.ApiKeyLocalSpendWindow
+ */
+export declare type ApiKeyLocalSpendWindowJson = {
+  /**
+   * @generated from field: int64 spent_micros = 1;
+   */
+  spentMicros?: string;
+
+  /**
+   * @generated from field: int64 pending_micros = 2;
+   */
+  pendingMicros?: string;
+
+  /**
+   * @generated from field: int64 input_tokens = 3;
+   */
+  inputTokens?: string;
+
+  /**
+   * @generated from field: int64 output_tokens = 4;
+   */
+  outputTokens?: string;
+
+  /**
+   * @generated from field: int64 attempts = 5;
+   */
+  attempts?: string;
+
+  /**
+   * @generated from field: int64 unpriced_attempts = 6;
+   */
+  unpricedAttempts?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp resets_at = 7;
+   */
+  resetsAt?: TimestampJson;
+};
+
+/**
+ * Describes the message everstack.api_key.v1.ApiKeyLocalSpendWindow.
+ * Use `create(ApiKeyLocalSpendWindowSchema)` to create a new message.
+ */
+export declare const ApiKeyLocalSpendWindowSchema: GenMessage<ApiKeyLocalSpendWindow, ApiKeyLocalSpendWindowJson>;
+
+/**
+ * @generated from message everstack.api_key.v1.ApiKeyLocalSpend
+ */
+export declare type ApiKeyLocalSpend = Message<"everstack.api_key.v1.ApiKeyLocalSpend"> & {
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpendLimits limits = 1;
+   */
+  limits?: ApiKeyLocalSpendLimits;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpendWindow today = 2;
+   */
+  today?: ApiKeyLocalSpendWindow;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpendWindow month = 3;
+   */
+  month?: ApiKeyLocalSpendWindow;
+
+  /**
+   * @generated from field: bool available = 4;
+   */
+  available: boolean;
+};
+
+/**
+ * @generated from message everstack.api_key.v1.ApiKeyLocalSpend
+ */
+export declare type ApiKeyLocalSpendJson = {
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpendLimits limits = 1;
+   */
+  limits?: ApiKeyLocalSpendLimitsJson;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpendWindow today = 2;
+   */
+  today?: ApiKeyLocalSpendWindowJson;
+
+  /**
+   * @generated from field: everstack.api_key.v1.ApiKeyLocalSpendWindow month = 3;
+   */
+  month?: ApiKeyLocalSpendWindowJson;
+
+  /**
+   * @generated from field: bool available = 4;
+   */
+  available?: boolean;
+};
+
+/**
+ * Describes the message everstack.api_key.v1.ApiKeyLocalSpend.
+ * Use `create(ApiKeyLocalSpendSchema)` to create a new message.
+ */
+export declare const ApiKeyLocalSpendSchema: GenMessage<ApiKeyLocalSpend, ApiKeyLocalSpendJson>;
+
+/**
  * @generated from enum everstack.api_key.v1.ApiKeyType
  */
 export enum ApiKeyType {
@@ -568,4 +904,39 @@ export declare type ApiKeyTypeJson = "API_KEY_TYPE_UNSPECIFIED" | "API_KEY_TYPE_
  * Describes the enum everstack.api_key.v1.ApiKeyType.
  */
 export declare const ApiKeyTypeSchema: GenEnum<ApiKeyType, ApiKeyTypeJson>;
+
+/**
+ * @generated from enum everstack.api_key.v1.ApiKeyPermissionMode
+ */
+export enum ApiKeyPermissionMode {
+  /**
+   * @generated from enum value: API_KEY_PERMISSION_MODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: API_KEY_PERMISSION_MODE_ALL = 1;
+   */
+  ALL = 1,
+
+  /**
+   * @generated from enum value: API_KEY_PERMISSION_MODE_READ_ONLY = 2;
+   */
+  READ_ONLY = 2,
+
+  /**
+   * @generated from enum value: API_KEY_PERMISSION_MODE_RESTRICTED = 3;
+   */
+  RESTRICTED = 3,
+}
+
+/**
+ * @generated from enum everstack.api_key.v1.ApiKeyPermissionMode
+ */
+export declare type ApiKeyPermissionModeJson = "API_KEY_PERMISSION_MODE_UNSPECIFIED" | "API_KEY_PERMISSION_MODE_ALL" | "API_KEY_PERMISSION_MODE_READ_ONLY" | "API_KEY_PERMISSION_MODE_RESTRICTED";
+
+/**
+ * Describes the enum everstack.api_key.v1.ApiKeyPermissionMode.
+ */
+export declare const ApiKeyPermissionModeSchema: GenEnum<ApiKeyPermissionMode, ApiKeyPermissionModeJson>;
 

@@ -1,4 +1,4 @@
-import type { NodeTypeMeta, StudioNodeType } from './types'
+import type { HandleDef, NodeTypeMeta, StudioNodeType } from './types'
 
 // Default config factory functions for each node type
 export const defaultStartConfig = () => ({
@@ -112,6 +112,21 @@ export const defaultWebhookConfig = () => ({
 export const defaultIfElseConfig = () => ({
   conditionType: 'expression' as const,
   conditionExpression: '',
+})
+
+export const defaultStateConfig = () => ({
+  operation: 'get' as 'get' | 'set' | 'detect_change',
+  key: '',
+  value: '',
+  normalize: 'text' as 'text' | 'raw',
+})
+
+export const defaultNotifyConfig = () => ({
+  target: 'channel' as 'channel' | 'webhook',
+  channelConfigId: '',
+  channelRef: '',
+  webhookUrl: '',
+  message: '',
 })
 
 export const defaultMemoryConfig = () => ({
@@ -352,6 +367,30 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     ],
     defaultConfig: defaultIfElseConfig(),
   },
+  state: {
+    type: 'state',
+    label: 'State',
+    category: 'logic',
+    color: '#d946ef', // fuchsia-500
+    icon: 'lucide:database',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultStateConfig(),
+  },
+  notify: {
+    type: 'notify',
+    label: 'Notify',
+    category: 'output',
+    color: '#0891b2', // cyan-600
+    icon: 'lucide:bell',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultNotifyConfig(),
+  },
   response: {
     type: 'response',
     label: 'Response',
@@ -465,6 +504,8 @@ export function getDefaultConfig(type: StudioNodeType) {
     httpRequest: defaultHttpRequestConfig,
     webhook: defaultWebhookConfig,
     ifElse: defaultIfElseConfig,
+    state: defaultStateConfig,
+    notify: defaultNotifyConfig,
     memory: defaultMemoryConfig,
     response: defaultResponseConfig,
     tts: defaultTTSConfig,
@@ -474,4 +515,71 @@ export function getDefaultConfig(type: StudioNodeType) {
   const fn = fns[type]
   if (!fn) return {}
   return fn()
+}
+
+const STATE_CHANGE_HANDLES: HandleDef[] = [
+  { type: 'target', id: 'in', position: 'top' },
+  { type: 'source', id: 'changed', position: 'bottom', label: 'Changed' },
+  { type: 'source', id: 'unchanged', position: 'bottom', label: 'Unchanged' },
+]
+
+/**
+ * Handles for a node instance. Most types have fixed handles; a State node in
+ * detect_change mode branches to Changed / Unchanged instead of Out.
+ */
+export function getNodeHandles(
+  type: StudioNodeType,
+  config?: unknown,
+): HandleDef[] {
+  const meta = NODE_REGISTRY[type] ?? NODE_REGISTRY.start
+  if (
+    type === 'state' &&
+    (config as { operation?: string } | undefined)?.operation === 'detect_change'
+  ) {
+    return STATE_CHANGE_HANDLES
+  }
+  return meta.handles
+}
+
+/**
+ * Drops edges leaving `nodeId` from a source handle the node no longer has
+ * (e.g. a State node switched from detect_change to get). Edges without a
+ * source handle are kept; the canvas resolves them to the default handle.
+ */
+export function pruneEdgesForNodeHandles<E extends { source: string; sourceHandle?: string | null }>(
+  edges: E[],
+  nodeId: string,
+  type: StudioNodeType,
+  config: unknown,
+): E[] {
+  if (type !== 'state') return edges
+  const valid = new Set(
+    getNodeHandles(type, config)
+      .filter((h) => h.type === 'source')
+      .map((h) => h.id),
+  )
+  const next = edges.filter(
+    (e) => e.source !== nodeId || !e.sourceHandle || valid.has(e.sourceHandle),
+  )
+  return next.length === edges.length ? edges : next
+}
+
+/**
+ * Default config for a node shown without its stored config (agent workflow
+ * previews). A State node whose outgoing edges use Changed/Unchanged is shown
+ * in detect_change mode so those branches keep their handles.
+ */
+export function previewNodeConfig(
+  type: StudioNodeType,
+  nodeId: string,
+  edges: Array<{ source: string; sourceHandle?: string | null; source_handle?: string | null }>,
+): Record<string, unknown> {
+  const config = getDefaultConfig(type) as Record<string, unknown>
+  if (type !== 'state') return config
+  const branches = edges.some((e) => {
+    if (e.source !== nodeId) return false
+    const handle = e.sourceHandle ?? e.source_handle
+    return handle === 'changed' || handle === 'unchanged'
+  })
+  return branches ? { ...config, operation: 'detect_change' } : config
 }

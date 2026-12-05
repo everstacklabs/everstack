@@ -20,7 +20,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/semaphore"
 )
@@ -680,6 +682,9 @@ func (m *SandboxManager) IsBrowserHeadedEnabled(tenantID string) bool {
 // GetOrCreateTrooper returns the persistent trooper for an agent, creating
 // or reviving it as needed. Multiple sessions share the same trooper.
 func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, config.Name); err != nil {
+		return nil, err
+	}
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}
@@ -984,6 +989,8 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	}
 
 	instanceConfig := InstanceConfig{
+		Fork:           config.Fork,
+		OwnerRunID:     uuid.NewString(),
 		Image:          image,
 		CPULimit:       config.CPULimit,
 		MemoryMB:       config.MemoryMB,
@@ -1033,7 +1040,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	defer m.createSem.Release(1)
 
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
-	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
+	inst, err := m.createBackendInstance(ctx, sandboxID, instanceConfig)
 	if err != nil {
 		m.mu.Lock()
 		delete(m.instances, sessionID)
@@ -1163,6 +1170,9 @@ func (m *SandboxManager) restoreInstances() {
 	var cleanupLegacy []string
 
 	for _, inst := range instances {
+		if inst == nil || IsFunctionEnvironmentID(inst.ID) {
+			continue
+		}
 		sessionID := inst.Config.SessionID
 		if sessionID == "" {
 			continue
@@ -1499,6 +1509,9 @@ func (m *SandboxManager) GetOrCreateAsync(ctx context.Context, sessionID, tenant
 }
 
 func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantID, instanceID string, config SandboxConfig, async bool) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, config.Name); err != nil {
+		return nil, err
+	}
 	if err := ValidateSandboxName(config.Name); err != nil {
 		return nil, err
 	}
@@ -1684,6 +1697,8 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	}
 
 	instanceConfig := InstanceConfig{
+		Fork:              config.Fork,
+		OwnerRunID:        uuid.NewString(),
 		Image:             image,
 		CPULimit:          config.CPULimit,
 		MemoryMB:          config.MemoryMB,
@@ -1857,7 +1872,7 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 		Info("finalizeCreate: calling backend.Create")
 
 	createStart := time.Now()
-	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
+	inst, err := m.createBackendInstance(ctx, sandboxID, instanceConfig)
 	logger.WithFields("sandbox_id", sandboxID, "duration_ms", time.Since(createStart).Milliseconds(), "err", fmt.Sprintf("%v", err)).
 		Info("finalizeCreate: backend.Create returned")
 	m.createSem.Release(1)
@@ -1898,6 +1913,32 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 		Info("sandbox_manager: created sandbox")
 
 	return inst, nil
+}
+
+func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID string, config InstanceConfig) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(config.SessionID, config.Name); err != nil {
+		return nil, err
+	}
+	if config.MachineClass != "" && !m.SupportsMachineClass(config.MachineClass) {
+		return nil, fmt.Errorf("%w: machine class %s", ErrUnsupportedBackend, config.MachineClass)
+	}
+	if config.OwnerRunID == "" {
+		config.OwnerRunID = uuid.NewString()
+	}
+	if config.Restore != nil {
+		return m.restoreCheckpoint(ctx, sandboxID, config)
+	}
+	if spec := config.Fork; spec != nil {
+		forker, ok := m.backend.(FilesystemForker)
+		if !ok {
+			return nil, ErrUnsupportedBackend
+		}
+		config.OwnerRunID = spec.ChildRunID
+		config.ProvisioningOperationID = spec.OperationID
+		config.Fork = nil
+		return forker.ForkFilesystem(ctx, spec.SourceID, spec.SourceRunID, sandboxID, config, spec.RequireReflink)
+	}
+	return m.backend.Create(ctx, sandboxID, config)
 }
 
 // removePlaceholder evicts a pending instance from the in-memory maps if it
@@ -2027,7 +2068,7 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	recreateConfig.RepoHostPath = repoHostPath
 	recreateConfig.GitCommitSHA = commitSHA
 
-	recreated, recreateErr := m.backend.Create(ctx, oldInst.ID, recreateConfig)
+	recreated, recreateErr := m.createBackendInstance(ctx, oldInst.ID, recreateConfig)
 	if recreateErr != nil {
 		m.mu.Lock()
 		if cur, ok := m.instances[sessionID]; ok && cur.ID == oldInst.ID {
@@ -2456,7 +2497,7 @@ func (m *SandboxManager) DestroyBySessionPrefix(ctx context.Context, prefix stri
 	}
 
 	for _, inst := range instances {
-		if inst == nil || !sandboxInstanceMatchesPrefix(inst, inst.Config.SessionID, prefix) {
+		if inst == nil || IsFunctionEnvironmentID(inst.ID) || !sandboxInstanceMatchesPrefix(inst, inst.Config.SessionID, prefix) {
 			continue
 		}
 		if _, ok := destroyed[inst.ID]; ok {
@@ -2525,7 +2566,46 @@ func sandboxInstanceMatchesPrefix(inst *Instance, sessionID, prefix string) bool
 		strings.HasPrefix(inst.Config.Name, prefix)
 }
 
-// DestroyAll tears down all active sandboxes. Called during graceful shutdown.
+// shutdownInstances excludes classified remote VMs. The runner and reconciler
+// own their lifetime, including when this gateway is replaced mid-wake.
+// Instances recovered from runner inventory can have a partial config.
+func (m *SandboxManager) shutdownInstances(ctx context.Context, instances []*Instance) ([]*Instance, error) {
+	if len(instances) == 0 || !m.delegateLifecycleToReconciler() || m.BackendName() != "firecracker-agent" {
+		return instances, nil
+	}
+	candidates := make([]*Instance, 0, len(instances))
+	ids := make([]string, 0, len(instances))
+	for _, inst := range instances {
+		if inst.Config.MachineClass != LinuxCPUClass {
+			candidates = append(candidates, inst)
+			ids = append(ids, inst.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return candidates, nil
+	}
+
+	var assigned []string
+	err := m.db.SelectContext(ctx, &assigned, `SELECT id FROM sandbox_instances
+		WHERE id = ANY($1::text[]) AND backend = 'firecracker-agent' AND config->>'machine_class' = $2`,
+		pq.Array(ids), LinuxCPUClass)
+	if err != nil {
+		return nil, fmt.Errorf("check remote sandbox ownership during shutdown: %w", err)
+	}
+	preserve := make(map[string]bool, len(assigned))
+	for _, id := range assigned {
+		preserve[id] = true
+	}
+	cleanup := candidates[:0]
+	for _, inst := range candidates {
+		if !preserve[inst.ID] {
+			cleanup = append(cleanup, inst)
+		}
+	}
+	return cleanup, nil
+}
+
+// DestroyAll drains gateway-local state and releases the sandboxes it owns.
 func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 	m.mu.Lock()
 	instances := make([]*Instance, 0, len(m.instances))
@@ -2553,6 +2633,11 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 		m.lastUsedFlushStop()
 	}
 
+	var err error
+	instances, err = m.shutdownInstances(ctx, instances)
+	if err != nil {
+		return err
+	}
 	var lastErr error
 	stopped := 0
 	destroyed := 0
@@ -3162,6 +3247,22 @@ func (m *SandboxManager) BackendName() string {
 	return m.backend.Name()
 }
 
+// DefaultImage returns the effective image used when a sandbox does not select one.
+func (m *SandboxManager) DefaultImage() string {
+	if m == nil {
+		return ""
+	}
+	return m.globalConfig.DefaultImage
+}
+
+// DNSServers returns a copy of the sandbox backend DNS configuration.
+func (m *SandboxManager) DNSServers() []string {
+	if m == nil {
+		return nil
+	}
+	return append([]string(nil), m.globalConfig.DNSServers...)
+}
+
 // Backend returns the underlying backend handle. Exposed so the
 // orchestrator/sandbox reconciler can drive Create/Destroy/Status
 // directly without going through manager-level locks. Returns nil
@@ -3536,14 +3637,16 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 // ShellBySandboxID opens an interactive shell using the sandbox ID (not session ID).
 // shellSessionID is optional — see Shell for semantics.
 func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string, cmd []string, shellSessionID string) (*ShellSession, error) {
-	inst, ok := m.GetBySandboxID(sandboxID)
-	if !ok {
-		return nil, fmt.Errorf("no sandbox with id %s", sandboxID)
+	// The SSH proxy authenticates and authorizes this exact sandbox ID before
+	// calling us. A dedicated proxy has no local entry for a sandbox created
+	// by a gateway, so recover the persisted instance just as lifecycle ops do.
+	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
+	if err != nil {
+		return nil, fmt.Errorf("no sandbox with id %s: %w", sandboxID, err)
 	}
-
 	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
-	m.TouchActivity(inst.Config.SessionID, "ssh_shell_open")
+	m.TouchActivityBySandboxID(sandboxID, "ssh_shell_open")
 	sess, err := m.openShell(ctx, sandboxID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
@@ -3551,7 +3654,7 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	sess.Conn = &activityConn{
 		ReadWriteCloser: sess.Conn,
 		touch: func() {
-			m.TouchActivity(inst.Config.SessionID, "ssh_shell_input")
+			m.TouchActivityBySandboxID(sandboxID, "ssh_shell_input")
 		},
 	}
 	return sess, nil
@@ -5136,6 +5239,9 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 // Sandboxes created through this path are automatically marked as keep-warm
 // since they are bound to active triggers.
 func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID string, savedConfig json.RawMessage) (*Instance, error) {
+	if err := ValidateUserSandboxIdentity(sessionID, ""); err != nil {
+		return nil, err
+	}
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
 	m.mu.RUnlock()

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { useConfigureStorage } from '@/hooks/settings/use-storage'
 import { StorageProvider } from '@/server/storage'
 import { Button, toast } from '@everstack/ui/components'
@@ -63,11 +64,7 @@ function AddStorageConfigButton() {
 
     return (
         <>
-            <Button variant="default" onClick={() => setOpen(true)}>
-                <div className="flex items-center gap-2">
-                    Add Storage Config
-                </div>
-            </Button>
+            <PrimaryAction label="Add Storage Config" onClick={() => setOpen(true)} />
 
             <Sheet open={open} onOpenChange={setOpen}>
                 <SheetContent side="right" className="min-w-[480px]">

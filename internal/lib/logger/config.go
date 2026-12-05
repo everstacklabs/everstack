@@ -29,6 +29,7 @@ type loggerConfig Config
 
 func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	log = (*logger)(logrus.New())
+	(*logrus.Logger)(log).AddHook(retentionHook{})
 	err := unmarshal((*loggerConfig)(c))
 	if err != nil {
 		return err
@@ -38,6 +39,7 @@ func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 
 func (c *Config) UnmarshalJSON(data []byte) error {
 	log = (*logger)(logrus.New())
+	(*logrus.Logger)(log).AddHook(retentionHook{})
 	err := json.Unmarshal(data, (*loggerConfig)(c))
 	if err != nil {
 		return err
@@ -196,15 +198,15 @@ func (c *Config) Slog() *slog.Logger {
 
 	switch c.Formatter.Format {
 	case FormatterText:
-		return slog.New(slog.NewTextHandler(os.Stderr, opts))
+		return slog.New(retentionSlogHandler{next: slog.NewTextHandler(os.Stderr, opts)})
 	case FormatterJSON:
-		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+		return slog.New(retentionSlogHandler{next: slog.NewJSONHandler(os.Stderr, opts)})
 	case "":
 		logger.Warn("no slog format in config, using text handler")
 	default:
 		logger.Warn("unknown slog format in config, using text handler", "format", c.Formatter.Format)
 	}
-	return slog.New(slog.NewTextHandler(os.Stderr, opts))
+	return slog.New(retentionSlogHandler{next: slog.NewTextHandler(os.Stderr, opts)})
 }
 
 func (c *Config) fieldMapToPlaceKey() func(groups []string, a slog.Attr) slog.Attr {

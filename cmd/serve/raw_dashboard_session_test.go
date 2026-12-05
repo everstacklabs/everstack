@@ -64,7 +64,7 @@ func TestRawDashboardCookieSessionsStandaloneAndShared(t *testing.T) {
 				adapter := rawDashboardRouter{router}
 				bots.NewHandlers(rawDashboardBotStore{}, nil, nil).Mount(adapter)
 				interop.NewHandlers(interop.NewStore(nil), shared, true).Mount(adapter)
-				handler := cookieSessionAuthMiddleware(func() *sqlx.DB { return db })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				handler := cookieSessionAuthMiddleware(func() *sqlx.DB { return db }, func() *sqlx.DB { return db })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if !contextkeys.IsDashboardUser(r.Context()) || contextkeys.GetTenantID(r.Context()) != tenant {
 						t.Fatal("raw route did not receive verified session identity")
 					}

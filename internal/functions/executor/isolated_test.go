@@ -141,12 +141,32 @@ func TestFunctionConfigIsolatedFields(t *testing.T) {
 	}
 }
 
+func TestIsolatedExecutorRejectsPackagesWithoutNetworkBeforeBackend(t *testing.T) {
+	backend := &mockBackend{name: "sandbox"}
+	exec := NewIsolatedExecutor(backend)
+	result, err := exec.Execute(context.Background(), &ExecutionContext{TenantID: "tenant-a"}, &FunctionConfig{
+		ID: "function-a", Name: "fn", Runtime: "python3", Code: "def handler(args): return args",
+		Packages: []string{"requests"}, NetworkMode: "deny",
+	}, nil)
+	if err != nil || result == nil || result.Success {
+		t.Fatalf("result = %+v, err = %v", result, err)
+	}
+	want := "This function lists packages but has no network access. Set its network mode to allow, or to whitelist with the package index host."
+	if result.Error != want {
+		t.Fatalf("error = %q, want %q", result.Error, want)
+	}
+	if backend.executed {
+		t.Fatal("backend executed despite denied package network")
+	}
+}
+
 // mockBackend implements isolation.Backend for testing.
 type mockBackend struct {
-	name    string
-	stats   isolation.BackendStats
-	started bool
-	stopped bool
+	name     string
+	stats    isolation.BackendStats
+	started  bool
+	stopped  bool
+	executed bool
 }
 
 func (m *mockBackend) Name() string { return m.name }
@@ -162,6 +182,7 @@ func (m *mockBackend) Stop(ctx context.Context) error {
 }
 
 func (m *mockBackend) Execute(ctx context.Context, req isolation.ExecutionRequest) (*isolation.ExecutionResult, error) {
+	m.executed = true
 	return &isolation.ExecutionResult{
 		Success:    true,
 		Result:     "mock result",

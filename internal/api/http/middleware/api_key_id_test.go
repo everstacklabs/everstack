@@ -17,14 +17,16 @@ import (
 // DB path and on the warm cache path alike, so each inference attempt can be
 // attributed to the key that made it without another lookup.
 func TestAPIKeyIDInstalledOnColdAndWarmPaths(t *testing.T) {
+	t.Setenv("EVS_API_KEY_STABLE_IDENTITY", "true")
 	const keyID = "11111111-2222-3333-4444-555555555555"
 	store := &oneKeyStore{key: tenantAKey, read: apikeyq.APIKeyReadModel{ID: keyID, OrgID: strp(tenantA)}}
 	interceptor := NewAPIKeyInterceptor(false)
 	for n := 0; n < 2; n++ {
-		var gotID, gotTenant string
+		var gotID, gotTenant, gotPrincipal string
 		handler := interceptor.WithAPIKeyValidation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotID = contextkeys.GetAPIKeyID(r.Context())
 			gotTenant = contextkeys.GetTenantID(r.Context())
+			gotPrincipal = contextkeys.ExtractUserID(r.Context(), contextkeys.GetAPIKeyHash(r.Context()))
 			w.WriteHeader(http.StatusNoContent)
 		}))
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
@@ -40,6 +42,9 @@ func TestAPIKeyIDInstalledOnColdAndWarmPaths(t *testing.T) {
 		}
 		if gotID != keyID || gotTenant != tenantA {
 			t.Fatalf("request %d: api key id %q tenant %q, want %q %q", n, gotID, gotTenant, keyID, tenantA)
+		}
+		if gotPrincipal != "apikey:"+keyID {
+			t.Fatalf("request %d: unstable principal %q", n, gotPrincipal)
 		}
 	}
 	if store.calls != 1 {

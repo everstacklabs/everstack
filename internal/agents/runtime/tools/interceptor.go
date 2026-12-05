@@ -26,13 +26,44 @@ type SyntheticToolHandler interface {
 // Synthetic tools (spawn_agent, memory_store, memory_query) are handled
 // directly, while regular tools pass through to the underlying LoopManager.
 type ToolInterceptor struct {
-	Inner    *toolloop.LoopManager
-	Handlers map[string]SyntheticToolHandler
+	Inner              *toolloop.LoopManager
+	Handlers           map[string]SyntheticToolHandler
+	allowApprovalTools bool
 
 	// AlwaysInclude contains tool names that bypass the agent's configured
 	// tools allowlist. Used for contextual tools injected at runtime (e.g.
 	// read_channel_history in channel sessions).
 	AlwaysInclude map[string]struct{}
+}
+
+// AllowApprovalTools opts this interceptor into registering the fixed set of
+// human-gated platform mutation tools. Only interactive admin chat builders
+// should call this method. Child and unattended builders fail closed by
+// retaining the default false value.
+func (ti *ToolInterceptor) AllowApprovalTools() *ToolInterceptor {
+	ti.allowApprovalTools = true
+	return ti
+}
+
+func (ti *ToolInterceptor) canRegister(handler SyntheticToolHandler) bool {
+	if handler == nil {
+		return false
+	}
+	if !agentrt.IsBuiltinApprovalTool(handler.Name()) || ti.allowApprovalTools {
+		return true
+	}
+	logger.WithFields("tool", handler.Name()).Warn("interceptor: skipped built-in approval tool outside an approval-enabled session")
+	return false
+}
+
+func withoutBuiltinApprovalTools(names []string) []string {
+	filtered := make([]string, 0, len(names))
+	for _, name := range names {
+		if !agentrt.IsBuiltinApprovalTool(name) {
+			filtered = append(filtered, name)
+		}
+	}
+	return filtered
 }
 
 // NewToolInterceptor creates a new interceptor wrapping the given LoopManager.
@@ -46,11 +77,17 @@ func NewToolInterceptor(inner *toolloop.LoopManager) *ToolInterceptor {
 
 // RegisterHandler adds a synthetic tool handler.
 func (ti *ToolInterceptor) RegisterHandler(handler SyntheticToolHandler) {
+	if !ti.canRegister(handler) {
+		return
+	}
 	ti.Handlers[handler.Name()] = handler
 }
 
 // RegisterAlwaysInclude registers a handler that bypasses the agent's tool allowlist.
 func (ti *ToolInterceptor) RegisterAlwaysInclude(handler SyntheticToolHandler) {
+	if !ti.canRegister(handler) {
+		return
+	}
 	ti.Handlers[handler.Name()] = handler
 	ti.AlwaysInclude[handler.Name()] = struct{}{}
 }

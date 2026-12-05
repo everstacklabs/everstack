@@ -149,7 +149,7 @@ func TestChatKeepsSamplingWhenCatalogDeclaresNone(t *testing.T) {
 	}
 
 	// Exactly the payload the adapter built before this change.
-	encoded, _ := json.Marshal(toOAChatRequest(req))
+	encoded, _ := json.Marshal(toOAChatRequest(t.Context(), req))
 	var want map[string]interface{}
 	_ = json.Unmarshal(encoded, &want)
 	gotJSON, _ := json.Marshal(body)
@@ -186,7 +186,7 @@ func TestRequiresMaxCompletionTokens(t *testing.T) {
 
 func TestChatCompletionsSendsMaxCompletionTokensForGPT6(t *testing.T) {
 	for model, wantCompletionField := range map[string]bool{"gpt-6.2-astra": true, "gpt-5": true, "gpt-4o": false} {
-		encoded, err := json.Marshal(toOAChatRequest(gw.ChatCompletionRequest{
+		encoded, err := json.Marshal(toOAChatRequest(t.Context(), gw.ChatCompletionRequest{
 			Model:    model,
 			Sampling: gw.SamplingParams{MaxTokens: 300},
 		}))

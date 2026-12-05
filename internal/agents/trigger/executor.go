@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/google/uuid"
 )
 
@@ -23,7 +24,21 @@ import (
 // Implemented by the workflows gRPC server to decouple the trigger package
 // from the full workflow execution pipeline.
 type WorkflowRunner interface {
-	RunWorkflow(ctx context.Context, workflowID, tenantID, input string) error
+	RunWorkflow(ctx context.Context, workflowID, tenantID, input string) (executionID string, err error)
+}
+
+type workflowTriggerContextKey struct{}
+
+// ContextWithWorkflowTriggerID records the trigger id for the workflow runner's
+// execution metadata without widening the runner interface.
+func ContextWithWorkflowTriggerID(ctx context.Context, triggerID string) context.Context {
+	return context.WithValue(ctx, workflowTriggerContextKey{}, triggerID)
+}
+
+// WorkflowTriggerIDFromContext returns the trigger id attached by Executor.
+func WorkflowTriggerIDFromContext(ctx context.Context) string {
+	triggerID, _ := ctx.Value(workflowTriggerContextKey{}).(string)
+	return triggerID
 }
 
 // Executor runs agent sessions in response to trigger activations.
@@ -128,6 +143,9 @@ func (e *Executor) Execute(ctx context.Context, t *Trigger, payload json.RawMess
 	}
 
 	ctx = agentrt.ContextWithTenantIdentity(ctx, t.TenantID)
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 
 	// Check circuit breaker
 	if !e.cb.ShouldExecute(t) {
@@ -139,6 +157,10 @@ func (e *Executor) Execute(ctx context.Context, t *Trigger, payload json.RawMess
 	// Transition to half-open if reset period has elapsed
 	if t.CircuitState == CircuitOpen {
 		if err := e.cb.TransitionToHalfOpen(ctx, t); err != nil {
+			if errors.Is(err, ErrCircuitNotOpen) {
+				logger.WithFields("trigger_id", t.ID).Debug("trigger: another caller is probing this circuit")
+				return nil
+			}
 			logger.WithFields("trigger_id", t.ID, "error", err.Error()).Warn("trigger: failed to transition to half-open")
 			return nil
 		}
@@ -165,7 +187,7 @@ func (e *Executor) Execute(ctx context.Context, t *Trigger, payload json.RawMess
 
 	// Branch: workflow-targeted trigger vs agent session trigger
 	if t.WorkflowID != "" {
-		e.executeWorkflowTrigger(ctx, t, input, payload)
+		e.executeWorkflowWithRetries(ctx, t, input, payload)
 		return nil
 	}
 
@@ -396,14 +418,43 @@ type agentConfig struct {
 	MaxTurns     int      `json:"max_turns"`
 }
 
-// executeWorkflowTrigger runs a workflow instead of an agent session.
-func (e *Executor) executeWorkflowTrigger(ctx context.Context, t *Trigger, input string, payload json.RawMessage) {
+// executeWorkflowWithRetries applies the same retry policy as agent sessions.
+func (e *Executor) executeWorkflowWithRetries(ctx context.Context, t *Trigger, input string, payload json.RawMessage) {
 	if e.workflowRunner == nil {
 		logger.WithFields("trigger_id", t.ID, "workflow_id", t.WorkflowID).
 			Warn("trigger: workflow runner not configured, cannot execute workflow trigger")
 		e.cb.RecordFailure(ctx, t)
 		return
 	}
+	maxAttempts := t.MaxRetries + 1
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err := e.executeWorkflowTrigger(ctx, t, input, payload, attempt); err == nil {
+			e.cb.RecordSuccess(ctx, t)
+			return
+		} else {
+			logger.WithFields("trigger_id", t.ID, "workflow_id", t.WorkflowID, "attempt", attempt, "max", maxAttempts, "error", err.Error()).
+				Warn("trigger: workflow execution failed")
+		}
+		if attempt < maxAttempts {
+			delay := time.Duration(t.RetryDelaySeconds) * time.Second
+			if delay <= 0 {
+				delay = 60 * time.Second
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+		}
+	}
+	e.cb.RecordFailure(ctx, t)
+}
+
+// executeWorkflowTrigger runs one workflow attempt instead of an agent session.
+func (e *Executor) executeWorkflowTrigger(ctx context.Context, t *Trigger, input string, payload json.RawMessage, attempt int) error {
 
 	start := time.Now()
 
@@ -413,11 +464,10 @@ func (e *Executor) executeWorkflowTrigger(ctx context.Context, t *Trigger, input
 		Status:         StatusRunning,
 		TriggerPayload: payload,
 		InputRendered:  input,
-		Attempt:        1,
+		Attempt:        attempt,
 	}
 	if err := e.store.RecordExecution(ctx, exec); err != nil {
-		logger.WithFields("trigger_id", t.ID, "error", err.Error()).Warn("trigger: failed to record workflow execution")
-		return
+		return fmt.Errorf("record workflow trigger execution: %w", err)
 	}
 
 	timeout := time.Duration(t.TimeoutSeconds) * time.Second
@@ -427,19 +477,19 @@ func (e *Executor) executeWorkflowTrigger(ctx context.Context, t *Trigger, input
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	err := e.workflowRunner.RunWorkflow(runCtx, t.WorkflowID, t.TenantID, input)
+	runCtx = ContextWithWorkflowTriggerID(runCtx, t.ID)
+	executionID, err := e.workflowRunner.RunWorkflow(runCtx, t.WorkflowID, t.TenantID, input)
 	durationMs := int(time.Since(start).Milliseconds())
 
 	if err != nil {
 		logger.WithFields("trigger_id", t.ID, "workflow_id", t.WorkflowID, "error", err.Error()).
 			Warn("trigger: workflow execution failed")
 		e.completeExecution(ctx, exec.ID, StatusFailed, "", err.Error(), durationMs)
-		e.cb.RecordFailure(ctx, t)
-		return
+		return err
 	}
 
-	e.completeExecution(ctx, exec.ID, StatusCompleted, "Workflow executed successfully", "", durationMs)
-	e.cb.RecordSuccess(ctx, t)
+	e.completeExecution(ctx, exec.ID, StatusCompleted, fmt.Sprintf("workflow run %s completed", executionID), "", durationMs)
+	return nil
 }
 
 func (e *Executor) loadAgentConfig(ctx context.Context, agentID, tenantID string) (*agentConfig, error) {

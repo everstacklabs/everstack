@@ -2,7 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"math"
+	"os"
 	"testing"
 	"time"
 
@@ -363,5 +365,49 @@ func TestComputeSandboxCost_LedgerLiveParity(t *testing.T) {
 	}
 	if live.TotalUSD != ledger.TotalUSD {
 		t.Fatalf("cost drift: live=%.9f ledger=%.9f", live.TotalUSD, ledger.TotalUSD)
+	}
+}
+
+func TestPGComputeCloseReplaysFirstEndAfterWriteFailure(t *testing.T) {
+	db := pgscratch.New(t, "fleet_billing")
+	pgscratch.MustExec(t, db, `CREATE TABLE sandbox_instances(id text PRIMARY KEY,billing_started_at timestamptz,billing_ended_at timestamptz)`)
+	for _, migration := range []string{"sandbox_usage_records_20260225150000", "sandbox_usage_network_bytes_20260529001832", "billing_usage_records_20260226223000"} {
+		q, err := os.ReadFile("../database/migrations/sql/postgres/" + migration + "/up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pgscratch.MustExec(t, db, string(q))
+	}
+	start := time.Now().UTC().Truncate(time.Second)
+	if _, err := db.Exec("INSERT INTO sandbox_instances VALUES('sbx',$1,NULL)", start); err != nil {
+		t.Fatal(err)
+	}
+	m := &SandboxManager{db: db}
+	closeAt := func(seconds int) bool {
+		return m.recordUsageSnapshot(context.Background(), "sbx", "session", "tenant", "firecracker-agent", InstanceConfig{CPULimit: 1, MemoryMB: 1024}, start, start.Add(time.Duration(seconds)*time.Second), EventSandboxError, "vm_not_found", 0, 0)
+	}
+	pgscratch.MustExec(t, db, "ALTER TABLE billing_usage_records ADD CHECK (false)")
+	if closeAt(17) {
+		t.Fatal("failed outbox insert must roll back the ledger")
+	}
+	var count int
+	if err := db.Get(&count, "SELECT count(*) FROM sandbox_usage_records"); err != nil || count != 0 {
+		t.Fatalf("partial ledger: %d %v", count, err)
+	}
+	pgscratch.MustExec(t, db, "ALTER TABLE billing_usage_records DROP CONSTRAINT billing_usage_records_check")
+	done := make(chan bool, 2)
+	for _, at := range []int{50, 75} {
+		go func(at int) { done <- closeAt(at) }(at)
+	}
+	for range 2 {
+		if !<-done {
+			t.Fatal("retry failed")
+		}
+	}
+	var matched bool
+	if err := db.Get(&matched, `SELECT (SELECT count(*)=1 AND max(duration_seconds)=17 FROM sandbox_usage_records)
+	AND (SELECT count(*)=1 AND max(quantity)=17 FROM billing_usage_records)
+	AND (SELECT billing_started_at IS NULL FROM sandbox_instances WHERE id='sbx')`); err != nil || !matched {
+		t.Fatalf("ledger/outbox/window mismatch: %v", err)
 	}
 }

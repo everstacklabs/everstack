@@ -28,6 +28,7 @@ func (s *Server) bootstrapFromConfig() {
 	reg := gw.NewRegistry()
 	modelMap := map[string]string{}
 	modelRoutes := map[string]gw.ModelRoute{}
+	var configuredModels []gw.ConfiguredModel
 
 	// Load whitelisted models from catalog service
 	var allowed map[string]map[string]struct{}
@@ -118,6 +119,11 @@ func (s *Server) bootstrapFromConfig() {
 		summarizerResolve := factory.SummarizerResolver(s.makeCompactSummarizerResolver())
 
 		for prov, in := range aggregated {
+			// Self-hosted YAML providers need the same key budgets as DB providers.
+			// Managed bootstrap retains its existing tenant-specific billing path.
+			if !s.isSharedMode() {
+				in.BillingMeter, in.BillingProvenance = s.providerSpendConfig(nil)
+			}
 			in.StickyKey = stickyKey                 // Set sticky key for each provider
 			in.CatalogCache = catalogCache           // Pass catalog for cost calculation
 			in.CompactConfig = compactCfg            // Same compact policy for every provider
@@ -125,6 +131,11 @@ func (s *Server) bootstrapFromConfig() {
 			if f, ok := factory.Default.Get(prov); ok {
 				if p, err := f(*in); err == nil && p != nil {
 					reg.Register(p)
+					// Use the registered runtime name (e.g. google -> gemini),
+					// while preserving the configured model order per provider.
+					for _, model := range in.Models {
+						configuredModels = append(configuredModels, gw.ConfiguredModel{ProviderName: prov, RuntimeProviderName: p.Name(), ModelName: model})
+					}
 				}
 			}
 		}
@@ -132,6 +143,7 @@ func (s *Server) bootstrapFromConfig() {
 
 	router := gw.NewRouter(reg, modelMap)
 	router.SetModelRoutes(modelRoutes)
+	router.SetConfiguredModels(configuredModels)
 	// YAML config is the boot-time / single-tenant path: the resulting
 	// bundle becomes the process-wide default. Shared multi-tenant mode
 	// will overwrite it per-tenant via bootstrapFromDatabase as requests
@@ -309,6 +321,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	reg := gw.NewRegistry()
 	modelMap := map[string]string{}
 	modelRoutes := map[string]gw.ModelRoute{}
+	var configuredModels []gw.ConfiguredModel
 	aggregated := make(map[string]*factory.AggregatedInput)
 	dbProviderDefaults := make(map[string]modelRequestDefaults)
 	dbModelDefaults := make(map[string]modelRequestDefaults)
@@ -390,8 +403,8 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		// Billing provenance from ownership of the configuration, never from
 		// a key row's label (and independent of whether any key rows exist,
 		// so the legacy api_key_encrypted path is classified the same way).
-		agg.BillingProvenance = s.billingProvenance(config)
-		agg.BillingMeter = s.meterFor()
+		agg.BillingMeter, agg.BillingProvenance = s.providerSpendConfig(config)
+		agg.TenantOwned = s.isSharedMode() && config.OrganizationID != nil && *config.OrganizationID != ""
 
 		// Set custom base URL if provided
 		if config.CustomBaseURL != nil && *config.CustomBaseURL != "" {
@@ -434,7 +447,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 
 		logger.Debugf("gateway: provider %s has %d API keys in database", config.ProviderName, len(apiKeys))
 
-		// Load API keys (stored as plaintext, no decryption needed)
+		// Load API keys already decrypted by the repository.
 		if len(apiKeys) > 0 {
 			// Skip keys that recently failed authentication while
 			// another key is available (see failedKeyTTL).
@@ -472,6 +485,11 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		if f, ok := factory.Default.Get(prov); ok {
 			if p, err := f(*in); err == nil && p != nil {
 				reg.Register(p)
+				// Use the registered runtime name (e.g. google -> gemini),
+				// while preserving the configured model order per provider.
+				for _, model := range in.Models {
+					configuredModels = append(configuredModels, gw.ConfiguredModel{ProviderName: prov, RuntimeProviderName: p.Name(), ModelName: model})
+				}
 			} else if err != nil {
 				logger.Warnf("gateway: failed to create provider %s: %v", prov, err)
 			}
@@ -480,6 +498,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 
 	router := gw.NewRouter(reg, modelMap)
 	router.SetModelRoutes(modelRoutes)
+	router.SetConfiguredModels(configuredModels)
 
 	// Clear default model cache since provider configs changed. The cache
 	// is process-wide (model name string) and changing tenants can change

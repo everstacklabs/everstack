@@ -1,5 +1,6 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState } from 'react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsList, TabsTrigger, TabsContent } from '@everstack/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsTrigger, TabsContent } from '@everstack/ui/components'
 import type { TTSConfig } from '../../types'
 import { useVoiceProfiles } from '@/hooks/deployments/use-voice'
 
@@ -7,7 +8,6 @@ interface Props { config: TTSConfig; onChange: (config: TTSConfig) => void }
 
 const VOICES = ['Cherry', 'Serena', 'Ethan', 'Chelsie', 'Aura']
 
-const tabCls = "relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
 const sliderCls = "[&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-brand-main-700 [&_[data-slot=slider-range]]:bg-brand-secondary-500 [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-brand-secondary-500 [&_[data-slot=slider-thumb]]:bg-brand-secondary-400"
 
 export function TTSConfigForm({ config, onChange }: Props) {
@@ -17,11 +17,11 @@ export function TTSConfigForm({ config, onChange }: Props) {
 
     return (
         <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-            <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                <TabsTrigger value="general" className={tabCls}>General</TabsTrigger>
-                <TabsTrigger value="audio" className={tabCls}>Audio</TabsTrigger>
-                <TabsTrigger value="post" className={tabCls}>Post</TabsTrigger>
-            </TabsList>
+            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                <TabsTrigger value="general" className={SEGMENTED_TRIGGER_CLASS}>General</TabsTrigger>
+                <TabsTrigger value="audio" className={SEGMENTED_TRIGGER_CLASS}>Audio</TabsTrigger>
+                <TabsTrigger value="post" className={SEGMENTED_TRIGGER_CLASS}>Post</TabsTrigger>
+            </SlidingTabsList>
 
             <TabsContent value="general" className="space-y-4 mt-0 scrollbar-macos">
                 <div className="space-y-1.5">

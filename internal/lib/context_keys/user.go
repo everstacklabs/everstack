@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/everstacklabs/everstack/internal/retention"
 
+	"github.com/everstacklabs/everstack/internal/lib/keyidentity"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	"google.golang.org/grpc/metadata"
 )
@@ -37,12 +39,20 @@ const (
 // for sticky-key selection, so it is fully client-controlled). That fallback is
 // removed. Resolution order is now:
 //  1. The user id installed in context by an authenticated interceptor.
-//  2. A deterministic id derived from the authenticated API key hash.
-//  3. "anonymous".
+//  2. The verified API-key record ID after the staged identity cutover.
+//  3. A legacy hash-derived id while compatible readers roll out.
+//  4. "anonymous".
 func ExtractUserID(ctx context.Context, apiKeyHash string) string {
 	// 1. Verified context value.
 	if userID, ok := ctx.Value(UserIDKey).(string); ok && userID != "" {
 		return userID
+	}
+	if keyidentity.Enabled() {
+		if principal := keyidentity.Principal(GetAPIKeyID(ctx)); principal != "" {
+			return principal
+		}
+		// Never invent a new hash-dependent identity after cutover.
+		return "anonymous"
 	}
 
 	// 2. Deterministic id from the authenticated API key hash.
@@ -153,6 +163,9 @@ func GetAPIKeyID(ctx context.Context) string {
 // WithTenantID returns a new context with the tenant ID stored.
 // Delegates to pkg/ctxkeys for cross-module compatibility.
 func WithTenantID(ctx context.Context, tenantID string) context.Context {
+	if previous := GetTenantID(ctx); previous != "" && previous != tenantID {
+		ctx = retention.WithoutPolicy(ctx)
+	}
 	return ctxkeys.WithTenantID(ctx, tenantID)
 }
 

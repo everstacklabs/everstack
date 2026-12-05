@@ -25,9 +25,7 @@ import (
 // When piiDetection or promptInjection is enabled, keyword-based heuristics are applied.
 //
 // Handles: "pass" if input is clean, "block" if input is flagged.
-type InputGuardrailsExecutor struct {
-	Registry *gw.Registry
-}
+type InputGuardrailsExecutor struct{}
 
 func (e *InputGuardrailsExecutor) NodeType() string { return "inputGuardrails" }
 
@@ -67,7 +65,11 @@ func (e *InputGuardrailsExecutor) Execute(ctx context.Context, node *engine.Grap
 
 	// 3. Content filter via moderation API
 	if contentFilter {
-		if reason := e.moderateContent(ctx, userInput); reason != "" {
+		registry, _, err := ec.Gateway.ProvidersForContext(ctx)
+		if err != nil {
+			return engine.NodeResult{Error: err}
+		}
+		if reason := e.moderateContent(ctx, registry, userInput); reason != "" {
 			violations = append(violations, "content_filter: "+reason)
 		}
 	}
@@ -99,12 +101,8 @@ func (e *InputGuardrailsExecutor) Execute(ctx context.Context, node *engine.Grap
 }
 
 // moderateContent uses the ModerationProvider to check content for policy violations.
-func (e *InputGuardrailsExecutor) moderateContent(ctx context.Context, text string) string {
-	if e.Registry == nil {
-		return ""
-	}
-
-	mp, _, found := e.Registry.FindModerationProvider()
+func (e *InputGuardrailsExecutor) moderateContent(ctx context.Context, registry *gw.Registry, text string) string {
+	mp, _, found := registry.FindModerationProvider()
 	if !found {
 		logger.Debug("input guardrails: no moderation provider available, skipping content filter")
 		return ""

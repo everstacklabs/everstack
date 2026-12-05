@@ -562,6 +562,10 @@ func (m *AlertEvent) validate(all bool) error {
 
 	// no validation rules for NotificationCount
 
+	// no validation rules for Subject
+
+	// no validation rules for IssueFingerprint
+
 	if m.AcknowledgedAt != nil {
 
 		if all {

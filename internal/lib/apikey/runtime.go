@@ -108,17 +108,17 @@ func Accept(ctx context.Context, key, tenant string, surfaces []string, s Surfac
 	// The per-surface defaults apply to bot keys only. Ordinary keys had no
 	// limiter on these surfaces before bots existed, and existing exporters
 	// and MCP clients that share one key must not start seeing 429s.
-	if surfaces != nil {
+	if IsBotKey(surfaces) {
 		if n := consume("surface:"+string(s)+":"+identity, r.defaults[s]); n > 0 {
 			return context.WithValue(ctx, rejectionKey{}, n)
 		}
 	}
-	if surfaces != nil && rpm != nil && key != "" {
+	if IsBotKey(surfaces) && rpm != nil && key != "" {
 		if n := consume("bot:"+key, *rpm); n > 0 {
 			return context.WithValue(ctx, rejectionKey{}, n)
 		}
 	}
-	if surfaces != nil && key != "" && r.Recorder != nil {
+	if key != "" && r.Recorder != nil {
 		r.Recorder.Record(key, tenant, s)
 	}
 	return MarkProcessed(ctx, key, s)

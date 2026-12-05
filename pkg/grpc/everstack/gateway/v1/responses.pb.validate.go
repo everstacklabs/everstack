@@ -105,6 +105,35 @@ func (m *ResponseInput) validate(all bool) error {
 
 	// no validation rules for Arguments
 
+	if all {
+		switch v := interface{}(m.GetExtraContent()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ResponseInputValidationError{
+					field:  "ExtraContent",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ResponseInputValidationError{
+					field:  "ExtraContent",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetExtraContent()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ResponseInputValidationError{
+				field:  "ExtraContent",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if len(errors) > 0 {
 		return ResponseInputMultiError(errors)
 	}
@@ -2442,6 +2471,35 @@ func (m *ResponseOutputItem) validate(all bool) error {
 		if err := v.Validate(); err != nil {
 			return ResponseOutputItemValidationError{
 				field:  "FileSearchResults",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetExtraContent()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ResponseOutputItemValidationError{
+					field:  "ExtraContent",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ResponseOutputItemValidationError{
+					field:  "ExtraContent",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetExtraContent()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ResponseOutputItemValidationError{
+				field:  "ExtraContent",
 				reason: "embedded message failed validation",
 				cause:  err,
 			}

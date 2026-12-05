@@ -94,13 +94,13 @@ func Previews() []Preview {
 
 	// Plan lifecycle.
 	add("plan-started-cloud", types.EmailTypeSubscriptionStarted, subscriptionStartedData(SubscriptionStartedParams{
-		OrgName: org, OrgSlug: slug, PlanName: "Build", Price: "$20", BillingPeriod: "monthly", SeatLimit: 3, InstanceLimit: 3,
+		OrgName: org, OrgSlug: slug, PlanName: "Build", Price: "$29", BillingPeriod: "monthly", SeatLimit: 0, InstanceLimit: 3,
 		PaymentMethod: "Visa ending in 4242", PeriodEnd: "Nov 4, 2026", StartedAt: at, ActorName: "Olive Owner"}))
 	add("plan-started-yearly", types.EmailTypeSubscriptionStarted, subscriptionStartedData(SubscriptionStartedParams{
-		OrgName: org, OrgSlug: slug, PlanName: "Build", Price: "$200", BillingPeriod: "yearly", SeatLimit: 3, InstanceLimit: 3,
+		OrgName: org, OrgSlug: slug, PlanName: "Build", Price: "$290", BillingPeriod: "yearly", SeatLimit: 0, InstanceLimit: 3,
 		PaymentMethod: "Visa ending in 4242", PeriodEnd: "Oct 4, 2027", StartedAt: at, ActorName: "Olive Owner"}))
 	add("plan-started-self-hosted", types.EmailTypeSubscriptionStarted, subscriptionStartedData(SubscriptionStartedParams{
-		OrgName: org, OrgSlug: slug, PlanName: "Scale", Price: "$1000", BillingPeriod: "yearly", SeatLimit: 10, InstanceLimit: 10,
+		OrgName: org, OrgSlug: slug, PlanName: "Scale", Price: "$2,490", BillingPeriod: "yearly", SeatLimit: 0, InstanceLimit: 10,
 		IncludedCredit: 50, SelfHosted: true, StartedAt: at}))
 	for _, c := range []struct {
 		name   string
@@ -115,7 +115,7 @@ func Previews() []Preview {
 	} {
 		add(c.name, types.EmailTypeSubscriptionChanged, subscriptionChangedData(SubscriptionChangedParams{
 			OrgName: org, OrgSlug: slug, Change: c.change, PlanName: "Scale", PreviousPlanName: "Build",
-			EffectiveDate: "Nov 4, 2026", BillingPeriod: "monthly", Price: "$100", ChangedAt: at, ActorName: c.actor, FallbackPlan: "Starter"}))
+			EffectiveDate: "Nov 4, 2026", BillingPeriod: "monthly", Price: "$249", ChangedAt: at, ActorName: c.actor, FallbackPlan: "Starter"}))
 	}
 
 	// Credit.
@@ -146,6 +146,15 @@ func Previews() []Preview {
 	add("auto-topup-no-card", types.EmailTypeAutoTopUpFailed, autoTopUpData(AutoTopUpParams{
 		OrgName: org, OrgSlug: slug, Outcome: AutoTopUpFailed, Amount: 25, NoCard: true,
 		Reason: "There is no default card to charge. Add a card in Billing.", NextAttempt: at.Add(time.Hour), At: at}))
+
+	for _, variant := range []string{"firing", "resolved", "details", "test"} {
+		add("alert-"+variant, types.EmailTypeAlert, alertData(AlertParams{
+			Variant: variant, AlertName: "Production errors", Severity: "warning", Headline: "New issue",
+			Subject:    "The production error rate needs attention.",
+			Fields:     []AlertField{{Name: "Events", Value: "42"}},
+			ConsoleURL: "https://app.everstack.ai/acme/observability/alerts",
+		}))
+	}
 
 	// Spend limits: an organization limit and an API key limit, at 80% and
 	// 100%, blocking (enforced and not yet enforced) and alert only.

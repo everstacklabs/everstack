@@ -33,6 +33,15 @@ service ObservabilityService {
     };
   }
 
+  // GetMetricsTable returns several metrics side by side for the top groups
+  // of one dimension (a model leaderboard, latency per request kind).
+  rpc GetMetricsTable(GetMetricsTableRequest) returns (GetMetricsTableResponse) {
+    option (google.api.http) = {
+      post: "/v1/observability/metrics/table"
+      body: "*"
+    };
+  }
+
   // ListTraceSessions returns paginated session aggregations
   rpc ListTraceSessions(ListTraceSessionsRequest) returns (ListTraceSessionsResponse) {
     option (google.api.http) = {
@@ -77,5 +86,42 @@ service ObservabilityService {
       post: "/v1/observability/outcomes/timeseries"
       body: "*"
     };
+  }
+
+  // Custom dashboards: user-built arrangements of metric widgets, for signed-in
+  // console users (API keys have no access). A dashboard is private to its
+  // creator unless shared with the workspace. Only the creator changes it; a
+  // workspace admin can also unshare or delete a shared one. Creating and
+  // changing need the custom_dashboards feature; reading, unsharing and
+  // deleting do not, so losing the feature never strands a dashboard.
+
+  // ListCustomDashboards returns the caller's own dashboards and those shared
+  // with the workspace, most recently updated first.
+  rpc ListCustomDashboards(ListCustomDashboardsRequest) returns (ListCustomDashboardsResponse) {
+    option (google.api.http) = {get: "/v1/observability/dashboards"};
+  }
+
+  rpc GetCustomDashboard(GetCustomDashboardRequest) returns (GetCustomDashboardResponse) {
+    option (google.api.http) = {get: "/v1/observability/dashboards/{id}"};
+  }
+
+  rpc CreateCustomDashboard(CreateCustomDashboardRequest) returns (CreateCustomDashboardResponse) {
+    option (google.api.http) = {
+      post: "/v1/observability/dashboards"
+      body: "*"
+    };
+  }
+
+  // UpdateCustomDashboard changes the fields that are set; unset fields keep
+  // their value. widgets, when set, replaces the whole list.
+  rpc UpdateCustomDashboard(UpdateCustomDashboardRequest) returns (UpdateCustomDashboardResponse) {
+    option (google.api.http) = {
+      patch: "/v1/observability/dashboards/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteCustomDashboard(DeleteCustomDashboardRequest) returns (DeleteCustomDashboardResponse) {
+    option (google.api.http) = {delete: "/v1/observability/dashboards/{id}"};
   }
 }

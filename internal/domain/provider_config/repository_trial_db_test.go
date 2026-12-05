@@ -130,8 +130,22 @@ func TestTrialMigrationDownDropsTheTrialRow(t *testing.T) {
 	_, db := newTrialRepoDB(t)
 	ctx := context.Background()
 	insertTrialRow(t, db)
-	if err := migrations.MigrateDown(ctx, db, "postgres", 1, false); err != nil {
-		t.Fatalf("migrate down: %v", err)
+	// Exercise this migration's rollback, independent of newer migrations that
+	// may follow it. Rolling back one latest migration no longer selects it.
+	down, err := os.ReadFile("internal/database/migrations/sql/postgres/provider_configurations_is_trial_20261026232856/down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTxx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, string(down)); err != nil {
+		t.Fatalf("trial migration down: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	var n int
 	if err := db.GetContext(ctx, &n, `SELECT COUNT(*) FROM provider_configurations WHERE provider_name = $1`, TrialProviderName); err != nil {

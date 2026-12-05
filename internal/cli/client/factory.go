@@ -10,10 +10,27 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/alerts/v1/alertsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1/channelsconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1/hostingconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/issues/v1/issuesconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1/logsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/mcp/v1/mcpconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/prompts/v1/promptsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/model_discovery/v1/model_discoveryconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1/workflowsconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -66,9 +83,16 @@ func New(opts Options) *Factory {
 		opts.Timeout = defaultTimeout
 	}
 	return &Factory{
-		opts:       opts,
-		httpClient: &http.Client{Timeout: opts.Timeout},
+		opts: opts,
+		httpClient: &http.Client{
+			CheckRedirect: refuseCrossHostRedirect, Timeout: opts.Timeout},
 	}
+}
+
+// APIURL returns the base URL this factory talks to, for REST endpoints that
+// have no generated Connect client.
+func (f *Factory) APIURL() string {
+	return f.opts.APIURL
 }
 
 // Auth returns a Connect client for the AuthService.
@@ -85,7 +109,8 @@ func (f *Factory) CLI() cliconnect.CLIServiceClient {
 // WebSocket-adjacent endpoints that do not use generated Connect clients.
 func (f *Factory) HTTPClient() *http.Client {
 	return &http.Client{
-		Timeout: f.httpClient.Timeout,
+		CheckRedirect: refuseCrossHostRedirect,
+		Timeout:       f.httpClient.Timeout,
 		Transport: &authTransport{
 			base: http.DefaultTransport,
 			opts: f.opts,
@@ -131,36 +156,79 @@ func (f *Factory) connectOptions() []connect.ClientOption {
 	}
 }
 
-// authInterceptor injects authentication headers on every outbound call.
-// Bearer JWT (device-auth) goes into Authorization header.
-// Raw API key goes into the canonical x-evs-api-key header (the server also
-// accepts the legacy x-mf-api-key from older CLIs).
-func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			h := req.Header()
-			accessToken := f.opts.AccessToken
-			if f.opts.AccessTokenSource != nil {
-				var err error
-				accessToken, err = f.opts.AccessTokenSource.AccessToken(ctx)
-				if err != nil {
-					return nil, err
-				}
-			}
-			if accessToken != "" {
-				h.Set("Authorization", "Bearer "+accessToken)
-			} else if f.opts.APIKey != "" {
-				h.Set("x-evs-api-key", f.opts.APIKey)
-			}
-			if f.opts.OrgID != "" {
-				h.Set("x-evs-org-id", f.opts.OrgID)
-			}
-			if f.opts.TenantID != "" {
-				h.Set("x-evs-tenant-id", f.opts.TenantID)
-			}
-			return next(ctx, req)
+// authInterceptor injects authentication headers on every outbound call,
+// unary and streaming. Bearer JWT (device-auth) goes into the Authorization
+// header. A raw API key goes into the canonical x-evs-api-key header (the
+// server also accepts the legacy x-mf-api-key from older CLIs).
+//
+// It used to be a unary-only interceptor. Connect skips those for streaming
+// calls, so a server-streaming RPC made through the shared client went out
+// with no credential at all.
+func (f *Factory) authInterceptor() connect.Interceptor {
+	return &authHeaderInterceptor{factory: f}
+}
+
+type authHeaderInterceptor struct{ factory *Factory }
+
+func (i *authHeaderInterceptor) setHeaders(ctx context.Context, h http.Header) error {
+	f := i.factory
+	accessToken := f.opts.AccessToken
+	if f.opts.AccessTokenSource != nil {
+		var err error
+		accessToken, err = f.opts.AccessTokenSource.AccessToken(ctx)
+		if err != nil {
+			return err
 		}
 	}
+	if accessToken != "" {
+		h.Set("Authorization", "Bearer "+accessToken)
+	} else if f.opts.APIKey != "" {
+		h.Set("x-evs-api-key", f.opts.APIKey)
+	}
+	if f.opts.OrgID != "" {
+		h.Set("x-evs-org-id", f.opts.OrgID)
+	}
+	if f.opts.TenantID != "" {
+		h.Set("x-evs-tenant-id", f.opts.TenantID)
+	}
+	return nil
+}
+
+func (i *authHeaderInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
+	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		if err := i.setHeaders(ctx, req.Header()); err != nil {
+			return nil, err
+		}
+		return next(ctx, req)
+	}
+}
+
+func (i *authHeaderInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
+	return func(ctx context.Context, spec connect.Spec) connect.StreamingClientConn {
+		conn := next(ctx, spec)
+		if err := i.setHeaders(ctx, conn.RequestHeader()); err != nil {
+			return &failedStreamingClientConn{StreamingClientConn: conn, err: err}
+		}
+		return conn
+	}
+}
+
+type failedStreamingClientConn struct {
+	connect.StreamingClientConn
+	err error
+}
+
+func (c *failedStreamingClientConn) Send(any) error    { return c.err }
+func (c *failedStreamingClientConn) Receive(any) error { return c.err }
+func (c *failedStreamingClientConn) CloseRequest() error {
+	return c.err
+}
+func (c *failedStreamingClientConn) CloseResponse() error {
+	return c.err
+}
+
+func (i *authHeaderInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
+	return next
 }
 
 // Agents returns a Connect client for the AgentsService.
@@ -168,10 +236,16 @@ func (f *Factory) Agents() agentsconnect.AgentsServiceClient {
 	return agentsconnect.NewAgentsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
+// Sandbox returns the AgentsService client that owns sandbox RPCs.
+func (f *Factory) Sandbox() agentsconnect.AgentsServiceClient {
+	return agentsconnect.NewAgentsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
 // AgentsStreaming returns an authenticated AgentsService client without a
 // request timeout so RunTurnStream can remain open for long-running turns.
 func (f *Factory) AgentsStreaming() agentsconnect.AgentsServiceClient {
 	return agentsconnect.NewAgentsServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
 		Transport: &authTransport{
 			base: http.DefaultTransport,
 			opts: f.opts,
@@ -184,6 +258,15 @@ func (f *Factory) Functions() functionsconnect.FunctionsServiceClient {
 	return functionsconnect.NewFunctionsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
+// Memory returns a Connect client for the MemoryService.
+func (f *Factory) Memory() memorypbconnect.MemoryServiceClient {
+	return memorypbconnect.NewMemoryServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// ErrNoUserSession means the credential is valid but is not tied to a person,
+// which is what an API key looks like to the identity endpoint.
+var ErrNoUserSession = errors.New("this credential is an API key, not a signed-in person")
+
 // Whoami calls the CLI identity endpoint, which supports both API keys and
 // device-auth Bearer tokens.
 func (f *Factory) Whoami(ctx context.Context) (*WhoamiResult, error) {
@@ -193,7 +276,7 @@ func (f *Factory) Whoami(ctx context.Context) (*WhoamiResult, error) {
 	}
 	identity := resp.Msg
 	if identity.GetUserId() == "" {
-		return nil, fmt.Errorf("server returned an empty session")
+		return nil, ErrNoUserSession
 	}
 	return &WhoamiResult{
 		UserID:  identity.GetUserId(),
@@ -211,10 +294,10 @@ func MapError(err error) error {
 	var connectErr *connect.Error
 	if errors.As(err, &connectErr) {
 		code := connectErr.Code()
-		msg := connectErr.Message()
+		msg := stripCodePrefixes(connectErr.Message())
 		switch code {
 		case connect.CodeUnauthenticated:
-			return fmt.Errorf("not authenticated - run `evs login` first")
+			return unauthenticatedError(msg)
 		case connect.CodePermissionDenied:
 			return fmt.Errorf("permission denied: %s", msg)
 		case connect.CodeNotFound:
@@ -235,4 +318,201 @@ func MapError(err error) error {
 		}
 	}
 	return err
+}
+
+// stripCodePrefixes removes error-code prefixes such as "not_found: " that a
+// server adds when it wraps one RPC error inside another, so the user reads
+// "not found: object not found" rather than "not found: not_found: object
+// not found".
+func stripCodePrefixes(msg string) string {
+	for {
+		trimmed := false
+		for code := connect.CodeCanceled; code <= connect.CodeUnauthenticated; code++ {
+			prefix := code.String() + ": "
+			if strings.HasPrefix(msg, prefix) {
+				msg = strings.TrimPrefix(msg, prefix)
+				trimmed = true
+			}
+		}
+		if !trimmed {
+			return msg
+		}
+	}
+}
+
+// unauthenticatedError turns the server's refusal into the next step for the
+// user. The server gives three different answers that all arrive as
+// Unauthenticated, and "run evs login" is only right for one of them.
+func unauthenticatedError(serverMessage string) error {
+	lower := strings.ToLower(serverMessage)
+	switch {
+	case strings.Contains(lower, "invalid authorization token"):
+		// Logged in, but the login token does not cover this call.
+		return fmt.Errorf("this command needs an API key; `evs login` does not cover it yet.\n" +
+			"Create a key in the dashboard (Settings > Vault > API Keys),\n" +
+			"then pass --api-key or set EVS_API_KEY")
+	case strings.Contains(lower, "cli access token"):
+		return fmt.Errorf("your login has expired or is no longer valid - run `evs login` again")
+	case strings.Contains(lower, "api key"):
+		return fmt.Errorf("the API key was not accepted - check --api-key / EVS_API_KEY, or run `evs login`")
+	}
+	return fmt.Errorf("not authenticated - run `evs login` first")
+}
+
+// Providers returns a Connect client for the ProvidersService.
+func (f *Factory) Providers() providersconnect.ProvidersServiceClient {
+	return providersconnect.NewProvidersServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// ModelDiscovery returns a Connect client for the ModelDiscoveryService.
+func (f *Factory) ModelDiscovery() model_discoveryconnect.ModelDiscoveryServiceClient {
+	return model_discoveryconnect.NewModelDiscoveryServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Gateway returns a Connect client for the GatewayService.
+func (f *Factory) Gateway() gatewayconnect.GatewayServiceClient {
+	return gatewayconnect.NewGatewayServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// GatewayStreaming returns an authenticated GatewayService client without a
+// request timeout so streamed completions can run until the caller cancels.
+func (f *Factory) GatewayStreaming() gatewayconnect.GatewayServiceClient {
+	return gatewayconnect.NewGatewayServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// APIKeys returns a Connect client for the ApiKeyService.
+func (f *Factory) APIKeys() api_keyconnect.ApiKeyServiceClient {
+	return api_keyconnect.NewApiKeyServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Organizations returns a Connect client for the OrganizationService.
+func (f *Factory) Organizations() orgconnect.OrganizationServiceClient {
+	return orgconnect.NewOrganizationServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// refuseCrossHostRedirect stops the client from following a redirect to a
+// different host. Every request carries the caller's credential (the API key
+// travels in a custom header that Go does not strip on redirect, and the auth
+// transport re-adds the bearer on every hop), so following a redirect would
+// hand that credential to whatever host the response named.
+func refuseCrossHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 {
+		return nil
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+		return fmt.Errorf("refusing to follow a redirect from %s to another host (%s)", via[0].URL.Host, req.URL.Host)
+	}
+	return nil
+}
+
+// RefuseCrossHostRedirect exposes the CLI's redirect policy to direct upload
+// clients. Keeping this wrapper here ensures credentials and presigned upload
+// URLs are protected by the same cross-host rule.
+func RefuseCrossHostRedirect(req *http.Request, via []*http.Request) error {
+	return refuseCrossHostRedirect(req, via)
+}
+
+// Channels returns a Connect client for the ChannelsService.
+func (f *Factory) Channels() channelsconnect.ChannelsServiceClient {
+	return channelsconnect.NewChannelsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Sites returns a Connect client for the SitesService.
+func (f *Factory) Sites() hostingconnect.SitesServiceClient {
+	return hostingconnect.NewSitesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Storage returns a Connect client for the ObjectStorageService.
+func (f *Factory) Storage() storageconnect.ObjectStorageServiceClient {
+	return storageconnect.NewObjectStorageServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Traces returns a Connect client for the TracesService.
+func (f *Factory) Traces() tracesconnect.TracesServiceClient {
+	return tracesconnect.NewTracesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// TracesStreaming returns an authenticated TracesService client without a
+// request timeout so live trace streams can remain open until cancellation.
+func (f *Factory) TracesStreaming() tracesconnect.TracesServiceClient {
+	return tracesconnect.NewTracesServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Logs returns a Connect client for the LogsService.
+func (f *Factory) Logs() logsconnect.LogsServiceClient {
+	return logsconnect.NewLogsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// LogsStreaming returns an authenticated LogsService client without a request
+// timeout so live log streams can remain open until cancellation.
+func (f *Factory) LogsStreaming() logsconnect.LogsServiceClient {
+	return logsconnect.NewLogsServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Issues returns a Connect client for the IssuesService.
+func (f *Factory) Issues() issuesconnect.IssuesServiceClient {
+	return issuesconnect.NewIssuesServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Alerts returns a Connect client for the AlertsService.
+func (f *Factory) Alerts() alertsconnect.AlertsServiceClient {
+	return alertsconnect.NewAlertsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Datasets returns a Connect client for the DatasetService.
+func (f *Factory) Datasets() datasetsconnect.DatasetServiceClient {
+	return datasetsconnect.NewDatasetServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Evals returns a Connect client for the EvalService.
+func (f *Factory) Evals() datasetsconnect.EvalServiceClient {
+	return datasetsconnect.NewEvalServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// MCP returns a Connect client for the McpService.
+func (f *Factory) MCP() mcpconnect.McpServiceClient {
+	return mcpconnect.NewMcpServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Workflows returns a Connect client for the WorkflowsService.
+func (f *Factory) Workflows() workflowsconnect.WorkflowsServiceClient {
+	return workflowsconnect.NewWorkflowsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// WorkflowsStreaming returns an authenticated WorkflowsService client without
+// a request timeout so workflow execution streams can run until completion.
+func (f *Factory) WorkflowsStreaming() workflowsconnect.WorkflowsServiceClient {
+	return workflowsconnect.NewWorkflowsServiceClient(&http.Client{
+		CheckRedirect: refuseCrossHostRedirect,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Prompts returns a Connect client for the PromptService.
+func (f *Factory) Prompts() promptsconnect.PromptServiceClient {
+	return promptsconnect.NewPromptServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }

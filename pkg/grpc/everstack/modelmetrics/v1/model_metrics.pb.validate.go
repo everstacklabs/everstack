@@ -83,12 +83,22 @@ func (m *PublicMetricValues) validate(all bool) error {
 
 	// no validation rules for SuccessRate
 
+	// no validation rules for ProviderErrors
+
+	// no validation rules for CallerErrors
+
+	// no validation rules for UnclassifiedErrors
+
 	if m.AvgTtftMs != nil {
 		// no validation rules for AvgTtftMs
 	}
 
 	if m.AvgThroughputTps != nil {
 		// no validation rules for AvgThroughputTps
+	}
+
+	if m.Uptime != nil {
+		// no validation rules for Uptime
 	}
 
 	if len(errors) > 0 {
@@ -552,6 +562,28 @@ func (m *GetPublicModelMetricsReportRequest) validate(all bool) error {
 		errors = append(errors, err)
 	}
 
+	if len(m.GetProvider()) > 256 {
+		err := GetPublicModelMetricsReportRequestValidationError{
+			field:  "Provider",
+			reason: "value length must be at most 256 bytes",
+		}
+		if !all {
+			return err
+		}
+		errors = append(errors, err)
+	}
+
+	if !_GetPublicModelMetricsReportRequest_Provider_Pattern.MatchString(m.GetProvider()) {
+		err := GetPublicModelMetricsReportRequestValidationError{
+			field:  "Provider",
+			reason: "value does not match regex pattern \"^[^\\\\x00-\\\\x1F\\\\x7F]*$\"",
+		}
+		if !all {
+			return err
+		}
+		errors = append(errors, err)
+	}
+
 	if len(errors) > 0 {
 		return GetPublicModelMetricsReportRequestMultiError(errors)
 	}
@@ -656,6 +688,8 @@ var _GetPublicModelMetricsReportRequest_Interval_InLookup = map[string]struct{}{
 	"day":   {},
 	"month": {},
 }
+
+var _GetPublicModelMetricsReportRequest_Provider_Pattern = regexp.MustCompile("^[^\\x00-\\x1F\\x7F]*$")
 
 // Validate checks the field values on GetPublicModelMetricsReportResponse with
 // the rules defined in the proto definition for this message. If any rules
@@ -872,6 +906,8 @@ func (m *GetPublicModelMetricsReportResponse) validate(all bool) error {
 			}
 		}
 	}
+
+	// no validation rules for Provider
 
 	if len(errors) > 0 {
 		return GetPublicModelMetricsReportResponseMultiError(errors)

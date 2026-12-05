@@ -11,8 +11,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 
 	"github.com/everstacklabs/everstack/internal/billingmeter"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/billing"
 )
 
 // meterFor returns the wallet meter providers built by this server settle
@@ -216,4 +218,27 @@ func mergePlatformConfigs(tenant, platform []*provider_config.Configuration) []*
 		out = append(out, &c)
 	}
 	return out
+}
+
+// localMeterFor never constructs the Cloud meter or its settlement worker.
+func (s *Server) localMeterFor() *billingmeter.LocalKeyMeter {
+	if s == nil || s.ctx == nil || s.isSharedMode() || enterprise.ManagedGateway() {
+		return nil
+	}
+	s.localKeyOnce.Do(func() {
+		db, _ := s.ctx.Value(contextkeys.PrimaryDB).(*sqlx.DB)
+		if db != nil {
+			s.localKeyMeter = billingmeter.NewLocalKeyMeter(db)
+		}
+	})
+	return s.localKeyMeter
+}
+func (s *Server) providerSpendConfig(cfg *provider_config.Configuration) (billing.Sink, string) {
+	if s.isSharedMode() {
+		return s.meterFor(), s.billingProvenance(cfg)
+	}
+	if local := s.localMeterFor(); local.Active() {
+		return local, billingmeter.ProvenanceBYOK
+	}
+	return nil, ""
 }

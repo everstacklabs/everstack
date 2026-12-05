@@ -15,6 +15,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
@@ -236,6 +237,9 @@ var responseOwnerCache sync.Map
 // authenticated tenant principal (API key or user session); such a request
 // must neither store nor see any response.
 func (s *Server) responseOwner(ctx context.Context) (owner string, ok bool) {
+	if retention.Enabled(ctx) {
+		return "", false
+	}
 	if !s.isSharedMode() {
 		return singleTenantResponseOwner, true
 	}
@@ -754,12 +758,13 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 				if !req.Stream {
 					for _, tc := range choice.Message.ToolCalls {
 						toolCallItem := gw.ResponseOutputItem{
-							ID:        tc.ID,
-							Type:      "function_call",
-							Status:    "completed",
-							CallID:    tc.ID,
-							Name:      tc.Function.Name,
-							Arguments: tc.Function.Arguments,
+							ID:           tc.ID,
+							Type:         "function_call",
+							Status:       "completed",
+							CallID:       tc.ID,
+							Name:         tc.Function.Name,
+							Arguments:    tc.Function.Arguments,
+							ExtraContent: tc.ExtraContent,
 						}
 						response.Output = append(response.Output, toolCallItem)
 					}
@@ -1013,6 +1018,11 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 					toolCalls[i].Type = tc.Type
 				}
 				item := &response.Output[toolItems[i]]
+				if tc.ExtraContent != nil {
+					item.ExtraContent = tc.ExtraContent
+					toolCalls[i].ExtraContent = tc.ExtraContent
+					structural = true
+				}
 				if tc.Function.Name != "" {
 					toolCalls[i].Function.Name += tc.Function.Name
 					item.Name = toolCalls[i].Function.Name
@@ -1307,7 +1317,7 @@ func appendResponseOutputMessages(msgs []gw.Message, items []gw.ResponseOutputIt
 				Content: item.Content,
 			})
 		case "function_call":
-			msgs = appendFunctionCall(msgs, item.CallID, item.Name, item.Arguments)
+			msgs = appendFunctionCall(msgs, item.CallID, item.Name, item.Arguments, item.ExtraContent)
 		case "function_call_output":
 			msgs = appendFunctionCallOutput(msgs, item.CallID, item.Output)
 		}
@@ -1331,7 +1341,7 @@ func appendResponseInputMessages(msgs []gw.Message, inputs []gw.ResponseInput) [
 				Content: input.Content,
 			})
 		case "function_call":
-			msgs = appendFunctionCall(msgs, input.CallID, input.Name, input.Arguments)
+			msgs = appendFunctionCall(msgs, input.CallID, input.Name, input.Arguments, input.ExtraContent)
 		case "function_call_output":
 			msgs = appendFunctionCallOutput(msgs, input.CallID, input.Output)
 		}
@@ -1344,8 +1354,8 @@ func appendResponseInputMessages(msgs []gw.Message, inputs []gw.ResponseInput) [
 // (another call, or the turn's text) joins that message, so one model turn
 // stays one assistant message with all its tool calls, as in Chat
 // Completions.
-func appendFunctionCall(msgs []gw.Message, callID, name, arguments string) []gw.Message {
-	tc := gw.ToolCall{ID: callID, Type: "function", Function: gw.ToolCallFunction{Name: name, Arguments: arguments}}
+func appendFunctionCall(msgs []gw.Message, callID, name, arguments string, extra map[string]any) []gw.Message {
+	tc := gw.ToolCall{ID: callID, ExtraContent: extra, Type: "function", Function: gw.ToolCallFunction{Name: name, Arguments: arguments}}
 	if n := len(msgs); n > 0 && msgs[n-1].Role == gw.RoleAssistant {
 		last := msgs[n-1].ToolCalls
 		// Copy: the message may share its tool calls with a stored response.
@@ -1458,6 +1468,7 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	req := gw.CreateResponseRequest{
 		Model:                 msg.Model,
 		Instructions:          msg.Instructions,
+		ToolChoice:            toolChoiceFromProto(msg.GetToolChoice()),
 		ParallelToolCalls:     msg.ParallelToolCalls,
 		MaxOutputTokens:       int(msg.GetMaxOutputTokens()),
 		MaxOutputConfigured:   msg.MaxOutputTokens != nil,
@@ -1475,13 +1486,14 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	// Convert inputs
 	for _, input := range msg.Input {
 		gwInput := gw.ResponseInput{
-			Type:      input.Type,
-			Role:      convertProtoRole(input.Role),
-			ItemID:    input.ItemId,
-			CallID:    input.CallId,
-			Output:    input.Output,
-			Name:      input.Name,
-			Arguments: input.Arguments,
+			Type:         input.Type,
+			Role:         convertProtoRole(input.Role),
+			ItemID:       input.ItemId,
+			CallID:       input.CallId,
+			Output:       input.Output,
+			Name:         input.Name,
+			Arguments:    input.Arguments,
+			ExtraContent: protoStructToMap(input.GetExtraContent()),
 		}
 		for _, content := range input.Content {
 			gwInput.Content = append(gwInput.Content, convertProtoContentPart(content))
@@ -1491,14 +1503,16 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 
 	// Convert tools
 	for _, tool := range msg.Tools {
-		req.Tools = append(req.Tools, gw.ToolDefinition{
-			Type: tool.Type,
-			Function: gw.ToolFunctionDef{
-				Name:        tool.Function.Name,
-				Description: tool.Function.Description,
-				Parameters:  protoStructToMap(tool.Function.Parameters),
-			},
-		})
+		def := gw.ToolDefinition{Type: tool.GetType()}
+		if fn := tool.GetFunction(); fn != nil {
+			def.Function = gw.ToolFunctionDef{
+				Name:        fn.Name,
+				Description: fn.Description,
+				Parameters:  protoStructToMap(fn.Parameters),
+				Strict:      fn.Strict,
+			}
+		}
+		req.Tools = append(req.Tools, def)
 	}
 
 	// Convert builtin tools
@@ -1627,14 +1641,15 @@ func convertResponseToProto(resp *gw.CreateResponseResponse) *gatewaypb.CreateRe
 	// Convert output items
 	for _, item := range resp.Output {
 		protoItem := &gatewaypb.ResponseOutputItem{
-			Id:        item.ID,
-			Type:      item.Type,
-			Status:    item.Status,
-			Role:      convertRoleToProto(item.Role),
-			CallId:    item.CallID,
-			Name:      item.Name,
-			Arguments: item.Arguments,
-			Output:    item.Output,
+			Id:           item.ID,
+			Type:         item.Type,
+			Status:       item.Status,
+			Role:         convertRoleToProto(item.Role),
+			CallId:       item.CallID,
+			Name:         item.Name,
+			Arguments:    item.Arguments,
+			ExtraContent: extraContentToProto(item.ExtraContent),
+			Output:       item.Output,
 		}
 		for _, content := range item.Content {
 			protoItem.Content = append(protoItem.Content, convertContentPartToProto(content))

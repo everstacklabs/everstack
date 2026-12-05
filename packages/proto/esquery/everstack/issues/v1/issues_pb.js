@@ -9,105 +9,350 @@ import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
  * Describes the file everstack/issues/v1/issues.proto.
  */
 export const file_everstack_issues_v1_issues = /*@__PURE__*/
-  fileDesc("CiBldmVyc3RhY2svaXNzdWVzL3YxL2lzc3Vlcy5wcm90bxITZXZlcnN0YWNrLmlzc3Vlcy52MSKnBAoFSXNzdWUSEwoLZmluZ2VycHJpbnQYASABKAkSEQoJdGVuYW50X2lkGAIgASgJEg0KBXRpdGxlGAMgASgJEhEKCXNpZ25hdHVyZRgEIAEoCRI0CghjYXRlZ29yeRgFIAEoDjIiLmV2ZXJzdGFjay5pc3N1ZXMudjEuSXNzdWVDYXRlZ29yeRIwCgZzdGF0dXMYBiABKA4yIC5ldmVyc3RhY2suaXNzdWVzLnYxLklzc3VlU3RhdHVzEg0KBWNvdW50GAcgASgDEi4KCmZpcnN0X3NlZW4YCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcHJvdmlkZXIYCiABKAkSDQoFbW9kZWwYCyABKAkSGAoQc2FtcGxlX3RyYWNlX2lkcxgMIAMoCRIVCghhc3NpZ25lZRgNIAEoCUgAiAEBEjQKC3Jlc29sdmVkX2F0GA4gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgBiAEBEjUKDHNub296ZV91bnRpbBgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAogBARIRCglzcGFya2xpbmUYECADKAVCCwoJX2Fzc2lnbmVlQg4KDF9yZXNvbHZlZF9hdEIPCg1fc25vb3plX3VudGlsIoIBCgpPY2N1cnJlbmNlEhAKCHRyYWNlX2lkGAEgASgJEg8KB3NwYW5faWQYAiABKAkSEQoJc3Bhbl9uYW1lGAMgASgJEi0KCXRpbWVzdGFtcBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHbWVzc2FnZRgFIAEoCSJKCgpUcmVuZFBvaW50Ei0KCXRpbWVzdGFtcBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFY291bnQYAiABKAMi6QEKC0V2ZW50RGV0YWlsEhAKCHRyYWNlX2lkGAEgASgJEg8KB3NwYW5faWQYAiABKAkSLQoJdGltZXN0YW1wGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIPCgdtZXNzYWdlGAQgASgJEkQKCmF0dHJpYnV0ZXMYBSADKAsyMC5ldmVyc3RhY2suaXNzdWVzLnYxLkV2ZW50RGV0YWlsLkF0dHJpYnV0ZXNFbnRyeRoxCg9BdHRyaWJ1dGVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASKzAQoJU3BhbkNydW1iEg8KB3NwYW5faWQYASABKAkSFgoOcGFyZW50X3NwYW5faWQYAiABKAkSDAoEbmFtZRgDIAEoCRITCgtzdGF0dXNfY29kZRgEIAEoCRIWCg5zdGF0dXNfbWVzc2FnZRgFIAEoCRItCgl0aW1lc3RhbXAYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC2R1cmF0aW9uX21zGAcgASgBIigKCFRhZ1ZhbHVlEg0KBXZhbHVlGAEgASgJEg0KBWNvdW50GAIgASgDIlwKD1RhZ0Rpc3RyaWJ1dGlvbhILCgNrZXkYASABKAkSDQoFdG90YWwYAiABKAMSLQoGdmFsdWVzGAMgAygLMh0uZXZlcnN0YWNrLmlzc3Vlcy52MS5UYWdWYWx1ZSKUAQoNSXNzdWVBY3Rpdml0eRINCgVhY3RvchgBIAEoCRIOCgZhY3Rpb24YAiABKAkSEwoLZnJvbV9zdGF0dXMYAyABKAkSEQoJdG9fc3RhdHVzGAQgASgJEgwKBG5vdGUYBSABKAkSLgoKY3JlYXRlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAizAEKEUxpc3RJc3N1ZXNSZXF1ZXN0EigKBGZyb20YASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiYKAnRvGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI3Cg1zdGF0dXNfZmlsdGVyGAMgASgOMiAuZXZlcnN0YWNrLmlzc3Vlcy52MS5Jc3N1ZVN0YXR1cxINCgVxdWVyeRgEIAEoCRINCgVsaW1pdBgFIAEoBRIOCgZvZmZzZXQYBiABKAUiTwoSTGlzdElzc3Vlc1Jlc3BvbnNlEioKBmlzc3VlcxgBIAMoCzIaLmV2ZXJzdGFjay5pc3N1ZXMudjEuSXNzdWUSDQoFdG90YWwYAiABKAUiigEKD0dldElzc3VlUmVxdWVzdBITCgtmaW5nZXJwcmludBgBIAEoCRIoCgRmcm9tGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBImCgJ0bxgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIaW50ZXJ2YWwYBCABKAkiiQMKEEdldElzc3VlUmVzcG9uc2USKQoFaXNzdWUYASABKAsyGi5ldmVyc3RhY2suaXNzdWVzLnYxLklzc3VlEjQKC29jY3VycmVuY2VzGAIgAygLMh8uZXZlcnN0YWNrLmlzc3Vlcy52MS5PY2N1cnJlbmNlEi4KBXRyZW5kGAMgAygLMh8uZXZlcnN0YWNrLmlzc3Vlcy52MS5UcmVuZFBvaW50EjYKDGxhdGVzdF9ldmVudBgEIAEoCzIgLmV2ZXJzdGFjay5pc3N1ZXMudjEuRXZlbnREZXRhaWwSMwoLYnJlYWRjcnVtYnMYBSADKAsyHi5ldmVyc3RhY2suaXNzdWVzLnYxLlNwYW5DcnVtYhIyCgR0YWdzGAYgAygLMiQuZXZlcnN0YWNrLmlzc3Vlcy52MS5UYWdEaXN0cmlidXRpb24SDQoFdXNlcnMYByABKAMSNAoIYWN0aXZpdHkYCCADKAsyIi5ldmVyc3RhY2suaXNzdWVzLnYxLklzc3VlQWN0aXZpdHki7wEKGFVwZGF0ZUlzc3VlU3RhdHVzUmVxdWVzdBITCgtmaW5nZXJwcmludBgBIAEoCRIwCgZzdGF0dXMYAiABKA4yIC5ldmVyc3RhY2suaXNzdWVzLnYxLklzc3VlU3RhdHVzEhUKCGFzc2lnbmVlGAMgASgJSACIAQESNQoMc25vb3plX3VudGlsGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgBiAEBEhEKCXNpZ25hdHVyZRgFIAEoCRINCgV0aXRsZRgGIAEoCUILCglfYXNzaWduZWVCDwoNX3Nub296ZV91bnRpbCJGChlVcGRhdGVJc3N1ZVN0YXR1c1Jlc3BvbnNlEikKBWlzc3VlGAEgASgLMhouZXZlcnN0YWNrLmlzc3Vlcy52MS5Jc3N1ZSqZAQoLSXNzdWVTdGF0dXMSHAoYSVNTVUVfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGwoXSVNTVUVfU1RBVFVTX1VOUkVTT0xWRUQQARIZChVJU1NVRV9TVEFUVVNfUkVTT0xWRUQQAhIYChRJU1NVRV9TVEFUVVNfSUdOT1JFRBADEhoKFklTU1VFX1NUQVRVU19SRUdSRVNTRUQQBCrEAgoNSXNzdWVDYXRlZ29yeRIeChpJU1NVRV9DQVRFR09SWV9VTlNQRUNJRklFRBAAEh0KGUlTU1VFX0NBVEVHT1JZX1JBVEVfTElNSVQQARIhCh1JU1NVRV9DQVRFR09SWV9DT05URVhUX0xFTkdUSBACEh8KG0lTU1VFX0NBVEVHT1JZX1BST1ZJREVSXzVYWBADEiIKHklTU1VFX0NBVEVHT1JZX0dVQVJEUkFJTF9CTE9DSxAEEh0KGUlTU1VFX0NBVEVHT1JZX1RPT0xfRVJST1IQBRIaChZJU1NVRV9DQVRFR09SWV9USU1FT1VUEAYSFwoTSVNTVUVfQ0FURUdPUllfQVVUSBAHEh4KGklTU1VFX0NBVEVHT1JZX1BBUlNFX0VSUk9SEAgSGAoUSVNTVUVfQ0FURUdPUllfT1RIRVIQCULcAQoXY29tLmV2ZXJzdGFjay5pc3N1ZXMudjFCC0lzc3Vlc1Byb3RvUAFaRmdpdGh1Yi5jb20vZXZlcnN0YWNrbGFicy9ldmVyc3RhY2svcGtnL2dycGMvZXZlcnN0YWNrL2lzc3Vlcy92MTtpc3N1ZXOiAgNFSViqAhNFdmVyc3RhY2suSXNzdWVzLlYxygITRXZlcnN0YWNrXElzc3Vlc1xWMeICH0V2ZXJzdGFja1xJc3N1ZXNcVjFcR1BCTWV0YWRhdGHqAhVFdmVyc3RhY2s6Oklzc3Vlczo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
+  fileDesc("CiBldmVyc3RhY2svaXNzdWVzL3YxL2lzc3Vlcy5wcm90bxITZXZlcnN0YWNrLmlzc3Vlcy52MSKfAQoPRGlhZ25vc2lzQWN0aW9uEgwKBGtpbmQYASABKAkSDQoFbGFiZWwYAiABKAkSQAoGcGFyYW1zGAMgAygLMjAuZXZlcnN0YWNrLmlzc3Vlcy52MS5EaWFnbm9zaXNBY3Rpb24uUGFyYW1zRW50cnkaLQoLUGFyYW1zRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASL1AQoJRGlhZ25vc2lzEgwKBHJ1bGUYASABKAkSNAoGc291cmNlGAIgASgOMiQuZXZlcnN0YWNrLmlzc3Vlcy52MS5EaWFnbm9zaXNTb3VyY2USEAoIaGVhZGxpbmUYAyABKAkSFQoNd2hhdF9oYXBwZW5lZBgEIAEoCRIUCgxsaWtlbHlfY2F1c2UYBSABKAkSEgoKY2F1c2Vfbm90ZRgGIAEoCRILCgNmaXgYByABKAkSNQoHYWN0aW9ucxgIIAMoCzIkLmV2ZXJzdGFjay5pc3N1ZXMudjEuRGlhZ25vc2lzQWN0aW9uEg0KBW1vZGVsGAkgASgJIogGCgVJc3N1ZRITCgtmaW5nZXJwcmludBgBIAEoCRIRCgl0ZW5hbnRfaWQYAiABKAkSDQoFdGl0bGUYAyABKAkSEQoJc2lnbmF0dXJlGAQgASgJEjQKCGNhdGVnb3J5GAUgASgOMiIuZXZlcnN0YWNrLmlzc3Vlcy52MS5Jc3N1ZUNhdGVnb3J5EjAKBnN0YXR1cxgGIAEoDjIgLmV2ZXJzdGFjay5pc3N1ZXMudjEuSXNzdWVTdGF0dXMSDQoFY291bnQYByABKAMSLgoKZmlyc3Rfc2VlbhgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbGFzdF9zZWVuGAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghwcm92aWRlchgKIAEoCRINCgVtb2RlbBgLIAEoCRIYChBzYW1wbGVfdHJhY2VfaWRzGAwgAygJEhUKCGFzc2lnbmVlGA0gASgJSACIAQESNAoLcmVzb2x2ZWRfYXQYDiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSAGIAQESNQoMc25vb3plX3VudGlsGA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgCiAEBEhEKCXNwYXJrbGluZRgQIAMoBRIWCg5wcmV2aW91c19jb3VudBgRIAEoAxIOCgZpc19uZXcYEiABKAgSEgoKaXNfc3Bpa2luZxgTIAEoCBINCgV1c2VycxgUIAEoAxIRCglwcm92aWRlcnMYFSADKAkSDQoFd2hlcmUYFiABKAkSDgoGbGFiZWxzGBcgAygJEi8KBmdpdGh1YhgYIAEoCzIfLmV2ZXJzdGFjay5pc3N1ZXMudjEuR2l0SHViTGluaxIxCglkaWFnbm9zaXMYGSABKAsyHi5ldmVyc3RhY2suaXNzdWVzLnYxLkRpYWdub3Npc0ILCglfYXNzaWduZWVCDgoMX3Jlc29sdmVkX2F0Qg8KDV9zbm9vemVfdW50aWwiggEKCk9jY3VycmVuY2USEAoIdHJhY2VfaWQYASABKAkSDwoHc3Bhbl9pZBgCIAEoCRIRCglzcGFuX25hbWUYAyABKAkSLQoJdGltZXN0YW1wGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIPCgdtZXNzYWdlGAUgASgJIkoKClRyZW5kUG9pbnQSLQoJdGltZXN0YW1wGAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVjb3VudBgCIAEoAyLpAQoLRXZlbnREZXRhaWwSEAoIdHJhY2VfaWQYASABKAkSDwoHc3Bhbl9pZBgCIAEoCRItCgl0aW1lc3RhbXAYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB21lc3NhZ2UYBCABKAkSRAoKYXR0cmlidXRlcxgFIAMoCzIwLmV2ZXJzdGFjay5pc3N1ZXMudjEuRXZlbnREZXRhaWwuQXR0cmlidXRlc0VudHJ5GjEKD0F0dHJpYnV0ZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIrMBCglTcGFuQ3J1bWISDwoHc3Bhbl9pZBgBIAEoCRIWCg5wYXJlbnRfc3Bhbl9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEhMKC3N0YXR1c19jb2RlGAQgASgJEhYKDnN0YXR1c19tZXNzYWdlGAUgASgJEi0KCXRpbWVzdGFtcBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fbXMYByABKAEiKAoIVGFnVmFsdWUSDQoFdmFsdWUYASABKAkSDQoFY291bnQYAiABKAMiXAoPVGFnRGlzdHJpYnV0aW9uEgsKA2tleRgBIAEoCRINCgV0b3RhbBgCIAEoAxItCgZ2YWx1ZXMYAyADKAsyHS5ldmVyc3RhY2suaXNzdWVzLnYxLlRhZ1ZhbHVlIpQBCg1Jc3N1ZUFjdGl2aXR5Eg0KBWFjdG9yGAEgASgJEg4KBmFjdGlvbhgCIAEoCRITCgtmcm9tX3N0YXR1cxgDIAEoCRIRCgl0b19zdGF0dXMYBCABKAkSDAoEbm90ZRgFIAEoCRIuCgpjcmVhdGVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLxAgoNVGltZWxpbmVFbnRyeRIKCgJpZBgBIAEoCRIvCgRraW5kGAIgASgOMiEuZXZlcnN0YWNrLmlzc3Vlcy52MS5UaW1lbGluZUtpbmQSFQoNYWN0b3JfZGlzcGxheRgDIAEoCRIMCgRib2R5GAQgASgJEhMKC2Zyb21fc3RhdHVzGAUgASgJEhEKCXRvX3N0YXR1cxgGIAEoCRINCgVsYWJlbBgHIAEoCRImCgJhdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIZWRpdGFibGUYCSABKAgSDwoHZGVsZXRlZBgKIAEoCBIOCgZhY3Rpb24YCyABKAkSEAoIYXNzaWduZWUYDCABKAkSEAoIY2FuX2VkaXQYDSABKAgSDgoGZWRpdGVkGA4gASgIEhIKCmNvbW1lbnRfaWQYDyABKAkSCwoDdXJsGBAgASgJEhcKD2FsZXJ0X3J1bGVfbmFtZRgRIAEoCSK6AgoKR2l0SHViTGluaxIKCgJpZBgBIAEoCRILCgN1cmwYAiABKAkSEgoKcmVwb3NpdG9yeRgDIAEoCRIOCgZudW1iZXIYBCABKAUSMQoEa2luZBgFIAEoDjIjLmV2ZXJzdGFjay5pc3N1ZXMudjEuR2l0SHViTGlua0tpbmQSDQoFdGl0bGUYBiABKAkSMwoFc3RhdGUYByABKA4yJC5ldmVyc3RhY2suaXNzdWVzLnYxLkdpdEh1YkxpbmtTdGF0ZRIUCgxzdGF0ZV9yZWFzb24YCCABKAkSLgoKdXBkYXRlZF9hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMgoObGFzdF9zeW5jZWRfYXQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIocCChdHaXRIdWJJc3N1ZUluc3RhbGxhdGlvbhIXCg9pbnN0YWxsYXRpb25faWQYASABKAMSFQoNYWNjb3VudF9sb2dpbhgCIAEoCRIUCgxhY2NvdW50X3R5cGUYAyABKAkSNgoGYWNjZXNzGAQgASgOMiYuZXZlcnN0YWNrLmlzc3Vlcy52MS5HaXRIdWJJc3N1ZUFjY2VzcxIaChJhcHBfaGFzX3Blcm1pc3Npb24YBSABKAgSHAoUaW5zdGFsbGF0aW9uX2dyYW50ZWQYBiABKAgSDwoHZml4X3VybBgHIAEoCRIPCgdtZXNzYWdlGAggASgJEhIKCnNoYXJlZF9hcHAYCSABKAgiRwoVR2l0SHViSXNzdWVSZXBvc2l0b3J5EgoKAmlkGAEgASgDEhEKCWZ1bGxfbmFtZRgCIAEoCRIPCgdwcml2YXRlGAMgASgIIioKCkxhYmVsQ291bnQSDQoFbGFiZWwYASABKAkSDQoFY291bnQYAiABKAMitwMKEUxpc3RJc3N1ZXNSZXF1ZXN0EigKBGZyb20YASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiYKAnRvGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI3Cg1zdGF0dXNfZmlsdGVyGAMgASgOMiAuZXZlcnN0YWNrLmlzc3Vlcy52MS5Jc3N1ZVN0YXR1cxINCgVxdWVyeRgEIAEoCRINCgVsaW1pdBgFIAEoBRIOCgZvZmZzZXQYBiABKAUSLAoEc29ydBgHIAEoDjIeLmV2ZXJzdGFjay5pc3N1ZXMudjEuSXNzdWVTb3J0EjYKCmNhdGVnb3JpZXMYCCADKA4yIi5ldmVyc3RhY2suaXNzdWVzLnYxLklzc3VlQ2F0ZWdvcnkSEQoJcHJvdmlkZXJzGAkgAygJEhAKCGFzc2lnbmVlGAogASgJEhAKCG9ubHlfbmV3GAsgASgIEhQKDG9ubHlfc3Bpa2luZxgMIAEoCBIUCgxlbnZpcm9ubWVudHMYDSADKAkSEAoIc2RrX29ubHkYDiABKAgSDgoGbGFiZWxzGA8gAygJIrsCChJMaXN0SXNzdWVzUmVzcG9uc2USKgoGaXNzdWVzGAEgAygLMhouZXZlcnN0YWNrLmlzc3Vlcy52MS5Jc3N1ZRINCgV0b3RhbBgCIAEoBRI9Cg1zdGF0dXNfY291bnRzGAMgASgLMiYuZXZlcnN0YWNrLmlzc3Vlcy52MS5Jc3N1ZVN0YXR1c0NvdW50cxIRCgl0cnVuY2F0ZWQYBCABKAgSMgoHc3VtbWFyeRgFIAEoCzIhLmV2ZXJzdGFjay5pc3N1ZXMudjEuSXNzdWVTdW1tYXJ5EhQKDGVudmlyb25tZW50cxgGIAMoCRIRCglwcm92aWRlcnMYByADKAkSIAoYcHJldmlvdXNfd2luZG93X2NvbXBsZXRlGAggASgIEhkKEXVzZXJzX3VuYXZhaWxhYmxlGAkgASgIIkQKDElzc3VlU3VtbWFyeRILCgNuZXcYASABKAUSDwoHc3Bpa2luZxgCIAEoBRIWCg51c2Vyc19hZmZlY3RlZBgDIAEoAyJdChFJc3N1ZVN0YXR1c0NvdW50cxISCgp1bnJlc29sdmVkGAEgASgFEhEKCXJlZ3Jlc3NlZBgCIAEoBRIQCghyZXNvbHZlZBgDIAEoBRIPCgdpZ25vcmVkGAQgASgFIooBCg9HZXRJc3N1ZVJlcXVlc3QSEwoLZmluZ2VycHJpbnQYASABKAkSKAoEZnJvbRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJgoCdG8YAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCGludGVydmFsGAQgASgJIusEChBHZXRJc3N1ZVJlc3BvbnNlEikKBWlzc3VlGAEgASgLMhouZXZlcnN0YWNrLmlzc3Vlcy52MS5Jc3N1ZRI0CgtvY2N1cnJlbmNlcxgCIAMoCzIfLmV2ZXJzdGFjay5pc3N1ZXMudjEuT2NjdXJyZW5jZRIuCgV0cmVuZBgDIAMoCzIfLmV2ZXJzdGFjay5pc3N1ZXMudjEuVHJlbmRQb2ludBI2CgxsYXRlc3RfZXZlbnQYBCABKAsyIC5ldmVyc3RhY2suaXNzdWVzLnYxLkV2ZW50RGV0YWlsEjMKC2JyZWFkY3J1bWJzGAUgAygLMh4uZXZlcnN0YWNrLmlzc3Vlcy52MS5TcGFuQ3J1bWISMgoEdGFncxgGIAMoCzIkLmV2ZXJzdGFjay5pc3N1ZXMudjEuVGFnRGlzdHJpYnV0aW9uEg0KBXVzZXJzGAcgASgDEjQKCGFjdGl2aXR5GAggAygLMiIuZXZlcnN0YWNrLmlzc3Vlcy52MS5Jc3N1ZUFjdGl2aXR5EhAKCHNlc3Npb25zGAkgASgDEhAKCGludGVydmFsGAogASgJEiAKGHByZXZpb3VzX3dpbmRvd19jb21wbGV0ZRgLIAEoCBISCgpzdGFja3RyYWNlGAwgASgJEjQKCHRpbWVsaW5lGA0gAygLMiIuZXZlcnN0YWNrLmlzc3Vlcy52MS5UaW1lbGluZUVudHJ5EhkKEXRpbWVsaW5lX2hhc19tb3JlGA4gASgIEjUKDGdpdGh1Yl9saW5rcxgPIAMoCzIfLmV2ZXJzdGFjay5pc3N1ZXMudjEuR2l0SHViTGluayLvAQoYVXBkYXRlSXNzdWVTdGF0dXNSZXF1ZXN0EhMKC2ZpbmdlcnByaW50GAEgASgJEjAKBnN0YXR1cxgCIAEoDjIgLmV2ZXJzdGFjay5pc3N1ZXMudjEuSXNzdWVTdGF0dXMSFQoIYXNzaWduZWUYAyABKAlIAIgBARI1Cgxzbm9vemVfdW50aWwYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSAGIAQESEQoJc2lnbmF0dXJlGAUgASgJEg0KBXRpdGxlGAYgASgJQgsKCV9hc3NpZ25lZUIPCg1fc25vb3plX3VudGlsIkYKGVVwZGF0ZUlzc3VlU3RhdHVzUmVzcG9uc2USKQoFaXNzdWUYASABKAsyGi5ldmVyc3RhY2suaXNzdWVzLnYxLklzc3VlIjoKFEFkZElzc3VlTGFiZWxSZXF1ZXN0EhMKC2ZpbmdlcnByaW50GAEgASgJEg0KBWxhYmVsGAIgASgJIjYKFUFkZElzc3VlTGFiZWxSZXNwb25zZRIOCgZsYWJlbHMYASADKAkSDQoFYWRkZWQYAiABKAgiPQoXUmVtb3ZlSXNzdWVMYWJlbFJlcXVlc3QSEwoLZmluZ2VycHJpbnQYASABKAkSDQoFbGFiZWwYAiABKAkiOwoYUmVtb3ZlSXNzdWVMYWJlbFJlc3BvbnNlEg4KBmxhYmVscxgBIAMoCRIPCgdyZW1vdmVkGAIgASgIIhgKFkxpc3RJc3N1ZUxhYmVsc1JlcXVlc3QiSgoXTGlzdElzc3VlTGFiZWxzUmVzcG9uc2USLwoGbGFiZWxzGAEgAygLMh8uZXZlcnN0YWNrLmlzc3Vlcy52MS5MYWJlbENvdW50IjsKFkFkZElzc3VlQ29tbWVudFJlcXVlc3QSEwoLZmluZ2VycHJpbnQYASABKAkSDAoEYm9keRgCIAEoCSJMChdBZGRJc3N1ZUNvbW1lbnRSZXNwb25zZRIxCgVlbnRyeRgBIAEoCzIiLmV2ZXJzdGFjay5pc3N1ZXMudjEuVGltZWxpbmVFbnRyeSI1ChlVcGRhdGVJc3N1ZUNvbW1lbnRSZXF1ZXN0EgoKAmlkGAEgASgJEgwKBGJvZHkYAiABKAkiTwoaVXBkYXRlSXNzdWVDb21tZW50UmVzcG9uc2USMQoFZW50cnkYASABKAsyIi5ldmVyc3RhY2suaXNzdWVzLnYxLlRpbWVsaW5lRW50cnkiJwoZRGVsZXRlSXNzdWVDb21tZW50UmVxdWVzdBIKCgJpZBgBIAEoCSJPChpEZWxldGVJc3N1ZUNvbW1lbnRSZXNwb25zZRIxCgVlbnRyeRgBIAEoCzIiLmV2ZXJzdGFjay5pc3N1ZXMudjEuVGltZWxpbmVFbnRyeSIuChtHZXRHaXRIdWJJc3N1ZUFjY2Vzc1JlcXVlc3QSDwoHcmVmcmVzaBgBIAEoCCLOAQocR2V0R2l0SHViSXNzdWVBY2Nlc3NSZXNwb25zZRI2CgZhY2Nlc3MYASABKA4yJi5ldmVyc3RhY2suaXNzdWVzLnYxLkdpdEh1Yklzc3VlQWNjZXNzEkMKDWluc3RhbGxhdGlvbnMYAiADKAsyLC5ldmVyc3RhY2suaXNzdWVzLnYxLkdpdEh1Yklzc3VlSW5zdGFsbGF0aW9uEhEKCWNhbl93cml0ZRgDIAEoCBIeChZjb25zb2xlX2xpbmtfYXZhaWxhYmxlGAQgASgIIj0KIkxpc3RHaXRIdWJJc3N1ZVJlcG9zaXRvcmllc1JlcXVlc3QSFwoPaW5zdGFsbGF0aW9uX2lkGAEgASgDInoKI0xpc3RHaXRIdWJJc3N1ZVJlcG9zaXRvcmllc1Jlc3BvbnNlEkAKDHJlcG9zaXRvcmllcxgBIAMoCzIqLmV2ZXJzdGFjay5pc3N1ZXMudjEuR2l0SHViSXNzdWVSZXBvc2l0b3J5EhEKCXRydW5jYXRlZBgCIAEoCCIwChlQcmV2aWV3R2l0SHViSXNzdWVSZXF1ZXN0EhMKC2ZpbmdlcnByaW50GAEgASgJIlkKGlByZXZpZXdHaXRIdWJJc3N1ZVJlc3BvbnNlEg0KBXRpdGxlGAEgASgJEgwKBGJvZHkYAiABKAkSHgoWY29uc29sZV9saW5rX2F2YWlsYWJsZRgDIAEoCCKRAQoYQ3JlYXRlR2l0SHViSXNzdWVSZXF1ZXN0EhMKC2ZpbmdlcnByaW50GAEgASgJEhcKD2luc3RhbGxhdGlvbl9pZBgCIAEoAxISCgpyZXBvc2l0b3J5GAMgASgJEg0KBXRpdGxlGAQgASgJEgwKBGJvZHkYBSABKAkSFgoOY29uZmlybV9wdWJsaWMYBiABKAgiSgoZQ3JlYXRlR2l0SHViSXNzdWVSZXNwb25zZRItCgRsaW5rGAEgASgLMh8uZXZlcnN0YWNrLmlzc3Vlcy52MS5HaXRIdWJMaW5rIjoKFkxpbmtHaXRIdWJJc3N1ZVJlcXVlc3QSEwoLZmluZ2VycHJpbnQYASABKAkSCwoDdXJsGAIgASgJImAKF0xpbmtHaXRIdWJJc3N1ZVJlc3BvbnNlEi0KBGxpbmsYASABKAsyHy5ldmVyc3RhY2suaXNzdWVzLnYxLkdpdEh1YkxpbmsSFgoOYWxyZWFkeV9saW5rZWQYAiABKAgiJgoYVW5saW5rR2l0SHViSXNzdWVSZXF1ZXN0EgoKAmlkGAEgASgJIhsKGVVubGlua0dpdEh1Yklzc3VlUmVzcG9uc2UifAoTRXhwbGFpbklzc3VlUmVxdWVzdBITCgtmaW5nZXJwcmludBgBIAEoCRIoCgRmcm9tGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBImCgJ0bxgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiSQoURXhwbGFpbklzc3VlUmVzcG9uc2USMQoJZGlhZ25vc2lzGAEgASgLMh4uZXZlcnN0YWNrLmlzc3Vlcy52MS5EaWFnbm9zaXMqmQEKC0lzc3VlU3RhdHVzEhwKGElTU1VFX1NUQVRVU19VTlNQRUNJRklFRBAAEhsKF0lTU1VFX1NUQVRVU19VTlJFU09MVkVEEAESGQoVSVNTVUVfU1RBVFVTX1JFU09MVkVEEAISGAoUSVNTVUVfU1RBVFVTX0lHTk9SRUQQAxIaChZJU1NVRV9TVEFUVVNfUkVHUkVTU0VEEAQqxAIKDUlzc3VlQ2F0ZWdvcnkSHgoaSVNTVUVfQ0FURUdPUllfVU5TUEVDSUZJRUQQABIdChlJU1NVRV9DQVRFR09SWV9SQVRFX0xJTUlUEAESIQodSVNTVUVfQ0FURUdPUllfQ09OVEVYVF9MRU5HVEgQAhIfChtJU1NVRV9DQVRFR09SWV9QUk9WSURFUl81WFgQAxIiCh5JU1NVRV9DQVRFR09SWV9HVUFSRFJBSUxfQkxPQ0sQBBIdChlJU1NVRV9DQVRFR09SWV9UT09MX0VSUk9SEAUSGgoWSVNTVUVfQ0FURUdPUllfVElNRU9VVBAGEhcKE0lTU1VFX0NBVEVHT1JZX0FVVEgQBxIeChpJU1NVRV9DQVRFR09SWV9QQVJTRV9FUlJPUhAIEhgKFElTU1VFX0NBVEVHT1JZX09USEVSEAkqggEKCUlzc3VlU29ydBIaChZJU1NVRV9TT1JUX1VOU1BFQ0lGSUVEEAASFQoRSVNTVUVfU09SVF9FVkVOVFMQARIUChBJU1NVRV9TT1JUX1VTRVJTEAISFQoRSVNTVUVfU09SVF9ORVdFU1QQAxIVChFJU1NVRV9TT1JUX1JFQ0VOVBAEKmcKD0RpYWdub3Npc1NvdXJjZRIgChxESUFHTk9TSVNfU09VUkNFX1VOU1BFQ0lGSUVEEAASGQoVRElBR05PU0lTX1NPVVJDRV9SVUxFEAESFwoTRElBR05PU0lTX1NPVVJDRV9BSRACKocCCgxUaW1lbGluZUtpbmQSHQoZVElNRUxJTkVfS0lORF9VTlNQRUNJRklFRBAAEhgKFFRJTUVMSU5FX0tJTkRfU1RBVFVTEAESHAoYVElNRUxJTkVfS0lORF9BU1NJR05NRU5UEAISFwoTVElNRUxJTkVfS0lORF9MQUJFTBADEhkKFVRJTUVMSU5FX0tJTkRfQ09NTUVOVBAEEhwKGFRJTUVMSU5FX0tJTkRfRklSU1RfU0VFThAFEhsKF1RJTUVMSU5FX0tJTkRfUkVHUkVTU0VEEAYSGAoUVElNRUxJTkVfS0lORF9HSVRIVUIQBxIXChNUSU1FTElORV9LSU5EX0FMRVJUEAgqcQoOR2l0SHViTGlua0tpbmQSIAocR0lUSFVCX0xJTktfS0lORF9VTlNQRUNJRklFRBAAEhoKFkdJVEhVQl9MSU5LX0tJTkRfSVNTVUUQARIhCh1HSVRIVUJfTElOS19LSU5EX1BVTExfUkVRVUVTVBACKowBCg9HaXRIdWJMaW5rU3RhdGUSIQodR0lUSFVCX0xJTktfU1RBVEVfVU5TUEVDSUZJRUQQABIaChZHSVRIVUJfTElOS19TVEFURV9PUEVOEAESHAoYR0lUSFVCX0xJTktfU1RBVEVfQ0xPU0VEEAISHAoYR0lUSFVCX0xJTktfU1RBVEVfTUVSR0VEEAMqhAIKEUdpdEh1Yklzc3VlQWNjZXNzEiMKH0dJVEhVQl9JU1NVRV9BQ0NFU1NfVU5TUEVDSUZJRUQQABIlCiFHSVRIVUJfSVNTVUVfQUNDRVNTX05PVF9JTlNUQUxMRUQQARIsCihHSVRIVUJfSVNTVUVfQUNDRVNTX0FQUF9MQUNLU19QRVJNSVNTSU9OEAISMQotR0lUSFVCX0lTU1VFX0FDQ0VTU19JTlNUQUxMQVRJT05fTk9UX0FQUFJPVkVEEAMSHQoZR0lUSFVCX0lTU1VFX0FDQ0VTU19SRUFEWRAEEiMKH0dJVEhVQl9JU1NVRV9BQ0NFU1NfVU5BVkFJTEFCTEUQBULcAQoXY29tLmV2ZXJzdGFjay5pc3N1ZXMudjFCC0lzc3Vlc1Byb3RvUAFaRmdpdGh1Yi5jb20vZXZlcnN0YWNrbGFicy9ldmVyc3RhY2svcGtnL2dycGMvZXZlcnN0YWNrL2lzc3Vlcy92MTtpc3N1ZXOiAgNFSViqAhNFdmVyc3RhY2suSXNzdWVzLlYxygITRXZlcnN0YWNrXElzc3Vlc1xWMeICH0V2ZXJzdGFja1xJc3N1ZXNcVjFcR1BCTWV0YWRhdGHqAhVFdmVyc3RhY2s6Oklzc3Vlczo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
+
+/**
+ * Describes the message everstack.issues.v1.DiagnosisAction.
+ * Use `create(DiagnosisActionSchema)` to create a new message.
+ */
+export const DiagnosisActionSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 0);
+
+/**
+ * Describes the message everstack.issues.v1.Diagnosis.
+ * Use `create(DiagnosisSchema)` to create a new message.
+ */
+export const DiagnosisSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 1);
 
 /**
  * Describes the message everstack.issues.v1.Issue.
  * Use `create(IssueSchema)` to create a new message.
  */
 export const IssueSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 0);
+  messageDesc(file_everstack_issues_v1_issues, 2);
 
 /**
  * Describes the message everstack.issues.v1.Occurrence.
  * Use `create(OccurrenceSchema)` to create a new message.
  */
 export const OccurrenceSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 1);
+  messageDesc(file_everstack_issues_v1_issues, 3);
 
 /**
  * Describes the message everstack.issues.v1.TrendPoint.
  * Use `create(TrendPointSchema)` to create a new message.
  */
 export const TrendPointSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 2);
+  messageDesc(file_everstack_issues_v1_issues, 4);
 
 /**
  * Describes the message everstack.issues.v1.EventDetail.
  * Use `create(EventDetailSchema)` to create a new message.
  */
 export const EventDetailSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 3);
+  messageDesc(file_everstack_issues_v1_issues, 5);
 
 /**
  * Describes the message everstack.issues.v1.SpanCrumb.
  * Use `create(SpanCrumbSchema)` to create a new message.
  */
 export const SpanCrumbSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 4);
+  messageDesc(file_everstack_issues_v1_issues, 6);
 
 /**
  * Describes the message everstack.issues.v1.TagValue.
  * Use `create(TagValueSchema)` to create a new message.
  */
 export const TagValueSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 5);
+  messageDesc(file_everstack_issues_v1_issues, 7);
 
 /**
  * Describes the message everstack.issues.v1.TagDistribution.
  * Use `create(TagDistributionSchema)` to create a new message.
  */
 export const TagDistributionSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 6);
+  messageDesc(file_everstack_issues_v1_issues, 8);
 
 /**
  * Describes the message everstack.issues.v1.IssueActivity.
  * Use `create(IssueActivitySchema)` to create a new message.
  */
 export const IssueActivitySchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 7);
+  messageDesc(file_everstack_issues_v1_issues, 9);
+
+/**
+ * Describes the message everstack.issues.v1.TimelineEntry.
+ * Use `create(TimelineEntrySchema)` to create a new message.
+ */
+export const TimelineEntrySchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 10);
+
+/**
+ * Describes the message everstack.issues.v1.GitHubLink.
+ * Use `create(GitHubLinkSchema)` to create a new message.
+ */
+export const GitHubLinkSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 11);
+
+/**
+ * Describes the message everstack.issues.v1.GitHubIssueInstallation.
+ * Use `create(GitHubIssueInstallationSchema)` to create a new message.
+ */
+export const GitHubIssueInstallationSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 12);
+
+/**
+ * Describes the message everstack.issues.v1.GitHubIssueRepository.
+ * Use `create(GitHubIssueRepositorySchema)` to create a new message.
+ */
+export const GitHubIssueRepositorySchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 13);
+
+/**
+ * Describes the message everstack.issues.v1.LabelCount.
+ * Use `create(LabelCountSchema)` to create a new message.
+ */
+export const LabelCountSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 14);
 
 /**
  * Describes the message everstack.issues.v1.ListIssuesRequest.
  * Use `create(ListIssuesRequestSchema)` to create a new message.
  */
 export const ListIssuesRequestSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 8);
+  messageDesc(file_everstack_issues_v1_issues, 15);
 
 /**
  * Describes the message everstack.issues.v1.ListIssuesResponse.
  * Use `create(ListIssuesResponseSchema)` to create a new message.
  */
 export const ListIssuesResponseSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 9);
+  messageDesc(file_everstack_issues_v1_issues, 16);
+
+/**
+ * Describes the message everstack.issues.v1.IssueSummary.
+ * Use `create(IssueSummarySchema)` to create a new message.
+ */
+export const IssueSummarySchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 17);
+
+/**
+ * Describes the message everstack.issues.v1.IssueStatusCounts.
+ * Use `create(IssueStatusCountsSchema)` to create a new message.
+ */
+export const IssueStatusCountsSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 18);
 
 /**
  * Describes the message everstack.issues.v1.GetIssueRequest.
  * Use `create(GetIssueRequestSchema)` to create a new message.
  */
 export const GetIssueRequestSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 10);
+  messageDesc(file_everstack_issues_v1_issues, 19);
 
 /**
  * Describes the message everstack.issues.v1.GetIssueResponse.
  * Use `create(GetIssueResponseSchema)` to create a new message.
  */
 export const GetIssueResponseSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 11);
+  messageDesc(file_everstack_issues_v1_issues, 20);
 
 /**
  * Describes the message everstack.issues.v1.UpdateIssueStatusRequest.
  * Use `create(UpdateIssueStatusRequestSchema)` to create a new message.
  */
 export const UpdateIssueStatusRequestSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 12);
+  messageDesc(file_everstack_issues_v1_issues, 21);
 
 /**
  * Describes the message everstack.issues.v1.UpdateIssueStatusResponse.
  * Use `create(UpdateIssueStatusResponseSchema)` to create a new message.
  */
 export const UpdateIssueStatusResponseSchema = /*@__PURE__*/
-  messageDesc(file_everstack_issues_v1_issues, 13);
+  messageDesc(file_everstack_issues_v1_issues, 22);
+
+/**
+ * Describes the message everstack.issues.v1.AddIssueLabelRequest.
+ * Use `create(AddIssueLabelRequestSchema)` to create a new message.
+ */
+export const AddIssueLabelRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 23);
+
+/**
+ * Describes the message everstack.issues.v1.AddIssueLabelResponse.
+ * Use `create(AddIssueLabelResponseSchema)` to create a new message.
+ */
+export const AddIssueLabelResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 24);
+
+/**
+ * Describes the message everstack.issues.v1.RemoveIssueLabelRequest.
+ * Use `create(RemoveIssueLabelRequestSchema)` to create a new message.
+ */
+export const RemoveIssueLabelRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 25);
+
+/**
+ * Describes the message everstack.issues.v1.RemoveIssueLabelResponse.
+ * Use `create(RemoveIssueLabelResponseSchema)` to create a new message.
+ */
+export const RemoveIssueLabelResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 26);
+
+/**
+ * Describes the message everstack.issues.v1.ListIssueLabelsRequest.
+ * Use `create(ListIssueLabelsRequestSchema)` to create a new message.
+ */
+export const ListIssueLabelsRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 27);
+
+/**
+ * Describes the message everstack.issues.v1.ListIssueLabelsResponse.
+ * Use `create(ListIssueLabelsResponseSchema)` to create a new message.
+ */
+export const ListIssueLabelsResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 28);
+
+/**
+ * Describes the message everstack.issues.v1.AddIssueCommentRequest.
+ * Use `create(AddIssueCommentRequestSchema)` to create a new message.
+ */
+export const AddIssueCommentRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 29);
+
+/**
+ * Describes the message everstack.issues.v1.AddIssueCommentResponse.
+ * Use `create(AddIssueCommentResponseSchema)` to create a new message.
+ */
+export const AddIssueCommentResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 30);
+
+/**
+ * Describes the message everstack.issues.v1.UpdateIssueCommentRequest.
+ * Use `create(UpdateIssueCommentRequestSchema)` to create a new message.
+ */
+export const UpdateIssueCommentRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 31);
+
+/**
+ * Describes the message everstack.issues.v1.UpdateIssueCommentResponse.
+ * Use `create(UpdateIssueCommentResponseSchema)` to create a new message.
+ */
+export const UpdateIssueCommentResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 32);
+
+/**
+ * Describes the message everstack.issues.v1.DeleteIssueCommentRequest.
+ * Use `create(DeleteIssueCommentRequestSchema)` to create a new message.
+ */
+export const DeleteIssueCommentRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 33);
+
+/**
+ * Describes the message everstack.issues.v1.DeleteIssueCommentResponse.
+ * Use `create(DeleteIssueCommentResponseSchema)` to create a new message.
+ */
+export const DeleteIssueCommentResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 34);
+
+/**
+ * Describes the message everstack.issues.v1.GetGitHubIssueAccessRequest.
+ * Use `create(GetGitHubIssueAccessRequestSchema)` to create a new message.
+ */
+export const GetGitHubIssueAccessRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 35);
+
+/**
+ * Describes the message everstack.issues.v1.GetGitHubIssueAccessResponse.
+ * Use `create(GetGitHubIssueAccessResponseSchema)` to create a new message.
+ */
+export const GetGitHubIssueAccessResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 36);
+
+/**
+ * Describes the message everstack.issues.v1.ListGitHubIssueRepositoriesRequest.
+ * Use `create(ListGitHubIssueRepositoriesRequestSchema)` to create a new message.
+ */
+export const ListGitHubIssueRepositoriesRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 37);
+
+/**
+ * Describes the message everstack.issues.v1.ListGitHubIssueRepositoriesResponse.
+ * Use `create(ListGitHubIssueRepositoriesResponseSchema)` to create a new message.
+ */
+export const ListGitHubIssueRepositoriesResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 38);
+
+/**
+ * Describes the message everstack.issues.v1.PreviewGitHubIssueRequest.
+ * Use `create(PreviewGitHubIssueRequestSchema)` to create a new message.
+ */
+export const PreviewGitHubIssueRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 39);
+
+/**
+ * Describes the message everstack.issues.v1.PreviewGitHubIssueResponse.
+ * Use `create(PreviewGitHubIssueResponseSchema)` to create a new message.
+ */
+export const PreviewGitHubIssueResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 40);
+
+/**
+ * Describes the message everstack.issues.v1.CreateGitHubIssueRequest.
+ * Use `create(CreateGitHubIssueRequestSchema)` to create a new message.
+ */
+export const CreateGitHubIssueRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 41);
+
+/**
+ * Describes the message everstack.issues.v1.CreateGitHubIssueResponse.
+ * Use `create(CreateGitHubIssueResponseSchema)` to create a new message.
+ */
+export const CreateGitHubIssueResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 42);
+
+/**
+ * Describes the message everstack.issues.v1.LinkGitHubIssueRequest.
+ * Use `create(LinkGitHubIssueRequestSchema)` to create a new message.
+ */
+export const LinkGitHubIssueRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 43);
+
+/**
+ * Describes the message everstack.issues.v1.LinkGitHubIssueResponse.
+ * Use `create(LinkGitHubIssueResponseSchema)` to create a new message.
+ */
+export const LinkGitHubIssueResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 44);
+
+/**
+ * Describes the message everstack.issues.v1.UnlinkGitHubIssueRequest.
+ * Use `create(UnlinkGitHubIssueRequestSchema)` to create a new message.
+ */
+export const UnlinkGitHubIssueRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 45);
+
+/**
+ * Describes the message everstack.issues.v1.UnlinkGitHubIssueResponse.
+ * Use `create(UnlinkGitHubIssueResponseSchema)` to create a new message.
+ */
+export const UnlinkGitHubIssueResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 46);
+
+/**
+ * Describes the message everstack.issues.v1.ExplainIssueRequest.
+ * Use `create(ExplainIssueRequestSchema)` to create a new message.
+ */
+export const ExplainIssueRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 47);
+
+/**
+ * Describes the message everstack.issues.v1.ExplainIssueResponse.
+ * Use `create(ExplainIssueResponseSchema)` to create a new message.
+ */
+export const ExplainIssueResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_issues_v1_issues, 48);
 
 /**
  * Describes the enum everstack.issues.v1.IssueStatus.
@@ -136,4 +381,86 @@ export const IssueCategorySchema = /*@__PURE__*/
  */
 export const IssueCategory = /*@__PURE__*/
   tsEnum(IssueCategorySchema);
+
+/**
+ * Describes the enum everstack.issues.v1.IssueSort.
+ */
+export const IssueSortSchema = /*@__PURE__*/
+  enumDesc(file_everstack_issues_v1_issues, 2);
+
+/**
+ * IssueSort orders the issue list.
+ *
+ * @generated from enum everstack.issues.v1.IssueSort
+ */
+export const IssueSort = /*@__PURE__*/
+  tsEnum(IssueSortSchema);
+
+/**
+ * Describes the enum everstack.issues.v1.DiagnosisSource.
+ */
+export const DiagnosisSourceSchema = /*@__PURE__*/
+  enumDesc(file_everstack_issues_v1_issues, 3);
+
+/**
+ * @generated from enum everstack.issues.v1.DiagnosisSource
+ */
+export const DiagnosisSource = /*@__PURE__*/
+  tsEnum(DiagnosisSourceSchema);
+
+/**
+ * Describes the enum everstack.issues.v1.TimelineKind.
+ */
+export const TimelineKindSchema = /*@__PURE__*/
+  enumDesc(file_everstack_issues_v1_issues, 4);
+
+/**
+ * TimelineKind is what a timeline entry records.
+ *
+ * @generated from enum everstack.issues.v1.TimelineKind
+ */
+export const TimelineKind = /*@__PURE__*/
+  tsEnum(TimelineKindSchema);
+
+/**
+ * Describes the enum everstack.issues.v1.GitHubLinkKind.
+ */
+export const GitHubLinkKindSchema = /*@__PURE__*/
+  enumDesc(file_everstack_issues_v1_issues, 5);
+
+/**
+ * GitHubLinkKind is what a link points at.
+ *
+ * @generated from enum everstack.issues.v1.GitHubLinkKind
+ */
+export const GitHubLinkKind = /*@__PURE__*/
+  tsEnum(GitHubLinkKindSchema);
+
+/**
+ * Describes the enum everstack.issues.v1.GitHubLinkState.
+ */
+export const GitHubLinkStateSchema = /*@__PURE__*/
+  enumDesc(file_everstack_issues_v1_issues, 6);
+
+/**
+ * GitHubLinkState is the linked item's state as GitHub last reported it.
+ *
+ * @generated from enum everstack.issues.v1.GitHubLinkState
+ */
+export const GitHubLinkState = /*@__PURE__*/
+  tsEnum(GitHubLinkStateSchema);
+
+/**
+ * Describes the enum everstack.issues.v1.GitHubIssueAccess.
+ */
+export const GitHubIssueAccessSchema = /*@__PURE__*/
+  enumDesc(file_everstack_issues_v1_issues, 7);
+
+/**
+ * GitHubIssueAccess is whether the workspace can create GitHub issues.
+ *
+ * @generated from enum everstack.issues.v1.GitHubIssueAccess
+ */
+export const GitHubIssueAccess = /*@__PURE__*/
+  tsEnum(GitHubIssueAccessSchema);
 

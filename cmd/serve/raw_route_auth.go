@@ -23,11 +23,11 @@ import (
 // untouched, so an API key sent as a Bearer is not re-read as a device token.
 // Anything that is not a candidate device token also passes through, to be
 // refused by next.
-func withRawDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, db *sqlx.DB) http.Handler {
+func withRawDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, db, policyDB *sqlx.DB) http.Handler {
 	if tokens == nil || db == nil {
 		return next
 	}
-	device := openaiapi.WithDeviceTokenAuth(next, tokens, db)
+	device := openaiapi.WithDeviceTokenAuth(next, tokens, db, policyDB)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if contextkeys.HasVerifiedTenantPrincipal(r.Context()) {
 			next.ServeHTTP(w, r)

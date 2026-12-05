@@ -17,6 +17,7 @@ import {
   applyTrialRefusal,
   FIRST_KEY_TITLE,
   isRunningLow,
+  neverOffered,
   ownKeyChip,
   runningLowLine,
   trialRefusalFromCode,
@@ -25,6 +26,7 @@ import {
   type ModelTrial,
   type TrialUpdate,
 } from '@/lib/model-trial'
+import { reportFirstResponse } from '@/lib/onboarding-events'
 import type { OnboardingPath } from '@/stores/onboarding-store'
 import { AddKeyCard, type AddedKey } from './add-key-card'
 import { gatewayBase } from './shared'
@@ -160,7 +162,7 @@ export function InlineFirstRequest({
   // requests cannot serve the next message, or a plain first step when
   // there were none.
   const keyTitle =
-    trial && trial.state !== 'active'
+    trial && trial.state !== 'active' && !neverOffered(trial)
       ? addKeyCopy(trial.state, trial).title
       : FIRST_KEY_TITLE
 
@@ -265,6 +267,7 @@ export function InlineFirstRequest({
             }
           : { role: 'error', failure: result },
       ])
+      if (result.ok) reportFirstResponse(onTrial)
       // Keep the free-request state honest: a refusal moves it at once (so
       // the status line agrees with the card), the header gives the exact
       // count, and without either the caller re-reads it.

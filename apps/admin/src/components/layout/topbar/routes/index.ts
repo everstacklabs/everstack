@@ -7,13 +7,13 @@ import {
   SettingsSSHKeysActions,
   SettingsMembersActions,
   SettingsGeneralActions,
+  SettingsGatewayActions,
 } from './settings'
 import { StorageActions } from './storage'
 import {
   ObservabilityLogsActions,
   ObservabilityTracesActions,
   ObservabilityIssuesActions,
-  ObservabilityIssueDetailActions,
   ObservabilityMetricsActions,
   ObservabilityOutcomesActions,
   ObservabilitySessionsActions,
@@ -80,7 +80,6 @@ export const routeActions: RouteActions = {
     '/logs': ObservabilityLogsActions,
     '/traces': ObservabilityTracesActions,
     '/issues': ObservabilityIssuesActions,
-    '/issues/*': ObservabilityIssueDetailActions,
     '/metrics': ObservabilityMetricsActions,
     '/outcomes': ObservabilityOutcomesActions,
     '/alerts': ObservabilityAlertsActions,
@@ -90,6 +89,7 @@ export const routeActions: RouteActions = {
   },
   '/settings': {
     '/general': SettingsGeneralActions,
+    '/gateway': SettingsGatewayActions,
     '/events': SettingsEventsActions,
     '/billing': SettingsBillingActions,
     '/integrations': IntegrationsActions,

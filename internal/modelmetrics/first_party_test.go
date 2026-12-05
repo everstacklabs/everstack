@@ -64,11 +64,12 @@ func reportFor(t *testing.T, repo Repository, config Config) Report {
 
 // Without an operator-configured first-party list the carve-out must stay
 // inert even though ExternalTenantCount is zero-valued. A repository that does
-// not populate the column must not accidentally publish everything.
+// not populate the column must not accidentally publish everything once an
+// operator has raised the floor above its default of one call.
 func TestFirstPartyCarveOutIsInertByDefault(t *testing.T) {
 	t.Parallel()
 
-	report := reportFor(t, &capturingRepository{report: singleBucket(1, 0, 3)}, Config{})
+	report := reportFor(t, &capturingRepository{report: singleBucket(1, 0, 3)}, Config{MinimumTenants: 5, MinimumRequests: 100})
 
 	if report.Status != StatusInsufficientData {
 		t.Fatalf("status = %q, want %q", report.Status, StatusInsufficientData)
@@ -85,11 +86,12 @@ func TestFirstPartyCarveOutIsInertByDefault(t *testing.T) {
 }
 
 // A bucket whose contributing tenants are all first-party is self-disclosure
-// and publishes below the floor.
+// and publishes below an operator-raised floor.
 func TestFirstPartyOnlyBucketBypassesFloor(t *testing.T) {
 	t.Parallel()
 
 	report := reportFor(t, &capturingRepository{report: singleBucket(1, 0, 3)}, Config{
+		MinimumTenants: 5, MinimumRequests: 100,
 		FirstPartyTenants: []string{"8515093e-16b3-43fe-80eb-e742815391aa"},
 	})
 
@@ -114,6 +116,7 @@ func TestMixedBucketStillRequiresFloor(t *testing.T) {
 	t.Parallel()
 
 	report := reportFor(t, &capturingRepository{report: singleBucket(2, 1, 3)}, Config{
+		MinimumTenants: 5, MinimumRequests: 100,
 		FirstPartyTenants: []string{"8515093e-16b3-43fe-80eb-e742815391aa"},
 	})
 

@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as VerifyMagicLinkRouteImport } from './routes/verify-magic-link'
+import { Route as StartRouteImport } from './routes/start'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ChatRouteImport } from './routes/chat'
@@ -76,7 +77,7 @@ import { Route as DeploymentsSandboxesIndexRouteImport } from './routes/deployme
 import { Route as DeploymentsMemoryIndexRouteImport } from './routes/deployments/memory/index'
 import { Route as DeploymentsAgentsIndexRouteImport } from './routes/deployments/agents/index'
 import { Route as ObservabilityUsersUserIdRouteImport } from './routes/observability/users_.$userId'
-import { Route as ObservabilityTracesCompareRouteImport } from './routes/observability/traces.compare'
+import { Route as ObservabilityTracesCompareRouteImport } from './routes/observability/traces_.compare'
 import { Route as ObservabilitySessionsSessionIdRouteImport } from './routes/observability/sessions_.$sessionId'
 import { Route as ObservabilityIssuesIssueIdRouteImport } from './routes/observability/issues_.$issueId'
 import { Route as EvaluationsScoreConfigsNewRouteImport } from './routes/evaluations/score-configs_.new'
@@ -114,6 +115,11 @@ import { Route as DeploymentsAgentsAgentIdA2aRouteImport } from './routes/deploy
 const VerifyMagicLinkRoute = VerifyMagicLinkRouteImport.update({
   id: '/verify-magic-link',
   path: '/verify-magic-link',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StartRoute = StartRouteImport.update({
+  id: '/start',
+  path: '/start',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RegisterRoute = RegisterRouteImport.update({
@@ -455,9 +461,9 @@ const ObservabilityUsersUserIdRoute =
   } as any)
 const ObservabilityTracesCompareRoute =
   ObservabilityTracesCompareRouteImport.update({
-    id: '/compare',
-    path: '/compare',
-    getParentRoute: () => ObservabilityTracesRoute,
+    id: '/observability/traces_/compare',
+    path: '/observability/traces/compare',
+    getParentRoute: () => rootRouteImport,
   } as any)
 const ObservabilitySessionsSessionIdRoute =
   ObservabilitySessionsSessionIdRouteImport.update({
@@ -658,6 +664,7 @@ export interface FileRoutesByFullPath {
   '/chat': typeof ChatRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/start': typeof StartRoute
   '/verify-magic-link': typeof VerifyMagicLinkRoute
   '/account/profile': typeof AccountProfileRoute
   '/demo/tanstack-query': typeof DemoTanstackQueryRoute
@@ -692,7 +699,7 @@ export interface FileRoutesByFullPath {
   '/observability/outcomes': typeof ObservabilityOutcomesRoute
   '/observability/saved-queries': typeof ObservabilitySavedQueriesRoute
   '/observability/sessions': typeof ObservabilitySessionsRoute
-  '/observability/traces': typeof ObservabilityTracesRouteWithChildren
+  '/observability/traces': typeof ObservabilityTracesRoute
   '/observability/users': typeof ObservabilityUsersRoute
   '/settings/billing': typeof SettingsBillingRoute
   '/settings/catalog': typeof SettingsCatalogRoute
@@ -761,6 +768,7 @@ export interface FileRoutesByTo {
   '/chat': typeof ChatRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/start': typeof StartRoute
   '/verify-magic-link': typeof VerifyMagicLinkRoute
   '/account/profile': typeof AccountProfileRoute
   '/demo/tanstack-query': typeof DemoTanstackQueryRoute
@@ -791,7 +799,7 @@ export interface FileRoutesByTo {
   '/observability/outcomes': typeof ObservabilityOutcomesRoute
   '/observability/saved-queries': typeof ObservabilitySavedQueriesRoute
   '/observability/sessions': typeof ObservabilitySessionsRoute
-  '/observability/traces': typeof ObservabilityTracesRouteWithChildren
+  '/observability/traces': typeof ObservabilityTracesRoute
   '/observability/users': typeof ObservabilityUsersRoute
   '/settings/billing': typeof SettingsBillingRoute
   '/settings/catalog': typeof SettingsCatalogRoute
@@ -860,6 +868,7 @@ export interface FileRoutesById {
   '/chat': typeof ChatRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/start': typeof StartRoute
   '/verify-magic-link': typeof VerifyMagicLinkRoute
   '/account/profile': typeof AccountProfileRoute
   '/demo/tanstack-query': typeof DemoTanstackQueryRoute
@@ -894,7 +903,7 @@ export interface FileRoutesById {
   '/observability/outcomes': typeof ObservabilityOutcomesRoute
   '/observability/saved-queries': typeof ObservabilitySavedQueriesRoute
   '/observability/sessions': typeof ObservabilitySessionsRoute
-  '/observability/traces': typeof ObservabilityTracesRouteWithChildren
+  '/observability/traces': typeof ObservabilityTracesRoute
   '/observability/users': typeof ObservabilityUsersRoute
   '/settings/billing': typeof SettingsBillingRoute
   '/settings/catalog': typeof SettingsCatalogRoute
@@ -934,7 +943,7 @@ export interface FileRoutesById {
   '/evaluations/score-configs_/new': typeof EvaluationsScoreConfigsNewRoute
   '/observability/issues_/$issueId': typeof ObservabilityIssuesIssueIdRoute
   '/observability/sessions_/$sessionId': typeof ObservabilitySessionsSessionIdRoute
-  '/observability/traces/compare': typeof ObservabilityTracesCompareRoute
+  '/observability/traces_/compare': typeof ObservabilityTracesCompareRoute
   '/observability/users_/$userId': typeof ObservabilityUsersUserIdRoute
   '/deployments/agents/': typeof DeploymentsAgentsIndexRoute
   '/deployments/memory/': typeof DeploymentsMemoryIndexRoute
@@ -965,6 +974,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/login'
     | '/register'
+    | '/start'
     | '/verify-magic-link'
     | '/account/profile'
     | '/demo/tanstack-query'
@@ -1068,6 +1078,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/login'
     | '/register'
+    | '/start'
     | '/verify-magic-link'
     | '/account/profile'
     | '/demo/tanstack-query'
@@ -1166,6 +1177,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/login'
     | '/register'
+    | '/start'
     | '/verify-magic-link'
     | '/account/profile'
     | '/demo/tanstack-query'
@@ -1240,7 +1252,7 @@ export interface FileRouteTypes {
     | '/evaluations/score-configs_/new'
     | '/observability/issues_/$issueId'
     | '/observability/sessions_/$sessionId'
-    | '/observability/traces/compare'
+    | '/observability/traces_/compare'
     | '/observability/users_/$userId'
     | '/deployments/agents/'
     | '/deployments/memory/'
@@ -1270,6 +1282,7 @@ export interface RootRouteChildren {
   ChatRoute: typeof ChatRoute
   LoginRoute: typeof LoginRoute
   RegisterRoute: typeof RegisterRoute
+  StartRoute: typeof StartRoute
   VerifyMagicLinkRoute: typeof VerifyMagicLinkRoute
   AccountProfileRoute: typeof AccountProfileRoute
   DemoTanstackQueryRoute: typeof DemoTanstackQueryRoute
@@ -1304,7 +1317,7 @@ export interface RootRouteChildren {
   ObservabilityOutcomesRoute: typeof ObservabilityOutcomesRoute
   ObservabilitySavedQueriesRoute: typeof ObservabilitySavedQueriesRoute
   ObservabilitySessionsRoute: typeof ObservabilitySessionsRoute
-  ObservabilityTracesRoute: typeof ObservabilityTracesRouteWithChildren
+  ObservabilityTracesRoute: typeof ObservabilityTracesRoute
   ObservabilityUsersRoute: typeof ObservabilityUsersRoute
   SettingsBillingRoute: typeof SettingsBillingRoute
   SettingsCatalogRoute: typeof SettingsCatalogRoute
@@ -1337,6 +1350,7 @@ export interface RootRouteChildren {
   EvaluationsScoreConfigsNewRoute: typeof EvaluationsScoreConfigsNewRoute
   ObservabilityIssuesIssueIdRoute: typeof ObservabilityIssuesIssueIdRoute
   ObservabilitySessionsSessionIdRoute: typeof ObservabilitySessionsSessionIdRoute
+  ObservabilityTracesCompareRoute: typeof ObservabilityTracesCompareRoute
   ObservabilityUsersUserIdRoute: typeof ObservabilityUsersUserIdRoute
   DeploymentsTroopersIndexRoute: typeof DeploymentsTroopersIndexRoute
   VaultApiKeysIndexRoute: typeof VaultApiKeysIndexRoute
@@ -1352,6 +1366,13 @@ declare module '@tanstack/react-router' {
       path: '/verify-magic-link'
       fullPath: '/verify-magic-link'
       preLoaderRoute: typeof VerifyMagicLinkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/start': {
+      id: '/start'
+      path: '/start'
+      fullPath: '/start'
+      preLoaderRoute: typeof StartRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/register': {
@@ -1816,12 +1837,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ObservabilityUsersUserIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/observability/traces/compare': {
-      id: '/observability/traces/compare'
-      path: '/compare'
+    '/observability/traces_/compare': {
+      id: '/observability/traces_/compare'
+      path: '/observability/traces/compare'
       fullPath: '/observability/traces/compare'
       preLoaderRoute: typeof ObservabilityTracesCompareRouteImport
-      parentRoute: typeof ObservabilityTracesRoute
+      parentRoute: typeof rootRouteImport
     }
     '/observability/sessions_/$sessionId': {
       id: '/observability/sessions_/$sessionId'
@@ -2158,22 +2179,12 @@ const DeploymentsStudioRouteChildren: DeploymentsStudioRouteChildren = {
 const DeploymentsStudioRouteWithChildren =
   DeploymentsStudioRoute._addFileChildren(DeploymentsStudioRouteChildren)
 
-interface ObservabilityTracesRouteChildren {
-  ObservabilityTracesCompareRoute: typeof ObservabilityTracesCompareRoute
-}
-
-const ObservabilityTracesRouteChildren: ObservabilityTracesRouteChildren = {
-  ObservabilityTracesCompareRoute: ObservabilityTracesCompareRoute,
-}
-
-const ObservabilityTracesRouteWithChildren =
-  ObservabilityTracesRoute._addFileChildren(ObservabilityTracesRouteChildren)
-
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ChatRoute: ChatRoute,
   LoginRoute: LoginRoute,
   RegisterRoute: RegisterRoute,
+  StartRoute: StartRoute,
   VerifyMagicLinkRoute: VerifyMagicLinkRoute,
   AccountProfileRoute: AccountProfileRoute,
   DemoTanstackQueryRoute: DemoTanstackQueryRoute,
@@ -2208,7 +2219,7 @@ const rootRouteChildren: RootRouteChildren = {
   ObservabilityOutcomesRoute: ObservabilityOutcomesRoute,
   ObservabilitySavedQueriesRoute: ObservabilitySavedQueriesRoute,
   ObservabilitySessionsRoute: ObservabilitySessionsRoute,
-  ObservabilityTracesRoute: ObservabilityTracesRouteWithChildren,
+  ObservabilityTracesRoute: ObservabilityTracesRoute,
   ObservabilityUsersRoute: ObservabilityUsersRoute,
   SettingsBillingRoute: SettingsBillingRoute,
   SettingsCatalogRoute: SettingsCatalogRoute,
@@ -2243,6 +2254,7 @@ const rootRouteChildren: RootRouteChildren = {
   EvaluationsScoreConfigsNewRoute: EvaluationsScoreConfigsNewRoute,
   ObservabilityIssuesIssueIdRoute: ObservabilityIssuesIssueIdRoute,
   ObservabilitySessionsSessionIdRoute: ObservabilitySessionsSessionIdRoute,
+  ObservabilityTracesCompareRoute: ObservabilityTracesCompareRoute,
   ObservabilityUsersUserIdRoute: ObservabilityUsersUserIdRoute,
   DeploymentsTroopersIndexRoute: DeploymentsTroopersIndexRoute,
   VaultApiKeysIndexRoute: VaultApiKeysIndexRoute,

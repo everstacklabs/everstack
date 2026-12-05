@@ -68,7 +68,7 @@ func liveReply(names ...string) gw.ChatCompletionResponse {
 }
 func TestLiveProcessorToolOwnership(t *testing.T) {
 	const tenant = "a1111111-1111-4111-8111-111111111111"
-	const query = `SELECT \* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
+	const query = `SELECT .* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
 	for _, mode := range []string{"client", "registered", "mixed", "missing tenant", "other tenant"} {
 		t.Run(mode, func(t *testing.T) {
 			db, mock, err := sqlmock.New()

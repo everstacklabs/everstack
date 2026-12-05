@@ -83,7 +83,7 @@ func newExchangeTestEnv(t *testing.T, managed bool) *exchangeTestEnv {
 	svc := service.NewSelfHostedAuthService(cfg,
 		repository.NewUserRepository(xdb),
 		repository.NewSessionRepository(xdb),
-		nil, nil, nil,
+		nil, repository.NewInvitationRepository(xdb), nil,
 		repository.NewOrganizationRepository(xdb),
 		repository.NewAuthConfigRepository(xdb),
 	)

@@ -45,11 +45,111 @@
         }
       }
     },
+    "v1AccessBinding": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Empty means all members."
+        },
+        "userName": {
+          "type": "string"
+        },
+        "userEmail": {
+          "type": "string"
+        },
+        "roleId": {
+          "type": "string"
+        },
+        "builtinRole": {
+          "type": "string"
+        },
+        "roleName": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Empty means all workspaces, including future ones."
+        },
+        "workspaceName": {
+          "type": "string"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string"
+        }
+      }
+    },
+    "v1AccessExclusion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "userName": {
+          "type": "string"
+        },
+        "userEmail": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Empty means every workspace."
+        },
+        "workspaceName": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
     "v1AddWorkspaceMemberResponse": {
       "type": "object",
       "properties": {
         "member": {
           "$ref": "#/definitions/v1WorkspaceMember"
+        }
+      }
+    },
+    "v1AuditEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "actorUserId": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "targetType": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        },
+        "detailJson": {
+          "type": "string",
+          "description": "Before and after, never secrets."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     },
@@ -78,6 +178,14 @@
         }
       }
     },
+    "v1CreateRoleResponse": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "#/definitions/v1Role"
+        }
+      }
+    },
     "v1CreateWorkspaceResponse": {
       "type": "object",
       "properties": {
@@ -86,7 +194,32 @@
         }
       }
     },
+    "v1DataPolicy": {
+      "type": "object",
+      "properties": {
+        "gatewayStorage": {
+          "$ref": "#/definitions/v1GatewayStorage"
+        },
+        "version": {
+          "type": "string",
+          "format": "int64",
+          "description": "Version of this scope's policy, for compare-and-swap. 0 if never set."
+        }
+      },
+      "description": "DataPolicy is the data policy of one scope: an organization, or one\ninstance. It is shared by the organization API (auth service) and the\ninstance API (gateway) so that both describe a policy the same way.\n\nWriters name the parts they are changing in an update mask. A client that\nonly knows some parts therefore never clears the parts it does not know."
+    },
+    "v1DeleteOrganizationIdentityConnectionResponse": {
+      "type": "object"
+    },
     "v1DeleteOrganizationResponse": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean"
+        }
+      }
+    },
+    "v1DeleteRoleResponse": {
       "type": "object",
       "properties": {
         "success": {
@@ -99,6 +232,49 @@
       "properties": {
         "success": {
           "type": "boolean"
+        }
+      }
+    },
+    "v1ExcludeFromDefaultResponse": {
+      "type": "object",
+      "properties": {
+        "exclusion": {
+          "$ref": "#/definitions/v1AccessExclusion"
+        }
+      }
+    },
+    "v1GatewayStorage": {
+      "type": "object",
+      "properties": {
+        "zeroDataRetention": {
+          "type": "boolean",
+          "description": "When true the gateway stores no customer content: caches, events, traces\nand content-bearing APIs are bypassed or refused."
+        }
+      },
+      "description": "GatewayStorage controls what the gateway itself stores."
+    },
+    "v1GetMyAccessResponse": {
+      "type": "object",
+      "properties": {
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1WorkspaceAccess"
+          }
+        }
+      }
+    },
+    "v1GetOrganizationDataPolicyResponse": {
+      "type": "object",
+      "properties": {
+        "policy": {
+          "$ref": "#/definitions/v1DataPolicy",
+          "description": "The organization's own policy. Every instance of the organization\ninherits it and can only tighten it."
+        },
+        "canManage": {
+          "type": "boolean",
+          "description": "True when the caller may change the policy (organization owners only)."
         }
       }
     },
@@ -136,6 +312,18 @@
         }
       }
     },
+    "v1GrantAccessResponse": {
+      "type": "object",
+      "properties": {
+        "bindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1AccessBinding"
+          }
+        }
+      }
+    },
     "v1InviteMemberResponse": {
       "type": "object",
       "properties": {
@@ -143,6 +331,44 @@
           "type": "string"
         },
         "invitationUrl": {
+          "type": "string"
+        }
+      }
+    },
+    "v1ListAccessResponse": {
+      "type": "object",
+      "properties": {
+        "bindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1AccessBinding"
+          }
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1AccessExclusion"
+          }
+        },
+        "nextPageToken": {
+          "type": "string"
+        }
+      },
+      "description": "One cursor pages bindings and exclusions together, newest first."
+    },
+    "v1ListAuditEventsResponse": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1AuditEvent"
+          }
+        },
+        "nextPageToken": {
           "type": "string"
         }
       }
@@ -179,6 +405,18 @@
           "items": {
             "type": "object",
             "$ref": "#/definitions/v1OrganizationWithRole"
+          }
+        }
+      }
+    },
+    "v1ListRolesResponse": {
+      "type": "object",
+      "properties": {
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Role"
           }
         }
       }
@@ -275,9 +513,33 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "clientId": {
+          "type": "string"
+        },
+        "clientSecretConfigured": {
+          "type": "boolean"
+        },
+        "callbackUrl": {
+          "type": "string"
+        },
+        "verificationToken": {
+          "type": "string"
+        },
+        "domainsVerified": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "sessionVerified": {
+          "type": "boolean"
         }
       },
-      "description": "This is intentionally a bounded organization-facing view. Issuer URLs,\nclient IDs, provider IDs, and secrets remain in the Operations control plane."
+      "description": "Organization administrators can configure their own connection. Secrets are write-only."
     },
     "v1OrganizationIdentityEnforcementMode": {
       "type": "string",
@@ -353,6 +615,14 @@
         }
       }
     },
+    "v1RemoveExclusionResponse": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean"
+        }
+      }
+    },
     "v1RemoveMemberResponse": {
       "type": "object",
       "properties": {
@@ -369,11 +639,74 @@
         }
       }
     },
+    "v1RevokeAccessResponse": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean"
+        }
+      }
+    },
+    "v1Role": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Built-in ids use \"builtin:\u003ckey\u003e\"."
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "builtin": {
+          "type": "boolean"
+        },
+        "builtinKey": {
+          "type": "string"
+        }
+      },
+      "description": "Role is a fixed built-in or an organization-owned custom role."
+    },
+    "v1SaveOrganizationIdentityConnectionResponse": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "v1SetDefaultAccessResponse": {
+      "type": "object",
+      "properties": {
+        "binding": {
+          "$ref": "#/definitions/v1AccessBinding"
+        }
+      }
+    },
     "v1UpdateMemberRoleResponse": {
       "type": "object",
       "properties": {
         "member": {
           "$ref": "#/definitions/v1OrganizationMember"
+        }
+      }
+    },
+    "v1UpdateOrganizationDataPolicyResponse": {
+      "type": "object",
+      "properties": {
+        "policy": {
+          "$ref": "#/definitions/v1DataPolicy"
+        },
+        "canManage": {
+          "type": "boolean"
         }
       }
     },
@@ -393,6 +726,14 @@
         }
       }
     },
+    "v1UpdateRoleResponse": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "#/definitions/v1Role"
+        }
+      }
+    },
     "v1UpdateWorkspaceMemberRoleResponse": {
       "type": "object",
       "properties": {
@@ -408,6 +749,9 @@
           "$ref": "#/definitions/v1Workspace"
         }
       }
+    },
+    "v1VerifyOrganizationIdentityConnectionResponse": {
+      "type": "object"
     },
     "v1Workspace": {
       "type": "object",
@@ -440,6 +784,27 @@
         }
       },
       "title": "Workspace represents a workspace within an organization"
+    },
+    "v1WorkspaceAccess": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "workspaceName": {
+          "type": "string"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "entered": {
+          "type": "boolean",
+          "description": "True exactly when permissions is non-empty."
+        }
+      }
     },
     "v1WorkspaceEnvironment": {
       "type": "string",

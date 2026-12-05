@@ -13,7 +13,7 @@ interface EverstackLogoProps
 
 const logoDimensions = {
   mark: {
-    sm: { width: 23, height: 24 },
+    sm: { width: 19, height: 20 },
     md: { width: 30, height: 32 },
     lg: { width: 38, height: 40 },
   },

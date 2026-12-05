@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/agents/memory"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -219,6 +220,9 @@ func (w *digestWorker) run(ctx context.Context, dm *DigestManager) {
 
 // refresh synthesizes a new bulletin from the agent's memories.
 func (w *digestWorker) refresh(ctx context.Context, dm *DigestManager) {
+	if retention.Enabled(ctx) {
+		return
+	}
 	refreshCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 

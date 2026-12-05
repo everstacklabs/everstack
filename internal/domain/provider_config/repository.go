@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/apikey"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -26,9 +28,9 @@ type Configuration struct {
 	ID              string            `db:"id"`
 	OrganizationID  *string           `db:"organization_id"` // Owning tenant; NULL for legacy rows pre 2026-05-06 migration.
 	ProviderName    string            `db:"provider_name"`
-	APIKeyEncrypted string            `db:"api_key_encrypted"`
-	APIKeySource    string            `db:"api_key_source"` // "yaml" or "ui"
-	EnabledModels   []string          `db:"-"`              // Handled separately as JSONB
+	APIKeyEncrypted string            `db:"api_key_encrypted"` // Plaintext in memory; encoded only at the repository boundary.
+	APIKeySource    string            `db:"api_key_source"`    // "yaml" or "ui"
+	EnabledModels   []string          `db:"-"`                 // Handled separately as JSONB
 	CustomBaseURL   *string           `db:"custom_base_url"`
 	CustomSettings  map[string]string `db:"-"` // Handled separately as JSONB
 	IsActive        bool              `db:"is_active"`
@@ -110,11 +112,11 @@ func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
 		return nil, fmt.Errorf("failed to list provider configurations: %w", err)
 	}
 
-	// Unmarshal JSONB fields
+	// Decode stored fields
 	configs := make([]*Configuration, 0, len(rows))
 	for i := range rows {
-		if err := rows[i].unmarshalJSONB(); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		if err := rows[i].decodeStoredFields(); err != nil {
+			return nil, fmt.Errorf("failed to decode stored provider %s: %w", rows[i].ProviderName, err)
 		}
 		configs = append(configs, &rows[i])
 	}
@@ -125,7 +127,7 @@ func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
 // Get returns a provider configuration by provider name
 func (r *Repository) Get(ctx context.Context, providerName string) (*Configuration, error) {
 	query := `
-		SELECT id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
+		SELECT id, organization_id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
 		       enabled_models, custom_base_url, custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
 		       COALESCE(catalog_status, '') as catalog_status, 
 		       COALESCE(is_from_catalog, false) as is_from_catalog,
@@ -146,8 +148,8 @@ func (r *Repository) Get(ctx context.Context, providerName string) (*Configurati
 		return nil, fmt.Errorf("failed to get provider configuration: %w", err)
 	}
 
-	if err := config.unmarshalJSONB(); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal JSONB: %w", err)
+	if err := config.decodeStoredFields(); err != nil {
+		return nil, fmt.Errorf("failed to decode stored provider configuration: %w", err)
 	}
 
 	return &config, nil
@@ -244,10 +246,14 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 		LastUsedAt *time.Time `db:"last_used_at"`
 	}
 
-	err := r.db.GetContext(ctx, &returned, query,
+	encoded, err := encodeProviderKey(nil, config.ProviderName, config.APIKeyEncrypted)
+	if err != nil {
+		return err
+	}
+	err = r.db.GetContext(ctx, &returned, query,
 		config.ID,
 		config.ProviderName,
-		config.APIKeyEncrypted,
+		encoded,
 		config.APIKeySource,
 		config.EnabledModelsJSON,
 		config.CustomBaseURL,
@@ -347,11 +353,11 @@ func (r *Repository) ListActive(ctx context.Context) ([]*Configuration, error) {
 		return nil, fmt.Errorf("failed to list active provider configurations: %w", err)
 	}
 
-	// Unmarshal JSONB fields
+	// Decode stored fields
 	configs := make([]*Configuration, 0, len(rows))
 	for i := range rows {
-		if err := rows[i].unmarshalJSONB(); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		if err := rows[i].decodeStoredFields(); err != nil {
+			return nil, fmt.Errorf("failed to decode stored provider %s: %w", rows[i].ProviderName, err)
 		}
 		configs = append(configs, &rows[i])
 	}
@@ -384,8 +390,21 @@ func (c *Configuration) marshalJSONB() error {
 	return nil
 }
 
-// unmarshalJSONB converts JSONB bytes to Go types
-func (c *Configuration) unmarshalJSONB() error {
+// decodeStoredFields restores runtime fields from their database representations.
+func (c *Configuration) decodeStoredFields() error {
+	cipher, err := encryption.LoadProviderCredentialCipher(apikey.GetSecret())
+	if err != nil {
+		return err
+	}
+	owner, err := encryption.ProviderOwner(c.OrganizationID)
+	if err != nil {
+		return err
+	}
+	plaintext, err := cipher.DecryptFor(owner, encryption.ProviderConfigurationReference(c.ProviderName), c.APIKeyEncrypted)
+	if err != nil {
+		return err
+	}
+	c.APIKeyEncrypted = plaintext
 	// Unmarshal enabled models
 	if len(c.EnabledModelsJSON) > 0 {
 		if err := json.Unmarshal(c.EnabledModelsJSON, &c.EnabledModels); err != nil {
@@ -523,11 +542,11 @@ func (r *Repository) ListAllWithCatalogStatus(ctx context.Context) ([]*Configura
 		return nil, fmt.Errorf("failed to list provider configurations with catalog status: %w", err)
 	}
 
-	// Unmarshal JSONB fields
+	// Decode stored fields
 	configs := make([]*Configuration, 0, len(rows))
 	for i := range rows {
-		if err := rows[i].unmarshalJSONB(); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		if err := rows[i].decodeStoredFields(); err != nil {
+			return nil, fmt.Errorf("failed to decode stored provider %s: %w", rows[i].ProviderName, err)
 		}
 		configs = append(configs, &rows[i])
 	}
@@ -563,8 +582,8 @@ func (r *Repository) ListForOrg(ctx context.Context, orgID string) ([]*Configura
 	}
 	configs := make([]*Configuration, 0, len(rows))
 	for i := range rows {
-		if err := rows[i].unmarshalJSONB(); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		if err := rows[i].decodeStoredFields(); err != nil {
+			return nil, fmt.Errorf("failed to decode stored provider %s: %w", rows[i].ProviderName, err)
 		}
 		configs = append(configs, &rows[i])
 	}
@@ -601,8 +620,8 @@ func (r *Repository) ListPlatformOwned(ctx context.Context) ([]*Configuration, e
 	}
 	configs := make([]*Configuration, 0, len(rows))
 	for i := range rows {
-		if err := rows[i].unmarshalJSONB(); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		if err := rows[i].decodeStoredFields(); err != nil {
+			return nil, fmt.Errorf("failed to decode stored provider %s: %w", rows[i].ProviderName, err)
 		}
 		configs = append(configs, &rows[i])
 	}
@@ -635,8 +654,8 @@ func (r *Repository) ListTrialOwned(ctx context.Context) ([]*Configuration, erro
 	}
 	configs := make([]*Configuration, 0, len(rows))
 	for i := range rows {
-		if err := rows[i].unmarshalJSONB(); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		if err := rows[i].decodeStoredFields(); err != nil {
+			return nil, fmt.Errorf("failed to decode stored provider %s: %w", rows[i].ProviderName, err)
 		}
 		configs = append(configs, &rows[i])
 	}
@@ -653,7 +672,11 @@ func (r *Repository) UpsertTrial(ctx context.Context, apiKey string) error {
 	if apiKey == "" {
 		return fmt.Errorf("model trial api key is required")
 	}
-	_, err := r.db.ExecContext(ctx, `
+	encoded, err := encodeProviderKey(nil, TrialProviderName, apiKey)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `
 		INSERT INTO provider_configurations
 			(id, provider_name, api_key_encrypted, api_key_source, enabled_models, custom_settings,
 			 is_active, is_trial, created_at, updated_at)
@@ -663,7 +686,7 @@ func (r *Repository) UpsertTrial(ctx context.Context, apiKey string) error {
 			api_key_encrypted = EXCLUDED.api_key_encrypted,
 			is_active = true,
 			updated_at = NOW()`,
-		uuid.New().String(), TrialProviderName, apiKey)
+		uuid.New().String(), TrialProviderName, encoded)
 	if err != nil {
 		return fmt.Errorf("failed to seed model trial provider configuration: %w", err)
 	}
@@ -695,8 +718,8 @@ func (r *Repository) GetForOrg(ctx context.Context, orgID, providerName string) 
 		}
 		return nil, fmt.Errorf("failed to get provider configuration: %w", err)
 	}
-	if err := config.unmarshalJSONB(); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal JSONB: %w", err)
+	if err := config.decodeStoredFields(); err != nil {
+		return nil, fmt.Errorf("failed to decode stored provider configuration: %w", err)
 	}
 	return &config, nil
 }
@@ -728,8 +751,8 @@ func (r *Repository) GetByIDForOrg(ctx context.Context, orgID, id string) (*Conf
 		}
 		return nil, fmt.Errorf("failed to get provider configuration: %w", err)
 	}
-	if err := config.unmarshalJSONB(); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal JSONB: %w", err)
+	if err := config.decodeStoredFields(); err != nil {
+		return nil, fmt.Errorf("failed to decode stored provider configuration: %w", err)
 	}
 	return &config, nil
 }
@@ -825,11 +848,15 @@ func (r *Repository) UpsertForOrg(ctx context.Context, orgID string, config *Con
 		UpdatedAt  time.Time  `db:"updated_at"`
 		LastUsedAt *time.Time `db:"last_used_at"`
 	}
-	err := r.db.GetContext(ctx, &returned, query,
+	encoded, err := encodeProviderKey(&orgID, config.ProviderName, config.APIKeyEncrypted)
+	if err != nil {
+		return err
+	}
+	err = r.db.GetContext(ctx, &returned, query,
 		config.ID,
 		orgID,
 		config.ProviderName,
-		config.APIKeyEncrypted,
+		encoded,
 		config.APIKeySource,
 		config.EnabledModelsJSON,
 		config.CustomBaseURL,
@@ -894,4 +921,18 @@ func (r *Repository) UpdateLastUsedAt(ctx context.Context, providerName string) 
 	}
 
 	return nil
+}
+
+// encodeProviderKey uses the unique owner/name identity, which remains stable
+// when ON CONFLICT returns an existing ID instead of the proposed insert ID.
+func encodeProviderKey(orgID *string, provider, plaintext string) (string, error) {
+	cipher, err := encryption.LoadProviderCredentialCipher(apikey.GetSecret())
+	if err != nil {
+		return "", err
+	}
+	owner, err := encryption.ProviderOwner(orgID)
+	if err != nil {
+		return "", err
+	}
+	return cipher.EncryptFor(owner, encryption.ProviderConfigurationReference(provider), plaintext)
 }

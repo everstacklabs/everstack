@@ -26,6 +26,12 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	FirecrackerAgent_CreateSandbox_FullMethodName          = "/everstack.firecracker.v1.FirecrackerAgent/CreateSandbox"
+	FirecrackerAgent_CreateAssignedSandbox_FullMethodName  = "/everstack.firecracker.v1.FirecrackerAgent/CreateAssignedSandbox"
+	FirecrackerAgent_ReviveAssignedSandbox_FullMethodName  = "/everstack.firecracker.v1.FirecrackerAgent/ReviveAssignedSandbox"
+	FirecrackerAgent_CheckAssignedRevive_FullMethodName    = "/everstack.firecracker.v1.FirecrackerAgent/CheckAssignedRevive"
+	FirecrackerAgent_ForkFilesystem_FullMethodName         = "/everstack.firecracker.v1.FirecrackerAgent/ForkFilesystem"
+	FirecrackerAgent_ExportFilesystem_FullMethodName       = "/everstack.firecracker.v1.FirecrackerAgent/ExportFilesystem"
+	FirecrackerAgent_ImportFilesystem_FullMethodName       = "/everstack.firecracker.v1.FirecrackerAgent/ImportFilesystem"
 	FirecrackerAgent_Exec_FullMethodName                   = "/everstack.firecracker.v1.FirecrackerAgent/Exec"
 	FirecrackerAgent_WriteFile_FullMethodName              = "/everstack.firecracker.v1.FirecrackerAgent/WriteFile"
 	FirecrackerAgent_ReadFile_FullMethodName               = "/everstack.firecracker.v1.FirecrackerAgent/ReadFile"
@@ -57,6 +63,15 @@ const (
 type FirecrackerAgentClient interface {
 	// CreateSandbox provisions a new Firecracker microVM.
 	CreateSandbox(ctx context.Context, in *CreateSandboxRequest, opts ...grpc.CallOption) (*SandboxInstance, error)
+	// Older runners reject this method before allocating anything.
+	CreateAssignedSandbox(ctx context.Context, in *CreateAssignedSandboxRequest, opts ...grpc.CallOption) (*SandboxInstance, error)
+	// The first frame carries the assignment, followed by the workspace archive.
+	ReviveAssignedSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ReviveChunk, ReviveResult], error)
+	CheckAssignedRevive(ctx context.Context, in *CreateAssignedSandboxRequest, opts ...grpc.CallOption) (*ReviveResult, error)
+	// Cold-boot a tenant-owned filesystem copy with fresh identity, in quarantine.
+	ForkFilesystem(ctx context.Context, in *ForkFilesystemRequest, opts ...grpc.CallOption) (*SandboxInstance, error)
+	ExportFilesystem(ctx context.Context, in *ExportFilesystemRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SnapshotChunk], error)
+	ImportFilesystem(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ImportFilesystemChunk, SandboxInstance], error)
 	// Exec runs a command inside a running microVM.
 	Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResult, error)
 	// WriteFile writes content to a file inside the microVM.
@@ -146,6 +161,81 @@ func (c *firecrackerAgentClient) CreateSandbox(ctx context.Context, in *CreateSa
 	}
 	return out, nil
 }
+
+func (c *firecrackerAgentClient) CreateAssignedSandbox(ctx context.Context, in *CreateAssignedSandboxRequest, opts ...grpc.CallOption) (*SandboxInstance, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxInstance)
+	err := c.cc.Invoke(ctx, FirecrackerAgent_CreateAssignedSandbox_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *firecrackerAgentClient) ReviveAssignedSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ReviveChunk, ReviveResult], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[0], FirecrackerAgent_ReviveAssignedSandbox_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReviveChunk, ReviveResult]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_ReviveAssignedSandboxClient = grpc.ClientStreamingClient[ReviveChunk, ReviveResult]
+
+func (c *firecrackerAgentClient) CheckAssignedRevive(ctx context.Context, in *CreateAssignedSandboxRequest, opts ...grpc.CallOption) (*ReviveResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReviveResult)
+	err := c.cc.Invoke(ctx, FirecrackerAgent_CheckAssignedRevive_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *firecrackerAgentClient) ForkFilesystem(ctx context.Context, in *ForkFilesystemRequest, opts ...grpc.CallOption) (*SandboxInstance, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxInstance)
+	err := c.cc.Invoke(ctx, FirecrackerAgent_ForkFilesystem_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *firecrackerAgentClient) ExportFilesystem(ctx context.Context, in *ExportFilesystemRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SnapshotChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[1], FirecrackerAgent_ExportFilesystem_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ExportFilesystemRequest, SnapshotChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_ExportFilesystemClient = grpc.ServerStreamingClient[SnapshotChunk]
+
+func (c *firecrackerAgentClient) ImportFilesystem(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ImportFilesystemChunk, SandboxInstance], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[2], FirecrackerAgent_ImportFilesystem_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ImportFilesystemChunk, SandboxInstance]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_ImportFilesystemClient = grpc.ClientStreamingClient[ImportFilesystemChunk, SandboxInstance]
 
 func (c *firecrackerAgentClient) Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResult, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -249,7 +339,7 @@ func (c *firecrackerAgentClient) GetNodeHealth(ctx context.Context, in *Empty, o
 
 func (c *firecrackerAgentClient) Logs(ctx context.Context, in *LogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[LogChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[0], FirecrackerAgent_Logs_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[3], FirecrackerAgent_Logs_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +358,7 @@ type FirecrackerAgent_LogsClient = grpc.ServerStreamingClient[LogChunk]
 
 func (c *firecrackerAgentClient) Shell(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ShellClientMessage, ShellServerMessage], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[1], FirecrackerAgent_Shell_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[4], FirecrackerAgent_Shell_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +371,7 @@ type FirecrackerAgent_ShellClient = grpc.BidiStreamingClient[ShellClientMessage,
 
 func (c *firecrackerAgentClient) Snapshot(ctx context.Context, in *SnapshotRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SnapshotChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[2], FirecrackerAgent_Snapshot_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[5], FirecrackerAgent_Snapshot_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +390,7 @@ type FirecrackerAgent_SnapshotClient = grpc.ServerStreamingClient[SnapshotChunk]
 
 func (c *firecrackerAgentClient) Restore(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[RestoreChunk, RestoreResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[3], FirecrackerAgent_Restore_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[6], FirecrackerAgent_Restore_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +470,15 @@ func (c *firecrackerAgentClient) ReportRootfsReferences(ctx context.Context, in 
 type FirecrackerAgentServer interface {
 	// CreateSandbox provisions a new Firecracker microVM.
 	CreateSandbox(context.Context, *CreateSandboxRequest) (*SandboxInstance, error)
+	// Older runners reject this method before allocating anything.
+	CreateAssignedSandbox(context.Context, *CreateAssignedSandboxRequest) (*SandboxInstance, error)
+	// The first frame carries the assignment, followed by the workspace archive.
+	ReviveAssignedSandbox(grpc.ClientStreamingServer[ReviveChunk, ReviveResult]) error
+	CheckAssignedRevive(context.Context, *CreateAssignedSandboxRequest) (*ReviveResult, error)
+	// Cold-boot a tenant-owned filesystem copy with fresh identity, in quarantine.
+	ForkFilesystem(context.Context, *ForkFilesystemRequest) (*SandboxInstance, error)
+	ExportFilesystem(*ExportFilesystemRequest, grpc.ServerStreamingServer[SnapshotChunk]) error
+	ImportFilesystem(grpc.ClientStreamingServer[ImportFilesystemChunk, SandboxInstance]) error
 	// Exec runs a command inside a running microVM.
 	Exec(context.Context, *ExecRequest) (*ExecResult, error)
 	// WriteFile writes content to a file inside the microVM.
@@ -462,6 +561,24 @@ type UnimplementedFirecrackerAgentServer struct{}
 
 func (UnimplementedFirecrackerAgentServer) CreateSandbox(context.Context, *CreateSandboxRequest) (*SandboxInstance, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateSandbox not implemented")
+}
+func (UnimplementedFirecrackerAgentServer) CreateAssignedSandbox(context.Context, *CreateAssignedSandboxRequest) (*SandboxInstance, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateAssignedSandbox not implemented")
+}
+func (UnimplementedFirecrackerAgentServer) ReviveAssignedSandbox(grpc.ClientStreamingServer[ReviveChunk, ReviveResult]) error {
+	return status.Error(codes.Unimplemented, "method ReviveAssignedSandbox not implemented")
+}
+func (UnimplementedFirecrackerAgentServer) CheckAssignedRevive(context.Context, *CreateAssignedSandboxRequest) (*ReviveResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckAssignedRevive not implemented")
+}
+func (UnimplementedFirecrackerAgentServer) ForkFilesystem(context.Context, *ForkFilesystemRequest) (*SandboxInstance, error) {
+	return nil, status.Error(codes.Unimplemented, "method ForkFilesystem not implemented")
+}
+func (UnimplementedFirecrackerAgentServer) ExportFilesystem(*ExportFilesystemRequest, grpc.ServerStreamingServer[SnapshotChunk]) error {
+	return status.Error(codes.Unimplemented, "method ExportFilesystem not implemented")
+}
+func (UnimplementedFirecrackerAgentServer) ImportFilesystem(grpc.ClientStreamingServer[ImportFilesystemChunk, SandboxInstance]) error {
+	return status.Error(codes.Unimplemented, "method ImportFilesystem not implemented")
 }
 func (UnimplementedFirecrackerAgentServer) Exec(context.Context, *ExecRequest) (*ExecResult, error) {
 	return nil, status.Error(codes.Unimplemented, "method Exec not implemented")
@@ -561,6 +678,85 @@ func _FirecrackerAgent_CreateSandbox_Handler(srv interface{}, ctx context.Contex
 	}
 	return interceptor(ctx, in, info, handler)
 }
+
+func _FirecrackerAgent_CreateAssignedSandbox_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAssignedSandboxRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FirecrackerAgentServer).CreateAssignedSandbox(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FirecrackerAgent_CreateAssignedSandbox_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FirecrackerAgentServer).CreateAssignedSandbox(ctx, req.(*CreateAssignedSandboxRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FirecrackerAgent_ReviveAssignedSandbox_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(FirecrackerAgentServer).ReviveAssignedSandbox(&grpc.GenericServerStream[ReviveChunk, ReviveResult]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_ReviveAssignedSandboxServer = grpc.ClientStreamingServer[ReviveChunk, ReviveResult]
+
+func _FirecrackerAgent_CheckAssignedRevive_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAssignedSandboxRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FirecrackerAgentServer).CheckAssignedRevive(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FirecrackerAgent_CheckAssignedRevive_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FirecrackerAgentServer).CheckAssignedRevive(ctx, req.(*CreateAssignedSandboxRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FirecrackerAgent_ForkFilesystem_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForkFilesystemRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FirecrackerAgentServer).ForkFilesystem(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FirecrackerAgent_ForkFilesystem_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FirecrackerAgentServer).ForkFilesystem(ctx, req.(*ForkFilesystemRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FirecrackerAgent_ExportFilesystem_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ExportFilesystemRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(FirecrackerAgentServer).ExportFilesystem(m, &grpc.GenericServerStream[ExportFilesystemRequest, SnapshotChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_ExportFilesystemServer = grpc.ServerStreamingServer[SnapshotChunk]
+
+func _FirecrackerAgent_ImportFilesystem_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(FirecrackerAgentServer).ImportFilesystem(&grpc.GenericServerStream[ImportFilesystemChunk, SandboxInstance]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_ImportFilesystemServer = grpc.ClientStreamingServer[ImportFilesystemChunk, SandboxInstance]
 
 func _FirecrackerAgent_Exec_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ExecRequest)
@@ -898,6 +1094,18 @@ var FirecrackerAgent_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FirecrackerAgent_CreateSandbox_Handler,
 		},
 		{
+			MethodName: "CreateAssignedSandbox",
+			Handler:    _FirecrackerAgent_CreateAssignedSandbox_Handler,
+		},
+		{
+			MethodName: "CheckAssignedRevive",
+			Handler:    _FirecrackerAgent_CheckAssignedRevive_Handler,
+		},
+		{
+			MethodName: "ForkFilesystem",
+			Handler:    _FirecrackerAgent_ForkFilesystem_Handler,
+		},
+		{
 			MethodName: "Exec",
 			Handler:    _FirecrackerAgent_Exec_Handler,
 		},
@@ -963,6 +1171,21 @@ var FirecrackerAgent_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ReviveAssignedSandbox",
+			Handler:       _FirecrackerAgent_ReviveAssignedSandbox_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "ExportFilesystem",
+			Handler:       _FirecrackerAgent_ExportFilesystem_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "ImportFilesystem",
+			Handler:       _FirecrackerAgent_ImportFilesystem_Handler,
+			ClientStreams: true,
+		},
 		{
 			StreamName:    "Logs",
 			Handler:       _FirecrackerAgent_Logs_Handler,

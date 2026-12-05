@@ -18,13 +18,15 @@ import (
 	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	"github.com/everstacklabs/everstack/internal/retention"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 )
 
 // Provider implements gw.Provider for OpenAI models.
 type Provider struct {
-	cfg    Config
-	client *http.Client
+	hostedChatEndpoint string
+	cfg                Config
+	client             *http.Client
 
 	// unaryClient serves non-streaming calls. It omits the shared transport's
 	// ResponseHeaderTimeout, which would otherwise cap total generation time,
@@ -60,6 +62,18 @@ func NewProvider(cfg Config) *Provider {
 
 	// BaseURL should be provided by bootstrap via provider catalog; do not hardcode here.
 	return &Provider{cfg: cfg, client: cli, unaryClient: unary}
+}
+
+// NewHostedChat uses the Chat Completions wire format at a publisher endpoint.
+func NewHostedChat(provider, endpoint, token string, client *http.Client) gw.ChatProvider {
+	return &Provider{cfg: Config{ProviderName: provider, APIKey: token}, hostedChatEndpoint: endpoint, client: client, unaryClient: client}
+}
+
+func (p *Provider) chatEndpoint() string {
+	if p.hostedChatEndpoint != "" {
+		return p.hostedChatEndpoint
+	}
+	return p.cfg.BaseURL + "/chat/completions"
 }
 
 func (p *Provider) Name() string { return providerName(p.cfg) }
@@ -177,7 +191,7 @@ type oaChatRequest struct {
 	Stop                []string               `json:"stop,omitempty"`
 	Stream              bool                   `json:"stream,omitempty"`
 	StreamOptions       *oaStreamOptions       `json:"stream_options,omitempty"`
-	Store               bool                   `json:"store,omitempty"`
+	Store               *bool                  `json:"store,omitempty"`
 	Metadata            map[string]interface{} `json:"metadata,omitempty"`
 	ReasoningEffort     string                 `json:"reasoning_effort,omitempty"`
 	FrequencyPenalty    *float64               `json:"frequency_penalty,omitempty"`
@@ -281,6 +295,7 @@ type oaResponsesTool struct {
 }
 
 type oaResponsesRequest struct {
+	Store             *bool                  `json:"store,omitempty"`
 	ToolChoice        interface{}            `json:"tool_choice,omitempty"`
 	ParallelToolCalls *bool                  `json:"parallel_tool_calls,omitempty"`
 	Model             string                 `json:"model"`
@@ -657,7 +672,7 @@ func messageTextForResponses(parts []gw.ContentPart) string {
 	return strings.Join(chunks, "\n")
 }
 
-func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
+func toOAChatRequest(ctx context.Context, req gw.ChatCompletionRequest) oaChatRequest {
 	msgs := make([]oaChatMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		msg := oaChatMessage{Role: string(m.Role)}
@@ -710,7 +725,11 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 	}
 
 	// Set store=true if metadata is provided (required by OpenAI API)
-	store := len(req.Metadata) > 0
+	var store *bool
+	if len(req.Metadata) > 0 || retention.Enabled(ctx) {
+		value := !retention.Enabled(ctx) && len(req.Metadata) > 0
+		store = &value
+	}
 
 	// Determine whether to use max_tokens or max_completion_tokens
 	maxTokens := req.Sampling.MaxTokens
@@ -737,7 +756,7 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 		Stop:                req.Sampling.Stop,
 		Stream:              req.Stream,
 		Store:               store,
-		Metadata:            sanitizeMetadata(req.Metadata),
+		Metadata:            retentionSafeMetadata(ctx, req.Metadata),
 		ReasoningEffort:     req.Sampling.ReasoningEffort,
 		FrequencyPenalty:    optionalFrequencyPenalty(req.Sampling),
 		PresencePenalty:     optionalPresencePenalty(req.Sampling),
@@ -786,17 +805,17 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 
 	// Route Responses API models or explicit api_type=responses to /v1/responses
-	if req.UseResponsesAPI || p.isResponsesModel(req.Model) {
+	if p.hostedChatEndpoint == "" && (req.UseResponsesAPI || p.isResponsesModel(req.Model)) {
 		return p.chatViaResponses(ctx, req)
 	}
 
-	payload := toOAChatRequest(req)
+	payload := toOAChatRequest(ctx, req)
 	buf, _ := json.Marshal(payload)
 
 	// Apply a per-request timeout for the unary call to avoid long hangs
 	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.chatEndpoint(), bytes.NewReader(buf))
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -806,7 +825,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	cid := correlation.GetCorrelationID(ctx)
 	logger.WithFields(
 		"provider", p.Name(),
-		"endpoint", p.cfg.BaseURL+"/chat/completions",
+		"endpoint", p.chatEndpoint(),
 		"model", req.Model,
 		"stream", false,
 		"correlation_id", cid,
@@ -847,7 +866,8 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 		TopP:         optionalTopP(req.Sampling),
 		Text:         responsesTextConfigFor(req),
 		ServiceTier:  req.ServiceTier,
-		Metadata:     sanitizeMetadata(req.Metadata),
+		Metadata:     retentionSafeMetadata(ctx, req.Metadata),
+		Store:        retentionStoreOverride(ctx),
 	}
 	// Determine max output tokens
 	if req.Sampling.MaxCompletionTokens > 0 {
@@ -1006,15 +1026,17 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 
 	// Route Responses API models or explicit api_type=responses to /v1/responses streaming
-	if req.UseResponsesAPI || p.isResponsesModel(req.Model) {
+	if p.hostedChatEndpoint == "" && (req.UseResponsesAPI || p.isResponsesModel(req.Model)) {
 		return p.chatStreamViaResponses(ctx, req, onChunk)
 	}
 
-	payload := toOAChatRequest(req)
+	payload := toOAChatRequest(ctx, req)
 	payload.Stream = true
-	payload.StreamOptions = &oaStreamOptions{IncludeUsage: true}
+	if p.hostedChatEndpoint == "" {
+		payload.StreamOptions = &oaStreamOptions{IncludeUsage: true}
+	}
 	buf, _ := json.Marshal(payload)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.chatEndpoint(), bytes.NewReader(buf))
 	if err != nil {
 		return err
 	}
@@ -1185,7 +1207,8 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 		Text:         responsesTextConfigFor(req),
 		ServiceTier:  req.ServiceTier,
 		Stream:       true,
-		Metadata:     sanitizeMetadata(req.Metadata),
+		Metadata:     retentionSafeMetadata(ctx, req.Metadata),
+		Store:        retentionStoreOverride(ctx),
 	}
 	if req.Sampling.MaxCompletionTokens > 0 {
 		payload.MaxOutputTokens = req.Sampling.MaxCompletionTokens
@@ -1920,4 +1943,20 @@ func responsesToolChoice(choice interface{}) interface{} {
 		}
 	}
 	return choice
+}
+
+// A non-nil false pointer is required: omitempty must not remove store=false.
+func retentionStoreOverride(ctx context.Context) *bool {
+	if !retention.Enabled(ctx) {
+		return nil
+	}
+	store := false
+	return &store
+}
+
+func retentionSafeMetadata(ctx context.Context, metadata map[string]interface{}) map[string]interface{} {
+	if retention.Enabled(ctx) {
+		return nil
+	}
+	return sanitizeMetadata(metadata)
 }

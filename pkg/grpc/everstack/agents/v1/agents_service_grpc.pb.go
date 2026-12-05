@@ -19,127 +19,138 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AgentsService_CreateAgent_FullMethodName                = "/everstack.agents.v1.AgentsService/CreateAgent"
-	AgentsService_GetAgent_FullMethodName                   = "/everstack.agents.v1.AgentsService/GetAgent"
-	AgentsService_ListAgents_FullMethodName                 = "/everstack.agents.v1.AgentsService/ListAgents"
-	AgentsService_UpdateAgent_FullMethodName                = "/everstack.agents.v1.AgentsService/UpdateAgent"
-	AgentsService_DeleteAgent_FullMethodName                = "/everstack.agents.v1.AgentsService/DeleteAgent"
-	AgentsService_ImportAgentFromOpencode_FullMethodName    = "/everstack.agents.v1.AgentsService/ImportAgentFromOpencode"
-	AgentsService_ExportAgentToOpencode_FullMethodName      = "/everstack.agents.v1.AgentsService/ExportAgentToOpencode"
-	AgentsService_CreateSession_FullMethodName              = "/everstack.agents.v1.AgentsService/CreateSession"
-	AgentsService_GetSession_FullMethodName                 = "/everstack.agents.v1.AgentsService/GetSession"
-	AgentsService_ListSessions_FullMethodName               = "/everstack.agents.v1.AgentsService/ListSessions"
-	AgentsService_RunTurn_FullMethodName                    = "/everstack.agents.v1.AgentsService/RunTurn"
-	AgentsService_CancelSession_FullMethodName              = "/everstack.agents.v1.AgentsService/CancelSession"
-	AgentsService_CompleteSession_FullMethodName            = "/everstack.agents.v1.AgentsService/CompleteSession"
-	AgentsService_RunTurnStream_FullMethodName              = "/everstack.agents.v1.AgentsService/RunTurnStream"
-	AgentsService_SteerSession_FullMethodName               = "/everstack.agents.v1.AgentsService/SteerSession"
-	AgentsService_SubmitReview_FullMethodName               = "/everstack.agents.v1.AgentsService/SubmitReview"
-	AgentsService_GetReview_FullMethodName                  = "/everstack.agents.v1.AgentsService/GetReview"
-	AgentsService_ListReviews_FullMethodName                = "/everstack.agents.v1.AgentsService/ListReviews"
-	AgentsService_CreateSandbox_FullMethodName              = "/everstack.agents.v1.AgentsService/CreateSandbox"
-	AgentsService_GetSandboxOverview_FullMethodName         = "/everstack.agents.v1.AgentsService/GetSandboxOverview"
-	AgentsService_ListSandboxInstances_FullMethodName       = "/everstack.agents.v1.AgentsService/ListSandboxInstances"
-	AgentsService_GetSandboxInstance_FullMethodName         = "/everstack.agents.v1.AgentsService/GetSandboxInstance"
-	AgentsService_DestroySandbox_FullMethodName             = "/everstack.agents.v1.AgentsService/DestroySandbox"
-	AgentsService_ListSandboxExecutions_FullMethodName      = "/everstack.agents.v1.AgentsService/ListSandboxExecutions"
-	AgentsService_GetSandboxStats_FullMethodName            = "/everstack.agents.v1.AgentsService/GetSandboxStats"
-	AgentsService_RecreateSandbox_FullMethodName            = "/everstack.agents.v1.AgentsService/RecreateSandbox"
-	AgentsService_ListSandboxTemplates_FullMethodName       = "/everstack.agents.v1.AgentsService/ListSandboxTemplates"
-	AgentsService_GetSandboxTemplate_FullMethodName         = "/everstack.agents.v1.AgentsService/GetSandboxTemplate"
-	AgentsService_GetSpawnTree_FullMethodName               = "/everstack.agents.v1.AgentsService/GetSpawnTree"
-	AgentsService_ListSpawnNodes_FullMethodName             = "/everstack.agents.v1.AgentsService/ListSpawnNodes"
-	AgentsService_ListSandboxEvents_FullMethodName          = "/everstack.agents.v1.AgentsService/ListSandboxEvents"
-	AgentsService_ExposePort_FullMethodName                 = "/everstack.agents.v1.AgentsService/ExposePort"
-	AgentsService_UnexposePort_FullMethodName               = "/everstack.agents.v1.AgentsService/UnexposePort"
-	AgentsService_ListExposedPorts_FullMethodName           = "/everstack.agents.v1.AgentsService/ListExposedPorts"
-	AgentsService_DetectListeningPorts_FullMethodName       = "/everstack.agents.v1.AgentsService/DetectListeningPorts"
-	AgentsService_CreateCron_FullMethodName                 = "/everstack.agents.v1.AgentsService/CreateCron"
-	AgentsService_UpdateCron_FullMethodName                 = "/everstack.agents.v1.AgentsService/UpdateCron"
-	AgentsService_DeleteCron_FullMethodName                 = "/everstack.agents.v1.AgentsService/DeleteCron"
-	AgentsService_ListCrons_FullMethodName                  = "/everstack.agents.v1.AgentsService/ListCrons"
-	AgentsService_CreateWebhook_FullMethodName              = "/everstack.agents.v1.AgentsService/CreateWebhook"
-	AgentsService_DeleteWebhook_FullMethodName              = "/everstack.agents.v1.AgentsService/DeleteWebhook"
-	AgentsService_ListWebhooks_FullMethodName               = "/everstack.agents.v1.AgentsService/ListWebhooks"
-	AgentsService_ListTriggers_FullMethodName               = "/everstack.agents.v1.AgentsService/ListTriggers"
-	AgentsService_SetupMemory_FullMethodName                = "/everstack.agents.v1.AgentsService/SetupMemory"
-	AgentsService_ListGitHubInstallations_FullMethodName    = "/everstack.agents.v1.AgentsService/ListGitHubInstallations"
-	AgentsService_RemoveGitHubInstallation_FullMethodName   = "/everstack.agents.v1.AgentsService/RemoveGitHubInstallation"
-	AgentsService_LinkGitHubInstallation_FullMethodName     = "/everstack.agents.v1.AgentsService/LinkGitHubInstallation"
-	AgentsService_ListGitHubRepositories_FullMethodName     = "/everstack.agents.v1.AgentsService/ListGitHubRepositories"
-	AgentsService_ListGitHubBranches_FullMethodName         = "/everstack.agents.v1.AgentsService/ListGitHubBranches"
-	AgentsService_StopSandbox_FullMethodName                = "/everstack.agents.v1.AgentsService/StopSandbox"
-	AgentsService_ReviveSandbox_FullMethodName              = "/everstack.agents.v1.AgentsService/ReviveSandbox"
-	AgentsService_TerminateSandbox_FullMethodName           = "/everstack.agents.v1.AgentsService/TerminateSandbox"
-	AgentsService_UpdateSandboxAutoIntervals_FullMethodName = "/everstack.agents.v1.AgentsService/UpdateSandboxAutoIntervals"
-	AgentsService_AddSSHKey_FullMethodName                  = "/everstack.agents.v1.AgentsService/AddSSHKey"
-	AgentsService_ListSSHKeys_FullMethodName                = "/everstack.agents.v1.AgentsService/ListSSHKeys"
-	AgentsService_DeleteSSHKey_FullMethodName               = "/everstack.agents.v1.AgentsService/DeleteSSHKey"
-	AgentsService_GrantSandboxSSHAccess_FullMethodName      = "/everstack.agents.v1.AgentsService/GrantSandboxSSHAccess"
-	AgentsService_RevokeSandboxSSHAccess_FullMethodName     = "/everstack.agents.v1.AgentsService/RevokeSandboxSSHAccess"
-	AgentsService_GetSandboxSSHInfo_FullMethodName          = "/everstack.agents.v1.AgentsService/GetSandboxSSHInfo"
-	AgentsService_CreateSandboxSSHToken_FullMethodName      = "/everstack.agents.v1.AgentsService/CreateSandboxSSHToken"
-	AgentsService_ListSandboxSSHTokens_FullMethodName       = "/everstack.agents.v1.AgentsService/ListSandboxSSHTokens"
-	AgentsService_RevokeSandboxSSHToken_FullMethodName      = "/everstack.agents.v1.AgentsService/RevokeSandboxSSHToken"
-	AgentsService_GetSandboxPreviewUrl_FullMethodName       = "/everstack.agents.v1.AgentsService/GetSandboxPreviewUrl"
-	AgentsService_ResizeSandbox_FullMethodName              = "/everstack.agents.v1.AgentsService/ResizeSandbox"
-	AgentsService_ContentSearch_FullMethodName              = "/everstack.agents.v1.AgentsService/ContentSearch"
-	AgentsService_GlobalReplace_FullMethodName              = "/everstack.agents.v1.AgentsService/GlobalReplace"
-	AgentsService_SandboxLSP_FullMethodName                 = "/everstack.agents.v1.AgentsService/SandboxLSP"
-	AgentsService_SandboxLSPInfo_FullMethodName             = "/everstack.agents.v1.AgentsService/SandboxLSPInfo"
-	AgentsService_SandboxMetricsHistory_FullMethodName      = "/everstack.agents.v1.AgentsService/SandboxMetricsHistory"
-	AgentsService_SandboxMetricsBatch_FullMethodName        = "/everstack.agents.v1.AgentsService/SandboxMetricsBatch"
-	AgentsService_ComputerUse_FullMethodName                = "/everstack.agents.v1.AgentsService/ComputerUse"
-	AgentsService_ComputerUseInfo_FullMethodName            = "/everstack.agents.v1.AgentsService/ComputerUseInfo"
-	AgentsService_ListAgentMemories_FullMethodName          = "/everstack.agents.v1.AgentsService/ListAgentMemories"
-	AgentsService_CreateAgentMemory_FullMethodName          = "/everstack.agents.v1.AgentsService/CreateAgentMemory"
-	AgentsService_UpdateAgentMemory_FullMethodName          = "/everstack.agents.v1.AgentsService/UpdateAgentMemory"
-	AgentsService_DeactivateAgentMemory_FullMethodName      = "/everstack.agents.v1.AgentsService/DeactivateAgentMemory"
-	AgentsService_DeleteAgentMemory_FullMethodName          = "/everstack.agents.v1.AgentsService/DeleteAgentMemory"
-	AgentsService_DeployAgent_FullMethodName                = "/everstack.agents.v1.AgentsService/DeployAgent"
-	AgentsService_ListDeployments_FullMethodName            = "/everstack.agents.v1.AgentsService/ListDeployments"
-	AgentsService_GetDeployment_FullMethodName              = "/everstack.agents.v1.AgentsService/GetDeployment"
-	AgentsService_UpdateDeployment_FullMethodName           = "/everstack.agents.v1.AgentsService/UpdateDeployment"
-	AgentsService_CreateDeploymentKey_FullMethodName        = "/everstack.agents.v1.AgentsService/CreateDeploymentKey"
-	AgentsService_ListDeploymentKeys_FullMethodName         = "/everstack.agents.v1.AgentsService/ListDeploymentKeys"
-	AgentsService_RevokeDeploymentKey_FullMethodName        = "/everstack.agents.v1.AgentsService/RevokeDeploymentKey"
-	AgentsService_ListDeploymentInvocations_FullMethodName  = "/everstack.agents.v1.AgentsService/ListDeploymentInvocations"
-	AgentsService_CreateAgentTrigger_FullMethodName         = "/everstack.agents.v1.AgentsService/CreateAgentTrigger"
-	AgentsService_ListAgentTriggers_FullMethodName          = "/everstack.agents.v1.AgentsService/ListAgentTriggers"
-	AgentsService_GetAgentTrigger_FullMethodName            = "/everstack.agents.v1.AgentsService/GetAgentTrigger"
-	AgentsService_UpdateAgentTrigger_FullMethodName         = "/everstack.agents.v1.AgentsService/UpdateAgentTrigger"
-	AgentsService_DeleteAgentTrigger_FullMethodName         = "/everstack.agents.v1.AgentsService/DeleteAgentTrigger"
-	AgentsService_TestAgentTrigger_FullMethodName           = "/everstack.agents.v1.AgentsService/TestAgentTrigger"
-	AgentsService_ListAgentTriggerExecutions_FullMethodName = "/everstack.agents.v1.AgentsService/ListAgentTriggerExecutions"
-	AgentsService_ProvisionAgent_FullMethodName             = "/everstack.agents.v1.AgentsService/ProvisionAgent"
-	AgentsService_SleepAgent_FullMethodName                 = "/everstack.agents.v1.AgentsService/SleepAgent"
-	AgentsService_WakeAgent_FullMethodName                  = "/everstack.agents.v1.AgentsService/WakeAgent"
-	AgentsService_CreateAgentLink_FullMethodName            = "/everstack.agents.v1.AgentsService/CreateAgentLink"
-	AgentsService_ListAgentLinks_FullMethodName             = "/everstack.agents.v1.AgentsService/ListAgentLinks"
-	AgentsService_DeleteAgentLink_FullMethodName            = "/everstack.agents.v1.AgentsService/DeleteAgentLink"
-	AgentsService_BindAgentChannel_FullMethodName           = "/everstack.agents.v1.AgentsService/BindAgentChannel"
-	AgentsService_UnbindAgentChannel_FullMethodName         = "/everstack.agents.v1.AgentsService/UnbindAgentChannel"
-	AgentsService_ListAgentChannelBindings_FullMethodName   = "/everstack.agents.v1.AgentsService/ListAgentChannelBindings"
-	AgentsService_CreateTrooper_FullMethodName              = "/everstack.agents.v1.AgentsService/CreateTrooper"
-	AgentsService_GetTrooper_FullMethodName                 = "/everstack.agents.v1.AgentsService/GetTrooper"
-	AgentsService_ListTroopers_FullMethodName               = "/everstack.agents.v1.AgentsService/ListTroopers"
-	AgentsService_UpdateTrooper_FullMethodName              = "/everstack.agents.v1.AgentsService/UpdateTrooper"
-	AgentsService_DeleteTrooper_FullMethodName              = "/everstack.agents.v1.AgentsService/DeleteTrooper"
-	AgentsService_ProvisionTrooper_FullMethodName           = "/everstack.agents.v1.AgentsService/ProvisionTrooper"
-	AgentsService_SleepTrooper_FullMethodName               = "/everstack.agents.v1.AgentsService/SleepTrooper"
-	AgentsService_WakeTrooper_FullMethodName                = "/everstack.agents.v1.AgentsService/WakeTrooper"
-	AgentsService_CreateTrooperLink_FullMethodName          = "/everstack.agents.v1.AgentsService/CreateTrooperLink"
-	AgentsService_ListTrooperLinks_FullMethodName           = "/everstack.agents.v1.AgentsService/ListTrooperLinks"
-	AgentsService_DeleteTrooperLink_FullMethodName          = "/everstack.agents.v1.AgentsService/DeleteTrooperLink"
-	AgentsService_BindChannelToTrooper_FullMethodName       = "/everstack.agents.v1.AgentsService/BindChannelToTrooper"
-	AgentsService_UnbindChannelFromTrooper_FullMethodName   = "/everstack.agents.v1.AgentsService/UnbindChannelFromTrooper"
-	AgentsService_ListTrooperChannelBindings_FullMethodName = "/everstack.agents.v1.AgentsService/ListTrooperChannelBindings"
-	AgentsService_ListSandboxVolumes_FullMethodName         = "/everstack.agents.v1.AgentsService/ListSandboxVolumes"
-	AgentsService_CreateSandboxVolume_FullMethodName        = "/everstack.agents.v1.AgentsService/CreateSandboxVolume"
-	AgentsService_DeleteSandboxVolume_FullMethodName        = "/everstack.agents.v1.AgentsService/DeleteSandboxVolume"
-	AgentsService_CreateAgentRevision_FullMethodName        = "/everstack.agents.v1.AgentsService/CreateAgentRevision"
-	AgentsService_GetActiveAgentRevision_FullMethodName     = "/everstack.agents.v1.AgentsService/GetActiveAgentRevision"
-	AgentsService_GetAgentRevision_FullMethodName           = "/everstack.agents.v1.AgentsService/GetAgentRevision"
+	AgentsService_CreateAgent_FullMethodName                 = "/everstack.agents.v1.AgentsService/CreateAgent"
+	AgentsService_GetAgent_FullMethodName                    = "/everstack.agents.v1.AgentsService/GetAgent"
+	AgentsService_ListAgents_FullMethodName                  = "/everstack.agents.v1.AgentsService/ListAgents"
+	AgentsService_UpdateAgent_FullMethodName                 = "/everstack.agents.v1.AgentsService/UpdateAgent"
+	AgentsService_DeleteAgent_FullMethodName                 = "/everstack.agents.v1.AgentsService/DeleteAgent"
+	AgentsService_ImportAgentFromOpencode_FullMethodName     = "/everstack.agents.v1.AgentsService/ImportAgentFromOpencode"
+	AgentsService_ExportAgentToOpencode_FullMethodName       = "/everstack.agents.v1.AgentsService/ExportAgentToOpencode"
+	AgentsService_CreateSession_FullMethodName               = "/everstack.agents.v1.AgentsService/CreateSession"
+	AgentsService_GetSession_FullMethodName                  = "/everstack.agents.v1.AgentsService/GetSession"
+	AgentsService_ListSessions_FullMethodName                = "/everstack.agents.v1.AgentsService/ListSessions"
+	AgentsService_RunTurn_FullMethodName                     = "/everstack.agents.v1.AgentsService/RunTurn"
+	AgentsService_CancelSession_FullMethodName               = "/everstack.agents.v1.AgentsService/CancelSession"
+	AgentsService_CompleteSession_FullMethodName             = "/everstack.agents.v1.AgentsService/CompleteSession"
+	AgentsService_RunTurnStream_FullMethodName               = "/everstack.agents.v1.AgentsService/RunTurnStream"
+	AgentsService_SteerSession_FullMethodName                = "/everstack.agents.v1.AgentsService/SteerSession"
+	AgentsService_SubmitReview_FullMethodName                = "/everstack.agents.v1.AgentsService/SubmitReview"
+	AgentsService_GetReview_FullMethodName                   = "/everstack.agents.v1.AgentsService/GetReview"
+	AgentsService_ListReviews_FullMethodName                 = "/everstack.agents.v1.AgentsService/ListReviews"
+	AgentsService_ForkSandbox_FullMethodName                 = "/everstack.agents.v1.AgentsService/ForkSandbox"
+	AgentsService_CaptureSandboxCheckpoint_FullMethodName    = "/everstack.agents.v1.AgentsService/CaptureSandboxCheckpoint"
+	AgentsService_GetSandboxRecoveryOperation_FullMethodName = "/everstack.agents.v1.AgentsService/GetSandboxRecoveryOperation"
+	AgentsService_ListSandboxCheckpoints_FullMethodName      = "/everstack.agents.v1.AgentsService/ListSandboxCheckpoints"
+	AgentsService_DeleteSandboxCheckpoint_FullMethodName     = "/everstack.agents.v1.AgentsService/DeleteSandboxCheckpoint"
+	AgentsService_RestoreSandboxCheckpoint_FullMethodName    = "/everstack.agents.v1.AgentsService/RestoreSandboxCheckpoint"
+	AgentsService_GetSandboxBackupSettings_FullMethodName    = "/everstack.agents.v1.AgentsService/GetSandboxBackupSettings"
+	AgentsService_UpdateSandboxBackupPolicy_FullMethodName   = "/everstack.agents.v1.AgentsService/UpdateSandboxBackupPolicy"
+	AgentsService_EstimateSandboxRecoveryCost_FullMethodName = "/everstack.agents.v1.AgentsService/EstimateSandboxRecoveryCost"
+	AgentsService_CreateSandbox_FullMethodName               = "/everstack.agents.v1.AgentsService/CreateSandbox"
+	AgentsService_GetSandboxOverview_FullMethodName          = "/everstack.agents.v1.AgentsService/GetSandboxOverview"
+	AgentsService_ListSandboxInstances_FullMethodName        = "/everstack.agents.v1.AgentsService/ListSandboxInstances"
+	AgentsService_GetSandboxInstance_FullMethodName          = "/everstack.agents.v1.AgentsService/GetSandboxInstance"
+	AgentsService_DestroySandbox_FullMethodName              = "/everstack.agents.v1.AgentsService/DestroySandbox"
+	AgentsService_ListSandboxExecutions_FullMethodName       = "/everstack.agents.v1.AgentsService/ListSandboxExecutions"
+	AgentsService_GetSandboxStats_FullMethodName             = "/everstack.agents.v1.AgentsService/GetSandboxStats"
+	AgentsService_RecreateSandbox_FullMethodName             = "/everstack.agents.v1.AgentsService/RecreateSandbox"
+	AgentsService_ListSandboxMachines_FullMethodName         = "/everstack.agents.v1.AgentsService/ListSandboxMachines"
+	AgentsService_ListSandboxTemplates_FullMethodName        = "/everstack.agents.v1.AgentsService/ListSandboxTemplates"
+	AgentsService_GetSandboxTemplate_FullMethodName          = "/everstack.agents.v1.AgentsService/GetSandboxTemplate"
+	AgentsService_GetSpawnTree_FullMethodName                = "/everstack.agents.v1.AgentsService/GetSpawnTree"
+	AgentsService_ListSpawnNodes_FullMethodName              = "/everstack.agents.v1.AgentsService/ListSpawnNodes"
+	AgentsService_ListSandboxEvents_FullMethodName           = "/everstack.agents.v1.AgentsService/ListSandboxEvents"
+	AgentsService_ExposePort_FullMethodName                  = "/everstack.agents.v1.AgentsService/ExposePort"
+	AgentsService_UnexposePort_FullMethodName                = "/everstack.agents.v1.AgentsService/UnexposePort"
+	AgentsService_ListExposedPorts_FullMethodName            = "/everstack.agents.v1.AgentsService/ListExposedPorts"
+	AgentsService_DetectListeningPorts_FullMethodName        = "/everstack.agents.v1.AgentsService/DetectListeningPorts"
+	AgentsService_CreateCron_FullMethodName                  = "/everstack.agents.v1.AgentsService/CreateCron"
+	AgentsService_UpdateCron_FullMethodName                  = "/everstack.agents.v1.AgentsService/UpdateCron"
+	AgentsService_DeleteCron_FullMethodName                  = "/everstack.agents.v1.AgentsService/DeleteCron"
+	AgentsService_ListCrons_FullMethodName                   = "/everstack.agents.v1.AgentsService/ListCrons"
+	AgentsService_CreateWebhook_FullMethodName               = "/everstack.agents.v1.AgentsService/CreateWebhook"
+	AgentsService_DeleteWebhook_FullMethodName               = "/everstack.agents.v1.AgentsService/DeleteWebhook"
+	AgentsService_ListWebhooks_FullMethodName                = "/everstack.agents.v1.AgentsService/ListWebhooks"
+	AgentsService_ListTriggers_FullMethodName                = "/everstack.agents.v1.AgentsService/ListTriggers"
+	AgentsService_SetupMemory_FullMethodName                 = "/everstack.agents.v1.AgentsService/SetupMemory"
+	AgentsService_ListGitHubInstallations_FullMethodName     = "/everstack.agents.v1.AgentsService/ListGitHubInstallations"
+	AgentsService_RemoveGitHubInstallation_FullMethodName    = "/everstack.agents.v1.AgentsService/RemoveGitHubInstallation"
+	AgentsService_LinkGitHubInstallation_FullMethodName      = "/everstack.agents.v1.AgentsService/LinkGitHubInstallation"
+	AgentsService_ListGitHubRepositories_FullMethodName      = "/everstack.agents.v1.AgentsService/ListGitHubRepositories"
+	AgentsService_ListGitHubBranches_FullMethodName          = "/everstack.agents.v1.AgentsService/ListGitHubBranches"
+	AgentsService_StopSandbox_FullMethodName                 = "/everstack.agents.v1.AgentsService/StopSandbox"
+	AgentsService_ReviveSandbox_FullMethodName               = "/everstack.agents.v1.AgentsService/ReviveSandbox"
+	AgentsService_TerminateSandbox_FullMethodName            = "/everstack.agents.v1.AgentsService/TerminateSandbox"
+	AgentsService_UpdateSandboxAutoIntervals_FullMethodName  = "/everstack.agents.v1.AgentsService/UpdateSandboxAutoIntervals"
+	AgentsService_AddSSHKey_FullMethodName                   = "/everstack.agents.v1.AgentsService/AddSSHKey"
+	AgentsService_ListSSHKeys_FullMethodName                 = "/everstack.agents.v1.AgentsService/ListSSHKeys"
+	AgentsService_DeleteSSHKey_FullMethodName                = "/everstack.agents.v1.AgentsService/DeleteSSHKey"
+	AgentsService_GrantSandboxSSHAccess_FullMethodName       = "/everstack.agents.v1.AgentsService/GrantSandboxSSHAccess"
+	AgentsService_RevokeSandboxSSHAccess_FullMethodName      = "/everstack.agents.v1.AgentsService/RevokeSandboxSSHAccess"
+	AgentsService_GetSandboxSSHInfo_FullMethodName           = "/everstack.agents.v1.AgentsService/GetSandboxSSHInfo"
+	AgentsService_CreateSandboxSSHToken_FullMethodName       = "/everstack.agents.v1.AgentsService/CreateSandboxSSHToken"
+	AgentsService_ListSandboxSSHTokens_FullMethodName        = "/everstack.agents.v1.AgentsService/ListSandboxSSHTokens"
+	AgentsService_RevokeSandboxSSHToken_FullMethodName       = "/everstack.agents.v1.AgentsService/RevokeSandboxSSHToken"
+	AgentsService_GetSandboxPreviewUrl_FullMethodName        = "/everstack.agents.v1.AgentsService/GetSandboxPreviewUrl"
+	AgentsService_ResizeSandbox_FullMethodName               = "/everstack.agents.v1.AgentsService/ResizeSandbox"
+	AgentsService_ContentSearch_FullMethodName               = "/everstack.agents.v1.AgentsService/ContentSearch"
+	AgentsService_GlobalReplace_FullMethodName               = "/everstack.agents.v1.AgentsService/GlobalReplace"
+	AgentsService_SandboxLSP_FullMethodName                  = "/everstack.agents.v1.AgentsService/SandboxLSP"
+	AgentsService_SandboxLSPInfo_FullMethodName              = "/everstack.agents.v1.AgentsService/SandboxLSPInfo"
+	AgentsService_SandboxMetricsHistory_FullMethodName       = "/everstack.agents.v1.AgentsService/SandboxMetricsHistory"
+	AgentsService_SandboxMetricsBatch_FullMethodName         = "/everstack.agents.v1.AgentsService/SandboxMetricsBatch"
+	AgentsService_ComputerUse_FullMethodName                 = "/everstack.agents.v1.AgentsService/ComputerUse"
+	AgentsService_ComputerUseInfo_FullMethodName             = "/everstack.agents.v1.AgentsService/ComputerUseInfo"
+	AgentsService_ListAgentMemories_FullMethodName           = "/everstack.agents.v1.AgentsService/ListAgentMemories"
+	AgentsService_CreateAgentMemory_FullMethodName           = "/everstack.agents.v1.AgentsService/CreateAgentMemory"
+	AgentsService_UpdateAgentMemory_FullMethodName           = "/everstack.agents.v1.AgentsService/UpdateAgentMemory"
+	AgentsService_DeactivateAgentMemory_FullMethodName       = "/everstack.agents.v1.AgentsService/DeactivateAgentMemory"
+	AgentsService_DeleteAgentMemory_FullMethodName           = "/everstack.agents.v1.AgentsService/DeleteAgentMemory"
+	AgentsService_DeployAgent_FullMethodName                 = "/everstack.agents.v1.AgentsService/DeployAgent"
+	AgentsService_ListDeployments_FullMethodName             = "/everstack.agents.v1.AgentsService/ListDeployments"
+	AgentsService_GetDeployment_FullMethodName               = "/everstack.agents.v1.AgentsService/GetDeployment"
+	AgentsService_UpdateDeployment_FullMethodName            = "/everstack.agents.v1.AgentsService/UpdateDeployment"
+	AgentsService_CreateDeploymentKey_FullMethodName         = "/everstack.agents.v1.AgentsService/CreateDeploymentKey"
+	AgentsService_ListDeploymentKeys_FullMethodName          = "/everstack.agents.v1.AgentsService/ListDeploymentKeys"
+	AgentsService_RevokeDeploymentKey_FullMethodName         = "/everstack.agents.v1.AgentsService/RevokeDeploymentKey"
+	AgentsService_ListDeploymentInvocations_FullMethodName   = "/everstack.agents.v1.AgentsService/ListDeploymentInvocations"
+	AgentsService_CreateAgentTrigger_FullMethodName          = "/everstack.agents.v1.AgentsService/CreateAgentTrigger"
+	AgentsService_ListAgentTriggers_FullMethodName           = "/everstack.agents.v1.AgentsService/ListAgentTriggers"
+	AgentsService_ListWorkflowTriggers_FullMethodName        = "/everstack.agents.v1.AgentsService/ListWorkflowTriggers"
+	AgentsService_GetAgentTrigger_FullMethodName             = "/everstack.agents.v1.AgentsService/GetAgentTrigger"
+	AgentsService_UpdateAgentTrigger_FullMethodName          = "/everstack.agents.v1.AgentsService/UpdateAgentTrigger"
+	AgentsService_DeleteAgentTrigger_FullMethodName          = "/everstack.agents.v1.AgentsService/DeleteAgentTrigger"
+	AgentsService_TestAgentTrigger_FullMethodName            = "/everstack.agents.v1.AgentsService/TestAgentTrigger"
+	AgentsService_ListAgentTriggerExecutions_FullMethodName  = "/everstack.agents.v1.AgentsService/ListAgentTriggerExecutions"
+	AgentsService_ProvisionAgent_FullMethodName              = "/everstack.agents.v1.AgentsService/ProvisionAgent"
+	AgentsService_SleepAgent_FullMethodName                  = "/everstack.agents.v1.AgentsService/SleepAgent"
+	AgentsService_WakeAgent_FullMethodName                   = "/everstack.agents.v1.AgentsService/WakeAgent"
+	AgentsService_CreateAgentLink_FullMethodName             = "/everstack.agents.v1.AgentsService/CreateAgentLink"
+	AgentsService_ListAgentLinks_FullMethodName              = "/everstack.agents.v1.AgentsService/ListAgentLinks"
+	AgentsService_DeleteAgentLink_FullMethodName             = "/everstack.agents.v1.AgentsService/DeleteAgentLink"
+	AgentsService_BindAgentChannel_FullMethodName            = "/everstack.agents.v1.AgentsService/BindAgentChannel"
+	AgentsService_UnbindAgentChannel_FullMethodName          = "/everstack.agents.v1.AgentsService/UnbindAgentChannel"
+	AgentsService_ListAgentChannelBindings_FullMethodName    = "/everstack.agents.v1.AgentsService/ListAgentChannelBindings"
+	AgentsService_CreateTrooper_FullMethodName               = "/everstack.agents.v1.AgentsService/CreateTrooper"
+	AgentsService_GetTrooper_FullMethodName                  = "/everstack.agents.v1.AgentsService/GetTrooper"
+	AgentsService_ListTroopers_FullMethodName                = "/everstack.agents.v1.AgentsService/ListTroopers"
+	AgentsService_UpdateTrooper_FullMethodName               = "/everstack.agents.v1.AgentsService/UpdateTrooper"
+	AgentsService_DeleteTrooper_FullMethodName               = "/everstack.agents.v1.AgentsService/DeleteTrooper"
+	AgentsService_ProvisionTrooper_FullMethodName            = "/everstack.agents.v1.AgentsService/ProvisionTrooper"
+	AgentsService_SleepTrooper_FullMethodName                = "/everstack.agents.v1.AgentsService/SleepTrooper"
+	AgentsService_WakeTrooper_FullMethodName                 = "/everstack.agents.v1.AgentsService/WakeTrooper"
+	AgentsService_CreateTrooperLink_FullMethodName           = "/everstack.agents.v1.AgentsService/CreateTrooperLink"
+	AgentsService_ListTrooperLinks_FullMethodName            = "/everstack.agents.v1.AgentsService/ListTrooperLinks"
+	AgentsService_DeleteTrooperLink_FullMethodName           = "/everstack.agents.v1.AgentsService/DeleteTrooperLink"
+	AgentsService_BindChannelToTrooper_FullMethodName        = "/everstack.agents.v1.AgentsService/BindChannelToTrooper"
+	AgentsService_UnbindChannelFromTrooper_FullMethodName    = "/everstack.agents.v1.AgentsService/UnbindChannelFromTrooper"
+	AgentsService_ListTrooperChannelBindings_FullMethodName  = "/everstack.agents.v1.AgentsService/ListTrooperChannelBindings"
+	AgentsService_ListSandboxVolumes_FullMethodName          = "/everstack.agents.v1.AgentsService/ListSandboxVolumes"
+	AgentsService_CreateSandboxVolume_FullMethodName         = "/everstack.agents.v1.AgentsService/CreateSandboxVolume"
+	AgentsService_DeleteSandboxVolume_FullMethodName         = "/everstack.agents.v1.AgentsService/DeleteSandboxVolume"
+	AgentsService_CreateAgentRevision_FullMethodName         = "/everstack.agents.v1.AgentsService/CreateAgentRevision"
+	AgentsService_GetActiveAgentRevision_FullMethodName      = "/everstack.agents.v1.AgentsService/GetActiveAgentRevision"
+	AgentsService_GetAgentRevision_FullMethodName            = "/everstack.agents.v1.AgentsService/GetAgentRevision"
 )
 
 // AgentsServiceClient is the client API for AgentsService service.
@@ -170,6 +181,15 @@ type AgentsServiceClient interface {
 	GetReview(ctx context.Context, in *GetReviewRequest, opts ...grpc.CallOption) (*GetReviewResponse, error)
 	ListReviews(ctx context.Context, in *ListReviewsRequest, opts ...grpc.CallOption) (*ListReviewsResponse, error)
 	// Sandbox Management
+	ForkSandbox(ctx context.Context, in *ForkSandboxRequest, opts ...grpc.CallOption) (*ForkSandboxResponse, error)
+	CaptureSandboxCheckpoint(ctx context.Context, in *CaptureSandboxCheckpointRequest, opts ...grpc.CallOption) (*SandboxRecoveryOperation, error)
+	GetSandboxRecoveryOperation(ctx context.Context, in *GetSandboxRecoveryOperationRequest, opts ...grpc.CallOption) (*SandboxRecoveryOperation, error)
+	ListSandboxCheckpoints(ctx context.Context, in *ListSandboxCheckpointsRequest, opts ...grpc.CallOption) (*ListSandboxCheckpointsResponse, error)
+	DeleteSandboxCheckpoint(ctx context.Context, in *DeleteSandboxCheckpointRequest, opts ...grpc.CallOption) (*DeleteSandboxCheckpointResponse, error)
+	RestoreSandboxCheckpoint(ctx context.Context, in *RestoreSandboxCheckpointRequest, opts ...grpc.CallOption) (*SandboxRecoveryOperation, error)
+	GetSandboxBackupSettings(ctx context.Context, in *GetSandboxBackupSettingsRequest, opts ...grpc.CallOption) (*SandboxBackupSettings, error)
+	UpdateSandboxBackupPolicy(ctx context.Context, in *UpdateSandboxBackupPolicyRequest, opts ...grpc.CallOption) (*SandboxBackupSettings, error)
+	EstimateSandboxRecoveryCost(ctx context.Context, in *EstimateSandboxRecoveryCostRequest, opts ...grpc.CallOption) (*EstimateSandboxRecoveryCostResponse, error)
 	CreateSandbox(ctx context.Context, in *CreateSandboxRequest, opts ...grpc.CallOption) (*CreateSandboxResponse, error)
 	GetSandboxOverview(ctx context.Context, in *GetSandboxOverviewRequest, opts ...grpc.CallOption) (*GetSandboxOverviewResponse, error)
 	ListSandboxInstances(ctx context.Context, in *ListSandboxInstancesRequest, opts ...grpc.CallOption) (*ListSandboxInstancesResponse, error)
@@ -178,6 +198,7 @@ type AgentsServiceClient interface {
 	ListSandboxExecutions(ctx context.Context, in *ListSandboxExecutionsRequest, opts ...grpc.CallOption) (*ListSandboxExecutionsResponse, error)
 	GetSandboxStats(ctx context.Context, in *GetSandboxStatsRequest, opts ...grpc.CallOption) (*GetSandboxStatsResponse, error)
 	RecreateSandbox(ctx context.Context, in *RecreateSandboxRequest, opts ...grpc.CallOption) (*CreateSandboxResponse, error)
+	ListSandboxMachines(ctx context.Context, in *ListSandboxMachinesRequest, opts ...grpc.CallOption) (*ListSandboxMachinesResponse, error)
 	// Sandbox Templates (read-only catalog)
 	ListSandboxTemplates(ctx context.Context, in *ListSandboxTemplatesRequest, opts ...grpc.CallOption) (*ListSandboxTemplatesResponse, error)
 	GetSandboxTemplate(ctx context.Context, in *GetSandboxTemplateRequest, opts ...grpc.CallOption) (*GetSandboxTemplateResponse, error)
@@ -250,6 +271,7 @@ type AgentsServiceClient interface {
 	ListDeploymentInvocations(ctx context.Context, in *ListDeploymentInvocationsRequest, opts ...grpc.CallOption) (*ListDeploymentInvocationsResponse, error)
 	CreateAgentTrigger(ctx context.Context, in *CreateAgentTriggerRequest, opts ...grpc.CallOption) (*CreateAgentTriggerResponse, error)
 	ListAgentTriggers(ctx context.Context, in *ListAgentTriggersRequest, opts ...grpc.CallOption) (*ListAgentTriggersResponse, error)
+	ListWorkflowTriggers(ctx context.Context, in *ListWorkflowTriggersRequest, opts ...grpc.CallOption) (*ListWorkflowTriggersResponse, error)
 	GetAgentTrigger(ctx context.Context, in *GetAgentTriggerRequest, opts ...grpc.CallOption) (*GetAgentTriggerResponse, error)
 	UpdateAgentTrigger(ctx context.Context, in *UpdateAgentTriggerRequest, opts ...grpc.CallOption) (*UpdateAgentTriggerResponse, error)
 	DeleteAgentTrigger(ctx context.Context, in *DeleteAgentTriggerRequest, opts ...grpc.CallOption) (*DeleteAgentTriggerResponse, error)
@@ -499,6 +521,96 @@ func (c *agentsServiceClient) ListReviews(ctx context.Context, in *ListReviewsRe
 	return out, nil
 }
 
+func (c *agentsServiceClient) ForkSandbox(ctx context.Context, in *ForkSandboxRequest, opts ...grpc.CallOption) (*ForkSandboxResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ForkSandboxResponse)
+	err := c.cc.Invoke(ctx, AgentsService_ForkSandbox_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) CaptureSandboxCheckpoint(ctx context.Context, in *CaptureSandboxCheckpointRequest, opts ...grpc.CallOption) (*SandboxRecoveryOperation, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxRecoveryOperation)
+	err := c.cc.Invoke(ctx, AgentsService_CaptureSandboxCheckpoint_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) GetSandboxRecoveryOperation(ctx context.Context, in *GetSandboxRecoveryOperationRequest, opts ...grpc.CallOption) (*SandboxRecoveryOperation, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxRecoveryOperation)
+	err := c.cc.Invoke(ctx, AgentsService_GetSandboxRecoveryOperation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) ListSandboxCheckpoints(ctx context.Context, in *ListSandboxCheckpointsRequest, opts ...grpc.CallOption) (*ListSandboxCheckpointsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSandboxCheckpointsResponse)
+	err := c.cc.Invoke(ctx, AgentsService_ListSandboxCheckpoints_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) DeleteSandboxCheckpoint(ctx context.Context, in *DeleteSandboxCheckpointRequest, opts ...grpc.CallOption) (*DeleteSandboxCheckpointResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteSandboxCheckpointResponse)
+	err := c.cc.Invoke(ctx, AgentsService_DeleteSandboxCheckpoint_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) RestoreSandboxCheckpoint(ctx context.Context, in *RestoreSandboxCheckpointRequest, opts ...grpc.CallOption) (*SandboxRecoveryOperation, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxRecoveryOperation)
+	err := c.cc.Invoke(ctx, AgentsService_RestoreSandboxCheckpoint_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) GetSandboxBackupSettings(ctx context.Context, in *GetSandboxBackupSettingsRequest, opts ...grpc.CallOption) (*SandboxBackupSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxBackupSettings)
+	err := c.cc.Invoke(ctx, AgentsService_GetSandboxBackupSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) UpdateSandboxBackupPolicy(ctx context.Context, in *UpdateSandboxBackupPolicyRequest, opts ...grpc.CallOption) (*SandboxBackupSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxBackupSettings)
+	err := c.cc.Invoke(ctx, AgentsService_UpdateSandboxBackupPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) EstimateSandboxRecoveryCost(ctx context.Context, in *EstimateSandboxRecoveryCostRequest, opts ...grpc.CallOption) (*EstimateSandboxRecoveryCostResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EstimateSandboxRecoveryCostResponse)
+	err := c.cc.Invoke(ctx, AgentsService_EstimateSandboxRecoveryCost_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentsServiceClient) CreateSandbox(ctx context.Context, in *CreateSandboxRequest, opts ...grpc.CallOption) (*CreateSandboxResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateSandboxResponse)
@@ -573,6 +685,16 @@ func (c *agentsServiceClient) RecreateSandbox(ctx context.Context, in *RecreateS
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateSandboxResponse)
 	err := c.cc.Invoke(ctx, AgentsService_RecreateSandbox_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) ListSandboxMachines(ctx context.Context, in *ListSandboxMachinesRequest, opts ...grpc.CallOption) (*ListSandboxMachinesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSandboxMachinesResponse)
+	err := c.cc.Invoke(ctx, AgentsService_ListSandboxMachines_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1189,6 +1311,16 @@ func (c *agentsServiceClient) ListAgentTriggers(ctx context.Context, in *ListAge
 	return out, nil
 }
 
+func (c *agentsServiceClient) ListWorkflowTriggers(ctx context.Context, in *ListWorkflowTriggersRequest, opts ...grpc.CallOption) (*ListWorkflowTriggersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListWorkflowTriggersResponse)
+	err := c.cc.Invoke(ctx, AgentsService_ListWorkflowTriggers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentsServiceClient) GetAgentTrigger(ctx context.Context, in *GetAgentTriggerRequest, opts ...grpc.CallOption) (*GetAgentTriggerResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetAgentTriggerResponse)
@@ -1571,6 +1703,15 @@ type AgentsServiceServer interface {
 	GetReview(context.Context, *GetReviewRequest) (*GetReviewResponse, error)
 	ListReviews(context.Context, *ListReviewsRequest) (*ListReviewsResponse, error)
 	// Sandbox Management
+	ForkSandbox(context.Context, *ForkSandboxRequest) (*ForkSandboxResponse, error)
+	CaptureSandboxCheckpoint(context.Context, *CaptureSandboxCheckpointRequest) (*SandboxRecoveryOperation, error)
+	GetSandboxRecoveryOperation(context.Context, *GetSandboxRecoveryOperationRequest) (*SandboxRecoveryOperation, error)
+	ListSandboxCheckpoints(context.Context, *ListSandboxCheckpointsRequest) (*ListSandboxCheckpointsResponse, error)
+	DeleteSandboxCheckpoint(context.Context, *DeleteSandboxCheckpointRequest) (*DeleteSandboxCheckpointResponse, error)
+	RestoreSandboxCheckpoint(context.Context, *RestoreSandboxCheckpointRequest) (*SandboxRecoveryOperation, error)
+	GetSandboxBackupSettings(context.Context, *GetSandboxBackupSettingsRequest) (*SandboxBackupSettings, error)
+	UpdateSandboxBackupPolicy(context.Context, *UpdateSandboxBackupPolicyRequest) (*SandboxBackupSettings, error)
+	EstimateSandboxRecoveryCost(context.Context, *EstimateSandboxRecoveryCostRequest) (*EstimateSandboxRecoveryCostResponse, error)
 	CreateSandbox(context.Context, *CreateSandboxRequest) (*CreateSandboxResponse, error)
 	GetSandboxOverview(context.Context, *GetSandboxOverviewRequest) (*GetSandboxOverviewResponse, error)
 	ListSandboxInstances(context.Context, *ListSandboxInstancesRequest) (*ListSandboxInstancesResponse, error)
@@ -1579,6 +1720,7 @@ type AgentsServiceServer interface {
 	ListSandboxExecutions(context.Context, *ListSandboxExecutionsRequest) (*ListSandboxExecutionsResponse, error)
 	GetSandboxStats(context.Context, *GetSandboxStatsRequest) (*GetSandboxStatsResponse, error)
 	RecreateSandbox(context.Context, *RecreateSandboxRequest) (*CreateSandboxResponse, error)
+	ListSandboxMachines(context.Context, *ListSandboxMachinesRequest) (*ListSandboxMachinesResponse, error)
 	// Sandbox Templates (read-only catalog)
 	ListSandboxTemplates(context.Context, *ListSandboxTemplatesRequest) (*ListSandboxTemplatesResponse, error)
 	GetSandboxTemplate(context.Context, *GetSandboxTemplateRequest) (*GetSandboxTemplateResponse, error)
@@ -1651,6 +1793,7 @@ type AgentsServiceServer interface {
 	ListDeploymentInvocations(context.Context, *ListDeploymentInvocationsRequest) (*ListDeploymentInvocationsResponse, error)
 	CreateAgentTrigger(context.Context, *CreateAgentTriggerRequest) (*CreateAgentTriggerResponse, error)
 	ListAgentTriggers(context.Context, *ListAgentTriggersRequest) (*ListAgentTriggersResponse, error)
+	ListWorkflowTriggers(context.Context, *ListWorkflowTriggersRequest) (*ListWorkflowTriggersResponse, error)
 	GetAgentTrigger(context.Context, *GetAgentTriggerRequest) (*GetAgentTriggerResponse, error)
 	UpdateAgentTrigger(context.Context, *UpdateAgentTriggerRequest) (*UpdateAgentTriggerResponse, error)
 	DeleteAgentTrigger(context.Context, *DeleteAgentTriggerRequest) (*DeleteAgentTriggerResponse, error)
@@ -1765,6 +1908,33 @@ func (UnimplementedAgentsServiceServer) GetReview(context.Context, *GetReviewReq
 func (UnimplementedAgentsServiceServer) ListReviews(context.Context, *ListReviewsRequest) (*ListReviewsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListReviews not implemented")
 }
+func (UnimplementedAgentsServiceServer) ForkSandbox(context.Context, *ForkSandboxRequest) (*ForkSandboxResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ForkSandbox not implemented")
+}
+func (UnimplementedAgentsServiceServer) CaptureSandboxCheckpoint(context.Context, *CaptureSandboxCheckpointRequest) (*SandboxRecoveryOperation, error) {
+	return nil, status.Error(codes.Unimplemented, "method CaptureSandboxCheckpoint not implemented")
+}
+func (UnimplementedAgentsServiceServer) GetSandboxRecoveryOperation(context.Context, *GetSandboxRecoveryOperationRequest) (*SandboxRecoveryOperation, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSandboxRecoveryOperation not implemented")
+}
+func (UnimplementedAgentsServiceServer) ListSandboxCheckpoints(context.Context, *ListSandboxCheckpointsRequest) (*ListSandboxCheckpointsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSandboxCheckpoints not implemented")
+}
+func (UnimplementedAgentsServiceServer) DeleteSandboxCheckpoint(context.Context, *DeleteSandboxCheckpointRequest) (*DeleteSandboxCheckpointResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteSandboxCheckpoint not implemented")
+}
+func (UnimplementedAgentsServiceServer) RestoreSandboxCheckpoint(context.Context, *RestoreSandboxCheckpointRequest) (*SandboxRecoveryOperation, error) {
+	return nil, status.Error(codes.Unimplemented, "method RestoreSandboxCheckpoint not implemented")
+}
+func (UnimplementedAgentsServiceServer) GetSandboxBackupSettings(context.Context, *GetSandboxBackupSettingsRequest) (*SandboxBackupSettings, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSandboxBackupSettings not implemented")
+}
+func (UnimplementedAgentsServiceServer) UpdateSandboxBackupPolicy(context.Context, *UpdateSandboxBackupPolicyRequest) (*SandboxBackupSettings, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateSandboxBackupPolicy not implemented")
+}
+func (UnimplementedAgentsServiceServer) EstimateSandboxRecoveryCost(context.Context, *EstimateSandboxRecoveryCostRequest) (*EstimateSandboxRecoveryCostResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method EstimateSandboxRecoveryCost not implemented")
+}
 func (UnimplementedAgentsServiceServer) CreateSandbox(context.Context, *CreateSandboxRequest) (*CreateSandboxResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateSandbox not implemented")
 }
@@ -1788,6 +1958,9 @@ func (UnimplementedAgentsServiceServer) GetSandboxStats(context.Context, *GetSan
 }
 func (UnimplementedAgentsServiceServer) RecreateSandbox(context.Context, *RecreateSandboxRequest) (*CreateSandboxResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RecreateSandbox not implemented")
+}
+func (UnimplementedAgentsServiceServer) ListSandboxMachines(context.Context, *ListSandboxMachinesRequest) (*ListSandboxMachinesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSandboxMachines not implemented")
 }
 func (UnimplementedAgentsServiceServer) ListSandboxTemplates(context.Context, *ListSandboxTemplatesRequest) (*ListSandboxTemplatesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSandboxTemplates not implemented")
@@ -1971,6 +2144,9 @@ func (UnimplementedAgentsServiceServer) CreateAgentTrigger(context.Context, *Cre
 }
 func (UnimplementedAgentsServiceServer) ListAgentTriggers(context.Context, *ListAgentTriggersRequest) (*ListAgentTriggersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAgentTriggers not implemented")
+}
+func (UnimplementedAgentsServiceServer) ListWorkflowTriggers(context.Context, *ListWorkflowTriggersRequest) (*ListWorkflowTriggersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListWorkflowTriggers not implemented")
 }
 func (UnimplementedAgentsServiceServer) GetAgentTrigger(context.Context, *GetAgentTriggerRequest) (*GetAgentTriggerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetAgentTrigger not implemented")
@@ -2412,6 +2588,168 @@ func _AgentsService_ListReviews_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentsService_ForkSandbox_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForkSandboxRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).ForkSandbox(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_ForkSandbox_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).ForkSandbox(ctx, req.(*ForkSandboxRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_CaptureSandboxCheckpoint_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CaptureSandboxCheckpointRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).CaptureSandboxCheckpoint(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_CaptureSandboxCheckpoint_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).CaptureSandboxCheckpoint(ctx, req.(*CaptureSandboxCheckpointRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_GetSandboxRecoveryOperation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSandboxRecoveryOperationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).GetSandboxRecoveryOperation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_GetSandboxRecoveryOperation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).GetSandboxRecoveryOperation(ctx, req.(*GetSandboxRecoveryOperationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_ListSandboxCheckpoints_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSandboxCheckpointsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).ListSandboxCheckpoints(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_ListSandboxCheckpoints_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).ListSandboxCheckpoints(ctx, req.(*ListSandboxCheckpointsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_DeleteSandboxCheckpoint_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteSandboxCheckpointRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).DeleteSandboxCheckpoint(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_DeleteSandboxCheckpoint_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).DeleteSandboxCheckpoint(ctx, req.(*DeleteSandboxCheckpointRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_RestoreSandboxCheckpoint_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestoreSandboxCheckpointRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).RestoreSandboxCheckpoint(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_RestoreSandboxCheckpoint_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).RestoreSandboxCheckpoint(ctx, req.(*RestoreSandboxCheckpointRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_GetSandboxBackupSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSandboxBackupSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).GetSandboxBackupSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_GetSandboxBackupSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).GetSandboxBackupSettings(ctx, req.(*GetSandboxBackupSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_UpdateSandboxBackupPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateSandboxBackupPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).UpdateSandboxBackupPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_UpdateSandboxBackupPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).UpdateSandboxBackupPolicy(ctx, req.(*UpdateSandboxBackupPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_EstimateSandboxRecoveryCost_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EstimateSandboxRecoveryCostRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).EstimateSandboxRecoveryCost(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_EstimateSandboxRecoveryCost_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).EstimateSandboxRecoveryCost(ctx, req.(*EstimateSandboxRecoveryCostRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentsService_CreateSandbox_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateSandboxRequest)
 	if err := dec(in); err != nil {
@@ -2552,6 +2890,24 @@ func _AgentsService_RecreateSandbox_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentsServiceServer).RecreateSandbox(ctx, req.(*RecreateSandboxRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_ListSandboxMachines_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSandboxMachinesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).ListSandboxMachines(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_ListSandboxMachines_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).ListSandboxMachines(ctx, req.(*ListSandboxMachinesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -3654,6 +4010,24 @@ func _AgentsService_ListAgentTriggers_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentsService_ListWorkflowTriggers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListWorkflowTriggersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).ListWorkflowTriggers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_ListWorkflowTriggers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).ListWorkflowTriggers(ctx, req.(*ListWorkflowTriggersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentsService_GetAgentTrigger_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetAgentTriggerRequest)
 	if err := dec(in); err != nil {
@@ -4342,6 +4716,42 @@ var AgentsService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AgentsService_ListReviews_Handler,
 		},
 		{
+			MethodName: "ForkSandbox",
+			Handler:    _AgentsService_ForkSandbox_Handler,
+		},
+		{
+			MethodName: "CaptureSandboxCheckpoint",
+			Handler:    _AgentsService_CaptureSandboxCheckpoint_Handler,
+		},
+		{
+			MethodName: "GetSandboxRecoveryOperation",
+			Handler:    _AgentsService_GetSandboxRecoveryOperation_Handler,
+		},
+		{
+			MethodName: "ListSandboxCheckpoints",
+			Handler:    _AgentsService_ListSandboxCheckpoints_Handler,
+		},
+		{
+			MethodName: "DeleteSandboxCheckpoint",
+			Handler:    _AgentsService_DeleteSandboxCheckpoint_Handler,
+		},
+		{
+			MethodName: "RestoreSandboxCheckpoint",
+			Handler:    _AgentsService_RestoreSandboxCheckpoint_Handler,
+		},
+		{
+			MethodName: "GetSandboxBackupSettings",
+			Handler:    _AgentsService_GetSandboxBackupSettings_Handler,
+		},
+		{
+			MethodName: "UpdateSandboxBackupPolicy",
+			Handler:    _AgentsService_UpdateSandboxBackupPolicy_Handler,
+		},
+		{
+			MethodName: "EstimateSandboxRecoveryCost",
+			Handler:    _AgentsService_EstimateSandboxRecoveryCost_Handler,
+		},
+		{
 			MethodName: "CreateSandbox",
 			Handler:    _AgentsService_CreateSandbox_Handler,
 		},
@@ -4372,6 +4782,10 @@ var AgentsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RecreateSandbox",
 			Handler:    _AgentsService_RecreateSandbox_Handler,
+		},
+		{
+			MethodName: "ListSandboxMachines",
+			Handler:    _AgentsService_ListSandboxMachines_Handler,
 		},
 		{
 			MethodName: "ListSandboxTemplates",
@@ -4616,6 +5030,10 @@ var AgentsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListAgentTriggers",
 			Handler:    _AgentsService_ListAgentTriggers_Handler,
+		},
+		{
+			MethodName: "ListWorkflowTriggers",
+			Handler:    _AgentsService_ListWorkflowTriggers_Handler,
 		},
 		{
 			MethodName: "GetAgentTrigger",

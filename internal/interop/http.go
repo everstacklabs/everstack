@@ -10,6 +10,7 @@ import (
 	"github.com/gorilla/mux"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 // Router is the subset of the API needed to mount routes (satisfied by *api.API).
@@ -92,6 +93,10 @@ func jsonWrites(next http.HandlerFunc) http.HandlerFunc {
 
 // requireTenant resolves the tenant or writes 401 and returns "".
 func requireTenant(w http.ResponseWriter, r *http.Request) string {
+	if retention.Enabled(r.Context()) {
+		http.Error(w, retention.ErrContentPersistence.Error(), http.StatusForbidden)
+		return ""
+	}
 	t := tenantFrom(r)
 	if t == "" {
 		http.Error(w, `{"error":"tenant context required"}`, http.StatusUnauthorized)

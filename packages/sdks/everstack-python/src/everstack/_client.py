@@ -1,25 +1,30 @@
-"""Everstack client — the main entry point for the SDK."""
+"""Everstack client, the main entry point for the SDK."""
 
 from __future__ import annotations
 
-from typing import Optional, Dict
+import os
+from typing import Dict, Optional
 
-from ._transport import Transport, AsyncTransport, GATEWAY_URL
-from .resources.chat import Chat, AsyncChat
-from .resources.embeddings import Embeddings, AsyncEmbeddings
-from .resources.models import Models, AsyncModels
-from .resources.audio import Audio, AsyncAudio
-from .resources.images import Images, AsyncImages
-from .resources.moderations import Moderations, AsyncModerations
-from .resources.decisions import Decisions, AsyncDecisions
-from .resources.rerank import Rerank, AsyncRerank
-from .resources.responses import Responses, AsyncResponses
+from ._transport import AsyncTransport, Transport, _resolve_base_url
 from .resources.agents import Agents, AsyncAgents
-from .resources.datasets import Datasets, AsyncDatasets
-from .resources.evaluations import Evaluations, AsyncEvaluations
-from .resources.observability import Observability, AsyncObservability
-from .resources.traces import Traces, AsyncTraces
+from .resources.audio import AsyncAudio, Audio
+from .resources.channels import AsyncChannels, Channels
+from .resources.chat import AsyncChat, Chat
+from .resources.datasets import AsyncDatasets, Datasets
+from .resources.decisions import AsyncDecisions, Decisions
+from .resources.embeddings import AsyncEmbeddings, Embeddings
+from .resources.evaluations import AsyncEvaluations, Evaluations
+from .resources.identity import AsyncIdentity, Identity
+from .resources.images import AsyncImages, Images
+from .resources.issues import AsyncIssues, Issues
+from .resources.memory import AsyncMemory, Memory
+from .resources.models import AsyncModels, Models
+from .resources.moderations import AsyncModerations, Moderations
+from .resources.observability import AsyncObservability, Observability
 from .resources.openai_agents import AsyncOpenAIAgents, OpenAIAgents
+from .resources.rerank import AsyncRerank, Rerank
+from .resources.responses import AsyncResponses, Responses
+from .resources.traces import AsyncTraces, Traces
 
 
 class Everstack:
@@ -29,7 +34,7 @@ class Everstack:
 
         from everstack import Everstack
 
-        client = Everstack(api_key="pk_...")
+        client = Everstack()
         response = client.chat.completions.create(
             model="@openai/gpt-4o",
             messages=[{"role": "user", "content": "Hello!"}],
@@ -51,7 +56,11 @@ class Everstack:
     evaluations: Evaluations
     observability: Observability
     traces: Traces
+    memory: Memory
     openai_agents: OpenAIAgents
+    identity: Identity
+    channels: Channels
+    issues: Issues
 
     def __init__(
         self,
@@ -65,11 +74,13 @@ class Everstack:
         access_token: Optional[str] = None,
         timeout: float = 60.0,
     ) -> None:
+        api_key = api_key or os.getenv("EVERSTACK_API_KEY", "")
+        base_url = _resolve_base_url(base_url)
         auth_headers = dict(headers or {})
         if access_token:
             auth_headers["Authorization"] = f"Bearer {access_token}"
         self._transport = Transport(
-            base_url=base_url or GATEWAY_URL,
+            base_url=base_url,
             api_key=api_key,
             provider=provider,
             org_id=org_id,
@@ -93,7 +104,11 @@ class Everstack:
         self.evaluations = Evaluations(self._transport)
         self.observability = Observability(self._transport)
         self.traces = Traces(self._transport)
+        self.memory = Memory(self._transport)
         self.openai_agents = OpenAIAgents(self._transport)
+        self.identity = Identity(self._transport)
+        self.channels = Channels(self._transport)
+        self.issues = Issues(self._transport)
 
     def capture_exception(self, error: BaseException, **kwargs: object) -> Dict:
         """Report a caught exception so it surfaces as an Issue.
@@ -129,7 +144,7 @@ class AsyncEverstack:
 
         from everstack import AsyncEverstack
 
-        async with AsyncEverstack(api_key="pk_...") as client:
+        async with AsyncEverstack() as client:
             response = await client.chat.completions.create(
                 model="@openai/gpt-4o",
                 messages=[{"role": "user", "content": "Hello!"}],
@@ -151,7 +166,11 @@ class AsyncEverstack:
     evaluations: AsyncEvaluations
     observability: AsyncObservability
     traces: AsyncTraces
+    memory: AsyncMemory
     openai_agents: AsyncOpenAIAgents
+    identity: AsyncIdentity
+    channels: AsyncChannels
+    issues: AsyncIssues
 
     def __init__(
         self,
@@ -165,11 +184,13 @@ class AsyncEverstack:
         access_token: Optional[str] = None,
         timeout: float = 60.0,
     ) -> None:
+        api_key = api_key or os.getenv("EVERSTACK_API_KEY", "")
+        base_url = _resolve_base_url(base_url)
         auth_headers = dict(headers or {})
         if access_token:
             auth_headers["Authorization"] = f"Bearer {access_token}"
         self._transport = AsyncTransport(
-            base_url=base_url or GATEWAY_URL,
+            base_url=base_url,
             api_key=api_key,
             provider=provider,
             org_id=org_id,
@@ -193,7 +214,11 @@ class AsyncEverstack:
         self.evaluations = AsyncEvaluations(self._transport)
         self.observability = AsyncObservability(self._transport)
         self.traces = AsyncTraces(self._transport)
+        self.memory = AsyncMemory(self._transport)
         self.openai_agents = AsyncOpenAIAgents(self._transport)
+        self.identity = AsyncIdentity(self._transport)
+        self.channels = AsyncChannels(self._transport)
+        self.issues = AsyncIssues(self._transport)
 
     async def capture_exception(self, error: BaseException, **kwargs: object) -> Dict:
         """Async mirror of :meth:`Everstack.capture_exception`."""

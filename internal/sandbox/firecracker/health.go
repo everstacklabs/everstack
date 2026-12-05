@@ -69,6 +69,14 @@ func ProbeAgentHealth(ctx context.Context, guestIP string) error {
 	if guestIP == "" {
 		return errors.New("ProbeAgentHealth: empty guestIP")
 	}
+	return probeAgentHealthURL(ctx, guestHealthURL(guestIP))
+}
+
+func guestHealthURL(guestIP string) string {
+	return fmt.Sprintf("http://%s:%d%s", guestIP, healthProbePort, healthProbePath)
+}
+
+func probeAgentHealthURL(ctx context.Context, url string) error {
 
 	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
 	defer cancel()
@@ -87,7 +95,6 @@ func ProbeAgentHealth(ctx context.Context, guestIP string) error {
 	}
 	client := &http.Client{Transport: tr, Timeout: healthProbeTimeout}
 
-	url := fmt.Sprintf("http://%s:%d%s", guestIP, healthProbePort, healthProbePath)
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, url, nil)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
@@ -112,6 +119,13 @@ func ProbeAgentHealth(ctx context.Context, guestIP string) error {
 // Returns nil on first successful probe. Otherwise wraps the last
 // probe error.
 func WaitForAgentReady(ctx context.Context, guestIP string) error {
+	if guestIP == "" {
+		return errors.New("WaitForAgentReady: empty guestIP")
+	}
+	return waitForAgentHealthURL(ctx, guestHealthURL(guestIP))
+}
+
+func waitForAgentHealthURL(ctx context.Context, url string) error {
 	deadline := time.Now().Add(readinessProbeBudget)
 	backoff := 100 * time.Millisecond
 	var lastErr error
@@ -119,7 +133,7 @@ func WaitForAgentReady(ctx context.Context, guestIP string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := ProbeAgentHealth(ctx, guestIP); err == nil {
+		if err := probeAgentHealthURL(ctx, url); err == nil {
 			return nil
 		} else {
 			lastErr = err

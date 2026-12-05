@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -16,6 +19,8 @@ type TracesResource struct {
 	Overlays           *TraceOverlaysResource
 	CustomObservations *TraceCustomObservationsResource
 	Annotations        *TraceAnnotationsResource
+	Scores             *TraceScoresResource
+	Performance        *TracePerformanceResource
 
 	t *Transport
 }
@@ -25,13 +30,129 @@ func newTracesResource(t *Transport) *TracesResource {
 		Overlays:           &TraceOverlaysResource{t: t},
 		CustomObservations: &TraceCustomObservationsResource{t: t},
 		Annotations:        &TraceAnnotationsResource{t: t},
+		Scores:             &TraceScoresResource{t: t},
+		Performance:        &TracePerformanceResource{t: t},
 		t:                  t,
 	}
+}
+
+// CaptureOptions configures an error or message capture.
+type CaptureOptions struct {
+	Provider   string
+	Model      string
+	StatusCode int
+	TraceID    string
+	Name       string
+	Level      string
+	Context    map[string]string
+}
+
+// CaptureException records an error-level event so it can surface as an issue.
+func (r *TracesResource) CaptureException(ctx context.Context, err error, opts *CaptureOptions) (map[string]any, error) {
+	if err == nil {
+		return nil, errors.New("everstack: captured error must not be nil")
+	}
+	options := captureOptions(opts)
+	errorType := strings.TrimPrefix(fmt.Sprintf("%T", err), "*")
+	name := options.Name
+	if name == "" {
+		name = errorType
+	}
+	message := err.Error()
+	if message == "" {
+		message = errorType
+	}
+	metadata := captureMetadata(errorType, options)
+	traceID, traceErr := captureTraceID(options.TraceID)
+	if traceErr != nil {
+		return nil, traceErr
+	}
+	return r.CustomObservations.Create(ctx, CustomObservationCreate{
+		TraceID:       traceID,
+		Name:          name,
+		Type:          "EVENT",
+		Source:        "SDK",
+		Level:         "ERROR",
+		StatusMessage: message,
+		Model:         options.Model,
+		Metadata:      metadata,
+	})
+}
+
+// CaptureMessage records an event so it can surface as an issue.
+func (r *TracesResource) CaptureMessage(ctx context.Context, message string, opts *CaptureOptions) (map[string]any, error) {
+	options := captureOptions(opts)
+	name := options.Name
+	if name == "" {
+		name = "message"
+	}
+	level := options.Level
+	if level == "" {
+		level = "ERROR"
+	}
+	traceID, err := captureTraceID(options.TraceID)
+	if err != nil {
+		return nil, err
+	}
+	return r.CustomObservations.Create(ctx, CustomObservationCreate{
+		TraceID:       traceID,
+		Name:          name,
+		Type:          "EVENT",
+		Source:        "SDK",
+		Level:         level,
+		StatusMessage: message,
+		Model:         options.Model,
+		Metadata:      captureMetadata("", options),
+	})
+}
+
+func captureOptions(opts *CaptureOptions) CaptureOptions {
+	if opts == nil {
+		return CaptureOptions{}
+	}
+	return *opts
+}
+
+func captureMetadata(errorType string, opts CaptureOptions) map[string]string {
+	metadata := make(map[string]string, len(opts.Context)+3)
+	if opts.Provider != "" {
+		metadata["llm.provider"] = opts.Provider
+	}
+	if errorType != "" {
+		metadata["error.type"] = errorType
+	}
+	if opts.StatusCode != 0 {
+		metadata["http.status_code"] = strconv.Itoa(opts.StatusCode)
+	}
+	for key, value := range opts.Context {
+		metadata[key] = value
+	}
+	if len(metadata) == 0 {
+		return nil
+	}
+	return metadata
+}
+
+func captureTraceID(existing string) (string, error) {
+	if existing != "" {
+		return existing, nil
+	}
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", fmt.Errorf("everstack: generate trace id: %w", err)
+	}
+	return hex.EncodeToString(value[:]), nil
 }
 
 func (r *TracesResource) Get(ctx context.Context, traceID string) (map[string]any, error) {
 	var resp map[string]any
 	return resp, r.t.Request(ctx, "POST", "/v1/traces/get", map[string]any{"traceId": traceID}, nil, &resp)
+}
+
+// GetSpans retrieves spans for a trace.
+func (r *TracesResource) GetSpans(ctx context.Context, traceID string) (map[string]any, error) {
+	var resp map[string]any
+	return resp, r.t.Request(ctx, "POST", "/v1/traces/spans", map[string]any{"traceId": traceID}, nil, &resp)
 }
 
 func (r *TracesResource) GetTree(ctx context.Context, traceID string) (map[string]any, error) {
@@ -42,6 +163,35 @@ func (r *TracesResource) GetTree(ctx context.Context, traceID string) (map[strin
 func (r *TracesResource) GetRich(ctx context.Context, traceID string) (map[string]any, error) {
 	var resp map[string]any
 	return resp, r.t.Request(ctx, "POST", "/v1/traces/rich/get", map[string]any{"traceId": traceID}, nil, &resp)
+}
+
+// ListRich lists rich trace records.
+func (r *TracesResource) ListRich(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var resp map[string]any
+	return resp, r.t.Request(ctx, "POST", "/v1/traces/rich/list", body, nil, &resp)
+}
+
+// GetAnalytics retrieves trace analytics.
+func (r *TracesResource) GetAnalytics(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var resp map[string]any
+	return resp, r.t.Request(ctx, "POST", "/v1/traces/analytics", body, nil, &resp)
+}
+
+// TracePerformanceResource provides trace performance analysis.
+type TracePerformanceResource struct {
+	t *Transport
+}
+
+// Breakdown retrieves a trace performance breakdown.
+func (r *TracePerformanceResource) Breakdown(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var resp map[string]any
+	return resp, r.t.Request(ctx, "POST", "/v1/traces/performance", body, nil, &resp)
+}
+
+// Utilization retrieves trace resource utilization.
+func (r *TracePerformanceResource) Utilization(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var resp map[string]any
+	return resp, r.t.Request(ctx, "POST", "/v1/traces/resources", body, nil, &resp)
 }
 
 // TraceSpanOptions configures a custom SDK span.

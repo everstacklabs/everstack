@@ -38,7 +38,7 @@ func assertCustomerCopy(t *testing.T, typ types.EmailType, subject, html string)
 func TestSubscriptionStartedEmailForAZeroDollarCloudPlan(t *testing.T) {
 	data := subscriptionStartedData(SubscriptionStartedParams{
 		OrgName: "Acme", OrgSlug: "acme", PlanName: "Starter", Price: "$0", BillingPeriod: "monthly",
-		SeatLimit: 1, InstanceLimit: 1, IncludedCredit: 5, CreditOneTime: true,
+		SeatLimit: 3, InstanceLimit: 1, IncludedCredit: 5, CreditOneTime: true,
 		PaymentMethod: "Visa ending in 4242", PeriodEnd: "Nov 2, 2026",
 	})
 	subject, html := renderLifecycle(t, types.EmailTypeSubscriptionStarted, data)
@@ -46,7 +46,7 @@ func TestSubscriptionStartedEmailForAZeroDollarCloudPlan(t *testing.T) {
 	if subject != "The Acme organization is on the Everstack Starter plan" {
 		t.Fatalf("subject = %q", subject)
 	}
-	for _, want := range []string{"$0 / month", "Visa ending in 4242", ">1 instance<", ">1 seat<", "Nov 2, 2026"} {
+	for _, want := range []string{"$0 / month", "Visa ending in 4242", ">1 instance<", ">3 seats<", "Nov 2, 2026"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -63,12 +63,12 @@ func TestSubscriptionStartedEmailForAZeroDollarCloudPlan(t *testing.T) {
 
 func TestSubscriptionStartedEmailForSelfHostedLicenseLinksInsteadOfTheToken(t *testing.T) {
 	data := subscriptionStartedData(SubscriptionStartedParams{
-		OrgName: "Acme", OrgSlug: "acme", PlanName: "Scale", Price: "$1000", BillingPeriod: "yearly",
-		SeatLimit: 10, InstanceLimit: 10, IncludedCredit: 50, SelfHosted: true,
+		OrgName: "Acme", OrgSlug: "acme", PlanName: "Scale", Price: "$2,490", BillingPeriod: "yearly",
+		SeatLimit: 0, InstanceLimit: 10, IncludedCredit: 50, SelfHosted: true,
 	})
 	subject, html := renderLifecycle(t, types.EmailTypeSubscriptionStarted, data)
 	assertCustomerCopy(t, types.EmailTypeSubscriptionStarted, subject, html)
-	for _, want := range []string{"$1000 / year", "$50.00 each billing period", ">10 instances<", ">10 seats<", "self-hosted license", "never send activation tokens by email"} {
+	for _, want := range []string{"$2,490 / year", "$50.00 each billing period", ">10 instances<", ">Unlimited seats<", "self-hosted license", "never send activation tokens by email"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -86,7 +86,7 @@ func TestSubscriptionChangedEmailRendersEveryChange(t *testing.T) {
 		security    bool
 	}{
 		{SubscriptionChangePlanChanged, "The Acme organization moved from Build to the Scale plan", []string{
-			"Plan changed to Scale", "New plan Scale", "Previous plan Build", "Billing interval Yearly", "Price $200 / year",
+			"Plan changed to Scale", "New plan Scale", "Previous plan Build", "Billing interval Yearly", "Price $2,490 / year",
 			"Organization Acme", "Changed by Olive Owner", "Changed Oct 4, 2026 at 6:32 PM UTC",
 			"The Acme organization on Everstack moved from Build to the Scale plan.", "any price difference shows on the next invoice",
 		}, true},
@@ -104,7 +104,7 @@ func TestSubscriptionChangedEmailRendersEveryChange(t *testing.T) {
 	for _, c := range cases {
 		data := subscriptionChangedData(SubscriptionChangedParams{
 			OrgName: "Acme", OrgSlug: "acme", Change: c.change, PlanName: "Scale", PreviousPlanName: "Build", EffectiveDate: "Nov 2, 2026",
-			BillingPeriod: "yearly", Price: "$200", ChangedAt: noticeAt, ActorName: "Olive Owner",
+			BillingPeriod: "yearly", Price: "$2,490", ChangedAt: noticeAt, ActorName: "Olive Owner",
 		})
 		subject, html := renderLifecycle(t, types.EmailTypeSubscriptionChanged, data)
 		assertCustomerCopy(t, types.EmailTypeSubscriptionChanged, subject, html)
@@ -141,15 +141,15 @@ func TestSubscriptionChangedWithoutAnActorOmitsTheRow(t *testing.T) {
 
 func TestSubscriptionStartedNamesWhoAndWhen(t *testing.T) {
 	data := subscriptionStartedData(SubscriptionStartedParams{
-		OrgName: "Acme", OrgSlug: "acme", PlanName: "Pro", Price: "$20", BillingPeriod: "monthly",
+		OrgName: "Acme", OrgSlug: "acme", PlanName: "Build", Price: "$29", BillingPeriod: "monthly",
 		StartedAt: noticeAt, ActorName: "Olive Owner",
 	})
 	subject, html := renderLifecycle(t, types.EmailTypeSubscriptionStarted, data)
 	assertClean(t, subject, html)
 	text := visibleText(html)
-	for _, want := range []string{"Pro plan started", "Billing interval Monthly", "Price $20 / month", "Organization Acme",
+	for _, want := range []string{"Build plan started", "Billing interval Monthly", "Price $29 / month", "Organization Acme",
 		"Started by Olive Owner", "Started Oct 4, 2026 at 6:32 PM UTC",
-		"The Pro plan is now active for the Acme organization on Everstack.", "If you didn't make this change", "Open billing",
+		"The Build plan is now active for the Acme organization on Everstack.", "If you didn't make this change", "Open billing",
 		"you manage billing for the Acme organization on Everstack"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q\n%s", want, text)

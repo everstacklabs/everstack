@@ -3,7 +3,7 @@
 /* eslint-disable */
 
 import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
-import type { GetIssueRequestSchema, GetIssueResponseSchema, ListIssuesRequestSchema, ListIssuesResponseSchema, UpdateIssueStatusRequestSchema, UpdateIssueStatusResponseSchema } from "./issues_pb.js";
+import type { AddIssueCommentRequestSchema, AddIssueCommentResponseSchema, AddIssueLabelRequestSchema, AddIssueLabelResponseSchema, CreateGitHubIssueRequestSchema, CreateGitHubIssueResponseSchema, DeleteIssueCommentRequestSchema, DeleteIssueCommentResponseSchema, ExplainIssueRequestSchema, ExplainIssueResponseSchema, GetGitHubIssueAccessRequestSchema, GetGitHubIssueAccessResponseSchema, GetIssueRequestSchema, GetIssueResponseSchema, LinkGitHubIssueRequestSchema, LinkGitHubIssueResponseSchema, ListGitHubIssueRepositoriesRequestSchema, ListGitHubIssueRepositoriesResponseSchema, ListIssueLabelsRequestSchema, ListIssueLabelsResponseSchema, ListIssuesRequestSchema, ListIssuesResponseSchema, PreviewGitHubIssueRequestSchema, PreviewGitHubIssueResponseSchema, RemoveIssueLabelRequestSchema, RemoveIssueLabelResponseSchema, UnlinkGitHubIssueRequestSchema, UnlinkGitHubIssueResponseSchema, UpdateIssueCommentRequestSchema, UpdateIssueCommentResponseSchema, UpdateIssueStatusRequestSchema, UpdateIssueStatusResponseSchema } from "./issues_pb.js";
 
 /**
  * Describes the file everstack/issues/v1/issues_service.proto.
@@ -38,6 +38,18 @@ export declare const IssuesService: GenService<{
     output: typeof GetIssueResponseSchema;
   },
   /**
+   * ExplainIssue explains an issue on demand using the tenant's configured model
+   * provider. Requires issues.write and uses ordinary billable inference.
+   * Results are cached per tenant and fingerprint; calls are rate limited.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.ExplainIssue
+   */
+  explainIssue: {
+    methodKind: "unary";
+    input: typeof ExplainIssueRequestSchema;
+    output: typeof ExplainIssueResponseSchema;
+  },
+  /**
    * UpdateIssueStatus changes an issue's triage state (resolve/ignore/reopen).
    *
    * @generated from rpc everstack.issues.v1.IssuesService.UpdateIssueStatus
@@ -46,6 +58,134 @@ export declare const IssuesService: GenService<{
     methodKind: "unary";
     input: typeof UpdateIssueStatusRequestSchema;
     output: typeof UpdateIssueStatusResponseSchema;
+  },
+  /**
+   * AddIssueLabel adds one label to an issue. Separate add and remove calls,
+   * not a full-set write, so concurrent edits do not undo each other.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.AddIssueLabel
+   */
+  addIssueLabel: {
+    methodKind: "unary";
+    input: typeof AddIssueLabelRequestSchema;
+    output: typeof AddIssueLabelResponseSchema;
+  },
+  /**
+   * RemoveIssueLabel removes one label from an issue.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.RemoveIssueLabel
+   */
+  removeIssueLabel: {
+    methodKind: "unary";
+    input: typeof RemoveIssueLabelRequestSchema;
+    output: typeof RemoveIssueLabelResponseSchema;
+  },
+  /**
+   * ListIssueLabels returns the workspace's labels with use counts, for
+   * autocomplete.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.ListIssueLabels
+   */
+  listIssueLabels: {
+    methodKind: "unary";
+    input: typeof ListIssueLabelsRequestSchema;
+    output: typeof ListIssueLabelsResponseSchema;
+  },
+  /**
+   * AddIssueComment posts a comment on an issue. Needs a signed-in user.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.AddIssueComment
+   */
+  addIssueComment: {
+    methodKind: "unary";
+    input: typeof AddIssueCommentRequestSchema;
+    output: typeof AddIssueCommentResponseSchema;
+  },
+  /**
+   * UpdateIssueComment edits a comment. Only its author may.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.UpdateIssueComment
+   */
+  updateIssueComment: {
+    methodKind: "unary";
+    input: typeof UpdateIssueCommentRequestSchema;
+    output: typeof UpdateIssueCommentResponseSchema;
+  },
+  /**
+   * DeleteIssueComment deletes a comment for good, leaving a marker. Its
+   * author or a workspace admin may.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.DeleteIssueComment
+   */
+  deleteIssueComment: {
+    methodKind: "unary";
+    input: typeof DeleteIssueCommentRequestSchema;
+    output: typeof DeleteIssueCommentResponseSchema;
+  },
+  /**
+   * GetGitHubIssueAccess says whether the workspace's GitHub App
+   * installations can create issues, and how to fix it when not.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.GetGitHubIssueAccess
+   */
+  getGitHubIssueAccess: {
+    methodKind: "unary";
+    input: typeof GetGitHubIssueAccessRequestSchema;
+    output: typeof GetGitHubIssueAccessResponseSchema;
+  },
+  /**
+   * ListGitHubIssueRepositories lists the repositories an installation has
+   * selected, for the create dialog's picker. Needs a caller who can write.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.ListGitHubIssueRepositories
+   */
+  listGitHubIssueRepositories: {
+    methodKind: "unary";
+    input: typeof ListGitHubIssueRepositoriesRequestSchema;
+    output: typeof ListGitHubIssueRepositoriesResponseSchema;
+  },
+  /**
+   * PreviewGitHubIssue returns the default title and body for a GitHub
+   * issue about this issue.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.PreviewGitHubIssue
+   */
+  previewGitHubIssue: {
+    methodKind: "unary";
+    input: typeof PreviewGitHubIssueRequestSchema;
+    output: typeof PreviewGitHubIssueResponseSchema;
+  },
+  /**
+   * CreateGitHubIssue creates a GitHub issue in one of the workspace's
+   * repositories and links it. Needs a signed-in user above viewer.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.CreateGitHubIssue
+   */
+  createGitHubIssue: {
+    methodKind: "unary";
+    input: typeof CreateGitHubIssueRequestSchema;
+    output: typeof CreateGitHubIssueResponseSchema;
+  },
+  /**
+   * LinkGitHubIssue links an existing GitHub issue or pull request, read
+   * through the API to verify it. Needs a signed-in user above viewer.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.LinkGitHubIssue
+   */
+  linkGitHubIssue: {
+    methodKind: "unary";
+    input: typeof LinkGitHubIssueRequestSchema;
+    output: typeof LinkGitHubIssueResponseSchema;
+  },
+  /**
+   * UnlinkGitHubIssue removes a link. The GitHub issue is left as it is.
+   *
+   * @generated from rpc everstack.issues.v1.IssuesService.UnlinkGitHubIssue
+   */
+  unlinkGitHubIssue: {
+    methodKind: "unary";
+    input: typeof UnlinkGitHubIssueRequestSchema;
+    output: typeof UnlinkGitHubIssueResponseSchema;
   },
 }>;
 

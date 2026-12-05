@@ -2,13 +2,1456 @@
 // @generated from file everstack/org/v1/org_service.proto (package everstack.org.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
-import type { AddWorkspaceMemberRequestSchema, AddWorkspaceMemberResponseSchema, CheckOrganizationAccessRequestSchema, CheckOrganizationAccessResponseSchema, CreateOrganizationRequestSchema, CreateOrganizationResponseSchema, CreateWorkspaceRequestSchema, CreateWorkspaceResponseSchema, DeleteOrganizationRequestSchema, DeleteOrganizationResponseSchema, DeleteWorkspaceRequestSchema, DeleteWorkspaceResponseSchema, GetOrganizationIdentitySettingsRequestSchema, GetOrganizationIdentitySettingsResponseSchema, GetOrganizationRequestSchema, GetOrganizationResponseSchema, GetWorkspaceRequestSchema, GetWorkspaceResponseSchema, InviteMemberRequestSchema, InviteMemberResponseSchema, ListAvailableWorkspaceMembersRequestSchema, ListAvailableWorkspaceMembersResponseSchema, ListMembersRequestSchema, ListMembersResponseSchema, ListOrganizationsRequestSchema, ListOrganizationsResponseSchema, ListWorkspaceMembersRequestSchema, ListWorkspaceMembersResponseSchema, ListWorkspacesRequestSchema, ListWorkspacesResponseSchema, RemoveMemberRequestSchema, RemoveMemberResponseSchema, RemoveWorkspaceMemberRequestSchema, RemoveWorkspaceMemberResponseSchema, UpdateMemberRoleRequestSchema, UpdateMemberRoleResponseSchema, UpdateOrganizationIdentityPolicyRequestSchema, UpdateOrganizationIdentityPolicyResponseSchema, UpdateOrganizationRequestSchema, UpdateOrganizationResponseSchema, UpdateWorkspaceMemberRoleRequestSchema, UpdateWorkspaceMemberRoleResponseSchema, UpdateWorkspaceRequestSchema, UpdateWorkspaceResponseSchema } from "./org_pb.js";
+import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv1";
+import type { Message } from "@bufbuild/protobuf";
+import type { Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
+import type { AddWorkspaceMemberRequestSchema, AddWorkspaceMemberResponseSchema, CheckOrganizationAccessRequestSchema, CheckOrganizationAccessResponseSchema, CreateOrganizationRequestSchema, CreateOrganizationResponseSchema, CreateWorkspaceRequestSchema, CreateWorkspaceResponseSchema, DeleteOrganizationIdentityConnectionRequestSchema, DeleteOrganizationIdentityConnectionResponseSchema, DeleteOrganizationRequestSchema, DeleteOrganizationResponseSchema, DeleteWorkspaceRequestSchema, DeleteWorkspaceResponseSchema, GetOrganizationDataPolicyRequestSchema, GetOrganizationDataPolicyResponseSchema, GetOrganizationIdentitySettingsRequestSchema, GetOrganizationIdentitySettingsResponseSchema, GetOrganizationRequestSchema, GetOrganizationResponseSchema, GetWorkspaceRequestSchema, GetWorkspaceResponseSchema, InviteMemberRequestSchema, InviteMemberResponseSchema, ListAvailableWorkspaceMembersRequestSchema, ListAvailableWorkspaceMembersResponseSchema, ListMembersRequestSchema, ListMembersResponseSchema, ListOrganizationsRequestSchema, ListOrganizationsResponseSchema, ListWorkspaceMembersRequestSchema, ListWorkspaceMembersResponseSchema, ListWorkspacesRequestSchema, ListWorkspacesResponseSchema, RemoveMemberRequestSchema, RemoveMemberResponseSchema, RemoveWorkspaceMemberRequestSchema, RemoveWorkspaceMemberResponseSchema, SaveOrganizationIdentityConnectionRequestSchema, SaveOrganizationIdentityConnectionResponseSchema, UpdateMemberRoleRequestSchema, UpdateMemberRoleResponseSchema, UpdateOrganizationDataPolicyRequestSchema, UpdateOrganizationDataPolicyResponseSchema, UpdateOrganizationIdentityPolicyRequestSchema, UpdateOrganizationIdentityPolicyResponseSchema, UpdateOrganizationRequestSchema, UpdateOrganizationResponseSchema, UpdateWorkspaceMemberRoleRequestSchema, UpdateWorkspaceMemberRoleResponseSchema, UpdateWorkspaceRequestSchema, UpdateWorkspaceResponseSchema, VerifyOrganizationIdentityConnectionRequestSchema, VerifyOrganizationIdentityConnectionResponseSchema } from "./org_pb.js";
 
 /**
  * Describes the file everstack/org/v1/org_service.proto.
  */
 export declare const file_everstack_org_v1_org_service: GenFile;
+
+/**
+ * Role is a fixed built-in or an organization-owned custom role.
+ *
+ * @generated from message everstack.org.v1.Role
+ */
+export declare type Role = Message<"everstack.org.v1.Role"> & {
+  /**
+   * Built-in ids use "builtin:<key>".
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description: string;
+
+  /**
+   * @generated from field: repeated string permissions = 4;
+   */
+  permissions: string[];
+
+  /**
+   * @generated from field: bool builtin = 5;
+   */
+  builtin: boolean;
+
+  /**
+   * @generated from field: string builtin_key = 6;
+   */
+  builtinKey: string;
+};
+
+/**
+ * Role is a fixed built-in or an organization-owned custom role.
+ *
+ * @generated from message everstack.org.v1.Role
+ */
+export declare type RoleJson = {
+  /**
+   * Built-in ids use "builtin:<key>".
+   *
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description?: string;
+
+  /**
+   * @generated from field: repeated string permissions = 4;
+   */
+  permissions?: string[];
+
+  /**
+   * @generated from field: bool builtin = 5;
+   */
+  builtin?: boolean;
+
+  /**
+   * @generated from field: string builtin_key = 6;
+   */
+  builtinKey?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.Role.
+ * Use `create(RoleSchema)` to create a new message.
+ */
+export declare const RoleSchema: GenMessage<Role, RoleJson>;
+
+/**
+ * @generated from message everstack.org.v1.AccessBinding
+ */
+export declare type AccessBinding = Message<"everstack.org.v1.AccessBinding"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * Empty means all members.
+   *
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: string user_name = 3;
+   */
+  userName: string;
+
+  /**
+   * @generated from field: string user_email = 4;
+   */
+  userEmail: string;
+
+  /**
+   * @generated from field: string role_id = 5;
+   */
+  roleId: string;
+
+  /**
+   * @generated from field: string builtin_role = 6;
+   */
+  builtinRole: string;
+
+  /**
+   * @generated from field: string role_name = 7;
+   */
+  roleName: string;
+
+  /**
+   * Empty means all workspaces, including future ones.
+   *
+   * @generated from field: string workspace_id = 8;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string workspace_name = 9;
+   */
+  workspaceName: string;
+
+  /**
+   * @generated from field: bool is_default = 10;
+   */
+  isDefault: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 11;
+   */
+  createdAt?: Timestamp;
+
+  /**
+   * @generated from field: string created_by = 12;
+   */
+  createdBy: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.AccessBinding
+ */
+export declare type AccessBindingJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * Empty means all members.
+   *
+   * @generated from field: string user_id = 2;
+   */
+  userId?: string;
+
+  /**
+   * @generated from field: string user_name = 3;
+   */
+  userName?: string;
+
+  /**
+   * @generated from field: string user_email = 4;
+   */
+  userEmail?: string;
+
+  /**
+   * @generated from field: string role_id = 5;
+   */
+  roleId?: string;
+
+  /**
+   * @generated from field: string builtin_role = 6;
+   */
+  builtinRole?: string;
+
+  /**
+   * @generated from field: string role_name = 7;
+   */
+  roleName?: string;
+
+  /**
+   * Empty means all workspaces, including future ones.
+   *
+   * @generated from field: string workspace_id = 8;
+   */
+  workspaceId?: string;
+
+  /**
+   * @generated from field: string workspace_name = 9;
+   */
+  workspaceName?: string;
+
+  /**
+   * @generated from field: bool is_default = 10;
+   */
+  isDefault?: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 11;
+   */
+  createdAt?: TimestampJson;
+
+  /**
+   * @generated from field: string created_by = 12;
+   */
+  createdBy?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.AccessBinding.
+ * Use `create(AccessBindingSchema)` to create a new message.
+ */
+export declare const AccessBindingSchema: GenMessage<AccessBinding, AccessBindingJson>;
+
+/**
+ * @generated from message everstack.org.v1.AccessExclusion
+ */
+export declare type AccessExclusion = Message<"everstack.org.v1.AccessExclusion"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: string user_name = 3;
+   */
+  userName: string;
+
+  /**
+   * @generated from field: string user_email = 4;
+   */
+  userEmail: string;
+
+  /**
+   * Empty means every workspace.
+   *
+   * @generated from field: string workspace_id = 5;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string workspace_name = 6;
+   */
+  workspaceName: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 7;
+   */
+  createdAt?: Timestamp;
+};
+
+/**
+ * @generated from message everstack.org.v1.AccessExclusion
+ */
+export declare type AccessExclusionJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId?: string;
+
+  /**
+   * @generated from field: string user_name = 3;
+   */
+  userName?: string;
+
+  /**
+   * @generated from field: string user_email = 4;
+   */
+  userEmail?: string;
+
+  /**
+   * Empty means every workspace.
+   *
+   * @generated from field: string workspace_id = 5;
+   */
+  workspaceId?: string;
+
+  /**
+   * @generated from field: string workspace_name = 6;
+   */
+  workspaceName?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 7;
+   */
+  createdAt?: TimestampJson;
+};
+
+/**
+ * Describes the message everstack.org.v1.AccessExclusion.
+ * Use `create(AccessExclusionSchema)` to create a new message.
+ */
+export declare const AccessExclusionSchema: GenMessage<AccessExclusion, AccessExclusionJson>;
+
+/**
+ * @generated from message everstack.org.v1.ListRolesRequest
+ */
+export declare type ListRolesRequest = Message<"everstack.org.v1.ListRolesRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.ListRolesRequest
+ */
+export declare type ListRolesRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.ListRolesRequest.
+ * Use `create(ListRolesRequestSchema)` to create a new message.
+ */
+export declare const ListRolesRequestSchema: GenMessage<ListRolesRequest, ListRolesRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.ListRolesResponse
+ */
+export declare type ListRolesResponse = Message<"everstack.org.v1.ListRolesResponse"> & {
+  /**
+   * @generated from field: repeated everstack.org.v1.Role roles = 1;
+   */
+  roles: Role[];
+};
+
+/**
+ * @generated from message everstack.org.v1.ListRolesResponse
+ */
+export declare type ListRolesResponseJson = {
+  /**
+   * @generated from field: repeated everstack.org.v1.Role roles = 1;
+   */
+  roles?: RoleJson[];
+};
+
+/**
+ * Describes the message everstack.org.v1.ListRolesResponse.
+ * Use `create(ListRolesResponseSchema)` to create a new message.
+ */
+export declare const ListRolesResponseSchema: GenMessage<ListRolesResponse, ListRolesResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.CreateRoleRequest
+ */
+export declare type CreateRoleRequest = Message<"everstack.org.v1.CreateRoleRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description: string;
+
+  /**
+   * @generated from field: repeated string permissions = 4;
+   */
+  permissions: string[];
+};
+
+/**
+ * @generated from message everstack.org.v1.CreateRoleRequest
+ */
+export declare type CreateRoleRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description?: string;
+
+  /**
+   * @generated from field: repeated string permissions = 4;
+   */
+  permissions?: string[];
+};
+
+/**
+ * Describes the message everstack.org.v1.CreateRoleRequest.
+ * Use `create(CreateRoleRequestSchema)` to create a new message.
+ */
+export declare const CreateRoleRequestSchema: GenMessage<CreateRoleRequest, CreateRoleRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.CreateRoleResponse
+ */
+export declare type CreateRoleResponse = Message<"everstack.org.v1.CreateRoleResponse"> & {
+  /**
+   * @generated from field: everstack.org.v1.Role role = 1;
+   */
+  role?: Role;
+};
+
+/**
+ * @generated from message everstack.org.v1.CreateRoleResponse
+ */
+export declare type CreateRoleResponseJson = {
+  /**
+   * @generated from field: everstack.org.v1.Role role = 1;
+   */
+  role?: RoleJson;
+};
+
+/**
+ * Describes the message everstack.org.v1.CreateRoleResponse.
+ * Use `create(CreateRoleResponseSchema)` to create a new message.
+ */
+export declare const CreateRoleResponseSchema: GenMessage<CreateRoleResponse, CreateRoleResponseJson>;
+
+/**
+ * UpdateRole replaces all editable fields of a custom role.
+ *
+ * @generated from message everstack.org.v1.UpdateRoleRequest
+ */
+export declare type UpdateRoleRequest = Message<"everstack.org.v1.UpdateRoleRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string role_id = 2;
+   */
+  roleId: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 4;
+   */
+  description: string;
+
+  /**
+   * @generated from field: repeated string permissions = 5;
+   */
+  permissions: string[];
+};
+
+/**
+ * UpdateRole replaces all editable fields of a custom role.
+ *
+ * @generated from message everstack.org.v1.UpdateRoleRequest
+ */
+export declare type UpdateRoleRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string role_id = 2;
+   */
+  roleId?: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: string description = 4;
+   */
+  description?: string;
+
+  /**
+   * @generated from field: repeated string permissions = 5;
+   */
+  permissions?: string[];
+};
+
+/**
+ * Describes the message everstack.org.v1.UpdateRoleRequest.
+ * Use `create(UpdateRoleRequestSchema)` to create a new message.
+ */
+export declare const UpdateRoleRequestSchema: GenMessage<UpdateRoleRequest, UpdateRoleRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.UpdateRoleResponse
+ */
+export declare type UpdateRoleResponse = Message<"everstack.org.v1.UpdateRoleResponse"> & {
+  /**
+   * @generated from field: everstack.org.v1.Role role = 1;
+   */
+  role?: Role;
+};
+
+/**
+ * @generated from message everstack.org.v1.UpdateRoleResponse
+ */
+export declare type UpdateRoleResponseJson = {
+  /**
+   * @generated from field: everstack.org.v1.Role role = 1;
+   */
+  role?: RoleJson;
+};
+
+/**
+ * Describes the message everstack.org.v1.UpdateRoleResponse.
+ * Use `create(UpdateRoleResponseSchema)` to create a new message.
+ */
+export declare const UpdateRoleResponseSchema: GenMessage<UpdateRoleResponse, UpdateRoleResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.DeleteRoleRequest
+ */
+export declare type DeleteRoleRequest = Message<"everstack.org.v1.DeleteRoleRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string role_id = 2;
+   */
+  roleId: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.DeleteRoleRequest
+ */
+export declare type DeleteRoleRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string role_id = 2;
+   */
+  roleId?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.DeleteRoleRequest.
+ * Use `create(DeleteRoleRequestSchema)` to create a new message.
+ */
+export declare const DeleteRoleRequestSchema: GenMessage<DeleteRoleRequest, DeleteRoleRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.DeleteRoleResponse
+ */
+export declare type DeleteRoleResponse = Message<"everstack.org.v1.DeleteRoleResponse"> & {
+  /**
+   * @generated from field: bool success = 1;
+   */
+  success: boolean;
+};
+
+/**
+ * @generated from message everstack.org.v1.DeleteRoleResponse
+ */
+export declare type DeleteRoleResponseJson = {
+  /**
+   * @generated from field: bool success = 1;
+   */
+  success?: boolean;
+};
+
+/**
+ * Describes the message everstack.org.v1.DeleteRoleResponse.
+ * Use `create(DeleteRoleResponseSchema)` to create a new message.
+ */
+export declare const DeleteRoleResponseSchema: GenMessage<DeleteRoleResponse, DeleteRoleResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.ListAccessRequest
+ */
+export declare type ListAccessRequest = Message<"everstack.org.v1.ListAccessRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * Default 100, maximum 500.
+   *
+   * @generated from field: int32 page_size = 2;
+   */
+  pageSize: number;
+
+  /**
+   * Opaque cursor over (created_at, id).
+   *
+   * @generated from field: string page_token = 3;
+   */
+  pageToken: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.ListAccessRequest
+ */
+export declare type ListAccessRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * Default 100, maximum 500.
+   *
+   * @generated from field: int32 page_size = 2;
+   */
+  pageSize?: number;
+
+  /**
+   * Opaque cursor over (created_at, id).
+   *
+   * @generated from field: string page_token = 3;
+   */
+  pageToken?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.ListAccessRequest.
+ * Use `create(ListAccessRequestSchema)` to create a new message.
+ */
+export declare const ListAccessRequestSchema: GenMessage<ListAccessRequest, ListAccessRequestJson>;
+
+/**
+ * One cursor pages bindings and exclusions together, newest first.
+ *
+ * @generated from message everstack.org.v1.ListAccessResponse
+ */
+export declare type ListAccessResponse = Message<"everstack.org.v1.ListAccessResponse"> & {
+  /**
+   * @generated from field: repeated everstack.org.v1.AccessBinding bindings = 1;
+   */
+  bindings: AccessBinding[];
+
+  /**
+   * @generated from field: repeated everstack.org.v1.AccessExclusion exclusions = 2;
+   */
+  exclusions: AccessExclusion[];
+
+  /**
+   * @generated from field: string next_page_token = 3;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * One cursor pages bindings and exclusions together, newest first.
+ *
+ * @generated from message everstack.org.v1.ListAccessResponse
+ */
+export declare type ListAccessResponseJson = {
+  /**
+   * @generated from field: repeated everstack.org.v1.AccessBinding bindings = 1;
+   */
+  bindings?: AccessBindingJson[];
+
+  /**
+   * @generated from field: repeated everstack.org.v1.AccessExclusion exclusions = 2;
+   */
+  exclusions?: AccessExclusionJson[];
+
+  /**
+   * @generated from field: string next_page_token = 3;
+   */
+  nextPageToken?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.ListAccessResponse.
+ * Use `create(ListAccessResponseSchema)` to create a new message.
+ */
+export declare const ListAccessResponseSchema: GenMessage<ListAccessResponse, ListAccessResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.GrantAccessRequest
+ */
+export declare type GrantAccessRequest = Message<"everstack.org.v1.GrantAccessRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from oneof everstack.org.v1.GrantAccessRequest.subject
+   */
+  subject: {
+    /**
+     * @generated from field: string user_id = 2;
+     */
+    value: string;
+    case: "userId";
+  } | {
+    /**
+     * Must be true when selected.
+     *
+     * @generated from field: bool all_members = 3;
+     */
+    value: boolean;
+    case: "allMembers";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * @generated from oneof everstack.org.v1.GrantAccessRequest.role
+   */
+  role: {
+    /**
+     * @generated from field: string role_id = 4;
+     */
+    value: string;
+    case: "roleId";
+  } | {
+    /**
+     * Only member or viewer.
+     *
+     * @generated from field: string builtin_role = 5;
+     */
+    value: string;
+    case: "builtinRole";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * @generated from field: repeated string workspace_ids = 6;
+   */
+  workspaceIds: string[];
+
+  /**
+   * Mutually exclusive with workspace_ids.
+   *
+   * @generated from field: bool all_workspaces = 7;
+   */
+  allWorkspaces: boolean;
+};
+
+/**
+ * @generated from message everstack.org.v1.GrantAccessRequest
+ */
+export declare type GrantAccessRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId?: string;
+
+  /**
+   * Must be true when selected.
+   *
+   * @generated from field: bool all_members = 3;
+   */
+  allMembers?: boolean;
+
+  /**
+   * @generated from field: string role_id = 4;
+   */
+  roleId?: string;
+
+  /**
+   * Only member or viewer.
+   *
+   * @generated from field: string builtin_role = 5;
+   */
+  builtinRole?: string;
+
+  /**
+   * @generated from field: repeated string workspace_ids = 6;
+   */
+  workspaceIds?: string[];
+
+  /**
+   * Mutually exclusive with workspace_ids.
+   *
+   * @generated from field: bool all_workspaces = 7;
+   */
+  allWorkspaces?: boolean;
+};
+
+/**
+ * Describes the message everstack.org.v1.GrantAccessRequest.
+ * Use `create(GrantAccessRequestSchema)` to create a new message.
+ */
+export declare const GrantAccessRequestSchema: GenMessage<GrantAccessRequest, GrantAccessRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.GrantAccessResponse
+ */
+export declare type GrantAccessResponse = Message<"everstack.org.v1.GrantAccessResponse"> & {
+  /**
+   * @generated from field: repeated everstack.org.v1.AccessBinding bindings = 1;
+   */
+  bindings: AccessBinding[];
+};
+
+/**
+ * @generated from message everstack.org.v1.GrantAccessResponse
+ */
+export declare type GrantAccessResponseJson = {
+  /**
+   * @generated from field: repeated everstack.org.v1.AccessBinding bindings = 1;
+   */
+  bindings?: AccessBindingJson[];
+};
+
+/**
+ * Describes the message everstack.org.v1.GrantAccessResponse.
+ * Use `create(GrantAccessResponseSchema)` to create a new message.
+ */
+export declare const GrantAccessResponseSchema: GenMessage<GrantAccessResponse, GrantAccessResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.RevokeAccessRequest
+ */
+export declare type RevokeAccessRequest = Message<"everstack.org.v1.RevokeAccessRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string binding_id = 2;
+   */
+  bindingId: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.RevokeAccessRequest
+ */
+export declare type RevokeAccessRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string binding_id = 2;
+   */
+  bindingId?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.RevokeAccessRequest.
+ * Use `create(RevokeAccessRequestSchema)` to create a new message.
+ */
+export declare const RevokeAccessRequestSchema: GenMessage<RevokeAccessRequest, RevokeAccessRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.RevokeAccessResponse
+ */
+export declare type RevokeAccessResponse = Message<"everstack.org.v1.RevokeAccessResponse"> & {
+  /**
+   * @generated from field: bool success = 1;
+   */
+  success: boolean;
+};
+
+/**
+ * @generated from message everstack.org.v1.RevokeAccessResponse
+ */
+export declare type RevokeAccessResponseJson = {
+  /**
+   * @generated from field: bool success = 1;
+   */
+  success?: boolean;
+};
+
+/**
+ * Describes the message everstack.org.v1.RevokeAccessResponse.
+ * Use `create(RevokeAccessResponseSchema)` to create a new message.
+ */
+export declare const RevokeAccessResponseSchema: GenMessage<RevokeAccessResponse, RevokeAccessResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.SetDefaultAccessRequest
+ */
+export declare type SetDefaultAccessRequest = Message<"everstack.org.v1.SetDefaultAccessRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from oneof everstack.org.v1.SetDefaultAccessRequest.role
+   */
+  role: {
+    /**
+     * @generated from field: string role_id = 2;
+     */
+    value: string;
+    case: "roleId";
+  } | {
+    /**
+     * org_role, member, viewer or none.
+     *
+     * @generated from field: string builtin_role = 3;
+     */
+    value: string;
+    case: "builtinRole";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * @generated from message everstack.org.v1.SetDefaultAccessRequest
+ */
+export declare type SetDefaultAccessRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string role_id = 2;
+   */
+  roleId?: string;
+
+  /**
+   * org_role, member, viewer or none.
+   *
+   * @generated from field: string builtin_role = 3;
+   */
+  builtinRole?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.SetDefaultAccessRequest.
+ * Use `create(SetDefaultAccessRequestSchema)` to create a new message.
+ */
+export declare const SetDefaultAccessRequestSchema: GenMessage<SetDefaultAccessRequest, SetDefaultAccessRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.SetDefaultAccessResponse
+ */
+export declare type SetDefaultAccessResponse = Message<"everstack.org.v1.SetDefaultAccessResponse"> & {
+  /**
+   * @generated from field: everstack.org.v1.AccessBinding binding = 1;
+   */
+  binding?: AccessBinding;
+};
+
+/**
+ * @generated from message everstack.org.v1.SetDefaultAccessResponse
+ */
+export declare type SetDefaultAccessResponseJson = {
+  /**
+   * @generated from field: everstack.org.v1.AccessBinding binding = 1;
+   */
+  binding?: AccessBindingJson;
+};
+
+/**
+ * Describes the message everstack.org.v1.SetDefaultAccessResponse.
+ * Use `create(SetDefaultAccessResponseSchema)` to create a new message.
+ */
+export declare const SetDefaultAccessResponseSchema: GenMessage<SetDefaultAccessResponse, SetDefaultAccessResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.ExcludeFromDefaultRequest
+ */
+export declare type ExcludeFromDefaultRequest = Message<"everstack.org.v1.ExcludeFromDefaultRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * Empty means every workspace.
+   *
+   * @generated from field: string workspace_id = 3;
+   */
+  workspaceId: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.ExcludeFromDefaultRequest
+ */
+export declare type ExcludeFromDefaultRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId?: string;
+
+  /**
+   * Empty means every workspace.
+   *
+   * @generated from field: string workspace_id = 3;
+   */
+  workspaceId?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.ExcludeFromDefaultRequest.
+ * Use `create(ExcludeFromDefaultRequestSchema)` to create a new message.
+ */
+export declare const ExcludeFromDefaultRequestSchema: GenMessage<ExcludeFromDefaultRequest, ExcludeFromDefaultRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.ExcludeFromDefaultResponse
+ */
+export declare type ExcludeFromDefaultResponse = Message<"everstack.org.v1.ExcludeFromDefaultResponse"> & {
+  /**
+   * @generated from field: everstack.org.v1.AccessExclusion exclusion = 1;
+   */
+  exclusion?: AccessExclusion;
+};
+
+/**
+ * @generated from message everstack.org.v1.ExcludeFromDefaultResponse
+ */
+export declare type ExcludeFromDefaultResponseJson = {
+  /**
+   * @generated from field: everstack.org.v1.AccessExclusion exclusion = 1;
+   */
+  exclusion?: AccessExclusionJson;
+};
+
+/**
+ * Describes the message everstack.org.v1.ExcludeFromDefaultResponse.
+ * Use `create(ExcludeFromDefaultResponseSchema)` to create a new message.
+ */
+export declare const ExcludeFromDefaultResponseSchema: GenMessage<ExcludeFromDefaultResponse, ExcludeFromDefaultResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.RemoveExclusionRequest
+ */
+export declare type RemoveExclusionRequest = Message<"everstack.org.v1.RemoveExclusionRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * Empty means every workspace.
+   *
+   * @generated from field: string workspace_id = 3;
+   */
+  workspaceId: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.RemoveExclusionRequest
+ */
+export declare type RemoveExclusionRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId?: string;
+
+  /**
+   * Empty means every workspace.
+   *
+   * @generated from field: string workspace_id = 3;
+   */
+  workspaceId?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.RemoveExclusionRequest.
+ * Use `create(RemoveExclusionRequestSchema)` to create a new message.
+ */
+export declare const RemoveExclusionRequestSchema: GenMessage<RemoveExclusionRequest, RemoveExclusionRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.RemoveExclusionResponse
+ */
+export declare type RemoveExclusionResponse = Message<"everstack.org.v1.RemoveExclusionResponse"> & {
+  /**
+   * @generated from field: bool success = 1;
+   */
+  success: boolean;
+};
+
+/**
+ * @generated from message everstack.org.v1.RemoveExclusionResponse
+ */
+export declare type RemoveExclusionResponseJson = {
+  /**
+   * @generated from field: bool success = 1;
+   */
+  success?: boolean;
+};
+
+/**
+ * Describes the message everstack.org.v1.RemoveExclusionResponse.
+ * Use `create(RemoveExclusionResponseSchema)` to create a new message.
+ */
+export declare const RemoveExclusionResponseSchema: GenMessage<RemoveExclusionResponse, RemoveExclusionResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.GetMyAccessRequest
+ */
+export declare type GetMyAccessRequest = Message<"everstack.org.v1.GetMyAccessRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.GetMyAccessRequest
+ */
+export declare type GetMyAccessRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.GetMyAccessRequest.
+ * Use `create(GetMyAccessRequestSchema)` to create a new message.
+ */
+export declare const GetMyAccessRequestSchema: GenMessage<GetMyAccessRequest, GetMyAccessRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.WorkspaceAccess
+ */
+export declare type WorkspaceAccess = Message<"everstack.org.v1.WorkspaceAccess"> & {
+  /**
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string workspace_name = 2;
+   */
+  workspaceName: string;
+
+  /**
+   * @generated from field: repeated string permissions = 3;
+   */
+  permissions: string[];
+
+  /**
+   * True exactly when permissions is non-empty.
+   *
+   * @generated from field: bool entered = 4;
+   */
+  entered: boolean;
+};
+
+/**
+ * @generated from message everstack.org.v1.WorkspaceAccess
+ */
+export declare type WorkspaceAccessJson = {
+  /**
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId?: string;
+
+  /**
+   * @generated from field: string workspace_name = 2;
+   */
+  workspaceName?: string;
+
+  /**
+   * @generated from field: repeated string permissions = 3;
+   */
+  permissions?: string[];
+
+  /**
+   * True exactly when permissions is non-empty.
+   *
+   * @generated from field: bool entered = 4;
+   */
+  entered?: boolean;
+};
+
+/**
+ * Describes the message everstack.org.v1.WorkspaceAccess.
+ * Use `create(WorkspaceAccessSchema)` to create a new message.
+ */
+export declare const WorkspaceAccessSchema: GenMessage<WorkspaceAccess, WorkspaceAccessJson>;
+
+/**
+ * @generated from message everstack.org.v1.GetMyAccessResponse
+ */
+export declare type GetMyAccessResponse = Message<"everstack.org.v1.GetMyAccessResponse"> & {
+  /**
+   * @generated from field: repeated everstack.org.v1.WorkspaceAccess workspaces = 1;
+   */
+  workspaces: WorkspaceAccess[];
+};
+
+/**
+ * @generated from message everstack.org.v1.GetMyAccessResponse
+ */
+export declare type GetMyAccessResponseJson = {
+  /**
+   * @generated from field: repeated everstack.org.v1.WorkspaceAccess workspaces = 1;
+   */
+  workspaces?: WorkspaceAccessJson[];
+};
+
+/**
+ * Describes the message everstack.org.v1.GetMyAccessResponse.
+ * Use `create(GetMyAccessResponseSchema)` to create a new message.
+ */
+export declare const GetMyAccessResponseSchema: GenMessage<GetMyAccessResponse, GetMyAccessResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.AuditEvent
+ */
+export declare type AuditEvent = Message<"everstack.org.v1.AuditEvent"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string actor_user_id = 2;
+   */
+  actorUserId: string;
+
+  /**
+   * @generated from field: string action = 3;
+   */
+  action: string;
+
+  /**
+   * @generated from field: string target_type = 4;
+   */
+  targetType: string;
+
+  /**
+   * @generated from field: string target_id = 5;
+   */
+  targetId: string;
+
+  /**
+   * Before and after, never secrets.
+   *
+   * @generated from field: string detail_json = 6;
+   */
+  detailJson: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 7;
+   */
+  createdAt?: Timestamp;
+};
+
+/**
+ * @generated from message everstack.org.v1.AuditEvent
+ */
+export declare type AuditEventJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string actor_user_id = 2;
+   */
+  actorUserId?: string;
+
+  /**
+   * @generated from field: string action = 3;
+   */
+  action?: string;
+
+  /**
+   * @generated from field: string target_type = 4;
+   */
+  targetType?: string;
+
+  /**
+   * @generated from field: string target_id = 5;
+   */
+  targetId?: string;
+
+  /**
+   * Before and after, never secrets.
+   *
+   * @generated from field: string detail_json = 6;
+   */
+  detailJson?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 7;
+   */
+  createdAt?: TimestampJson;
+};
+
+/**
+ * Describes the message everstack.org.v1.AuditEvent.
+ * Use `create(AuditEventSchema)` to create a new message.
+ */
+export declare const AuditEventSchema: GenMessage<AuditEvent, AuditEventJson>;
+
+/**
+ * @generated from message everstack.org.v1.ListAuditEventsRequest
+ */
+export declare type ListAuditEventsRequest = Message<"everstack.org.v1.ListAuditEventsRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * Default 100, maximum 500.
+   *
+   * @generated from field: int32 page_size = 2;
+   */
+  pageSize: number;
+
+  /**
+   * Opaque cursor over (created_at, id).
+   *
+   * @generated from field: string page_token = 3;
+   */
+  pageToken: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.ListAuditEventsRequest
+ */
+export declare type ListAuditEventsRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * Default 100, maximum 500.
+   *
+   * @generated from field: int32 page_size = 2;
+   */
+  pageSize?: number;
+
+  /**
+   * Opaque cursor over (created_at, id).
+   *
+   * @generated from field: string page_token = 3;
+   */
+  pageToken?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.ListAuditEventsRequest.
+ * Use `create(ListAuditEventsRequestSchema)` to create a new message.
+ */
+export declare const ListAuditEventsRequestSchema: GenMessage<ListAuditEventsRequest, ListAuditEventsRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.ListAuditEventsResponse
+ */
+export declare type ListAuditEventsResponse = Message<"everstack.org.v1.ListAuditEventsResponse"> & {
+  /**
+   * @generated from field: repeated everstack.org.v1.AuditEvent events = 1;
+   */
+  events: AuditEvent[];
+
+  /**
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.ListAuditEventsResponse
+ */
+export declare type ListAuditEventsResponseJson = {
+  /**
+   * @generated from field: repeated everstack.org.v1.AuditEvent events = 1;
+   */
+  events?: AuditEventJson[];
+
+  /**
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.ListAuditEventsResponse.
+ * Use `create(ListAuditEventsResponseSchema)` to create a new message.
+ */
+export declare const ListAuditEventsResponseSchema: GenMessage<ListAuditEventsResponse, ListAuditEventsResponseJson>;
 
 /**
  * OrganizationService provides organization, member, and workspace management
@@ -76,6 +1519,49 @@ export declare const OrganizationService: GenService<{
     methodKind: "unary";
     input: typeof UpdateOrganizationIdentityPolicyRequestSchema;
     output: typeof UpdateOrganizationIdentityPolicyResponseSchema;
+  },
+  /**
+   * Data policy of the organization. Owner-only writes, from a dashboard
+   * session. Instances inherit the organization policy.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.GetOrganizationDataPolicy
+   */
+  getOrganizationDataPolicy: {
+    methodKind: "unary";
+    input: typeof GetOrganizationDataPolicyRequestSchema;
+    output: typeof GetOrganizationDataPolicyResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.org.v1.OrganizationService.UpdateOrganizationDataPolicy
+   */
+  updateOrganizationDataPolicy: {
+    methodKind: "unary";
+    input: typeof UpdateOrganizationDataPolicyRequestSchema;
+    output: typeof UpdateOrganizationDataPolicyResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.org.v1.OrganizationService.SaveOrganizationIdentityConnection
+   */
+  saveOrganizationIdentityConnection: {
+    methodKind: "unary";
+    input: typeof SaveOrganizationIdentityConnectionRequestSchema;
+    output: typeof SaveOrganizationIdentityConnectionResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.org.v1.OrganizationService.VerifyOrganizationIdentityConnection
+   */
+  verifyOrganizationIdentityConnection: {
+    methodKind: "unary";
+    input: typeof VerifyOrganizationIdentityConnectionRequestSchema;
+    output: typeof VerifyOrganizationIdentityConnectionResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.org.v1.OrganizationService.DeleteOrganizationIdentityConnection
+   */
+  deleteOrganizationIdentityConnection: {
+    methodKind: "unary";
+    input: typeof DeleteOrganizationIdentityConnectionRequestSchema;
+    output: typeof DeleteOrganizationIdentityConnectionResponseSchema;
   },
   /**
    * UpdateOrganization updates an organization's settings
@@ -230,12 +1716,134 @@ export declare const OrganizationService: GenService<{
   /**
    * ListAvailableWorkspaceMembers lists org members not yet added to this workspace
    *
+   * ========== Cloud Organization Controls ==========
+   *
    * @generated from rpc everstack.org.v1.OrganizationService.ListAvailableWorkspaceMembers
    */
   listAvailableWorkspaceMembers: {
     methodKind: "unary";
     input: typeof ListAvailableWorkspaceMembersRequestSchema;
     output: typeof ListAvailableWorkspaceMembersResponseSchema;
+  },
+  /**
+   * Lists built-in and custom roles for any member.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.ListRoles
+   */
+  listRoles: {
+    methodKind: "unary";
+    input: typeof ListRolesRequestSchema;
+    output: typeof ListRolesResponseSchema;
+  },
+  /**
+   * Creates a custom role on a paid plan, for owners and admins.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.CreateRole
+   */
+  createRole: {
+    methodKind: "unary";
+    input: typeof CreateRoleRequestSchema;
+    output: typeof CreateRoleResponseSchema;
+  },
+  /**
+   * Replaces a custom role on a paid plan, for owners and admins.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.UpdateRole
+   */
+  updateRole: {
+    methodKind: "unary";
+    input: typeof UpdateRoleRequestSchema;
+    output: typeof UpdateRoleResponseSchema;
+  },
+  /**
+   * Deletes an unbound custom role, for owners and admins.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.DeleteRole
+   */
+  deleteRole: {
+    methodKind: "unary";
+    input: typeof DeleteRoleRequestSchema;
+    output: typeof DeleteRoleResponseSchema;
+  },
+  /**
+   * Lists bindings and exclusions, for owners and admins.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.ListAccess
+   */
+  listAccess: {
+    methodKind: "unary";
+    input: typeof ListAccessRequestSchema;
+    output: typeof ListAccessResponseSchema;
+  },
+  /**
+   * Grants member, viewer or a custom role, for owners and admins.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.GrantAccess
+   */
+  grantAccess: {
+    methodKind: "unary";
+    input: typeof GrantAccessRequestSchema;
+    output: typeof GrantAccessResponseSchema;
+  },
+  /**
+   * Revokes a non-default binding, for owners and admins.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.RevokeAccess
+   */
+  revokeAccess: {
+    methodKind: "unary";
+    input: typeof RevokeAccessRequestSchema;
+    output: typeof RevokeAccessResponseSchema;
+  },
+  /**
+   * Changes the organization default, for owners and admins.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.SetDefaultAccess
+   */
+  setDefaultAccess: {
+    methodKind: "unary";
+    input: typeof SetDefaultAccessRequestSchema;
+    output: typeof SetDefaultAccessResponseSchema;
+  },
+  /**
+   * Excludes a member or viewer from all-members grants.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.ExcludeFromDefault
+   */
+  excludeFromDefault: {
+    methodKind: "unary";
+    input: typeof ExcludeFromDefaultRequestSchema;
+    output: typeof ExcludeFromDefaultResponseSchema;
+  },
+  /**
+   * Removes an exclusion for a member or viewer.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.RemoveExclusion
+   */
+  removeExclusion: {
+    methodKind: "unary";
+    input: typeof RemoveExclusionRequestSchema;
+    output: typeof RemoveExclusionResponseSchema;
+  },
+  /**
+   * Returns the session user's effective access per workspace.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.GetMyAccess
+   */
+  getMyAccess: {
+    methodKind: "unary";
+    input: typeof GetMyAccessRequestSchema;
+    output: typeof GetMyAccessResponseSchema;
+  },
+  /**
+   * Lists access audit events newest first, for owners and admins.
+   *
+   * @generated from rpc everstack.org.v1.OrganizationService.ListAuditEvents
+   */
+  listAuditEvents: {
+    methodKind: "unary";
+    input: typeof ListAuditEventsRequestSchema;
+    output: typeof ListAuditEventsResponseSchema;
   },
 }>;
 

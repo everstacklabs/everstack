@@ -168,7 +168,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 
 	// Build dynamic WHERE clause — tenant predicate is mandatory.
 	listTenantClause, listTenantArgs := tenantBridgeFilter(tenantID)
-	whereConditions := []string{listTenantClause}
+	whereConditions := []string{listTenantClause, HeartbeatExclusionSQL}
 	args := append([]interface{}{}, listTenantArgs...)
 
 	// Fold tenant semantic mappings into the coalesce for each typed field, so a
@@ -224,7 +224,8 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		args = append(args, listQuery.CorrelationID)
 	}
 
-	// Multi-dimension filters (P0.3)
+	// Cheap pre-filter: only traces where some span carries the identity. The
+	// HAVING clause below then enforces the root-preferred match exactly.
 	if listQuery.FilterUserID != "" {
 		subTC, subTA := tenantBridgeFilter(tenantID)
 		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, userFrag))
@@ -319,6 +320,19 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	// Build HAVING clauses for post-aggregation filters (cost, duration)
 	havingConditions := []string{}
 	havingArgs := []interface{}{}
+
+	// Match the same root-preferred identity returned in the trace row. A child
+	// with a different session/user must not link the trace to that identity.
+	// All canonical aliases (and tenant mappings) feed these aggregates; children
+	// supply a fallback only when no root carries a value.
+	if listQuery.FilterUserID != "" {
+		havingConditions = append(havingConditions, rootPreferred(userFrag)+" = ?")
+		havingArgs = append(havingArgs, listQuery.FilterUserID)
+	}
+	if listQuery.FilterSessionID != "" {
+		havingConditions = append(havingConditions, rootPreferred(sessionFrag)+" = ?")
+		havingArgs = append(havingArgs, listQuery.FilterSessionID)
+	}
 
 	if listQuery.MinCost != nil {
 		havingConditions = append(havingConditions, "total_cost >= ?")
@@ -798,7 +812,6 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	defer rows.Close()
 
 	var spans []query.SpanReadModel
-	spanMap := make(map[string]*query.SpanTreeNode)
 
 	for rows.Next() {
 		var span query.SpanReadModel
@@ -841,13 +854,6 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 		}
 
 		spans = append(spans, span)
-
-		// Create tree node
-		node := &query.SpanTreeNode{
-			Span:     span,
-			Children: []*query.SpanTreeNode{},
-		}
-		spanMap[span.SpanID] = node
 	}
 
 	if err := rows.Err(); err != nil {
@@ -855,6 +861,21 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	}
 	if len(spans) == 0 {
 		return nil, sql.ErrNoRows
+	}
+
+	return buildTraceTree(spans), nil
+}
+
+// buildTraceTree keeps disconnected roots as siblings under an invisible node
+// (empty SpanID), which the admin flattening utility already understands. No
+// parent IDs are rewritten and no synthetic span is counted as a real span.
+func buildTraceTree(spans []query.SpanReadModel) *query.SpanTreeNode {
+	if len(spans) == 0 {
+		return nil
+	}
+	spanMap := make(map[string]*query.SpanTreeNode, len(spans))
+	for _, span := range spans {
+		spanMap[span.SpanID] = &query.SpanTreeNode{Span: span}
 	}
 
 	// Build tree structure
@@ -894,14 +915,28 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	if len(rootNodes) == 0 {
 		first := spans[0]
 		logger.WithFields(
-			"trace_id", treeQuery.TraceID,
+			"trace_id", first.TraceID,
 			"span_id", first.SpanID,
 		).Warn("trace tree has no explicit root, using earliest span as root")
 		rootNodes = append(rootNodes, spanMap[first.SpanID])
 	}
 
-	// Return the first root (should only be one in a well-formed trace)
-	return rootNodes[0], nil
+	if len(rootNodes) == 1 {
+		return rootNodes[0]
+	}
+	start, end := spans[0].Timestamp, spans[0].Timestamp
+	for _, span := range spans {
+		if span.Timestamp.Before(start) {
+			start = span.Timestamp
+		}
+		if spanEnd := span.Timestamp.Add(time.Duration(span.Duration)); spanEnd.After(end) {
+			end = spanEnd
+		}
+	}
+	return &query.SpanTreeNode{
+		Span:     query.SpanReadModel{TraceID: spans[0].TraceID, Timestamp: start, Duration: end.Sub(start).Nanoseconds()},
+		Children: rootNodes,
+	}
 }
 
 func traceTreeWouldCycle(childID, parentID string, parentBySpanID map[string]string) bool {

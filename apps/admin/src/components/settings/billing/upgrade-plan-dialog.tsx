@@ -1,3 +1,4 @@
+import { resolveSandboxPricing } from '@/lib/sandbox-pricing'
 import { ui } from '@everstack/ui'
 import { useState } from 'react'
 import type { BillingPeriod, Plan } from '@/config/plans'
@@ -18,8 +19,13 @@ export function UpgradePlanDialog({ open, onOpenChange, plans, currentPlanId, on
     const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>('monthly')
     const [loading, setLoading] = useState(false)
     const yearly = billingPeriod === 'yearly'
+    const computePricing = resolveSandboxPricing(undefined)
 
     const handleUpgrade = async (planTier: string) => {
+        if (planTier !== 'free') {
+            window.location.href = 'mailto:sales@everstack.ai'
+            return
+        }
         if (!onUpgrade) return
         setLoading(true)
         try {
@@ -93,6 +99,7 @@ export function UpgradePlanDialog({ open, onOpenChange, plans, currentPlanId, on
                                 currentPlanId={currentPlanId}
                                 billingPeriod={billingPeriod}
                                 onUpgrade={handleUpgrade}
+                                contactSales
                                 loading={loading}
                                 upgradesDisabled={!onUpgrade}
                                 index={index}
@@ -101,7 +108,7 @@ export function UpgradePlanDialog({ open, onOpenChange, plans, currentPlanId, on
                     </div>
                 </TooltipProvider>
 
-                {/* Sandbox compute — same for all plans */}
+                {/* Sandbox compute rates for all plans */}
                 <div className="mt-6 flex items-center justify-center gap-6 rounded border border-brand-main-600/50 bg-brand-main-800/30 px-5 py-3">
                     <span className="font-mono text-xs tracking-wider uppercase text-brand-main-300">
                         Sandbox compute
@@ -110,7 +117,7 @@ export function UpgradePlanDialog({ open, onOpenChange, plans, currentPlanId, on
                         Billed separately by usage
                     </span>
                     <span className="font-mono text-xs text-brand-main-300">
-                        mem $0.0414/GiB-hr · disk $0.0002/GiB-hr
+                        CPU ${computePricing.cpuPerHourUsd.toFixed(4)}/vCPU-hr · memory ${computePricing.memoryGbPerHourUsd.toFixed(4)}/GiB-hr
                     </span>
                 </div>
             </DialogContent>

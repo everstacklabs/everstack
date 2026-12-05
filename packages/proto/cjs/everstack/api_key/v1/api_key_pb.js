@@ -12,98 +12,126 @@ const { file_google_protobuf_struct, file_google_protobuf_timestamp } = require(
  * Describes the file everstack/api_key/v1/api_key.proto.
  */
 const file_everstack_api_key_v1_api_key = /*@__PURE__*/
-  fileDesc("CiJldmVyc3RhY2svYXBpX2tleS92MS9hcGlfa2V5LnByb3RvEhRldmVyc3RhY2suYXBpX2tleS52MSLKAgoGQXBpS2V5EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDAoEaGFzaBgDIAEoCRIUCgd1c2VyX2lkGAQgASgJSACIAQESEwoGb3JnX2lkGAUgASgJSAGIAQESLgoEdHlwZRgGIAEoDjIgLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleVR5cGUSFAoMc2Vuc2l0aXZlX2lkGAggASgJEjAKDGxhc3RfdXNlZF9hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKY3JlYXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCCgoIX3VzZXJfaWRCCQoHX29yZ19pZCJ0ChNDcmVhdGVBcGlLZXlSZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIOCgZvcmdfaWQYAyABKAkSLgoEdHlwZRgEIAEoDjIgLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleVR5cGUiRQoUQ3JlYXRlQXBpS2V5UmVzcG9uc2USLQoHYXBpX2tleRgBIAEoCzIcLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleSIhChNEZWxldGVBcGlLZXlSZXF1ZXN0EgoKAmlkGAEgASgJIjgKFERlbGV0ZUFwaUtleVJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgSDwoHbWVzc2FnZRgCIAEoCSIeChBHZXRBcGlLZXlSZXF1ZXN0EgoKAmlkGAEgASgJIkIKEUdldEFwaUtleVJlc3BvbnNlEi0KB2FwaV9rZXkYASABKAsyHC5ldmVyc3RhY2suYXBpX2tleS52MS5BcGlLZXkilAEKEkxpc3RBcGlLZXlzUmVxdWVzdBIUCgd1c2VyX2lkGAEgASgJSACIAQESEwoGb3JnX2lkGAIgASgJSAGIAQESMwoEdHlwZRgDIAEoDjIgLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleVR5cGVIAogBAUIKCghfdXNlcl9pZEIJCgdfb3JnX2lkQgcKBV90eXBlIkUKE0xpc3RBcGlLZXlzUmVzcG9uc2USLgoIYXBpX2tleXMYASADKAsyHC5ldmVyc3RhY2suYXBpX2tleS52MS5BcGlLZXkiJQoXUmVnZW5lcmF0ZUFwaUtleVJlcXVlc3QSCgoCaWQYASABKAkiSQoYUmVnZW5lcmF0ZUFwaUtleVJlc3BvbnNlEi0KB2FwaV9rZXkYASABKAsyHC5ldmVyc3RhY2suYXBpX2tleS52MS5BcGlLZXkivQEKE1VwZGF0ZUFwaUtleVJlcXVlc3QSCgoCaWQYASABKAkSEQoEbmFtZRgCIAEoCUgAiAEBEhQKB3VzZXJfaWQYAyABKAlIAYgBARITCgZvcmdfaWQYBCABKAlIAogBARIzCgR0eXBlGAUgASgOMiAuZXZlcnN0YWNrLmFwaV9rZXkudjEuQXBpS2V5VHlwZUgDiAEBQgcKBV9uYW1lQgoKCF91c2VyX2lkQgkKB19vcmdfaWRCBwoFX3R5cGUiRQoUVXBkYXRlQXBpS2V5UmVzcG9uc2USLQoHYXBpX2tleRgBIAEoCzIcLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleSpXCgpBcGlLZXlUeXBlEhwKGEFQSV9LRVlfVFlQRV9VTlNQRUNJRklFRBAAEhUKEUFQSV9LRVlfVFlQRV9VU0VSEAESFAoQQVBJX0tFWV9UWVBFX09SRxACQt8BChhjb20uZXZlcnN0YWNrLmFwaV9rZXkudjFCC0FwaUtleVByb3RvUAFaSGdpdGh1Yi5jb20vZXZlcnN0YWNrbGFicy9ldmVyc3RhY2svcGtnL2dycGMvZXZlcnN0YWNrL2FwaV9rZXkvdjE7YXBpX2tleaICA0VBWKoCE0V2ZXJzdGFjay5BcGlLZXkuVjHKAhNFdmVyc3RhY2tcQXBpS2V5XFYx4gIfRXZlcnN0YWNrXEFwaUtleVxWMVxHUEJNZXRhZGF0YeoCFUV2ZXJzdGFjazo6QXBpS2V5OjpWMWIGcHJvdG8z", [file_google_protobuf_struct, file_google_protobuf_timestamp]);
+  fileDesc("CiJldmVyc3RhY2svYXBpX2tleS92MS9hcGlfa2V5LnByb3RvEhRldmVyc3RhY2suYXBpX2tleS52MSJdChFBcGlLZXlQZXJtaXNzaW9ucxI4CgRtb2RlGAEgASgOMiouZXZlcnN0YWNrLmFwaV9rZXkudjEuQXBpS2V5UGVybWlzc2lvbk1vZGUSDgoGc2NvcGVzGAIgAygJIqUECgZBcGlLZXkSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRoYXNoGAMgASgJEhQKB3VzZXJfaWQYBCABKAlIAIgBARITCgZvcmdfaWQYBSABKAlIAYgBARIuCgR0eXBlGAYgASgOMiAuZXZlcnN0YWNrLmFwaV9rZXkudjEuQXBpS2V5VHlwZRIUCgxzZW5zaXRpdmVfaWQYCCABKAkSMAoMbGFzdF91c2VkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpjcmVhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI8CgtwZXJtaXNzaW9ucxgMIAEoCzInLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleVBlcm1pc3Npb25zEhYKDnJlcXVlc3RzX3RvZGF5GA0gASgDEhYKDnJlcXVlc3RzX21vbnRoGA4gASgDEjsKC2xvY2FsX3NwZW5kGA8gASgLMiYuZXZlcnN0YWNrLmFwaV9rZXkudjEuQXBpS2V5TG9jYWxTcGVuZBIuCgpleHBpcmVzX2F0GBAgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIKCghfdXNlcl9pZEIJCgdfb3JnX2lkIuIBChNDcmVhdGVBcGlLZXlSZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIOCgZvcmdfaWQYAyABKAkSLgoEdHlwZRgEIAEoDjIgLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleVR5cGUSPAoLcGVybWlzc2lvbnMYBSABKAsyJy5ldmVyc3RhY2suYXBpX2tleS52MS5BcGlLZXlQZXJtaXNzaW9ucxIuCgpleHBpcmVzX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJFChRDcmVhdGVBcGlLZXlSZXNwb25zZRItCgdhcGlfa2V5GAEgASgLMhwuZXZlcnN0YWNrLmFwaV9rZXkudjEuQXBpS2V5IiEKE0RlbGV0ZUFwaUtleVJlcXVlc3QSCgoCaWQYASABKAkiOAoURGVsZXRlQXBpS2V5UmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIPCgdtZXNzYWdlGAIgASgJIh4KEEdldEFwaUtleVJlcXVlc3QSCgoCaWQYASABKAkiQgoRR2V0QXBpS2V5UmVzcG9uc2USLQoHYXBpX2tleRgBIAEoCzIcLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleSKUAQoSTGlzdEFwaUtleXNSZXF1ZXN0EhQKB3VzZXJfaWQYASABKAlIAIgBARITCgZvcmdfaWQYAiABKAlIAYgBARIzCgR0eXBlGAMgASgOMiAuZXZlcnN0YWNrLmFwaV9rZXkudjEuQXBpS2V5VHlwZUgCiAEBQgoKCF91c2VyX2lkQgkKB19vcmdfaWRCBwoFX3R5cGUiRQoTTGlzdEFwaUtleXNSZXNwb25zZRIuCghhcGlfa2V5cxgBIAMoCzIcLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleSIlChdSZWdlbmVyYXRlQXBpS2V5UmVxdWVzdBIKCgJpZBgBIAEoCSJJChhSZWdlbmVyYXRlQXBpS2V5UmVzcG9uc2USLQoHYXBpX2tleRgBIAEoCzIcLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleSLFAgoTVXBkYXRlQXBpS2V5UmVxdWVzdBIKCgJpZBgBIAEoCRIRCgRuYW1lGAIgASgJSACIAQESFAoHdXNlcl9pZBgDIAEoCUgBiAEBEhMKBm9yZ19pZBgEIAEoCUgCiAEBEjMKBHR5cGUYBSABKA4yIC5ldmVyc3RhY2suYXBpX2tleS52MS5BcGlLZXlUeXBlSAOIAQESPAoLcGVybWlzc2lvbnMYBiABKAsyJy5ldmVyc3RhY2suYXBpX2tleS52MS5BcGlLZXlQZXJtaXNzaW9ucxJIChJsb2NhbF9zcGVuZF9saW1pdHMYByABKAsyLC5ldmVyc3RhY2suYXBpX2tleS52MS5BcGlLZXlMb2NhbFNwZW5kTGltaXRzQgcKBV9uYW1lQgoKCF91c2VyX2lkQgkKB19vcmdfaWRCBwoFX3R5cGUiRQoUVXBkYXRlQXBpS2V5UmVzcG9uc2USLQoHYXBpX2tleRgBIAEoCzIcLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleSJ0ChZBcGlLZXlMb2NhbFNwZW5kTGltaXRzEhkKDGRhaWx5X21pY3JvcxgBIAEoA0gAiAEBEhsKDm1vbnRobHlfbWljcm9zGAIgASgDSAGIAQFCDwoNX2RhaWx5X21pY3Jvc0IRCg9fbW9udGhseV9taWNyb3MizwEKFkFwaUtleUxvY2FsU3BlbmRXaW5kb3cSFAoMc3BlbnRfbWljcm9zGAEgASgDEhYKDnBlbmRpbmdfbWljcm9zGAIgASgDEhQKDGlucHV0X3Rva2VucxgDIAEoAxIVCg1vdXRwdXRfdG9rZW5zGAQgASgDEhAKCGF0dGVtcHRzGAUgASgDEhkKEXVucHJpY2VkX2F0dGVtcHRzGAYgASgDEi0KCXJlc2V0c19hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAi3QEKEEFwaUtleUxvY2FsU3BlbmQSPAoGbGltaXRzGAEgASgLMiwuZXZlcnN0YWNrLmFwaV9rZXkudjEuQXBpS2V5TG9jYWxTcGVuZExpbWl0cxI7CgV0b2RheRgCIAEoCzIsLmV2ZXJzdGFjay5hcGlfa2V5LnYxLkFwaUtleUxvY2FsU3BlbmRXaW5kb3cSOwoFbW9udGgYAyABKAsyLC5ldmVyc3RhY2suYXBpX2tleS52MS5BcGlLZXlMb2NhbFNwZW5kV2luZG93EhEKCWF2YWlsYWJsZRgEIAEoCCpXCgpBcGlLZXlUeXBlEhwKGEFQSV9LRVlfVFlQRV9VTlNQRUNJRklFRBAAEhUKEUFQSV9LRVlfVFlQRV9VU0VSEAESFAoQQVBJX0tFWV9UWVBFX09SRxACKq8BChRBcGlLZXlQZXJtaXNzaW9uTW9kZRInCiNBUElfS0VZX1BFUk1JU1NJT05fTU9ERV9VTlNQRUNJRklFRBAAEh8KG0FQSV9LRVlfUEVSTUlTU0lPTl9NT0RFX0FMTBABEiUKIUFQSV9LRVlfUEVSTUlTU0lPTl9NT0RFX1JFQURfT05MWRACEiYKIkFQSV9LRVlfUEVSTUlTU0lPTl9NT0RFX1JFU1RSSUNURUQQA0LfAQoYY29tLmV2ZXJzdGFjay5hcGlfa2V5LnYxQgtBcGlLZXlQcm90b1ABWkhnaXRodWIuY29tL2V2ZXJzdGFja2xhYnMvZXZlcnN0YWNrL3BrZy9ncnBjL2V2ZXJzdGFjay9hcGlfa2V5L3YxO2FwaV9rZXmiAgNFQViqAhNFdmVyc3RhY2suQXBpS2V5LlYxygITRXZlcnN0YWNrXEFwaUtleVxWMeICH0V2ZXJzdGFja1xBcGlLZXlcVjFcR1BCTWV0YWRhdGHqAhVFdmVyc3RhY2s6OkFwaUtleTo6VjFiBnByb3RvMw", [file_google_protobuf_struct, file_google_protobuf_timestamp]);
+
+/**
+ * Describes the message everstack.api_key.v1.ApiKeyPermissions.
+ * Use `create(ApiKeyPermissionsSchema)` to create a new message.
+ */
+const ApiKeyPermissionsSchema = /*@__PURE__*/
+  messageDesc(file_everstack_api_key_v1_api_key, 0);
 
 /**
  * Describes the message everstack.api_key.v1.ApiKey.
  * Use `create(ApiKeySchema)` to create a new message.
  */
 const ApiKeySchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 0);
+  messageDesc(file_everstack_api_key_v1_api_key, 1);
 
 /**
  * Describes the message everstack.api_key.v1.CreateApiKeyRequest.
  * Use `create(CreateApiKeyRequestSchema)` to create a new message.
  */
 const CreateApiKeyRequestSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 1);
+  messageDesc(file_everstack_api_key_v1_api_key, 2);
 
 /**
  * Describes the message everstack.api_key.v1.CreateApiKeyResponse.
  * Use `create(CreateApiKeyResponseSchema)` to create a new message.
  */
 const CreateApiKeyResponseSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 2);
+  messageDesc(file_everstack_api_key_v1_api_key, 3);
 
 /**
  * Describes the message everstack.api_key.v1.DeleteApiKeyRequest.
  * Use `create(DeleteApiKeyRequestSchema)` to create a new message.
  */
 const DeleteApiKeyRequestSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 3);
+  messageDesc(file_everstack_api_key_v1_api_key, 4);
 
 /**
  * Describes the message everstack.api_key.v1.DeleteApiKeyResponse.
  * Use `create(DeleteApiKeyResponseSchema)` to create a new message.
  */
 const DeleteApiKeyResponseSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 4);
+  messageDesc(file_everstack_api_key_v1_api_key, 5);
 
 /**
  * Describes the message everstack.api_key.v1.GetApiKeyRequest.
  * Use `create(GetApiKeyRequestSchema)` to create a new message.
  */
 const GetApiKeyRequestSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 5);
+  messageDesc(file_everstack_api_key_v1_api_key, 6);
 
 /**
  * Describes the message everstack.api_key.v1.GetApiKeyResponse.
  * Use `create(GetApiKeyResponseSchema)` to create a new message.
  */
 const GetApiKeyResponseSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 6);
+  messageDesc(file_everstack_api_key_v1_api_key, 7);
 
 /**
  * Describes the message everstack.api_key.v1.ListApiKeysRequest.
  * Use `create(ListApiKeysRequestSchema)` to create a new message.
  */
 const ListApiKeysRequestSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 7);
+  messageDesc(file_everstack_api_key_v1_api_key, 8);
 
 /**
  * Describes the message everstack.api_key.v1.ListApiKeysResponse.
  * Use `create(ListApiKeysResponseSchema)` to create a new message.
  */
 const ListApiKeysResponseSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 8);
+  messageDesc(file_everstack_api_key_v1_api_key, 9);
 
 /**
  * Describes the message everstack.api_key.v1.RegenerateApiKeyRequest.
  * Use `create(RegenerateApiKeyRequestSchema)` to create a new message.
  */
 const RegenerateApiKeyRequestSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 9);
+  messageDesc(file_everstack_api_key_v1_api_key, 10);
 
 /**
  * Describes the message everstack.api_key.v1.RegenerateApiKeyResponse.
  * Use `create(RegenerateApiKeyResponseSchema)` to create a new message.
  */
 const RegenerateApiKeyResponseSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 10);
+  messageDesc(file_everstack_api_key_v1_api_key, 11);
 
 /**
  * Describes the message everstack.api_key.v1.UpdateApiKeyRequest.
  * Use `create(UpdateApiKeyRequestSchema)` to create a new message.
  */
 const UpdateApiKeyRequestSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 11);
+  messageDesc(file_everstack_api_key_v1_api_key, 12);
 
 /**
  * Describes the message everstack.api_key.v1.UpdateApiKeyResponse.
  * Use `create(UpdateApiKeyResponseSchema)` to create a new message.
  */
 const UpdateApiKeyResponseSchema = /*@__PURE__*/
-  messageDesc(file_everstack_api_key_v1_api_key, 12);
+  messageDesc(file_everstack_api_key_v1_api_key, 13);
+
+/**
+ * Describes the message everstack.api_key.v1.ApiKeyLocalSpendLimits.
+ * Use `create(ApiKeyLocalSpendLimitsSchema)` to create a new message.
+ */
+const ApiKeyLocalSpendLimitsSchema = /*@__PURE__*/
+  messageDesc(file_everstack_api_key_v1_api_key, 14);
+
+/**
+ * Describes the message everstack.api_key.v1.ApiKeyLocalSpendWindow.
+ * Use `create(ApiKeyLocalSpendWindowSchema)` to create a new message.
+ */
+const ApiKeyLocalSpendWindowSchema = /*@__PURE__*/
+  messageDesc(file_everstack_api_key_v1_api_key, 15);
+
+/**
+ * Describes the message everstack.api_key.v1.ApiKeyLocalSpend.
+ * Use `create(ApiKeyLocalSpendSchema)` to create a new message.
+ */
+const ApiKeyLocalSpendSchema = /*@__PURE__*/
+  messageDesc(file_everstack_api_key_v1_api_key, 16);
 
 /**
  * Describes the enum everstack.api_key.v1.ApiKeyType.
@@ -117,8 +145,21 @@ const ApiKeyTypeSchema = /*@__PURE__*/
 const ApiKeyType = /*@__PURE__*/
   tsEnum(ApiKeyTypeSchema);
 
+/**
+ * Describes the enum everstack.api_key.v1.ApiKeyPermissionMode.
+ */
+const ApiKeyPermissionModeSchema = /*@__PURE__*/
+  enumDesc(file_everstack_api_key_v1_api_key, 1);
+
+/**
+ * @generated from enum everstack.api_key.v1.ApiKeyPermissionMode
+ */
+const ApiKeyPermissionMode = /*@__PURE__*/
+  tsEnum(ApiKeyPermissionModeSchema);
+
 
 exports.file_everstack_api_key_v1_api_key = file_everstack_api_key_v1_api_key;
+exports.ApiKeyPermissionsSchema = ApiKeyPermissionsSchema;
 exports.ApiKeySchema = ApiKeySchema;
 exports.CreateApiKeyRequestSchema = CreateApiKeyRequestSchema;
 exports.CreateApiKeyResponseSchema = CreateApiKeyResponseSchema;
@@ -132,5 +173,10 @@ exports.RegenerateApiKeyRequestSchema = RegenerateApiKeyRequestSchema;
 exports.RegenerateApiKeyResponseSchema = RegenerateApiKeyResponseSchema;
 exports.UpdateApiKeyRequestSchema = UpdateApiKeyRequestSchema;
 exports.UpdateApiKeyResponseSchema = UpdateApiKeyResponseSchema;
+exports.ApiKeyLocalSpendLimitsSchema = ApiKeyLocalSpendLimitsSchema;
+exports.ApiKeyLocalSpendWindowSchema = ApiKeyLocalSpendWindowSchema;
+exports.ApiKeyLocalSpendSchema = ApiKeyLocalSpendSchema;
 exports.ApiKeyTypeSchema = ApiKeyTypeSchema;
 exports.ApiKeyType = ApiKeyType;
+exports.ApiKeyPermissionModeSchema = ApiKeyPermissionModeSchema;
+exports.ApiKeyPermissionMode = ApiKeyPermissionMode;

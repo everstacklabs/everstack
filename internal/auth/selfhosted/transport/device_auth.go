@@ -38,7 +38,7 @@ func (h *SelfHostedAuthHandler) CreateDeviceAuthorization(ctx context.Context, r
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("unsupported device authorization scope"))
 	}
 
-	session, err := h.deviceAuth.Create(ctx, clientID, scope, deviceCodeTTL)
+	session, err := h.deviceAuth.Create(ctx, clientID, scope, nil, deviceCodeTTL)
 	if err != nil {
 		logger.WithError(err).Error("auth: failed to create device authorization session")
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to create device authorization"))

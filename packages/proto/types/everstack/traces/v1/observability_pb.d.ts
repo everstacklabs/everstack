@@ -12,7 +12,17 @@ import type { Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
 export declare const file_everstack_traces_v1_observability: GenFile;
 
 /**
- * MetricsDashboard contains top-level KPIs for the observability dashboard
+ * MetricsDashboard contains top-level KPIs for the observability dashboard.
+ *
+ * Two populations are reported and never mixed:
+ *   - Requests: one per trace (a gateway API call, an agent run, a workflow
+ *     run, or a trace ingested from an SDK). Fields 1-17 and the usage fields
+ *     describe requests, using the same per-trace rules as the Traces list, so
+ *     the two pages reconcile. A request counts as an error when any span in
+ *     it failed, which is the rule the Traces list uses for its status.
+ *   - LLM calls: one per generation span (a single upstream model call). A
+ *     request can make zero, one or many. The llm_* fields, TTFT and output
+ *     throughput describe LLM calls.
  *
  * @generated from message everstack.traces.v1.MetricsDashboard
  */
@@ -65,9 +75,10 @@ export declare type MetricsDashboard = Message<"everstack.traces.v1.MetricsDashb
   uniqueProviders: number;
 
   /**
-   * Agent-loop metrics, separated from gateway request_count /
-   * avg_latency_ms so a 30s tool loop doesn't skew the user-facing
-   * chat-completion latency. See migration metrics_split_kinds.
+   * Agent loop turns inside the counted requests. Request latency covers
+   * every kind of request, agent and workflow runs included; filter by kind
+   * (MetricsFilter.kinds) or read the llm_* fields for model-call latency
+   * that a long tool loop cannot skew.
    *
    * @generated from field: int64 total_agent_turns = 10;
    */
@@ -79,7 +90,7 @@ export declare type MetricsDashboard = Message<"everstack.traces.v1.MetricsDashb
   avgAgentTurnMs: number;
 
   /**
-   * Latency percentiles in ms, computed across span durations in window.
+   * Request latency percentiles in ms (end-to-end duration of each trace).
    *
    * @generated from field: double p50_latency_ms = 12;
    */
@@ -101,9 +112,9 @@ export declare type MetricsDashboard = Message<"everstack.traces.v1.MetricsDashb
   totalErrors: bigint;
 
   /**
-   * Streaming TTFT percentiles in ms, computed from root/provider spans that
-   * carry llm.stream.time_to_first_token_ms. Zero when no streaming traffic
-   * matched the window.
+   * Streaming TTFT percentiles in ms across LLM calls that reported a time to
+   * first token. Zero when ttft_samples is 0; read ttft_samples to tell "no
+   * streaming traffic" apart from a genuine 0 ms.
    *
    * @generated from field: double ttft_p50_ms = 16;
    */
@@ -113,10 +124,89 @@ export declare type MetricsDashboard = Message<"everstack.traces.v1.MetricsDashb
    * @generated from field: double ttft_p95_ms = 17;
    */
   ttftP95Ms: number;
+
+  /**
+   * LLM-call population (generation spans).
+   *
+   * @generated from field: int64 total_llm_calls = 18;
+   */
+  totalLlmCalls: bigint;
+
+  /**
+   * @generated from field: int64 total_llm_errors = 19;
+   */
+  totalLlmErrors: bigint;
+
+  /**
+   * 0.0-1.0
+   *
+   * @generated from field: double llm_error_rate = 20;
+   */
+  llmErrorRate: number;
+
+  /**
+   * @generated from field: double llm_p50_latency_ms = 21;
+   */
+  llmP50LatencyMs: number;
+
+  /**
+   * @generated from field: double llm_p95_latency_ms = 22;
+   */
+  llmP95LatencyMs: number;
+
+  /**
+   * Number of LLM calls that reported a time to first token.
+   *
+   * @generated from field: int64 ttft_samples = 23;
+   */
+  ttftSamples: bigint;
+
+  /**
+   * Output tokens per second of model time, over LLM calls that reported
+   * output tokens. Zero when none did.
+   *
+   * @generated from field: double output_tokens_per_sec = 24;
+   */
+  outputTokensPerSec: number;
+
+  /**
+   * Token detail, per request. Cached tokens are prompt tokens served from the
+   * provider's cache; reasoning tokens are a subset of output tokens.
+   *
+   * @generated from field: int64 total_cached_tokens = 25;
+   */
+  totalCachedTokens: bigint;
+
+  /**
+   * @generated from field: int64 total_reasoning_tokens = 26;
+   */
+  totalReasoningTokens: bigint;
+
+  /**
+   * Distinct end users and sessions seen on requests in the window.
+   *
+   * @generated from field: int64 active_users = 27;
+   */
+  activeUsers: bigint;
+
+  /**
+   * @generated from field: int64 active_sessions = 28;
+   */
+  activeSessions: bigint;
 };
 
 /**
- * MetricsDashboard contains top-level KPIs for the observability dashboard
+ * MetricsDashboard contains top-level KPIs for the observability dashboard.
+ *
+ * Two populations are reported and never mixed:
+ *   - Requests: one per trace (a gateway API call, an agent run, a workflow
+ *     run, or a trace ingested from an SDK). Fields 1-17 and the usage fields
+ *     describe requests, using the same per-trace rules as the Traces list, so
+ *     the two pages reconcile. A request counts as an error when any span in
+ *     it failed, which is the rule the Traces list uses for its status.
+ *   - LLM calls: one per generation span (a single upstream model call). A
+ *     request can make zero, one or many. The llm_* fields, TTFT and output
+ *     throughput describe LLM calls.
  *
  * @generated from message everstack.traces.v1.MetricsDashboard
  */
@@ -169,9 +259,10 @@ export declare type MetricsDashboardJson = {
   uniqueProviders?: number;
 
   /**
-   * Agent-loop metrics, separated from gateway request_count /
-   * avg_latency_ms so a 30s tool loop doesn't skew the user-facing
-   * chat-completion latency. See migration metrics_split_kinds.
+   * Agent loop turns inside the counted requests. Request latency covers
+   * every kind of request, agent and workflow runs included; filter by kind
+   * (MetricsFilter.kinds) or read the llm_* fields for model-call latency
+   * that a long tool loop cannot skew.
    *
    * @generated from field: int64 total_agent_turns = 10;
    */
@@ -183,7 +274,7 @@ export declare type MetricsDashboardJson = {
   avgAgentTurnMs?: number | "NaN" | "Infinity" | "-Infinity";
 
   /**
-   * Latency percentiles in ms, computed across span durations in window.
+   * Request latency percentiles in ms (end-to-end duration of each trace).
    *
    * @generated from field: double p50_latency_ms = 12;
    */
@@ -205,9 +296,9 @@ export declare type MetricsDashboardJson = {
   totalErrors?: string;
 
   /**
-   * Streaming TTFT percentiles in ms, computed from root/provider spans that
-   * carry llm.stream.time_to_first_token_ms. Zero when no streaming traffic
-   * matched the window.
+   * Streaming TTFT percentiles in ms across LLM calls that reported a time to
+   * first token. Zero when ttft_samples is 0; read ttft_samples to tell "no
+   * streaming traffic" apart from a genuine 0 ms.
    *
    * @generated from field: double ttft_p50_ms = 16;
    */
@@ -217,6 +308,75 @@ export declare type MetricsDashboardJson = {
    * @generated from field: double ttft_p95_ms = 17;
    */
   ttftP95Ms?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * LLM-call population (generation spans).
+   *
+   * @generated from field: int64 total_llm_calls = 18;
+   */
+  totalLlmCalls?: string;
+
+  /**
+   * @generated from field: int64 total_llm_errors = 19;
+   */
+  totalLlmErrors?: string;
+
+  /**
+   * 0.0-1.0
+   *
+   * @generated from field: double llm_error_rate = 20;
+   */
+  llmErrorRate?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double llm_p50_latency_ms = 21;
+   */
+  llmP50LatencyMs?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double llm_p95_latency_ms = 22;
+   */
+  llmP95LatencyMs?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * Number of LLM calls that reported a time to first token.
+   *
+   * @generated from field: int64 ttft_samples = 23;
+   */
+  ttftSamples?: string;
+
+  /**
+   * Output tokens per second of model time, over LLM calls that reported
+   * output tokens. Zero when none did.
+   *
+   * @generated from field: double output_tokens_per_sec = 24;
+   */
+  outputTokensPerSec?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * Token detail, per request. Cached tokens are prompt tokens served from the
+   * provider's cache; reasoning tokens are a subset of output tokens.
+   *
+   * @generated from field: int64 total_cached_tokens = 25;
+   */
+  totalCachedTokens?: string;
+
+  /**
+   * @generated from field: int64 total_reasoning_tokens = 26;
+   */
+  totalReasoningTokens?: string;
+
+  /**
+   * Distinct end users and sessions seen on requests in the window.
+   *
+   * @generated from field: int64 active_users = 27;
+   */
+  activeUsers?: string;
+
+  /**
+   * @generated from field: int64 active_sessions = 28;
+   */
+  activeSessions?: string;
 };
 
 /**
@@ -276,6 +436,46 @@ export declare type MetricsDeltas = Message<"everstack.traces.v1.MetricsDeltas">
    * @generated from field: double ttft_p95 = 9;
    */
   ttftP95: number;
+
+  /**
+   * @generated from field: double p50_latency = 10;
+   */
+  p50Latency: number;
+
+  /**
+   * @generated from field: double p99_latency = 11;
+   */
+  p99Latency: number;
+
+  /**
+   * @generated from field: double llm_calls = 12;
+   */
+  llmCalls: number;
+
+  /**
+   * @generated from field: double llm_error_rate = 13;
+   */
+  llmErrorRate: number;
+
+  /**
+   * @generated from field: double llm_p95_latency = 14;
+   */
+  llmP95Latency: number;
+
+  /**
+   * @generated from field: double output_tokens_per_sec = 15;
+   */
+  outputTokensPerSec: number;
+
+  /**
+   * @generated from field: double active_users = 16;
+   */
+  activeUsers: number;
+
+  /**
+   * @generated from field: double agent_turns = 17;
+   */
+  agentTurns: number;
 };
 
 /**
@@ -329,6 +529,46 @@ export declare type MetricsDeltasJson = {
    * @generated from field: double ttft_p95 = 9;
    */
   ttftP95?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double p50_latency = 10;
+   */
+  p50Latency?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double p99_latency = 11;
+   */
+  p99Latency?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double llm_calls = 12;
+   */
+  llmCalls?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double llm_error_rate = 13;
+   */
+  llmErrorRate?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double llm_p95_latency = 14;
+   */
+  llmP95Latency?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double output_tokens_per_sec = 15;
+   */
+  outputTokensPerSec?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double active_users = 16;
+   */
+  activeUsers?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double agent_turns = 17;
+   */
+  agentTurns?: number | "NaN" | "Infinity" | "-Infinity";
 };
 
 /**
@@ -367,6 +607,15 @@ export declare type MetricsFilter = Message<"everstack.traces.v1.MetricsFilter">
    * @generated from field: repeated string environments = 5;
    */
   environments: string[];
+
+  /**
+   * Restrict to requests of these kinds: "gateway", "agent", "workflow",
+   * "sandbox", "llm", "other". LLM-call metrics are restricted to the calls
+   * made inside such requests. Empty means every kind.
+   *
+   * @generated from field: repeated string kinds = 6;
+   */
+  kinds: string[];
 };
 
 /**
@@ -399,6 +648,15 @@ export declare type MetricsFilterJson = {
    * @generated from field: repeated string environments = 5;
    */
   environments?: string[];
+
+  /**
+   * Restrict to requests of these kinds: "gateway", "agent", "workflow",
+   * "sandbox", "llm", "other". LLM-call metrics are restricted to the calls
+   * made inside such requests. Empty means every kind.
+   *
+   * @generated from field: repeated string kinds = 6;
+   */
+  kinds?: string[];
 };
 
 /**
@@ -473,7 +731,9 @@ export declare type MetricsTimeSeries = Message<"everstack.traces.v1.MetricsTime
   buckets: TimeSeriesBucket[];
 
   /**
-   * e.g., "request_count", "avg_latency_ms", "total_cost"
+   * The requested metric when the query is not grouped; the group's value
+   * (model name, provider, ...) when it is. The series that collects the
+   * groups beyond the request's limit is named "other".
    *
    * @generated from field: string metric_name = 2;
    */
@@ -492,7 +752,9 @@ export declare type MetricsTimeSeriesJson = {
   buckets?: TimeSeriesBucketJson[];
 
   /**
-   * e.g., "request_count", "avg_latency_ms", "total_cost"
+   * The requested metric when the query is not grouped; the group's value
+   * (model name, provider, ...) when it is. The series that collects the
+   * groups beyond the request's limit is named "other".
    *
    * @generated from field: string metric_name = 2;
    */
@@ -879,24 +1141,37 @@ export declare type GetMetricsTimeSeriesRequest = Message<"everstack.traces.v1.G
   filter?: MetricsFilter;
 
   /**
-   * Supported values: "request_count", "error_count", "avg_latency_ms",
-   * "total_cost", "error_rate", "total_tokens", "tokens", "input_tokens",
-   * "output_tokens", "agent_turn_count", "avg_agent_turn_ms", "ttft_p50",
-   * "ttft_p95".
+   * Request metrics (one sample per trace):
+   *   "request_count", "error_count", "error_rate", "avg_latency_ms",
+   *   "p50_latency_ms", "p95_latency_ms", "p99_latency_ms", "total_cost",
+   *   "cost_per_request", "total_tokens" (alias "tokens"), "input_tokens",
+   *   "output_tokens", "cached_tokens", "reasoning_tokens",
+   *   "tokens_per_request", "active_users", "active_sessions",
+   *   "agent_turn_count", "avg_agent_turn_ms".
+   * LLM-call metrics (one sample per generation span):
+   *   "llm_call_count", "llm_error_count", "llm_error_rate",
+   *   "llm_avg_latency_ms", "llm_p50_latency_ms", "llm_p95_latency_ms",
+   *   "ttft_p50", "ttft_p95", "output_tokens_per_sec".
    *
    * @generated from field: string metric = 2;
    */
   metric: string;
 
   /**
-   * "model", "provider", "" (no grouping)
+   * "" for a single series, or a dimension. Request metrics group by "model",
+   * "provider", "environment", "trace_name", "kind", "user", "session" or
+   * "provider_api_key_id". LLM-call metrics group by "model", "provider",
+   * "environment", "provider_api_key_id", "error_type" or "status_code".
    *
    * @generated from field: string group_by = 3;
    */
   groupBy: string;
 
   /**
-   * "hour", "6hour", "day"; minute falls back to hourly
+   * "minute", "5minute", "15minute", "hour", "6hour" or "day". Buckets are
+   * aligned to UTC and a bucket's timestamp is its start. A granularity that
+   * would produce too many buckets for the window is coarsened; the response
+   * reports the one that was used.
    *
    * @generated from field: string granularity = 4;
    */
@@ -906,6 +1181,17 @@ export declare type GetMetricsTimeSeriesRequest = Message<"everstack.traces.v1.G
    * @generated from field: bool compare = 5;
    */
   compare: boolean;
+
+  /**
+   * With group_by: how many groups to return as their own series, ranked by
+   * volume over the window. Default 8, max 25. For metrics that add up
+   * (counts, tokens, cost) the remaining groups are returned as one series
+   * named "other"; for every other metric they are dropped. Samples with no
+   * value for the dimension are left out of grouped results.
+   *
+   * @generated from field: int32 limit = 6;
+   */
+  limit: number;
 };
 
 /**
@@ -918,24 +1204,37 @@ export declare type GetMetricsTimeSeriesRequestJson = {
   filter?: MetricsFilterJson;
 
   /**
-   * Supported values: "request_count", "error_count", "avg_latency_ms",
-   * "total_cost", "error_rate", "total_tokens", "tokens", "input_tokens",
-   * "output_tokens", "agent_turn_count", "avg_agent_turn_ms", "ttft_p50",
-   * "ttft_p95".
+   * Request metrics (one sample per trace):
+   *   "request_count", "error_count", "error_rate", "avg_latency_ms",
+   *   "p50_latency_ms", "p95_latency_ms", "p99_latency_ms", "total_cost",
+   *   "cost_per_request", "total_tokens" (alias "tokens"), "input_tokens",
+   *   "output_tokens", "cached_tokens", "reasoning_tokens",
+   *   "tokens_per_request", "active_users", "active_sessions",
+   *   "agent_turn_count", "avg_agent_turn_ms".
+   * LLM-call metrics (one sample per generation span):
+   *   "llm_call_count", "llm_error_count", "llm_error_rate",
+   *   "llm_avg_latency_ms", "llm_p50_latency_ms", "llm_p95_latency_ms",
+   *   "ttft_p50", "ttft_p95", "output_tokens_per_sec".
    *
    * @generated from field: string metric = 2;
    */
   metric?: string;
 
   /**
-   * "model", "provider", "" (no grouping)
+   * "" for a single series, or a dimension. Request metrics group by "model",
+   * "provider", "environment", "trace_name", "kind", "user", "session" or
+   * "provider_api_key_id". LLM-call metrics group by "model", "provider",
+   * "environment", "provider_api_key_id", "error_type" or "status_code".
    *
    * @generated from field: string group_by = 3;
    */
   groupBy?: string;
 
   /**
-   * "hour", "6hour", "day"; minute falls back to hourly
+   * "minute", "5minute", "15minute", "hour", "6hour" or "day". Buckets are
+   * aligned to UTC and a bucket's timestamp is its start. A granularity that
+   * would produce too many buckets for the window is coarsened; the response
+   * reports the one that was used.
    *
    * @generated from field: string granularity = 4;
    */
@@ -945,6 +1244,17 @@ export declare type GetMetricsTimeSeriesRequestJson = {
    * @generated from field: bool compare = 5;
    */
   compare?: boolean;
+
+  /**
+   * With group_by: how many groups to return as their own series, ranked by
+   * volume over the window. Default 8, max 25. For metrics that add up
+   * (counts, tokens, cost) the remaining groups are returned as one series
+   * named "other"; for every other metric they are dropped. Samples with no
+   * value for the dimension are left out of grouped results.
+   *
+   * @generated from field: int32 limit = 6;
+   */
+  limit?: number;
 };
 
 /**
@@ -969,6 +1279,22 @@ export declare type GetMetricsTimeSeriesResponse = Message<"everstack.traces.v1.
    * @generated from field: repeated everstack.traces.v1.MetricsTimeSeries previous_series = 2;
    */
   previousSeries: MetricsTimeSeries[];
+
+  /**
+   * The granularity the buckets were computed at (see the request field).
+   *
+   * @generated from field: string granularity = 3;
+   */
+  granularity: string;
+
+  /**
+   * True for count-like metrics, whose series carry every bucket in the
+   * window (empty ones as 0). Rates, averages and percentiles are not filled:
+   * there a missing bucket means "no samples", not zero.
+   *
+   * @generated from field: bool zero_filled = 4;
+   */
+  zeroFilled: boolean;
 };
 
 /**
@@ -987,6 +1313,22 @@ export declare type GetMetricsTimeSeriesResponseJson = {
    * @generated from field: repeated everstack.traces.v1.MetricsTimeSeries previous_series = 2;
    */
   previousSeries?: MetricsTimeSeriesJson[];
+
+  /**
+   * The granularity the buckets were computed at (see the request field).
+   *
+   * @generated from field: string granularity = 3;
+   */
+  granularity?: string;
+
+  /**
+   * True for count-like metrics, whose series carry every bucket in the
+   * window (empty ones as 0). Rates, averages and percentiles are not filled:
+   * there a missing bucket means "no samples", not zero.
+   *
+   * @generated from field: bool zero_filled = 4;
+   */
+  zeroFilled?: boolean;
 };
 
 /**
@@ -1005,17 +1347,16 @@ export declare type GetMetricsBreakdownRequest = Message<"everstack.traces.v1.Ge
   filter?: MetricsFilter;
 
   /**
-   * "requests" | "errors" | "cost" | "tokens"
+   * Any metric accepted by GetMetricsTimeSeries, or one of the short names
+   * "requests", "errors", "cost", "tokens".
    *
    * @generated from field: string metric = 2;
    */
   metric: string;
 
   /**
-   * "model" | "provider" | "environment" | "trace_name".
-   * Future extension point: "prompt_name". For "trace_name", model/provider
-   * filters are ignored in v1 because root spans do not always carry those
-   * dimensions; use trace search for deeper slicing.
+   * Any dimension the metric supports; see GetMetricsTimeSeriesRequest.
+   * Filters apply to every dimension.
    *
    * @generated from field: string group_by = 3;
    */
@@ -1046,17 +1387,16 @@ export declare type GetMetricsBreakdownRequestJson = {
   filter?: MetricsFilterJson;
 
   /**
-   * "requests" | "errors" | "cost" | "tokens"
+   * Any metric accepted by GetMetricsTimeSeries, or one of the short names
+   * "requests", "errors", "cost", "tokens".
    *
    * @generated from field: string metric = 2;
    */
   metric?: string;
 
   /**
-   * "model" | "provider" | "environment" | "trace_name".
-   * Future extension point: "prompt_name". For "trace_name", model/provider
-   * filters are ignored in v1 because root spans do not always carry those
-   * dimensions; use trace search for deeper slicing.
+   * Any dimension the metric supports; see GetMetricsTimeSeriesRequest.
+   * Filters apply to every dimension.
    *
    * @generated from field: string group_by = 3;
    */
@@ -1108,8 +1448,8 @@ export declare type BreakdownRow = Message<"everstack.traces.v1.BreakdownRow"> &
   previousValue: number;
 
   /**
-   * Dominant provider for the row, set only for group_by = "model" (the
-   * provider that served the most requests for this model). Empty otherwise.
+   * Dominant provider for the row, set for group_by = "model" and
+   * "provider_api_key_id". Empty otherwise.
    *
    * @generated from field: string provider = 5;
    */
@@ -1141,8 +1481,8 @@ export declare type BreakdownRowJson = {
   previousValue?: number | "NaN" | "Infinity" | "-Infinity";
 
   /**
-   * Dominant provider for the row, set only for group_by = "model" (the
-   * provider that served the most requests for this model). Empty otherwise.
+   * Dominant provider for the row, set for group_by = "model" and
+   * "provider_api_key_id". Empty otherwise.
    *
    * @generated from field: string provider = 5;
    */
@@ -1190,6 +1530,248 @@ export declare type GetMetricsBreakdownResponseJson = {
  * Use `create(GetMetricsBreakdownResponseSchema)` to create a new message.
  */
 export declare const GetMetricsBreakdownResponseSchema: GenMessage<GetMetricsBreakdownResponse, GetMetricsBreakdownResponseJson>;
+
+/**
+ * GetMetricsTableRequest asks for several metrics side by side for the top
+ * groups of one dimension, for example a model leaderboard.
+ *
+ * @generated from message everstack.traces.v1.GetMetricsTableRequest
+ */
+export declare type GetMetricsTableRequest = Message<"everstack.traces.v1.GetMetricsTableRequest"> & {
+  /**
+   * @generated from field: everstack.traces.v1.MetricsFilter filter = 1;
+   */
+  filter?: MetricsFilter;
+
+  /**
+   * A dimension every requested metric can be split by (see
+   * GetMetricsTimeSeriesRequest.group_by).
+   *
+   * @generated from field: string group_by = 2;
+   */
+  groupBy: string;
+
+  /**
+   * 1 to 10 distinct metric names accepted by GetMetricsTimeSeries.
+   *
+   * @generated from field: repeated string metrics = 3;
+   */
+  metrics: string[];
+
+  /**
+   * The metric groups are ranked by; one of metrics. Defaults to the first.
+   *
+   * @generated from field: string sort_by = 4;
+   */
+  sortBy: string;
+
+  /**
+   * Rank smallest first (for example the fastest models).
+   *
+   * @generated from field: bool ascending = 5;
+   */
+  ascending: boolean;
+
+  /**
+   * Groups to return. Default 10, max 50.
+   *
+   * @generated from field: int32 limit = 6;
+   */
+  limit: number;
+
+  /**
+   * Also return each row's values from the previous, equally long window.
+   *
+   * @generated from field: bool compare = 7;
+   */
+  compare: boolean;
+};
+
+/**
+ * GetMetricsTableRequest asks for several metrics side by side for the top
+ * groups of one dimension, for example a model leaderboard.
+ *
+ * @generated from message everstack.traces.v1.GetMetricsTableRequest
+ */
+export declare type GetMetricsTableRequestJson = {
+  /**
+   * @generated from field: everstack.traces.v1.MetricsFilter filter = 1;
+   */
+  filter?: MetricsFilterJson;
+
+  /**
+   * A dimension every requested metric can be split by (see
+   * GetMetricsTimeSeriesRequest.group_by).
+   *
+   * @generated from field: string group_by = 2;
+   */
+  groupBy?: string;
+
+  /**
+   * 1 to 10 distinct metric names accepted by GetMetricsTimeSeries.
+   *
+   * @generated from field: repeated string metrics = 3;
+   */
+  metrics?: string[];
+
+  /**
+   * The metric groups are ranked by; one of metrics. Defaults to the first.
+   *
+   * @generated from field: string sort_by = 4;
+   */
+  sortBy?: string;
+
+  /**
+   * Rank smallest first (for example the fastest models).
+   *
+   * @generated from field: bool ascending = 5;
+   */
+  ascending?: boolean;
+
+  /**
+   * Groups to return. Default 10, max 50.
+   *
+   * @generated from field: int32 limit = 6;
+   */
+  limit?: number;
+
+  /**
+   * Also return each row's values from the previous, equally long window.
+   *
+   * @generated from field: bool compare = 7;
+   */
+  compare?: boolean;
+};
+
+/**
+ * Describes the message everstack.traces.v1.GetMetricsTableRequest.
+ * Use `create(GetMetricsTableRequestSchema)` to create a new message.
+ */
+export declare const GetMetricsTableRequestSchema: GenMessage<GetMetricsTableRequest, GetMetricsTableRequestJson>;
+
+/**
+ * @generated from message everstack.traces.v1.MetricsTableRow
+ */
+export declare type MetricsTableRow = Message<"everstack.traces.v1.MetricsTableRow"> & {
+  /**
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * Metric name to value. A metric the group has no samples for is absent
+   * (an empty cell), which is different from a computed 0.
+   *
+   * @generated from field: map<string, double> values = 2;
+   */
+  values: { [key: string]: number };
+
+  /**
+   * Same, for the previous window, when compare was set.
+   *
+   * @generated from field: map<string, double> previous_values = 3;
+   */
+  previousValues: { [key: string]: number };
+
+  /**
+   * Dominant provider, for group_by "model" and "provider_api_key_id".
+   *
+   * @generated from field: string provider = 4;
+   */
+  provider: string;
+};
+
+/**
+ * @generated from message everstack.traces.v1.MetricsTableRow
+ */
+export declare type MetricsTableRowJson = {
+  /**
+   * @generated from field: string key = 1;
+   */
+  key?: string;
+
+  /**
+   * Metric name to value. A metric the group has no samples for is absent
+   * (an empty cell), which is different from a computed 0.
+   *
+   * @generated from field: map<string, double> values = 2;
+   */
+  values?: { [key: string]: number | "NaN" | "Infinity" | "-Infinity" };
+
+  /**
+   * Same, for the previous window, when compare was set.
+   *
+   * @generated from field: map<string, double> previous_values = 3;
+   */
+  previousValues?: { [key: string]: number | "NaN" | "Infinity" | "-Infinity" };
+
+  /**
+   * Dominant provider, for group_by "model" and "provider_api_key_id".
+   *
+   * @generated from field: string provider = 4;
+   */
+  provider?: string;
+};
+
+/**
+ * Describes the message everstack.traces.v1.MetricsTableRow.
+ * Use `create(MetricsTableRowSchema)` to create a new message.
+ */
+export declare const MetricsTableRowSchema: GenMessage<MetricsTableRow, MetricsTableRowJson>;
+
+/**
+ * @generated from message everstack.traces.v1.GetMetricsTableResponse
+ */
+export declare type GetMetricsTableResponse = Message<"everstack.traces.v1.GetMetricsTableResponse"> & {
+  /**
+   * The requested metrics, in request order: the table's columns.
+   *
+   * @generated from field: repeated string metrics = 1;
+   */
+  metrics: string[];
+
+  /**
+   * @generated from field: repeated everstack.traces.v1.MetricsTableRow rows = 2;
+   */
+  rows: MetricsTableRow[];
+
+  /**
+   * Distinct groups in the window, before the limit.
+   *
+   * @generated from field: int64 total_groups = 3;
+   */
+  totalGroups: bigint;
+};
+
+/**
+ * @generated from message everstack.traces.v1.GetMetricsTableResponse
+ */
+export declare type GetMetricsTableResponseJson = {
+  /**
+   * The requested metrics, in request order: the table's columns.
+   *
+   * @generated from field: repeated string metrics = 1;
+   */
+  metrics?: string[];
+
+  /**
+   * @generated from field: repeated everstack.traces.v1.MetricsTableRow rows = 2;
+   */
+  rows?: MetricsTableRowJson[];
+
+  /**
+   * Distinct groups in the window, before the limit.
+   *
+   * @generated from field: int64 total_groups = 3;
+   */
+  totalGroups?: string;
+};
+
+/**
+ * Describes the message everstack.traces.v1.GetMetricsTableResponse.
+ * Use `create(GetMetricsTableResponseSchema)` to create a new message.
+ */
+export declare const GetMetricsTableResponseSchema: GenMessage<GetMetricsTableResponse, GetMetricsTableResponseJson>;
 
 /**
  * @generated from message everstack.traces.v1.ListTraceSessionsRequest
@@ -1574,7 +2156,7 @@ export declare type OutcomeDashboard = Message<"everstack.traces.v1.OutcomeDashb
   sandboxSuccessRate: number;
 
   /**
-   * total score records in window
+   * distinct scored traces in window
    *
    * @generated from field: int64 total_evaluations = 7;
    */
@@ -1586,6 +2168,39 @@ export declare type OutcomeDashboard = Message<"everstack.traces.v1.OutcomeDashb
    * @generated from field: int64 unique_sessions = 8;
    */
   uniqueSessions: bigint;
+
+  /**
+   * Samples behind each rate above. A rate with 0 samples has no value: it
+   * reads 0 (1 for loop health), which the console must show as no data.
+   *
+   * @generated from field: int64 task_completion_samples = 9;
+   */
+  taskCompletionSamples: bigint;
+
+  /**
+   * @generated from field: int64 tool_success_samples = 10;
+   */
+  toolSuccessSamples: bigint;
+
+  /**
+   * @generated from field: int64 policy_compliance_samples = 11;
+   */
+  policyComplianceSamples: bigint;
+
+  /**
+   * @generated from field: int64 loop_health_samples = 12;
+   */
+  loopHealthSamples: bigint;
+
+  /**
+   * @generated from field: int64 iteration_efficiency_samples = 13;
+   */
+  iterationEfficiencySamples: bigint;
+
+  /**
+   * @generated from field: int64 sandbox_success_samples = 14;
+   */
+  sandboxSuccessSamples: bigint;
 };
 
 /**
@@ -1637,7 +2252,7 @@ export declare type OutcomeDashboardJson = {
   sandboxSuccessRate?: number | "NaN" | "Infinity" | "-Infinity";
 
   /**
-   * total score records in window
+   * distinct scored traces in window
    *
    * @generated from field: int64 total_evaluations = 7;
    */
@@ -1649,6 +2264,39 @@ export declare type OutcomeDashboardJson = {
    * @generated from field: int64 unique_sessions = 8;
    */
   uniqueSessions?: string;
+
+  /**
+   * Samples behind each rate above. A rate with 0 samples has no value: it
+   * reads 0 (1 for loop health), which the console must show as no data.
+   *
+   * @generated from field: int64 task_completion_samples = 9;
+   */
+  taskCompletionSamples?: string;
+
+  /**
+   * @generated from field: int64 tool_success_samples = 10;
+   */
+  toolSuccessSamples?: string;
+
+  /**
+   * @generated from field: int64 policy_compliance_samples = 11;
+   */
+  policyComplianceSamples?: string;
+
+  /**
+   * @generated from field: int64 loop_health_samples = 12;
+   */
+  loopHealthSamples?: string;
+
+  /**
+   * @generated from field: int64 iteration_efficiency_samples = 13;
+   */
+  iterationEfficiencySamples?: string;
+
+  /**
+   * @generated from field: int64 sandbox_success_samples = 14;
+   */
+  sandboxSuccessSamples?: string;
 };
 
 /**
@@ -2188,4 +2836,710 @@ export declare type GetOutcomeTimeSeriesResponseJson = {
  * Use `create(GetOutcomeTimeSeriesResponseSchema)` to create a new message.
  */
 export declare const GetOutcomeTimeSeriesResponseSchema: GenMessage<GetOutcomeTimeSeriesResponse, GetOutcomeTimeSeriesResponseJson>;
+
+/**
+ * DashboardWidget is one tile on a custom dashboard. It is the same spec the
+ * console's built-in Metrics tabs are made of. Metric and dimension names are
+ * those GetMetricsTimeSeries accepts.
+ *
+ * @generated from message everstack.traces.v1.DashboardWidget
+ */
+export declare type DashboardWidget = Message<"everstack.traces.v1.DashboardWidget"> & {
+  /**
+   * Unique within the dashboard; letters, digits, ".", "_" and "-".
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title: string;
+
+  /**
+   * "kpi", "timeseries", "grouped", "topn", "stat" or "table".
+   *
+   * @generated from field: string viz = 3;
+   */
+  viz: string;
+
+  /**
+   * "full", "half", "third" or "quarter".
+   *
+   * @generated from field: string size = 4;
+   */
+  size: string;
+
+  /**
+   * kpi, grouped and topn: exactly one metric. timeseries: one to four.
+   * table: one to ten columns, each valid for group_by.
+   *
+   * @generated from field: repeated string metrics = 5;
+   */
+  metrics: string[];
+
+  /**
+   * grouped, topn and table: the dimension to split by.
+   *
+   * @generated from field: string group_by = 6;
+   */
+  groupBy: string;
+
+  /**
+   * grouped, topn and table: how many groups to show; 0 for the default.
+   *
+   * @generated from field: int32 limit = 7;
+   */
+  limit: number;
+
+  /**
+   * timeseries: overlay the previous period when compare is on.
+   *
+   * @generated from field: bool compare = 8;
+   */
+  compare: boolean;
+
+  /**
+   * kpi: draw the headline larger.
+   *
+   * @generated from field: bool large = 9;
+   */
+  large: boolean;
+
+  /**
+   * kpi: "" or "errors" (a click opens the bucket's errored traces).
+   * table: "", "filter" (a row filters the page) or "traces" (a row opens its
+   * traces).
+   *
+   * @generated from field: string drill = 10;
+   */
+  drill: string;
+
+  /**
+   * stat: the tiles to show, one to twelve.
+   *
+   * @generated from field: repeated string stats = 11;
+   */
+  stats: string[];
+
+  /**
+   * table: the metric rows are first ranked by; one of metrics. Empty means
+   * the first metric.
+   *
+   * @generated from field: string sort_by = 12;
+   */
+  sortBy: string;
+};
+
+/**
+ * DashboardWidget is one tile on a custom dashboard. It is the same spec the
+ * console's built-in Metrics tabs are made of. Metric and dimension names are
+ * those GetMetricsTimeSeries accepts.
+ *
+ * @generated from message everstack.traces.v1.DashboardWidget
+ */
+export declare type DashboardWidgetJson = {
+  /**
+   * Unique within the dashboard; letters, digits, ".", "_" and "-".
+   *
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title?: string;
+
+  /**
+   * "kpi", "timeseries", "grouped", "topn", "stat" or "table".
+   *
+   * @generated from field: string viz = 3;
+   */
+  viz?: string;
+
+  /**
+   * "full", "half", "third" or "quarter".
+   *
+   * @generated from field: string size = 4;
+   */
+  size?: string;
+
+  /**
+   * kpi, grouped and topn: exactly one metric. timeseries: one to four.
+   * table: one to ten columns, each valid for group_by.
+   *
+   * @generated from field: repeated string metrics = 5;
+   */
+  metrics?: string[];
+
+  /**
+   * grouped, topn and table: the dimension to split by.
+   *
+   * @generated from field: string group_by = 6;
+   */
+  groupBy?: string;
+
+  /**
+   * grouped, topn and table: how many groups to show; 0 for the default.
+   *
+   * @generated from field: int32 limit = 7;
+   */
+  limit?: number;
+
+  /**
+   * timeseries: overlay the previous period when compare is on.
+   *
+   * @generated from field: bool compare = 8;
+   */
+  compare?: boolean;
+
+  /**
+   * kpi: draw the headline larger.
+   *
+   * @generated from field: bool large = 9;
+   */
+  large?: boolean;
+
+  /**
+   * kpi: "" or "errors" (a click opens the bucket's errored traces).
+   * table: "", "filter" (a row filters the page) or "traces" (a row opens its
+   * traces).
+   *
+   * @generated from field: string drill = 10;
+   */
+  drill?: string;
+
+  /**
+   * stat: the tiles to show, one to twelve.
+   *
+   * @generated from field: repeated string stats = 11;
+   */
+  stats?: string[];
+
+  /**
+   * table: the metric rows are first ranked by; one of metrics. Empty means
+   * the first metric.
+   *
+   * @generated from field: string sort_by = 12;
+   */
+  sortBy?: string;
+};
+
+/**
+ * Describes the message everstack.traces.v1.DashboardWidget.
+ * Use `create(DashboardWidgetSchema)` to create a new message.
+ */
+export declare const DashboardWidgetSchema: GenMessage<DashboardWidget, DashboardWidgetJson>;
+
+/**
+ * @generated from message everstack.traces.v1.CustomDashboard
+ */
+export declare type CustomDashboard = Message<"everstack.traces.v1.CustomDashboard"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description: string;
+
+  /**
+   * @generated from field: repeated everstack.traces.v1.DashboardWidget widgets = 4;
+   */
+  widgets: DashboardWidget[];
+
+  /**
+   * Visible to everyone in the workspace when true. Only the creator can
+   * change a dashboard; a workspace admin can also unshare or delete a shared
+   * one, so a departed member's dashboards can be cleaned up.
+   *
+   * @generated from field: bool shared = 5;
+   */
+  shared: boolean;
+
+  /**
+   * @generated from field: string created_by = 6;
+   */
+  createdBy: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 7;
+   */
+  createdAt?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp updated_at = 8;
+   */
+  updatedAt?: Timestamp;
+
+  /**
+   * Whether the caller may change or delete this dashboard.
+   *
+   * @generated from field: bool can_edit = 9;
+   */
+  canEdit: boolean;
+
+  /**
+   * Version of the widget format; 1.
+   *
+   * @generated from field: int32 layout_version = 10;
+   */
+  layoutVersion: number;
+
+  /**
+   * Whether the caller may delete this dashboard (and, when it is shared,
+   * unshare it): the creator, or a workspace admin for a shared dashboard.
+   *
+   * @generated from field: bool can_delete = 11;
+   */
+  canDelete: boolean;
+};
+
+/**
+ * @generated from message everstack.traces.v1.CustomDashboard
+ */
+export declare type CustomDashboardJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description?: string;
+
+  /**
+   * @generated from field: repeated everstack.traces.v1.DashboardWidget widgets = 4;
+   */
+  widgets?: DashboardWidgetJson[];
+
+  /**
+   * Visible to everyone in the workspace when true. Only the creator can
+   * change a dashboard; a workspace admin can also unshare or delete a shared
+   * one, so a departed member's dashboards can be cleaned up.
+   *
+   * @generated from field: bool shared = 5;
+   */
+  shared?: boolean;
+
+  /**
+   * @generated from field: string created_by = 6;
+   */
+  createdBy?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 7;
+   */
+  createdAt?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp updated_at = 8;
+   */
+  updatedAt?: TimestampJson;
+
+  /**
+   * Whether the caller may change or delete this dashboard.
+   *
+   * @generated from field: bool can_edit = 9;
+   */
+  canEdit?: boolean;
+
+  /**
+   * Version of the widget format; 1.
+   *
+   * @generated from field: int32 layout_version = 10;
+   */
+  layoutVersion?: number;
+
+  /**
+   * Whether the caller may delete this dashboard (and, when it is shared,
+   * unshare it): the creator, or a workspace admin for a shared dashboard.
+   *
+   * @generated from field: bool can_delete = 11;
+   */
+  canDelete?: boolean;
+};
+
+/**
+ * Describes the message everstack.traces.v1.CustomDashboard.
+ * Use `create(CustomDashboardSchema)` to create a new message.
+ */
+export declare const CustomDashboardSchema: GenMessage<CustomDashboard, CustomDashboardJson>;
+
+/**
+ * @generated from message everstack.traces.v1.ListCustomDashboardsRequest
+ */
+export declare type ListCustomDashboardsRequest = Message<"everstack.traces.v1.ListCustomDashboardsRequest"> & {
+};
+
+/**
+ * @generated from message everstack.traces.v1.ListCustomDashboardsRequest
+ */
+export declare type ListCustomDashboardsRequestJson = {
+};
+
+/**
+ * Describes the message everstack.traces.v1.ListCustomDashboardsRequest.
+ * Use `create(ListCustomDashboardsRequestSchema)` to create a new message.
+ */
+export declare const ListCustomDashboardsRequestSchema: GenMessage<ListCustomDashboardsRequest, ListCustomDashboardsRequestJson>;
+
+/**
+ * @generated from message everstack.traces.v1.ListCustomDashboardsResponse
+ */
+export declare type ListCustomDashboardsResponse = Message<"everstack.traces.v1.ListCustomDashboardsResponse"> & {
+  /**
+   * @generated from field: repeated everstack.traces.v1.CustomDashboard dashboards = 1;
+   */
+  dashboards: CustomDashboard[];
+
+  /**
+   * Whether the caller's plan lets it create and change dashboards. The
+   * console shows or hides the editor from this, not from its own guess.
+   *
+   * @generated from field: bool can_create = 2;
+   */
+  canCreate: boolean;
+};
+
+/**
+ * @generated from message everstack.traces.v1.ListCustomDashboardsResponse
+ */
+export declare type ListCustomDashboardsResponseJson = {
+  /**
+   * @generated from field: repeated everstack.traces.v1.CustomDashboard dashboards = 1;
+   */
+  dashboards?: CustomDashboardJson[];
+
+  /**
+   * Whether the caller's plan lets it create and change dashboards. The
+   * console shows or hides the editor from this, not from its own guess.
+   *
+   * @generated from field: bool can_create = 2;
+   */
+  canCreate?: boolean;
+};
+
+/**
+ * Describes the message everstack.traces.v1.ListCustomDashboardsResponse.
+ * Use `create(ListCustomDashboardsResponseSchema)` to create a new message.
+ */
+export declare const ListCustomDashboardsResponseSchema: GenMessage<ListCustomDashboardsResponse, ListCustomDashboardsResponseJson>;
+
+/**
+ * @generated from message everstack.traces.v1.GetCustomDashboardRequest
+ */
+export declare type GetCustomDashboardRequest = Message<"everstack.traces.v1.GetCustomDashboardRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.traces.v1.GetCustomDashboardRequest
+ */
+export declare type GetCustomDashboardRequestJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.traces.v1.GetCustomDashboardRequest.
+ * Use `create(GetCustomDashboardRequestSchema)` to create a new message.
+ */
+export declare const GetCustomDashboardRequestSchema: GenMessage<GetCustomDashboardRequest, GetCustomDashboardRequestJson>;
+
+/**
+ * @generated from message everstack.traces.v1.GetCustomDashboardResponse
+ */
+export declare type GetCustomDashboardResponse = Message<"everstack.traces.v1.GetCustomDashboardResponse"> & {
+  /**
+   * @generated from field: everstack.traces.v1.CustomDashboard dashboard = 1;
+   */
+  dashboard?: CustomDashboard;
+};
+
+/**
+ * @generated from message everstack.traces.v1.GetCustomDashboardResponse
+ */
+export declare type GetCustomDashboardResponseJson = {
+  /**
+   * @generated from field: everstack.traces.v1.CustomDashboard dashboard = 1;
+   */
+  dashboard?: CustomDashboardJson;
+};
+
+/**
+ * Describes the message everstack.traces.v1.GetCustomDashboardResponse.
+ * Use `create(GetCustomDashboardResponseSchema)` to create a new message.
+ */
+export declare const GetCustomDashboardResponseSchema: GenMessage<GetCustomDashboardResponse, GetCustomDashboardResponseJson>;
+
+/**
+ * @generated from message everstack.traces.v1.CreateCustomDashboardRequest
+ */
+export declare type CreateCustomDashboardRequest = Message<"everstack.traces.v1.CreateCustomDashboardRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 2;
+   */
+  description: string;
+
+  /**
+   * @generated from field: repeated everstack.traces.v1.DashboardWidget widgets = 3;
+   */
+  widgets: DashboardWidget[];
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+};
+
+/**
+ * @generated from message everstack.traces.v1.CreateCustomDashboardRequest
+ */
+export declare type CreateCustomDashboardRequestJson = {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: string description = 2;
+   */
+  description?: string;
+
+  /**
+   * @generated from field: repeated everstack.traces.v1.DashboardWidget widgets = 3;
+   */
+  widgets?: DashboardWidgetJson[];
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared?: boolean;
+};
+
+/**
+ * Describes the message everstack.traces.v1.CreateCustomDashboardRequest.
+ * Use `create(CreateCustomDashboardRequestSchema)` to create a new message.
+ */
+export declare const CreateCustomDashboardRequestSchema: GenMessage<CreateCustomDashboardRequest, CreateCustomDashboardRequestJson>;
+
+/**
+ * @generated from message everstack.traces.v1.CreateCustomDashboardResponse
+ */
+export declare type CreateCustomDashboardResponse = Message<"everstack.traces.v1.CreateCustomDashboardResponse"> & {
+  /**
+   * @generated from field: everstack.traces.v1.CustomDashboard dashboard = 1;
+   */
+  dashboard?: CustomDashboard;
+};
+
+/**
+ * @generated from message everstack.traces.v1.CreateCustomDashboardResponse
+ */
+export declare type CreateCustomDashboardResponseJson = {
+  /**
+   * @generated from field: everstack.traces.v1.CustomDashboard dashboard = 1;
+   */
+  dashboard?: CustomDashboardJson;
+};
+
+/**
+ * Describes the message everstack.traces.v1.CreateCustomDashboardResponse.
+ * Use `create(CreateCustomDashboardResponseSchema)` to create a new message.
+ */
+export declare const CreateCustomDashboardResponseSchema: GenMessage<CreateCustomDashboardResponse, CreateCustomDashboardResponseJson>;
+
+/**
+ * DashboardWidgetList wraps the widget list so an update can tell "leave the
+ * widgets alone" (unset) from "remove every widget" (set and empty).
+ *
+ * @generated from message everstack.traces.v1.DashboardWidgetList
+ */
+export declare type DashboardWidgetList = Message<"everstack.traces.v1.DashboardWidgetList"> & {
+  /**
+   * @generated from field: repeated everstack.traces.v1.DashboardWidget widgets = 1;
+   */
+  widgets: DashboardWidget[];
+};
+
+/**
+ * DashboardWidgetList wraps the widget list so an update can tell "leave the
+ * widgets alone" (unset) from "remove every widget" (set and empty).
+ *
+ * @generated from message everstack.traces.v1.DashboardWidgetList
+ */
+export declare type DashboardWidgetListJson = {
+  /**
+   * @generated from field: repeated everstack.traces.v1.DashboardWidget widgets = 1;
+   */
+  widgets?: DashboardWidgetJson[];
+};
+
+/**
+ * Describes the message everstack.traces.v1.DashboardWidgetList.
+ * Use `create(DashboardWidgetListSchema)` to create a new message.
+ */
+export declare const DashboardWidgetListSchema: GenMessage<DashboardWidgetList, DashboardWidgetListJson>;
+
+/**
+ * @generated from message everstack.traces.v1.UpdateCustomDashboardRequest
+ */
+export declare type UpdateCustomDashboardRequest = Message<"everstack.traces.v1.UpdateCustomDashboardRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: optional string name = 2;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: optional string description = 3;
+   */
+  description?: string;
+
+  /**
+   * @generated from field: everstack.traces.v1.DashboardWidgetList widgets = 4;
+   */
+  widgets?: DashboardWidgetList;
+
+  /**
+   * @generated from field: optional bool shared = 5;
+   */
+  shared?: boolean;
+};
+
+/**
+ * @generated from message everstack.traces.v1.UpdateCustomDashboardRequest
+ */
+export declare type UpdateCustomDashboardRequestJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: optional string name = 2;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: optional string description = 3;
+   */
+  description?: string;
+
+  /**
+   * @generated from field: everstack.traces.v1.DashboardWidgetList widgets = 4;
+   */
+  widgets?: DashboardWidgetListJson;
+
+  /**
+   * @generated from field: optional bool shared = 5;
+   */
+  shared?: boolean;
+};
+
+/**
+ * Describes the message everstack.traces.v1.UpdateCustomDashboardRequest.
+ * Use `create(UpdateCustomDashboardRequestSchema)` to create a new message.
+ */
+export declare const UpdateCustomDashboardRequestSchema: GenMessage<UpdateCustomDashboardRequest, UpdateCustomDashboardRequestJson>;
+
+/**
+ * @generated from message everstack.traces.v1.UpdateCustomDashboardResponse
+ */
+export declare type UpdateCustomDashboardResponse = Message<"everstack.traces.v1.UpdateCustomDashboardResponse"> & {
+  /**
+   * @generated from field: everstack.traces.v1.CustomDashboard dashboard = 1;
+   */
+  dashboard?: CustomDashboard;
+};
+
+/**
+ * @generated from message everstack.traces.v1.UpdateCustomDashboardResponse
+ */
+export declare type UpdateCustomDashboardResponseJson = {
+  /**
+   * @generated from field: everstack.traces.v1.CustomDashboard dashboard = 1;
+   */
+  dashboard?: CustomDashboardJson;
+};
+
+/**
+ * Describes the message everstack.traces.v1.UpdateCustomDashboardResponse.
+ * Use `create(UpdateCustomDashboardResponseSchema)` to create a new message.
+ */
+export declare const UpdateCustomDashboardResponseSchema: GenMessage<UpdateCustomDashboardResponse, UpdateCustomDashboardResponseJson>;
+
+/**
+ * @generated from message everstack.traces.v1.DeleteCustomDashboardRequest
+ */
+export declare type DeleteCustomDashboardRequest = Message<"everstack.traces.v1.DeleteCustomDashboardRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.traces.v1.DeleteCustomDashboardRequest
+ */
+export declare type DeleteCustomDashboardRequestJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.traces.v1.DeleteCustomDashboardRequest.
+ * Use `create(DeleteCustomDashboardRequestSchema)` to create a new message.
+ */
+export declare const DeleteCustomDashboardRequestSchema: GenMessage<DeleteCustomDashboardRequest, DeleteCustomDashboardRequestJson>;
+
+/**
+ * @generated from message everstack.traces.v1.DeleteCustomDashboardResponse
+ */
+export declare type DeleteCustomDashboardResponse = Message<"everstack.traces.v1.DeleteCustomDashboardResponse"> & {
+};
+
+/**
+ * @generated from message everstack.traces.v1.DeleteCustomDashboardResponse
+ */
+export declare type DeleteCustomDashboardResponseJson = {
+};
+
+/**
+ * Describes the message everstack.traces.v1.DeleteCustomDashboardResponse.
+ * Use `create(DeleteCustomDashboardResponseSchema)` to create a new message.
+ */
+export declare const DeleteCustomDashboardResponseSchema: GenMessage<DeleteCustomDashboardResponse, DeleteCustomDashboardResponseJson>;
 

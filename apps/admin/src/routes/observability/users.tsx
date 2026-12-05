@@ -4,11 +4,20 @@ import { useTraceUsers } from '@/hooks/observability/use-users'
 import { Iconify } from '@everstack/ui/icons'
 import { Loader } from '@everstack/ui/components'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import {
+    IDENTITY_LIST_MEMORY_KEYS,
+    IdentityListToolbar,
+    identityListSearchSchema,
+    type IdentityListSearch,
+} from '@/components/observability/identity-list-toolbar'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
 
 export const Route = createFileRoute('/observability/users')({
     component: UsersPage,
+    validateSearch: identityListSearchSchema,
+    beforeLoad: restorePageMemory('users', IDENTITY_LIST_MEMORY_KEYS, (s) => identityListSearchSchema.safeParse(s).success),
 })
 
 function tsToDate(ts: ProtoTimestamp | undefined): Date | null {
@@ -20,7 +29,17 @@ function tsToDate(ts: ProtoTimestamp | undefined): Date | null {
 
 function UsersPage() {
     const navigate = useNavigate()
-    const { data, isLoading } = useTraceUsers()
+    const search = Route.useSearch()
+    const navigateHere = Route.useNavigate()
+    useRememberPage('users', search, IDENTITY_LIST_MEMORY_KEYS)
+    const { data, isLoading, refetch, dataUpdatedAt, isFetching } = useTraceUsers(50, 0, {
+        search: search.q,
+        range: search.range,
+        from: search.from,
+        to: search.to,
+    })
+    const update = (patch: Partial<IdentityListSearch>) =>
+        navigateHere({ search: (prev) => ({ ...prev, ...patch }), replace: true })
 
     const users = data?.users ?? []
 
@@ -100,6 +119,21 @@ function UsersPage() {
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
+            <IdentityListToolbar
+                search={search}
+                onChange={update}
+                count={
+                    isLoading
+                        ? undefined
+                        : `${users.length.toLocaleString()} of ${(data?.totalCount ?? users.length).toLocaleString()} users`
+                }
+                searchLabel="Search users"
+                searchPlaceholder="Search user IDs"
+                canSearch={users.length > 0}
+                updatedAt={dataUpdatedAt || undefined}
+                isFetching={isFetching && !isLoading}
+                onRefresh={() => void refetch()}
+            />
             {isLoading ? (
                 <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                     <Loader loaderText="Loading users..." />
@@ -112,9 +146,13 @@ function UsersPage() {
                             <Iconify.Icon icon="lucide:user-plus" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No users found</h3>
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
+                        {search.q ? 'No users match' : 'No users found'}
+                    </h3>
                     <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                        Users are created automatically when traces include a user_id. Start sending traces with user IDs to track per-user usage.
+                        {search.q
+                            ? 'No user ID in this window contains your search.'
+                            : 'Users are created automatically when traces include a user_id. Start sending traces with user IDs to track per-user usage, or widen the window.'}
                     </p>
                 </div>
             ) : (

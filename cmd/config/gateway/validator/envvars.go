@@ -161,6 +161,12 @@ var EnvVarRegistry = []EnvVar{
 		Description:  "Whether external connections use HTTPS",
 		DefaultValue: "false",
 	},
+	{
+		ConfigKey:    "server.config.console_url",
+		EnvName:      "EVS_SERVER_CONSOLE_URL",
+		Description:  "Public console URL for links in messages that leave the gateway, such as GitHub issues (e.g., https://everstack.example.com); localhost values are ignored",
+		DefaultValue: "",
+	},
 
 	// ==========================================================================
 	// Cache Configuration

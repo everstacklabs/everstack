@@ -23,6 +23,10 @@
       "types": "./dist/hooks/index.d.ts",
       "import": "./dist/hooks/index.js"
     },
+    "./rows": {
+      "types": "./dist/components/rows/index.d.ts",
+      "import": "./dist/components/rows/index.js"
+    },
     "./icons": {
       "types": "./dist/icons/index.d.ts",
       "import": "./dist/icons/index.js"

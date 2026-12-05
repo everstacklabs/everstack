@@ -113,6 +113,9 @@ func init() {
 	for typ, tmpl := range autoTopUpTemplates {
 		emailTemplates[typ] = tmpl
 	}
+	for typ, tmpl := range alertTemplates {
+		emailTemplates[typ] = tmpl
+	}
 	for typ, tmpl := range spendLimitTemplates {
 		emailTemplates[typ] = tmpl
 	}

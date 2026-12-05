@@ -3,16 +3,17 @@ package executor
 import (
 	"context"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/retention"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
 )
 
-// IsolatedExecutor executes functions using an isolation backend (Docker or Firecracker).
+// IsolatedExecutor executes functions using a configured isolation backend.
 type IsolatedExecutor struct {
-	backend         isolation.Backend
-	backendResolver isolation.BackendResolver
+	backend isolation.Backend
 }
 
 // NewIsolatedExecutor creates a new isolated executor with the given backend.
@@ -22,19 +23,6 @@ func NewIsolatedExecutor(backend isolation.Backend) *IsolatedExecutor {
 	}
 }
 
-// NewIsolatedExecutorWithResolver creates an isolated executor with a backend resolver for per-function host targeting.
-func NewIsolatedExecutorWithResolver(backend isolation.Backend, resolver isolation.BackendResolver) *IsolatedExecutor {
-	return &IsolatedExecutor{
-		backend:         backend,
-		backendResolver: resolver,
-	}
-}
-
-// SetBackendResolver sets the backend resolver for per-function Docker host targeting.
-func (e *IsolatedExecutor) SetBackendResolver(resolver isolation.BackendResolver) {
-	e.backendResolver = resolver
-}
-
 // Mode returns the execution mode.
 func (e *IsolatedExecutor) Mode() ExecutionMode {
 	return ModeIsolated
@@ -42,6 +30,12 @@ func (e *IsolatedExecutor) Mode() ExecutionMode {
 
 // Execute runs the function code using the isolation backend.
 func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContext, config *FunctionConfig, args map[string]interface{}) (*ToolResult, error) {
+	if execCtx != nil && execCtx.TenantID != "" {
+		ctx = contextkeys.WithTenantID(ctx, execCtx.TenantID)
+	}
+	if retention.Enabled(ctx) {
+		return nil, retention.ErrContentPersistence
+	}
 	// Validate configuration
 	if config.Code == "" {
 		return &ToolResult{
@@ -55,6 +49,14 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 			Success: false,
 			Error:   "runtime is not configured",
 		}, fmt.Errorf("runtime is not configured")
+	}
+
+	if len(config.Packages) > 0 && (config.NetworkMode == "" || config.NetworkMode == "deny") {
+		return &ToolResult{
+			Success:   false,
+			Error:     "This function lists packages but has no network access. Set its network mode to allow, or to whitelist with the package index host.",
+			ErrorType: string(isolation.ErrorTypeSetup),
+		}, nil
 	}
 
 	// Map runtime string to isolation.Runtime
@@ -90,24 +92,7 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 		AllowedHosts:  config.AllowedHosts,
 	}
 
-	// Resolve backend: use per-function host if configured, otherwise use default
 	execBackend := e.backend
-	if config.DockerHost != "" && e.backendResolver != nil {
-		resolved, err := e.backendResolver.GetBackend(ctx, config.DockerHost)
-		if err != nil {
-			logger.WithFields(
-				"function_id", config.ID,
-				"docker_host", config.DockerHost,
-				"error", err.Error(),
-			).Error("failed to resolve Docker backend for function host")
-			return &ToolResult{
-				Success: false,
-				Error:   fmt.Sprintf("failed to resolve Docker backend for host %s: %v", config.DockerHost, err),
-			}, err
-		}
-		execBackend = resolved
-	}
-
 	// Check if backend supports this runtime
 	if !execBackend.SupportsRuntime(runtime) {
 		return &ToolResult{
@@ -136,10 +121,7 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 			"correlation_id", execCtx.CorrelationID,
 		).Error("isolated execution failed")
 
-		return &ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("execution failed: %v", err),
-		}, err
+		return &ToolResult{Success: false, Error: "function execution failed", ErrorType: "executor_error"}, err
 	}
 
 	// Log execution result
@@ -156,6 +138,7 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 		return &ToolResult{
 			Success:    false,
 			Error:      result.Error,
+			ErrorType:  string(result.ErrorType),
 			DurationMs: result.DurationMS,
 		}, nil
 	}
@@ -225,4 +208,25 @@ func (e *IsolatedExecutor) BackendName() string {
 		return e.backend.Name()
 	}
 	return "none"
+}
+
+// Backend returns the configured isolation backend.
+func (e *IsolatedExecutor) Backend() isolation.Backend {
+	return e.backend
+}
+
+// RetireFunction prevents an outdated persistent environment from accepting
+// another invocation after its function changes or is removed.
+func (e *IsolatedExecutor) RetireFunction(tenantID, functionID string) {
+	if backend, ok := e.backend.(interface{ RetireFunction(string, string) }); ok {
+		backend.RetireFunction(tenantID, functionID)
+	}
+}
+
+// RetireDisabledFunction retires and temporarily blocks environments for a
+// function that was disabled or deleted.
+func (e *IsolatedExecutor) RetireDisabledFunction(tenantID, functionID string) {
+	if backend, ok := e.backend.(interface{ RetireDisabledFunction(string, string) }); ok {
+		backend.RetireDisabledFunction(tenantID, functionID)
+	}
 }

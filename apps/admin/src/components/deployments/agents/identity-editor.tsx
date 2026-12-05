@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useCallback, useEffect } from 'react'
 import { useUpdateAgent } from '@/hooks/deployments/use-agents'
 import { toast } from '@everstack/ui/components'
@@ -49,7 +50,7 @@ interface IdentityEditorProps {
 }
 
 export function IdentityEditor({ agentId, identity, activeFile, onFileChange }: IdentityEditorProps) {
-    const { Tabs, TabsList, TabsTrigger } = ui
+    const { Tabs, TabsTrigger } = ui
     const chartMode = ui.useChartMode()
     const updateMutation = useUpdateAgent()
     const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit')
@@ -119,10 +120,10 @@ export function IdentityEditor({ agentId, identity, activeFile, onFileChange }: 
                         {activeFileMeta?.label}
                     </span>
                     <Tabs value={viewMode} onValueChange={(value) => setViewMode(value as 'edit' | 'preview')}>
-                        <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-0.5 h-auto gap-1">
-                            <TabsTrigger className="text-xs px-1.5 py-0.5 relative flex items-center data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors" value="edit">Edit</TabsTrigger>
-                            <TabsTrigger className="text-xs px-1.5 py-0.5 relative flex items-center data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors" value="preview">Preview</TabsTrigger>
-                        </TabsList>
+                        <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                            <TabsTrigger className="text-xs px-1.5 py-0.5 relative flex items-center transition-colors" value="edit">Edit</TabsTrigger>
+                            <TabsTrigger className="text-xs px-1.5 py-0.5 relative flex items-center transition-colors" value="preview">Preview</TabsTrigger>
+                        </SlidingTabsList>
                     </Tabs>
                     <span className="text-[10px] text-white/40 light:text-black/40 font-mono pr-1">Cmd/Ctrl+S</span>
                 </div>

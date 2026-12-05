@@ -1,3 +1,4 @@
+import { isSpanError, canonicalSpanStatus } from '@/utils/span-status'
 import { useQuery } from '@tanstack/react-query'
 import { getTraceByID } from '@/server/traces'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
@@ -22,10 +23,7 @@ interface TraceTimelineProps {
 // Muted status colours (green = ok, rose = error, slate = unset) come from the
 // shared trace-viz palette so no raw hex lives in the component.
 function statusColorSet(statusCode: string): { fill: string; border: string } {
-    return (
-        timelineStatusColors[statusCode as keyof typeof timelineStatusColors] ??
-        timelineStatusColors.UNSET
-    )
+    return timelineStatusColors[canonicalSpanStatus(statusCode)]
 }
 
 function getStatusColor(statusCode: string): string {
@@ -129,7 +127,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
     const topPosition = rowIndex * rowHeight + headerHeight
 
     // Use category-based colors for timeline bars, but override with status for errors
-    const isError = span.statusCode === 'ERROR'
+    const isError = isSpanError(span.statusCode)
     const color = isError ? getStatusColor(span.statusCode) : timelineColors.fill
     const borderColor = isError ? getStatusBorderColor(span.statusCode) : timelineColors.border
 

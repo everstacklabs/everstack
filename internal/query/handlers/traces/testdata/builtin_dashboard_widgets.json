@@ -1,0 +1,364 @@
+{
+  "overview": [
+    {
+      "id": "overview.requests",
+      "title": "Requests",
+      "viz": "kpi",
+      "metric": "request_count",
+      "size": "quarter"
+    },
+    {
+      "id": "overview.error_rate",
+      "title": "Error rate",
+      "viz": "kpi",
+      "metric": "error_rate",
+      "size": "quarter",
+      "drill": "errors"
+    },
+    {
+      "id": "overview.cost",
+      "title": "Cost",
+      "viz": "kpi",
+      "metric": "total_cost",
+      "size": "quarter"
+    },
+    {
+      "id": "overview.model_p95_latency",
+      "title": "Model latency P95",
+      "viz": "kpi",
+      "metric": "llm_p95_latency_ms",
+      "size": "quarter"
+    },
+    {
+      "id": "overview.models",
+      "title": "Models",
+      "viz": "table",
+      "groupBy": "model",
+      "metrics": [
+        "request_count",
+        "total_cost",
+        "cost_per_request",
+        "llm_call_count",
+        "llm_error_rate",
+        "llm_p50_latency_ms",
+        "llm_p95_latency_ms",
+        "ttft_p95",
+        "output_tokens_per_sec"
+      ],
+      "sortBy": "total_cost",
+      "size": "full"
+    },
+    {
+      "id": "overview.requests_by_kind",
+      "title": "Requests by kind",
+      "viz": "grouped",
+      "metric": "request_count",
+      "groupBy": "kind",
+      "size": "half"
+    },
+    {
+      "id": "overview.cost_by_provider",
+      "title": "Cost by provider",
+      "viz": "grouped",
+      "metric": "total_cost",
+      "groupBy": "provider",
+      "size": "half"
+    },
+    {
+      "id": "overview.traces_by_cost",
+      "title": "Trace names by cost",
+      "viz": "topn",
+      "metric": "total_cost",
+      "groupBy": "trace_name",
+      "size": "third"
+    },
+    {
+      "id": "overview.traces_by_errors",
+      "title": "Trace names by errors",
+      "viz": "topn",
+      "metric": "error_count",
+      "groupBy": "trace_name",
+      "size": "third"
+    },
+    {
+      "id": "overview.keys_by_cost",
+      "title": "Provider keys by cost",
+      "viz": "topn",
+      "metric": "total_cost",
+      "groupBy": "provider_api_key_id",
+      "size": "third"
+    }
+  ],
+  "requests": [
+    {
+      "id": "requests.stats",
+      "title": "Traffic stats",
+      "viz": "stat",
+      "size": "full",
+      "stats": [
+        "request_count",
+        "requests_per_min",
+        "error_count",
+        "error_rate",
+        "llm_call_count",
+        "llm_error_rate",
+        "active_users",
+        "active_sessions"
+      ]
+    },
+    {
+      "id": "requests.by_environment",
+      "title": "Requests by environment",
+      "viz": "grouped",
+      "metric": "request_count",
+      "groupBy": "environment",
+      "size": "half"
+    },
+    {
+      "id": "requests.error_rate",
+      "title": "Error rate over time",
+      "viz": "timeseries",
+      "metrics": [
+        "error_rate"
+      ],
+      "compare": true,
+      "size": "half"
+    },
+    {
+      "id": "requests.errors_by_kind",
+      "title": "Errors by kind",
+      "viz": "grouped",
+      "metric": "error_count",
+      "groupBy": "kind",
+      "size": "half"
+    },
+    {
+      "id": "requests.llm_errors_by_provider",
+      "title": "LLM errors by provider",
+      "viz": "grouped",
+      "metric": "llm_error_count",
+      "groupBy": "provider",
+      "size": "half"
+    },
+    {
+      "id": "requests.llm_errors_by_type",
+      "title": "LLM errors by error type",
+      "viz": "topn",
+      "metric": "llm_error_count",
+      "groupBy": "error_type",
+      "size": "third"
+    },
+    {
+      "id": "requests.llm_errors_by_status",
+      "title": "LLM errors by status code",
+      "viz": "topn",
+      "metric": "llm_error_count",
+      "groupBy": "status_code",
+      "size": "third"
+    },
+    {
+      "id": "requests.llm_errors_by_model",
+      "title": "LLM errors by model",
+      "viz": "topn",
+      "metric": "llm_error_count",
+      "groupBy": "model",
+      "size": "third"
+    }
+  ],
+  "performance": [
+    {
+      "id": "performance.stats",
+      "title": "Latency stats",
+      "viz": "stat",
+      "size": "full",
+      "stats": [
+        "llm_p50_latency_ms",
+        "llm_p95_latency_ms",
+        "ttft_p50",
+        "ttft_p95",
+        "output_tokens_per_sec",
+        "avg_agent_turn_ms",
+        "agent_turn_count",
+        "win_rate"
+      ]
+    },
+    {
+      "id": "performance.model_latency",
+      "title": "Model latency",
+      "viz": "timeseries",
+      "metrics": [
+        "llm_p50_latency_ms",
+        "llm_p95_latency_ms"
+      ],
+      "size": "third"
+    },
+    {
+      "id": "performance.ttft",
+      "title": "Time to first token",
+      "viz": "timeseries",
+      "metrics": [
+        "ttft_p50",
+        "ttft_p95"
+      ],
+      "size": "third"
+    },
+    {
+      "id": "performance.p95_by_kind",
+      "title": "Request latency P95 by kind",
+      "viz": "grouped",
+      "metric": "p95_latency_ms",
+      "groupBy": "kind",
+      "limit": 6,
+      "size": "third"
+    },
+    {
+      "id": "performance.kinds",
+      "title": "Request kinds",
+      "viz": "table",
+      "groupBy": "kind",
+      "metrics": [
+        "request_count",
+        "p50_latency_ms",
+        "p95_latency_ms",
+        "p99_latency_ms",
+        "error_rate"
+      ],
+      "limit": 6,
+      "size": "full"
+    },
+    {
+      "id": "performance.models",
+      "title": "Models",
+      "viz": "table",
+      "groupBy": "model",
+      "metrics": [
+        "request_count",
+        "total_cost",
+        "cost_per_request",
+        "llm_call_count",
+        "llm_error_rate",
+        "llm_p50_latency_ms",
+        "llm_p95_latency_ms",
+        "ttft_p95",
+        "output_tokens_per_sec"
+      ],
+      "sortBy": "total_cost",
+      "size": "full"
+    },
+    {
+      "id": "performance.providers",
+      "title": "Providers",
+      "viz": "table",
+      "groupBy": "provider",
+      "metrics": [
+        "request_count",
+        "total_cost",
+        "llm_call_count",
+        "llm_error_rate",
+        "llm_p50_latency_ms",
+        "llm_p95_latency_ms",
+        "ttft_p95",
+        "output_tokens_per_sec"
+      ],
+      "sortBy": "llm_call_count",
+      "size": "full"
+    }
+  ],
+  "costs": [
+    {
+      "id": "costs.stats",
+      "title": "Usage stats",
+      "viz": "stat",
+      "size": "full",
+      "stats": [
+        "total_cost",
+        "cost_per_request",
+        "cost_per_1k_tokens",
+        "cache_share",
+        "total_tokens",
+        "input_tokens",
+        "output_tokens",
+        "reasoning_tokens"
+      ]
+    },
+    {
+      "id": "costs.cost_by_model",
+      "title": "Cost by model",
+      "viz": "grouped",
+      "metric": "total_cost",
+      "groupBy": "model",
+      "size": "half"
+    },
+    {
+      "id": "costs.token_usage",
+      "title": "Token usage",
+      "viz": "timeseries",
+      "metrics": [
+        "input_tokens",
+        "output_tokens",
+        "cached_tokens"
+      ],
+      "size": "half"
+    },
+    {
+      "id": "costs.cost_per_request",
+      "title": "Cost per request over time",
+      "viz": "timeseries",
+      "metrics": [
+        "cost_per_request"
+      ],
+      "compare": true,
+      "size": "half"
+    },
+    {
+      "id": "costs.tokens_per_request",
+      "title": "Tokens per request over time",
+      "viz": "timeseries",
+      "metrics": [
+        "tokens_per_request"
+      ],
+      "compare": true,
+      "size": "half"
+    },
+    {
+      "id": "costs.trace_names",
+      "title": "Trace names",
+      "viz": "table",
+      "groupBy": "trace_name",
+      "metrics": [
+        "request_count",
+        "error_rate",
+        "p95_latency_ms",
+        "total_cost",
+        "cost_per_request"
+      ],
+      "sortBy": "total_cost",
+      "size": "full"
+    },
+    {
+      "id": "costs.users",
+      "title": "Users",
+      "viz": "table",
+      "groupBy": "user",
+      "metrics": [
+        "request_count",
+        "total_cost",
+        "total_tokens",
+        "error_rate"
+      ],
+      "sortBy": "total_cost",
+      "limit": 6,
+      "size": "half"
+    },
+    {
+      "id": "costs.active_users",
+      "title": "Active users over time",
+      "viz": "timeseries",
+      "metrics": [
+        "active_users"
+      ],
+      "compare": true,
+      "size": "half"
+    }
+  ]
+}

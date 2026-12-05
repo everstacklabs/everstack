@@ -3,6 +3,7 @@ package anthropic
 import (
 	"bufio"
 	"bytes"
+	"connectrpc.com/connect"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,12 +25,13 @@ import (
 )
 
 type Provider struct {
-	baseURL string
-	apiKey  string
-	version string
-	client  *http.Client
-	models  map[string]struct{}
-	name    string
+	vertexEndpoint string
+	baseURL        string
+	apiKey         string
+	version        string
+	client         *http.Client
+	models         map[string]struct{}
+	name           string
 
 	// unaryClient serves non-streaming calls. It omits the shared transport's
 	// ResponseHeaderTimeout, which would otherwise cap total generation time,
@@ -98,8 +100,8 @@ func (p *Provider) SupportsModel(model string) bool {
 // Anthropic allows up to 4 cache breakpoints per request. We use three
 // in toClaude when the caller signals via req.Metadata["cache_control"]:
 //   - Last tool definition (caches all tool defs)
-//   - First user message's trailing content (caches system prompt that's
-//     merged-as-user in this client today)
+//   - Last system block (caches tools + system prompt); without a system
+//     prompt, the first user message's trailing content instead
 //   - Last assistant message's trailing content (caches conversation
 //     prefix up to the latest user turn)
 type cacheControl struct {
@@ -140,18 +142,20 @@ type claudeTool struct {
 }
 
 type messagesReq struct {
-	StopSequences []string              `json:"stop_sequences,omitempty"`
-	Model         string                `json:"model"`
-	Messages      []msg                 `json:"messages"`
-	Tools         []claudeTool          `json:"tools,omitempty"`
-	ToolChoice    interface{}           `json:"tool_choice,omitempty"`
-	Stream        bool                  `json:"stream,omitempty"`
-	MaxTokens     int                   `json:"max_tokens,omitempty"`
-	Temperature   *float64              `json:"temperature,omitempty"`
-	TopP          *float64              `json:"top_p,omitempty"`
-	TopK          *int                  `json:"top_k,omitempty"`
-	OutputConfig  *claudeOutputConfig   `json:"output_config,omitempty"`
-	Thinking      *claudeThinkingConfig `json:"thinking,omitempty"`
+	StopSequences    []string              `json:"stop_sequences,omitempty"`
+	Model            string                `json:"model,omitempty"`
+	AnthropicVersion string                `json:"anthropic_version,omitempty"`
+	System           []claudeContent       `json:"system,omitempty"`
+	Messages         []msg                 `json:"messages"`
+	Tools            []claudeTool          `json:"tools,omitempty"`
+	ToolChoice       interface{}           `json:"tool_choice,omitempty"`
+	Stream           bool                  `json:"stream,omitempty"`
+	MaxTokens        int                   `json:"max_tokens,omitempty"`
+	Temperature      *float64              `json:"temperature,omitempty"`
+	TopP             *float64              `json:"top_p,omitempty"`
+	TopK             *int                  `json:"top_k,omitempty"`
+	OutputConfig     *claudeOutputConfig   `json:"output_config,omitempty"`
+	Thinking         *claudeThinkingConfig `json:"thinking,omitempty"`
 }
 
 type claudeOutputConfig struct {
@@ -202,7 +206,30 @@ type messagesResp struct {
 	Usage      usageBlock     `json:"usage"`
 }
 
+// NewVertexMessages uses the same Messages codecs for a Vertex publisher endpoint.
+func NewVertexMessages(endpoint, token string, client *http.Client) gw.ChatProvider {
+	return &Provider{vertexEndpoint: endpoint, apiKey: token, name: "vertex-ai", client: client, unaryClient: client}
+}
+
+func (p *Provider) newMessagesRequest(ctx context.Context, body []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if p.vertexEndpoint != "" {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	} else {
+		req.Header.Set("x-api-key", p.apiKey)
+		req.Header.Set("anthropic-version", p.version)
+	}
+	return req, nil
+}
+
 func (p *Provider) messagesURL() string {
+	if p.vertexEndpoint != "" {
+		return p.vertexEndpoint
+	}
 	b := strings.TrimRight(p.baseURL, "/")
 	return b + "/v1/messages"
 }
@@ -212,13 +239,23 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 		return messagesReq{}, errors.New("anthropic api key not provided")
 	}
 	out := messagesReq{Model: req.Model, Stream: req.Stream, StopSequences: req.Sampling.Stop}
+	if p.vertexEndpoint != "" {
+		out.Model = ""
+		out.AnthropicVersion = "vertex-2023-10-16"
+	}
 	switch {
 	case req.Sampling.MaxTokens > 0:
 		out.MaxTokens = req.Sampling.MaxTokens
 	case req.Sampling.MaxCompletionTokens > 0:
 		out.MaxTokens = req.Sampling.MaxCompletionTokens
 	default:
-		out.MaxTokens = 8192 // Anthropic API requires max_tokens
+		out.MaxTokens = defaultMaxTokens // Anthropic API requires max_tokens
+		// budget_tokens must be below max_tokens, so a defaulted
+		// max_tokens leaves room for the answer on top of the thinking
+		// budget. A caller-set max_tokens is sent as given.
+		if b := req.Sampling.ReasoningBudget; b != nil && *b >= out.MaxTokens {
+			out.MaxTokens = *b + defaultMaxTokens
+		}
 	}
 	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		temperature := req.Sampling.Temperature
@@ -298,6 +335,23 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 	for _, m := range req.Messages {
 		role := string(m.Role)
 
+		// The Messages API takes the system prompt in the top-level system
+		// parameter, not as a turn. Every system message is hoisted there
+		// in order, including one that appears mid-conversation: leaving
+		// it in place as a user turn could separate a tool_use turn from
+		// its tool_result, which the API rejects.
+		if m.Role == gw.RoleSystem {
+			for _, c := range m.Content {
+				if c.Type != "text" {
+					return messagesReq{}, connect.NewError(connect.CodeInvalidArgument, errors.New("anthropic system messages accept text only"))
+				}
+				if c.Text != nil && *c.Text != "" {
+					out.System = append(out.System, claudeContent{Type: "text", Text: *c.Text})
+				}
+			}
+			continue
+		}
+
 		// Handle tool result messages: Anthropic expects these as user messages
 		// with tool_result content blocks
 		if role == "tool" {
@@ -363,7 +417,7 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 				out.Messages = append(out.Messages, msg{Role: "assistant", Content: parts})
 			}
 		} else {
-			// user or system → user
+			// user (and any other non-assistant role) → user
 			var parts []interface{}
 			for _, c := range m.Content {
 				if c.Type == "image_url" && c.ImageURL != nil {
@@ -388,8 +442,8 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 	// to 4 breakpoints; we stamp three places where stable prefixes
 	// commonly live:
 	//   1. Last tool definition (caches every tool def as a prefix block).
-	//   2. First user message's trailing content (in this client, the
-	//      system prompt is merged into the first user message).
+	//   2. Last system block (caches tools + system prompt), or the first
+	//      user message's trailing content when there is no system prompt.
 	//   3. Last assistant message's trailing content (caches the
 	//      conversation history up through the most recent assistant turn).
 	// Each subsequent request with the same prefix gets the cached
@@ -404,9 +458,10 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 }
 
 // applyCacheBreakpoints stamps cache_control: ephemeral on the last
-// tool definition, the trailing block of the first user message, and
-// the trailing block of the last assistant message. Safe to call on
-// any messagesReq — no-ops if a section is empty.
+// tool definition, the last system block (or, without a system prompt,
+// the trailing block of the first user message), and the trailing block
+// of the last assistant message. Safe to call on any messagesReq; no-ops
+// if a section is empty.
 func applyCacheBreakpoints(out *messagesReq) {
 	mark := &cacheControl{Type: "ephemeral"}
 
@@ -415,16 +470,13 @@ func applyCacheBreakpoints(out *messagesReq) {
 		out.Tools[n-1].CacheControl = mark
 	}
 
-	// 2. First user message's trailing content block. The system
-	// prompt is merged into the first user message in this client, so
-	// caching the trailing block of that message captures system +
-	// initial user setup as a single cache prefix.
-	for i := range out.Messages {
-		if out.Messages[i].Role != "user" {
-			continue
-		}
-		stampLastBlock(out.Messages[i].Content, mark)
-		break
+	// 2. The system prompt is part of the prefix after tools, so its
+	// last block caches tools + system. Without one, the first user
+	// message's trailing block caches the initial setup instead.
+	if n := len(out.System); n > 0 {
+		out.System[n-1].CacheControl = mark
+	} else {
+		stampFirstUserMessage(out.Messages, mark)
 	}
 
 	// 3. Last assistant message's trailing content block. Caches the
@@ -435,6 +487,16 @@ func applyCacheBreakpoints(out *messagesReq) {
 			continue
 		}
 		stampLastBlock(out.Messages[i].Content, mark)
+		break
+	}
+}
+
+func stampFirstUserMessage(messages []msg, mark *cacheControl) {
+	for i := range messages {
+		if messages[i].Role != "user" {
+			continue
+		}
+		stampLastBlock(messages[i].Content, mark)
 		break
 	}
 }
@@ -494,10 +556,10 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	// Apply a per-request timeout for the unary call
 	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
-	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(b))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-api-key", p.apiKey)
-	httpReq.Header.Set("anthropic-version", p.version)
+	httpReq, err := p.newMessagesRequest(ctx, b)
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
 
 	// Observability: log outgoing provider request
 	cid := correlation.GetCorrelationID(ctx)
@@ -520,7 +582,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, fmt.Errorf("anthropic chat error: %s", string(body))
+		return gw.ChatCompletionResponse{}, gw.NewUpstreamError(p.Name(), resp.StatusCode, body)
 	}
 	var out messagesResp
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
@@ -553,12 +615,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		}
 	}
 
-	finishReason := "stop"
-	if out.StopReason == "tool_use" {
-		finishReason = "tool_calls"
-	} else if out.StopReason == "max_tokens" {
-		finishReason = "length"
-	}
+	finishReason := claudeFinishReason(out.StopReason)
 
 	choice := gw.Choice{
 		Index:        0,
@@ -596,6 +653,13 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	return gw.NewChatResponse(out.ID, req.Model, []gw.Choice{choice}, usage), nil
 }
 
+var streamErrorStatus = map[string]int{
+	"invalid_request_error": 400, "authentication_error": 401, "billing_error": 402,
+	"permission_error": 403, "not_found_error": 404, "conflict_error": 409,
+	"request_too_large": 413, "rate_limit_error": 429, "api_error": 500,
+	"timeout_error": 504, "overloaded_error": 529,
+}
+
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	// Send streaming request to Anthropic and parse SSE events
 	wire, err := p.toClaude(req)
@@ -604,10 +668,10 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 	wire.Stream = true
 	b, _ := json.Marshal(wire)
-	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(b))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-api-key", p.apiKey)
-	httpReq.Header.Set("anthropic-version", p.version)
+	httpReq, err := p.newMessagesRequest(ctx, b)
+	if err != nil {
+		return err
+	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return err
@@ -620,7 +684,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("anthropic chat error: %s", string(body))
+		return gw.NewUpstreamError(p.Name(), resp.StatusCode, body)
 	}
 
 	reader := bufio.NewReader(resp.Body)
@@ -861,13 +925,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					}
 				}
 
-				// Determine finish reason
-				finishReason := "stop"
-				if stopReason == "tool_use" {
-					finishReason = "tool_calls"
-				} else if stopReason == "max_tokens" {
-					finishReason = "length"
-				}
+				finishReason := claudeFinishReason(stopReason)
 
 				// Send finish reason chunk
 				finishDelta := gw.ChoiceDelta{
@@ -914,12 +972,16 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 			case "message_stop":
 				return nil
 			case "error":
-				if errObj, ok := m["error"].(map[string]any); ok {
-					if msg, ok := errObj["message"].(string); ok {
-						return fmt.Errorf("anthropic stream error: %s", msg)
-					}
+				detail, _ := m["error"].(map[string]any)
+				kind, _ := detail["type"].(string)
+				// Anthropic can deliver an error event after the HTTP 200 headers.
+				if status, ok := streamErrorStatus[kind]; ok {
+					return gw.NewUpstreamError(p.Name(), status, []byte(payload))
 				}
-				return fmt.Errorf("anthropic stream error")
+				if message, ok := detail["message"].(string); ok {
+					return fmt.Errorf("anthropic stream error: %s", message)
+				}
+				return errors.New("anthropic stream error")
 			}
 		}
 		if err != nil {
@@ -938,6 +1000,32 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
 	return gw.EmbeddingsResponse{Embedding: nil}, gw.ErrNotImplemented("embeddings")
+}
+
+// defaultMaxTokens is sent when the caller sets no output limit: the
+// Messages API requires max_tokens.
+const defaultMaxTokens = 8192
+
+// claudeFinishReason maps a Messages API stop_reason to a gateway finish
+// reason (https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
+//   - refusal: the model declined; content_filter is the OpenAI-shaped
+//     reason other adapters use for a refused answer.
+//   - model_context_window_exceeded: the answer is truncated, like
+//     max_tokens.
+//   - pause_turn: a server-tool loop paused and the turn must be resent to
+//     continue. There is no gateway reason for that; length is the closest
+//     (the answer is incomplete and needs a continuation).
+func claudeFinishReason(stopReason string) string {
+	switch stopReason {
+	case "tool_use":
+		return "tool_calls"
+	case "max_tokens", "model_context_window_exceeded", "pause_turn":
+		return "length"
+	case "refusal":
+		return "content_filter"
+	default:
+		return "stop"
+	}
 }
 
 // helper

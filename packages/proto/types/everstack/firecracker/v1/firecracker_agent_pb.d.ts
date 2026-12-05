@@ -71,6 +71,62 @@ export declare type CreateSandboxRequestJson = {
 export declare const CreateSandboxRequestSchema: GenMessage<CreateSandboxRequest, CreateSandboxRequestJson>;
 
 /**
+ * @generated from message everstack.firecracker.v1.CreateAssignedSandboxRequest
+ */
+export declare type CreateAssignedSandboxRequest = Message<"everstack.firecracker.v1.CreateAssignedSandboxRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.SandboxConfig config = 2;
+   */
+  config?: SandboxConfig;
+
+  /**
+   * @generated from field: string expected_node = 3;
+   */
+  expectedNode: string;
+
+  /**
+   * @generated from field: string allocation_id = 4;
+   */
+  allocationId: string;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.CreateAssignedSandboxRequest
+ */
+export declare type CreateAssignedSandboxRequestJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.SandboxConfig config = 2;
+   */
+  config?: SandboxConfigJson;
+
+  /**
+   * @generated from field: string expected_node = 3;
+   */
+  expectedNode?: string;
+
+  /**
+   * @generated from field: string allocation_id = 4;
+   */
+  allocationId?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.CreateAssignedSandboxRequest.
+ * Use `create(CreateAssignedSandboxRequestSchema)` to create a new message.
+ */
+export declare const CreateAssignedSandboxRequestSchema: GenMessage<CreateAssignedSandboxRequest, CreateAssignedSandboxRequestJson>;
+
+/**
  * @generated from message everstack.firecracker.v1.SandboxConfig
  */
 export declare type SandboxConfig = Message<"everstack.firecracker.v1.SandboxConfig"> & {
@@ -150,6 +206,16 @@ export declare type SandboxConfig = Message<"everstack.firecracker.v1.SandboxCon
    * @generated from field: bool ssh_enabled = 15;
    */
   sshEnabled: boolean;
+
+  /**
+   * @generated from field: string owner_run_id = 16;
+   */
+  ownerRunId: string;
+
+  /**
+   * @generated from field: string provisioning_operation_id = 17;
+   */
+  provisioningOperationId: string;
 };
 
 /**
@@ -232,6 +298,16 @@ export declare type SandboxConfigJson = {
    * @generated from field: bool ssh_enabled = 15;
    */
   sshEnabled?: boolean;
+
+  /**
+   * @generated from field: string owner_run_id = 16;
+   */
+  ownerRunId?: string;
+
+  /**
+   * @generated from field: string provisioning_operation_id = 17;
+   */
+  provisioningOperationId?: string;
 };
 
 /**
@@ -301,6 +377,16 @@ export declare type SandboxInstance = Message<"everstack.firecracker.v1.SandboxI
    * @generated from field: bool agent_healthy = 9;
    */
   agentHealthy: boolean;
+
+  /**
+   * @generated from field: string owner_run_id = 10;
+   */
+  ownerRunId: string;
+
+  /**
+   * @generated from field: string tenant_id = 11;
+   */
+  tenantId: string;
 };
 
 /**
@@ -364,6 +450,16 @@ export declare type SandboxInstanceJson = {
    * @generated from field: bool agent_healthy = 9;
    */
   agentHealthy?: boolean;
+
+  /**
+   * @generated from field: string owner_run_id = 10;
+   */
+  ownerRunId?: string;
+
+  /**
+   * @generated from field: string tenant_id = 11;
+   */
+  tenantId?: string;
 };
 
 /**
@@ -2162,6 +2258,140 @@ export declare type SnapshotChunkJson = {
 export declare const SnapshotChunkSchema: GenMessage<SnapshotChunk, SnapshotChunkJson>;
 
 /**
+ * @generated from message everstack.firecracker.v1.ReviveChunk
+ */
+export declare type ReviveChunk = Message<"everstack.firecracker.v1.ReviveChunk"> & {
+  /**
+   * @generated from field: everstack.firecracker.v1.CreateAssignedSandboxRequest assignment = 1;
+   */
+  assignment?: CreateAssignedSandboxRequest;
+
+  /**
+   * @generated from field: bytes data = 2;
+   */
+  data: Uint8Array;
+
+  /**
+   * @generated from field: string probe_token = 3;
+   */
+  probeToken: string;
+
+  /**
+   * Header only. Zero selects a fresh workspace.
+   *
+   * @generated from field: int64 archive_size = 4;
+   */
+  archiveSize: bigint;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.ReviveChunk
+ */
+export declare type ReviveChunkJson = {
+  /**
+   * @generated from field: everstack.firecracker.v1.CreateAssignedSandboxRequest assignment = 1;
+   */
+  assignment?: CreateAssignedSandboxRequestJson;
+
+  /**
+   * @generated from field: bytes data = 2;
+   */
+  data?: string;
+
+  /**
+   * @generated from field: string probe_token = 3;
+   */
+  probeToken?: string;
+
+  /**
+   * Header only. Zero selects a fresh workspace.
+   *
+   * @generated from field: int64 archive_size = 4;
+   */
+  archiveSize?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.ReviveChunk.
+ * Use `create(ReviveChunkSchema)` to create a new message.
+ */
+export declare const ReviveChunkSchema: GenMessage<ReviveChunk, ReviveChunkJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.ReviveResult
+ */
+export declare type ReviveResult = Message<"everstack.firecracker.v1.ReviveResult"> & {
+  /**
+   * Absent when the allocation does not exist on the assigned runner.
+   *
+   * @generated from field: everstack.firecracker.v1.SandboxInstance instance = 1;
+   */
+  instance?: SandboxInstance;
+
+  /**
+   * Zero while the workspace is still being restored.
+   *
+   * @generated from field: int64 ready_unix_nano = 2;
+   */
+  readyUnixNano: bigint;
+
+  /**
+   * @generated from field: double cpu_limit = 3;
+   */
+  cpuLimit: number;
+
+  /**
+   * @generated from field: int64 memory_mb = 4;
+   */
+  memoryMb: bigint;
+
+  /**
+   * @generated from field: string probe_token = 5;
+   */
+  probeToken: string;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.ReviveResult
+ */
+export declare type ReviveResultJson = {
+  /**
+   * Absent when the allocation does not exist on the assigned runner.
+   *
+   * @generated from field: everstack.firecracker.v1.SandboxInstance instance = 1;
+   */
+  instance?: SandboxInstanceJson;
+
+  /**
+   * Zero while the workspace is still being restored.
+   *
+   * @generated from field: int64 ready_unix_nano = 2;
+   */
+  readyUnixNano?: string;
+
+  /**
+   * @generated from field: double cpu_limit = 3;
+   */
+  cpuLimit?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: int64 memory_mb = 4;
+   */
+  memoryMb?: string;
+
+  /**
+   * @generated from field: string probe_token = 5;
+   */
+  probeToken?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.ReviveResult.
+ * Use `create(ReviveResultSchema)` to create a new message.
+ */
+export declare const ReviveResultSchema: GenMessage<ReviveResult, ReviveResultJson>;
+
+/**
  * @generated from message everstack.firecracker.v1.RestoreChunk
  */
 export declare type RestoreChunk = Message<"everstack.firecracker.v1.RestoreChunk"> & {
@@ -2298,6 +2528,16 @@ export declare type NodeInfoResponse = Message<"everstack.firecracker.v1.NodeInf
    * @generated from field: int64 timestamp_unix = 6;
    */
   timestampUnix: bigint;
+
+  /**
+   * @generated from field: bool assigned_create = 7;
+   */
+  assignedCreate: boolean;
+
+  /**
+   * @generated from field: bool assigned_revive = 8;
+   */
+  assignedRevive: boolean;
 };
 
 /**
@@ -2333,6 +2573,16 @@ export declare type NodeInfoResponseJson = {
    * @generated from field: int64 timestamp_unix = 6;
    */
   timestampUnix?: string;
+
+  /**
+   * @generated from field: bool assigned_create = 7;
+   */
+  assignedCreate?: boolean;
+
+  /**
+   * @generated from field: bool assigned_revive = 8;
+   */
+  assignedRevive?: boolean;
 };
 
 /**
@@ -2570,6 +2820,198 @@ export declare type ReportRootfsReferencesRequestJson = {
 export declare const ReportRootfsReferencesRequestSchema: GenMessage<ReportRootfsReferencesRequest, ReportRootfsReferencesRequestJson>;
 
 /**
+ * @generated from message everstack.firecracker.v1.ForkFilesystemRequest
+ */
+export declare type ForkFilesystemRequest = Message<"everstack.firecracker.v1.ForkFilesystemRequest"> & {
+  /**
+   * @generated from field: string source_sandbox_id = 1;
+   */
+  sourceSandboxId: string;
+
+  /**
+   * @generated from field: string source_run_id = 2;
+   */
+  sourceRunId: string;
+
+  /**
+   * @generated from field: string child_sandbox_id = 3;
+   */
+  childSandboxId: string;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.SandboxConfig config = 4;
+   */
+  config?: SandboxConfig;
+
+  /**
+   * @generated from field: bool require_reflink = 5;
+   */
+  requireReflink: boolean;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.ForkFilesystemRequest
+ */
+export declare type ForkFilesystemRequestJson = {
+  /**
+   * @generated from field: string source_sandbox_id = 1;
+   */
+  sourceSandboxId?: string;
+
+  /**
+   * @generated from field: string source_run_id = 2;
+   */
+  sourceRunId?: string;
+
+  /**
+   * @generated from field: string child_sandbox_id = 3;
+   */
+  childSandboxId?: string;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.SandboxConfig config = 4;
+   */
+  config?: SandboxConfigJson;
+
+  /**
+   * @generated from field: bool require_reflink = 5;
+   */
+  requireReflink?: boolean;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.ForkFilesystemRequest.
+ * Use `create(ForkFilesystemRequestSchema)` to create a new message.
+ */
+export declare const ForkFilesystemRequestSchema: GenMessage<ForkFilesystemRequest, ForkFilesystemRequestJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.ExportFilesystemRequest
+ */
+export declare type ExportFilesystemRequest = Message<"everstack.firecracker.v1.ExportFilesystemRequest"> & {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId: string;
+
+  /**
+   * @generated from field: string tenant_id = 2;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: string source_run_id = 3;
+   */
+  sourceRunId: string;
+
+  /**
+   * @generated from field: int64 max_bytes = 4;
+   */
+  maxBytes: bigint;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.ExportFilesystemRequest
+ */
+export declare type ExportFilesystemRequestJson = {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId?: string;
+
+  /**
+   * @generated from field: string tenant_id = 2;
+   */
+  tenantId?: string;
+
+  /**
+   * @generated from field: string source_run_id = 3;
+   */
+  sourceRunId?: string;
+
+  /**
+   * @generated from field: int64 max_bytes = 4;
+   */
+  maxBytes?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.ExportFilesystemRequest.
+ * Use `create(ExportFilesystemRequestSchema)` to create a new message.
+ */
+export declare const ExportFilesystemRequestSchema: GenMessage<ExportFilesystemRequest, ExportFilesystemRequestJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.ImportFilesystemChunk
+ */
+export declare type ImportFilesystemChunk = Message<"everstack.firecracker.v1.ImportFilesystemChunk"> & {
+  /**
+   * The first frame supplies all metadata; subsequent frames contain data only.
+   *
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId: string;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.SandboxConfig config = 2;
+   */
+  config?: SandboxConfig;
+
+  /**
+   * @generated from field: int64 size_bytes = 3;
+   */
+  sizeBytes: bigint;
+
+  /**
+   * @generated from field: string sha256 = 4;
+   */
+  sha256: string;
+
+  /**
+   * @generated from field: bytes data = 5;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.ImportFilesystemChunk
+ */
+export declare type ImportFilesystemChunkJson = {
+  /**
+   * The first frame supplies all metadata; subsequent frames contain data only.
+   *
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId?: string;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.SandboxConfig config = 2;
+   */
+  config?: SandboxConfigJson;
+
+  /**
+   * @generated from field: int64 size_bytes = 3;
+   */
+  sizeBytes?: string;
+
+  /**
+   * @generated from field: string sha256 = 4;
+   */
+  sha256?: string;
+
+  /**
+   * @generated from field: bytes data = 5;
+   */
+  data?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.ImportFilesystemChunk.
+ * Use `create(ImportFilesystemChunkSchema)` to create a new message.
+ */
+export declare const ImportFilesystemChunkSchema: GenMessage<ImportFilesystemChunk, ImportFilesystemChunkJson>;
+
+/**
  * FirecrackerAgent manages Firecracker microVMs on a single host.
  * One agent runs per KVM-enabled worker node.
  *
@@ -2584,6 +3026,60 @@ export declare const FirecrackerAgent: GenService<{
   createSandbox: {
     methodKind: "unary";
     input: typeof CreateSandboxRequestSchema;
+    output: typeof SandboxInstanceSchema;
+  },
+  /**
+   * Older runners reject this method before allocating anything.
+   *
+   * @generated from rpc everstack.firecracker.v1.FirecrackerAgent.CreateAssignedSandbox
+   */
+  createAssignedSandbox: {
+    methodKind: "unary";
+    input: typeof CreateAssignedSandboxRequestSchema;
+    output: typeof SandboxInstanceSchema;
+  },
+  /**
+   * The first frame carries the assignment, followed by the workspace archive.
+   *
+   * @generated from rpc everstack.firecracker.v1.FirecrackerAgent.ReviveAssignedSandbox
+   */
+  reviveAssignedSandbox: {
+    methodKind: "client_streaming";
+    input: typeof ReviveChunkSchema;
+    output: typeof ReviveResultSchema;
+  },
+  /**
+   * @generated from rpc everstack.firecracker.v1.FirecrackerAgent.CheckAssignedRevive
+   */
+  checkAssignedRevive: {
+    methodKind: "unary";
+    input: typeof CreateAssignedSandboxRequestSchema;
+    output: typeof ReviveResultSchema;
+  },
+  /**
+   * Cold-boot a tenant-owned filesystem copy with fresh identity, in quarantine.
+   *
+   * @generated from rpc everstack.firecracker.v1.FirecrackerAgent.ForkFilesystem
+   */
+  forkFilesystem: {
+    methodKind: "unary";
+    input: typeof ForkFilesystemRequestSchema;
+    output: typeof SandboxInstanceSchema;
+  },
+  /**
+   * @generated from rpc everstack.firecracker.v1.FirecrackerAgent.ExportFilesystem
+   */
+  exportFilesystem: {
+    methodKind: "server_streaming";
+    input: typeof ExportFilesystemRequestSchema;
+    output: typeof SnapshotChunkSchema;
+  },
+  /**
+   * @generated from rpc everstack.firecracker.v1.FirecrackerAgent.ImportFilesystem
+   */
+  importFilesystem: {
+    methodKind: "client_streaming";
+    input: typeof ImportFilesystemChunkSchema;
     output: typeof SandboxInstanceSchema;
   },
   /**
