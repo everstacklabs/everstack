@@ -2348,7 +2348,8 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 			"-iname", "*" + query + "*",
 			"-printf", "%y %s %p\\n",
 		},
-		Timeout: 10 * time.Second,
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search files failed: %w", err)
@@ -5095,8 +5096,9 @@ func (m *SandboxManager) DeleteFile(ctx context.Context, sessionID string, paths
 	}
 	args := append([]string{"rm", "-f", "--"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 30 * time.Second,
+		Command:   args,
+		Timeout:   30 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		telemetry.RecordError(span, err)
@@ -5129,8 +5131,9 @@ func (m *SandboxManager) MoveFile(ctx context.Context, sessionID, src, dest stri
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
 		// -T: rename onto the destination path, never into a folder it
 		// names (or a symlink to one), which the guard did not check.
-		Command: []string{"mv", "-T", "--", guarded[0], guarded[1]},
-		Timeout: 30 * time.Second,
+		Command:   []string{"mv", "-T", "--", guarded[0], guarded[1]},
+		Timeout:   30 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("move file failed: %w", err)
@@ -5157,8 +5160,9 @@ func (m *SandboxManager) GetFileInfo(ctx context.Context, sessionID string, path
 	args := []string{"stat", "--printf", "%s\\n%F\\n%Y\\n%W\\n%U\\n%G\\n%a\\n%n\\n---\\n"}
 	args = append(args, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 10 * time.Second,
+		Command:   args,
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get file info failed: %w", err)
@@ -5213,8 +5217,9 @@ func (m *SandboxManager) MkdirAll(ctx context.Context, sessionID string, paths [
 
 	args := append([]string{"mkdir", "-p"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 10 * time.Second,
+		Command:   args,
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("mkdir failed: %w", err)
@@ -5242,8 +5247,9 @@ func (m *SandboxManager) DeleteDirectories(ctx context.Context, sessionID string
 	}
 	args := append([]string{"rm", "-rf", "--"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 30 * time.Second,
+		Command:   args,
+		Timeout:   30 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("delete directories failed: %w", err)
@@ -5266,8 +5272,9 @@ func (m *SandboxManager) ChmodFile(ctx context.Context, sessionID, path, mode st
 	defer m.touchLastUsed(sessionID)
 
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: []string{"chmod", mode, path},
-		Timeout: 10 * time.Second,
+		Command:   []string{"chmod", mode, path},
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("chmod failed: %w", err)
