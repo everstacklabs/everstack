@@ -163,7 +163,7 @@ func (h *SelfHostedAuthHandler) ApproveDeviceAuthorization(ctx context.Context, 
 	user, unavailable := h.resolveSessionUserEntry(ctx, req.Header())
 	if user == nil {
 		if unavailable {
-			return nil, errEntryUnavailable
+			return nil, errEntryUnavailable()
 		}
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}

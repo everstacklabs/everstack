@@ -93,8 +93,14 @@ func (h *SelfHostedAuthHandler) ConfigureOAuth(store oauthserver.Store, tokens *
 	h.oauthHandler = oauthserver.NewHandler(oauthserver.Config{
 		Store: store,
 		ResolveIdentity: func(r *http.Request) (*oauthserver.Identity, error) {
-			user := h.resolveSessionUser(r.Context(), r.Header)
+			user, unavailable := h.resolveSessionUserEntry(r.Context(), r.Header)
 			if user == nil {
+				if unavailable {
+					// Not "sign in again": that would loop while the
+					// policy cannot be read. Any other error is answered
+					// as a server error.
+					return nil, errEntryUnavailable()
+				}
 				return nil, oauthserver.ErrUnauthenticated
 			}
 			requestInstance, hasRequestInstance := contextkeys.RequestInstanceScopeFromContext(r.Context())
@@ -189,7 +195,7 @@ func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Req
 	if user == nil {
 		if unavailable {
 			// "Not authenticated" would bounce the SPA to login on an outage.
-			return nil, errEntryUnavailable
+			return nil, errEntryUnavailable()
 		}
 		return connect.NewResponse(&authv1.GetSessionResponse{
 			Authenticated: false,
@@ -213,8 +219,12 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 }
 
 // errEntryUnavailable answers a caller whose access policy could not be read
-// in time. It is an outage: the caller may well be allowed in.
-var errEntryUnavailable = connect.NewError(connect.CodeUnavailable, errors.New("access verification unavailable, retry shortly"))
+// in time. It is an outage: the caller may well be allowed in. A new error
+// each time: a connect.Error carries per-response metadata and must not be
+// shared between requests.
+func errEntryUnavailable() error {
+	return connect.NewError(connect.CodeUnavailable, errors.New("access verification unavailable, retry shortly"))
+}
 
 // localSessionEntry rechecks a local session's cloud identity against the
 // platform before a team-management RPC acts. The handler is the gate on
@@ -228,7 +238,7 @@ func (h *SelfHostedAuthHandler) localSessionEntry(ctx context.Context, externalI
 	case decision.Allowed:
 		return nil
 	case decision.Unavailable:
-		return errEntryUnavailable
+		return errEntryUnavailable()
 	}
 	return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 }
