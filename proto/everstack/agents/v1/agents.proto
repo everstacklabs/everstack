@@ -716,6 +716,8 @@ message SandboxInstance {
   // First backend-confirmed end of this window. When present, compute has
   // stopped accruing even if the ledger close is still being finalized.
   google.protobuf.Timestamp billing_ended_at = 99;
+  // Distinguishes an explicit zero (disabled) from the plan default in JSON.
+  bool auto_stop_configured = 100;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.

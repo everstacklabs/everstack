@@ -4855,11 +4855,11 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	if row.ErrorReason.Valid {
 		pb.ErrorReason = row.ErrorReason.String
 	}
-	if !row.Persistent && !row.KeepWarm {
-		pb.AutoStopInterval = sandboxlc.DefaultAutoStopMinutes
-		if row.AutoStopMinutes.Valid {
-			pb.AutoStopInterval = int32(row.AutoStopMinutes.Int64)
-		}
+	if row.AutoStopMinutes.Valid {
+		pb.AutoStopConfigured = true
+		pb.AutoStopInterval = int32(row.AutoStopMinutes.Int64)
+	} else if !row.Persistent && !row.KeepWarm {
+		pb.AutoStopInterval = sandbox.DefaultAutoStopMinutes
 	}
 	if row.AutoArchiveMinutes.Valid {
 		pb.AutoArchiveInterval = int32(row.AutoArchiveMinutes.Int64)
@@ -4922,6 +4922,7 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 		row, err := s.lifecycleRepo.GetByID(dbCtx, inst.ID)
 		if err == nil && row.ID == inst.ID && row.TenantID == scope.SandboxTenantID() {
 			detail := s.sandboxLifecycleDetail(ctx, &row, time.Now())
+			pb.AutoStopConfigured = detail.AutoStopConfigured
 			pb.AutoStopInterval, pb.AutoArchiveInterval, pb.AutoDeleteInterval = detail.AutoStopInterval, detail.AutoArchiveInterval, detail.AutoDeleteInterval
 			pb.Labels, pb.ErrorReason, pb.ArchivedAt = detail.Labels, detail.ErrorReason, detail.ArchivedAt
 			pb.State, pb.LifecycleState, pb.DesiredState, pb.Status = detail.State, detail.LifecycleState, detail.DesiredState, detail.Status

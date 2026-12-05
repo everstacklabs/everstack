@@ -6,11 +6,9 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/jmoiron/sqlx"
 )
-
-// DefaultAutoStopMinutes is the fallback for reconciled, non-persistent sandboxes.
-const DefaultAutoStopMinutes = 15
 
 // IdleChecker scans running sandboxes on a fixed cadence and writes
 // desired_state='sleeping' on rows that have been idle past their
@@ -29,32 +27,30 @@ const DefaultAutoStopMinutes = 15
 // is mark a still-active row as sleeping, which the user can revive.
 type IdleChecker struct {
 	db        *sqlx.DB
-	repo      *Repository
 	leaderKey string
 
 	// Tunables.
 	Interval           time.Duration // how often to scan
 	DefaultIdleMinutes int           // tier fallback when row's auto_stop_minutes is NULL
 
-	// SpecialCandidates returns sandbox IDs whose idle policy the SQL
+	// SpecialCandidates returns candidates whose idle policy the SQL
 	// pass cannot express: persistent troopers (active-session check +
 	// plan-tier window) and keep-warm sandboxes (trigger check). The
 	// manager implements this (IdleSleepCandidatesSpecial); the legacy
 	// reaper's Pass 1 used to own these rows.
-	SpecialCandidates func() []string
+	SpecialCandidates func() []sandbox.IdleSleepCandidate
 }
 
 // NewIdleChecker returns an IdleChecker with sensible defaults.
 // The 15 minute default auto-stop matches Daytona's; per-plan-tier
 // overrides come in via SetIdleWindow / the row's own
 // auto_stop_minutes.
-func NewIdleChecker(db *sqlx.DB, repo *Repository) *IdleChecker {
+func NewIdleChecker(db *sqlx.DB) *IdleChecker {
 	return &IdleChecker{
 		db:                 db,
-		repo:               repo,
 		leaderKey:          "sandbox-idle-checker",
 		Interval:           15 * time.Second,
-		DefaultIdleMinutes: DefaultAutoStopMinutes,
+		DefaultIdleMinutes: sandbox.DefaultAutoStopMinutes,
 	}
 }
 
@@ -63,7 +59,7 @@ func NewIdleChecker(db *sqlx.DB, repo *Repository) *IdleChecker {
 //     so the two can run on different pods if we ever scale out).
 //  2. Find running rows whose last_used_at is older than their
 //     effective idle window.
-//  3. For each, write desired_state='sleeping' via the repo. The
+//  3. For each, write desired_state='sleeping' in the same transaction. The
 //     reconciler picks up the change on its next tick (200ms).
 func (i *IdleChecker) Run(ctx context.Context) error {
 	logger.WithFields(
@@ -96,10 +92,8 @@ func (i *IdleChecker) Run(ctx context.Context) error {
 // semantics had 0 meaning both "disabled" (legacy reaper) and "use
 // default" (old query here); the minutes column makes them distinct.
 //
-// Important: persistent troopers (persistent=true) and rows with
-// keep_warm=true are EXCLUDED here. The trooper layer manages those
-// via its own resolver and a different cadence; double-managing
-// would race.
+// Explicit intervals also apply to persistent and keep-warm sandboxes.
+// The manager supplies their tier-specific candidates only for unset intervals.
 func (i *IdleChecker) tick(ctx context.Context) {
 	tx, err := i.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -115,62 +109,63 @@ func (i *IdleChecker) tick(ctx context.Context) {
 		return
 	}
 
+	var special []sandbox.IdleSleepCandidate
+	if i.SpecialCandidates != nil {
+		special = i.SpecialCandidates()
+	}
+
 	const q = `
-		SELECT id, tenant_id
-		FROM sandbox_instances
+		SELECT id
+		FROM sandbox_instances si
 		WHERE lifecycle_state = $1
 		  AND desired_state   = $2
-		  AND COALESCE(persistent, false) = false
-		  AND COALESCE(keep_warm,  false) = false
+		  AND (auto_stop_minutes IS NOT NULL OR (NOT COALESCE(persistent, false) AND NOT COALESCE(keep_warm, false)))
+		  AND (NOT COALESCE(persistent, false) OR NOT EXISTS (
+		      SELECT 1 FROM agent_sessions s WHERE (s.trooper_id::text = si.agent_id OR s.agent_id::text = si.agent_id)
+		        AND s.status IN ('running','waiting_for_approval','waiting_for_user_input')))
+		  AND (NOT COALESCE(keep_warm, false) OR (
+		      NOT EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.enabled AND w.auto_recreate)
+		      AND NOT EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.enabled AND c.auto_recreate)))
 		  AND last_used_at IS NOT NULL
 		  AND COALESCE(auto_stop_minutes, $3) > 0
 		  AND last_used_at < NOW() - make_interval(mins => COALESCE(auto_stop_minutes, $3))
-		LIMIT 100`
+		LIMIT 100 FOR UPDATE OF si SKIP LOCKED`
 
-	type idleRow struct {
-		ID       string `db:"id"`
-		TenantID string `db:"tenant_id"`
-	}
-	var rows []idleRow
+	var rows []string
 	if err := tx.SelectContext(ctx, &rows, q,
 		StateRunning, DesireRunning, i.DefaultIdleMinutes); err != nil {
 		logger.WithFields("error", err.Error()).
 			Warn("sandbox_idle_checker: query failed")
 		return
 	}
-	if len(rows) > 0 {
-		logger.WithFields("count", len(rows)).
-			Info("sandbox_idle_checker: marking idle sandboxes for sleep")
-	}
-
-	for _, row := range rows {
-		if err := i.repo.SetDesiredState(ctx, row.ID, DesireSleeping); err != nil {
-			logger.WithFields(
-				"sandbox_id", row.ID,
-				"tenant_id", row.TenantID,
-				"error", err.Error(),
-			).Warn("sandbox_idle_checker: SetDesiredState failed")
-			continue
+	// Hold each row lock until its sleep request is written, so a concurrent
+	// settings update is ordered with respect to the idle decision.
+	for _, id := range rows {
+		if _, err := tx.ExecContext(ctx, setDesiredStateQuery, id, DesireSleeping); err != nil {
+			logger.WithError(err).Warn("sandbox_idle_checker: failed to mark idle sandbox")
+			return
 		}
-		logger.WithFields(
-			"sandbox_id", row.ID,
-			"tenant_id", row.TenantID,
-		).Info("sandbox_idle_checker: marked idle → desired_state=sleeping")
 	}
-
-	// Special rows (persistent troopers, keep-warm) come from the
-	// manager's in-memory policy hook. SetDesiredState only advances
-	// running rows, so duplicates and stale candidates are no-ops.
-	if i.SpecialCandidates != nil {
-		for _, id := range i.SpecialCandidates() {
-			if err := i.repo.SetDesiredState(ctx, id, DesireSleeping); err != nil {
-				logger.WithFields("sandbox_id", id, "error", err.Error()).
-					Warn("sandbox_idle_checker: special candidate SetDesiredState failed")
-				continue
-			}
-			logger.WithFields("sandbox_id", id).
-				Info("sandbox_idle_checker: trooper/keep-warm idle → desired_state=sleeping")
+	for _, candidate := range special {
+		// The manager can miss a settings write or activity from another
+		// gateway replica. Check both against the row at the write itself.
+		res, err := tx.ExecContext(ctx, setDesiredStateQuery+` AND auto_stop_minutes IS NULL
+			AND lifecycle_state = 'running' AND desired_state = 'running'
+			AND (last_used_at IS NULL OR last_used_at < $3)`, candidate.ID, DesireSleeping, candidate.IdleBefore)
+		if err != nil {
+			logger.WithError(err).Warn("sandbox_idle_checker: failed to mark special candidate")
+			return
 		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			rows = append(rows, candidate.ID)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		logger.WithError(err).Warn("sandbox_idle_checker: commit failed")
+		return
+	}
+	for _, id := range rows {
+		logger.WithFields("sandbox_id", id).Info("sandbox_idle_checker: requested sleep after idle interval")
 	}
 }
 
