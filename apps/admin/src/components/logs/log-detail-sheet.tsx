@@ -1,4 +1,4 @@
-import { FloatingPanelContent, PanelNavigation } from '@/components/layout/shell/floating-panel'
+import { FloatingPanelContent, PanelExpansionButton, PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * Everything about one request log, opened by clicking its line. Read top
  * down: what ran and how it ended, the headline numbers, the error if there
@@ -494,7 +494,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 				<TooltipProvider>
 					<div className='flex h-12 shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] pr-3 pl-3.5'>
 						<PanelNavigation item="log" previous={canGoPrevious ? onPrevious : undefined} next={canGoNext ? onNext : undefined} />
-						<span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 sm:flex'>
+						<span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 @min-[36rem]/panel:flex'>
 							<kbd className='grid h-[17px] place-items-center rounded px-1 font-mono text-[10.5px] shadow-[0_0_0_0.5px_var(--es-edge-strong)]'>J</kbd>
 							<kbd className='grid h-[17px] place-items-center rounded px-1 font-mono text-[10.5px] shadow-[0_0_0_0.5px_var(--es-edge-strong)]'>K</kbd>
 							to move
@@ -506,6 +506,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 								<ArrowUpRight className='size-3.5' />
 							</Button>
 						)}
+						<PanelExpansionButton item="log" />
 						<button type='button' aria-label='Close' onClick={onClose} className={QUIET_ICON_BUTTON}>
 							<X className='size-4' />
 						</button>

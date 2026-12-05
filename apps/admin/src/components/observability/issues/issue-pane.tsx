@@ -22,7 +22,7 @@ import { RANGE_PRESETS, type TimeWindow } from '@/components/observability/metri
 import { issueAssistantPrompt } from './assistant-context'
 import { spanChain } from './diagnosis'
 import { IssuesErrorState, IssuesPageState } from './issue-states'
-import { IssueEyebrow, IssueImpact, IssueTitle, type PaneNav } from './issue-pane-header'
+import { IssueEyebrow, IssueImpact, IssuePanelNavigation, IssueTitle, type PaneNav } from './issue-pane-header'
 import { IssuePaneTabs, type PaneTab } from './issue-pane-tabs'
 import { contextSearch, detailView, issueSignals, shortAgo, type IssuesContext } from './model'
 import { WhatsWrong } from './whats-wrong'
@@ -40,21 +40,40 @@ function iso(ms: number | null): string | undefined {
 }
 
 function PaneSkeleton({ withHeader }: { withHeader: boolean }) {
-  const bar = 'animate-pulse rounded bg-[var(--es-skel)]'
+  const bar = 'rounded bg-[var(--es-skel)]'
   return (
-    <div aria-busy="true" aria-label="Loading issue">
+    <div aria-busy="true" aria-label="Loading issue" className="w-full animate-pulse motion-reduce:animate-none">
       {withHeader && (
-        <>
-          <div className={cn(bar, 'h-3.5 w-56')} />
-          <div className={cn(bar, 'mt-4 h-6 w-2/3')} />
-          <div className={cn(bar, 'mt-3 h-3.5 w-5/6')} />
-        </>
+        <div className="mt-2.5 space-y-3">
+          <div className={cn(bar, 'h-6 w-2/3')} />
+          <div className={cn(bar, 'h-3.5 w-5/6')} />
+        </div>
       )}
-      <div className={cn(bar, 'mt-6 h-4 w-72')} />
-      <div className={cn(bar, 'mt-8 h-3.5 w-24')} />
-      <div className={cn(bar, 'mt-4 h-3.5 w-4/5')} />
-      <div className={cn(bar, 'mt-2.5 h-3.5 w-3/5')} />
-      <div className={cn(bar, 'mt-2.5 h-3.5 w-2/3')} />
+      <div className="mt-5 flex gap-3">
+        <div className={cn(bar, 'h-4 w-1/5')} />
+        <div className={cn(bar, 'h-4 w-1/4')} />
+      </div>
+      <div className="mt-[26px] space-y-3">
+        <div className={cn(bar, 'h-4 w-28')} />
+        {['w-full', 'w-4/5', 'w-2/3'].map(width => (
+          <div key={width} className="grid grid-cols-[104px_minmax(0,1fr)] items-center @max-md:grid-cols-1 @max-md:gap-1.5">
+            <div className={cn(bar, 'h-3 w-20')} />
+            <div className={cn(bar, 'h-3.5', width)} />
+          </div>
+        ))}
+      </div>
+      <div className="mt-[26px] space-y-3">
+        <div className={cn(bar, 'h-4 w-32')} />
+        <div className={cn(bar, 'h-3.5 w-3/4')} />
+        <div className={cn(bar, 'h-3.5 w-1/2')} />
+      </div>
+      <div className="mt-[26px] flex gap-3 border-b border-[var(--es-edge)] pb-3">
+        {['w-14', 'w-16', 'w-12'].map(width => <div key={width} className={cn(bar, 'h-4', width)} />)}
+      </div>
+      <div className="mt-4 space-y-3">
+        <div className={cn(bar, 'h-3.5 w-2/3')} />
+        <div className={cn(bar, 'h-3.5 w-1/2')} />
+      </div>
     </div>
   )
 }
@@ -120,46 +139,36 @@ export function IssuePane({
   // document itself taller than the window, so scrolling past the end of the
   // pane scrolls the whole console up under the top bar.
   const frame = cn('@container relative min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]', mode === 'split' ? 'px-5 pt-3 pb-10 max-md:px-3' : 'px-10 pt-4 pb-12 max-md:px-4')
-  const column = mode === 'page' ? 'mx-auto max-w-[860px]' : 'max-w-[800px]'
+  const column = mode === 'page' ? 'mx-auto max-w-[860px]' : 'w-full min-w-0'
+
+  const headerIssue = data?.issue ?? (view === 'loading' ? seed : undefined)
+  const panelHeader = mode === 'split' && (
+    <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--es-edge)] px-4 py-2">
+      {headerIssue ? <IssueEyebrow issue={headerIssue} /> : (
+        <div className="min-w-0 flex-1">
+          {view === 'loading' && <div aria-hidden className="h-3 w-1/3 animate-pulse rounded bg-[var(--es-skel)] motion-reduce:animate-none" />}
+        </div>
+      )}
+      {nav && <IssuePanelNavigation fingerprint={fingerprint} context={context} nav={nav} />}
+    </header>
+  )
 
   if (view !== 'ready' || !data?.issue) {
     const loadingIssue = view === 'loading' ? seed : undefined
-    // A state with no issue to show still needs a way out: below the lg
-    // breakpoint the list is hidden, so the pane is the whole page.
-    const wayOut =
-      mode === 'page' ? (
-        <Button asChild variant="outline" size="sm" className="h-8">
-          <Link to="/observability/issues" search={back}>
-            Back to issues
-          </Link>
-        </Button>
-      ) : (
-        nav && (
-          <>
-            {nav.onPrevious && (
-              <Button variant="outline" size="sm" className="h-8" onClick={nav.onPrevious}>
-                Previous issue
-              </Button>
-            )}
-            {nav.onNext && (
-              <Button variant="outline" size="sm" className="h-8" onClick={nav.onNext}>
-                Next issue
-              </Button>
-            )}
-            <Button variant="outline" size="sm" className="h-8" onClick={nav.onClose}>
-              Close
-            </Button>
-          </>
-        )
-      )
+    const wayOut = mode === 'page' && (
+      <Button asChild variant="outline" size="sm" className="h-8">
+        <Link to="/observability/issues" search={back}>Back to issues</Link>
+      </Button>
+    )
     return (
       <section aria-label="Issue" className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {panelHeader}
         <div ref={scroller} className={frame}>
           <div className={column}>
             {view === 'loading' &&
               (loadingIssue ? (
                 <>
-                  <IssueEyebrow issue={loadingIssue} mode={mode} context={context} nav={nav} />
+                  {mode === 'page' && <IssueEyebrow issue={loadingIssue} />}
                   <IssueTitle
                     issue={loadingIssue}
                     headline={loadingIssue.diagnosis?.headline ?? ''}
@@ -267,14 +276,10 @@ export function IssuePane({
 
   return (
     <section aria-label="Issue" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {mode === 'split' && (
-        <header className="shrink-0 border-b border-[var(--es-edge)] px-4 py-2">
-          <IssueEyebrow issue={issue} mode={mode} context={context} nav={nav} />
-        </header>
-      )}
+      {panelHeader}
       <div ref={scroller} className={frame}>
         <div className={column}>
-          {mode === 'page' && <IssueEyebrow issue={issue} mode={mode} context={context} />}
+          {mode === 'page' && <IssueEyebrow issue={issue} />}
           <IssueTitle
             issue={issue}
             headline={diagnosis?.headline ?? ''}

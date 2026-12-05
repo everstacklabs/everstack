@@ -1,4 +1,4 @@
-import { PanelNavigation } from '@/components/layout/shell/floating-panel'
+import { PanelExpansionButton, PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * The top of the trace detail overlay: the action bar (previous/next, compare,
  * logs, close), the title with status and kind, the meta line, and the stat
@@ -91,6 +91,7 @@ export function TraceDetailTopBar({
                     </Button>
                 </>
             )}
+            <PanelExpansionButton item="trace" />
             <button type='button' aria-label='Close trace details' onClick={onClose} className={cn(QUIET_ICON_BUTTON, 'ml-1')}>
                 <X className='size-4' />
             </button>
