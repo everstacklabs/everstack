@@ -171,6 +171,9 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 	if strings.HasPrefix(strings.TrimSpace(msg.Metric), alerts.IssueMetricPrefix) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("issue alerts are built in; turn them on in the issue alerts section instead of creating a rule"))
 	}
+	if err := alerts.ValidateScoreMetric(strings.TrimSpace(msg.Metric)); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	filtersJSON := []byte("{}")
 	if msg.Filters != nil {
@@ -268,6 +271,9 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 		existing.Severity = severityToString(*msg.Severity)
 	}
 	if msg.Metric != nil {
+		if err := alerts.ValidateScoreMetric(strings.TrimSpace(*msg.Metric)); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		existing.Metric = *msg.Metric
 	}
 	if msg.Operator != nil {
@@ -731,12 +737,65 @@ func (s *Server) SeedBuiltinRules(ctx context.Context, req *connect.Request[aler
 	if err := s.checkGate(ctx, alertsconnect.AlertsServiceSeedBuiltinRulesProcedure); err != nil {
 		return nil, err
 	}
-	count, err := alerts.SeedBuiltinRules(ctx, s.store, tenantID)
+	count, err := alerts.SeedSelectedBuiltinRules(ctx, s.store, tenantID, req.Msg.GetBuiltinKeys())
 	if err != nil {
+		var unknown *alerts.UnknownBuiltinKeyError
+		if errors.As(err, &unknown) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("seed builtin rules: %w", err))
 	}
 	logger.WithFields("count", count, "tenant", tenantID).Info("alerts: seeded builtin rules")
 	return connect.NewResponse(&alertspb.SeedBuiltinRulesResponse{SeededCount: count}), nil
+}
+
+func (s *Server) ListBuiltinRules(ctx context.Context, req *connect.Request[alertspb.ListBuiltinRulesRequest]) (*connect.Response[alertspb.ListBuiltinRulesResponse], error) {
+	if _, err := requireTenantID(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceListBuiltinRulesProcedure); err != nil {
+		return nil, err
+	}
+	builtins := alerts.PickableBuiltinRules()
+	out := make([]*alertspb.BuiltinRuleTemplate, 0, len(builtins))
+	for _, b := range builtins {
+		out = append(out, &alertspb.BuiltinRuleTemplate{
+			Key:             b.Key,
+			Name:            b.Name,
+			Description:     b.Description,
+			Category:        stringToCategory(b.Category),
+			Severity:        stringToSeverity(b.Severity),
+			Metric:          b.Metric,
+			Operator:        stringToOperator(b.Operator),
+			Threshold:       b.Threshold,
+			DurationSeconds: b.DurationSeconds,
+		})
+	}
+	return connect.NewResponse(&alertspb.ListBuiltinRulesResponse{Rules: out}), nil
+}
+
+func (s *Server) ListAlertScoreNames(ctx context.Context, req *connect.Request[alertspb.ListAlertScoreNamesRequest]) (*connect.Response[alertspb.ListAlertScoreNamesResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceListAlertScoreNamesProcedure); err != nil {
+		return nil, err
+	}
+	names, err := s.evaluator.ScoreNames(ctx, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("list score names: %w", err))
+	}
+	out := make([]*alertspb.AlertScoreName, 0, len(names))
+	for _, n := range names {
+		out = append(out, &alertspb.AlertScoreName{
+			Name:       n.Name,
+			DataType:   n.DataType,
+			Count:      int64(n.Count),
+			LastSeenAt: timestamppb.New(n.LastSeen),
+		})
+	}
+	return connect.NewResponse(&alertspb.ListAlertScoreNamesResponse{Names: out}), nil
 }
 
 func (s *Server) GetAlertsSummary(ctx context.Context, req *connect.Request[alertspb.GetAlertsSummaryRequest]) (*connect.Response[alertspb.GetAlertsSummaryResponse], error) {

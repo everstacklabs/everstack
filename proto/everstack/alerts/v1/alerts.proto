@@ -306,10 +306,53 @@ message ResolveAlertResponse {
 // Builtin seeder
 message SeedBuiltinRulesRequest {
   string tenant_id = 1;
+  // The built-in rules to add, by key (see ListBuiltinRules). Empty adds
+  // every built-in rule, as before this field existed.
+  repeated string builtin_keys = 2;
 }
 
 message SeedBuiltinRulesResponse {
   int32 seeded_count = 1;
+}
+
+// A built-in rule a tenant can add. Issue rules are left out: every tenant
+// already has them, switched off.
+message BuiltinRuleTemplate {
+  string key = 1;
+  string name = 2;
+  string description = 3;
+  AlertCategory category = 4;
+  AlertSeverity severity = 5;
+  string metric = 6;
+  ComparisonOperator operator = 7;
+  double threshold = 8;
+  int32 duration_seconds = 9;
+}
+
+message ListBuiltinRulesRequest {
+  string tenant_id = 1;
+}
+
+message ListBuiltinRulesResponse {
+  repeated BuiltinRuleTemplate rules = 1;
+}
+
+// A score name the tenant has reported recently, for score alert rules.
+message AlertScoreName {
+  string name = 1;
+  // "NUMERIC", "BOOLEAN" or "CATEGORICAL", as stored with the score.
+  string data_type = 2;
+  int64 count = 3;
+  google.protobuf.Timestamp last_seen_at = 4;
+}
+
+message ListAlertScoreNamesRequest {
+  string tenant_id = 1;
+}
+
+message ListAlertScoreNamesResponse {
+  // Names seen in the last 30 days from any source, most recent first.
+  repeated AlertScoreName names = 1;
 }
 
 // Summary

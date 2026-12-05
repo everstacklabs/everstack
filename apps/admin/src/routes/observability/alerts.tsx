@@ -24,7 +24,6 @@ import {
     useTestNotificationTarget,
     useAcknowledgeAlert,
     useResolveAlert,
-    useSeedBuiltinRules,
 } from '@/hooks/observability/use-alerts'
 import {
     AlertCategory,
@@ -36,6 +35,8 @@ import type { AlertRule, AlertEvent, NotificationTarget } from '@/server/alerts'
 import { AlertRuleSheet, NotificationTargetSheet } from '@/components/layout/topbar/routes/observability/alerts'
 import { useChannels } from '@/hooks/deployments/use-channels'
 import { IssueTargetsDialog, SpikeThresholdPopover } from '@/components/observability/issues/issue-rule-dialog'
+import { BuiltinRulesDialog } from '@/components/observability/alerts/builtin-rules-dialog'
+import { describeMetric } from '@/components/observability/alerts/alert-metrics'
 import {
     isIssueRule,
     issueEventCount,
@@ -178,7 +179,7 @@ function AlertsPageContent() {
     const { data: rules } = useAlertRules()
     const { data: events } = useAlertEvents()
     const { data: targets } = useNotificationTargets()
-    const seedBuiltin = useSeedBuiltinRules()
+    const [addingBuiltins, setAddingBuiltins] = useState(false)
     useRememberPage('alerts', search, MEMORY_KEYS)
 
     const update = (patch: Partial<z.infer<typeof alertsSearchSchema>>) =>
@@ -240,10 +241,9 @@ function AlertsPageContent() {
                         actions={[
                             {
                                 key: 'seed',
-                                label: seedBuiltin.isPending ? 'Adding built-in rules...' : 'Add built-in rules',
+                                label: 'Add built-in rules',
                                 icon: <Zap />,
-                                disabled: seedBuiltin.isPending,
-                                onSelect: () => seedBuiltin.mutate(),
+                                onSelect: () => setAddingBuiltins(true),
                             },
                         ]}
                     />
@@ -252,10 +252,17 @@ function AlertsPageContent() {
             <FilterChips dimensions={filters} className="shrink-0 px-4 py-1.5 es-rule-b" />
 
             <div className="flex-1 overflow-hidden flex flex-col">
-                {tab === 'rules' && <RulesTab category={search.category} onClearCategory={() => update({ category: undefined })} />}
+                {tab === 'rules' && (
+                    <RulesTab
+                        category={search.category}
+                        onClearCategory={() => update({ category: undefined })}
+                        onAddBuiltins={() => setAddingBuiltins(true)}
+                    />
+                )}
                 {tab === 'history' && <HistoryTab status={search.status} onClearStatus={() => update({ status: undefined })} />}
                 {tab === 'targets' && <TargetsTab />}
             </div>
+            <BuiltinRulesDialog open={addingBuiltins} onOpenChange={setAddingBuiltins} />
         </div>
     )
 }
@@ -315,7 +322,7 @@ function ruleSentence(rule: AlertRule): Seg[] {
     }
     const segs = [
         plain('Alert when '),
-        strong(rule.metric),
+        strong(describeMetric(rule.metric).label),
         plain(` ${OPERATOR_WORDS[rule.operator] ?? 'is above'} `),
         strong(String(rule.threshold)),
     ]
@@ -411,7 +418,15 @@ function LoadError({ error }: { error: unknown }) {
 
 // ─── Rules Tab ───────────────────────────────────────────────────────
 
-function RulesTab({ category, onClearCategory }: { category: string | undefined; onClearCategory: () => void }) {
+function RulesTab({
+    category,
+    onClearCategory,
+    onAddBuiltins,
+}: {
+    category: string | undefined
+    onClearCategory: () => void
+    onAddBuiltins: () => void
+}) {
     const [editRule, setEditRule] = useState<AlertRule | null>(null)
     const [targetsRule, setTargetsRule] = useState<AlertRule | null>(null)
     const [deleting, setDeleting] = useState<AlertRule | null>(null)
@@ -419,7 +434,6 @@ function RulesTab({ category, onClearCategory }: { category: string | undefined;
     const { data: rules, isLoading, error } = useAlertRules()
     const updateRule = useUpdateAlertRule()
     const deleteRuleMutation = useDeleteAlertRule()
-    const seedBuiltin = useSeedBuiltinRules()
     const { data: events } = useAlertEvents()
     const { data: targets } = useNotificationTargets()
 
@@ -468,9 +482,9 @@ function RulesTab({ category, onClearCategory }: { category: string | undefined;
     }
 
     const seedButton = (
-        <Button variant="outline" size="sm" onClick={() => seedBuiltin.mutate()} disabled={seedBuiltin.isPending}>
+        <Button variant="outline" size="sm" onClick={onAddBuiltins}>
             <Zap className="size-3.5" />
-            {seedBuiltin.isPending ? 'Adding built-in rules...' : 'Add built-in rules'}
+            Add built-in rules
         </Button>
     )
     const noTargets = targets !== undefined && targets.length === 0 && (rules?.length ?? 0) > 0

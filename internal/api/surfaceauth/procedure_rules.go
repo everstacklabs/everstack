@@ -169,6 +169,8 @@ var procedureRules = map[string]rule{
 	"/everstack.alerts.v1.AlertsService/AcknowledgeAlert":         {Access: "alerts.write"},
 	"/everstack.alerts.v1.AlertsService/ResolveAlert":             {Access: "alerts.write"},
 	"/everstack.alerts.v1.AlertsService/SeedBuiltinRules":         {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/ListBuiltinRules":         {Access: "alerts.read"},
+	"/everstack.alerts.v1.AlertsService/ListAlertScoreNames":      {Access: "alerts.read"},
 	"/everstack.alerts.v1.AlertsService/GetAlertsSummary":         {Access: "alerts.read"},
 
 	// everstack.annotations.v1.AnnotationService (see proto/everstack/annotations/v1/annotations_service.proto).
