@@ -1,4 +1,4 @@
-import { noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
+import { clearRefusedTargetKind, noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
 import { summarizeAddresses } from '@/lib/alert-email-addresses'
 import { Fragment, useRef, useState, useMemo, type ReactNode } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
@@ -26,6 +26,7 @@ import {
     useAcknowledgeAlert,
     useResolveAlert,
     useSeedBuiltinRules,
+    useOrganizationId,
 } from '@/hooks/observability/use-alerts'
 import {
     AlertCategory,
@@ -800,6 +801,7 @@ function TargetsTab() {
     const updateTarget = useUpdateNotificationTarget()
     const deleteTargetMutation = useDeleteNotificationTarget()
     const testTarget = useTestNotificationTarget()
+    const orgId = useOrganizationId()
 
     if (isLoading) {
         return (
@@ -814,10 +816,11 @@ function TargetsTab() {
         try {
             await updateTarget.mutateAsync({ id: target.id, enabled: !target.enabled })
             toast.success(`${target.name} ${target.enabled ? 'off' : 'on'}`)
+            clearRefusedTargetKind(target.targetType, orgId)
         } catch (error) {
             // Every update is checked against the plan, so a kind the plan
             // dropped (after a downgrade) refuses even this toggle.
-            noteRefusedTargetKind(error, target.targetType, NotificationTargetType.EMAIL)
+            noteRefusedTargetKind(error, target.targetType, NotificationTargetType.EMAIL, orgId)
             if (showAlertPlanError(error, 'target')) return
             toast.error('Failed to update notification target')
         }

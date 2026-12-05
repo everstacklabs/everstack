@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '@everstack/ui/components'
 import { isAuthError } from './auth-redirect'
 import {
+  clearRefusedTargetKind,
   isAlertPlanRefusal,
   noteRefusedTargetKind,
   resetLockedTargetKinds,
@@ -51,6 +52,7 @@ describe('alert plan refusals', () => {
 const CHANNEL = 1
 const WEBHOOK = 2
 const EMAIL = 3
+const ORG = 'org-a'
 
 // The server's messages, from internal/alerts/entitlements.go and email_policy.go.
 const KIND_REFUSED =
@@ -92,41 +94,62 @@ describe('email target plan refusals', () => {
 
 describe('locked target kinds', () => {
   it('marks a kind the plan refused, once', () => {
-    const { result } = renderHook(() => useLockedTargetKinds())
+    const { result } = renderHook(() => useLockedTargetKinds(ORG))
     expect(result.current.size).toBe(0)
     act(() => {
-      expect(noteRefusedTargetKind(refusal(KIND_REFUSED), WEBHOOK, EMAIL)).toBe(true)
-      noteRefusedTargetKind(refusal(KIND_REFUSED), WEBHOOK, EMAIL)
+      expect(noteRefusedTargetKind(refusal(KIND_REFUSED), WEBHOOK, EMAIL, ORG)).toBe(true)
+      noteRefusedTargetKind(refusal(KIND_REFUSED), WEBHOOK, EMAIL, ORG)
     })
     expect([...result.current]).toEqual([WEBHOOK])
     act(() => {
-      noteRefusedTargetKind(refusal(KIND_REFUSED), CHANNEL, EMAIL)
+      noteRefusedTargetKind(refusal(KIND_REFUSED), CHANNEL, EMAIL, ORG)
     })
     expect([...result.current].sort()).toEqual([CHANNEL, WEBHOOK])
   })
 
   it('never locks email: its refusals limit the amount, not the kind', () => {
-    const { result } = renderHook(() => useLockedTargetKinds())
+    const { result } = renderHook(() => useLockedTargetKinds(ORG))
     act(() => {
-      expect(noteRefusedTargetKind(refusal(ONE_RECIPIENT), EMAIL, EMAIL)).toBe(false)
-      expect(noteRefusedTargetKind(refusal(ONE_EMAIL_TARGET), EMAIL, EMAIL)).toBe(false)
+      expect(noteRefusedTargetKind(refusal(ONE_RECIPIENT), EMAIL, EMAIL, ORG)).toBe(false)
+      expect(noteRefusedTargetKind(refusal(ONE_EMAIL_TARGET), EMAIL, EMAIL, ORG)).toBe(false)
     })
     expect(result.current.size).toBe(0)
   })
 
   it('ignores refusals that are not about the plan', () => {
-    const { result } = renderHook(() => useLockedTargetKinds())
+    const { result } = renderHook(() => useLockedTargetKinds(ORG))
     act(() => {
       expect(
         noteRefusedTargetKind(
           refusal('channel integrations are not available on this gateway'),
           CHANNEL,
           EMAIL,
+          ORG,
         ),
       ).toBe(false)
-      expect(noteRefusedTargetKind({ code: 3, rawMessage: 'plan' }, WEBHOOK, EMAIL)).toBe(false)
-      expect(noteRefusedTargetKind(new Error('network'), WEBHOOK, EMAIL)).toBe(false)
+      expect(noteRefusedTargetKind({ code: 3, rawMessage: 'plan' }, WEBHOOK, EMAIL, ORG)).toBe(false)
+      expect(noteRefusedTargetKind(new Error('network'), WEBHOOK, EMAIL, ORG)).toBe(false)
     })
     expect(result.current.size).toBe(0)
+  })
+
+  it('unlocks a kind once a save of it succeeds', () => {
+    const { result } = renderHook(() => useLockedTargetKinds(ORG))
+    act(() => {
+      noteRefusedTargetKind(refusal(KIND_REFUSED), WEBHOOK, EMAIL, ORG)
+      noteRefusedTargetKind(refusal(KIND_REFUSED), CHANNEL, EMAIL, ORG)
+    })
+    act(() => clearRefusedTargetKind(WEBHOOK, ORG))
+    expect([...result.current]).toEqual([CHANNEL])
+  })
+
+  it('keeps each organization separate', () => {
+    const a = renderHook(() => useLockedTargetKinds(ORG))
+    const b = renderHook(() => useLockedTargetKinds('org-b'))
+    act(() => {
+      noteRefusedTargetKind(refusal(KIND_REFUSED), WEBHOOK, EMAIL, ORG)
+    })
+    expect([...a.result.current]).toEqual([WEBHOOK])
+    expect(b.result.current.size).toBe(0)
   })
 })

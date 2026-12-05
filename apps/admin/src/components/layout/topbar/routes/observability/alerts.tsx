@@ -1,5 +1,6 @@
 import {
     LOCKED_KIND_PLAN,
+    clearRefusedTargetKind,
     isAlertPlanRefusal,
     noteRefusedTargetKind,
     showAlertPlanError,
@@ -22,6 +23,7 @@ import {
     useCreateNotificationTarget,
     useUpdateNotificationTarget,
     useNotificationTargets,
+    useOrganizationId,
 } from '@/hooks/observability/use-alerts'
 import { Iconify } from '@everstack/ui/icons'
 import { useChannels, usePlatformChannels } from '@/hooks/deployments/use-channels'
@@ -601,7 +603,8 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
     const updateTarget = useUpdateNotificationTarget()
     const { data: channels } = useChannels()
 
-    const lockedKinds = useLockedTargetKinds()
+    const orgId = useOrganizationId()
+    const lockedKinds = useLockedTargetKinds(orgId)
 
     const [name, setName] = useState('')
     // Email is on every plan, so a new target starts there.
@@ -703,11 +706,12 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                 })
                 toast.success('Notification target created successfully')
             }
+            clearRefusedTargetKind(targetType, orgId)
             handleClose()
         } catch (error) {
             // Updates are checked against the plan too: the kind on every save,
             // the address count whenever addresses are sent.
-            noteRefusedTargetKind(error, targetType, NotificationTargetType.EMAIL)
+            noteRefusedTargetKind(error, targetType, NotificationTargetType.EMAIL, orgId)
             if (showAlertPlanError(error, 'target')) return
             toast.error(mode === 'edit' ? 'Failed to update notification target' : 'Failed to create notification target')
         }

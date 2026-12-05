@@ -43,14 +43,14 @@ export function showAlertPlanError(
 //
 // The console cannot see the alert plan: a managed gateway reports its
 // license tier as "cloud", and the caps only apply there. So a kind is
-// marked locked once the server refuses it, and stays marked for the
-// session so the picker can badge it instead of letting it fail again.
+// marked locked once the server refuses it, per organization, until a save
+// of that kind succeeds (after an upgrade, say) or the page reloads.
 
 /** The plan a locked kind needs, as the server's refusal names it. */
 export const LOCKED_KIND_PLAN = 'Build'
 
-const lockedKinds = new Set<number>()
-let lockedSnapshot: ReadonlySet<number> = new Set()
+const NONE: ReadonlySet<number> = new Set()
+let lockedByOrg = new Map<string, ReadonlySet<number>>()
 const listeners = new Set<() => void>()
 
 function subscribe(listener: () => void) {
@@ -58,6 +58,11 @@ function subscribe(listener: () => void) {
   return () => {
     listeners.delete(listener)
   }
+}
+
+function setLocked(orgId: string, kinds: ReadonlySet<number>) {
+  lockedByOrg = new Map(lockedByOrg).set(orgId, kinds)
+  listeners.forEach((l) => l())
 }
 
 /**
@@ -70,29 +75,32 @@ export function noteRefusedTargetKind(
   error: unknown,
   kind: number,
   emailKind: number,
+  orgId: string,
 ): boolean {
   if (kind === emailKind || !isAlertPlanRefusal(error, 'target')) return false
   if (!/\bplan\b/i.test(serverMessage(error))) return false
-  if (!lockedKinds.has(kind)) {
-    lockedKinds.add(kind)
-    lockedSnapshot = new Set(lockedKinds)
-    listeners.forEach((l) => l())
-  }
+  const current = lockedByOrg.get(orgId) ?? NONE
+  if (!current.has(kind)) setLocked(orgId, new Set(current).add(kind))
   return true
 }
 
-/** Target kinds the plan refused this session. */
-export function useLockedTargetKinds(): ReadonlySet<number> {
-  return useSyncExternalStore(
-    subscribe,
-    () => lockedSnapshot,
-    () => lockedSnapshot,
-  )
+/** A save of this kind went through, so the plan allows it now. */
+export function clearRefusedTargetKind(kind: number, orgId: string) {
+  const current = lockedByOrg.get(orgId)
+  if (!current?.has(kind)) return
+  const next = new Set(current)
+  next.delete(kind)
+  setLocked(orgId, next)
+}
+
+/** Target kinds the plan refused for this organization this session. */
+export function useLockedTargetKinds(orgId: string): ReadonlySet<number> {
+  const get = () => lockedByOrg.get(orgId) ?? NONE
+  return useSyncExternalStore(subscribe, get, get)
 }
 
 /** Test hook: forget every refused kind. */
 export function resetLockedTargetKinds() {
-  lockedKinds.clear()
-  lockedSnapshot = new Set()
+  lockedByOrg = new Map()
   listeners.forEach((l) => l())
 }
