@@ -511,7 +511,7 @@ export function DetailHeading({
 }) {
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <Link to={backTo as never} search={backSearch as never} className={cn(QUIET_BUTTON, '-ml-2')}>
+      <Link to={backTo as never} search={backSearch as never} className={cn(QUIET_BUTTON, 'focus-visible:ring-inset')}>
         <ArrowLeft />
         {backLabel}
       </Link>
