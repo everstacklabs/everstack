@@ -1,3 +1,5 @@
+import { shortcutBlocked } from '@/components/observability/issues/shortcuts'
+import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { isSpanError } from '@/utils/span-status'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
@@ -152,63 +154,16 @@ function TraceSidePanel({
     header: ReactNode
     children: ReactNode
 }) {
-    const [mounted, setMounted] = useState(open)
-
-    useEffect(() => {
-        if (open) {
-            setMounted(true)
-            return
-        }
-
-        const timeout = window.setTimeout(() => setMounted(false), 100)
-        return () => window.clearTimeout(timeout)
-    }, [open])
-
-    useEffect(() => {
-        if (!open) return
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') onClose()
-        }
-        window.addEventListener('keydown', handleKeyDown)
-        return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [onClose, open])
-
-    if (!mounted) return null
-
     return (
-        <div
-            data-slot="trace-details-overlay"
-            className={cn(
-                'fixed inset-0 z-50',
-                open ? 'pointer-events-auto' : 'pointer-events-none',
-            )}
-        >
-            <button
-                type="button"
-                aria-label="Close trace details"
-                className={cn(
-                    'absolute inset-0 bg-black/25 transition-opacity duration-75',
-                    open ? 'opacity-100' : 'opacity-0',
-                )}
-                onClick={onClose}
-            />
-            <aside
-                data-slot="trace-details-panel"
-                role="dialog"
-                aria-modal="false"
-                aria-label="Trace details"
-                className={cn(
-                    'absolute inset-y-0 right-0 flex w-[82vw] flex-col overflow-hidden bg-[var(--es-sheet-bg)] text-brand-main-50 antialiased [--es-sheet-bg:var(--color-brand-main-900)] shadow-[-0.5px_0_0_var(--es-edge-strong),-30px_0_70px_-20px_rgb(0_0_0/0.7)] transition-transform duration-100 ease-out light:text-foreground light:[--es-sheet-bg:var(--color-brand-main-950)]',
-                    open ? 'translate-x-0 [will-change:auto]' : 'translate-x-full will-change-transform',
-                )}
-                onClick={(event) => event.stopPropagation()}
-            >
+        <ui.Sheet open={open} onOpenChange={(next) => { if (!next) onClose() }}>
+            <FloatingPanelContent record="trace" aria-describedby={undefined}>
+                <ui.SheetTitle className="sr-only">Trace details</ui.SheetTitle>
                 <TooltipProvider>
                     {header}
                     {children}
                 </TooltipProvider>
-            </aside>
-        </div>
+            </FloatingPanelContent>
+        </ui.Sheet>
     )
 }
 
@@ -698,9 +653,7 @@ export const TracesTable = ({
     useKeyboardKeys(
         NAV_KEYS,
         (key, event) => {
-            const el = event.target as HTMLElement | null
-            if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
-            if (event.metaKey || event.ctrlKey || event.altKey) return
+            if (shortcutBlocked(event, 'trace')) return
             event.preventDefault()
             if (key === 'ArrowUp' || key === 'k') handlePrevious()
             else handleNext()

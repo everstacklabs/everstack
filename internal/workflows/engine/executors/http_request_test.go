@@ -109,21 +109,21 @@ func TestHTTPRequestCapsResponseSize(t *testing.T) {
 func TestHTTPRequestCannotReachPlatformAddresses(t *testing.T) {
 	restore := httpclient.SetPublicEndpointsForTest(true)
 	t.Cleanup(restore)
-	own, err := outboundguard.ParseOwnAddresses("192.0.2.10")
+	own, err := outboundguard.ParseOwnAddresses("8.8.4.4")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(outboundguard.SetOwnAddressesForTest(own))
 
 	for _, url := range []string{
-		"http://192.0.2.10:8089/debug/version",
-		"http://192.0.2.10:6443/",
-		"http://192.0.2.10:10250/",
-		"http://192.0.2.10:9091/",
-		"http://192.0.2.10:2222/",
-		"http://192.0.2.10:32468/healthz",
-		"http://192.0.2.10/",
-		"https://192.0.2.10/sources/prod/healthz",
+		"http://8.8.4.4:8089/debug/version",
+		"http://8.8.4.4:6443/",
+		"http://8.8.4.4:10250/",
+		"http://8.8.4.4:9091/",
+		"http://8.8.4.4:2222/",
+		"http://8.8.4.4:32468/healthz",
+		"http://8.8.4.4/",
+		"https://8.8.4.4/sources/prod/healthz",
 	} {
 		res := (&HTTPRequestExecutor{}).Execute(context.Background(), httpNode(url), engine.NewExecutionContext())
 		if res.Error == nil || !errors.Is(res.Error, outboundguard.ErrBlocked) {

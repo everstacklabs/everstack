@@ -119,7 +119,7 @@ export function IssuePane({
   // resolve against the viewport, escape every overflow clip, and make the
   // document itself taller than the window, so scrolling past the end of the
   // pane scrolls the whole console up under the top bar.
-  const frame = cn('@container relative min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]', mode === 'split' ? 'pt-2.5 pr-3 pb-10 pl-10 max-md:pl-4' : 'px-10 pt-4 pb-12 max-md:px-4')
+  const frame = cn('@container relative min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]', mode === 'split' ? 'px-5 pt-3 pb-10 max-md:px-3' : 'px-10 pt-4 pb-12 max-md:px-4')
   const column = mode === 'page' ? 'mx-auto max-w-[860px]' : 'max-w-[800px]'
 
   if (view !== 'ready' || !data?.issue) {
@@ -267,9 +267,14 @@ export function IssuePane({
 
   return (
     <section aria-label="Issue" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {mode === 'split' && (
+        <header className="shrink-0 border-b border-[var(--es-edge)] px-4 py-2">
+          <IssueEyebrow issue={issue} mode={mode} context={context} nav={nav} />
+        </header>
+      )}
       <div ref={scroller} className={frame}>
         <div className={column}>
-          <IssueEyebrow issue={issue} mode={mode} context={context} nav={nav} />
+          {mode === 'page' && <IssueEyebrow issue={issue} mode={mode} context={context} />}
           <IssueTitle
             issue={issue}
             headline={diagnosis?.headline ?? ''}

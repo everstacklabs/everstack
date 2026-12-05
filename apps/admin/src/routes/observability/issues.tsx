@@ -1,3 +1,4 @@
+import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
@@ -50,7 +51,7 @@ export const Route = createFileRoute('/observability/issues')({
 })
 
 const EMPTY_ISSUES: Issue[] = []
-const NAV_KEYS = ['j', 'k', 'Escape']
+const NAV_KEYS = ['j', 'k', '/']
 
 function rangeLabel(range: string): string {
   const preset = RANGE_PRESETS.find((p) => p.key === range)
@@ -109,6 +110,7 @@ function IssuesPage() {
   const workspaceLabels = useMemo(() => (labelsQuery.data?.labels ?? []).map((l) => l.label), [labelsQuery.data])
 
   // ── The open issue ──
+  const focusSearchOnClose = useRef(false)
   const selected = search.issue
   const selectedIndex = selected ? issues.findIndex((i) => i.fingerprint === selected) : -1
   // Opening an issue adds a history entry, so Back closes it; moving between
@@ -128,10 +130,11 @@ function IssuesPage() {
   // j / k move through the list (k and j, as in the pane's tooltips), Esc
   // closes the open issue. j opens the first issue when none is open.
   useKeyboardKeys(NAV_KEYS, (key, event) => {
-    if (shortcutBlocked(event)) return
-    if (key === 'Escape') {
+    if (shortcutBlocked(event, 'issue')) return
+    if (key === '/') {
       if (!selected) return
       event.preventDefault()
+      focusSearchOnClose.current = true
       open(undefined)
       return
     }
@@ -265,7 +268,7 @@ function IssuesPage() {
             issues={issues}
             selected={selected}
             sort={search.sort}
-            wide={!selected}
+            wide
             usersUnavailable={usersUnavailable}
             previousComplete={previousComplete}
             truncated={truncated}
@@ -276,8 +279,17 @@ function IssuesPage() {
             onSelect={(fingerprint) => open(fingerprint)}
             onPage={(p) => update({ page: p > 1 ? p : undefined })}
           />
-          {selected && (
-            <IssuePane
+          <ui.Sheet open={!!selected} onOpenChange={(next) => { if (!next) open(undefined) }}>
+            <FloatingPanelContent record="issue" aria-describedby={undefined}
+              onCloseAutoFocus={(event) => {
+                if (!focusSearchOnClose.current) return
+                event.preventDefault()
+                focusSearchOnClose.current = false
+                document.querySelector<HTMLInputElement>('input[aria-label="Search issues"]')?.focus()
+              }}
+            >
+              <ui.SheetTitle className="sr-only">Issue details</ui.SheetTitle>
+              {selected && <IssuePane
               fingerprint={selected}
               mode="split"
               context={contextSearch(search)}
@@ -291,8 +303,9 @@ function IssuesPage() {
                 onClose: () => open(undefined),
               }}
               onShow30Days={() => filter({ range: '30d', from: undefined, to: undefined })}
-            />
-          )}
+            />}
+            </FloatingPanelContent>
+          </ui.Sheet>
         </div>
       </div>
     </TooltipProvider>

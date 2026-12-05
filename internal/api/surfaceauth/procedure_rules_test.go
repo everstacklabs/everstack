@@ -359,8 +359,20 @@ func TestGatewayMountDrift(t *testing.T) {
 			t.Errorf("gateway inventory has no internal handler: %s", name)
 		}
 	}
+	// The public projection deliberately excludes hosted handlers. Check that
+	// boundary in CE while retaining the positive inventory check in platform.
+	marker, markerErr := os.ReadFile(filepath.Join(root, ".github", "PUBLIC_PROJECTION"))
+	publicProjection := markerErr == nil
+	if markerErr != nil && !os.IsNotExist(markerErr) {
+		t.Fatal(markerErr)
+	}
+	if publicProjection && strings.TrimSpace(string(marker)) != "everstack-public-projection-v1" {
+		t.Fatal("unrecognized public projection marker")
+	}
 	for name := range NotGatewayServices {
-		if !found[name] {
+		if publicProjection && found[name] {
+			t.Errorf("hosted handler is present in the public projection: %s", name)
+		} else if !publicProjection && !found[name] {
 			t.Errorf("non-gateway inventory has no internal handler: %s", name)
 		}
 	}

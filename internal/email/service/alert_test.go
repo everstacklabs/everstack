@@ -61,6 +61,10 @@ func TestAlertEmailCustomerCopy(t *testing.T) {
 	}
 }
 
+type alertTransport func(*http.Request) (*http.Response, error)
+
+func (f alertTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestSendAlertMatchesPreviewAndForwardsKey(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Resend.APIKey = "test-key"
@@ -72,6 +76,17 @@ func TestSendAlertMatchesPreviewAndForwardsKey(t *testing.T) {
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	sends := 0
+	http.DefaultTransport = alertTransport(func(r *http.Request) (*http.Response, error) {
+		sends++
+		var sent resend.SendEmailParams
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Fatal(err)
+		}
+		if sent.Subject != preview.Subject || sent.HTML != preview.HTML || sent.From != preview.From || sent.To[0] != p.To || r.Header.Get("Idempotency-Key") != p.IdempotencyKey {
+			t.Fatalf("provider payload=%+v", sent)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"provider-1"}`)), Header: make(http.Header)}, nil
+	})
 	if err := NewEmailService(cfg).SendAlert(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}

@@ -1,3 +1,4 @@
+import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useState } from 'react'
 import { ui } from '@everstack/ui'
@@ -30,7 +31,6 @@ const {
   TabsTrigger,
   Sheet,
   SheetBody,
-  SheetContent,
   SheetFooter,
   SheetHeader,
   SheetTitle,
@@ -263,7 +263,7 @@ export function AddToDatasetDialog({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
+      <FloatingPanelContent compact
         side="right"
         className="flex h-[100vh] w-full flex-col overflow-hidden sm:max-w-md"
         onKeyDown={(e) => {
@@ -427,7 +427,7 @@ export function AddToDatasetDialog({
             </Button>
           </div>
         </SheetFooter>
-      </SheetContent>
+      </FloatingPanelContent>
     </Sheet>
   )
 }

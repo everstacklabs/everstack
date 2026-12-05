@@ -1,4 +1,6 @@
+import { FloatingPanelContent, PanelNavigation } from '@/components/layout/shell/floating-panel'
 import { useMemo } from 'react'
+import { shortcutBlocked } from '../issues/shortcuts'
 import { ArrowUpRight, ChevronRight, Search } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
@@ -36,7 +38,6 @@ const {
   SelectValue,
   Sheet,
   SheetBody,
-  SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
@@ -82,6 +83,9 @@ export function ScoreExplorerTab({
     [rows, search, category, sort],
   )
   const categories = CATEGORY_ORDER.filter((c) => rows.some((r) => r.def.category === c))
+  const index = shown.findIndex((row) => row.name === selected)
+  const previous = shown[index - 1]
+  const next = shown[index + 1]
   const selectedRow = rows.find((r) => r.name === selected) ?? null
 
   return (
@@ -202,9 +206,17 @@ export function ScoreExplorerTab({
       </p>
 
       <Sheet open={selectedRow !== null} onOpenChange={(open) => !open && onSelect(undefined)}>
-        <SheetContent side="right" className="w-full border-brand-main-600 sm:max-w-2xl">
+        <FloatingPanelContent record="score" onKeyDown={(event) => {
+          if (shortcutBlocked(event.nativeEvent, 'score')) return
+          const row = event.key === 'k' ? previous : event.key === 'j' ? next : undefined
+          if (row) { event.preventDefault(); onSelect(row.name) }
+        }}>
+          <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] px-3">
+            <PanelNavigation item="score" previous={previous ? () => onSelect(previous.name) : undefined} next={next ? () => onSelect(next.name) : undefined} />
+            <span className="ml-1 text-xs text-brand-main-400">Scores</span>
+          </div>
           {selectedRow && <ScoreDetail ctx={ctx} row={selectedRow} />}
-        </SheetContent>
+        </FloatingPanelContent>
       </Sheet>
     </div>
   )

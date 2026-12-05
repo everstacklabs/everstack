@@ -9,8 +9,9 @@ import (
 	"testing"
 )
 
-// nodeAddr stands in for the public address of the node the gateway runs on.
-const nodeAddr = "192.0.2.10"
+// nodeAddr is a public DNS address used only with stubbed dials. A globally
+// routable fixture exercises own-address denial rather than reserved-range denial.
+const nodeAddr = "8.8.4.4"
 
 func withOwnAddresses(t *testing.T, raw string) {
 	t.Helper()
@@ -32,13 +33,13 @@ func countingDial(dialed *atomic.Int32) DialFunc {
 
 func TestParseOwnAddresses(t *testing.T) {
 	for raw, want := range map[string][]string{
-		"":                                nil,
-		"  ,, ":                           nil,
-		"192.0.2.10":                    {"192.0.2.10/32"},
-		"192.0.2.10/32, 2001:41d0::/64": {"192.0.2.10/32", "2001:41d0::/64"},
-		"192.0.2.10 51.38.0.9/24":       {"192.0.2.10/32", "51.38.0.0/24"},
-		"2001:41d0:1:2::3":                {"2001:41d0:1:2::3/128"},
-		"::ffff:192.0.2.10":             {"192.0.2.10/32"},
+		"":                           nil,
+		"  ,, ":                      nil,
+		"8.8.4.4":                    {"8.8.4.4/32"},
+		"8.8.4.4/32, 2001:4860::/64": {"8.8.4.4/32", "2001:4860::/64"},
+		"8.8.4.4 51.38.0.9/24":       {"8.8.4.4/32", "51.38.0.0/24"},
+		"2001:4860:1:2::3":           {"2001:4860:1:2::3/128"},
+		"::ffff:8.8.4.4":             {"8.8.4.4/32"},
 	} {
 		got, err := ParseOwnAddresses(raw)
 		if err != nil {
@@ -55,7 +56,7 @@ func TestParseOwnAddresses(t *testing.T) {
 			}
 		}
 	}
-	for _, raw := range []string{"not-an-ip", "192.0.2.10/33", "37.59.98", "node.example.com"} {
+	for _, raw := range []string{"not-an-ip", "8.8.4.4/33", "8.8.4", "node.example.com"} {
 		if _, err := ParseOwnAddresses(raw); err == nil {
 			t.Errorf("ParseOwnAddresses(%q) was accepted, want an error", raw)
 		}

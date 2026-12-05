@@ -157,6 +157,7 @@ describe('redactSecrets', () => {
   })
 
   it('is applied to every customer field of the prompt, before any cut', () => {
+    const secret = `sk-mf-${'a1'.repeat(10)}`
     const prompt = issueAssistantPrompt({
       ...base,
       headline: `Incorrect API key provided: ${secret}`,
@@ -170,7 +171,7 @@ describe('redactSecrets', () => {
       diagnosis: { source: 'ai', model: 'gpt-5.5', whatHappened: `The key ${secret} was refused.`, likelyCause: 'c', fix: 'f' },
     })
     expect(prompt).not.toContain('sk-mf-')
-    expect(prompt).not.toContain('0a1b2c3d')
+    expect(prompt).not.toContain('a1'.repeat(4))
     expect(prompt).not.toContain('ops@acme.dev')
     expect(prompt).toContain('Issue: Incorrect API key provided: [redacted]')
     expect(prompt).toContain('Where: GET /v1/files?token=[redacted]')

@@ -40,6 +40,7 @@ import { AskPalette } from './ask-palette'
 import { SidebarResizer } from './sidebar-resizer'
 import { pageIsOn } from './products'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
+import { PanelFrame } from './floating-panel'
 import { replayMask } from '@/lib/replay-privacy'
 
 const {
@@ -476,6 +477,7 @@ function AgentTabs({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
 
 export function ConsoleShell({ children }: PropsWithChildren) {
   const nav = useConsoleNav()
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const { isMobile } = useMediaQuery()
   const saved = useSidebarStore((s) => s.collapsed)
   const toggleSaved = useSidebarStore((s) => s.toggle)
@@ -546,26 +548,28 @@ export function ConsoleShell({ children }: PropsWithChildren) {
           </aside>
         )}
         <div className="flex min-w-0 flex-1 flex-col md:pb-2 md:pr-2">
-          <div className="es-raised flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
-            {showTabs && (
-              <ProductTabs nav={nav} trailingRef={tabsTrailing.setTarget} />
-            )}
-            {nav.agentId && !nav.studioEditor && (
-              <AgentTabs nav={nav} agentId={nav.agentId} />
-            )}
-            {showActions && (
-              <TopbarActions
-                hideTitle={hideTitle}
-                toolbarRef={toolbar.setTarget}
-                toolbarClaimed={toolbar.claimed}
-                rowClassName="relative z-10 shrink-0 px-4 py-1.5 es-rule-b"
-              />
-            )}
-            <PageToolbarProvider value={toolbar.slot}>
-              <PageTabsTrailingProvider value={tabsTrailing.slot}>
-                {children}
-              </PageTabsTrailingProvider>
-            </PageToolbarProvider>
+          <div ref={setFrame} className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
+            <PanelFrame.Provider value={nav.pathname.startsWith('/observability/') ? frame : null}>
+              {showTabs && (
+                <ProductTabs nav={nav} trailingRef={tabsTrailing.setTarget} />
+              )}
+              {nav.agentId && !nav.studioEditor && (
+                <AgentTabs nav={nav} agentId={nav.agentId} />
+              )}
+              {showActions && (
+                <TopbarActions
+                  hideTitle={hideTitle}
+                  toolbarRef={toolbar.setTarget}
+                  toolbarClaimed={toolbar.claimed}
+                  rowClassName="relative z-10 shrink-0 px-4 py-1.5 es-rule-b"
+                />
+              )}
+              <PageToolbarProvider value={toolbar.slot}>
+                <PageTabsTrailingProvider value={tabsTrailing.slot}>
+                  {children}
+                </PageTabsTrailingProvider>
+              </PageToolbarProvider>
+            </PanelFrame.Provider>
           </div>
         </div>
       </div>

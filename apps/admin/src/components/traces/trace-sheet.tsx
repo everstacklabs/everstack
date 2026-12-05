@@ -11,7 +11,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Search, SlidersHorizontal, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { ui } from '@everstack/ui'
+import { ui, useMediaQuery } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { cn } from '@everstack/utils/functions/cn'
 import { Route } from '@/routes/observability/traces'
@@ -70,6 +70,7 @@ function PaneLoading({ label, variant = 'detail' }: { label: string; variant?: '
 export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
     const search = Route.useSearch()
     const navigate = Route.useNavigate()
+    const { isMobile } = useMediaQuery()
     const selectedSpanId = search.span as string | undefined
     const view: LeftView = search.graph === 'true' ? 'graph' : search.logs === 'true' ? 'logs' : 'waterfall'
     const treeViewRef = useRef<TraceTreeViewRef>(null)
@@ -124,7 +125,7 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
 
     return (
         <TooltipProvider>
-            <ResizablePanelGroup direction='horizontal' className='mt-3.5 min-h-0 flex-1 border-t border-[var(--es-edge)]'>
+            <ResizablePanelGroup direction={isMobile ? 'vertical' : 'horizontal'} className='mt-3.5 min-h-0 flex-1 border-t border-[var(--es-edge)]'>
                 <ResizablePanel defaultSize={50} minSize={34} maxSize={72} className='flex min-w-0 flex-col'>
                     <div
                         data-slot='trace-pane-bar'

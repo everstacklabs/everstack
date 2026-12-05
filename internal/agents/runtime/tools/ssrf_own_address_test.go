@@ -11,13 +11,13 @@ import (
 // egress guard does: from inside, it reaches host ports and passes ingress
 // allow-lists that trust the pod network.
 func TestWebFetchGuardRefusesPlatformOwnAddress(t *testing.T) {
-	own, err := outboundguard.ParseOwnAddresses("192.0.2.10,2001:41d0:305:2100::bb4b")
+	own, err := outboundguard.ParseOwnAddresses("8.8.4.4,2001:4860:4860::8888")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(outboundguard.SetOwnAddressesForTest(own))
 
-	for _, address := range []string{"192.0.2.10:443", "192.0.2.10:8089", "[::ffff:192.0.2.10]:6443", "[2001:41d0:305:2100::bb4b]:443"} {
+	for _, address := range []string{"8.8.4.4:443", "8.8.4.4:8089", "[::ffff:8.8.4.4]:6443", "[2001:4860:4860::8888]:443"} {
 		if err := ssrfSafeControl("tcp", address, nil); err == nil {
 			t.Errorf("ssrfSafeControl(%s) allowed a platform address", address)
 		}
@@ -29,7 +29,7 @@ func TestWebFetchGuardRefusesPlatformOwnAddress(t *testing.T) {
 
 func TestWebFetchGuardUnchangedWithoutOwnAddresses(t *testing.T) {
 	t.Cleanup(outboundguard.SetOwnAddressesForTest(nil))
-	if err := ssrfSafeControl("tcp", "192.0.2.10:443", nil); err != nil {
+	if err := ssrfSafeControl("tcp", "8.8.4.4:443", nil); err != nil {
 		t.Errorf("with no own addresses configured the dial was refused: %v", err)
 	}
 }
