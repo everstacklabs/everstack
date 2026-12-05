@@ -621,11 +621,12 @@ export async function listSandboxEvents(
       limit?: number
       offset?: number
     },
-    { events?: SandboxEvent[]; totalCount?: number }
+    { events?: SandboxEvent[]; total?: number }
   >('ListSandboxEvents', { tenantId, sandboxId, ...opts })
   return {
     events: resp.events ?? [],
-    totalCount: resp.totalCount ?? 0,
+    // The proto field is `total` (ListSandboxEventsResponse.total).
+    totalCount: resp.total ?? 0,
   }
 }
 

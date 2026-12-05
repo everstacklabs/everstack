@@ -101,7 +101,8 @@ export function useActivityEvents(sandboxId: string | undefined) {
         }
         return out.sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp))
     }, [history.data])
-    return { events, total: history.data?.totalCount ?? events.length, isLoading: history.isLoading, error: history.error }
+    // Never show fewer than the rows on screen.
+    return { events, total: Math.max(history.data?.totalCount ?? 0, events.length), isLoading: history.isLoading, error: history.error }
 }
 
 export function EventsList({ events, isLoading, error }: {
