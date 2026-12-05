@@ -157,6 +157,11 @@ func deriveTokenKey(masterKey []byte) []byte {
 	return derivedKey
 }
 
+// cliClientIDs are the client_id values CLI tokens carry. Every verifier must
+// accept exactly this set; a narrower list broke cloud CLI login (EVS-309
+// review). New tokens carry "evs-cli". "ewt-cli" and "ewt" are legacy values
+// from the cloud auth service: keep them until tokens issued before
+// 2026-12-06 expire (90 days), then remove both.
 var cliClientIDs = map[string]struct{}{"evs-cli": {}, "ewt-cli": {}, "ewt": {}}
 
 // IsCLIClientID reports whether a verified token's client_id belongs to a
