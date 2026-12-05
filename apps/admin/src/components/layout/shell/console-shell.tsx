@@ -509,6 +509,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('.xterm')) return
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       if (e.key === 'k' || e.key === 'K') {
         e.preventDefault()

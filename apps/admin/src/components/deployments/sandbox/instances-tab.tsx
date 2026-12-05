@@ -57,7 +57,7 @@ const {
   TabsTrigger,
 } = ui
 
-function SSHAccessPanel({
+export function SSHAccessPanel({
   sandboxId,
   enabled,
 }: {

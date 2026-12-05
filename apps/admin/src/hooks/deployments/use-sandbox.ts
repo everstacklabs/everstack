@@ -1235,7 +1235,20 @@ const INITIAL_RECONNECT_DELAY_MS = 300
 const HEARTBEAT_INTERVAL_MS = 25_000
 const HEARTBEAT_TIMEOUT_MS = 5_000
 
-export function useSandboxShell(sandboxId: string | undefined) {
+export function useSandboxShell(
+  sandboxId: string | undefined,
+  // A caller that keeps several shells open at once names each one. The
+  // hook then always connects to that shell and leaves the remembered
+  // "current shell" alone, so two live terminals never trade ids. When
+  // the server says that shell has ended, the caller decides what
+  // replaces it (onShellEnded) instead of the hook minting a new id.
+  pinned?: { shellSessionId: string; onShellEnded?: () => void },
+) {
+  const pinnedShellSessionId = pinned?.shellSessionId
+  const onShellEndedRef = useRef(pinned?.onShellEnded)
+  useEffect(() => {
+    onShellEndedRef.current = pinned?.onShellEnded
+  })
   const [isConnected, setIsConnected] = useState(false)
   const [isReconnecting, setIsReconnecting] = useState(false)
   const [reattached, setReattached] = useState(false)
@@ -1300,24 +1313,24 @@ export function useSandboxShell(sandboxId: string | undefined) {
   const userDisconnectedRef = useRef(false)
 
   const clearStoredShellSession = useCallback(() => {
-    if (!sandboxId) return
+    if (!sandboxId || pinnedShellSessionId) return
     try {
       sessionStorage.removeItem(shellSessionStorageKey(sandboxId))
     } catch {
       // sessionStorage can throw in private modes — non-fatal.
     }
-  }, [sandboxId])
+  }, [sandboxId, pinnedShellSessionId])
 
   const storeShellSession = useCallback(
     (id: string) => {
-      if (!sandboxId || !id) return
+      if (!sandboxId || !id || pinnedShellSessionId) return
       try {
         sessionStorage.setItem(shellSessionStorageKey(sandboxId), id)
       } catch {
         // Same as clearStoredShellSession — best-effort.
       }
     },
-    [sandboxId],
+    [sandboxId, pinnedShellSessionId],
   )
 
   // getOrCreateShellSession returns the persisted shell-session id for
@@ -1331,6 +1344,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
   // sessionStorage created its own orphan session.
   const getOrCreateShellSession = useCallback(() => {
     if (!sandboxId) return ''
+    if (pinnedShellSessionId) return pinnedShellSessionId
     try {
       const existing = sessionStorage.getItem(shellSessionStorageKey(sandboxId))
       if (existing) return existing
@@ -1346,7 +1360,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
       // is losing reattach across reconnects in this private session.
       return ''
     }
-  }, [sandboxId])
+  }, [sandboxId, pinnedShellSessionId])
 
   const stopHeartbeat = useCallback(() => {
     if (heartbeatIntervalRef.current !== null) {
@@ -1514,6 +1528,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
               // empty storage and mints anew.
               clearStoredShellSession()
               setShellSessionId('')
+              onShellEndedRef.current?.()
               try {
                 ws.close(1000, 'session_gone')
               } catch {
