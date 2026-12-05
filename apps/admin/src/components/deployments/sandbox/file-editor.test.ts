@@ -27,3 +27,15 @@ describe('languageFor', () => {
         expect(languageFor('/usr/bin/ssh-wrapper', '#!/opt/ssh-thing\n')).toBe('plaintext')
     })
 })
+
+describe('languageFor, more Linux files', () => {
+    it('covers system rc files, Ruby build files and BOM shebangs', () => {
+        expect(languageFor('/etc/bash.bashrc')).toBe('shell')
+        expect(languageFor('/etc/zsh/zshrc')).toBe('shell')
+        expect(languageFor('/etc/bash_completion')).toBe('shell')
+        expect(languageFor('/workspace/.envrc')).toBe('shell')
+        expect(languageFor('/workspace/Gemfile')).toBe('ruby')
+        expect(languageFor('/usr/bin/x', '﻿#!/bin/bash\n')).toBe('shell')
+        expect(languageFor('/usr/bin/x', '#!/usr/bin/env nodejs\n')).toBe('javascript')
+    })
+})
