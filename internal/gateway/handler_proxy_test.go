@@ -347,3 +347,87 @@ func signTestPreviewToken(t *testing.T, signer *previewtoken.Signer, claims prev
 	}
 	return token
 }
+
+func TestEmbeddedPreviewServesAppAndAssetsWithScopedCookie(t *testing.T) {
+	const origin = "https://console.example.test"
+	signer := newTestPreviewSigner(t)
+	token := signTestPreviewToken(t, signer, previewtoken.Claims{
+		SandboxID: "sbx-a", Subdomain: "abc-3000", TenantID: "tenant-a", Port: 3000, FrameOrigin: origin,
+	})
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Cookie"), token) || strings.Contains(r.URL.String(), token) {
+			t.Error("sandbox app received preview credential")
+		}
+		if r.URL.Path == "/private" {
+			w.Header().Set("X-Frame-Options", "DENY")
+		}
+		fmt.Fprint(w, "app response")
+	}))
+	defer app.Close()
+	h := newTestProxyHandler(t, testPreviewMapping(app.URL))
+	h.SetPreviewSigner(signer)
+	h.SetRequirePreviewToken(true)
+	proxy := SecurityHeadersMiddleware(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeSubdomain(w, r, "abc-3000") }))
+	const base = "https://abc-3000.preview.test"
+	first := httptest.NewRecorder()
+	proxy.ServeHTTP(first, httptest.NewRequest("GET", base+"/?"+previewtoken.QueryParam+"="+token, nil))
+	if first.Code != http.StatusSeeOther || first.Header().Get("Location") != "/" {
+		t.Fatal("expected clean URL redirect")
+	}
+	cookies := first.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Partitioned || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteNoneMode || cookies[0].Domain != "" {
+		t.Fatal("invalid embedded preview cookie attributes")
+	}
+	for _, path := range []string{"/", "/assets/app.js", "/private"} {
+		r := httptest.NewRequest("GET", base+path, nil)
+		r.AddCookie(cookies[0])
+		response := httptest.NewRecorder()
+		proxy.ServeHTTP(response, r)
+		if response.Code != 200 || response.Body.String() != "app response" || response.Header().Get("Content-Security-Policy") != "frame-ancestors "+origin {
+			t.Fatalf("failed to serve %s", path)
+		}
+		if path == "/private" && !strings.Contains(strings.Join(response.Header().Values("Content-Security-Policy"), ","), "frame-ancestors 'none'") {
+			t.Fatal("lost application framing restriction")
+		}
+	}
+}
+
+func TestSignedPreviewKeepsApplicationCookiesAndLinkLifetime(t *testing.T) {
+	signer := newTestPreviewSigner(t)
+	// Issued before hostnames were lowercased: the claim keeps the mixed-case code.
+	token := signTestPreviewToken(t, signer, previewtoken.Claims{
+		SandboxID: "sbx-a", Subdomain: "ABC-3000", TenantID: "tenant-a", Port: 3000,
+	})
+	const appCookies = `prefs={"theme":"dark"}; a=b c; e=x\y; plain=1; flag`
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Cookie"); got != appCookies {
+			t.Errorf("application cookies changed: %q", got)
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer app.Close()
+	h := newTestProxyHandler(t, testPreviewMapping(app.URL))
+	h.SetPreviewSigner(signer)
+	h.SetRequirePreviewToken(true)
+
+	r := httptest.NewRequest("GET", "https://abc-3000.preview.test/?"+previewtoken.QueryParam+"="+token, nil)
+	r.Header.Set("Cookie", previewtoken.CookiePrefix+"abc-3000=stale; "+appCookies)
+	w := httptest.NewRecorder()
+	h.ServeSubdomain(w, r, "abc-3000")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].MaxAge < int((50*time.Minute).Seconds()) {
+		t.Fatalf("preview cookie must last as long as the link, got %+v", cookies)
+	}
+}
+
+func TestStripPreviewCookiesDropsOnlyProxyCredentials(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("Cookie", previewtoken.CookiePrefix+"abc-3000=tok")
+	stripPreviewCookies(r)
+	if _, ok := r.Header["Cookie"]; ok {
+		t.Fatal("expected no Cookie header when only the proxy credential was present")
+	}
+}

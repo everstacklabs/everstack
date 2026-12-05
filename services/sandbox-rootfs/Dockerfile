@@ -177,14 +177,19 @@ RUN install -d -o sandbox -g sandbox -m 0755 /home/sandbox/.npm-global \
 # workflows aligned.
 RUN echo "sandbox" > /etc/hostname
 
-# Quiet, brand-aligned shell prompt. Default bash on Ubuntu embeds
-# the hostname via \h in /etc/bash.bashrc AND /etc/skel/.bashrc,
-# both of which unconditionally re-set PS1 — so a /etc/profile.d
-# script that sets PS1 first gets clobbered. Patch the source
-# files directly: replace `\u@\h:\w` with `\u:\w` everywhere. Users
-# can still override in their own ~/.bashrc if they want.
-RUN sed -i 's/\\u@\\h:\\w/\\u:\\w/g' /etc/bash.bashrc /etc/skel/.bashrc /home/sandbox/.bashrc \
-  && sed -i 's/\\u@\\h: \\w/\\u:\\w/g' /etc/bash.bashrc /etc/skel/.bashrc /home/sandbox/.bashrc
+# Bash readline must exclude ANSI escapes when computing the prompt width.
+RUN cat >> /home/sandbox/.bashrc <<'BASHRC'
+if [ "$TERM" != dumb ]; then
+    PS1='\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
+fi
+BASHRC
+
+# Wheel events in tmux's alternate screen scroll the pane's own history.
+COPY <<'TMUX' /etc/tmux.conf
+set -g mouse on
+set -g history-limit 5000
+set -g default-terminal "tmux-256color"
+TMUX
 
 # Shell command audit (Phase A of the shell-logs pipeline).
 #

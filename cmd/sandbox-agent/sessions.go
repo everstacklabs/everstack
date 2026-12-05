@@ -161,9 +161,9 @@ var sessionInflight sync.Map // map[string]*sessionInflightEntry
 //
 // id must be non-empty. Callers that want a fresh server-side ID
 // should generate one via newSessionID() and pass it in.
-func sessionForID(id string, params sessionCreateParams) (string, error) {
+func sessionForID(id string, params sessionCreateParams) (string, bool, error) {
 	if id == "" {
-		return "", fmt.Errorf("sessionForID: id is required")
+		return "", false, fmt.Errorf("sessionForID: id is required")
 	}
 
 	entry := &sessionInflightEntry{ready: make(chan struct{}), id: id}
@@ -176,9 +176,9 @@ func sessionForID(id string, params sessionCreateParams) (string, error) {
 			// waiters all see the same failure. Drop the entry so
 			// the next CALLER (not waiter) can retry.
 			sessionInflight.CompareAndDelete(id, existing)
-			return "", existing.err
+			return "", false, existing.err
 		}
-		return existing.id, nil
+		return existing.id, true, nil
 	}
 
 	// First-creator path. Always close `ready` so waiters unblock.
@@ -187,13 +187,13 @@ func sessionForID(id string, params sessionCreateParams) (string, error) {
 	close(entry.ready)
 	if err != nil {
 		sessionInflight.CompareAndDelete(id, entry)
-		return "", err
+		return "", false, err
 	}
 	// Successful entries stay in the map indefinitely — sessionKill /
 	// session-gone cleanup removes them. Until then, fast-path: future
 	// `sessionForID` calls with the same id LoadOrStore the existing
 	// entry and return immediately.
-	return id, nil
+	return id, false, nil
 }
 
 // createTmuxSession is the single-shot tmux session creator. Uses
@@ -263,7 +263,7 @@ func sessionCreate(params sessionCreateParams) (sessionCreateResponse, error) {
 	if err != nil {
 		return sessionCreateResponse{}, fmt.Errorf("generate session id: %w", err)
 	}
-	resolved, err := sessionForID(id, params)
+	resolved, _, err := sessionForID(id, params)
 	if err != nil {
 		return sessionCreateResponse{}, err
 	}

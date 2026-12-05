@@ -4772,22 +4772,24 @@ func (s *Server) listSandboxInstancesViaRepo(
 	now := time.Now()
 	for i := range rows {
 		row := &rows[i]
-		pb := lifecycleRowToProto(row)
-		if row.BillingStartedAt.Valid {
-			var cfg sandbox.InstanceConfig
-			if err := json.Unmarshal(row.Config, &cfg); err == nil {
-				periodEnd := now
-				if row.BillingEndedAt.Valid {
-					periodEnd = row.BillingEndedAt.Time
-				}
-			}
-		}
+		pb := s.sandboxLifecycleDetail(ctx, row, now)
 		protoInstances = append(protoInstances, pb)
 	}
-	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{
-		Instances: protoInstances,
-		Total:     int32(total),
-	}), nil
+	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{Instances: protoInstances, Total: int32(total)}), nil
+}
+
+func (s *Server) sandboxLifecycleDetail(ctx context.Context, row *sandboxlc.Row, now time.Time) *agentspb.SandboxInstance {
+	pb := lifecycleRowToProto(row)
+	if row.BillingStartedAt.Valid {
+		var cfg sandbox.InstanceConfig
+		if err := json.Unmarshal(row.Config, &cfg); err == nil {
+			periodEnd := now
+			if row.BillingEndedAt.Valid {
+				periodEnd = row.BillingEndedAt.Time
+			}
+		}
+	}
+	return pb
 }
 
 // lifecycleRowToProto maps a sandboxlc.Row to the protobuf wire type.
@@ -4848,12 +4850,16 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	// vocabulary) and the minute intervals; lifecycle_state and the
 	// day-granularity fields above remain for backward compatibility.
 	pb.State = sandboxlc.PublicState(row.LifecycleState)
+	pb.Persistent, pb.KeepWarm = row.Persistent, row.KeepWarm
 	pb.DesiredState = row.DesiredState
 	if row.ErrorReason.Valid {
 		pb.ErrorReason = row.ErrorReason.String
 	}
-	if row.AutoStopMinutes.Valid {
-		pb.AutoStopInterval = int32(row.AutoStopMinutes.Int64)
+	if !row.Persistent && !row.KeepWarm {
+		pb.AutoStopInterval = sandboxlc.DefaultAutoStopMinutes
+		if row.AutoStopMinutes.Valid {
+			pb.AutoStopInterval = int32(row.AutoStopMinutes.Int64)
+		}
 	}
 	if row.AutoArchiveMinutes.Valid {
 		pb.AutoArchiveInterval = int32(row.AutoArchiveMinutes.Int64)
@@ -4901,26 +4907,30 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 
 	id := req.Msg.GetSandboxId()
 
-	// Live in-memory cache first, constrained to the authenticated scope.
-	if inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(id, scope); ok {
-		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
-			Instance: sandboxInstanceToProto(inst),
-		}), nil
-	}
-
-	// Cache miss → DB fallback. Without this every existing sandbox
-	// 404s on its detail card during the gateway's post-rollout
-	// cold-start window. Single index hit; matches id, name, or
-	// short_code.
+	inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(id, scope)
 	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, id, scope); dbErr == nil && dbInst != nil {
-		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
-			Instance: sandboxInstanceToProto(dbInst),
-		}), nil
+	if !ok {
+		inst, err = s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, id, scope)
+		if err != nil || inst == nil {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
+		}
 	}
-
-	return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
+	pb := sandboxInstanceToProto(inst)
+	// Only enrich an instance already resolved in the caller's scope, using its canonical ID.
+	if s.lifecycleRepo != nil {
+		row, err := s.lifecycleRepo.GetByID(dbCtx, inst.ID)
+		if err == nil && row.ID == inst.ID && row.TenantID == scope.SandboxTenantID() {
+			detail := s.sandboxLifecycleDetail(ctx, &row, time.Now())
+			pb.AutoStopInterval, pb.AutoArchiveInterval, pb.AutoDeleteInterval = detail.AutoStopInterval, detail.AutoArchiveInterval, detail.AutoDeleteInterval
+			pb.Labels, pb.ErrorReason, pb.ArchivedAt = detail.Labels, detail.ErrorReason, detail.ArchivedAt
+			pb.State, pb.LifecycleState, pb.DesiredState, pb.Status = detail.State, detail.LifecycleState, detail.DesiredState, detail.Status
+			pb.Persistent, pb.KeepWarm = detail.Persistent, detail.KeepWarm
+			pb.BillingStartedAt, pb.BillingEndedAt = detail.BillingStartedAt, detail.BillingEndedAt
+			pb.CurrentComputeCostUsd, pb.CurrentComputeSeconds = detail.CurrentComputeCostUsd, detail.CurrentComputeSeconds
+		}
+	}
+	return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{Instance: pb}), nil
 }
 
 func (s *Server) DestroySandbox(ctx context.Context, req *connect.Request[agentspb.DestroySandboxRequest]) (*connect.Response[agentspb.DestroySandboxResponse], error) {

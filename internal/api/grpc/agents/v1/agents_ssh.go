@@ -521,6 +521,7 @@ func (s *Server) resolveSSHUser(ctx context.Context, identifier string) (string,
 
 // sandboxResolved holds resolved sandbox metadata.
 type sandboxResolved struct {
+	shortCode      string
 	user           string
 	sessionID      string
 	sandboxID      string
@@ -667,6 +668,7 @@ func sandboxResolvedFromInstance(identifier string, inst *sandboxpkg.Instance) s
 	}
 	return sandboxResolved{
 		user:           user,
+		shortCode:      inst.ShortCode,
 		sessionID:      inst.Config.SessionID,
 		sandboxID:      inst.ID,
 		name:           inst.Name,
