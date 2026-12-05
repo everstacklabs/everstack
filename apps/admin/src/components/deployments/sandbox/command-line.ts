@@ -30,6 +30,13 @@ export interface DraftSearch {
 
 /** The idle time a new sandbox stops after, in minutes. */
 export const DRAFT_AUTO_STOP_MINUTES = 15
+/**
+ * The same time as a retention, in seconds. The gateway has two lifecycles
+ * and each reads one of the two: the reconciler takes the auto-stop interval,
+ * the older reaper ignores it and stops an idle sandbox at its retention.
+ * Sending both is what makes "stops after 15 min idle" true on either.
+ */
+export const DRAFT_IDLE_RETENTION_SECONDS = DRAFT_AUTO_STOP_MINUTES * 60
 
 export const DEFAULT_TEMPLATE = 'ubuntu'
 
@@ -245,6 +252,7 @@ export function createParams(
     ...(opts.diskMb ? { diskMb: opts.diskMb } : {}),
     networkMode: draft.network,
     autoStopInterval: DRAFT_AUTO_STOP_MINUTES,
+    idleRetentionSeconds: DRAFT_IDLE_RETENTION_SECONDS,
     ...(opts.machineClass ? { machineClass: opts.machineClass } : {}),
     ...(opts.requestId ? { requestId: opts.requestId } : {}),
   }
@@ -256,5 +264,5 @@ export function createParams(
  * different values, so every value that is sent is part of this.
  */
 export function draftKey(draft: SandboxDraft, opts: { templateId: string; diskMb?: number; machineClass?: string }): string {
-  return [opts.templateId, draft.cpu, draft.memoryMb, opts.diskMb ?? 0, draft.network, opts.machineClass ?? '', DRAFT_AUTO_STOP_MINUTES].join('|')
+  return [opts.templateId, draft.cpu, draft.memoryMb, opts.diskMb ?? 0, draft.network, opts.machineClass ?? '', DRAFT_AUTO_STOP_MINUTES, DRAFT_IDLE_RETENTION_SECONDS].join('|')
 }

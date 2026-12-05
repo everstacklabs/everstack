@@ -137,9 +137,18 @@ describe('the request', () => {
     expect(draftTemplate({ ...draft, template: 'cobol' }, templates)).toBeUndefined()
   })
 
-  it('sends the same values the line shows, with auto-stop, and no tenant', () => {
+  it('sends the same values the line shows, with the idle stop both ways the gateway reads it, and no tenant', () => {
     const params = createParams(draft, { templateId: template.id })
-    expect(params).toEqual({ templateId: 'tpl_ubuntu', cpuLimit: 1, memoryMb: 1024, networkMode: 'allow', autoStopInterval: 15 })
+    // The reconciler stops at the interval; the older reaper only knows the retention. Both say 15 minutes.
+    expect(params).toEqual({
+      templateId: 'tpl_ubuntu',
+      cpuLimit: 1,
+      memoryMb: 1024,
+      networkMode: 'allow',
+      autoStopInterval: 15,
+      idleRetentionSeconds: 900,
+    })
+    expect(params.idleRetentionSeconds).toBe(params.autoStopInterval! * 60)
     expect(params).not.toHaveProperty('tenantId')
     expect(params).not.toHaveProperty('name')
   })
