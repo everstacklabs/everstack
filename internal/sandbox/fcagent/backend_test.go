@@ -132,3 +132,33 @@ func TestRemoteRecoverySourceIdentity(t *testing.T) {
 		t.Fatal("legacy create must preserve tenant without attesting a run")
 	}
 }
+
+type recordingExecServer struct {
+	fcpb.UnimplementedFirecrackerAgentServer
+	last atomic.Pointer[fcpb.ExecRequest]
+}
+
+func (s *recordingExecServer) Exec(_ context.Context, req *fcpb.ExecRequest) (*fcpb.ExecResult, error) {
+	s.last.Store(req)
+	return &fcpb.ExecResult{}, nil
+}
+
+func (s *recordingExecServer) Status(context.Context, *fcpb.StatusRequest) (*fcpb.SandboxInstance, error) {
+	return &fcpb.SandboxInstance{Id: "sbx-test"}, nil
+}
+
+// Plumbing execs (process sessions, file browser, code search) set
+// SilentLog. Dropping it on the way to the agent put them in the user's
+// Logs tab on every remote Firecracker sandbox.
+func TestExecForwardsSilentLog(t *testing.T) {
+	for _, silent := range []bool{true, false} {
+		server := &recordingExecServer{}
+		backend := startFakeAgent(t, server)
+		if _, err := backend.Exec(context.Background(), "sbx-test", sandbox.ExecRequest{Command: []string{"ls"}, SilentLog: silent}); err != nil {
+			t.Fatal(err)
+		}
+		if got := server.last.Load().GetSilentLog(); got != silent {
+			t.Fatalf("SilentLog forwarded as %v, want %v", got, silent)
+		}
+	}
+}

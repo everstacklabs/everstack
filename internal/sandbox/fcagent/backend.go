@@ -509,6 +509,7 @@ func (b *FCAgentBackend) Exec(ctx context.Context, id string, cmd sandbox.ExecRe
 		WorkDir:   cmd.WorkDir,
 		Env:       cmd.Env,
 		TimeoutMs: int32(cmd.Timeout / time.Millisecond),
+		SilentLog: cmd.SilentLog,
 	})
 	if err != nil {
 		// Do not replay an Exec whose outcome may be ambiguous, but do discard a

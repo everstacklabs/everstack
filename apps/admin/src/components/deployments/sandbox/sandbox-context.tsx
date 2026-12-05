@@ -154,12 +154,11 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId, 
 // ─── Session Picker ──────────────────────────────────────────────────
 
 function formatInstanceLabel(inst: SandboxInstance): string {
-    const name = inst.name?.trim()
-    if (name) {
-        return `${name} (${inst.image})`
-    }
-    const prefix = inst.sessionId.length > 12 ? inst.sessionId.slice(0, 12) + '...' : inst.sessionId
-    return `${prefix} (${inst.image})`
+    const name = inst.name?.trim() ||
+        (inst.sessionId.length > 12 ? inst.sessionId.slice(0, 12) + '...' : inst.sessionId)
+    // Firecracker sandboxes have no image; don't print "(undefined)".
+    const image = inst.image?.trim()
+    return image ? `${name} (${image})` : name
 }
 
 export function SandboxSessionPicker() {
