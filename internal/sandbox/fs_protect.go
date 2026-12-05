@@ -61,7 +61,9 @@ func IsProtectedSandboxPath(p, workDir string) bool {
 		return true
 	}
 	if wd := userWorkDirAnchor(workDir); wd != "" {
-		if p == wd {
+		// The work dir and every folder above it: removing /srv/app takes
+		// a /srv/app/src work dir with it.
+		if p == wd || pathWithin(wd, p) {
 			return true
 		}
 		if pathWithin(p, wd) {
@@ -85,9 +87,11 @@ func IsProtectedSandboxPath(p, workDir string) bool {
 }
 
 // userWorkDirAnchor returns the configured work dir when it is usable as
-// a user tree. A work dir that is "/" or a system tree root would turn
-// the whole OS into user files, so it is ignored (the default rules
-// still apply to it).
+// a user tree. The tenant picks the work dir at create time, so one that
+// sits in the OS (/, /usr/local, /etc/x) would turn system files into
+// user files; those are ignored and the default rules apply. The one
+// system tree that commonly holds apps, /opt, is accepted below its root
+// (/opt/app).
 func userWorkDirAnchor(workDir string) string {
 	wd := strings.TrimSpace(workDir)
 	if wd == "" {
@@ -104,6 +108,9 @@ func userWorkDirAnchor(workDir string) string {
 		if wd == t {
 			return ""
 		}
+		if pathWithin(wd, t) && t != "/opt" {
+			return ""
+		}
 	}
 	return wd
 }
@@ -117,7 +124,6 @@ func pathWithin(p, dir string) bool {
 // CleanSandboxAbsPath validates an in-guest path for a file operation:
 // absolute, no NUL or newline (resolution output is line based), cleaned.
 func CleanSandboxAbsPath(p string) (string, error) {
-	p = strings.TrimSpace(p)
 	if p == "" {
 		return "", fmt.Errorf("path is required")
 	}
@@ -134,8 +140,9 @@ func CleanSandboxAbsPath(p string) (string, error) {
 // is, or resolves to, a protected system path. Each path must already be
 // cleaned and absolute. Symlinks in the parent directories are resolved
 // inside the guest (realpath), so /workspace/link/x with link -> /usr/lib
-// is checked as /usr/lib/x. The final component is not followed: removing
-// or renaming a symlink only touches the link itself.
+// is checked as /usr/lib/x. The final component is not followed: rm
+// removes a symlink itself, and moves run as `mv -T`, which renames onto
+// the destination path instead of following a symlinked folder into it.
 //
 // Fails closed: if the guest cannot resolve the parents, the operation is
 // refused rather than run unchecked.
@@ -155,19 +162,11 @@ func (m *SandboxManager) GuardDestructivePaths(ctx context.Context, inst *Instan
 		return nil
 	}
 
-	argv := append([]string{"realpath", "-m", "--"}, parents...)
-	res, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command:   argv,
-		Timeout:   10 * time.Second,
-		SilentLog: true,
-	})
+	stdout, err := m.resolveGuestPaths(ctx, inst.ID, parents)
 	if err != nil {
-		return fmt.Errorf("could not check the path inside the sandbox: %w", err)
+		return err
 	}
-	if res.ExitCode != 0 {
-		return fmt.Errorf("could not check the path inside the sandbox: %s", strings.TrimSpace(res.Stderr))
-	}
-	lines := strings.Split(strings.TrimRight(res.Stdout, "\n"), "\n")
+	lines := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
 	if len(lines) != len(paths) {
 		return fmt.Errorf("could not check the path inside the sandbox")
 	}
@@ -182,6 +181,33 @@ func (m *SandboxManager) GuardDestructivePaths(ctx context.Context, inst *Instan
 		}
 	}
 	return nil
+}
+
+// resolveGuestPaths prints the canonical form of each dir, one per line.
+// GNU realpath (-m: the dir may not exist yet) first; BusyBox images have
+// neither -m nor "--", so fall back to plain realpath, which needs the
+// dirs to exist. Every path starts with "/", so none can be read as an
+// option even without "--".
+func (m *SandboxManager) resolveGuestPaths(ctx context.Context, sandboxID string, dirs []string) (string, error) {
+	var lastErr string
+	for _, argv := range [][]string{
+		append([]string{"realpath", "-m", "--"}, dirs...),
+		append([]string{"realpath"}, dirs...),
+	} {
+		res, err := m.backend.Exec(ctx, sandboxID, ExecRequest{
+			Command:   argv,
+			Timeout:   10 * time.Second,
+			SilentLog: true,
+		})
+		if err != nil {
+			return "", fmt.Errorf("could not check the path inside the sandbox: %w", err)
+		}
+		if res.ExitCode == 0 {
+			return res.Stdout, nil
+		}
+		lastErr = strings.TrimSpace(res.Stderr)
+	}
+	return "", fmt.Errorf("could not check the path inside the sandbox: %s", lastErr)
 }
 
 func protectedPathError(p string) error {

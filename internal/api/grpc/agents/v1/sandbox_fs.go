@@ -379,18 +379,23 @@ func (s *Server) HandleSandboxFSMove(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "destination: "+err.Error())
 		return
 	}
-	// Moving a system file away deletes it from its place; moving onto one
-	// overwrites it. Both ends are checked.
-	if !s.guardDestructive(w, r, inst, src, dst) {
-		return
-	}
 	sandboxID := inst.ID
+	// Create the destination's folder first so the guard can resolve it on
+	// images whose realpath needs existing dirs (BusyBox). Creating a
+	// folder destroys nothing; fs/mkdir allows the same.
 	if parent := path.Dir(dst); parent != "/" {
 		if !s.fsExec(w, r, sandboxID, "mkdir", "-p", parent) {
 			return
 		}
 	}
-	if !s.fsExec(w, r, sandboxID, "mv", "--", src, dst) {
+	// Moving a system file away deletes it from its place; moving onto one
+	// overwrites it. Both ends are checked.
+	if !s.guardDestructive(w, r, inst, src, dst) {
+		return
+	}
+	// -T: rename onto dst itself, never into a folder (or a symlink to a
+	// folder) that dst names; the guard checked dst, not what it points to.
+	if !s.fsExec(w, r, sandboxID, "mv", "-T", "--", src, dst) {
 		return
 	}
 	writeFSOK(w, map[string]interface{}{"source": src, "destination": dst})

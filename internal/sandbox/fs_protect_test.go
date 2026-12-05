@@ -58,9 +58,17 @@ func TestIsProtectedSandboxPath(t *testing.T) {
 		{"/opt/app", "/opt/app", true},
 		{"/opt/other/x", "/opt/app", true},
 
-		// A work dir of "/" or a system tree root is ignored.
+		// A work dir of "/" or inside the OS is ignored.
 		{"/usr/bin/env", "/usr", true},
 		{"/etc/passwd", "/", true},
+		{"/usr/local/bin/sandbox-agent", "/usr/local", true},
+		{"/etc/app/conf", "/etc/app", true},
+
+		// Folders above the work dir take it with them.
+		{"/srv/app", "/srv/app/src", true},
+		{"/srv/app/src", "/srv/app/src", true},
+		{"/srv/app/src/main.go", "/srv/app/src", false},
+		{"/srv/other", "/srv/app/src", false},
 
 		// Relative paths are never treated as user files.
 		{"etc/passwd", "", true},
@@ -78,7 +86,11 @@ func TestCleanSandboxAbsPath(t *testing.T) {
 			t.Errorf("CleanSandboxAbsPath(%q) accepted, want error", bad)
 		}
 	}
-	got, err := CleanSandboxAbsPath(" /workspace/./a/../b ")
+	// No trimming: a trailing space names a different file.
+	if got, err := CleanSandboxAbsPath("/workspace/a "); err != nil || got != "/workspace/a " {
+		t.Fatalf("CleanSandboxAbsPath kept-space = %q, %v", got, err)
+	}
+	got, err := CleanSandboxAbsPath("/workspace/./a/../b")
 	if err != nil || got != "/workspace/b" {
 		t.Fatalf("CleanSandboxAbsPath = %q, %v", got, err)
 	}
@@ -90,16 +102,24 @@ type realpathBackend struct {
 	Backend
 	links     map[string]string
 	failRP    bool
+	busybox   bool // no `realpath -m` / "--", plain realpath only
 	execCalls [][]string
 }
 
 func (b *realpathBackend) Exec(_ context.Context, _ string, req ExecRequest) (*ExecResult, error) {
-	if len(req.Command) >= 3 && req.Command[0] == "realpath" {
+	if len(req.Command) >= 1 && req.Command[0] == "realpath" {
 		if b.failRP {
 			return &ExecResult{ExitCode: 1, Stderr: "realpath: not found"}, nil
 		}
+		args := req.Command[1:]
+		if len(args) >= 2 && args[0] == "-m" && args[1] == "--" {
+			if b.busybox {
+				return &ExecResult{ExitCode: 1, Stderr: "realpath: -m: No such file or directory"}, nil
+			}
+			args = args[2:]
+		}
 		var out []string
-		for _, d := range req.Command[3:] {
+		for _, d := range args {
 			out = append(out, b.resolve(d))
 		}
 		return &ExecResult{Stdout: strings.Join(out, "\n") + "\n"}, nil
@@ -201,7 +221,7 @@ func TestSessionFileHelpersGuardAndSeparateOptions(t *testing.T) {
 	}
 	want := [][]string{
 		{"rm", "-f", "--", "/workspace/a.txt"},
-		{"mv", "--", "/workspace/a", "/workspace/b"},
+		{"mv", "-T", "--", "/workspace/a", "/workspace/b"},
 	}
 	if len(b.execCalls) != len(want) {
 		t.Fatalf("exec calls: %v", b.execCalls)
@@ -210,5 +230,17 @@ func TestSessionFileHelpersGuardAndSeparateOptions(t *testing.T) {
 		if strings.Join(b.execCalls[i], " ") != strings.Join(want[i], " ") {
 			t.Errorf("exec %d = %v, want %v", i, b.execCalls[i], want[i])
 		}
+	}
+}
+
+func TestGuardFallsBackToPlainRealpath(t *testing.T) {
+	ctx := context.Background()
+	b := &realpathBackend{busybox: true, links: map[string]string{"/workspace/link": "/usr/lib"}}
+	m, inst := newGuardManager(b)
+	if err := m.GuardDestructivePaths(ctx, inst, "/workspace/a.txt"); err != nil {
+		t.Fatalf("BusyBox user file refused: %v", err)
+	}
+	if err := m.GuardDestructivePaths(ctx, inst, "/workspace/link/libc.so.6"); !errors.Is(err, ErrProtectedPath) {
+		t.Fatalf("BusyBox symlink escape: got %v, want ErrProtectedPath", err)
 	}
 }

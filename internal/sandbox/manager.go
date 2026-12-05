@@ -5126,7 +5126,9 @@ func (m *SandboxManager) MoveFile(ctx context.Context, sessionID, src, dest stri
 		return err
 	}
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: []string{"mv", "--", guarded[0], guarded[1]},
+		// -T: rename onto the destination path, never into a folder it
+		// names (or a symlink to one), which the guard did not check.
+		Command: []string{"mv", "-T", "--", guarded[0], guarded[1]},
 		Timeout: 30 * time.Second,
 	})
 	if err != nil {
