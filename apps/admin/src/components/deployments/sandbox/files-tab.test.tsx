@@ -25,6 +25,7 @@ vi.mock('./sandbox-context', () => ({
 }))
 vi.mock('@tanstack/react-router', () => ({ useBlocker: () => ({ status: 'idle', proceed: vi.fn(), reset: vi.fn() }) }))
 vi.mock('./file-editor', () => ({
+  preloadFileEditor: () => undefined,
   FileEditor: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
     <textarea aria-label="File contents" value={value} onChange={(e) => onChange(e.target.value)} />
   ),

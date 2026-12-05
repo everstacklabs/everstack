@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
 import { CONSOLE_META, CONSOLE_SECONDARY, ConsoleConfirm, ConsolePanelHeader } from './console-panel'
-import { FileEditor } from './file-editor'
+import { FileEditor, preloadFileEditor } from './file-editor'
 import {
     listSandboxFs,
     readSandboxText,
@@ -66,6 +66,7 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
     const { instances, activeSandboxId } = useSandboxContext()
     const inst = instances.find((i) => i.id === activeSandboxId)
     const running = inst ? isSandboxRunning(inst) : false
+    useEffect(preloadFileEditor, [])
 
     const [path, setPath] = useState(initialPath)
     const [selected, selectFile] = useState<SandboxFsEntry>()
