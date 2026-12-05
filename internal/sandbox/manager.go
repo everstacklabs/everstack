@@ -4596,7 +4596,15 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 	//   https://<code>-<port>.evs.run
 	// Legacy fallback (sbx-<last9>-<port>) covers rows that predate the
 	// short_code column until the backfill runs.
-	subdomain := previewurl.Subdomain(inst.ID, inst.ShortCode, port)
+	shortCode := inst.ShortCode
+	if shortCode == "" && m.db != nil {
+		// The in-memory instance can lack the short code (e.g. registered
+		// before it was assigned); the row is authoritative. Without this the
+		// port is stored as sbx-<id>-<port> while preview URLs are issued as
+		// <short_code>-<port>, and the proxy answers "port mapping not found".
+		_ = m.db.GetContext(ctx, &shortCode, `SELECT COALESCE(short_code, '') FROM sandbox_instances WHERE id = $1`, inst.ID)
+	}
+	subdomain := previewurl.Subdomain(inst.ID, shortCode, port)
 
 	backendTarget := fmt.Sprintf("localhost:%d", hostPort)
 	if targeter, ok := m.backend.(BackendTargeter); ok {
@@ -4942,6 +4950,23 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 		return nil, fmt.Errorf("port mapping not found for subdomain %s: %w", subdomain, err)
 	}
 	return &mapping, nil
+}
+
+// ActivePortSubdomain returns the hostname label an active mapping for
+// sandboxID:port was registered under, or "" when there is none. Preview
+// URLs use it so they match what the proxy looks up: a port exposed while
+// the instance had no short code is stored as sbx-<id>-<port>, not
+// <short_code>-<port>. Read-only; never auto-exposes.
+func (m *SandboxManager) ActivePortSubdomain(ctx context.Context, sandboxID string, port int) string {
+	if m == nil || m.db == nil {
+		return ""
+	}
+	var subdomain string
+	const q = `SELECT subdomain FROM sandbox_ports WHERE sandbox_id = $1 AND port = $2 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
+	if err := m.db.GetContext(ctx, &subdomain, q, sandboxID, port); err != nil {
+		return ""
+	}
+	return subdomain
 }
 
 // LookupPortMappingByPort resolves a sandbox ID + port number to an active port mapping.
