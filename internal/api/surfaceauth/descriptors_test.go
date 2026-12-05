@@ -22,7 +22,6 @@ import (
 	_ "github.com/everstacklabs/everstack/pkg/grpc/everstack/mcp/v1"
 	_ "github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1"
 	_ "github.com/everstacklabs/everstack/pkg/grpc/everstack/modelmetrics/v1"
-	_ "github.com/everstacklabs/everstack/pkg/grpc/everstack/moderation/v1"
 	_ "github.com/everstacklabs/everstack/pkg/grpc/everstack/onboarding/v1"
 	_ "github.com/everstacklabs/everstack/pkg/grpc/everstack/openai_agents/v1"
 	_ "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1"
