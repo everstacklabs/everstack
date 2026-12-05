@@ -3,7 +3,7 @@ import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { Copy, MoreHorizontal, Plus } from 'lucide-react'
 import {
-    useDeleteCron, useDeleteWebhook, useGatewayStatus, useRunCronNow, useSandboxCrons, useSandboxWebhooks, useUpdateCron,
+    useDeleteCron, useDeleteWebhook, useRunCronNow, useSandboxCrons, useSandboxWebhooks, useUpdateCron,
 } from '@/hooks/deployments/use-sandbox'
 import type { SandboxCron, SandboxWebhookDef } from '@/server/sandbox'
 import { QUIET_ICON_BUTTON } from '@/components/layout/shell/toolbar-controls'
@@ -35,7 +35,8 @@ export function ActivityView() {
 
     const cronList = crons.data?.crons ?? []
     const webhookList = webhooks.data?.webhooks ?? []
-    const nothingScheduled = !crons.isLoading && !webhooks.isLoading && cronList.length === 0 && webhookList.length === 0
+    const nothingScheduled = !crons.isLoading && !webhooks.isLoading && !crons.error && !webhooks.error
+        && cronList.length === 0 && webhookList.length === 0
     const nextCron = cronList
         .filter((c) => c.enabled && c.nextRunAt)
         .sort((a, b) => Date.parse(a.nextRunAt!) - Date.parse(b.nextRunAt!))[0]
@@ -46,6 +47,11 @@ export function ActivityView() {
                 <div className="min-h-0 flex-1 overflow-auto">
                     {instance && <OwnerLine instance={instance} />}
 
+                    {(crons.error || webhooks.error) && (
+                        <p className="border-b border-[var(--es-edge)] px-4 py-2.5 text-[13px] text-danger">
+                            Couldn’t load this sandbox’s {crons.error && webhooks.error ? 'crons and webhooks' : crons.error ? 'crons' : 'webhooks'}. Reload to try again.
+                        </p>
+                    )}
                     {nothingScheduled ? (
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--es-edge)] px-4 py-3 text-[13px] text-brand-main-400">
                             <span>Nothing runs on this sandbox on a schedule or when called.</span>
@@ -71,7 +77,7 @@ export function ActivityView() {
                             {webhookList.length > 0 && (
                                 <Section
                                     title="When called"
-                                    columns={['Address', 'Runs', 'Calls', 'Last']}
+                                    columns={['Path', 'Runs', 'Calls', 'Last']}
                                     addLabel="New webhook"
                                     onAdd={() => setNewWebhook(true)}
                                 >
@@ -106,7 +112,6 @@ export function ActivityView() {
                         </span>
                     )}
                     <span className="flex-1" />
-                    {activity.isLive && <span className="size-1.5 rounded-full bg-success-solid" aria-label="Live" />}
                     <Count n={activity.total} one="event" many="events" />
                     <span className="hidden sm:inline">since it was created</span>
                 </div>
@@ -211,21 +216,21 @@ function CronRow({ cron }: { cron: SandboxCron }) {
 
 function WebhookRow({ webhook }: { webhook: SandboxWebhookDef }) {
     const remove = useDeleteWebhook()
-    const url = useWebhookUrl(webhook.path)
+    const url = `/wh/${webhook.path}`
     const failedCalls = webhook.errorCount
     const calls = `${webhook.triggerCount}, ${failedCalls === 0 ? 'none failed' : `${failedCalls} failed`}`
 
     const copy = () => {
         navigator.clipboard.writeText(url).then(
-            () => toast.success('Webhook address copied'),
-            () => toast.error('Couldn’t copy the address'),
+            () => toast.success('Webhook path copied'),
+            () => toast.error('Couldn’t copy the path'),
         )
     }
 
     return (
         <li className={`${ROW} min-h-11 border-b border-[var(--es-edge)] py-2 ${webhook.enabled ? '' : 'opacity-60'}`}>
             <span className="truncate font-mono text-[13px] font-semibold text-brand-main-50">{webhook.name}</span>
-            <span className="min-w-0 truncate font-mono text-xs text-brand-main-200" title={url}>{url.replace(/^https?:\/\//, '')}</span>
+            <span className="min-w-0 truncate font-mono text-xs text-brand-main-200" title={`POST to ${url} on your sandbox gateway`}>{url}</span>
             <span className={`${WIDE} truncate font-mono text-xs text-brand-main-300`} title={webhook.command}>{webhook.command}</span>
             <span className={`${WIDE} text-[13px] ${failedCalls > 0 ? 'text-danger' : 'text-brand-main-100'}`}>{calls}</span>
             <span className={`${WIDE} truncate text-[13px] ${webhook.lastError ? 'text-danger' : 'text-brand-main-100'}`} title={webhook.lastError || undefined}>
@@ -234,8 +239,8 @@ function WebhookRow({ webhook }: { webhook: SandboxWebhookDef }) {
                     : 'Not called yet'}
             </span>
             <span className="flex items-center justify-end gap-1">
-                <Tooltip content="Copy address">
-                    <button type="button" aria-label={`Copy address of ${webhook.name}`} onClick={copy} className={QUIET_ICON_BUTTON}>
+                <Tooltip content="Copy path">
+                    <button type="button" aria-label={`Copy path of ${webhook.name}`} onClick={copy} className={QUIET_ICON_BUTTON}>
                         <Copy className="size-3.5" />
                     </button>
                 </Tooltip>
@@ -269,13 +274,6 @@ function RowMenu({ label, children }: { label: string; children: ReactNode }) {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────
-
-// Webhooks are served by the sandbox gateway on its base domain at /wh/<path>.
-function useWebhookUrl(path: string): string {
-    const { data: gateway } = useGatewayStatus()
-    if (gateway?.baseDomain) return `${gateway.tlsEnabled ? 'https' : 'http'}://${gateway.baseDomain}/wh/${path}`
-    return `${window.location.origin}/wh/${path}`
-}
 
 function Count({ n, one, many }: { n: number; one: string; many: string }) {
     return (

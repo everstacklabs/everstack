@@ -1,14 +1,13 @@
-import { useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import {
     Check, Clock, FileText, GitBranch, Globe, Play, Power, SquareTerminal, Terminal, TriangleAlert, Webhook,
     type LucideIcon,
 } from 'lucide-react'
 import { useSandboxEvents } from '@/hooks/deployments/use-sandbox'
-import { normalizeEvent, useSandboxEventsStream, type SandboxEvent } from './events-tab'
+import { normalizeEvent, type SandboxEvent } from './events-tab'
 
 // "What happened": the sandbox's events, newest first. History comes from
-// the list endpoint (which also gives the all-time count); new events arrive
-// over the SSE stream and merge in by id.
+// the list endpoint, which also gives the all-time count.
 
 const HISTORY_LIMIT = 200
 
@@ -54,9 +53,12 @@ function iconFor(type: string): LucideIcon {
     return Play
 }
 
+// Cron and webhook runs record failure in `error` and metadata.status, not
+// in the message ("Cron 'x' executed").
 export function isFailure(event: SandboxEvent): boolean {
-    const meta = event.metadata as { error?: unknown } | undefined
-    return event.type === 'error' || event.type.endsWith('.fail') || !!meta?.error || /failed/i.test(event.message)
+    const meta = event.metadata as { error?: unknown; status?: unknown } | undefined
+    return event.type === 'error' || event.type.endsWith('.fail') || !!event.error || !!meta?.error
+        || meta?.status === 'failed' || /failed/i.test(event.message)
 }
 
 function toneFor(event: SandboxEvent): Tone {
@@ -86,41 +88,20 @@ function formatTime(ts: string): string {
     return sameDay ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`
 }
 
+// History polls every 5 s, which keeps the list live. The SSE stream is not
+// used here: it replays the sandbox's whole history from the oldest event
+// before reaching new ones, which on a busy sandbox is far more than a page.
 export function useActivityEvents(sandboxId: string | undefined) {
     const history = useSandboxEvents(sandboxId, { limit: HISTORY_LIMIT })
-    const stream = useSandboxEventsStream(sandboxId)
-    const { start, stop } = stream
-    useEffect(() => {
-        if (sandboxId) start()
-        return () => stop()
-    }, [sandboxId, start, stop])
-
-    // The stream replays the sandbox's oldest events before it reaches new
-    // ones, so only events at or after the newest fetched one are taken from
-    // it; the list (polled) covers everything older.
-    const fresh = useMemo(() => {
-        const fetched = history.data?.events
-        if (!fetched) return []
-        const ids = new Set(fetched.map((e) => e.id))
-        const newest = Math.max(0, ...fetched.map((e) => Date.parse(e.createdAt) || 0))
-        return stream.events.filter((e) => !ids.has(e.id) && Date.parse(e.timestamp) >= newest)
-    }, [history.data, stream.events])
-
     const events = useMemo(() => {
-        const byId = new Map<string, SandboxEvent>()
-        const add = (e: SandboxEvent | null) => {
-            if (e && e.type !== 'usage.metered') byId.set(e.id || `${e.timestamp}-${e.type}`, e)
+        const out: SandboxEvent[] = []
+        for (const raw of history.data?.events ?? []) {
+            const e = normalizeEvent(raw as unknown as Record<string, unknown>)
+            if (e && e.type !== 'usage.metered') out.push(e)
         }
-        for (const raw of history.data?.events ?? []) add(normalizeEvent(raw as unknown as Record<string, unknown>))
-        for (const e of fresh) add(e)
-        return Array.from(byId.values()).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
-    }, [history.data, fresh])
-
-    // The list's total counts everything stored; fresh streamed events are
-    // newer than the last fetch and not in it yet.
-    const total = history.data ? history.data.totalCount + fresh.length : events.length
-
-    return { events, total, isLoading: history.isLoading, error: history.error, isLive: stream.isStreaming }
+        return out.sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp))
+    }, [history.data])
+    return { events, total: history.data?.totalCount ?? events.length, isLoading: history.isLoading, error: history.error }
 }
 
 export function EventsList({ events, isLoading, error }: {
@@ -165,7 +146,7 @@ function EventRow({ event, longest }: { event: SandboxEvent; longest: number }) 
     const width = ms > 0 && longest > 0 ? Math.max(4, Math.round((ms / longest) * 120)) : 0
     const failed = toneFor(event) === 'bad'
     const meta = event.metadata as { error?: unknown } | undefined
-    const detail = typeof meta?.error === 'string' ? meta.error : undefined
+    const detail = event.error || (typeof meta?.error === 'string' ? meta.error : undefined)
 
     return (
         <li className="grid min-h-9 grid-cols-[24px_minmax(0,1fr)_72px] items-center gap-x-3 border-b border-[var(--es-edge)] px-4 py-1.5 sm:grid-cols-[24px_minmax(0,1fr)_160px_110px]">

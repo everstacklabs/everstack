@@ -8,7 +8,6 @@ const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString()
 
 const state: Record<string, any> = {}
 const runNow = vi.fn()
-const streamStart = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({
     Link: ({ children, params, search, to, ...rest }: any) => {
@@ -23,19 +22,14 @@ vi.mock('./create-webhook-dialog', () => ({ CreateWebhookDialog: ({ open }: any)
 vi.mock('@/hooks/deployments/use-sandbox', () => {
     const mutation = () => ({ mutate: vi.fn(), isPending: false })
     return {
-        useSandboxCrons: () => ({ data: { crons: state.crons }, isLoading: false }),
-        useSandboxWebhooks: () => ({ data: { webhooks: state.webhooks }, isLoading: false }),
+        useSandboxCrons: () => ({ data: { crons: state.crons }, isLoading: false, error: state.cronError ?? null }),
+        useSandboxWebhooks: () => ({ data: { webhooks: state.webhooks }, isLoading: false, error: null }),
         useRunCronNow: () => ({ mutate: runNow, isPending: false }),
         useUpdateCron: mutation,
         useDeleteCron: mutation,
         useDeleteWebhook: mutation,
-        useGatewayStatus: () => ({ data: { baseDomain: 'evs.run', tlsEnabled: true } }),
         useSandboxEvents: () => ({ data: { events: state.events, totalCount: state.total }, isLoading: false, error: null }),
     }
-})
-vi.mock('./events-tab', async () => {
-    const real = await vi.importActual<typeof import('./events-tab')>('./events-tab')
-    return { normalizeEvent: real.normalizeEvent, useSandboxEventsStream: () => ({ events: state.streamed, isStreaming: true, start: streamStart, stop: vi.fn() }) }
 })
 vi.mock('@/hooks/deployments/use-agents', () => ({
     useAgent: (id: string) => ({ data: id ? { name: 'code-reviewer' } : undefined, isError: false }),
@@ -62,7 +56,7 @@ beforeEach(() => {
         { id: '1', eventType: 'git.clone', message: 'Git clone completed', durationMs: 3400, createdAt: iso(-50_000) },
     ]
     state.total = 142
-    state.streamed = []
+    state.cronError = null
     runNow.mockClear()
 })
 afterEach(cleanup)
@@ -99,14 +93,14 @@ describe('ActivityView', () => {
         expect(runNow).toHaveBeenCalledWith('c1', expect.anything())
     })
 
-    it('shows the full webhook address and copies it', async () => {
+    it('shows the webhook path and copies it', async () => {
         const writeText = vi.fn().mockResolvedValue(undefined)
         Object.assign(navigator, { clipboard: { writeText } })
         render(<ActivityView />)
-        expect(text()).toContain('evs.run/wh/p3n8/review-pr')
+        expect(text()).toContain('/wh/p3n8/review-pr')
         expect(text()).toContain('23, none failed')
-        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy address of review-pr' })) })
-        expect(writeText).toHaveBeenCalledWith('https://evs.run/wh/p3n8/review-pr')
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy path of review-pr' })) })
+        expect(writeText).toHaveBeenCalledWith('/wh/p3n8/review-pr')
     })
 
     it('lists events newest first with durations, and counts in the footer', () => {
@@ -121,16 +115,21 @@ describe('ActivityView', () => {
         expect(text()).toContain('142 events')
     })
 
-    it('takes only streamed events newer than the list, so a replayed backlog is not merged', () => {
-        state.streamed = [
-            { id: '0', type: 'created', message: 'Sandbox created', timestamp: iso(-9_000_000) },
-            { id: '3', type: 'file.write', message: 'File written', timestamp: iso(-1_000) },
-        ]
+    it('marks a failed cron run as failed and shows why', () => {
+        state.events = [{ id: '5', eventType: 'cron.trigger', message: "Cron 'prune-cache' executed", error: 'exit status 1', metadata: { status: 'failed' }, createdAt: iso(-1_000) }]
         render(<ActivityView />)
-        const rows = Array.from(document.querySelectorAll('ol li')).map((li) => li.textContent ?? '')
-        expect(rows).toHaveLength(3)
-        expect(rows[0]).toContain('File written')
-        expect(text()).toContain('143 events')
+        const row = document.querySelector('ol li')!
+        expect(row.textContent).toContain('exit status 1')
+        expect(row.querySelector('span.block.text-danger')?.textContent).toBe("Cron 'prune-cache' executed")
+    })
+
+    it('does not claim nothing is scheduled when crons fail to load', () => {
+        state.crons = []
+        state.webhooks = []
+        state.cronError = new Error('boom')
+        render(<ActivityView />)
+        expect(text()).not.toContain('Nothing runs on this sandbox')
+        expect(text()).toContain('Couldn’t load this sandbox’s crons')
     })
 
     it('offers to add a cron or webhook when nothing is scheduled', () => {

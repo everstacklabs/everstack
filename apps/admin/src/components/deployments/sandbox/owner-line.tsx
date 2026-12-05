@@ -40,11 +40,22 @@ export function OwnerLine({ instance }: { instance: SandboxInstance }) {
                 Agent run
             </span>
             <span>An agent started this sandbox for one of its runs.</span>
-            <Link to="/observability/traces" search={{ sessionId: instance.sessionId }} className={LINK}>
+            <Link
+                to="/observability/traces"
+                search={{ sessionId: instance.sessionId, live: 'false', range: 'custom', from: runWindowStart(instance), to: new Date().toISOString() }}
+                className={LINK}
+            >
                 View the run’s traces
             </Link>
         </Band>
     )
+}
+
+// The traces page defaults to the last 15 live minutes; pin the window to
+// the sandbox's life (from a minute before it was created) so older runs show.
+function runWindowStart(instance: SandboxInstance): string {
+    const created = Date.parse(instance.createdAt)
+    return new Date((Number.isNaN(created) ? Date.now() - 86_400_000 : created) - 60_000).toISOString()
 }
 
 function Band({ children }: { children: ReactNode }) {

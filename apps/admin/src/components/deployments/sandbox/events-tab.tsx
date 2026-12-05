@@ -15,6 +15,7 @@ export interface SandboxEvent {
     message: string
     metadata?: Record<string, unknown>
     durationMs?: number
+    error?: string
     timestamp: string
 }
 
@@ -38,6 +39,7 @@ export function normalizeEvent(raw: Record<string, unknown>): SandboxEvent | nul
         message: (raw.message ?? '') as string,
         metadata: (raw.metadata ?? undefined) as Record<string, unknown> | undefined,
         durationMs: (raw.duration_ms ?? raw.durationMs ?? undefined) as number | undefined,
+        error: (raw.error || undefined) as string | undefined,
         timestamp: timestamp ?? '',
     }
 }
