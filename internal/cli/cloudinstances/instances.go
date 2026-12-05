@@ -95,7 +95,9 @@ func promptForInstance(in io.Reader, out io.Writer, instances []*controlplanev1.
 func (c *Catalog) Whoami(ctx context.Context, instance *controlplanev1.GatewayInstance) (*client.WhoamiResult, error) {
 	gateway, err := url.Parse(instance.GetGatewayUrl())
 	if err != nil || gateway.Hostname() == "" || gateway.User != nil ||
-		(gateway.Scheme != "https" && gateway.Scheme != "http") {
+		(gateway.Scheme != "https" && !(gateway.Scheme == "http" && isLoopback(gateway.Hostname()))) {
+		// The organization token goes to this URL: only over TLS, except to
+		// a local development gateway.
 		return nil, fmt.Errorf("invalid gateway URL for instance %q", instance.GetSlug())
 	}
 	cloud, err := url.Parse(c.cloudURL)
@@ -108,6 +110,14 @@ func (c *Catalog) Whoami(ctx context.Context, instance *controlplanev1.GatewayIn
 		return nil, fmt.Errorf("validate instance %q: %w", instance.GetSlug(), err)
 	}
 	return who, nil
+}
+
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func authority(endpoint *url.URL) string {
