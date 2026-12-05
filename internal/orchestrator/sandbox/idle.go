@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -51,7 +52,7 @@ func NewIdleChecker(db *sqlx.DB, repo *Repository) *IdleChecker {
 		repo:               repo,
 		leaderKey:          "sandbox-idle-checker",
 		Interval:           15 * time.Second,
-		DefaultIdleMinutes: 15,
+		DefaultIdleMinutes: sandbox.DefaultAutoStopMinutes,
 	}
 }
 

@@ -4398,7 +4398,7 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 				continue
 			}
 
-			tier := "free" // dev mode default: 30s idle-to-sleep
+			tier := "free"
 			if m.trooperLimitResolver != nil {
 				tier = m.trooperLimitResolver.ResolvePlanTier(inst.Config.TenantID)
 			}
