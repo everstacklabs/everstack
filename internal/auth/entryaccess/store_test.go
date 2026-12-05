@@ -171,6 +171,7 @@ func TestUnresolvedCloudIdentityDeniesAndWarnsOnce(t *testing.T) {
 func TestShadowUnresolvedIdentityLogsOnce(t *testing.T) {
 	db, m := mockStore(t)
 	c := newChecker()
+	withList(t, c, db, listOf(nil))
 	logs := 0
 	c.warn = func(string, ...any) { logs++ }
 	target := Target{OrganizationID: testOrg, InstanceID: "instance"}
@@ -207,10 +208,9 @@ func TestSSHProxyPolicyPoolContract(t *testing.T) {
 		t.Fatal("missing managed policy admitted a human")
 	}
 	t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
-	if !c.allowed(context.Background(), nil, testUser, target, "ssh_user_key", modeFromEnv()) {
-		t.Fatal("shadow changed admission")
+	if d := c.evaluate(context.Background(), nil, testUser, target, "ssh_user_key", Shadow, false, nil, false); d.admit || !d.unavailable {
+		t.Fatal("managed SSH admitted without an organization policy")
 	}
-	c.allowed(context.Background(), nil, testUser, target, "ssh_user_key", Enforce) // join detached shadow work
 	if logs != 1 {
 		t.Fatalf("missing-pool warnings=%d, want one", logs)
 	}

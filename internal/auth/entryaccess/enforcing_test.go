@@ -66,13 +66,14 @@ func TestListedOrganizationIsEnforcedWithoutAnyRead(t *testing.T) {
 		{name: "listed instance under another organization id", target: Target{OrganizationID: "another-org", InstanceID: listedInstance}, wantOrg: "another-org"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Baseline: without the list this is the cold window.
+			// Before the first list succeeds, an unresolved policy is an outage.
 			c, db, _, modeReads := modeChecker(excludedMember, failing)
 			if tc.saturated {
 				c.modeLoads = maxModeLoads
 			}
-			if got := c.effectiveMode(context.Background(), db, tc.target, Shadow); got != Shadow {
-				t.Fatalf("baseline mode = %s: the test no longer reproduces the cold window", got)
+			d := c.evaluate(context.Background(), db, "user", tc.target, "cookie", Shadow, false, nil, false).decision("user")
+			if d.Allowed || !d.Unavailable || d.Mode != Enforce {
+				t.Fatalf("cold policy lookup = %+v", d)
 			}
 
 			c, db, _, modeReads = modeChecker(excludedMember, failing)
@@ -85,7 +86,7 @@ func TestListedOrganizationIsEnforcedWithoutAnyRead(t *testing.T) {
 					t.Fatalf("listed organization mode = %s", got)
 				}
 			}
-			d := c.evaluate(context.Background(), db, "user", tc.target, "path", Shadow, false, nil, false).decision("user")
+			d = c.evaluate(context.Background(), db, "user", tc.target, "path", Shadow, false, nil, false).decision("user")
 			if d.Allowed || !d.Enforcing() || !d.Known || d.Unavailable || d.OrgID == "" {
 				t.Fatalf("refused person on a listed organization: %+v", d)
 			}

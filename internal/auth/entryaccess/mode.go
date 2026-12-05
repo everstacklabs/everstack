@@ -154,9 +154,21 @@ type scope struct {
 // cannot deny anyone while no organization enforces.
 func (c *checker) resolveMode(ctx context.Context, db *sqlx.DB, target Target, resolver targetResolver, useResolver bool, floor Mode) scope {
 	known := scope{mode: floor, organizationID: target.OrganizationID, instanceID: target.InstanceID}
-	if floor != Shadow || db == nil {
+	if floor != Shadow {
 		return known
 	}
+	// A failed first list refresh cannot establish that this pool serves
+	// only shadow organizations. A successful target lookup can still settle
+	// the request. Without either answer, return a retryable outage.
+	unavailable := scope{mode: Enforce, undetermined: true, organizationID: target.OrganizationID, instanceID: target.InstanceID}
+	if db == nil {
+		if Managed(ctx) {
+			return unavailable
+		}
+		return known
+	}
+	list := c.enforcingFor(db)
+	listLoaded := list != nil && list.loaded
 	// One budget covers the host lookup and the organization read.
 	timer := time.NewTimer(c.modeBudget)
 	defer timer.Stop()
@@ -166,7 +178,7 @@ func (c *checker) resolveMode(ctx context.Context, db *sqlx.DB, target Target, r
 		case hostNone:
 			return known // No instance, so no organization to ask about.
 		case hostUndetermined:
-			if c.anyEnforcing() {
+			if !listLoaded || c.anyEnforcing() {
 				// Admitting at the floor here would let a caller who keeps
 				// host lookups busy or slow stay in shadow on an enforcing
 				// organization's instance. While nobody enforces, nothing
@@ -186,6 +198,9 @@ func (c *checker) resolveMode(ctx context.Context, db *sqlx.DB, target Target, r
 	}
 	key := modeKey{db: db, target: target}
 	apply := func(e modeEntry) scope {
+		if !listLoaded && e.mode != Enforce && !c.now().Before(e.expires) {
+			return unavailable
+		}
 		s := scope{mode: strongest(floor, e.mode), organizationID: e.organizationID, instanceID: e.instanceID}
 		if s.organizationID == "" {
 			s.organizationID = target.OrganizationID
@@ -205,6 +220,9 @@ func (c *checker) resolveMode(ctx context.Context, db *sqlx.DB, target Target, r
 	}
 	// From here the entry, if any, is stale: usable only as a last known value.
 	fallback := known
+	if !listLoaded {
+		fallback = unavailable
+	}
 	if cached {
 		fallback = apply(entry)
 	}
@@ -250,7 +268,9 @@ func (c *checker) runModeLoad(ctx context.Context, key modeKey, flight *modeFlig
 	if err != nil {
 		entry.mode = ""
 	}
-	entry.expires = started.Add(sessionlive.MaxCacheTTL)
+	if err == nil {
+		entry.expires = started.Add(sessionlive.MaxCacheTTL)
+	}
 
 	c.mu.Lock()
 	switch {

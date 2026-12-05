@@ -213,5 +213,5 @@ func (c *checker) noteAlarm(db *sqlx.DB, kind string) {
 	}
 	c.modeNotes[key] = now.Add(modeNotePeriod)
 	c.mu.Unlock()
-	c.alarm("access entry: enforcing organizations not loaded; an enforcing organization may run in shadow on a cold cache", "kind", kind)
+	c.alarm("access entry: enforcing organizations not loaded; requests without a resolved policy will be unavailable", "kind", kind)
 }

@@ -255,7 +255,7 @@ func TestUnresolvableColdHostIsUnavailableOnlyWhenSomeoneEnforces(t *testing.T) 
 		wantAdmit bool
 		wantMode  Mode
 	}{
-		{name: "list never loaded", wantAdmit: true, wantMode: Shadow},
+		{name: "list never loaded", wantAdmit: false, wantMode: Enforce},
 		{name: "nobody enforces", loaded: true, wantAdmit: true, wantMode: Shadow},
 		{name: "another organization enforces", loaded: true, enforcing: []string{"some-org"}, wantAdmit: false, wantMode: Enforce},
 	} {
