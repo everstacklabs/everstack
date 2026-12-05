@@ -195,6 +195,15 @@ describe('SandboxCreatePage', () => {
     expect(navigate).toHaveBeenCalledWith({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: 'sbx_123' }, replace: true })
   })
 
+  it('can be pressed again after a start that failed', () => {
+    render(<SandboxCreatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start bold-bee-2' }))
+    const { onError } = mutate.mock.calls[0]![1] as { onError: (error: Error) => void }
+    onError(new Error('The gateway is restarting'))
+    fireEvent.click(screen.getByRole('button', { name: 'Start bold-bee-2' }))
+    expect(mutate).toHaveBeenCalledTimes(2)
+  })
+
   it('copies another sandbox: its image, its name, its settings', () => {
     state.source = {
       id: 'sbx_keen',
@@ -206,6 +215,8 @@ describe('SandboxCreatePage', () => {
     render(<SandboxCreatePage recreateFromSandboxId="sbx_keen" />)
     expect(screen.getByRole('heading', { name: 'Recreate keen-owl' })).toBeTruthy()
     expect(screen.getByText('keen-owl stays as it is')).toBeTruthy()
+    // The name has a space in it, so the way in over SSH quotes it too.
+    expect(screen.getByText("evs sandbox ssh 'keen-owl (edited)'")).toBeTruthy()
     expect(code().textContent).toContain(`--name 'keen-owl (edited)' --image ghcr.io/acme/app:1.4 --cpu 2 --memory-mb 2048 --disk-mb 20480 --network-mode deny`)
     expect(code().textContent).toContain('--git-repo-url acme/storefront --git-branch main --ssh-enabled')
     expect(screen.getByText('medium')).toBeTruthy()

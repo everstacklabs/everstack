@@ -42,6 +42,7 @@ import {
   priceWords,
   recreateForm,
   resolveTemplates,
+  shellWord,
   sizeId,
   startBlocker,
   validMounts,
