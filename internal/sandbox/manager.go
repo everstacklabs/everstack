@@ -1533,6 +1533,9 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if ok && instanceID != "" && !matchesSandboxOwner(inst, tenantID, instanceID) {
 		return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
 	}
+	if ok && ownedByAnotherTenant(inst, tenantID) {
+		return nil, ErrSessionOwnedElsewhere
+	}
 
 	if ok && inst.Status == StatusRunning {
 		// If config now requires a git repo but the running sandbox lacks one,
@@ -1575,6 +1578,12 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		if instanceID != "" && !matchesSandboxOwner(inst, tenantID, instanceID) {
 			m.mu.Unlock()
 			return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
+		}
+		// Checked again under the write lock: below, an existing entry is
+		// destroyed to make room, and it must be the caller's to destroy.
+		if ownedByAnotherTenant(inst, tenantID) {
+			m.mu.Unlock()
+			return nil, ErrSessionOwnedElsewhere
 		}
 		if inst.Status == StatusRunning {
 			needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
@@ -5026,18 +5035,25 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 	if err := ValidateUserSandboxIdentity(sessionID, ""); err != nil {
 		return nil, err
 	}
-	m.mu.RLock()
+	// Ownership comes first. A job must not keep another tenant's sandbox
+	// warm, refresh its idle clock, or destroy and recreate it as its own.
+	if err := m.SessionUsableByTenant(ctx, sessionID, tenantID); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
 	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	if ok && ownedByAnotherTenant(inst, tenantID) {
+		m.mu.Unlock()
+		return nil, ErrSessionOwnedElsewhere
+	}
+	running := ok && inst.Status == StatusRunning
+	if running {
+		// Triggers keep the sandbox they run in warm.
+		inst.KeepWarm = true
+	}
+	m.mu.Unlock()
 
-	if ok && inst.Status == StatusRunning {
-		// Ensure keep-warm flag is set on already-running sandboxes that are
-		// being accessed through trigger auto-recreate path.
-		if !inst.KeepWarm {
-			m.mu.Lock()
-			inst.KeepWarm = true
-			m.mu.Unlock()
-		}
+	if running {
 		m.touchLastUsed(sessionID)
 		return inst, nil
 	}

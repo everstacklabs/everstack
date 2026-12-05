@@ -281,55 +281,13 @@ func (s *Server) resolveOwnedSandbox(ctx context.Context, vars map[string]string
 }
 
 // sessionIDUsableByTenant guards cron jobs and webhooks, which run commands
-// by session id. Unlike a sandbox create, the session is expected to exist:
-// a job for a running sandbox carries that sandbox's session id. It is
-// refused only when the session id belongs to another tenant. An unknown id
-// is allowed, since an auto-recreate job creates its sandbox on first run.
-// The scheduler and webhook router check the tenant again at run time.
-//
-// Both the in-memory map and the database are consulted. A failed lookup
-// refuses.
+// by session id. See sandbox.SessionUsableByTenant; the scheduler and webhook
+// router run the same check again every time a job runs.
 func (s *Server) sessionIDUsableByTenant(ctx context.Context, sessionID, tenantID string) error {
-	if s.sandboxMgr == nil || sessionID == "" {
+	if s.sandboxMgr == nil {
 		return nil
 	}
-	if tenantID == "" {
-		return errSessionIDUnavailable
-	}
-	// A live instance with no tenant yet (rehydrated before its tenant was
-	// backfilled) proves nothing either way, so the database must show the
-	// caller owns the session before a job may run in it.
-	mustOwn := false
-	if inst, ok := s.sandboxMgr.GetInstance(sessionID); ok && inst != nil {
-		if inst.Config.TenantID == "" {
-			mustOwn = true
-		} else if inst.Config.TenantID != tenantID {
-			return errSessionIDUnavailable
-		}
-	}
-	if s.sandboxMgr.DB() == nil {
-		if mustOwn {
-			return errSessionIDUnavailable
-		}
-		return nil
-	}
-	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	var row struct {
-		Foreign bool `db:"other_tenant"`
-		Owned   bool `db:"caller_owns"`
-	}
-	err := s.sandboxMgr.DB().GetContext(dbCtx, &row,
-		`SELECT
-			EXISTS (SELECT 1 FROM sandbox_instances WHERE session_id = $1 AND tenant_id <> '' AND tenant_id <> $2) AS other_tenant,
-			EXISTS (SELECT 1 FROM sandbox_instances WHERE session_id = $1 AND tenant_id = $2) AS caller_owns`,
-		sessionID, tenantID)
-	if err != nil {
-		logger.WithFields("tenant_id", tenantID, "error", err.Error()).
-			Warn("sandbox automation: session ownership lookup failed; refusing")
-		return errSessionIDUnavailable
-	}
-	if row.Foreign || (mustOwn && !row.Owned) {
+	if err := s.sandboxMgr.SessionUsableByTenant(ctx, sessionID, tenantID); err != nil {
 		return errSessionIDUnavailable
 	}
 	return nil
