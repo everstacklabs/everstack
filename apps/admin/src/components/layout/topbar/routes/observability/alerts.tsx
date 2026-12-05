@@ -4,6 +4,7 @@ import { useSearch } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS, SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -837,9 +838,7 @@ function AlertsActionButton() {
     if (activeTab === 'targets') {
         return (
             <>
-                <Button variant="default" onClick={() => setTargetSheetOpen(true)}>
-                    Create target
-                </Button>
+                <PrimaryAction label="Create target" onClick={() => setTargetSheetOpen(true)} />
                 <NotificationTargetSheet mode="create" open={targetSheetOpen} onOpenChange={setTargetSheetOpen} />
             </>
         )
@@ -847,9 +846,7 @@ function AlertsActionButton() {
 
     return (
         <>
-            <Button variant="default" onClick={() => setRuleSheetOpen(true)}>
-                Create alert rule
-            </Button>
+            <PrimaryAction label="Create alert rule" onClick={() => setRuleSheetOpen(true)} />
             <AlertRuleSheet mode="create" open={ruleSheetOpen} onOpenChange={setRuleSheetOpen} />
         </>
     )

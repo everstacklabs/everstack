@@ -179,22 +179,24 @@ export function TopbarActions({
   return (
     <>
       {hasRow && (
-        <div className={cn('flex w-full flex-wrap items-center gap-x-4 gap-y-2', rowClassName)}>
+        <div className={cn('flex w-full flex-wrap items-center gap-x-4 gap-y-2 max-md:gap-x-2', rowClassName)}>
           <div className="flex min-w-0 flex-1 items-center gap-4 max-md:contents">
             {title && (
               <div className="flex shrink-0 items-center pt-0.5 text-lg font-semibold text-white light:text-brand-main-50">
                 {title}
               </div>
             )}
-            {/* The page's own switcher (see PageToolbar) lands here. It never
-                shrinks; on a narrow screen its controls wrap below it. */}
+            {/* The page's own switcher (see PageToolbar) lands here. On a
+                phone its tabs give up width first and scroll, so the controls
+                keep the line. A row with a search field needs that width, so
+                there the controls take a line of their own under the tabs. */}
             {toolbarRef && (
               <div
                 ref={toolbarRef}
                 // The slot sits outside <main>, which masks page content in
                 // session replay; it masks the same way.
                 {...(isReplayReadableRoute(pathname) ? {} : replayMask)}
-                className="flex min-w-0 max-w-full flex-1 shrink-0 items-center gap-2 overflow-x-auto scrollbar-hide empty:hidden max-md:flex-wrap max-md:gap-y-1"
+                className="flex min-w-0 max-w-full flex-1 shrink-0 items-center gap-2 overflow-x-auto scrollbar-hide empty:hidden max-md:flex-wrap max-md:gap-y-1 max-md:[&:not(:has(input))>[role=tablist]]:min-w-[45%] max-md:[&:not(:has(input))>[role=tablist]]:flex-1 max-md:[&:not(:has(input))>[role=tablist]]:basis-0"
               />
             )}
             {searchActions.length > 0 && (

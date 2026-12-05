@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { AddDocumentsDialog } from '@/components/deployments/memory/add-documents-dialog'
 import { useDeleteCollection } from '@/hooks/deployments/use-memory'
 
@@ -102,13 +103,10 @@ export const DeploymentsMemoryActions: ActionGroup[] = [
 function CreateCollectionButton() {
     const navigate = useNavigate()
     return (
-        <Button
-            variant="default"
-            size="default"
+        <PrimaryAction
+            label="Create Collection"
             onClick={() => navigate({ to: '/deployments/memory', search: { tab: 'collections' } })}
-        >
-            Create Collection
-        </Button>
+        />
     )
 }
 

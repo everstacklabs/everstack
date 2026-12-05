@@ -15,11 +15,12 @@
 import { forwardRef, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Check, ListFilter, MoreHorizontal, Search, X } from 'lucide-react'
+import { ArrowLeft, Check, ListFilter, MoreHorizontal, Plus, Search, X } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { replayMask } from '@/lib/replay-privacy'
 
 const {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -87,6 +88,55 @@ export const QuietIconButton = forwardRef<HTMLButtonElement, QuietIconButtonProp
     </TooltipProvider>
   )
 })
+
+// ─── Primary action ──────────────────────────────────────────────────
+
+/**
+ * The row's one primary action (Create alert rule). On a phone it folds to
+ * an icon-only button the height of the quiet controls, named by its
+ * tooltip, so the views and controls keep one line.
+ */
+export function PrimaryAction({
+  label,
+  onClick,
+  icon,
+  variant = 'default',
+  disabled,
+  className,
+  children,
+}: {
+  /** The accessible name and tooltip on a phone; a literal, since session replay records it. */
+  label: string
+  onClick: () => void
+  /** The phone button's mark; a plus by default. */
+  icon?: ReactNode
+  variant?: string
+  disabled?: boolean
+  className?: string
+  /** The full button's content, when it is more than the label. */
+  children?: ReactNode
+}) {
+  return (
+    <>
+      <Button variant={variant} onClick={onClick} disabled={disabled} className={cn('max-md:hidden', className)}>
+        {children ?? label}
+      </Button>
+      <TooltipProvider>
+        <Tooltip content={label}>
+          <Button
+            variant={variant}
+            onClick={onClick}
+            disabled={disabled}
+            aria-label={label}
+            className="size-7 shrink-0 p-0 md:hidden [&_svg]:size-4"
+          >
+            {icon ?? <Plus aria-hidden />}
+          </Button>
+        </Tooltip>
+      </TooltipProvider>
+    </>
+  )
+}
 
 // ─── Overflow menu ───────────────────────────────────────────────────
 
