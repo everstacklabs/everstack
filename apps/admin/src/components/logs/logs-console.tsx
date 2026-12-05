@@ -1,3 +1,4 @@
+import { shortcutBlocked } from '@/components/observability/issues/shortcuts'
 import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import type { LogCustomColumnDef } from '@everstack/proto/everstack/logs/v1/logs_service_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
@@ -226,9 +227,7 @@ export const LogsConsole = ({
 	useKeyboardKeys(
 		NAV_KEYS,
 		(key, event) => {
-			const el = event.target as HTMLElement | null
-			if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
-			if (event.metaKey || event.ctrlKey || event.altKey) return
+			if (shortcutBlocked(event, 'log')) return
 			event.preventDefault()
 			if (key === 'ArrowUp' || key === 'k') {
 				handlePrevious()

@@ -1,3 +1,4 @@
+import { PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * The top of the trace detail overlay: the action bar (previous/next, compare,
  * logs, close), the title with status and kind, the meta line, and the stat
@@ -7,7 +8,7 @@
 import type { ReactNode } from 'react'
 import dayjs from 'dayjs'
 import { Link } from '@tanstack/react-router'
-import { ArrowUpRight, ChevronDown, ChevronUp, GitCompare, X } from 'lucide-react'
+import { ArrowUpRight, GitCompare, X } from 'lucide-react'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
@@ -34,7 +35,7 @@ import { CopyButton, Kbd, MetaDot, StatusChip } from './trace-detail-parts'
 import { ProviderLogo } from './trace-detail-sections'
 import { traceFacts, useCachedTraceSpans, type TraceFacts } from './trace-facts'
 
-const { Button, Tooltip } = ui
+const { Button } = ui
 
 
 const gutter = { paddingLeft: DETAIL_GUTTER, paddingRight: DETAIL_GUTTER }
@@ -62,16 +63,7 @@ export function TraceDetailTopBar({
 }) {
     return (
         <div className='flex h-12 shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)]' style={gutter}>
-            <Tooltip content='Previous trace'>
-                <Button variant='outline' size='icon' className='size-7' disabled={!canGoPrevious} onClick={onPrevious} aria-label='Previous trace'>
-                    <ChevronUp className='size-4' />
-                </Button>
-            </Tooltip>
-            <Tooltip content='Next trace'>
-                <Button variant='outline' size='icon' className='size-7' disabled={!canGoNext} onClick={onNext} aria-label='Next trace'>
-                    <ChevronDown className='size-4' />
-                </Button>
-            </Tooltip>
+            <PanelNavigation item="trace" previous={canGoPrevious ? onPrevious : undefined} next={canGoNext ? onNext : undefined} />
             <span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 sm:flex'>
                 <Kbd>J</Kbd>
                 <Kbd>K</Kbd>
@@ -93,7 +85,8 @@ export function TraceDetailTopBar({
                         aria-pressed={logsActive}
                         onClick={onShowLogs}
                     >
-                        Logs for this trace
+                        <span className="sm:hidden">Logs</span>
+                        <span className="hidden sm:inline">Logs for this trace</span>
                         <ArrowUpRight className='size-3.5' />
                     </Button>
                 </>

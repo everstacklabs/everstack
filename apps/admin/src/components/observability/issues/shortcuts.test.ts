@@ -62,6 +62,15 @@ describe('shortcutBlocked', () => {
     }
   })
 
+  it('lets the current record navigate until another layer opens', () => {
+    const panel = mount('<div role="dialog" data-floating-panel="issue" data-state="open"><button>Next</button></div>')
+    const next = panel.querySelector('button')!
+    expect(shortcutBlocked(press('j', next), 'issue')).toBe(false)
+    expect(shortcutBlocked(press('j', next), 'trace')).toBe(true)
+    mount('<div role="dialog" data-floating-panel="form" data-state="open"></div>')
+    expect(shortcutBlocked(press('j', next), 'issue')).toBe(true)
+  })
+
   it('still blocks keys from inside a layer that is closing', () => {
     const host = mount('<div role="dialog" data-state="closed"><button>Close</button></div>')
     expect(shortcutBlocked(press('Escape', host.querySelector('button')!))).toBe(true)

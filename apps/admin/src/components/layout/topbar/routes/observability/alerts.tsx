@@ -1,3 +1,4 @@
+import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { showAlertPlanError } from '@/lib/alert-plan-error'
 import { useState, useCallback, useEffect } from 'react'
 import { useSearch } from '@tanstack/react-router'
@@ -36,7 +37,6 @@ const {
     SelectTrigger,
     SelectValue,
     Sheet,
-    SheetContent,
     SheetFooter,
     SheetHeader,
     SheetTitle,
@@ -326,7 +326,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
 
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
-            <SheetContent side="right" className="min-w-[520px]">
+            <FloatingPanelContent side="right" className="min-w-[520px]">
                 <SheetHeader>
                     <SheetTitle>{mode === 'edit' ? 'Edit Alert Rule' : 'Create Alert Rule'}</SheetTitle>
                 </SheetHeader>
@@ -558,7 +558,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                         </div>
                     </SheetFooter>
                 </form>
-            </SheetContent>
+            </FloatingPanelContent>
         </Sheet>
     )
 }
@@ -656,7 +656,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
 
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
-            <SheetContent side="right" className="min-w-[480px]">
+            <FloatingPanelContent compact>
                 <SheetHeader>
                     <SheetTitle>{mode === 'edit' ? 'Edit Notification Target' : 'Create Notification Target'}</SheetTitle>
                 </SheetHeader>
@@ -818,7 +818,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                         </div>
                     </SheetFooter>
                 </form>
-            </SheetContent>
+            </FloatingPanelContent>
         </Sheet>
     )
 }

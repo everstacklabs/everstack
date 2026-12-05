@@ -1,3 +1,4 @@
+import { FloatingPanelContent, PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * Everything about one request log, opened by clicking its line. Read top
  * down: what ran and how it ended, the headline numbers, the error if there
@@ -11,7 +12,7 @@ import { useNavigate } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronUp, CircleCheck, CircleX, Clock, Copy, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, CircleCheck, CircleX, Clock, Copy, X } from 'lucide-react'
 import { type RequestLog, type FunctionExecution } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
@@ -22,7 +23,7 @@ import { ProviderDisplay } from '../providers/provider-icon'
 import { MARKDOWN_COMPONENTS } from '../traces/markdown-code'
 import { QUIET_ICON_BUTTON } from '../traces/saved-views'
 
-const { Sheet, SheetContent, SheetTitle, SheetDescription, Button, Collapsible, CollapsibleTrigger, CollapsibleContent, Tooltip, TooltipProvider } = ui
+const { Sheet, SheetTitle, SheetDescription, Button, Collapsible, CollapsibleTrigger, CollapsibleContent, TooltipProvider } = ui
 
 const REMARK_PLUGINS = [remarkGfm]
 
@@ -483,7 +484,8 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 
 	return (
 		<Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-			<SheetContent
+			<FloatingPanelContent
+				record='log'
 				side='right'
 				// Don't land on (and tooltip) the first button; keys still work.
 				onOpenAutoFocus={(e) => e.preventDefault()}
@@ -491,16 +493,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 			>
 				<TooltipProvider>
 					<div className='flex h-12 shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] pr-3 pl-3.5'>
-						<Tooltip content='Previous log'>
-							<Button variant='outline' size='icon' className='size-7' disabled={!canGoPrevious} onClick={onPrevious} aria-label='Previous log'>
-								<ChevronUp className='size-4' />
-							</Button>
-						</Tooltip>
-						<Tooltip content='Next log'>
-							<Button variant='outline' size='icon' className='size-7' disabled={!canGoNext} onClick={onNext} aria-label='Next log'>
-								<ChevronDown className='size-4' />
-							</Button>
-						</Tooltip>
+						<PanelNavigation item="log" previous={canGoPrevious ? onPrevious : undefined} next={canGoNext ? onNext : undefined} />
 						<span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 sm:flex'>
 							<kbd className='grid h-[17px] place-items-center rounded px-1 font-mono text-[10.5px] shadow-[0_0_0_0.5px_var(--es-edge-strong)]'>J</kbd>
 							<kbd className='grid h-[17px] place-items-center rounded px-1 font-mono text-[10.5px] shadow-[0_0_0_0.5px_var(--es-edge-strong)]'>K</kbd>
@@ -524,7 +517,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 						<SheetTitle className='sr-only'>Log details</SheetTitle>
 					)}
 				</TooltipProvider>
-			</SheetContent>
+			</FloatingPanelContent>
 		</Sheet>
 	)
 }
@@ -583,9 +576,8 @@ function LogBody({ log }: { log: RequestLog }) {
 		})
 
 	return (
-		<div className='flex-1 overflow-y-auto scrollbar-macos'>
-			<div className='flex flex-col gap-[22px] px-6 pt-5 pb-7'>
-				<header>
+		<div className='flex min-h-0 flex-1 flex-col'>
+			<header className='shrink-0 border-b border-[var(--es-edge)] px-5 py-3'>
 					<div className='flex min-w-0 items-center gap-2.5'>
 						<span
 							className={cn(
@@ -633,7 +625,7 @@ function LogBody({ log }: { log: RequestLog }) {
 						</div>
 					</SheetDescription>
 				</header>
-
+			<div className='flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto px-5 py-4 scrollbar-macos [&>*]:shrink-0'>
 				<div className={cn(BOX, 'grid')} style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
 					{stats.map((s, i) => (
 						<div key={s.label} className={cn('min-w-0 px-3.5 py-2.5', i > 0 && 'border-l border-[var(--es-edge)]')}>

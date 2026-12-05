@@ -16,7 +16,7 @@ export function typingTarget(target: EventTarget | null): boolean {
  * True while a key press belongs to something else: a browser or app chord,
  * a field being typed in, or an open sheet, popover, dialog or menu.
  */
-export function shortcutBlocked(event: KeyboardEvent): boolean {
+export function shortcutBlocked(event: KeyboardEvent, record?: 'issue' | 'trace' | 'log' | 'score'): boolean {
   if (event.metaKey || event.ctrlKey || event.altKey) return true
   // Escape is not judged by defaultPrevented: a tooltip that happens to be
   // showing dismisses itself on Escape and marks the event handled, which
@@ -26,6 +26,7 @@ export function shortcutBlocked(event: KeyboardEvent): boolean {
   const el = event.target as Element | null
   // Inside a layer (also one that is closing), or with one open anywhere:
   // a confirm dialog keeps Esc, and j / k must not move the issue under it.
-  if (el && typeof el.closest === 'function' && el.closest(OPEN_LAYER)) return true
-  return !!document.querySelector(`:is(${OPEN_LAYER})[data-state="open"]`)
+  const layer = record ? `:is(${OPEN_LAYER}):not([data-floating-panel="${record}"])` : OPEN_LAYER
+  if (el && typeof el.closest === 'function' && el.closest(layer)) return true
+  return !!document.querySelector(`:is(${layer})[data-state="open"]`)
 }

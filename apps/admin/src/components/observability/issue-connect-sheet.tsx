@@ -1,3 +1,4 @@
+import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Code } from 'lucide-react'
 import { ui } from '@everstack/ui'
@@ -9,7 +10,7 @@ import { QUIET_ICON_BUTTON } from '@/components/traces/saved-views'
 import { CopyButton, QUIET_LINK, TextTabs } from './issues/pane-ui'
 import { nodeSnippets, otelSnippets, pythonSnippets, type Snippet } from './issue-connect-snippets'
 
-const { Button, Sheet, SheetTrigger, SheetContent, SheetHeader, SheetBody, SheetTitle, SheetDescription, Tooltip, TooltipProvider } = ui
+const { Button, Sheet, SheetTrigger, SheetHeader, SheetBody, SheetTitle, SheetDescription, Tooltip, TooltipProvider } = ui
 
 // Issues are auto-detected from error spans, not created by hand. This sheet
 // documents the ways an error reaches the Issues feed and checks that the
@@ -157,7 +158,7 @@ export function IssueConnectSheet({ variant = 'cta' }: { variant?: 'icon' | 'cta
           </Button>
         </SheetTrigger>
       )}
-      <SheetContent side="right" className="flex w-full flex-col gap-0 sm:w-[600px] sm:max-w-[600px]">
+      <FloatingPanelContent side="right" className="flex w-full flex-col gap-0 sm:w-[600px] sm:max-w-[600px]">
         {/* The header row holds the title alone: it lays its children out in
             a row beside the close button. */}
         <SheetHeader className="min-w-0 flex-1 py-2.5">
@@ -185,7 +186,7 @@ export function IssueConnectSheet({ variant = 'cta' }: { variant?: 'icon' | 'cta
             </div>
           </TooltipProvider>
         </SheetBody>
-      </SheetContent>
+      </FloatingPanelContent>
     </Sheet>
   )
 }

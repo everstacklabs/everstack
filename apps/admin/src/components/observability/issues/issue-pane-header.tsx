@@ -1,3 +1,4 @@
+import { PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * The top of the issue pane: the line above the title (signal, first seen,
  * where, and the split view's own controls), the headline with the raw error
@@ -8,7 +9,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
-import { Bell, BellOff, Check, ChevronDown, ChevronUp, Maximize2, RotateCcw, User, UserMinus, X } from 'lucide-react'
+import { Bell, BellOff, Check, Maximize2, RotateCcw, User, UserMinus, X } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { IssueStatus, type GetIssueResponse, type Issue } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { QUIET_ICON_BUTTON } from '@/components/traces/saved-views'
@@ -131,16 +132,7 @@ export function IssueEyebrow({
       </div>
       {mode === 'split' && nav && (
         <div className="-mr-1 flex shrink-0 items-center gap-0.5">
-          <Tooltip content="Previous issue (K)">
-            <button type="button" aria-label="Previous issue" disabled={!nav.onPrevious} onClick={nav.onPrevious} className={cn(QUIET_ICON_BUTTON, 'disabled:pointer-events-none disabled:opacity-40')}>
-              <ChevronUp className="size-3.5" />
-            </button>
-          </Tooltip>
-          <Tooltip content="Next issue (J)">
-            <button type="button" aria-label="Next issue" disabled={!nav.onNext} onClick={nav.onNext} className={cn(QUIET_ICON_BUTTON, 'disabled:pointer-events-none disabled:opacity-40')}>
-              <ChevronDown className="size-3.5" />
-            </button>
-          </Tooltip>
+          <PanelNavigation item="issue" previous={nav.onPrevious} next={nav.onNext} />
           <Tooltip content="Open as a page">
             <Link
               to="/observability/issues/$issueId"
