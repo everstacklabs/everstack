@@ -88,6 +88,7 @@ func (s *Server) GetSandboxPreviewUrl(
 	}).IssuePreviewURL(sandboxcp.IssuePreviewURLRequest{
 		Scope:            scope.WithSandbox(resolved.sandboxID),
 		ShortCode:        resolved.shortCode,
+		Subdomain:        s.sandboxMgr.ActivePortSubdomain(ctx, resolved.sandboxID, port),
 		FrameOrigin:      frameOrigin,
 		Port:             port,
 		ExpiresInSeconds: req.Msg.GetExpiresInSeconds(),
