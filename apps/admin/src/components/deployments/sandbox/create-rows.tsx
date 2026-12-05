@@ -13,7 +13,6 @@ import type { SandboxStorageMount, SandboxTemplate } from '@/server/sandbox'
 import { FAINT, META } from './command-box'
 import {
   addCidr,
-  addHost,
   addLabel,
   applyTemplate,
   bucketWord,
@@ -25,6 +24,7 @@ import {
   DISK_RANGE,
   emptyMount,
   isLikelyCidr,
+  keptWhitelistWords,
   MAX_ALLOW_CIDRS,
   MEMORY_RANGE,
   mountTakesEndpoint,
@@ -322,35 +322,24 @@ export function SizeBody({
   )
 }
 
-export function NetworkBody({ form, onChange }: BodyProps) {
+/**
+ * The open internet or none. A copy of a sandbox that allows only listed
+ * hosts gets a third choice, to stay on that mode: it can be left and come
+ * back to, but there is no list to edit, because the create call takes none.
+ */
+export function NetworkBody({ form, onChange, sourceName }: BodyProps & { sourceName?: string }) {
   const choice = networkChoice(form)
   return (
     <Choices label="Network">
       <Choice on={choice === 'allow'} onSelect={() => onChange(chooseNetwork(form, 'allow'))} title="Full outbound access" detail="any host on the internet" />
-      <Choice
-        on={choice === 'whitelist'}
-        onSelect={() => onChange(chooseNetwork(form, 'whitelist'))}
-        title="Only these hosts"
-        detail="everything else is refused"
-      >
-        <div className="flex flex-col gap-2">
-          <Chips
-            label="Allowed hosts"
-            items={form.allowedHosts}
-            onRemove={(host) => onChange({ ...form, allowedHosts: form.allowedHosts.filter((item) => item !== host) })}
-          />
-          <AddField
-            label="Add a host"
-            placeholder="Add a host, like *.pypi.org"
-            add={(value) => {
-              const allowedHosts = addHost(form.allowedHosts, value)
-              if (allowedHosts === form.allowedHosts) return false
-              onChange({ ...form, allowedHosts })
-              return true
-            }}
-          />
-        </div>
-      </Choice>
+      {(form.keptWhitelist || choice === 'whitelist') && (
+        <Choice
+          on={choice === 'whitelist'}
+          onSelect={() => onChange(chooseNetwork(form, 'whitelist'))}
+          title="Allow-listed hosts"
+          detail={keptWhitelistWords(form, sourceName)}
+        />
+      )}
       <Choice
         on={choice === 'none'}
         onSelect={() => onChange(chooseNetwork(form, 'none'))}

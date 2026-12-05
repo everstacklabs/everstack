@@ -126,12 +126,6 @@ export function isLikelyCidr(value: string): boolean {
   return /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(value.trim())
 }
 
-/** `hosts` with `input` added: lowercased, and only if it is new. */
-export function addHost(hosts: string[], input: string): string[] {
-  const host = input.trim().toLowerCase()
-  return host && !hosts.includes(host) ? [...hosts, host] : hosts
-}
-
 /** `cidrs` with `input` added, if it looks like one, is new and there is room. */
 export function addCidr(cidrs: string[], input: string): string[] {
   const cidr = input.trim()
@@ -160,9 +154,16 @@ export interface CreateForm {
   diskMb: number
   /** How long one command may run. */
   timeoutSeconds: number
-  /** allow, whitelist or deny. Kept as sent, so a copied sandbox loses nothing. */
+  /**
+   * allow or deny, or whitelist when a copied sandbox was on it. The create
+   * call has no field for a host list, so this page never offers to write one.
+   */
   networkMode: string
-  allowedHosts: string[]
+  /**
+   * The sandbox being copied allows only listed hosts. Its mode can be kept,
+   * so the copy is no more open than the original, but not edited.
+   */
+  keptWhitelist: boolean
   /** Blocks all egress whatever the mode; the only state private ranges apply in. */
   networkBlockAll: boolean
   allowCidrs: string[]
@@ -229,7 +230,7 @@ export function initialForm(opts: {
     diskMb: size?.diskMb ?? 1024,
     timeoutSeconds: DEFAULT_TIMEOUT_SECONDS,
     networkMode: 'allow',
-    allowedHosts: [],
+    keptWhitelist: false,
     networkBlockAll: false,
     allowCidrs: [],
     ttl: opts.ttlOptions[0]?.value ?? '1d',
@@ -277,8 +278,8 @@ export function recreateForm(
   next.diskMb = positive(number(config, 'disk_mb', 'diskMb')) ?? next.diskMb
   next.timeoutSeconds = positive(number(config, 'timeout_seconds', 'timeoutSeconds')) ?? next.timeoutSeconds
   next.networkMode = text(config, 'network_mode', 'networkMode') || next.networkMode
-  const hosts = texts(config, 'allowed_hosts', 'allowedHosts')
-  if (hosts && hosts.length > 0) next.allowedHosts = hosts
+  // Its hosts are not read: there is nowhere in the create call to put them.
+  next.keptWhitelist = next.networkMode === 'whitelist'
   if (source.sshEnabled != null) next.sshEnabled = !!source.sshEnabled
   next.networkBlockAll = flag(config, 'network_block_all', 'networkBlockAll') ?? next.networkBlockAll
   const cidrs = texts(config, 'network_allow_cidrs', 'networkAllowCidrs')
@@ -293,7 +294,10 @@ export function recreateForm(
 
 // ─── Reading the form ───────────────────────────────────────────────
 
-/** The three network choices the page offers. */
+/**
+ * The network choices. The page offers the open internet or none; allow-listed
+ * hosts is only there for a copy of a sandbox that was on it.
+ */
 export type NetworkChoice = 'allow' | 'whitelist' | 'none'
 
 /**
@@ -311,8 +315,19 @@ export function networkChoice(form: Pick<CreateForm, 'networkMode' | 'networkBlo
  * that is the only state the gateway accepts ranges in.
  */
 export function chooseNetwork(form: CreateForm, choice: NetworkChoice): CreateForm {
+  // Allow-listed hosts can be gone back to, never started on.
+  if (choice === 'whitelist' && !form.keptWhitelist) return form
   if (choice === 'none') return { ...form, networkMode: 'deny', networkBlockAll: form.allowCidrs.length > 0 }
   return { ...form, networkMode: choice, networkBlockAll: false }
+}
+
+/**
+ * Where an allow-listed network came from, for its row and its choice. Says
+ * that the list stays behind: the copy is on the mode, without the hosts.
+ */
+export function keptWhitelistWords(form: Pick<CreateForm, 'keptWhitelist'>, sourceName?: string): string {
+  if (!form.keptWhitelist) return 'set by the image'
+  return `kept from ${sourceName || 'the sandbox you are copying'}; its host list is not copied`
 }
 
 /** The form with its private ranges replaced, while on no internet. */
@@ -369,7 +384,6 @@ const unique = (values: string[]) => [...new Set(values)]
 export function buildCreateRequest(form: CreateForm, context: CreateContext): CreateSandboxParams {
   const custom = form.image === CUSTOM_IMAGE
   const template = formTemplate(form, context.templates)
-  const hosts = unique(form.allowedHosts.map((host) => host.trim().toLowerCase()).filter(Boolean))
   const cidrs = unique(form.allowCidrs.map((cidr) => cidr.trim()).filter(Boolean)).slice(0, MAX_ALLOW_CIDRS)
   const labels = Object.fromEntries(form.labels.filter((label) => label.key.trim()).map((label) => [label.key.trim(), label.value]))
   const mounts = validMounts(form.mounts)
@@ -382,7 +396,6 @@ export function buildCreateRequest(form: CreateForm, context: CreateContext): Cr
     diskMb: clamp(form.diskMb, DISK_RANGE.min, DISK_RANGE.max),
     timeoutSeconds: clamp(form.timeoutSeconds, TIMEOUT_RANGE.min, TIMEOUT_RANGE.max),
     networkMode: form.networkMode,
-    allowedHosts: form.networkMode === 'whitelist' && hosts.length > 0 ? hosts : undefined,
     idleRetentionSeconds: context.ttlOptions.find((option) => option.value === form.ttl)?.seconds,
     name: form.name.trim() || undefined,
     sshEnabled: form.sshEnabled || undefined,
@@ -497,40 +510,25 @@ function listWords(words: string[], joiner: string): string {
 }
 
 /**
- * What the request holds that a line cannot say. The CLI has no flag for
- * `cli`; the SDK calls carry those. Nothing but this page sends `api`: the
- * create call has no field for it, so no line can carry it.
+ * What the request holds that the CLI has no flag for. The SDK calls carry
+ * all of it: everything this page sends is a field of the create call.
  */
-export function lineGaps(request: CreateSandboxParams): { cli: string[]; api: string[] } {
-  return {
-    cli: [
-      ...(request.networkBlockAll ? ['private ranges'] : []),
-      ...(request.mounts?.length ? ['storage'] : []),
-      ...(request.computerUse ? ['the desktop'] : []),
-      ...(request.tailscaleAuthKey ? ['the tailnet key'] : []),
-      ...(request.labels ? ['labels'] : []),
-    ],
-    api: request.allowedHosts?.length ? ['allowed hosts'] : [],
-  }
+export function lineGaps(request: CreateSandboxParams): string[] {
+  return [
+    ...(request.networkBlockAll ? ['private ranges'] : []),
+    ...(request.mounts?.length ? ['storage'] : []),
+    ...(request.computerUse ? ['the desktop'] : []),
+    ...(request.tailscaleAuthKey ? ['the tailnet key'] : []),
+    ...(request.labels ? ['labels'] : []),
+  ]
 }
 
 /** The sentence under the line about what it leaves out, or '' when it says everything. */
 export function lineNote(request: CreateSandboxParams, lang: 'cli' | 'node' | 'python' | 'go'): string {
+  if (lang !== 'cli') return ''
   const gaps = lineGaps(request)
-  const sentences: string[] = []
-  if (lang === 'cli' && gaps.cli.length > 0) {
-    sentences.push(
-      `The CLI can't set ${listWords(gaps.cli, 'or')} yet. The Node, Python and Go calls include ${gaps.cli.length === 1 ? 'it' : 'them'}.`,
-    )
-  }
-  if (gaps.api.length > 0) {
-    sentences.push(
-      lang === 'cli'
-        ? `Allowed hosts have no flag, and no field in the create call yet.`
-        : `The create call has no field for allowed hosts yet, so this leaves them out.`,
-    )
-  }
-  return sentences.join(' ')
+  if (gaps.length === 0) return ''
+  return `The CLI can't set ${listWords(gaps, 'or')} yet. The Node, Python and Go calls include ${gaps.length === 1 ? 'it' : 'them'}.`
 }
 
 type Lang = 'node' | 'python' | 'go'
@@ -600,9 +598,9 @@ const DIALECTS: Record<Lang, Dialect> = {
 /**
  * The request as lines of `field: value`, one line per row of the page, in
  * the page's order. Every field of the create call that the request sets is
- * here, under its real name. Allowed hosts are not: the call has no such
- * field. The tailnet key is read from the environment, never written out.
- * Each value is a piece of its own; the size is one piece, as on the page.
+ * here, under its real name. The tailnet key is read from the environment,
+ * never written out. Each value is a piece of its own; the size is one
+ * piece, as on the page.
  */
 function requestLines(request: CreateSandboxParams, d: Dialect): CreatePart[][] {
   const lines: CreatePart[][] = []

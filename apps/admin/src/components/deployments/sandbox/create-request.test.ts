@@ -4,7 +4,6 @@ import type { SandboxTemplate } from '@/server/sandbox'
 import { lineText } from './command-line'
 import {
   addCidr,
-  addHost,
   addLabel,
   applyTemplate,
   buildCreateRequest,
@@ -23,6 +22,7 @@ import {
   hourlyEstimate,
   initialForm,
   isLikelyCidr,
+  keptWhitelistWords,
   lineGaps,
   lineNote,
   networkChoice,
@@ -190,17 +190,26 @@ describe('the network', () => {
     for (const mode of ['allow', 'deny', 'whitelist']) expect(request({ networkMode: mode }).networkMode).toBe(mode)
   })
 
-  it('sends hosts only for chosen hosts, lowercased and once each', () => {
-    const hosts = ['GitHub.com', ' github.com ', 'registry.npmjs.org', '']
-    expect(request({ networkMode: 'whitelist', allowedHosts: hosts }).allowedHosts).toEqual(['github.com', 'registry.npmjs.org'])
-    expect(request({ networkMode: 'allow', allowedHosts: hosts }).allowedHosts).toBeUndefined()
-    expect(request({ networkMode: 'whitelist', allowedHosts: [] }).allowedHosts).toBeUndefined()
+  it('never sends a host list: the create call has no field for one', () => {
+    for (const mode of ['allow', 'deny', 'whitelist']) {
+      expect(request({ networkMode: mode, keptWhitelist: mode === 'whitelist' })).not.toHaveProperty('allowedHosts')
+    }
   })
 
-  it('adds a host lowercased, once', () => {
-    expect(addHost([], ' API.Example.com ')).toEqual(['api.example.com'])
-    expect(addHost(['api.example.com'], 'API.example.com')).toEqual(['api.example.com'])
-    expect(addHost(['a.com'], '  ')).toEqual(['a.com'])
+  it('offers allow-listed hosts only to a copy of a sandbox that was on it', () => {
+    // A new sandbox cannot be put on it.
+    expect(chooseNetwork(form(), 'whitelist')).toEqual(form())
+    // A copy can leave it and come back.
+    const copy = form({ networkMode: 'whitelist', keptWhitelist: true })
+    const left = chooseNetwork(copy, 'allow')
+    expect(left).toMatchObject({ networkMode: 'allow', keptWhitelist: true })
+    expect(chooseNetwork(left, 'whitelist')).toMatchObject({ networkMode: 'whitelist', networkBlockAll: false })
+  })
+
+  it('says where an allow-listed network came from, and that the list stays behind', () => {
+    expect(keptWhitelistWords({ keptWhitelist: true }, 'keen-owl')).toBe('kept from keen-owl; its host list is not copied')
+    expect(keptWhitelistWords({ keptWhitelist: true })).toBe('kept from the sandbox you are copying; its host list is not copied')
+    expect(keptWhitelistWords({ keptWhitelist: false })).toBe('set by the image')
   })
 
   it('sends private ranges only while all egress is blocked', () => {
@@ -355,7 +364,7 @@ describe('starting another like an existing sandbox', () => {
       diskMb: 20480,
       timeoutSeconds: 900,
       networkMode: 'whitelist',
-      allowedHosts: ['github.com'],
+      keptWhitelist: true,
       sshEnabled: true,
       networkBlockAll: true,
       allowCidrs: ['10.0.0.0/8'],
@@ -364,6 +373,14 @@ describe('starting another like an existing sandbox', () => {
       gitBranch: 'main',
       gitInstallationId: '42',
     })
+  })
+
+  it('keeps the allow-list mode of the original, without its hosts, and only then', () => {
+    const copy = recreateForm(form(), source)
+    expect(copy).toMatchObject({ networkMode: 'whitelist', keptWhitelist: true })
+    expect(copy).not.toHaveProperty('allowedHosts')
+    expect(buildCreateRequest({ ...copy, networkBlockAll: false }, context)).toMatchObject({ networkMode: 'whitelist' })
+    expect(recreateForm(form(), { image: 'node:22', config: { network_mode: 'deny' } }).keptWhitelist).toBe(false)
   })
 
   it('reads the camelCase spellings too', () => {
@@ -480,7 +497,7 @@ describe('the evs command', () => {
       customImage: 'ubuntu:22.04',
       timeoutSeconds: 900,
       networkMode: 'whitelist',
-      allowedHosts: ['github.com'],
+      keptWhitelist: true,
       networkBlockAll: true,
       allowCidrs: ['10.0.0.0/8'],
       sshEnabled: true,
@@ -506,20 +523,20 @@ describe('the evs command', () => {
 describe('what a line cannot say', () => {
   const hosted: Partial<CreateForm> = {
     networkMode: 'whitelist',
-    allowedHosts: ['api.internal.example'],
+    keptWhitelist: true,
     labels: [{ key: 'team', value: 'growth' }],
     mounts: [{ ...emptyMount(), bucket: 'acme-data', mountPath: '/mnt/data' }],
   }
   const full = request(hosted)
 
   it('is nothing for a request the CLI can write in full', () => {
-    expect(lineGaps(request())).toEqual({ cli: [], api: [] })
+    expect(lineGaps(request())).toEqual([])
     expect(lineNote(request(), 'cli')).toBe('')
     expect(lineNote(request(), 'python')).toBe('')
   })
 
   it('names what the CLI has no flag for and the SDK calls carry', () => {
-    expect(lineGaps(full).cli).toEqual(['storage', 'labels'])
+    expect(lineGaps(full)).toEqual(['storage', 'labels'])
     expect(lineNote(full, 'cli')).toContain("The CLI can't set storage or labels yet. The Node, Python and Go calls include them.")
     expect(lineNote(request({ computerUse: true }), 'cli')).toBe(
       "The CLI can't set the desktop yet. The Node, Python and Go calls include it.",
@@ -528,13 +545,13 @@ describe('what a line cannot say', () => {
     expect(lineNote(all, 'cli')).toContain("can't set private ranges, storage, the desktop, the tailnet key or labels yet")
   })
 
-  it('says allowed hosts are in no line, because the create call has no field for them', () => {
-    expect(lineGaps(full).api).toEqual(['allowed hosts'])
-    expect(lineNote(full, 'cli')).toContain('Allowed hosts have no flag')
-    expect(lineNote(full, 'go')).toBe('The create call has no field for allowed hosts yet, so this leaves them out.')
+  it('keeps a copied allow-list mode in every line, and says nothing about hosts', () => {
+    expect(lineText(createCliParts(full, context))).toContain('--network-mode whitelist')
+    expect(lineText(createPythonParts(full))).toContain('network_mode="whitelist"')
+    for (const lang of ['cli', 'node', 'python', 'go'] as const) expect(lineNote(full, lang)).not.toMatch(/host/i)
+    for (const lang of ['node', 'python', 'go'] as const) expect(lineNote(full, lang)).toBe('')
     for (const parts of [createNodeParts(full), createPythonParts(full), createGoParts(full), createCliParts(full, context)]) {
       expect(lineText(parts)).not.toMatch(/allowed.?hosts/i)
-      expect(lineText(parts)).not.toContain('api.internal.example')
     }
   })
 })

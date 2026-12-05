@@ -120,20 +120,25 @@ describe('SandboxCreatePage', () => {
     expect(screen.getByText('evs sandbox ssh bold-bee-2')).toBeTruthy()
   })
 
-  it('changes the network from its row, and says what no line can carry', () => {
+  it('changes the network from its row: the open internet or none, and no host list to write', () => {
     render(<SandboxCreatePage />)
     open('Change network')
-    fireEvent.click(screen.getByRole('radio', { name: /Only these hosts/ }))
-    expect(code().textContent).toContain('--network-mode whitelist')
-    const field = screen.getByRole('textbox', { name: 'Add a host' })
-    fireEvent.change(field, { target: { value: 'API.Example.com' } })
+    expect(screen.getAllByRole('radio').map((radio) => radio.textContent)).toEqual([
+      expect.stringContaining('Full outbound access'),
+      expect.stringContaining('No internet'),
+    ])
+    expect(screen.queryByRole('textbox', { name: /host/i })).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: /No internet/ }))
+    expect(code().textContent).toContain('--network-mode deny')
+    const field = screen.getByRole('textbox', { name: 'Add a private range' })
+    fireEvent.change(field, { target: { value: '10.0.0.0/8' } })
     fireEvent.keyDown(field, { key: 'Enter' })
-    expect(within(screen.getByRole('list', { name: 'Allowed hosts' })).getByText('api.example.com')).toBeTruthy()
-    expect(screen.getByText(/Allowed hosts have no flag/)).toBeTruthy()
-    expect(code().textContent).not.toContain('api.example.com')
+    expect(within(screen.getByRole('list', { name: 'Private ranges let through' })).getByText('10.0.0.0/8')).toBeTruthy()
+    expect(screen.getByText(/The CLI can't set private ranges yet/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
-    expect(sent()).toMatchObject({ networkMode: 'whitelist', allowedHosts: ['api.example.com'] })
+    expect(sent()).toMatchObject({ networkMode: 'deny', networkBlockAll: true, networkAllowCidrs: ['10.0.0.0/8'] })
+    expect(sent()).not.toHaveProperty('allowedHosts')
   })
 
   it('opens a row from its value in the line', () => {
@@ -224,6 +229,33 @@ describe('SandboxCreatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
     expect(sent()).toMatchObject({ name: 'keen-owl (edited)', image: 'ghcr.io/acme/app:1.4', sshEnabled: true, gitRepoUrl: 'acme/storefront' })
     expect(sent().templateId).toBeUndefined()
+  })
+
+  it('keeps a copied sandbox on its allow-listed hosts, without a list to edit, and lets it leave', () => {
+    state.source = {
+      id: 'sbx_keen',
+      name: 'keen-owl',
+      image: 'ghcr.io/acme/app:1.4',
+      config: { network_mode: 'whitelist', allowed_hosts: ['api.example.com'] },
+    }
+    render(<SandboxCreatePage recreateFromSandboxId="sbx_keen" />)
+    expect(screen.getByText('Allow-listed hosts')).toBeTruthy()
+    expect(screen.getByText('kept from keen-owl; its host list is not copied')).toBeTruthy()
+    expect(code().textContent).toContain('--network-mode whitelist')
+    expect(document.body.textContent).not.toContain('api.example.com')
+
+    open('Change network')
+    const kept = screen.getByRole('radio', { name: /Allow-listed hosts/ })
+    expect(kept.getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('textbox', { name: /host/i })).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: /No internet/ }))
+    expect(code().textContent).toContain('--network-mode deny')
+    // Still there to go back to.
+    fireEvent.click(screen.getByRole('radio', { name: /Allow-listed hosts/ }))
+
+    fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
+    expect(sent()).toMatchObject({ networkMode: 'whitelist' })
+    expect(sent()).not.toHaveProperty('allowedHosts')
   })
 
   it('says so when the sandbox to copy is gone', () => {
