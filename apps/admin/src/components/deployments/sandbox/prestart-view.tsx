@@ -18,7 +18,7 @@ export interface PrestartRow {
 
 export interface PrestartStep {
   title: string
-  detail?: string
+  detail?: ReactNode
 }
 
 export function PrestartView({
@@ -54,7 +54,7 @@ export function PrestartView({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-auto bg-[var(--term-bg)]">
         <div className="max-w-5xl px-6 py-10 sm:px-14 sm:py-14">
-          <h2 className="font-head text-xl font-semibold text-brand-main-50">{title}</h2>
+          <h2 className="font-head text-2xl font-semibold tracking-tight text-brand-main-50">{title}</h2>
           <p className="mt-1.5 max-w-2xl text-base text-brand-main-400">{lead}</p>
 
           <div className="mt-9 grid gap-x-14 gap-y-10 lg:grid-cols-2">

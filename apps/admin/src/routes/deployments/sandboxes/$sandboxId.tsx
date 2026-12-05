@@ -9,6 +9,8 @@ import { ServerPreview } from '@/components/deployments/sandbox/server-preview'
 import { useSandboxContext } from '@/components/deployments/sandbox/sandbox-context'
 import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
 import { FilesTab, SandboxProvider, ShellTab } from '@/components/deployments/sandbox'
+import { ConsoleState } from '@/components/deployments/sandbox/console-state'
+import { useSandboxInstance } from '@/hooks/deployments/use-sandbox'
 import { SandboxSwitcher } from '@/components/deployments/sandbox/sandbox-switcher'
 import { SandboxActions } from '@/components/deployments/sandbox/sandbox-actions'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
@@ -98,9 +100,14 @@ function ConsoleTools({ sandboxId, onFullScreen }: { sandboxId: string; onFullSc
 
 function ConsoleWorkspace({ fullScreen, onExitFullScreen }: { fullScreen: boolean; onExitFullScreen: () => void }) {
   const { open, files, port, show } = useConsolePanel()
-  const { instances, activeSandboxId } = useSandboxContext()
+  const { instances, activeSandboxId, isLoading } = useSandboxContext()
   const instance = instances.find(item => item.id === activeSandboxId)
   const running = !!instance && isSandboxRunning(instance)
+  // The provider counts as loaded once either the list or this sandbox's own
+  // read lands. A list that arrives first without this sandbox must not read
+  // as "not found" while its own read is still on the way.
+  const detail = useSandboxInstance(activeSandboxId) // the provider's own query, shared
+  const loading = isLoading || (!instance && detail.isLoading)
   const close = useCallback(() => show(undefined), [show])
   const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null)
   // The terminal keeps one place in the tree whether a panel is open or not
@@ -111,7 +118,11 @@ function ConsoleWorkspace({ fullScreen, onExitFullScreen }: { fullScreen: boolea
       <div className={cn('flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--term-bg)]', fullScreen ? 'fixed inset-0 z-40' : 'relative')}>
         <div className="relative flex min-h-0 flex-1">
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-            <ShellTab />
+            {/* Only a started sandbox has a shell. Every other state (starting,
+                stopping, stopped, archived, failed, deleted) says what it is
+                and offers the one action that helps; the swap is live, as the
+                sandbox's state changes. */}
+            {running ? <ShellTab /> : <ConsoleState instance={instance} loading={loading} />}
             {/* Esc belongs to the terminal, so leaving full screen is a button. */}
             {fullScreen && (
               <QuietIconButton

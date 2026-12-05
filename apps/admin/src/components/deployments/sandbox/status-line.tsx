@@ -54,7 +54,7 @@ export function StateWord({
 }
 
 /** The state of a sandbox as a pill: the tab row and anywhere space is tight. */
-export function StatePill({ phase, className }: { phase: SandboxPhase; className?: string }) {
+export function StatePill({ phase, className, labelClassName }: { phase: SandboxPhase; className?: string; labelClassName?: string }) {
   const tone = phaseTone(phase)
   return (
     <span
@@ -69,7 +69,7 @@ export function StatePill({ phase, className }: { phase: SandboxPhase; className
       ) : (
         <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
       )}
-      {phaseLabel(phase)}
+      <span className={labelClassName}>{phaseLabel(phase)}</span>
     </span>
   )
 }

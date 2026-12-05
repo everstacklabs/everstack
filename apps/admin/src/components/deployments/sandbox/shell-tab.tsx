@@ -1,15 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useReducer } from 'react'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
-import { Button, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import { cn } from '@/lib/utils'
-import type { SandboxInstance } from '@/server/sandbox'
-import { isSandboxError, isSandboxIntermediate, isSandboxRunning, isSandboxStopped } from './lifecycle'
-import { CONSOLE_SECONDARY } from './console-panel'
+import { isSandboxRunning } from './lifecycle'
 import { ShellRail } from './shell-rail'
-import { mintShellId, shellRows, shellsReducer, type Shells } from './shell-set'
+import { mintShellId, nextShell, shellRows, shellsReducer, type Shells } from './shell-set'
 import { TerminalPlaceholder } from './terminal-placeholder'
-import { useNotifyShellSessionCreated, useReviveSandbox, useSandboxShellSessions } from '@/hooks/deployments/use-sandbox'
+import { useNotifyShellSessionCreated, useSandboxShellSessions } from '@/hooks/deployments/use-sandbox'
 
 // sessionStorage key used by useSandboxShell for the active tmux
 // session id. We piggyback on it so a tab switch persists across
@@ -41,13 +36,15 @@ function writeActiveShellSession(sandboxId: string, shellSessionId: string) {
 // Lazy-load xterm to save ~200KB from the main bundle
 const XTerminal = lazy(() => import('./shell-terminal').then((mod) => ({ default: mod.ShellTerminal })))
 
+// The terminal for a started sandbox. The console page draws every other
+// state (starting, stopped, failed, archived, deleted) with ConsoleState and
+// only mounts this once the sandbox is running.
 export function ShellTab() {
     const { instances, activeSessionId, activeSandboxId, pinned } = useSandboxContext()
     const runningInstances = instances.filter(isSandboxRunning)
     const activeInstance = activeSandboxId
         ? runningInstances.find((i) => i.id === activeSandboxId)
         : runningInstances.find((i) => i.sessionId === activeSessionId)
-    const pinnedInstance = pinned ? instances.find((i) => i.id === activeSandboxId) : undefined
 
     return (
         <div className="flex h-full flex-col">
@@ -76,47 +73,8 @@ export function ShellTab() {
                     //     showing only the banner.
                     // Remount-on-key cleanly resets all of this.
                     <ActiveShellPane key={activeInstance.id} instance={activeInstance} />
-                ) : (
-                    <NoShell instance={pinnedInstance} loading={pinned && instances.length === 0} />
-                )}
+                ) : null}
             </div>
-        </div>
-    )
-}
-
-// What the console says when there is no shell to show. Type-led and left
-// where the prompt would be, on the terminal's own surface.
-function NoShell({ instance, loading }: { instance?: SandboxInstance; loading: boolean }) {
-    const start = useReviveSandbox()
-    if (loading) return <div className="relative h-full bg-[var(--term-bg)]"><TerminalPlaceholder /></div>
-    const stopped = instance ? isSandboxStopped(instance) || instance.lifecycleState === 'archived' : false
-    const failed = instance ? isSandboxError(instance) : false
-    const title = !instance ? 'No sandbox selected'
-        : stopped ? 'This sandbox is stopped'
-        : failed ? 'This sandbox ran into a problem'
-        : isSandboxIntermediate(instance) ? 'Getting the sandbox ready'
-        : 'No shell available'
-    const detail = !instance ? 'Pick a running sandbox to open a shell.'
-        : stopped ? 'Start it to open a shell. Files in the workspace are kept.'
-        : failed ? 'Recover it from the menu at the top right, or check Activity for what happened.'
-        : isSandboxIntermediate(instance) ? 'The shell opens as soon as the sandbox is running.'
-        : 'This sandbox is not running, so there is no shell to open.'
-    return (
-        <div className="flex h-full flex-col gap-1 bg-[var(--term-bg)] px-6 py-5">
-            <h3 className="text-sm font-medium text-brand-main-50">{title}</h3>
-            <p className={cn('max-w-md text-[13px] leading-5', CONSOLE_SECONDARY)}>{detail}</p>
-            {instance && stopped && (
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="mt-3 w-fit"
-                    disabled={start.isPending}
-                    onClick={() => start.mutate(instance.id, { onError: (err: Error) => toast.error(err.message) })}
-                >
-                    <Iconify.Icon icon="lucide:play" className="size-3.5" />
-                    Start sandbox
-                </Button>
-            )}
         </div>
     )
 }
@@ -174,6 +132,10 @@ function ActiveShellPane({ instance }: { instance: NonNullable<ReturnType<typeof
                             visible={id === activeId}
                             onBackgroundOutput={() => dispatch({ type: 'output', id })}
                             onShellEnded={() => handleClose(id)}
+                            onNewShell={handleCreate}
+                            nextShell={nextShell(rows, id)}
+                            onSelectShell={handleSelect}
+                            otherShells={Math.max(0, rows.length - 1)}
                             onShellSessionResolved={handleShellSessionResolved}
                         />
                     ))}

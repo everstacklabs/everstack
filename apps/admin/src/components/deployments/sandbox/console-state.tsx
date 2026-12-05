@@ -197,6 +197,12 @@ function BusyState({ instance }: { instance: SandboxInstance }) {
 
 // ─── Stopped: the pre-start screen ──────────────────────────────────
 
+/** "15 minutes", "2 hours": the spelled-out form for a sentence. */
+function idleWordsLong(minutes: number): string {
+  const words = idleWords(minutes)
+  return words.endsWith(' min') ? `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : words
+}
+
 function repoWords(url: string | undefined): string {
   const value = url?.trim() ?? ''
   if (!value) return ''
@@ -258,13 +264,17 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
 
   const machine = [words.image.name, words.size ?? specWords(words.spec)].filter(Boolean).join(' on ')
   const steps: PrestartStep[] = [
-    { title: 'Boots the same machine', detail: machine ? `${machine}, with the same network rules` : undefined },
+    {
+      title: 'Boots the same machine',
+      // The rules sit beside the steps on a wide page and above them on a narrow one.
+      detail: machine ? <>{machine}, with the network rules <span className="lg:hidden">above</span><span className="max-lg:hidden">on the left</span></> : undefined,
+    },
     { title: 'Brings back /workspace', detail: 'exactly as it was when it stopped' },
     { title: 'Opens a new shell on this page', detail: 'the shells from before the stop ended with it' },
   ]
   if (minutes) {
     steps.push({
-      title: `Stops again after ${idleWords(minutes)} idle`,
+      title: `Stops again after ${idleWordsLong(minutes)} idle`,
       detail: 'a shell, a command, a file change or a preview request each count as use',
     })
   }
@@ -378,13 +388,27 @@ function ErrorState({ instance }: { instance: SandboxInstance }) {
           </>
         }
       >
-        {why} Recover tries to bring it back. Recreate makes a new one from the same settings.
+        {why} Recover tries to bring it back; Recreate makes a new one from the same settings.
       </CenterState>
     </Page>
   )
 }
 
 // ─── Archived ───────────────────────────────────────────────────────
+
+/**
+ * "It was archived after 7 days stopped, its auto-archive setting." Only
+ * when the dates show the setting did it; a hand-archived sandbox gets no
+ * reason rather than a wrong one.
+ */
+function autoArchiveWords(inst: SandboxInstance): string {
+  const days = inst.autoArchiveAfterDays ?? 0
+  const stopped = Date.parse(inst.stoppedAt ?? '')
+  const archived = Date.parse(inst.archivedAt ?? '')
+  if (days <= 0 || !Number.isFinite(stopped) || !Number.isFinite(archived)) return ''
+  if (Math.round((archived - stopped) / 86_400_000) !== days) return ''
+  return `It was archived after ${days} ${days === 1 ? 'day' : 'days'} stopped, its auto-archive setting. `
+}
 
 function ArchivedState({ instance }: { instance: SandboxInstance }) {
   const name = sandboxTitle(instance)
@@ -420,7 +444,7 @@ function ArchivedState({ instance }: { instance: SandboxInstance }) {
           </Button>
         }
       >
-        Its files are kept. Start brings it back as it was.
+        {autoArchiveWords(instance)}Its files are kept and Start brings it back.
       </CenterState>
     </Page>
   )
