@@ -1,7 +1,8 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { useArchiveSandbox, useRecoverSandbox, useReviveSandbox, useStopSandbox, useTerminateSandbox } from '@/hooks/deployments/use-sandbox'
+import { cn } from '@/lib/utils'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxError, isSandboxIntermediate, isSandboxRunning, isSandboxStopped, sandboxStatusLabel } from './lifecycle'
 
@@ -26,10 +27,15 @@ export function SandboxActions({ sandboxId }: { sandboxId: string }) {
     onError: (err: Error) => toast.error(err.message),
   })
   const status = sandboxStatusLabel(inst)
+  const failed = isSandboxError(inst)
   return (
     <div className="flex items-center gap-1">
-      <span className="mr-1 inline-flex items-center gap-1.5 rounded-full px-1.5 py-1 text-xs capitalize text-brand-main-200">
-        <span className={`size-1.5 rounded-full ${running ? 'bg-success-solid' : isSandboxError(inst) ? 'bg-danger-solid' : 'bg-brand-main-400'}`} />
+      {/* The state reads as a pill; only a running or failed sandbox takes a colour. */}
+      <span className={cn(
+        'mr-1 inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs font-medium capitalize max-lg:px-1.5',
+        running ? 'bg-success-surface text-success' : failed ? 'bg-danger-surface text-danger' : 'bg-[var(--es-hover)] text-brand-main-200 light:text-brand-main-400',
+      )}>
+        <span className={cn('size-1.5 rounded-full', running ? 'bg-success-solid' : failed ? 'bg-danger-solid' : 'bg-brand-main-400')} />
         <span className="max-lg:sr-only">{status}</span>
       </span>
       {(running || stopped || archived) && (
@@ -39,15 +45,12 @@ export function SandboxActions({ sandboxId }: { sandboxId: string }) {
           <span className="max-sm:hidden">{running ? 'Stop' : 'Start'}</span>
         </Button>
       )}
-      <Link to="/deployments/sandboxes/$sandboxId" params={{ sandboxId }} search={{ files: '/workspace' }}
-        className="grid size-8 place-items-center rounded-md hover:bg-[var(--es-hover)]" aria-label="Open files" title="Open files">
-        <Iconify.Icon icon="lucide:folder" className="size-4" />
-      </Link>
       {!destroyed && <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon" disabled={busy} className="size-8" aria-label="More sandbox actions"><Iconify.Icon icon="lucide:ellipsis" className="size-4" /></Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          {running && <DropdownMenuItem onSelect={() => void navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId }, search: { panel: 'preview' } })}>Preview a port</DropdownMenuItem>}
           {stopped && !archived && <DropdownMenuItem onSelect={() => archive.mutate(sandboxId, callbacks('Archive requested'))}>Archive</DropdownMenuItem>}
           {isSandboxError(inst) && <DropdownMenuItem onSelect={() => recover.mutate(sandboxId, callbacks('Recovery started'))}>Recover</DropdownMenuItem>}
           <DropdownMenuItem className="text-danger" onSelect={() => {

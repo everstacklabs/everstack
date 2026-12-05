@@ -48,15 +48,21 @@ interface SandboxProviderProps {
 
 export function SandboxProvider({ children, initialSessionId, initialSandboxId, pinned = false }: SandboxProviderProps) {
     const list = useSandboxInstances()
-    // A direct link can point outside the current list page.
-    const missingId = pinned && !list.data?.instances.some((item) => item.id === initialSandboxId)
-        ? initialSandboxId : undefined
-    const detail = useSandboxInstance(missingId)
+    const detail = useSandboxInstance(pinned ? initialSandboxId : undefined)
     const instances = useMemo(() => {
         const rows = list.data?.instances ?? []
-        return detail.data && missingId ? [...rows, detail.data] : rows
-    }, [list.data, missingId, detail.data])
-    const isLoading = list.isLoading || (!!missingId && detail.isLoading)
+        const item = detail.data
+        if (!pinned || !item) return rows
+        const listed = rows.find(row => row.id === item.id)
+        if (!listed) return [...rows, item]
+        // The single-instance read contains live fields. A newer list poll can
+        // also observe a lifecycle change on a gateway without the event stream.
+        const current = list.dataUpdatedAt > detail.dataUpdatedAt ? listed : item
+        return rows.map(row => row.id === item.id ? { ...listed, ...item,
+            status: current.status, lifecycleState: current.lifecycleState, state: current.state,
+        } : row)
+    }, [pinned, list.data, list.dataUpdatedAt, detail.data, detail.dataUpdatedAt])
+    const isLoading = pinned ? detail.isLoading && list.isLoading : list.isLoading
     const navigate = useNavigate({ from: '/deployments/sandboxes/' })
 
     const selectedSessionId = initialSessionId ?? ''

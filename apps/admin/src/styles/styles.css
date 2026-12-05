@@ -154,28 +154,32 @@ code {
    The xterm palette, from the app's own tokens (status tones, the violet
    ramp, the text tiers); blue and cyan are the only new hues. Resolved to
    sRGB at runtime by components/deployments/sandbox/terminal-theme.ts.
+   --term-bg is the frame's own surface, so the terminal and the console
+   around it read as one surface in both themes.
    --term-band is the prompt row's background (palette slot 234 in the
    shell, see internal/sandbox/shellprompt/prompt.bash). */
 :root,
 [data-theme='dark'] {
-  --term-bg: var(--color-brand-main-950);
+  --term-bg: var(--es-raised-bg);
   --term-fg: var(--color-brand-main-100);
-  --term-cursor: var(--color-brand-secondary-300);
+  --term-cursor: #b1a7fa;
   --term-selection: color-mix(in srgb, var(--color-brand-secondary-500) 30%, transparent);
   --term-band: color-mix(in oklab, var(--term-fg) 6%, var(--term-bg));
   --term-black: oklch(0.33 0.02 270);
-  --term-red: var(--color-danger);
-  --term-green: var(--color-success);
-  --term-yellow: var(--color-warning);
-  --term-blue: oklch(0.8 0.09 248);
+  --term-red: #f59a97;
+  --term-green: #90d7aa;
+  --term-yellow: #efbb62;
+  --term-blue: #8ec2f4;
   --term-magenta: var(--color-brand-secondary-300);
-  --term-cyan: oklch(0.83 0.075 200);
+  --term-cyan: #89d4d7;
   --term-white: var(--color-brand-main-100);
   --term-bright-black: oklch(0.54 0.016 272);
   --term-bright-white: var(--color-brand-main-50);
 }
 html[data-theme='light'] {
-  --term-bg: var(--color-brand-main-900);
+  --term-green: var(--color-success);
+  --term-red: var(--color-danger);
+  --term-yellow: var(--color-warning);
   --term-cursor: var(--color-brand-secondary-600);
   --term-selection: color-mix(in srgb, var(--color-brand-secondary-500) 26%, transparent);
   --term-black: var(--color-brand-main-50);

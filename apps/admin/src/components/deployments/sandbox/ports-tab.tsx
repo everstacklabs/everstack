@@ -91,7 +91,7 @@ async function unexposePort(sessionId: string, port: number, protocol: string): 
 const PORTS_KEY = ['sandbox-ports']
 const DETECTED_PORTS_KEY = ['sandbox-detected-ports']
 
-function useSandboxPorts(sessionId: string | undefined) {
+export function useSandboxPorts(sessionId: string | undefined) {
     return useQuery({
         queryKey: [...PORTS_KEY, sessionId],
         queryFn: () => fetchPorts(sessionId!),
@@ -100,7 +100,7 @@ function useSandboxPorts(sessionId: string | undefined) {
     })
 }
 
-function useDetectedPorts(sessionId: string | undefined) {
+export function useDetectedPorts(sessionId: string | undefined) {
     return useQuery({
         queryKey: [...DETECTED_PORTS_KEY, sessionId],
         queryFn: () => fetchDetectedPorts(sessionId!),
@@ -109,7 +109,7 @@ function useDetectedPorts(sessionId: string | undefined) {
     })
 }
 
-function useExposePort(sessionId: string | undefined) {
+export function useExposePort(sessionId: string | undefined) {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: ({ port, protocol }: { port: number; protocol: string }) =>

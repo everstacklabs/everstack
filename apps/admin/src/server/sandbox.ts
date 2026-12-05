@@ -287,10 +287,11 @@ export function snakeToCamel<T>(obj: unknown): T {
 async function connectRPC<TReq, TResp>(
   method: string,
   body: TReq,
+  headers?: Record<string, string>,
 ): Promise<TResp> {
   const res = await fetch(`${rpcBase}/${method}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
     credentials: 'include',
   })
@@ -385,7 +386,7 @@ export async function getSandboxInstance(
     { tenantId?: string; sandboxId?: string },
     { instance: SandboxInstance }
   >('GetSandboxInstance', { tenantId, sandboxId })
-  return resp.instance
+  return { ...resp.instance, status: normalizeStatus(resp.instance.status) }
 }
 
 export async function destroySandbox(
@@ -1123,6 +1124,39 @@ export async function downloadSandboxFile(
   return res.blob()
 }
 
+const filePreviewLimit = 256 * 1024
+
+export async function readSandboxText(sandboxId: string, path: string, size: number | undefined, signal: AbortSignal) {
+  const largeFile = 'This file is too large to preview. Use Download to open it.'
+  if (size !== undefined && size > filePreviewLimit) throw new Error(largeFile)
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/download?path=${encodeURIComponent(path)}`,
+    { signal },
+  )
+  const reader = res.body?.getReader()
+  if (!reader) throw new Error('File contents unavailable.')
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let bytes = 0
+  let text = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.length
+      if (bytes > filePreviewLimit) throw new Error(largeFile)
+      if (value.includes(0)) throw new Error('Binary file. Use Download to open it.')
+      text += decoder.decode(value, { stream: true })
+    }
+    return text + decoder.decode()
+  } catch (error) {
+    await reader.cancel()
+    if (error instanceof TypeError) throw new Error('File is not UTF-8 text. Use Download to open it.')
+    throw error
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 export async function mkdirSandboxFs(
   sandboxId: string,
   path: string,
@@ -1432,6 +1466,7 @@ export async function getSandboxPreviewUrl(
   sandboxId: string,
   port: number,
   expiresInSeconds = 3600,
+  embedded = false,
 ): Promise<{ url: string; expiresAt: string }> {
   return connectRPC<
     {
@@ -1441,5 +1476,5 @@ export async function getSandboxPreviewUrl(
       expiresInSeconds: number
     },
     { url: string; expiresAt: string }
-  >('GetSandboxPreviewUrl', { tenantId, sandboxId, port, expiresInSeconds })
+  >('GetSandboxPreviewUrl', { tenantId, sandboxId, port, expiresInSeconds }, embedded ? { 'X-Evs-Embed-Preview': '1' } : undefined)
 }

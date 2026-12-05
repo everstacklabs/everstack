@@ -1,14 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router'
 import { z } from 'zod'
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
+import { ConsolePanel, ConsoleStatusSlot, type ConsolePanelKind } from '@/components/deployments/sandbox/console-panel'
+import { SSHAccessPanel } from '@/components/deployments/sandbox/instances-tab'
+import { ServerPreview } from '@/components/deployments/sandbox/server-preview'
+import { useSandboxContext } from '@/components/deployments/sandbox/sandbox-context'
+import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
 import { FilesTab, SandboxProvider, ShellTab } from '@/components/deployments/sandbox'
 import { SandboxSwitcher } from '@/components/deployments/sandbox/sandbox-switcher'
 import { SandboxActions } from '@/components/deployments/sandbox/sandbox-actions'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { QuietIconButton, ToolbarDivider } from '@/components/layout/shell/toolbar-controls'
+import { cn } from '@/lib/utils'
+
+const { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } = ui
 
 export const Route = createFileRoute('/deployments/sandboxes/$sandboxId')({
-  validateSearch: z.object({ tab: z.string().optional(), files: z.string().optional() }),
+  validateSearch: z.object({
+    tab: z.string().optional(),
+    files: z.string().optional(),
+    // 'shell' is what older links carry for "no panel".
+    panel: z.enum(['files', 'shell', 'preview']).optional(),
+    port: z.coerce.number().int().min(1).max(65535).optional().catch(undefined),
+  }),
   component: SandboxDetailPage,
 })
 
@@ -17,31 +33,105 @@ function SandboxDetailPage() {
   return <SandboxWorkspace key={sandboxId} sandboxId={sandboxId} />
 }
 
-function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
-  const { files } = Route.useSearch()
+/** Which side panel the address asks for, if any. */
+function useConsolePanel() {
+  const { files, panel, port } = Route.useSearch()
   const navigate = Route.useNavigate()
+  const open: ConsolePanelKind | undefined = panel === 'files' || panel === 'preview' ? panel : panel === undefined && files ? 'files' : undefined
+  const show = useCallback((next: ConsolePanelKind | undefined) => {
+    void navigate({ search: (prev) => ({ ...prev, panel: next, files: undefined, port: undefined }), replace: true })
+  }, [navigate])
+  return { open, files, port, show }
+}
+
+function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
   const onConsole = useLocation({
     select: (location) => location.pathname.replace(/\/$/, '') === `/deployments/sandboxes/${encodeURIComponent(sandboxId)}`,
   })
   // Only attach the PTY after visiting Console, then retain it until leaving this sandbox.
   const [visitedConsole, setVisitedConsole] = useState(onConsole)
   useEffect(() => { if (onConsole) setVisitedConsole(true) }, [onConsole])
+  const [fullScreen, setFullScreen] = useState(false)
+  useEffect(() => { if (!onConsole) setFullScreen(false) }, [onConsole])
   return (
     <SandboxProvider pinned initialSandboxId={sandboxId}>
       <SandboxSwitcher sandboxId={sandboxId} />
-      <PageTabsTrailing><SandboxActions sandboxId={sandboxId} /></PageTabsTrailing>
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1">
+          {onConsole && <ConsoleTools sandboxId={sandboxId} onFullScreen={() => setFullScreen(true)} />}
+          <SandboxActions sandboxId={sandboxId} />
+        </div>
+      </PageTabsTrailing>
       {(onConsole || visitedConsole) && (
-        <div className={onConsole ? 'flex-1 min-h-0 overflow-hidden' : 'hidden'}><ShellTab /></div>
+        <div className={onConsole ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
+          <ConsoleWorkspace fullScreen={fullScreen} onExitFullScreen={() => setFullScreen(false)} />
+        </div>
       )}
       <Outlet />
-      <Sheet open={!!files} onOpenChange={(open) => {
-        if (!open) void navigate({ to: '.', search: (prev) => ({ ...prev, files: undefined }), replace: true })
-      }}>
-        <SheetContent aria-describedby={undefined} className="flex w-full flex-col gap-0 sm:max-w-2xl">
-          <SheetHeader><SheetTitle>Files</SheetTitle></SheetHeader>
-          <div className="min-h-0 flex-1"><FilesTab key={files} initialPath={files} /></div>
-        </SheetContent>
-      </Sheet>
     </SandboxProvider>
+  )
+}
+
+/** The console's own actions, in the tab row with the page's others: files, SSH, full screen. Icons until used. */
+function ConsoleTools({ sandboxId, onFullScreen }: { sandboxId: string; onFullScreen: () => void }) {
+  const { open, show } = useConsolePanel()
+  const [ssh, setSsh] = useState(false)
+  const { instances } = useSandboxContext()
+  const instance = instances.find((item) => item.id === sandboxId)
+  if (!instance || !isSandboxRunning(instance)) return null
+  return <>
+    <QuietIconButton label="Files" pressed={open === 'files'} icon={<Iconify.Icon icon="lucide:folder" className="size-4" />} onClick={() => show(open === 'files' ? undefined : 'files')} />
+    <QuietIconButton label="SSH access" icon={<Iconify.Icon icon="lucide:key-round" className="size-4" />} onClick={() => setSsh(true)} />
+    <QuietIconButton label="Full screen" icon={<Iconify.Icon icon="lucide:maximize-2" className="size-4" />} onClick={onFullScreen} />
+    <ToolbarDivider />
+    <Dialog open={ssh} onOpenChange={setSsh}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>SSH access</DialogTitle>
+          <DialogDescription>Connect to this sandbox from your own terminal.</DialogDescription>
+        </DialogHeader>
+        {ssh && <SSHAccessPanel sandboxId={sandboxId} enabled />}
+      </DialogContent>
+    </Dialog>
+  </>
+}
+
+function ConsoleWorkspace({ fullScreen, onExitFullScreen }: { fullScreen: boolean; onExitFullScreen: () => void }) {
+  const { open, files, port, show } = useConsolePanel()
+  const { instances, activeSandboxId } = useSandboxContext()
+  const instance = instances.find(item => item.id === activeSandboxId)
+  const running = !!instance && isSandboxRunning(instance)
+  const close = useCallback(() => show(undefined), [show])
+  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null)
+  // The terminal keeps one place in the tree whether a panel is open or not
+  // and whether the console is full screen or not, so none of that restarts
+  // the shell. Full screen is the same element laid over the app.
+  return (
+    <ConsoleStatusSlot.Provider value={statusSlot}>
+      <div className={cn('flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--term-bg)]', fullScreen ? 'fixed inset-0 z-40' : 'relative')}>
+        <div className="relative flex min-h-0 flex-1">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <ShellTab />
+            {/* Esc belongs to the terminal, so leaving full screen is a button. */}
+            {fullScreen && (
+              <QuietIconButton
+                label="Exit full screen"
+                className="es-raised absolute top-2 right-2 z-10"
+                icon={<Iconify.Icon icon="lucide:minimize-2" className="size-4" />}
+                onClick={onExitFullScreen}
+              />
+            )}
+          </div>
+          {running && open && (
+            <ConsolePanel key={open} kind={open}>
+              {open === 'files'
+                ? <FilesTab key={files} initialPath={files} onClose={close} />
+                : <ServerPreview key={port} instance={instance} initialPort={port} onClose={close} />}
+            </ConsolePanel>
+          )}
+        </div>
+        <div ref={setStatusSlot} className="shrink-0" />
+      </div>
+    </ConsoleStatusSlot.Provider>
   )
 }

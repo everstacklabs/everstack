@@ -1,10 +1,15 @@
-import { useEffect, useRef, useCallback } from 'react'
+import { useContext, useEffect, useRef, useState, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { useSandboxShell } from '@/hooks/deployments/use-sandbox'
-import { ShellStatusPanel } from './shell-status-panel'
+import { cn } from '@/lib/utils'
+import { ConsoleStatusSlot } from './console-panel'
+import { ConsoleStatusLine, type ShellConnection } from './console-status-line'
+import { TerminalPlaceholder } from './terminal-placeholder'
+import type { SandboxInstance } from '@/server/sandbox'
 import {
     TERMINAL_FONT_FAMILY,
     loadTerminalFonts,
@@ -15,18 +20,28 @@ import '@xterm/xterm/css/xterm.css'
 
 interface ShellTerminalProps {
     sandboxId: string
-    // Optional: bubble the actually-attached shell session id up to a
-    // parent (used by the multi-tab strip to highlight the correct
-    // tab after the gateway assigns an id on a fresh "+ New shell"
-    // attach). Don't use this to drive the terminal's key — that
-    // would cause a remount loop. It's a one-way notification.
+    instance: SandboxInstance
+    /** The shell this terminal is attached to. A tab can hold several open at once. */
+    shellSessionId: string
+    /** Its number in the rail, for the status line. */
+    ordinal: number
+    /** Whether this is the shell on screen. The others stay connected behind it. */
+    visible: boolean
+    /** Output arrived while this shell was not on screen. */
+    onBackgroundOutput?: () => void
+    /** The sandbox says this shell has ended. */
+    onShellEnded?: () => void
+    // Optional: tell a parent once the sandbox has confirmed the shell,
+    // so the rail can refresh its list. One-way notification only.
     onShellSessionResolved?: (shellSessionId: string) => void
 }
 
-export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTerminalProps) {
+export function ShellTerminal({ sandboxId, instance, shellSessionId: pinnedShellSessionId, ordinal, visible, onBackgroundOutput, onShellEnded, onShellSessionResolved }: ShellTerminalProps) {
     const termRef = useRef<HTMLDivElement>(null)
     const terminalRef = useRef<Terminal | null>(null)
     const fitAddonRef = useRef<FitAddon | null>(null)
+    // False until xterm has opened: the placeholder stands in for the prompt.
+    const [opened, setOpened] = useState(false)
     const {
         connect,
         send,
@@ -34,6 +49,7 @@ export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTermin
         disconnect,
         isConnected,
         isReconnecting,
+        reattached,
         isGone,
         isRecovering,
         // Needed by the onShellSessionResolved bubble-up effect below.
@@ -42,7 +58,24 @@ export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTermin
         // the rebase didn't re-add the field — textual clean merge,
         // semantic break, broken build on master.
         shellSessionId,
-    } = useSandboxShell(sandboxId)
+    } = useSandboxShell(sandboxId, { shellSessionId: pinnedShellSessionId, onShellEnded })
+    const statusSlot = useContext(ConsoleStatusSlot)
+    // Read inside the data handler, which outlives any one render.
+    const visibleRef = useRef(visible)
+    const onBackgroundOutputRef = useRef(onBackgroundOutput)
+    useEffect(() => {
+        visibleRef.current = visible
+        onBackgroundOutputRef.current = onBackgroundOutput
+    })
+    // Coming back on screen: take the keyboard and refit, since the
+    // layout may have changed while this shell was behind another.
+    useEffect(() => {
+        if (!visible) return
+        const terminal = terminalRef.current
+        if (!terminal?.element) return
+        try { fitAddonRef.current?.fit() } catch { /* not laid out yet; the resize observer refits */ }
+        terminal.focus()
+    }, [visible])
 
     // The hook auto-reconnects on drop with exponential backoff and
     // preserves the persistent shell session, so the manual button
@@ -50,16 +83,20 @@ export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTermin
     // wants a fresh attempt without waiting out the backoff. We keep
     // the xterm buffer untouched so reconnect feels seamless: the
     // server replays scrollback via tmux when the new attach lands.
+    const writeOutput = useCallback((data: string) => {
+        terminalRef.current?.write(data)
+        if (!visibleRef.current) onBackgroundOutputRef.current?.()
+    }, [])
     const handleReconnect = useCallback(() => {
         disconnect()
         // No inline marker — the status panel shows Reconnecting /
         // Connected as it transitions. See the connect() block below
         // for the rationale on keeping xterm purely user-content.
         setTimeout(() => {
-            connect((data) => terminalRef.current?.write(data))
+            connect(writeOutput)
             terminalRef.current?.focus()
         }, 200)
-    }, [connect, disconnect])
+    }, [connect, disconnect, writeOutput])
 
     // Bubble the connected session id up to a parent on every change.
     // Skip when empty — that means "not yet resolved" and the parent
@@ -116,21 +153,6 @@ export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTermin
         terminal.onData((data) => send(data))
         terminal.onResize(({ rows, cols }) => resize(rows, cols))
 
-        // Connect WebSocket. We deliberately do NOT write a
-        // "[connection dropped]" line into the xterm buffer on close
-        // anymore — the status panel above the terminal already shows
-        // Connected / Reconnecting… / Disconnected as the source of
-        // truth, and an inline write that doesn't get cleared on
-        // reconnect produces the worst-of-both-worlds confusion where
-        // the panel says "Connected" but the terminal body still
-        // displays stale "[connection dropped]" text.
-        //
-        // The actual "send my geometry so tmux redraws on attach"
-        // handshake is driven by a separate effect below, keyed on
-        // isConnected. Output that arrives before open() is buffered by
-        // xterm and drawn once it opens.
-        connect((data) => terminal.write(data))
-
         // Follow the app's light/dark switch.
         const themeObserver = new MutationObserver(() => {
             terminal.options.theme = resolveTerminalTheme(host)
@@ -141,14 +163,17 @@ export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTermin
         })
 
         // Handle container resize
-        const observer = new ResizeObserver(() => {
-            if (!terminal.element) return
-            try {
-                fitAddon.fit()
-            } catch {
-                // ignore fit errors during unmount
+        let attached = false
+        const fitVisibleTerminal = () => {
+            if (!terminal.element || !host.clientWidth || !host.clientHeight) return
+            fitAddon.fit()
+            if (!attached) {
+                attached = true
+                connect(writeOutput)
+                if (visibleRef.current) terminal.focus()
             }
-        })
+        }
+        const observer = new ResizeObserver(fitVisibleTerminal)
 
         // xterm measures its cell and caches per-glyph widths from the
         // fonts it sees at open time. When a font lands later (slow network,
@@ -161,7 +186,7 @@ export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTermin
             fontSpelling ^= 1
             terminal.options.fontFamily = TERMINAL_FONT_FAMILY + (fontSpelling ? ' ' : '')
             try {
-                fitAddon.fit()
+                if (host.clientWidth && host.clientHeight) fitAddon.fit()
             } catch {
                 // ignore fit errors during unmount
             }
@@ -173,23 +198,9 @@ export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTermin
         void loadTerminalFonts().then(() => {
             if (disposed) return
             terminal.open(host)
+            setOpened(true)
             observer.observe(host)
-            // Delay the initial fit until after the browser has computed layout.
-            // Use double-rAF: the first frame may still have pending flex/grid
-            // layout calculations; the second frame ensures the container has its
-            // final dimensions so fit() computes correct rows/cols and the hidden
-            // textarea is properly sized for keyboard focus.
-            requestAnimationFrame(() => {
-                requestAnimationFrame(() => {
-                    if (disposed) return
-                    try {
-                        fitAddon.fit()
-                    } catch {
-                        // container may still have 0 dimensions; ResizeObserver will retry
-                    }
-                    terminal.focus()
-                })
-            })
+            fitVisibleTerminal()
         })
 
         return () => {
@@ -218,24 +229,25 @@ export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTermin
     // ANSI sequence to the just-attached client. No synthetic input
     // needed — sending Ctrl-L or similar would be intrusive for
     // users mid-vim / mid-cat / mid-anything-interactive.
+    const attachedOnce = useRef(false)
     useEffect(() => {
         if (!isConnected) return
+        attachedOnce.current = true
         const term = terminalRef.current
         if (!term) return
         if (term.rows <= 0 || term.cols <= 0) return
         resize(term.rows, term.cols)
     }, [isConnected, resize])
 
-    return (
-        <div className="flex flex-col h-full">
-            <ShellStatusPanel
-                isConnected={isConnected}
-                isReconnecting={isReconnecting}
-                isGone={isGone}
-                isRecovering={isRecovering}
-                onReconnect={handleReconnect}
-            />
+    const state: ShellConnection = isGone ? 'gone' : isConnected ? 'connected' : isRecovering ? 'restarting' : isReconnecting ? 'reconnecting' : 'disconnected'
+    // Before the first attach there is nothing to dim; after it, a dropped
+    // shell keeps its output on screen, set back until input works again.
+    const stale = opened && attachedOnce.current && state !== 'connected'
 
+    const statusLine = <ConsoleStatusLine instance={instance} ordinal={ordinal} state={state} resumed={isConnected && reattached} onReconnect={handleReconnect} />
+
+    return (
+        <div className={cn('flex h-full min-w-0 flex-col bg-[var(--term-bg)]', !visible && 'hidden')}>
             {/* Terminal container. The padding lives on this WRAPPER, not
                 on the xterm target: FitAddon measures its target element
                 to compute rows/cols, and padding on that element made it
@@ -247,11 +259,15 @@ export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTermin
                 The click handler re-focuses the terminal anywhere in the
                 area, including the padding gutter. */}
             <div
-                className="flex-1 min-h-0 bg-[var(--term-bg)] px-4 py-3 overflow-hidden"
+                className="relative min-h-0 min-w-0 flex-1 overflow-hidden py-3 pr-3 pl-5"
                 onClick={() => terminalRef.current?.focus()}
             >
-                <div ref={termRef} className="h-full w-full" />
+                <div ref={termRef} className={cn('h-full w-full transition-opacity duration-150', stale && 'opacity-50')} />
+                {!opened && <TerminalPlaceholder />}
             </div>
+            {/* One status line for the console: the shell on screen draws it,
+                in the console's full-width slot when there is one. */}
+            {visible && (statusSlot === undefined ? statusLine : statusSlot && createPortal(statusLine, statusSlot))}
         </div>
     )
 }
