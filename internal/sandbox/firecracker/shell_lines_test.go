@@ -118,12 +118,15 @@ func TestShellLinesTmuxCapture(t *testing.T) {
 	if err := json.Unmarshal(raw, &frames); err != nil {
 		t.Fatal(err)
 	}
-	s := newShellLines()
+	s := newAttachingShellLines()
 	var got []string
-	for _, f := range frames {
+	for i, f := range frames {
 		b, err := base64.StdEncoding.DecodeString(f)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if i == 4 { // the first frame after the first keystroke
+			s.EndAttach()
 		}
 		got = append(got, s.Write(b)...)
 	}
@@ -235,4 +238,28 @@ func FuzzShellLines(f *testing.F) {
 		s.Write(b)
 		s.Flush()
 	})
+}
+
+// tmux's redraw on attach can be larger than one PTY read, so it arrives
+// split across frames. None of it is new output.
+func TestShellLinesAttachRepaintSplitAcrossFrames(t *testing.T) {
+	esc := "\x1b"
+	var b strings.Builder
+	b.WriteString(esc + "[?1049h" + esc + "[H" + esc + "[2J" + esc + "[1;40r" + esc + "[H")
+	for i := 0; i < 39; i++ {
+		fmt.Fprintf(&b, "old output line %d%s[K\r\n", i, esc)
+	}
+	b.WriteString("sandbox:/workspace$ " + esc + "[K")
+	repaint := b.String()
+	for _, cut := range []int{10, 40, len(repaint) / 3, len(repaint) / 2, len(repaint) - 30} {
+		s := newAttachingShellLines()
+		got := feed(s, repaint[:cut], repaint[cut:])
+		if len(got) != 0 {
+			t.Fatalf("cut at %d: attach repaint logged %d lines, first %q", cut, len(got), got[0])
+		}
+		s.EndAttach() // the user typed
+		if got := feed(s, "ls\r\na.txt\r\nsandbox:/workspace$ "); !reflect.DeepEqual(got, []string{"sandbox:/workspace$ ls", "a.txt"}) {
+			t.Fatalf("cut at %d: after attach got %q", cut, got)
+		}
+	}
 }

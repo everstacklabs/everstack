@@ -20,7 +20,13 @@
  * frame and no exit entries; those streams still render, as plain rows.
  */
 
-export type LogStream = 'system' | 'stdout' | 'stderr' | 'exit' | 'shell' | (string & {})
+export type LogStream =
+    | 'system'
+    | 'stdout'
+    | 'stderr'
+    | 'exit'
+    | 'shell'
+    | (string & {})
 
 export interface LogEntry {
     /** Position in the stream; stable for the life of the stream. */
@@ -61,11 +67,15 @@ export interface LogRow {
     cwd: string | null
     output: OutputLine[]
     exit: ExitInfo | null
-    /** True when the row is a failure: non-zero exit, timeout, stderr or an error event. */
+    /**
+     * True when the row is a failure: non-zero exit or timeout when the exit
+     * is known, otherwise any stderr; or an error event.
+     */
     failed: boolean
 }
 
-const ENTRY_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})) \[([a-z_-]+)\] ?([\s\S]*)$/
+const ENTRY_RE =
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})) \[([a-z_-]+)\] ?([\s\S]*)$/
 
 /** Parses raw stream lines into entries, folding un-prefixed continuation lines. */
 export function parseLogLines(lines: readonly string[]): LogEntry[] {
@@ -88,7 +98,13 @@ export function parseLogLines(lines: readonly string[]): LogEntry[] {
         if (prev) {
             prev.text += '\n' + line
         } else {
-            entries.push({ seq: i, rawTime: '', time: null, stream: 'stdout', text: line })
+            entries.push({
+                seq: i,
+                rawTime: '',
+                time: null,
+                stream: 'stdout',
+                text: line,
+            })
         }
     }
     return entries
@@ -99,7 +115,9 @@ export function parseLogLines(lines: readonly string[]): LogEntry[] {
 // `12:# TODO`) and text like `price:$ 5` are not read as prompts.
 const PROMPT_RE = /^[\w.@-]+:((?:~|\/)[^\s$#]*)[$#](?: (.*))?$/
 
-export function splitPrompt(text: string): { cwd: string; command: string } | null {
+export function splitPrompt(
+    text: string,
+): { cwd: string; command: string } | null {
     const firstLine = text.split('\n', 1)[0]
     const m = PROMPT_RE.exec(firstLine)
     if (!m) return null
@@ -118,7 +136,8 @@ export function parseExit(text: string): ExitInfo | null {
     const dur = Number(fields.get('duration_ms'))
     return {
         code,
-        durationMs: fields.has('duration_ms') && Number.isFinite(dur) ? dur : null,
+        durationMs:
+            fields.has('duration_ms') && Number.isFinite(dur) ? dur : null,
         timedOut: fields.get('timed_out') === 'true',
     }
 }
@@ -134,7 +153,10 @@ const META_LABELS: Record<string, (v: string) => string> = {
  * "sandbox created (backend=firecracker, vcpus=1, memory_mb=512)" →
  * title "Sandbox created", meta "firecracker · 1 vCPU · 512 MB".
  */
-export function describeEvent(text: string): { title: string; meta: string | null } {
+export function describeEvent(text: string): {
+    title: string
+    meta: string | null
+} {
     const m = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(text)
     const base = (m ? m[1] : text).trim()
     const title = base.charAt(0).toUpperCase() + base.slice(1)
@@ -154,7 +176,12 @@ export function describeEvent(text: string): { title: string; meta: string | nul
 
 const ERROR_EVENT_RE = /\b(fail(ed|ure)?|error|panic|killed|oom)\b/i
 
-function newRow(e: LogEntry, kind: RowKind, source: RowSource, title: string): LogRow {
+function newRow(
+    e: LogEntry,
+    kind: RowKind,
+    source: RowSource,
+    title: string,
+): LogRow {
     return {
         id: e.seq,
         kind,
@@ -183,7 +210,9 @@ export function buildLogRows(entries: readonly LogEntry[]): LogRow[] {
             const info = parseExit(e.text)
             if (exec && info) {
                 exec.exit = info
-                exec.failed = exec.failed || info.code !== 0 || info.timedOut
+                // The exit code decides: git, npm and curl write progress to
+                // stderr on success.
+                exec.failed = info.code !== 0 || info.timedOut
             }
             exec = null
             continue
@@ -199,7 +228,9 @@ export function buildLogRows(entries: readonly LogEntry[]): LogRow[] {
                 const { title, meta } = describeEvent(e.text)
                 const row = newRow(e, 'event', 'system', title)
                 row.meta = meta
-                row.failed = ERROR_EVENT_RE.test(e.text) || /\bexit [1-9]\d*\b/.test(meta ?? '')
+                row.failed =
+                    ERROR_EVENT_RE.test(e.text) ||
+                    /\bexit [1-9]\d*\b/.test(meta ?? '')
                 rows.push(row)
             }
             continue
@@ -240,7 +271,11 @@ export function buildLogRows(entries: readonly LogEntry[]): LogRow[] {
 
 export type RowFilter = 'all' | 'commands' | 'errors' | 'system'
 
-export function filterRows(rows: readonly LogRow[], filter: RowFilter, query: string): LogRow[] {
+export function filterRows(
+    rows: readonly LogRow[],
+    filter: RowFilter,
+    query: string,
+): LogRow[] {
     const q = query.trim().toLowerCase()
     return rows.filter((r) => {
         if (filter === 'commands' && r.kind !== 'command') return false

@@ -13,7 +13,9 @@ const rows = (lines: string[]) => buildLogRows(parseLogLines(lines))
 
 describe('parseLogLines', () => {
     it('reads timestamp, stream and text, including trimmed nanoseconds', () => {
-        const [e] = parseLogLines(['2026-12-05T13:51:26.36430749Z [shell] sandbox:/workspace$'])
+        const [e] = parseLogLines([
+            '2026-12-05T13:51:26.36430749Z [shell] sandbox:/workspace$',
+        ])
         expect(e.rawTime).toBe('2026-12-05T13:51:26.36430749Z')
         expect(e.time?.toISOString()).toBe('2026-12-05T13:51:26.364Z')
         expect(e.stream).toBe('shell')
@@ -60,10 +62,54 @@ describe('buildLogRows', () => {
             '2026-12-05T13:52:06.000Z [system] sandbox created (backend=firecracker, vcpus=1, memory_mb=512)',
         ])
         expect(r).toHaveLength(2)
-        expect(r[0]).toMatchObject({ kind: 'command', source: 'api', title: 'npm test', failed: true })
-        expect(r[0].exit).toEqual({ code: 1, durationMs: 2310, timedOut: false })
+        expect(r[0]).toMatchObject({
+            kind: 'command',
+            source: 'api',
+            title: 'npm test',
+            failed: true,
+        })
+        expect(r[0].exit).toEqual({
+            code: 1,
+            durationMs: 2310,
+            timedOut: false,
+        })
         expect(r[0].output.map((o) => o.stream)).toEqual(['stdout', 'stderr'])
-        expect(r[1]).toMatchObject({ kind: 'event', title: 'Sandbox created', meta: 'firecracker · 1 vCPU · 512 MB' })
+        expect(r[1]).toMatchObject({
+            kind: 'event',
+            title: 'Sandbox created',
+            meta: 'firecracker · 1 vCPU · 512 MB',
+        })
+    })
+
+    it('lets the exit code decide over stderr', () => {
+        const r = rows([
+            '2026-12-05T13:52:03.118Z [system] $ git clone https://example.com/repo.git',
+            "2026-12-05T13:52:03.118Z [stderr] Cloning into 'repo'...",
+            '2026-12-05T13:52:03.118Z [exit] exit_code=0 duration_ms=812',
+            '2026-12-05T13:52:04.000Z [system] $ make',
+            '2026-12-05T13:52:04.000Z [stderr] make: *** No targets.  Stop.',
+        ])
+        expect(r[0].failed).toBe(false)
+        // An older gateway sends no exit entry: stderr is all there is to go on.
+        expect(r[1].failed).toBe(true)
+    })
+
+    it('builds 10k lines quickly', () => {
+        const lines = ['2026-12-05T13:52:03.118Z [system] $ seq 10000']
+        for (let i = 0; i < 10_000; i++)
+            lines.push(`2026-12-05T13:52:03.118Z [stdout] ${i}`)
+        lines.push('2026-12-05T13:52:03.118Z [exit] exit_code=0 duration_ms=40')
+        for (let i = 0; i < 2_000; i++)
+            lines.push(
+                `2026-12-05T13:52:04.000Z [shell] sandbox:/workspace$ echo ${i}`,
+                `2026-12-05T13:52:04.000Z [shell] ${i}`,
+            )
+        const t0 = performance.now()
+        const r = rows(lines)
+        const ms = performance.now() - t0
+        expect(r).toHaveLength(2_001)
+        expect(r[0].output).toHaveLength(10_000)
+        expect(ms).toBeLessThan(250)
     })
 
     it('treats a clean exec as not failed and tolerates older streams without exit entries', () => {
@@ -101,19 +147,43 @@ describe('buildLogRows', () => {
 
 describe('helpers', () => {
     it('splitPrompt handles common prompt shapes', () => {
-        expect(splitPrompt('sandbox:/workspace$ ls -la')).toEqual({ cwd: '/workspace', command: 'ls -la' })
-        expect(splitPrompt('root@box:~# whoami')).toEqual({ cwd: '~', command: 'whoami' })
-        expect(splitPrompt('sandbox:/workspace$')).toEqual({ cwd: '/workspace', command: '' })
+        expect(splitPrompt('sandbox:/workspace$ ls -la')).toEqual({
+            cwd: '/workspace',
+            command: 'ls -la',
+        })
+        expect(splitPrompt('root@box:~# whoami')).toEqual({
+            cwd: '~',
+            command: 'whoami',
+        })
+        expect(splitPrompt('sandbox:/workspace$')).toEqual({
+            cwd: '/workspace',
+            command: '',
+        })
         expect(splitPrompt('a.txt  b.txt')).toBeNull()
-        for (const notPrompt of ['README.md:# Title', '12:# TODO: fix this', 'main.py:# comment', 'price:$ 5', '42:#']) {
+        for (const notPrompt of [
+            'README.md:# Title',
+            '12:# TODO: fix this',
+            'main.py:# comment',
+            'price:$ 5',
+            '42:#',
+        ]) {
             expect(splitPrompt(notPrompt)).toBeNull()
         }
-        expect(splitPrompt('dev@host:~/src/app$ make')).toEqual({ cwd: '~/src/app', command: 'make' })
-        expect(splitPrompt('Serving HTTP on 0.0.0.0 port 5173 (http://0.0.0.0:5173/) ...')).toBeNull()
+        expect(splitPrompt('dev@host:~/src/app$ make')).toEqual({
+            cwd: '~/src/app',
+            command: 'make',
+        })
+        expect(
+            splitPrompt(
+                'Serving HTTP on 0.0.0.0 port 5173 (http://0.0.0.0:5173/) ...',
+            ),
+        ).toBeNull()
     })
 
     it('parseExit reads key=value fields', () => {
-        expect(parseExit('exit_code=-1 duration_ms=30000 timed_out=true')).toEqual({
+        expect(
+            parseExit('exit_code=-1 duration_ms=30000 timed_out=true'),
+        ).toEqual({
             code: -1,
             durationMs: 30000,
             timedOut: true,
@@ -122,8 +192,14 @@ describe('helpers', () => {
     })
 
     it('describeEvent capitalises and keeps unknown keys readable', () => {
-        expect(describeEvent('shell session opened')).toEqual({ title: 'Shell session opened', meta: null })
-        expect(describeEvent('restored (snapshot_id=abc)')).toEqual({ title: 'Restored', meta: 'snapshot id abc' })
+        expect(describeEvent('shell session opened')).toEqual({
+            title: 'Shell session opened',
+            meta: null,
+        })
+        expect(describeEvent('restored (snapshot_id=abc)')).toEqual({
+            title: 'Restored',
+            meta: 'snapshot id abc',
+        })
     })
 
     it('formatDuration', () => {
@@ -139,8 +215,14 @@ describe('helpers', () => {
             '2026-12-05T13:52:05.428Z [exit] exit_code=1 duration_ms=2310',
             '2026-12-05T13:52:06Z [system] shell session opened',
         ])
-        expect(filterRows(r, 'errors', '').map((x) => x.title)).toEqual(['npm test'])
-        expect(filterRows(r, 'system', '').map((x) => x.title)).toEqual(['Shell session opened'])
-        expect(filterRows(r, 'all', 'vitest').map((x) => x.title)).toEqual(['npm test'])
+        expect(filterRows(r, 'errors', '').map((x) => x.title)).toEqual([
+            'npm test',
+        ])
+        expect(filterRows(r, 'system', '').map((x) => x.title)).toEqual([
+            'Shell session opened',
+        ])
+        expect(filterRows(r, 'all', 'vitest').map((x) => x.title)).toEqual([
+            'npm test',
+        ])
     })
 })

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -55,7 +56,15 @@ type firecrackerShellConn struct {
 	writeMu sync.Mutex
 
 	closeOnce sync.Once
+
+	// typed is set on the first stdin write; it ends the attach redraw for
+	// the Logs tab's screen model (see shellLines.EndAttach).
+	typed atomic.Bool
 }
+
+// shellAttachWindow bounds how long a new shell connection treats output as
+// tmux's redraw of the screen it attached to, if the user doesn't type first.
+const shellAttachWindow = time.Second
 
 func newFirecrackerShellConn(
 	parent context.Context,
@@ -103,6 +112,7 @@ func (c *firecrackerShellConn) Write(p []byte) (int, error) {
 	if c.ctx.Err() != nil {
 		return 0, io.EOF
 	}
+	c.typed.Store(true)
 	if err := c.writeFrame(shellframe.TypeStdin, p); err != nil {
 		return 0, err
 	}
@@ -146,7 +156,8 @@ func (c *firecrackerShellConn) writeFrame(t shellframe.Type, payload []byte) err
 func (c *firecrackerShellConn) readLoop() {
 	defer c.Close()
 	logs := c.backend.getOrCreateLogs(c.sandboxID)
-	screen := newShellLines()
+	screen := newAttachingShellLines()
+	attachStarted := time.Now()
 	// teeShell runs guest bytes through the screen model and logs the lines
 	// it completes (flush=true: everything still unlogged). The bytes are
 	// untrusted; the model is written not to panic on any input, and if it
@@ -163,6 +174,11 @@ func (c *firecrackerShellConn) readLoop() {
 					Error("firecracker_shell: log line assembly panicked; shell logging off for this session")
 			}
 		}()
+		// The attach redraw is over once the user types, or after a second
+		// (tmux sends it as one burst); output before then is not logged.
+		if screen.Attaching() && (c.typed.Load() || time.Since(attachStarted) > shellAttachWindow) {
+			screen.EndAttach()
+		}
 		var lines []string
 		if flush {
 			lines = screen.Flush()

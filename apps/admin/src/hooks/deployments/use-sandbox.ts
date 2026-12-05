@@ -964,6 +964,18 @@ export function useSandboxLogs(sessionId: string | undefined) {
   const [logs, setLogs] = useState<string[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const eventSourceRef = useRef<EventSource | null>(null)
+  // Lines arrive one SSE event each, often thousands at once (a tail
+  // replay or a chatty command). Collect them and commit once per frame
+  // instead of re-rendering and copying the array per line.
+  const pendingRef = useRef<string[]>([])
+  const flushFrameRef = useRef<number | null>(null)
+  const flushPending = useCallback(() => {
+    flushFrameRef.current = null
+    const batch = pendingRef.current
+    if (batch.length === 0) return
+    pendingRef.current = []
+    setLogs((prev) => prev.concat(batch))
+  }, [])
 
   // Native EventSource over fetch+ReadableStream: half the code, and
   // we get browser-native automatic reconnection on transient drops
@@ -1000,7 +1012,12 @@ export function useSandboxLogs(sessionId: string | undefined) {
     const handleLogEvent = (event: MessageEvent) => {
       try {
         const parsed = JSON.parse(event.data) as { line?: string }
-        if (parsed.line) setLogs((prev) => [...prev, parsed.line!])
+        if (parsed.line) {
+          pendingRef.current.push(parsed.line)
+          if (flushFrameRef.current === null) {
+            flushFrameRef.current = requestAnimationFrame(flushPending)
+          }
+        }
       } catch {
         // malformed payload — skip rather than tearing down the stream
       }
@@ -1043,7 +1060,7 @@ export function useSandboxLogs(sessionId: string | undefined) {
         eventSourceRef.current = null
       }
     }
-  }, [sessionId])
+  }, [sessionId, flushPending])
 
   const stopStreaming = useCallback(() => {
     if (eventSourceRef.current) {
@@ -1054,6 +1071,7 @@ export function useSandboxLogs(sessionId: string | undefined) {
   }, [])
 
   const clearLogs = useCallback(() => {
+    pendingRef.current = []
     setLogs([])
   }, [])
 
@@ -1069,6 +1087,7 @@ export function useSandboxLogs(sessionId: string | undefined) {
   useEffect(() => {
     return () => {
       eventSourceRef.current?.close()
+      if (flushFrameRef.current !== null) cancelAnimationFrame(flushFrameRef.current)
     }
   }, [])
 

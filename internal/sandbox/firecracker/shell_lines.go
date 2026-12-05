@@ -46,8 +46,12 @@ type shellLines struct {
 	top     int // scroll region, 0-based inclusive
 	bottom  int
 	repaint bool
-	pending []byte // incomplete escape sequence or UTF-8 rune from the last frame
-	out     []string
+	// attaching holds the repaint rule across frames while a new connection
+	// receives tmux's redraw of the screen it attached to, which can span
+	// several PTY reads. The connection ends it (EndAttach).
+	attaching bool
+	pending   []byte // incomplete escape sequence or UTF-8 rune from the last frame
+	out       []string
 
 	// recent holds the last maxShellRecent logged lines (with counts in
 	// recentN) for the repaint rule above.
@@ -74,6 +78,29 @@ func newShellLines() *shellLines {
 	s.resize(defaultShellRows)
 	return s
 }
+
+// newAttachingShellLines is newShellLines for a connection that attaches to
+// an existing tmux session: nothing is logged until EndAttach.
+func newAttachingShellLines() *shellLines {
+	s := newShellLines()
+	s.attaching = true
+	return s
+}
+
+// EndAttach ends the attach redraw: what is on screen now is history, and
+// only changes from here on are logged.
+func (s *shellLines) EndAttach() {
+	if !s.attaching {
+		return
+	}
+	s.attaching = false
+	for r := range s.dirty {
+		s.dirty[r] = false
+	}
+}
+
+// Attaching reports whether EndAttach is still pending.
+func (s *shellLines) Attaching() bool { return s.attaching }
 
 func (s *shellLines) resize(h int) {
 	if h < 1 {
@@ -104,7 +131,7 @@ func (s *shellLines) resize(h int) {
 // Write feeds PTY output and returns the lines it completed.
 func (s *shellLines) Write(p []byte) []string {
 	s.out = nil
-	s.repaint = false
+	s.repaint = s.attaching
 	b := p
 	if len(s.pending) > 0 {
 		b = append(append([]byte(nil), s.pending...), p...)
