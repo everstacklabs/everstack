@@ -12,6 +12,8 @@ func TestUserFacingCommandsAcceptGlobalFlags(t *testing.T) {
 		{"sandbox"},
 		{"memory"},
 		{"auth"},
+		{"instances", "list"},
+		{"instances", "use"},
 		{"config"},
 		{"init"},
 		{"deploy"},

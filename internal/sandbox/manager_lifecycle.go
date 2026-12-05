@@ -803,6 +803,7 @@ func (m *SandboxManager) PurgeTerminatedSandbox(ctx context.Context, sandboxID s
 		"sandbox_executions",
 		"sandbox_crons",
 		"sandbox_webhooks",
+		"sandbox_traffic",
 	} {
 		if _, err = tx.ExecContext(ctx, `DELETE FROM `+child+` WHERE sandbox_id = $1`, sandboxID); err != nil {
 			return fmt.Errorf("failed to delete from %s: %w", child, err)

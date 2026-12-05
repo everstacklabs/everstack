@@ -141,7 +141,7 @@ export function LogsSummary({
             Clear filters
           </button>
         )}
-        {errorsOnly && partial && onLoadMore && (
+        {partial && onLoadMore && (
           <button type="button" onClick={onLoadMore} disabled={isFetchingMore} className={cn(PHRASE, 'disabled:opacity-50')}>
             {isFetchingMore ? 'Loading…' : 'Load older'}
           </button>

@@ -43,8 +43,10 @@ type shellOpenParams struct {
 	// Extra env vars. Merged on top of the inherited environment.
 	// Only applied on session creation.
 	Env map[string]string `json:"env"`
-	// Shell binary. Defaults to /bin/bash (login shell). Override is here
-	// for future flexibility; the host doesn't currently set it.
+	// Shell binary, run as a login shell. Empty → the sandbox user's
+	// passwd shell, falling back to zsh, bash, then sh (see
+	// resolveLoginShell). Override is here for future flexibility; the
+	// host doesn't currently set it.
 	Shell string `json:"shell"`
 }
 
@@ -215,7 +217,19 @@ func runShellSession(params shellOpenParams, ack func(*shellOpenResponse, error)
 	// JSON decoder's leftover whitespace bytes are prepended so we
 	// don't lose them. For WS, r is a frame-buffering wrapper around
 	// the websocket.Conn. shellframe.ReadFrame doesn't care which.
-	readErr := pumpInputFrames(r, ptmx, attachCmd.Process)
+	//
+	// The input pump only notices a dead PTY on its next write, so on its
+	// own it would hold the exit frame back until the user typed again and
+	// leave the host waiting on a shell that is gone. Whichever finishes
+	// first ends the attachment; a still-blocked input pump returns when the
+	// host closes the connection after the exit frame.
+	inputDone := make(chan error, 1)
+	go func() { inputDone <- pumpInputFrames(r, ptmx, attachCmd.Process) }()
+	var readErr error
+	select {
+	case readErr = <-inputDone:
+	case <-pumpDone:
+	}
 
 	// At this point either the host closed (readErr != nil), or the
 	// attach client exited (pumpDone closed because PTY hit EOF).
@@ -315,13 +329,16 @@ func buildTmuxAttachCommand(sessionID string) (*exec.Cmd, error) {
 	tmuxArgs := []string{"-u", "-S", tmuxSocketPath, "attach-session", "-t", sessionID}
 	cmd := exec.Command("tmux", tmuxArgs...)
 
-	cred, home, _ := resolveSandboxUserCred()
+	cred, home, shell := resolveSandboxUserCred()
 	cmd.Env = append(os.Environ(),
 		// TERM=xterm-256color is what every modern terminal expects;
 		// without it tools like less and vim fall back to dumb mode and
 		// look broken.
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
+		// A tmux server this client happens to start takes its
+		// default-shell from SHELL; keep it on the console shell.
+		"SHELL="+shell,
 	)
 	if home != "" {
 		cmd.Env = append(cmd.Env,

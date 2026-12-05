@@ -59,6 +59,8 @@ type listFilesResponse = toolbox.ListFilesResponse
 type mountConfig = toolbox.MountConfig
 
 func main() {
+	allowPreviewHosts()
+
 	// Listen on vsock. For Firecracker, vsock is exposed as a virtio device.
 	// The listener binds to CID=any, port=1024.
 	listener, err := listenVsock()
@@ -428,4 +430,15 @@ func (lw *limitedWriter) Write(p []byte) (int, error) {
 	n, err := lw.w.Write(p)
 	lw.written += n
 	return n, err
+}
+
+// previewHostsEnv is Vite's escape hatch for hosted dev environments. Vite
+// rejects requests whose Host it does not recognise, and previews arrive as
+// <code>-<port>.<region>.evs.run. Every process the agent starts inherits it.
+const previewHostsEnv = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"
+
+func allowPreviewHosts() {
+	if os.Getenv(previewHostsEnv) == "" {
+		_ = os.Setenv(previewHostsEnv, ".evs.run")
+	}
 }

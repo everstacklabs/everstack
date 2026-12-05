@@ -14,9 +14,12 @@ type Highlighter = Awaited<
 >
 
 export const SHIKI_THEME = 'catppuccin-mocha'
+/** Its light sibling, for code drawn on a light surface. Loaded on first use. */
+export const SHIKI_LIGHT_THEME = 'catppuccin-latte'
 
 let highlighterPromise: Promise<Highlighter> | null = null
 const loadedLangs = new Set<string>()
+let lightTheme: Promise<boolean> | null = null
 
 function getHighlighter(): Promise<Highlighter> {
   if (!highlighterPromise) {
@@ -25,6 +28,16 @@ function getHighlighter(): Promise<Highlighter> {
     )
   }
   return highlighterPromise
+}
+
+/** The theme for `mode`; the dark one stands in if the light one will not load. */
+async function themeFor(highlighter: Highlighter, mode: 'dark' | 'light'): Promise<string> {
+  if (mode !== 'light') return SHIKI_THEME
+  lightTheme ??= highlighter.loadTheme(SHIKI_LIGHT_THEME).then(
+    () => true,
+    () => false,
+  )
+  return (await lightTheme) ? SHIKI_LIGHT_THEME : SHIKI_THEME
 }
 
 /** Ensure a language grammar is loaded; falls back to plaintext on failure. */
@@ -70,6 +83,34 @@ export async function highlightCode(
     const shikiCode = temp.querySelector('code')
     if (!shikiCode) return null
     return { innerHtml: shikiCode.innerHTML, codeClass: shikiCode.className }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The colour of each character of `code`, for callers that draw their own
+ * spans (a line whose values are buttons, say) but want the same colours as
+ * every other code block. `mode` picks the palette for the surface the code
+ * sits on: the app's code blocks are dark in both themes, but a line drawn
+ * on the page itself has to follow the theme. Null on failure, so the caller
+ * keeps plain text.
+ */
+export async function highlightColors(
+  code: string,
+  language: string,
+  mode: 'dark' | 'light' = 'dark',
+): Promise<(string | undefined)[] | null> {
+  try {
+    const highlighter = await getHighlighter()
+    const lang = await ensureLanguage(highlighter, language)
+    const theme = await themeFor(highlighter, mode)
+    const { tokens } = highlighter.codeToTokens(code, { lang: lang as BundledLanguage, theme })
+    const colors = new Array<string | undefined>(code.length).fill(undefined)
+    for (const line of tokens) {
+      for (const token of line) colors.fill(token.color, token.offset, token.offset + token.content.length)
+    }
+    return colors
   } catch {
     return null
   }

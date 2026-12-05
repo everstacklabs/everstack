@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { Code2, Search, X } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
+import { LOG_FIELDS, LOG_PRESETS, logQuerySource, parseLogEsql } from '@/utils/esql/logs'
 import { EsqlEditor } from './esql-editor'
 import { useEsqlQueriesStore } from '@/stores/esql-queries-store'
 import type { PickedModel } from '@/utils/model-picker'
@@ -47,6 +48,8 @@ const FAMILIES: { label: string; fieldIds: string[] }[] = [
     { label: 'Context', fieldIds: ['trace', 'user', 'session', 'thread', 'environment', 'correlation', 'tag'] },
 ]
 
+const LOG_FAMILIES = [{ label: 'Log fields', fieldIds: LOG_FIELDS.map(field => field.id) }]
+
 /** One chip per committed AST node. Label is the canonical ESQL token. */
 type Chip = { token: string; index: number }
 
@@ -56,11 +59,11 @@ function chipToken(node: EsqlNode): string {
 }
 
 /** Nearest field id/alias for a typo, for the did-you-mean hint. */
-function didYouMean(name: string): string | null {
+function didYouMean(name: string, fields: EsqlField[]): string | null {
     const n = name.toLowerCase()
     let best: string | null = null
     let bestScore = 0
-    for (const field of ESQL_FIELDS) {
+    for (const field of fields) {
         for (const candidate of [field.id, ...(field.aliases ?? [])]) {
             const c = candidate.toLowerCase()
             let score = 0
@@ -117,17 +120,20 @@ function currentFragment(draft: string): string {
  * any summary that toggles a filter all go through this, so the URL is
  * always rebuilt the same way. `apply` returns an error message, or null.
  */
-export function useEsqlQuery(search: Record<string, any>, navigate: (options: any) => void) {
+export function useEsqlQuery(search: Record<string, any>, navigate: (options: any) => void, resource: 'logs' | 'traces' = 'traces') {
     const pushHistory = useEsqlQueriesStore((s) => s.pushHistory)
-    const committed: EsqlQuery = useMemo(() => {
-        const source =
-            typeof search.q === 'string' && search.q.trim() ? search.q : esqlFromLegacyParams(search)
-        const parsed = parseEsql(source)
-        return parsed.ok ? parsed.query : { nodes: [] }
-    }, [search])
+    const source = resource === 'logs' ? logQuerySource(search) : search.q?.trim() || esqlFromLegacyParams(search)
+    const parsed = useMemo(() => resource === 'logs' ? parseLogEsql(source) : parseEsql(source), [resource, source])
+    const committed = parsed.ok ? parsed.query : { nodes: [] }
 
     const apply = (esql: string): string | null => {
         const value = esql.trim()
+        if (resource === 'logs') {
+            const parsed = parseLogEsql(value)
+            if (!parsed.ok) return parsed.errors.join(' · ')
+            navigate({ search: { ...search, query: undefined, status: undefined, q: value || undefined }, replace: true })
+            return null
+        }
         const result = esqlToSearchParams(value)
         if (!result.ok) return result.error ?? 'Invalid filter'
         navigate({
@@ -163,15 +169,16 @@ export function useEsqlQuery(search: Record<string, any>, navigate: (options: an
             }),
         )
 
-    return { committed, apply, hasPreset, togglePreset }
+    return { committed, parsed, source, apply, hasPreset, togglePreset }
 }
 
 export function EsqlFilterBar({
     search,
     navigate,
-    placeholder = 'Filter or search…',
+    placeholder,
     className,
     variant = 'boxed',
+    resource = 'traces',
     quickFilters = [],
     aiFilters,
 }: {
@@ -181,6 +188,7 @@ export function EsqlFilterBar({
     className?: string
     /** boxed: a bordered field. row: the full-width filter line under the tabs. */
     variant?: 'boxed' | 'row'
+    resource?: 'logs' | 'traces'
     /** Presets offered as one-click toggles at the end of the row. */
     quickFilters?: PresetId[]
     /**
@@ -191,6 +199,12 @@ export function EsqlFilterBar({
     aiFilters?: { context?: () => AiFilterContext }
 }) {
     const row = variant === 'row'
+    const logs = resource === 'logs'
+    const emptyHint = placeholder ?? (row
+        ? `Filter ${resource}: status:error, duration>2s, model:gpt-4o, or any text`
+        : 'Filter or search…')
+    const catalog = logs ? LOG_FIELDS : ESQL_FIELDS
+    const families = logs ? LOG_FAMILIES : FAMILIES
     const [draft, setDraft] = useState('')
     const [open, setOpen] = useState(false)
     const [editorOpen, setEditorOpen] = useState(false)
@@ -205,7 +219,7 @@ export function EsqlFilterBar({
     const escapingRef = useRef(false)
     // Committed query comes from the canonical `?q=` ESQL string when present
     // (so span-scoped Tier-2 chips survive), else derived from legacy flat params.
-    const { committed, apply: applyQuery, hasPreset, togglePreset } = useEsqlQuery(search, navigate)
+    const { committed, source, apply: applyQuery, hasPreset, togglePreset } = useEsqlQuery(search, navigate, resource)
 
     const chips: Chip[] = useMemo(
         () => committed.nodes.map((node, index) => ({ token: chipToken(node), index })),
@@ -219,14 +233,14 @@ export function EsqlFilterBar({
     const suggestions: Suggestion[] = useMemo(() => {
         if (!open) return []
         const frag = currentFragment(draft).toLowerCase()
-        const presets: Suggestion[] = (Object.keys(PRESETS) as PresetId[])
+        const presets: Suggestion[] = (logs ? LOG_PRESETS : Object.keys(PRESETS) as PresetId[])
             // Lenses already on the toolbar as quick filters aren't offered twice.
             .filter((id) => !onToolbar.has(id))
             .filter((id) => !frag || id.startsWith(frag) || PRESETS[id].label.toLowerCase().includes(frag))
             .map((id) => ({ kind: 'preset', id, label: PRESETS[id].label }))
-        const fields: Suggestion[] = FAMILIES.flatMap((fam) =>
+        const fields: Suggestion[] = families.flatMap((fam) =>
             fam.fieldIds
-                .map((fid) => ESQL_FIELDS.find((f) => f.id === fid))
+                .map((fid) => catalog.find((f) => f.id === fid))
                 .filter((f): f is EsqlField => Boolean(f))
                 .filter((f) => {
                     if (!frag) return true
@@ -235,7 +249,7 @@ export function EsqlFilterBar({
                 .map((f) => ({ kind: 'field' as const, field: f, group: fam.label })),
         )
         return [...presets, ...fields]
-    }, [open, draft, onToolbar])
+    }, [open, draft, onToolbar, logs, catalog, families])
 
     // ── AI-written filters ────────────────────────────────────────────────
     const queryClient = useQueryClient()
@@ -383,7 +397,7 @@ export function EsqlFilterBar({
         if (failure) {
             setError(failure)
             const m = failure.match(/Unknown field: (\S+)/)
-            setSuggestion(m ? didYouMean(m[1]) : null)
+            setSuggestion(m ? didYouMean(m[1], catalog) : null)
             return false
         }
         setError(null)
@@ -438,7 +452,7 @@ export function EsqlFilterBar({
     }
 
     const editChip = (index: number) => {
-        const token = chipToken(committed.nodes[index])
+        const token = serializeEsql({ nodes: [committed.nodes[index]] })
         apply(serializeEsql({ nodes: committed.nodes.filter((_, i) => i !== index) }))
         setDraft((prev) => `${prev ? `${prev} ` : ''}${token} `)
         setOpen(true)
@@ -457,7 +471,7 @@ export function EsqlFilterBar({
             const merged = [serializeEsql(committed), s.id].filter((x) => x.trim()).join(' ')
             if (apply(merged)) setDraft('')
         } else {
-            const token = `${s.field.id}:`
+            const token = `${s.field.id}${logs && (s.field.type === 'number' || s.field.type === 'duration') ? '>' : ':'}`
             setDraft((prev) => prev.replace(/(\S*)$/, token))
             setOpen(true)
         }
@@ -527,6 +541,7 @@ export function EsqlFilterBar({
 
                 <input
                     ref={inputRef}
+                    aria-label={logs ? 'Search logs' : undefined}
                     value={draft}
                     onChange={(e) => {
                         if (ai.phase !== 'idle') cancelAi()
@@ -656,7 +671,7 @@ export function EsqlFilterBar({
                             if (draft.trim()) commitDraft()
                         }, 140)
                     }}
-                    placeholder={chips.length === 0 ? placeholder : row ? 'Add a filter…' : ''}
+                    placeholder={chips.length === 0 ? emptyHint : row ? 'Add a filter…' : ''}
                     spellCheck={false}
                     className={cn(
                         'min-w-[110px] flex-1 bg-transparent px-1 font-mono text-[13px] outline-none placeholder:font-sans',
@@ -776,7 +791,8 @@ export function EsqlFilterBar({
                 <EsqlEditor
                     variant={row ? 'rich' : 'compact'}
                     className={row ? 'right-4 left-4 w-auto' : undefined}
-                    initialValue={serializeEsql(committed)}
+                    resource={resource}
+                    initialValue={logs ? source : serializeEsql(committed)}
                     onApply={apply}
                     onClose={() => {
                         setEditorOpen(false)
@@ -877,7 +893,7 @@ export function EsqlFilterBar({
                             </div>
                         </div>
                     )}
-                    {FAMILIES.map((fam, f) => {
+                    {families.map((fam, f) => {
                         const rows = suggestions
                             .map((s, i) => ({ s, i }))
                             .filter(({ s }) => s.kind === 'field' && s.group === fam.label)

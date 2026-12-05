@@ -6,6 +6,8 @@ import { LogsConsole } from '@/components/logs/logs-console'
 import { LogsViewControls, rangePhrase } from '@/components/logs/logs-view-controls'
 import { LogTimeline } from '@/components/logs/log-timeline'
 import { LogsSummary } from '@/components/logs/logs-summary'
+import { EsqlFilterBar, useEsqlQuery } from '@/components/common/esql-filter-bar'
+import { compileLogQuery } from '@/utils/esql/logs'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
 import { z } from 'zod'
@@ -22,6 +24,7 @@ const logsSearchSchema = z.object({
     from: z.string().optional(),
     to: z.string().optional(),
     query: z.string().optional(),
+    q: z.string().optional(),
     log: z.string().optional(), // Selected log correlation ID
     status: z.enum(['error']).optional(), // Show failed requests only
 })
@@ -198,16 +201,22 @@ function Logs() {
     const [timelineOpen, toggleTimeline] = useTimelinePreference(TIMELINE_KEY)
     const [rangeOpen, setRangeOpen] = useState(false)
     const clock = useNow(isLiveMode && timelineOpen)
-    const errorsOnly = search.status === 'error'
+    const { committed, parsed, source: query, apply, hasPreset, togglePreset } = useEsqlQuery(search, navigate, 'logs')
 
     // Older logs in the window are still to load (the live tail never
     // reports the end, so a short first page counts as complete).
     const partial = hasMore && sortedLogs.length >= PAGE_SIZE
 
+    const matches = useMemo(() => parsed.ok ? compileLogQuery(parsed.query) : null, [parsed])
+    const matchingLogs = useMemo(() => {
+        if (!query) return sortedLogs
+        return matches ? sortedLogs.filter(matches) : []
+    }, [sortedLogs, query, matches])
+
     const summary = useMemo(() => {
         let failed = 0
         const latencies: number[] = []
-        for (const log of sortedLogs) {
+        for (const log of matchingLogs) {
             if (log.status === 'error') failed++
             const l = Number(log.latencyMs)
             if (l > 0) latencies.push(l)
@@ -215,16 +224,11 @@ function Logs() {
         latencies.sort((a, b) => a - b)
         const p50 = latencies.length ? latencies[Math.floor((latencies.length - 1) / 2)] : null
         return { failed, p50 }
-    }, [sortedLogs])
+    }, [matchingLogs])
 
     const points = useMemo(
-        () => sortedLogs.map((log) => ({ t: logMs(log), error: log.status === 'error' })),
-        [sortedLogs],
-    )
-
-    const visibleLogs = useMemo(
-        () => (errorsOnly ? sortedLogs.filter((log) => log.status === 'error') : sortedLogs),
-        [sortedLogs, errorsOnly],
+        () => matchingLogs.map((log) => ({ t: logMs(log), error: log.status === 'error' })),
+        [matchingLogs],
     )
 
     const setSearch = (patch: Record<string, unknown>, replace = false) =>
@@ -247,6 +251,14 @@ function Logs() {
                     onRangeOpenChange={setRangeOpen}
                 />
             </PageTabsTrailing>
+            <EsqlFilterBar
+                variant="row"
+                resource="logs"
+                search={search}
+                navigate={navigate}
+                quickFilters={['failed', 'slow', 'expensive']}
+            />
+            {!parsed.ok && <div role="alert" className="px-4 py-2 text-sm text-danger">{parsed.errors.join(' · ')}</div>}
             {timelineOpen && (
                 <LogTimeline
                     points={points}
@@ -261,31 +273,34 @@ function Logs() {
             )}
             <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                 <LogsConsole
-                    pageLogs={visibleLogs}
+                    pageLogs={matchingLogs}
                     isLiveMode={isLiveMode}
                     isLoading={showLoading}
                     selectedLogId={search.log}
                     hasInstanceData={hasInstanceData}
+                    searching={Boolean(query)}
                     // A filter that leaves few rows would page through the
                     // whole window on its own; while filtered, older logs
                     // load from the footer instead.
-                    fetchNextPage={errorsOnly ? undefined : fetchNextPage}
+                    fetchNextPage={query ? undefined : fetchNextPage}
                     isFetchingMore={isFetchingMore}
                 />
             </div>
-            {(sortedLogs.length > 0 || !showLoading) && hasInstanceData !== false && (
+            {(sortedLogs.length > 0 || (!showLoading && hasInstanceData !== false)) && (
                 <LogsSummary
-                    total={sortedLogs.length}
+                    total={matchingLogs.length}
                     failed={summary.failed}
                     p50={summary.p50}
                     partial={partial}
                     rangeText={rangePhrase(timeRange, search.from, search.to)}
                     isLive={isLiveMode}
-                    errorsOnly={errorsOnly}
+                    filterCount={committed.nodes.length}
+                    onClearFilters={() => apply('')}
+                    errorsOnly={hasPreset('failed')}
                     onRangeClick={() => setRangeOpen(true)}
-                    onErrorsToggle={() => setSearch({ status: errorsOnly ? undefined : 'error' })}
+                    onErrorsToggle={() => togglePreset('failed')}
                     onLiveToggle={toggleLive}
-                    onLoadMore={fetchNextPage}
+                    onLoadMore={query ? fetchNextPage : undefined}
                     isFetchingMore={isFetchingMore}
                 />
             )}

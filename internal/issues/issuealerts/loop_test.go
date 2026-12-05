@@ -40,6 +40,7 @@ var pgMigrations = []string{
 	"alert_notification_targets_2*",
 	"alert_rule_targets_2*",
 	"alert_events_2*",
+	"alert_destination_credentials_2*",
 	"alert_events_subject_*",
 	"issue_states_2*",
 	"issue_activity_2*",

@@ -187,6 +187,21 @@ export function useSessions(params: Omit<ListSessionsParams, 'tenantId'> = {}): 
     })
 }
 
+// One lookup of a sandbox's session id as an agent session: a hit means an
+// agent run started the sandbox. Misses (manual sandboxes) are expected, so
+// no retries and a long stale time.
+export function useAgentSessionLookup(sessionId: string | undefined): UseQueryResult<AgentSession | null, Error> {
+    const orgId = useOrganizationId()
+    return useQuery({
+        queryKey: [...SESSIONS_QUERY_KEY, 'lookup', orgId, sessionId],
+        queryFn: async () => (await getSession(sessionId!, orgId)).session ?? null,
+        enabled: !!orgId && !!sessionId,
+        retry: false,
+        staleTime: 5 * 60_000,
+        refetchOnWindowFocus: false,
+    })
+}
+
 export function useSession_(id: string): UseQueryResult<AgentSession | undefined, Error> {
     const orgId = useOrganizationId()
 

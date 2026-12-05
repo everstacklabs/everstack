@@ -49,6 +49,11 @@ enum NotificationTargetType {
   NOTIFICATION_TARGET_TYPE_CHANNEL = 1;
   NOTIFICATION_TARGET_TYPE_WEBHOOK = 2;
   NOTIFICATION_TARGET_TYPE_EMAIL = 3;
+  NOTIFICATION_TARGET_TYPE_SLACK = 4;
+  NOTIFICATION_TARGET_TYPE_DISCORD = 5;
+  NOTIFICATION_TARGET_TYPE_TEAMS = 6;
+  NOTIFICATION_TARGET_TYPE_PAGERDUTY = 7;
+  NOTIFICATION_TARGET_TYPE_GOOGLE_CHAT = 8;
 }
 
 // ─── Resources ───────────────────────────────────────────────────────
@@ -208,6 +213,9 @@ message CreateNotificationTargetRequest {
   repeated string email_addresses = 8;
   AlertSeverity min_severity = 9;
   bool enabled = 10;
+  // Write-only incoming webhook URL or PagerDuty Events API v2 routing key.
+  optional string destination_credential = 11;
+  SlackDestinationGrant slack_grant = 12;
 }
 
 message CreateNotificationTargetResponse {
@@ -235,6 +243,8 @@ message UpdateNotificationTargetRequest {
   repeated string email_addresses = 9;
   optional AlertSeverity min_severity = 10;
   optional bool enabled = 11;
+  // Write-only incoming webhook URL or PagerDuty Events API v2 routing key.
+  optional string destination_credential = 12;
 }
 
 message UpdateNotificationTargetResponse {
@@ -261,8 +271,11 @@ message ListNotificationTargetsResponse {
 }
 
 message TestNotificationTargetRequest {
+  // Use an existing target ID, or supply a native provider and draft credential.
   string id = 1;
   string tenant_id = 2;
+  optional NotificationTargetType draft_type = 3;
+  optional string destination_credential = 4;
 }
 
 message TestNotificationTargetResponse {
@@ -362,4 +375,19 @@ message GetAlertsSummaryRequest {
 
 message GetAlertsSummaryResponse {
   AlertsSummary summary = 1;
+}
+
+message SlackDestinationGrant {
+  string code = 1;
+  string state = 2;
+}
+
+message GetSlackDestinationAuthorizationRequest {
+  // False checks whether this gateway has a registered Slack app.
+  bool begin = 1;
+}
+
+message GetSlackDestinationAuthorizationResponse {
+  bool available = 1;
+  string authorization_url = 2;
 }

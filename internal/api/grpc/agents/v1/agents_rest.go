@@ -1604,6 +1604,26 @@ func (s *Server) handleListEgressEvents(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
+// handleListSandboxTraffic returns a sandbox's aggregated traffic: requests
+// to its exposed ports by status class, and (once recorded) host lookups.
+// Ownership is checked against the caller's tenant before any read.
+func (s *Server) handleListSandboxTraffic(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	inst, ok := s.ownedSandboxHTTP(w, r, r.URL.Query().Get("sandbox_id"))
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	rows, err := sandbox.ListSandboxTraffic(ctx, s.sandboxMgr.DB(), inst.Config.TenantID, inst.ID)
+	if err != nil {
+		logger.WithError(err).WithField("sandbox_id", inst.ID).Warn("handleListSandboxTraffic: query failed")
+		writeJSONError(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"traffic": rows})
+}
+
 func (s *Server) handleGetEgressPolicy(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	sandboxID := r.URL.Query().Get("sandbox_id")
 

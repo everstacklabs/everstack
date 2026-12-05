@@ -1,4 +1,8 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { NotificationTargetSheet } from '@/components/observability/alerts/destination-sheet'
+import { useNotificationTargets, useTestNotificationTarget } from '@/hooks/observability/use-alerts'
+import { toast } from '@everstack/ui/components'
+import type { NotificationTarget } from '@/server/alerts'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
@@ -49,7 +53,7 @@ const STATUS_META: Record<
     { label: string; className: string }
 > = {
     live: {
-        label: 'Enabled',
+        label: 'Available',
         className: 'border-success-border bg-success-surface text-success',
     },
     beta: {
@@ -63,6 +67,10 @@ const STATUS_META: Record<
 }
 
 function IntegrationsPage() {
+    const { data: targets, isLoading: loadingTargets, error: targetsError } = useNotificationTargets()
+    const testDestination = useTestNotificationTarget()
+    const [editTarget, setEditTarget] = useState<NotificationTarget>()
+    const [addingDestination, setAddingDestination] = useState(false)
     const search = Route.useSearch()
     const navigate = Route.useNavigate()
     const [query, setQuery] = useState('')
@@ -409,7 +417,7 @@ function IntegrationsPage() {
                                             <p className="truncate text-sm font-medium text-white light:text-brand-main-50">{integration.name}</p>
                                         </div>
                                         <Badge className={cn('shrink-0', STATUS_META[integration.status].className)}>
-                                            {STATUS_META[integration.status].label}
+                                            {integration.type === 'alert_destination' && targets?.some(t => t.targetType === integration.targetType) ? 'Configured' : STATUS_META[integration.status].label}
                                         </Badge>
                                     </div>
                                     <p className="mt-2 h-8 overflow-hidden text-[11px] leading-4 text-white/45 light:text-black/45">
@@ -420,7 +428,7 @@ function IntegrationsPage() {
                                             {integration.category}
                                         </span>
                                         <span className="inline-flex items-center gap-1 text-[10px] text-white/30 group-hover:text-white/60 light:text-black/30 light:group-hover:text-black/60">
-                                            {integration.capabilities.length} capabilities
+                                            {integration.type === 'alert_destination' ? 'Configure' : `${integration.capabilities.length} capabilities`}
                                             <Iconify.Icon icon="lucide:chevron-right" className="h-3 w-3" />
                                         </span>
                                     </div>
@@ -445,15 +453,40 @@ function IntegrationsPage() {
                 )}
             </div>
 
-            <Sheet open={!!selectedIntegration} onOpenChange={closeDetail}>
+            <Sheet open={!!selectedIntegration && !addingDestination && !editTarget} onOpenChange={closeDetail}>
                 <SheetContent side="right" className="w-full sm:max-w-4xl max-h-[100vh] overflow-y-auto scrollbar-macos">
                     <SheetHeader>
                         <SheetTitle className="text-base">
                             {selectedIntegration ? `${selectedIntegration.name} Integration` : 'Integration'}
                         </SheetTitle>
+                        <ui.SheetDescription className="sr-only">{selectedIntegration?.description}</ui.SheetDescription>
                     </SheetHeader>
                     <SheetBody className="py-4">
-                        {selectedIntegration?.id === 'github' ? (
+                        {selectedIntegration?.type === 'alert_destination' ? (
+                            <div className="space-y-5">
+                                <p className="text-sm text-brand-main-200">{selectedIntegration.description}</p>
+                                <div className="space-y-2">
+                                    <h3 className="text-sm font-semibold">Alert destinations</h3>
+                                    {targetsError ? <p role="alert">Could not load destinations.</p> : loadingTargets ? <p>Loading destinations…</p> :
+                                        targets?.some(t => t.targetType === selectedIntegration.targetType) ?
+                                            targets.filter(t => t.targetType === selectedIntegration.targetType).map(t => (
+                                                <div key={t.id} className="flex items-center gap-2 rounded-md border border-brand-main-600 px-3 py-2">
+                                                    <button type="button" onClick={() => setEditTarget(t)} className="min-w-0 flex-1 text-left text-sm">
+                                                        <span className="block truncate font-medium">{t.name}</span>
+                                                        <span className="text-xs text-brand-main-300">{t.enabled ? 'Enabled' : 'Off'}</span>
+                                                    </button>
+                                                    <Button size="sm" variant="outline" disabled={testDestination.isPending}
+                                                        onClick={() => testDestination.mutate(t.id, {
+                                                            onSuccess: result => result.success ? toast.success('Test delivered') : toast.error(result.message),
+                                                            onError: () => toast.error('Could not send the test'),
+                                                        })}>Send test</Button>
+                                                </div>
+                                            )) : <p className="text-sm text-brand-main-300">No destinations configured.</p>}
+                                </div>
+                                <Button onClick={() => setAddingDestination(true)}>Add {selectedIntegration.name} destination</Button>
+                                <div><Link to="/observability/alerts" search={{ tab: 'destinations' }} className="text-sm underline">Manage destinations in Alerts</Link></div>
+                            </div>
+                        ) : selectedIntegration?.id === 'github' ? (
                             <GitHubIntegration
                                 name={selectedIntegration.name}
                                 icon={selectedIntegration.icon}
@@ -468,6 +501,11 @@ function IntegrationsPage() {
                     </SheetBody>
                 </SheetContent>
             </Sheet>
+            <NotificationTargetSheet mode={editTarget ? 'edit' : 'create'} target={editTarget} initialType={selectedIntegration?.targetType}
+                open={!!selectedIntegration && (addingDestination || !!editTarget)} onOpenChange={value => {
+                    if (!value) { setAddingDestination(false); setEditTarget(undefined) }
+                }} />
+
         </div>
     )
 }

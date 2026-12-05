@@ -22,7 +22,7 @@ function useOrganizationId(): string {
 const CHANNELS_QUERY_KEY = ['channels']
 const CHANNEL_STATUSES_KEY = ['channel-statuses']
 
-export function useChannels(params: { platform?: number; agentId?: string; enabled?: boolean } = {}): UseQueryResult<ChannelConfig[]> {
+export function useChannels(params: { platform?: number; agentId?: string; enabled?: boolean } = {}, active = true): UseQueryResult<ChannelConfig[]> {
     const orgId = useOrganizationId()
 
     return useQuery({
@@ -36,7 +36,7 @@ export function useChannels(params: { platform?: number; agentId?: string; enabl
             })
             return response.channels ?? []
         },
-        enabled: true,
+        enabled: active,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })

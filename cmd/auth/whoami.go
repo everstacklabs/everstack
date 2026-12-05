@@ -31,6 +31,9 @@ func newWhoamiCmd() *cobra.Command {
 			}
 
 			resolved := clicfg.Resolve(cfg, "", "", "", "", "")
+			if err := tok.CheckEndpoint(cfg.ActiveCtx().APIURL, resolved.APIURL); err != nil {
+				return err
+			}
 			options := client.Options{
 				APIURL:      resolved.APIURL,
 				AccessToken: tok.AccessToken,

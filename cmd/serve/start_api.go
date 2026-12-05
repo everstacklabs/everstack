@@ -2891,10 +2891,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if err != nil {
 				logger.WithError(err).Error("gateway: failed to create")
 			} else {
+				gw.Proxy().SetPortDialer(sandboxMgr.PortDialer())
 				if pausedTenants != nil {
 					gw.SetTenantActiveFn(pausedTenants.ActiveFn())
 				}
 				globalSandboxProxyShutdown = gw.Shutdown
+				if db := sandboxMgr.DB(); db != nil {
+					traffic := sandbox.NewTrafficRecorder(db)
+					gw.Proxy().SetTrafficRecorder(traffic)
+					globalSandboxProxyShutdown = func(ctx context.Context) error {
+						err := gw.Shutdown(ctx)
+						traffic.Stop()
+						return err
+					}
+				}
 
 				// Extract port from listen address for URL construction
 				listenPort := ""
@@ -3379,6 +3389,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr, alertDashboardURL)
+		alertNotifier.SetDestinationCipher(credentialCipher)
 		alertNotifier.SetEmailSender(emailSender)
 		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
 
@@ -3402,6 +3413,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}()
 
 		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
+		alertsServer.SetDestinationCipher(credentialCipher)
 		alertsServer.SetFeatureGate(alertsGate.CheckWithPlan)
 		if channelConfigStore != nil {
 			alertsServer.SetChannelConfigs(channelConfigStore)

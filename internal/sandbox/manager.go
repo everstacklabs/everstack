@@ -465,8 +465,8 @@ func (m *SandboxManager) warmKeepAliveSandboxes() {
 		WHERE si.lifecycle_state IN ('running', 'stopped')
 		  AND (si.agent_id IS NULL OR si.agent_id = '')
 		  AND (
-			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.enabled AND w.auto_recreate)
-			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.enabled AND c.auto_recreate)
+			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.tenant_id = si.tenant_id AND w.enabled AND w.auto_recreate)
+			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.tenant_id = si.tenant_id AND c.enabled AND c.auto_recreate)
 		  )`
 
 	var rows []triggerRow
@@ -1533,6 +1533,9 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if ok && instanceID != "" && !matchesSandboxOwner(inst, tenantID, instanceID) {
 		return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
 	}
+	if ok && ownedByAnotherTenant(inst, tenantID) {
+		return nil, ErrSessionOwnedElsewhere
+	}
 
 	if ok && inst.Status == StatusRunning {
 		// If config now requires a git repo but the running sandbox lacks one,
@@ -1575,6 +1578,12 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		if instanceID != "" && !matchesSandboxOwner(inst, tenantID, instanceID) {
 			m.mu.Unlock()
 			return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
+		}
+		// Checked again under the write lock: below, an existing entry is
+		// destroyed to make room, and it must be the caller's to destroy.
+		if ownedByAnotherTenant(inst, tenantID) {
+			m.mu.Unlock()
+			return nil, ErrSessionOwnedElsewhere
 		}
 		if inst.Status == StatusRunning {
 			needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
@@ -2348,7 +2357,8 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 			"-iname", "*" + query + "*",
 			"-printf", "%y %s %p\\n",
 		},
-		Timeout: 10 * time.Second,
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search files failed: %w", err)
@@ -4505,8 +4515,10 @@ func (m *SandboxManager) logReaperDebug() {
 }
 
 // hasActiveTriggers returns true when the sandbox has at least one enabled
-// webhook or cron with auto_recreate. Uses a single batched DB query.
-// Called under m.mu.RLock, so must not acquire the write lock.
+// webhook or cron with auto_recreate that belongs to the sandbox's own
+// tenant. A job row names its sandbox_id as sent by its creator, so another
+// tenant's job must not keep this sandbox alive. Uses a single batched DB
+// query. Called under m.mu.RLock, so must not acquire the write lock.
 func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 	if m.db == nil {
 		return false
@@ -4517,11 +4529,13 @@ func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 	var count int
 	const q = `
 		SELECT COUNT(*) FROM (
-			SELECT 1 FROM sandbox_webhooks
-			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+			SELECT 1 FROM sandbox_webhooks w
+			JOIN sandbox_instances si ON si.id = w.sandbox_id AND si.tenant_id = w.tenant_id
+			WHERE w.sandbox_id = $1 AND w.enabled = true AND w.auto_recreate = true
 			UNION ALL
-			SELECT 1 FROM sandbox_crons
-			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+			SELECT 1 FROM sandbox_crons c
+			JOIN sandbox_instances si ON si.id = c.sandbox_id AND si.tenant_id = c.tenant_id
+			WHERE c.sandbox_id = $1 AND c.enabled = true AND c.auto_recreate = true
 		) t`
 	if err := m.db.GetContext(ctx, &count, q, sandboxID); err != nil {
 		return false
@@ -4602,7 +4616,15 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 	//   https://<code>-<port>.evs.run
 	// Legacy fallback (sbx-<last9>-<port>) covers rows that predate the
 	// short_code column until the backfill runs.
-	subdomain := previewurl.Subdomain(inst.ID, inst.ShortCode, port)
+	shortCode := inst.ShortCode
+	if shortCode == "" && m.db != nil {
+		// The in-memory instance can lack the short code (e.g. registered
+		// before it was assigned); the row is authoritative. Without this the
+		// port is stored as sbx-<id>-<port> while preview URLs are issued as
+		// <short_code>-<port>, and the proxy answers "port mapping not found".
+		_ = m.db.GetContext(ctx, &shortCode, `SELECT COALESCE(short_code, '') FROM sandbox_instances WHERE id = $1`, inst.ID)
+	}
+	subdomain := previewurl.Subdomain(inst.ID, shortCode, port)
 
 	backendTarget := fmt.Sprintf("localhost:%d", hostPort)
 	if targeter, ok := m.backend.(BackendTargeter); ok {
@@ -4926,6 +4948,12 @@ func (m *SandboxManager) DetectListeningPorts(ctx context.Context, sessionID str
 	return ports, err
 }
 
+// PortDialer returns the backend's optional preview tunnel capability.
+func (m *SandboxManager) PortDialer() PortDialer {
+	dialer, _ := m.backend.(PortDialer)
+	return dialer
+}
+
 // LookupPortMapping looks up an active port mapping by subdomain.
 // Used by the reverse proxy to route incoming requests.
 func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string) (*PortMapping, error) {
@@ -4948,6 +4976,23 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 		return nil, fmt.Errorf("port mapping not found for subdomain %s: %w", subdomain, err)
 	}
 	return &mapping, nil
+}
+
+// ActivePortSubdomain returns the hostname label an active mapping for
+// sandboxID:port was registered under, or "" when there is none. Preview
+// URLs use it so they match what the proxy looks up: a port exposed while
+// the instance had no short code is stored as sbx-<id>-<port>, not
+// <short_code>-<port>. Read-only; never auto-exposes.
+func (m *SandboxManager) ActivePortSubdomain(ctx context.Context, sandboxID string, port int) string {
+	if m == nil || m.db == nil {
+		return ""
+	}
+	var subdomain string
+	const q = `SELECT subdomain FROM sandbox_ports WHERE sandbox_id = $1 AND port = $2 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
+	if err := m.db.GetContext(ctx, &subdomain, q, sandboxID, port); err != nil {
+		return ""
+	}
+	return subdomain
 }
 
 // LookupPortMappingByPort resolves a sandbox ID + port number to an active port mapping.
@@ -5001,18 +5046,25 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 	if err := ValidateUserSandboxIdentity(sessionID, ""); err != nil {
 		return nil, err
 	}
-	m.mu.RLock()
+	// Ownership comes first. A job must not keep another tenant's sandbox
+	// warm, refresh its idle clock, or destroy and recreate it as its own.
+	if err := m.SessionUsableByTenant(ctx, sessionID, tenantID); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
 	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	if ok && ownedByAnotherTenant(inst, tenantID) {
+		m.mu.Unlock()
+		return nil, ErrSessionOwnedElsewhere
+	}
+	running := ok && inst.Status == StatusRunning
+	if running {
+		// Triggers keep the sandbox they run in warm.
+		inst.KeepWarm = true
+	}
+	m.mu.Unlock()
 
-	if ok && inst.Status == StatusRunning {
-		// Ensure keep-warm flag is set on already-running sandboxes that are
-		// being accessed through trigger auto-recreate path.
-		if !inst.KeepWarm {
-			m.mu.Lock()
-			inst.KeepWarm = true
-			m.mu.Unlock()
-		}
+	if running {
 		m.touchLastUsed(sessionID)
 		return inst, nil
 	}
@@ -5102,8 +5154,9 @@ func (m *SandboxManager) DeleteFile(ctx context.Context, sessionID string, paths
 	}
 	args := append([]string{"rm", "-f", "--"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 30 * time.Second,
+		Command:   args,
+		Timeout:   30 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		telemetry.RecordError(span, err)
@@ -5136,8 +5189,9 @@ func (m *SandboxManager) MoveFile(ctx context.Context, sessionID, src, dest stri
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
 		// -T: rename onto the destination path, never into a folder it
 		// names (or a symlink to one), which the guard did not check.
-		Command: []string{"mv", "-T", "--", guarded[0], guarded[1]},
-		Timeout: 30 * time.Second,
+		Command:   []string{"mv", "-T", "--", guarded[0], guarded[1]},
+		Timeout:   30 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("move file failed: %w", err)
@@ -5164,8 +5218,9 @@ func (m *SandboxManager) GetFileInfo(ctx context.Context, sessionID string, path
 	args := []string{"stat", "--printf", "%s\\n%F\\n%Y\\n%W\\n%U\\n%G\\n%a\\n%n\\n---\\n"}
 	args = append(args, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 10 * time.Second,
+		Command:   args,
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get file info failed: %w", err)
@@ -5220,8 +5275,9 @@ func (m *SandboxManager) MkdirAll(ctx context.Context, sessionID string, paths [
 
 	args := append([]string{"mkdir", "-p"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 10 * time.Second,
+		Command:   args,
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("mkdir failed: %w", err)
@@ -5249,8 +5305,9 @@ func (m *SandboxManager) DeleteDirectories(ctx context.Context, sessionID string
 	}
 	args := append([]string{"rm", "-rf", "--"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 30 * time.Second,
+		Command:   args,
+		Timeout:   30 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("delete directories failed: %w", err)
@@ -5273,8 +5330,9 @@ func (m *SandboxManager) ChmodFile(ctx context.Context, sessionID, path, mode st
 	defer m.touchLastUsed(sessionID)
 
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: []string{"chmod", mode, path},
-		Timeout: 10 * time.Second,
+		Command:   []string{"chmod", mode, path},
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("chmod failed: %w", err)

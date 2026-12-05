@@ -43,6 +43,7 @@ func New(cfg Config, lookup PortMappingLookup, webhookHandler http.Handler, sess
 
 	router := NewRouteResolver(cfg.BaseDomain, cfg.EnableSessionRouting)
 	proxy := NewProxyHandler(lookup, pool)
+	proxy.previewTransport.ResponseHeaderTimeout = time.Duration(cfg.RequestTimeoutSecs) * time.Second
 	proxy.SetRequirePreviewToken(cfg.RequirePreviewToken || cfg.PublicPreviewOnly)
 	if cfg.PreviewSigner != nil {
 		proxy.SetPreviewSigner(cfg.PreviewSigner)
@@ -136,6 +137,9 @@ func (g *Gateway) Shutdown(ctx context.Context) error {
 	if g.pool != nil {
 		g.pool.Close()
 	}
+	if g.proxy != nil {
+		g.proxy.previewTransport.CloseIdleConnections()
+	}
 	if g.server == nil {
 		return nil
 	}
@@ -155,7 +159,17 @@ func (g *Gateway) buildMiddlewareChain() http.Handler {
 
 	// Request timeout
 	timeout := time.Duration(g.config.RequestTimeoutSecs) * time.Second
-	handler = TimeoutMiddleware(timeout)(handler)
+	routeHandler := handler
+	timedRoutes := TimeoutMiddleware(timeout)(routeHandler)
+	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// TimeoutHandler buffers SSE. Preview transports time out only while
+		// waiting for upstream response headers.
+		if g.config.PublicPreviewOnly || g.router.Resolve(r).Type == RouteSubdomain {
+			routeHandler.ServeHTTP(w, r)
+			return
+		}
+		timedRoutes.ServeHTTP(w, r)
+	})
 
 	// Security headers
 	handler = SecurityHeadersMiddleware(g.config.TLS.Enabled)(handler)
@@ -177,6 +191,15 @@ func (g *Gateway) buildMiddlewareChain() http.Handler {
 // serveRoute is the core dispatch handler. It resolves the route and delegates
 // to the appropriate handler.
 func (g *Gateway) serveRoute(w http.ResponseWriter, r *http.Request) {
+	if g.ctx != nil && IsWebSocketUpgrade(r) {
+		// http.Server.Shutdown does not close connections that have already
+		// been hijacked. ReverseProxy closes them when the request is cancelled.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(g.ctx, cancel)
+		defer stop()
+		r = r.WithContext(ctx)
+	}
 	if g.config.PublicPreviewOnly {
 		host := r.Host
 		if h, _, err := net.SplitHostPort(host); err == nil {

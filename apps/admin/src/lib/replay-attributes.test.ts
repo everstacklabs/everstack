@@ -19,6 +19,7 @@ const PROVIDER = 'provider id from the model catalog'
 const READINESS = 'product readiness message from taskReadinessError'
 
 const ALLOWED: Allowed[] = [
+  { file: 'components/observability/alerts/destination-sheet.tsx', attribute: 'href', expression: 'provider.setup', reason: 'provider documentation URL from the static alert destination catalog' },
   { file: 'components/home/model-selector.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
   { file: 'components/providers/model-picker.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
   { file: 'components/gateway/config/load-balancer-form.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
@@ -58,6 +59,9 @@ const ALLOWED: Allowed[] = [
   { file: 'components/deployments/sandbox/shell-tab-strip.tsx', attribute: 'title', expression: '`${label} · ${row.id}`', reason: '"Shell N" and generated session id' },
   { file: 'components/deployments/sandbox/shell-tab-strip.tsx', attribute: 'title', expression: '`${row.attached_clients} attached`', reason: NUMBERS },
   { file: 'components/deployments/sandbox/ports-tab.tsx', attribute: 'title', expression: '`Expose port ${dp.port}`', reason: 'port number' },
+  { file: 'components/deployments/sandbox/sandboxes-list.tsx', attribute: 'title', expression: 'stops.title || undefined', reason: 'timestamp' },
+  { file: 'components/deployments/sandbox/empty-start.tsx', attribute: 'aria-label', expression: 'name', reason: 'value name; callers pass literals (Image, Size, CPU, Memory, Network)' },
+  { file: 'components/deployments/sandbox/status-line.tsx', attribute: 'aria-label', expression: 'label', reason: 'status line name; callers pass literals (Console status, Sandbox status, Sandboxes summary)' },
   { file: 'routes/evaluations/runs_.$runId.tsx', attribute: 'title', expression: '`Open trace ${tid}`', reason: 'generated trace id' },
   { file: 'routes/evaluations/runs_.compare.tsx', attribute: 'title', expression: '`95% CI [${s.ciLow.toFixed(3)}, ${s.ciHigh.toFixed(3)}]`', reason: NUMBERS },
   { file: 'routes/evaluations/runs_.compare.tsx', attribute: 'title', expression: '`${d.name}: ${fmtMean(d.baseline)} → ${fmtMean(d.candidate)}`', reason: 'scorer name and numbers' },
@@ -69,6 +73,7 @@ const ALLOWED: Allowed[] = [
   { file: 'components/layout/shell/time-scope-pill.tsx', attribute: 'aria-label', expression: 'label', reason: 'option group name; callers pass literals (Bucket size)' },
   { file: 'routes/observability/alerts.tsx', attribute: 'aria-label', expression: 'label', reason: 'row menu name; callers pass literals (Rule actions, Alert actions, Target actions)' },
   { file: 'components/evaluations/create-eval-run-page.tsx', attribute: 'href', expression: 'EVAL_RUNS_DOCS_URL', reason: 'docs URL constant' },
+  { file: 'routes/deployments/sandboxes/index.tsx', attribute: 'href', expression: 'SANDBOX_DOCS_URL', reason: 'docs URL constant' },
   { file: 'components/ee/feature-gate-banner.tsx', attribute: 'href', expression: 'upgradeUrl', reason: 'plan upgrade URL from the feature gate response' },
   { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'href', expression: 'link.href', reason: 'help link constants' },
   { file: 'routes/evaluations/runs_.$runId.tsx', attribute: 'href', expression: '`/observability/traces?trace=${encodeURIComponent(tid)}`', reason: 'same-origin path; the query is a generated trace id (and the block selector hides it anyway)' },

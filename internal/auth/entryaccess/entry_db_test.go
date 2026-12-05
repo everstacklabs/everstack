@@ -59,3 +59,75 @@ func TestPlatformEntryBindingsAndCompositeWorkspaceJoin(t *testing.T) {
 		t.Fatalf("cross-tenant owner admitted %+v", got)
 	}
 }
+
+// The per-organization mode against the real schema: the migration's column
+// and CHECK, the instance-to-organization lookup, and a database that does
+// not have the column yet. EVS_SESSION_TEST_DSN absent means a clean skip.
+func TestPlatformOrganizationEnforcementColumn(t *testing.T) {
+	e := sessionlivetest.NewPlatform(t)
+	org, ws, instance := uuid.New(), uuid.New(), uuid.New()
+	e.AddOrgMembership(t, org, "member")
+	e.Exec(t, `INSERT INTO everstack.workspaces(id,organization_id,slug,name,gateway_url) VALUES($1,$2,'workspace','Workspace','https://instance.test')`, ws, org)
+	e.Exec(t, `INSERT INTO everstack.tenant_config(instance_id,organization_id,workspace_id,slug,org_slug,schema_name,gateway_url) VALUES($1,$2,$3,'instance','org',$4,'https://instance.test')`, instance, org, ws, "tenant_"+instance.String()[:8])
+	byOrg := Target{OrganizationID: org.String(), InstanceID: instance.String()}
+	byInstance := Target{InstanceID: instance.String()}
+	read := func(target Target) Mode {
+		t.Helper()
+		got, mode, err := loadOrgMode(context.Background(), e.DB, target)
+		if err != nil || got != org.String() {
+			t.Fatalf("org=%q err=%v", got, err)
+		}
+		return mode
+	}
+	// Existing rows are null: inherit.
+	if read(byOrg) != "" || read(byInstance) != "" {
+		t.Fatal("a fresh organization does not inherit")
+	}
+	for _, value := range []string{"shadow", "enforce"} {
+		e.Exec(t, `UPDATE everstack.organizations SET access_enforcement=$2 WHERE id=$1`, org, value)
+		if read(byOrg) != Mode(value) || read(byInstance) != Mode(value) {
+			t.Fatalf("stored %q not read back", value)
+		}
+	}
+	// Only the two settings (or null) can be stored; "off" is not one.
+	for _, value := range []string{"off", "Enforce", ""} {
+		if _, err := e.DB.Exec(`UPDATE everstack.organizations SET access_enforcement=$2 WHERE id=$1`, org, value); err == nil {
+			t.Fatalf("CHECK accepted %q", value)
+		}
+	}
+	// An instance of another organization never reads this one's setting.
+	other, otherInstance := uuid.New(), uuid.New()
+	e.Exec(t, `INSERT INTO everstack.organizations(id,slug,name) VALUES($1,$2,'Other')`, other, "other-"+other.String())
+	if got, mode, err := loadOrgMode(context.Background(), e.DB, Target{InstanceID: otherInstance.String()}); err != nil || got != "" || mode != "" {
+		t.Fatalf("unknown instance read org=%q mode=%q err=%v", got, mode, err)
+	}
+	if _, mode, err := loadOrgMode(context.Background(), e.DB, Target{OrganizationID: other.String()}); err != nil || mode != "" {
+		t.Fatalf("other organization mode=%q err=%v", mode, err)
+	}
+	// End to end: the enforcing organization's excluded member is refused
+	// under the default shadow floor, by a blocking read.
+	e.Exec(t, `INSERT INTO everstack.org_access_exclusions(organization_id,user_id) VALUES($1,$2)`, org, e.UserID)
+	c := newChecker()
+	c.warn = func(string, ...any) {}
+	d := c.evaluate(context.Background(), e.DB, e.UserID.String(), byInstance, "test", Shadow, false, nil, false).decision(e.UserID.String())
+	if d.Allowed || !d.Enforcing() || !d.Known || d.Unavailable || d.OrgID != org.String() || d.WorkspaceID != ws.String() {
+		t.Fatalf("enforcing organization: %+v", d)
+	}
+	// A gateway rolled before the migration: no column, so inherit, with no
+	// error and no refusal.
+	e.Exec(t, `ALTER TABLE everstack.organizations DROP CONSTRAINT organizations_access_enforcement_check`)
+	e.Exec(t, `ALTER TABLE everstack.organizations DROP COLUMN access_enforcement`)
+	if read(byOrg) != "" || read(byInstance) != "" {
+		t.Fatal("a missing column does not inherit")
+	}
+	c = newChecker()
+	c.warn = func(string, ...any) {}
+	c.note = func(message string, fields ...any) {
+		t.Errorf("missing column reported as a failure: %s %v", message, fields)
+	}
+	d = c.evaluate(context.Background(), e.DB, e.UserID.String(), byInstance, "test", Shadow, false, nil, false).decision(e.UserID.String())
+	joinLoads(c)
+	if !d.Allowed || d.Enforcing() || d.Unavailable {
+		t.Fatalf("missing column changed the response: %+v", d)
+	}
+}

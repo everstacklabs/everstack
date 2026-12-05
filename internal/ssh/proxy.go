@@ -30,6 +30,9 @@ type ProxyConfig struct {
 	AuthorizationDB       *sqlx.DB // nil on standalone self-hosted
 	MaxSessionsPerSandbox int
 	ConnRatePerIP         int // connections per minute per IP
+	// Traffic counts authenticated connections on the sandbox's Network
+	// page. Nil disables counting.
+	Traffic *sandbox.TrafficRecorder
 }
 
 // Proxy is a Go SSH server that routes connections to sandbox shells.
@@ -454,6 +457,7 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 	// Use the resolved sandbox ID from auth (handles name-based login)
 	sandboxID := serverConn.Permissions.Extensions["sandbox_id"]
 	logger.WithFields("sandbox_id", sandboxID, "user", serverConn.User(), "remote", remoteAddr).Info("ssh proxy: authenticated")
+	p.config.Traffic.RecordSSH(serverConn.Permissions.Extensions["sandbox_tenant_id"], sandboxID)
 
 	for newChannel := range chans {
 		if newChannel.ChannelType() != "session" {
@@ -666,6 +670,9 @@ func (p *Proxy) authorizePublicKeySandbox(
 			"user_id":    sshKey.UserID,
 			"tenant_id":  tenantID,
 			"sandbox_id": sandboxID,
+			// The tenant the sandbox row is stored under, which is what
+			// its traffic is read back by.
+			"sandbox_tenant_id": inst.Config.TenantID,
 		},
 	}, nil
 }
@@ -809,13 +816,14 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 
 	return &ssh.Permissions{
 		Extensions: map[string]string{
-			"auth_method":     "ssh_token",
-			"token_id":        token.ID,
-			"user_id":         token.CreatedBy,
-			"organization_id": token.OrganizationID,
-			"tenant_id":       token.TenantID,
-			"instance_id":     token.InstanceID,
-			"sandbox_id":      token.SandboxID,
+			"auth_method":       "ssh_token",
+			"token_id":          token.ID,
+			"user_id":           token.CreatedBy,
+			"organization_id":   token.OrganizationID,
+			"tenant_id":         token.TenantID,
+			"instance_id":       token.InstanceID,
+			"sandbox_id":        token.SandboxID,
+			"sandbox_tenant_id": inst.Config.TenantID,
 		},
 	}, nil
 }
@@ -942,7 +950,7 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 			// the backend create a fresh one. A future revision can
 			// pipe a per-SSH-key session map so reconnects land back
 			// in the same tmux session.
-			sess, err := p.config.SandboxManager.ShellBySandboxID(ctx, sandboxID, []string{"/bin/sh", "-lc", "if command -v bash >/dev/null 2>&1; then exec bash -l; fi; exec /bin/sh"}, "")
+			sess, err := p.config.SandboxManager.ShellBySandboxID(ctx, sandboxID, sandbox.InteractiveShellCommand(), "")
 			if err != nil {
 				logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).Warn("ssh proxy: failed to open shell")
 				if req.WantReply {
@@ -956,24 +964,10 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 				_ = req.Reply(true, nil)
 			}
 
-			// Bidirectional I/O proxy
-			var wg sync.WaitGroup
-			wg.Add(2)
-
-			go func() {
-				defer wg.Done()
-				_, _ = io.Copy(channel, sess.Conn)
-				_ = channel.CloseWrite()
-			}()
-
-			go func() {
-				defer wg.Done()
-				_, _ = io.Copy(sess.Conn, channel)
-				_ = sess.Conn.Close()
-			}()
-
-			wg.Wait()
-			return
+			// The shell runs beside this loop so window-change requests
+			// keep reaching it. When the shell ends, pipeShell closes the
+			// channel, which closes requests and ends the loop.
+			go pipeShell(channel, sess.Conn, p.shellGoneCheck(ctx, sandboxID, sess.ShellSessionID), shellGonePollInterval)
 
 		case "env":
 			// Ignore env requests
@@ -986,6 +980,80 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 				_ = req.Reply(false, nil)
 			}
 		}
+	}
+}
+
+// shellGonePollInterval is how often an SSH session checks that its tmux
+// session still exists. See shellGoneCheck.
+const shellGonePollInterval = 2 * time.Second
+
+// pipeShell copies between the SSH channel and the sandbox shell until the
+// shell's output ends, then reports an exit status and closes the channel so
+// the client returns to its own prompt. A half-close is not enough: an
+// OpenSSH client with a terminal never sends EOF on its side, so both copies
+// would wait on each other forever.
+//
+// sessionGone, when set, is polled every poll interval. Guests from before
+// the agent sent its exit frame promptly keep the stream open after the
+// shell exits; once the shell's tmux session is gone, closing conn ends the
+// output copy the same way a clean exit does.
+func pipeShell(channel ssh.Channel, conn io.ReadWriteCloser, sessionGone func() bool, poll time.Duration) {
+	outDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(channel, conn)
+		close(outDone)
+	}()
+	go func() {
+		_, _ = io.Copy(conn, channel)
+		_ = conn.Close()
+	}()
+
+	var tick <-chan time.Time
+	if sessionGone != nil && poll > 0 {
+		t := time.NewTicker(poll)
+		defer t.Stop()
+		tick = t.C
+	}
+	for {
+		select {
+		case <-outDone:
+			_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+			_ = channel.Close()
+			_ = conn.Close()
+			return
+		case <-tick:
+			if sessionGone() {
+				_ = conn.Close()
+				tick = nil
+			}
+		}
+	}
+}
+
+// shellGoneCheck returns a probe that reports whether the sandbox's tmux
+// session for this SSH shell has ended, or nil when the backend has no
+// persistent sessions to check. It reports gone only after it has seen the
+// session listed at least once and a later listing succeeds without it, so a
+// failed or racing listing never cuts off a live shell.
+func (p *Proxy) shellGoneCheck(ctx context.Context, sandboxID, shellSessionID string) func() bool {
+	if shellSessionID == "" || p.config.SandboxManager == nil {
+		return nil
+	}
+	seen := false
+	return func() bool {
+		lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		sessions, err := p.config.SandboxManager.ListShellSessions(lctx, sandboxID)
+		if err != nil {
+			return false
+		}
+		for _, s := range sessions {
+			if s.ID == shellSessionID {
+				seen = true
+				return false
+			}
+		}
+		return seen
 	}
 }
 

@@ -42,10 +42,8 @@ import (
 //     dying pod within milliseconds — without waiting for a TCP-level
 //     failure or the discovery refresh tick.
 //
-// Streaming RPCs (Shell, Logs) are deliberately NOT in the retry list.
-// They reattach at the application layer via persistent session ids,
-// and a silent retry mid-stream would clobber the user's terminal
-// state. The application-layer reattach is what makes streams resilient.
+// Streaming RPCs (including Shell and PortForward) are excluded from the
+// retry policy because their state belongs to the open stream.
 const fcagentServiceConfig = `{
   "healthCheckConfig": { "serviceName": "" },
   "methodConfig": [{
@@ -581,7 +579,11 @@ func (b *FCAgentBackend) Destroy(ctx context.Context, id string) error {
 }
 
 func (b *FCAgentBackend) DetectListeningPorts(ctx context.Context, id string) ([]sandbox.ListeningPort, error) {
-	result, err := b.Exec(ctx, id, sandbox.ExecRequest{Command: []string{"ss", "-tlnp"}, Timeout: 5 * time.Second})
+	result, err := b.Exec(ctx, id, sandbox.ExecRequest{
+		Command:   []string{"ss", "-tlnp"},
+		Timeout:   5 * time.Second,
+		SilentLog: true, // port polling from the console; not user activity
+	})
 	if err != nil {
 		return nil, err
 	}

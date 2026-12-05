@@ -1,12 +1,10 @@
-import { lazy, Suspense, useCallback, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useReducer } from 'react'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
-import { Loader } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
 import { isSandboxRunning } from './lifecycle'
-import { ShellSessionsPanel } from './shell-sessions-panel'
-import { ShellIdleWarning } from './shell-idle-warning'
-import { ShellTabStrip } from './shell-tab-strip'
-import { useNotifyShellSessionCreated } from '@/hooks/deployments/use-sandbox'
+import { ShellRail } from './shell-rail'
+import { mintShellId, nextShell, shellRows, shellsReducer, type Shells } from './shell-set'
+import { TerminalPlaceholder } from './terminal-placeholder'
+import { useNotifyShellSessionCreated, useSandboxShellSessions } from '@/hooks/deployments/use-sandbox'
 
 // sessionStorage key used by useSandboxShell for the active tmux
 // session id. We piggyback on it so a tab switch persists across
@@ -38,6 +36,9 @@ function writeActiveShellSession(sandboxId: string, shellSessionId: string) {
 // Lazy-load xterm to save ~200KB from the main bundle
 const XTerminal = lazy(() => import('./shell-terminal').then((mod) => ({ default: mod.ShellTerminal })))
 
+// The terminal for a started sandbox. The console page draws every other
+// state (starting, stopped, failed, archived, deleted) with ConsoleState and
+// only mounts this once the sandbox is running.
 export function ShellTab() {
     const { instances, activeSessionId, activeSandboxId, pinned } = useSandboxContext()
     const runningInstances = instances.filter(isSandboxRunning)
@@ -46,19 +47,13 @@ export function ShellTab() {
         : runningInstances.find((i) => i.sessionId === activeSessionId)
 
     return (
-        <div className="flex flex-col h-full">
-            {!pinned && <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
+        <div className="flex h-full flex-col">
+            {!pinned && <div className="flex items-center gap-3 border-b border-[var(--es-edge)] px-4 py-2">
                 <SandboxSessionPicker />
             </div>}
 
-            {/* Idle-timeout warning. Sits above the terminal so a user
-                mid-output keeps reading content while still seeing the
-                banner. Hidden entirely when not within the warning
-                window (T-5min from auto-stop). */}
-            <ShellIdleWarning instance={activeInstance} />
-
             {/* Terminal */}
-            <div className="flex-1 min-h-0 overflow-hidden">
+            <div className="min-h-0 flex-1 overflow-hidden">
                 {activeInstance ? (
                     // key={instance.id} forces a full remount of the
                     // pane (and the XTerminal underneath) whenever the
@@ -78,128 +73,74 @@ export function ShellTab() {
                     //     showing only the banner.
                     // Remount-on-key cleanly resets all of this.
                     <ActiveShellPane key={activeInstance.id} instance={activeInstance} />
-                ) : (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:command-line" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sandbox selected</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Select a running sandbox to open a shell.
-                        </p>
-                    </div>
-                )}
+                ) : null}
             </div>
         </div>
     )
 }
 
-// ActiveShellPane is the per-instance subtree that owns the active-tab
-// state. Lives in its own component so React unmounts/remounts it
-// whenever the active sandbox changes, which is what we want: each
-// sandbox has its own active-tab persistence (storage key includes the
-// sandbox id), so the state should reset on sandbox switch.
+// ActiveShellPane is the per-instance subtree that owns the shells this
+// tab has open. It lives in its own component so React remounts it when
+// the sandbox changes: each sandbox has its own set of shells.
 //
-// The "active shell session id" is initialised from sessionStorage.
-// Empty string means "let the hook auto-mint" — used both on first
-// visit and after the user clicks "+ New shell."
+// A tab keeps every shell it opened connected, with its own terminal,
+// and shows one of them. That is what lets a dev server run in one shell
+// while tests run in another on every kind of sandbox: where the sandbox
+// keeps shells alive by itself they also show up in its list (and in
+// other tabs); where it does not, a shell lives exactly as long as this
+// tab holds it open, and its tile goes when it is closed.
+//
+// Shell ids are minted here, before the terminal mounts, and each
+// terminal is pinned to its id. The id of the shell on screen is kept in
+// sessionStorage so a reload comes back to the same one.
 function ActiveShellPane({ instance }: { instance: NonNullable<ReturnType<typeof useSandboxContext>['instances']>[number] }) {
-    // Two pieces of state, deliberately separate:
-    //
-    //   activeShellSessionId — what the tab strip should highlight.
-    //     Updated reactively from the terminal once the gateway
-    //     reports back the assigned shell-session id. Does NOT drive
-    //     the terminal's mount key.
-    //
-    //   mountToken — bumped only on explicit user action (tab switch
-    //     or "+ New shell"). Drives the terminal's React key so it
-    //     remounts and reconnects fresh.
-    //
-    // Keeping them separate avoids a feedback loop where the
-    // session-resolution callback would re-key the terminal and
-    // tear down the connection that just resolved it.
-    const [activeShellSessionId, setActiveShellSessionId] = useState(() =>
-        readActiveShellSession(instance.id),
-    )
-    const [mountToken, setMountToken] = useState(0)
+    const [{ open, activeId, unread }, dispatch] = useReducer(shellsReducer, instance.id, (sandboxId): Shells => {
+        const first = readActiveShellSession(sandboxId) || mintShellId()
+        return { open: [first], activeId: first, unread: [] }
+    })
+    useEffect(() => { writeActiveShellSession(instance.id, activeId) }, [instance.id, activeId])
 
-    // Storage writes have to happen BEFORE the XTerminal remounts.
-    // The hook in use-sandbox.ts reads the same sessionStorage key
-    // during the child's first render — before any parent useEffect
-    // fires — so we write synchronously inside the setter.
-    const handleSelect = useCallback(
-        (shellSessionId: string) => {
-            if (shellSessionId === activeShellSessionId) return // no-op
-            writeActiveShellSession(instance.id, shellSessionId)
-            setActiveShellSessionId(shellSessionId)
-            setMountToken((t) => t + 1)
-        },
-        [instance.id, activeShellSessionId],
-    )
+    const { data: sessions = [] } = useSandboxShellSessions(instance.id)
+    const handleSelect = useCallback((id: string) => dispatch({ type: 'show', id }), [])
+    const handleCreate = useCallback(() => dispatch({ type: 'show', id: mintShellId() }), [])
+    // When the last shell open here closes, fall back to one the sandbox
+    // still has rather than piling up another; failing that, start fresh.
+    const handleClose = useCallback((id: string) => {
+        dispatch({ type: 'close', id, fallback: sessions.find((row) => row.id !== id)?.id ?? mintShellId() })
+    }, [sessions])
 
-    const handleCreate = useCallback(() => {
-        // Clear storage so useSandboxShell's auto-mint path mints a
-        // fresh uuid on the new connection. The terminal will report
-        // the resolved id back via onShellSessionResolved, which
-        // updates activeShellSessionId for the tab highlight.
-        writeActiveShellSession(instance.id, '')
-        setActiveShellSessionId('')
-        setMountToken((t) => t + 1)
-    }, [instance.id])
-
-    // Receive the resolved session id from the terminal. The terminal
-    // calls this when its "session" event lands from the gateway —
-    // typically once on initial connect, plus once after each
-    // session_gone → reattach. We update only the highlight state,
-    // not the mount token, so this does NOT cause a remount.
-    //
-    // We also notify the shell-sessions query cache so the tab strip
-    // shows the new tab in the same frame instead of waiting up to
-    // 15s for the next poll. The notifier optimistically inserts a
-    // placeholder row AND triggers a fresh fetch so the server's
-    // authoritative list reconciles within one round-trip.
+    // Once the sandbox confirms a shell, refresh the list so its tile
+    // carries real details without waiting for the next poll.
     const notifyShellSessionCreated = useNotifyShellSessionCreated(instance.id)
-    const handleShellSessionResolved = useCallback(
-        (shellSessionId: string) => {
-            if (!shellSessionId) return
-            setActiveShellSessionId((current) =>
-                current === shellSessionId ? current : shellSessionId,
-            )
-            notifyShellSessionCreated(shellSessionId)
-        },
-        [notifyShellSessionCreated],
-    )
+    const handleShellSessionResolved = useCallback((shellSessionId: string) => {
+        if (shellSessionId) notifyShellSessionCreated(shellSessionId)
+    }, [notifyShellSessionCreated])
 
+    const rows = shellRows(sessions, open)
     return (
-        <Suspense fallback={<div className="flex items-center justify-center h-full"><Loader loaderText="Loading terminal..." /></div>}>
-            <div className="flex h-full flex-col">
-                <ShellTabStrip
-                    sandboxId={instance.id}
-                    activeShellSessionId={activeShellSessionId}
-                    onSelect={handleSelect}
-                    onCreate={handleCreate}
-                />
-                <div className="flex flex-1 min-h-0">
-                    <div className="flex-1 min-w-0">
+        <div className="flex h-full min-w-0 bg-[var(--term-bg)]">
+            <ShellRail sandboxId={instance.id} sessions={sessions} open={open} activeId={activeId} unread={unread} onSelect={handleSelect} onCreate={handleCreate} onClose={handleClose} />
+            <div className="relative min-w-0 flex-1">
+                <Suspense fallback={<TerminalPlaceholder />}>
+                    {open.map((id) => (
                         <XTerminal
-                            key={`${instance.id}:${mountToken}`}
+                            key={id}
                             sandboxId={instance.id}
+                            instance={instance}
+                            shellSessionId={id}
+                            ordinal={rows.findIndex((row) => row.id === id) + 1}
+                            visible={id === activeId}
+                            onBackgroundOutput={() => dispatch({ type: 'output', id })}
+                            onShellEnded={() => handleClose(id)}
+                            onNewShell={handleCreate}
+                            nextShell={nextShell(rows, id)}
+                            onSelectShell={handleSelect}
+                            otherShells={Math.max(0, rows.length - 1)}
                             onShellSessionResolved={handleShellSessionResolved}
                         />
-                    </div>
-                    {/* Sessions panel sits alongside the terminal so
-                        operators can see/kill orphaned tmux sessions
-                        without leaving the shell view. Narrow gutter
-                        so it doesn't dominate at typical viewport
-                        widths. */}
-                    <aside className="w-72 shrink-0 border-l border-brand-main-700 p-3 overflow-y-auto">
-                        <ShellSessionsPanel sandboxId={instance.id} />
-                    </aside>
-                </div>
+                    ))}
+                </Suspense>
             </div>
-        </Suspense>
+        </div>
     )
 }

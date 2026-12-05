@@ -288,10 +288,11 @@ export function snakeToCamel<T>(obj: unknown): T {
 async function connectRPC<TReq, TResp>(
   method: string,
   body: TReq,
+  headers?: Record<string, string>,
 ): Promise<TResp> {
   const res = await fetch(`${rpcBase}/${method}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
     credentials: 'include',
   })
@@ -394,7 +395,7 @@ export async function getSandboxInstance(
     { tenantId?: string; sandboxId?: string },
     { instance: SandboxInstance }
   >('GetSandboxInstance', { tenantId, sandboxId })
-  return withAutoStopInterval(resp.instance)
+  return { ...withAutoStopInterval(resp.instance), status: normalizeStatus(resp.instance.status) }
 }
 
 export async function destroySandbox(
@@ -488,7 +489,15 @@ export interface CreateSandboxParams {
   /** Enable computer-use (desktop/browser automation) support. */
   computerUse?: boolean
   /** Object-storage mounts (S3/R2/GCS/Azure) to attach at creation. */
-  mounts?: SandboxStorageMount[]
+  mounts?: SandboxStorageMount[]  /** Minutes of idleness before the sandbox stops. 0 leaves the plan default. */
+  autoStopInterval?: number
+  /** Machine class from the catalog, when the gateway offers fixed sizes. */
+  machineClass?: string
+  /**
+   * A UUID that makes a retried create return the first sandbox instead of a
+   * second one. Only gateways with live sandbox updates accept it.
+   */
+  requestId?: string
 }
 
 export interface CreateSandboxResponse {
@@ -528,6 +537,49 @@ export async function recreateSandbox(
     'RecreateSandbox',
     params,
   )
+}
+
+// ─── Machine sizes (read-only catalog) ───────────────────────────────
+
+export interface SandboxMachineSizeOption {
+  id: string
+  cpu: number
+  memoryMb: number
+  diskMb: number
+}
+
+export interface SandboxMachineCatalog {
+  /** Fixed sizes this gateway offers, already limited to the plan. Empty when it has none. */
+  sizes: SandboxMachineSizeOption[]
+  /** The gateway takes any CPU and memory values instead of fixed sizes. */
+  customSizes: boolean
+  /** The class the sizes belong to; sent back on create when sizes are fixed. */
+  machineClass: string
+}
+
+/**
+ * The sizes a sandbox can be created with. A gateway without a catalog
+ * (Docker, self-hosted) answers with no machines: that is an empty catalog,
+ * not an error. A failed call rejects, so callers can tell the two apart.
+ */
+export async function listSandboxMachines(): Promise<SandboxMachineCatalog> {
+  type WireSize = { id?: string; cpuLimit?: number; memoryMb?: number | string; diskMb?: number | string }
+  type WireClass = { id?: string; sizes?: WireSize[]; customSizes?: boolean }
+  const resp = await connectRPC<Record<string, never>, { machines?: WireClass[] }>('ListSandboxMachines', {})
+  const machine = resp.machines?.find((item) => (item.sizes?.length ?? 0) > 0) ?? resp.machines?.[0]
+  return {
+    machineClass: machine?.id ?? '',
+    customSizes: machine?.customSizes ?? false,
+    // Int64 fields arrive as decimal strings.
+    sizes: (machine?.sizes ?? [])
+      .map((size) => ({
+        id: size.id ?? '',
+        cpu: Number(size.cpuLimit ?? 0),
+        memoryMb: Number(size.memoryMb ?? 0),
+        diskMb: Number(size.diskMb ?? 0),
+      }))
+      .filter((size) => size.id && size.cpu > 0 && size.memoryMb > 0),
+  }
 }
 
 // ─── Sandbox Templates (read-only catalog) ───────────────────────────
@@ -578,11 +630,12 @@ export async function listSandboxEvents(
       limit?: number
       offset?: number
     },
-    { events?: SandboxEvent[]; totalCount?: number }
+    { events?: SandboxEvent[]; total?: number }
   >('ListSandboxEvents', { tenantId, sandboxId, ...opts })
   return {
     events: resp.events ?? [],
-    totalCount: resp.totalCount ?? 0,
+    // The proto field is `total` (ListSandboxEventsResponse.total).
+    totalCount: resp.total ?? 0,
   }
 }
 
@@ -962,13 +1015,46 @@ export async function getEgressPolicy(
   })
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
-    throw new Error(data?.error ?? `Failed to get egress policy: ${res.status}`)
+    throw Object.assign(new Error(data?.error ?? `Failed to get egress policy: ${res.status}`), { status: res.status })
   }
   const data = await res.json()
   return {
-    mode: data.mode ?? 'allow',
+    // The backend stores an unset mode as "", which it treats as allow.
+    mode: data.mode || 'allow',
     allowedHosts: data.allowedHosts ?? data.allowed_hosts ?? [],
   }
+}
+
+export interface SandboxTrafficRow {
+  direction: 'in' | 'out'
+  /** Port number for inbound rows, host name for outbound rows. */
+  target: string
+  /** Status class for inbound ("2xx".."5xx"), "allowed"/"blocked" for outbound. */
+  outcome: string
+  count: number
+  firstSeen: string
+  lastSeen: string
+}
+
+export async function getSandboxTraffic(
+  tenantId: string,
+  sandboxId: string,
+): Promise<SandboxTrafficRow[]> {
+  const params = new URLSearchParams({ tenant_id: tenantId, sandbox_id: sandboxId })
+  const res = await fetch(`${baseUrl}/v1/sandbox/traffic?${params}`, { credentials: 'include' })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw Object.assign(new Error(data?.error ?? `Failed to get sandbox traffic: ${res.status}`), { status: res.status })
+  }
+  const data = (await res.json()) as { traffic?: Array<Record<string, unknown>> }
+  return (data.traffic ?? []).map((r) => ({
+    direction: r.direction === 'out' ? 'out' : 'in',
+    target: String(r.target ?? ''),
+    outcome: String(r.outcome ?? ''),
+    count: Number(r.count ?? 0),
+    firstSeen: String(r.first_seen ?? ''),
+    lastSeen: String(r.last_seen ?? ''),
+  }))
 }
 
 // ─── Sandbox Lifecycle (Phase 3) ────────────────────────────────────
@@ -1130,6 +1216,39 @@ export async function downloadSandboxFile(
     `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/download?path=${encodeURIComponent(path)}`,
   )
   return res.blob()
+}
+
+const filePreviewLimit = 256 * 1024
+
+export async function readSandboxText(sandboxId: string, path: string, size: number | undefined, signal: AbortSignal) {
+  const largeFile = 'This file is too large to preview. Use Download to open it.'
+  if (size !== undefined && size > filePreviewLimit) throw new Error(largeFile)
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/download?path=${encodeURIComponent(path)}`,
+    { signal },
+  )
+  const reader = res.body?.getReader()
+  if (!reader) throw new Error('File contents unavailable.')
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let bytes = 0
+  let text = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.length
+      if (bytes > filePreviewLimit) throw new Error(largeFile)
+      if (value.includes(0)) throw new Error('Binary file. Use Download to open it.')
+      text += decoder.decode(value, { stream: true })
+    }
+    return text + decoder.decode()
+  } catch (error) {
+    await reader.cancel()
+    if (error instanceof TypeError) throw new Error('File is not UTF-8 text. Use Download to open it.')
+    throw error
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 export async function mkdirSandboxFs(
@@ -1441,6 +1560,7 @@ export async function getSandboxPreviewUrl(
   sandboxId: string,
   port: number,
   expiresInSeconds = 3600,
+  embedded = false,
 ): Promise<{ url: string; expiresAt: string }> {
   return connectRPC<
     {
@@ -1450,5 +1570,5 @@ export async function getSandboxPreviewUrl(
       expiresInSeconds: number
     },
     { url: string; expiresAt: string }
-  >('GetSandboxPreviewUrl', { tenantId, sandboxId, port, expiresInSeconds })
+  >('GetSandboxPreviewUrl', { tenantId, sandboxId, port, expiresInSeconds }, embedded ? { 'X-Evs-Embed-Preview': '1' } : undefined)
 }

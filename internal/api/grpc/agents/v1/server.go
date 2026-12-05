@@ -655,6 +655,9 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 	if err := mux.HandlePath("GET", "/v1/sandbox/egress/policy", s.handleGetEgressPolicy); err != nil {
 		return err
 	}
+	if err := mux.HandlePath("GET", "/v1/sandbox/traffic", s.handleListSandboxTraffic); err != nil {
+		return err
+	}
 
 	return nil
 }

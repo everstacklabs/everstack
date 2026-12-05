@@ -207,21 +207,7 @@ func main() {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		log.Println("firecracker-agent: shutting down gracefully...")
-		healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-		healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
-		healthSrv.SetServingStatus(livenessName, healthpb.HealthCheckResponse_NOT_SERVING)
-		srv.GracefulStop()
-		if metricsSrv != nil {
-			shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 3*time.Second)
-			_ = metricsSrv.Shutdown(shutdownCtx)
-			cancelShutdown()
-		}
-		cancel()
-	}()
-
+	defer signal.Stop(sigCh)
 	// Readiness is the conjunction of preflight and the guest deny guard;
 	// either one failing takes the agent out of rotation.
 	gate := newReadyGate(ready, healthSrv)
@@ -234,8 +220,41 @@ func main() {
 	// the agent is NOT_SERVING while it is missing.
 	go maintainGuestDeny(ctx, gate)
 
-	if err := srv.Serve(lis); err != nil {
-		log.Fatalf("gRPC server failed: %v", err)
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve(lis) }()
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			log.Fatalf("gRPC server failed: %v", err)
+		}
+		return
+	case <-sigCh:
+	}
+
+	log.Println("firecracker-agent: shutting down gracefully...")
+	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
+	healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
+	healthSrv.SetServingStatus(livenessName, healthpb.HealthCheckResponse_NOT_SERVING)
+
+	drained := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(drained)
+	}()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-drained:
+	case <-timer.C:
+		// Long-lived streams may be waiting on a peer. Stop the transports
+		// without making process exit depend on the remaining handlers.
+		go srv.Stop()
+	}
+	cancel()
+	if metricsSrv != nil {
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = metricsSrv.Shutdown(shutdownCtx)
+		cancelShutdown()
 	}
 
 	log.Println("firecracker-agent: stopped")

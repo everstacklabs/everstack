@@ -32,8 +32,10 @@ type PortMappingLookup interface {
 
 // ProxyHandler handles reverse proxy requests for sandbox ports.
 type ProxyHandler struct {
-	lookup    PortMappingLookup
-	transport *TransportPool
+	lookup           PortMappingLookup
+	transport        *TransportPool
+	previewTransport *http.Transport
+	portDialer       sandbox.PortDialer
 	// requirePreviewToken makes signed preview tokens mandatory for subdomain
 	// access. Path/direct local routing remains available through ServeByID.
 	requirePreviewToken bool
@@ -43,14 +45,35 @@ type ProxyHandler struct {
 	// tenantActiveFn reports whether a tenant's instance may run compute.
 	// Nil treats every tenant as active.
 	tenantActiveFn atomic.Pointer[func(ctx context.Context, tenantID string) bool]
+	// traffic, when set, counts every request proxied to a sandbox port.
+	traffic TrafficRecorder
+}
+
+// TrafficRecorder counts requests proxied to a sandbox's exposed ports.
+type TrafficRecorder interface {
+	RecordIngress(tenantID, sandboxID string, port, status int)
+}
+
+// SetTrafficRecorder installs the per-port request counter. Call before the
+// gateway serves traffic.
+func (h *ProxyHandler) SetTrafficRecorder(rec TrafficRecorder) {
+	h.traffic = rec
 }
 
 // NewProxyHandler creates a new reverse proxy handler.
 func NewProxyHandler(lookup PortMappingLookup, transport *TransportPool) *ProxyHandler {
+	preview := transport.Transport().Clone()
+	preview.ResponseHeaderTimeout = time.Duration(DefaultConfig().RequestTimeoutSecs) * time.Second
 	return &ProxyHandler{
-		lookup:    lookup,
-		transport: transport,
+		lookup:           lookup,
+		transport:        transport,
+		previewTransport: preview,
 	}
+}
+
+// SetPortDialer enables a backend's optional tunnel for signed subdomains.
+func (h *ProxyHandler) SetPortDialer(dialer sandbox.PortDialer) {
+	h.portDialer = dialer
 }
 
 // SetPreviewSigner configures the HMAC signer used to validate signed preview
@@ -103,25 +126,31 @@ func (h *ProxyHandler) ServeSubdomain(w http.ResponseWriter, r *http.Request, su
 		http.Error(w, `{"error":"port mapping not found"}`, http.StatusNotFound)
 		return
 	}
-	if !h.validatePreviewAccess(w, r, subdomain, mapping) {
+	allowed, signed := h.validatePreviewAccess(w, r, subdomain, mapping)
+	if !allowed {
 		return
 	}
 
-	h.proxyToBackend(w, r, mapping)
+	transport := h.previewTransport
+	if signed && h.portDialer != nil {
+		transport = h.previewTunnelTransport(r.Context(), mapping)
+	}
+	h.proxyToBackend(w, r, mapping, transport)
 }
 
-func (h *ProxyHandler) validatePreviewAccess(w http.ResponseWriter, r *http.Request, subdomain string, mapping *sandbox.PortMapping) bool {
+func (h *ProxyHandler) validatePreviewAccess(w http.ResponseWriter, r *http.Request, subdomain string, mapping *sandbox.PortMapping) (allowed, signed bool) {
 	if h.signer == nil {
 		if h.requirePreviewToken {
 			logPreviewProxyAudit("preview_access_denied", subdomain, mapping, "").
 				Warn("preview audit: signed preview enforcement unavailable")
 			http.Error(w, `{"error":"signed preview enforcement unavailable"}`, http.StatusServiceUnavailable)
-			return false
+			return false, false
 		}
-		return true
+		return true, false
 	}
 
-	tokenStr := r.URL.Query().Get(previewtoken.QueryParam)
+	query := r.URL.Query()
+	tokenStr := query.Get(previewtoken.QueryParam)
 	tokenSource := "query"
 	if tokenStr == "" {
 		cookie, err := r.Cookie(previewtoken.CookiePrefix + subdomain)
@@ -135,10 +164,10 @@ func (h *ProxyHandler) validatePreviewAccess(w http.ResponseWriter, r *http.Requ
 			logPreviewProxyAudit("preview_access_denied", subdomain, mapping, "").
 				Warn("preview audit: token required")
 			http.Error(w, `{"error":"preview token required"}`, http.StatusUnauthorized)
-			return false
+			return false, false
 		}
 		logPreviewProxyAudit("preview_access_unsigned", subdomain, mapping, "").Debug("preview audit: unsigned access")
-		return true
+		return true, false
 	}
 
 	claims, err := h.signer.Verify(tokenStr)
@@ -147,17 +176,17 @@ func (h *ProxyHandler) validatePreviewAccess(w http.ResponseWriter, r *http.Requ
 		if errors.Is(err, previewtoken.ErrTokenExpired) {
 			entry.Warn("preview audit: token expired")
 			http.Error(w, `{"error":"preview token expired"}`, http.StatusUnauthorized)
-			return false
+			return false, false
 		}
 		entry.Warn("preview audit: token invalid")
 		http.Error(w, `{"error":"preview token invalid"}`, http.StatusUnauthorized)
-		return false
+		return false, false
 	}
 	if err := validatePreviewClaimsAgainstMapping(claims, subdomain, mapping); err != nil {
 		logPreviewProxyAudit("preview_access_denied", subdomain, mapping, tokenSource).
 			WithField("error", err.Error()).Warn("preview audit: token scope mismatch")
 		http.Error(w, `{"error":"preview token scope mismatch"}`, http.StatusForbidden)
-		return false
+		return false, false
 	}
 	if claims.FrameOrigin != "" {
 		w.Header().Del("X-Frame-Options")
@@ -174,17 +203,24 @@ func (h *ProxyHandler) validatePreviewAccess(w http.ResponseWriter, r *http.Requ
 			cookie.SameSite, cookie.Secure, cookie.Partitioned = http.SameSiteNoneMode, true, true
 		}
 		http.SetCookie(w, cookie)
-		stripPreviewTokenQuery(r)
-		if claims.FrameOrigin != "" && r.Method == http.MethodGet && r.URL.Path == "/" {
-			// Leave the bearer token out of the loaded document's location.
-			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, r.URL.RequestURI(), http.StatusSeeOther)
-			return false
+		query.Del(previewtoken.QueryParam)
+		clean := *r.URL
+		clean.RawQuery = query.Encode()
+		clean.ForceQuery = false
+		location := clean.RequestURI()
+		if strings.HasPrefix(location, "//") {
+			// A leading double slash must remain a path on the preview host.
+			location = "/." + location
 		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Location", location)
+		w.WriteHeader(http.StatusSeeOther)
+		return false, false
 	}
 	stripPreviewCookies(r)
 	logPreviewProxyAudit("preview_access_allowed", subdomain, mapping, tokenSource).Info("preview audit: access allowed")
-	return true
+	return true, true
 }
 
 // previewCookieMaxAge keeps the cookie for the token's remaining lifetime, so a
@@ -240,15 +276,6 @@ func validatePreviewClaimsAgainstMapping(claims previewtoken.Claims, subdomain s
 	return nil
 }
 
-func stripPreviewTokenQuery(r *http.Request) {
-	q := r.URL.Query()
-	if _, ok := q[previewtoken.QueryParam]; !ok {
-		return
-	}
-	q.Del(previewtoken.QueryParam)
-	r.URL.RawQuery = q.Encode()
-}
-
 func logPreviewProxyAudit(event, subdomain string, mapping *sandbox.PortMapping, tokenSource string) *logger.Entry {
 	fields := []interface{}{
 		"subdomain", subdomain,
@@ -296,11 +323,28 @@ func (h *ProxyHandler) ServeByID(w http.ResponseWriter, r *http.Request, sandbox
 		h.setRouteCookie(w, r, mapping)
 	}
 
-	h.proxyToBackend(w, r, mapping)
+	h.proxyToBackend(w, r, mapping, h.transport.Transport())
+}
+
+func (h *ProxyHandler) previewTunnelTransport(requestCtx context.Context, mapping *sandbox.PortMapping) *http.Transport {
+	transport := h.previewTransport.Clone()
+	// The stream belongs to this request, including an upgraded connection.
+	transport.DisableKeepAlives = true
+	fallback := &net.Dialer{Timeout: 10 * time.Second}
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		// http.Transport can detach dials from request cancellation for
+		// pooling. Bind this non-pooled stream to the actual request.
+		conn, err := h.portDialer.DialPort(requestCtx, mapping.SandboxID, mapping.Port)
+		if errors.Is(err, sandbox.ErrPortForwardUnsupported) {
+			return fallback.DialContext(ctx, network, mapping.BackendTarget)
+		}
+		return conn, err
+	}
+	return transport
 }
 
 // proxyToBackend creates a reverse proxy and forwards the request.
-func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, mapping *sandbox.PortMapping) {
+func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, mapping *sandbox.PortMapping, transport http.RoundTripper) {
 	if !h.tenantActive(r.Context(), mapping.TenantID) {
 		logger.WithFields("tenant_id", mapping.TenantID, "sandbox_id", mapping.SandboxID, "port", mapping.Port).
 			Info("gateway: refusing preview; instance is paused")
@@ -313,9 +357,22 @@ func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, ma
 		return
 	}
 
+	if h.traffic != nil {
+		sw := &statusWriter{ResponseWriter: w}
+		w = sw
+		defer func() {
+			// A client that left before the app answered gets a 502 from the
+			// error handler; that is not the app failing, so it isn't counted.
+			if r.Context().Err() != nil && sw.status >= 500 {
+				return
+			}
+			h.traffic.RecordIngress(mapping.TenantID, mapping.SandboxID, mapping.Port, sw.status)
+		}()
+	}
+
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.FlushInterval = -1 // SSE/streaming support
-	proxy.Transport = h.transport.Transport()
+	proxy.Transport = transport
 
 	// A frame-ancestors directive takes precedence over upstream X-Frame-Options.
 	// Retain an application's framing opt-out when embedding a signed preview.
@@ -333,7 +390,14 @@ func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, ma
 			Warn("gateway: proxy error")
 		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(http.StatusBadGateway)
-		json.NewEncoder(rw).Encode(map[string]string{
+		var notListening *sandbox.PortNotListeningError
+		if errors.As(proxyErr, &notListening) {
+			_ = json.NewEncoder(rw).Encode(map[string]string{
+				"error": fmt.Sprintf("nothing is listening on port %d inside the sandbox", mapping.Port),
+			})
+			return
+		}
+		_ = json.NewEncoder(rw).Encode(map[string]string{
 			"error":   "proxy error",
 			"detail":  proxyErr.Error(),
 			"target":  mapping.BackendTarget,
@@ -357,7 +421,7 @@ func (h *ProxyHandler) ServeCookieFallback(w http.ResponseWriter, r *http.Reques
 		return false
 	}
 
-	h.proxyToBackend(w, r, mapping)
+	h.proxyToBackend(w, r, mapping, h.transport.Transport())
 	return true
 }
 
@@ -399,7 +463,7 @@ func (h *ProxyHandler) ServeRefererFallback(w http.ResponseWriter, r *http.Reque
 		return false
 	}
 
-	h.proxyToBackend(w, r, mapping)
+	h.proxyToBackend(w, r, mapping, h.transport.Transport())
 	return true
 }
 
@@ -534,3 +598,27 @@ func (s *SimpleLookup) LookupPortMappingByID(ctx context.Context, sandboxID stri
 	}
 	return nil, fmt.Errorf("lookup by sandbox ID not supported")
 }
+
+// statusWriter remembers the status written to the client. Unwrap lets
+// http.ResponseController reach the real writer's Flush and Hijack, which the
+// reverse proxy uses for streaming and upgraded connections.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 || w.status < 200 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

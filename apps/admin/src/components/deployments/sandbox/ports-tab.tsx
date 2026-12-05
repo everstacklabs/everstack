@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { replayBlock } from '@/lib/replay-privacy'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
@@ -91,7 +92,7 @@ async function unexposePort(sessionId: string, port: number, protocol: string): 
 const PORTS_KEY = ['sandbox-ports']
 const DETECTED_PORTS_KEY = ['sandbox-detected-ports']
 
-function useSandboxPorts(sessionId: string | undefined) {
+export function useSandboxPorts(sessionId: string | undefined) {
     return useQuery({
         queryKey: [...PORTS_KEY, sessionId],
         queryFn: () => fetchPorts(sessionId!),
@@ -100,7 +101,30 @@ function useSandboxPorts(sessionId: string | undefined) {
     })
 }
 
-function useDetectedPorts(sessionId: string | undefined) {
+export const LOCALHOST_PREVIEW_HINT = "If the preview can't reach it, recreate the sandbox or start it with --host 0.0.0.0"
+
+export const isLocalOnly = (address?: string) => {
+    const host = (address ?? '').split('%')[0].replace(/^\[|\]$/g, '').toLowerCase()
+    return host.startsWith('127.') || host.startsWith('::ffff:127.') || host === '::1' || host === 'localhost'
+}
+
+export function isLocalPreviewPort(listeners: DetectedPort[], port: number) {
+    const matches = listeners.filter((listener) => listener.port === port && listener.protocol?.toLowerCase() !== 'udp')
+    return matches.length > 0 && matches.every((listener) => isLocalOnly(listener.address))
+}
+
+const isLikelyAppPort = (port: number) =>
+    (port >= 3000 && port <= 3999) ||
+    port === 4173 ||
+    (port >= 5000 && port <= 5999) ||
+    (port >= 8000 && port <= 8999)
+
+export const comparePreviewPorts = (a: number, b: number) =>
+    Number(isLikelyAppPort(b)) - Number(isLikelyAppPort(a)) || a - b
+
+export const canSuggestPreviewPort = (port: number) => port > 0 && port < 32768
+
+export function useDetectedPorts(sessionId: string | undefined) {
     return useQuery({
         queryKey: [...DETECTED_PORTS_KEY, sessionId],
         queryFn: () => fetchDetectedPorts(sessionId!),
@@ -109,7 +133,7 @@ function useDetectedPorts(sessionId: string | undefined) {
     })
 }
 
-function useExposePort(sessionId: string | undefined) {
+export function useExposePort(sessionId: string | undefined) {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: ({ port, protocol }: { port: number; protocol: string }) =>
@@ -189,7 +213,9 @@ export function PortsTab() {
     }
 
     // Filter detected ports to only show unexposed ones
-    const unexposedDetected = (detectedPorts ?? []).filter((dp) => !dp.isExposed)
+    const unexposedDetected = (detectedPorts ?? [])
+        .filter((dp) => !dp.isExposed)
+        .sort((a, b) => comparePreviewPorts(a.port, b.port))
 
     const handleExpose = () => {
         const portNum = parseInt(newPort, 10)
@@ -229,8 +255,6 @@ export function PortsTab() {
             }
         )
     }
-
-    const isLocalhost = (addr: string) => addr === '127.0.0.1' || addr === '::1'
 
     return (
         <div className="flex flex-col h-full">
@@ -294,24 +318,37 @@ export function PortsTab() {
                                 </div>
                                 <div className="flex flex-wrap gap-2">
                                     {unexposedDetected.map((dp) => (
-                                        <button
-                                            key={`${dp.port}-${dp.protocol}`}
-                                            onClick={() => handleQuickExpose(dp.port)}
-                                            disabled={exposeMutation.isPending}
-                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-brand-main-600 bg-brand-main-800/50 hover:bg-brand-main-700/50 hover:border-brand-secondary-500/40 transition-colors text-xs disabled:opacity-50"
-                                            title={`Expose port ${dp.port}`}
-                                        >
-                                            <span className="font-mono text-white/80 light:text-black/80">{dp.port}</span>
-                                            {dp.process && (
-                                                <span className="text-white/40 light:text-black/40">({dp.process})</span>
+                                        <div key={`${dp.address}-${dp.port}-${dp.protocol}`} className="inline-flex items-center gap-1">
+                                            <button
+                                                onClick={() => handleQuickExpose(dp.port)}
+                                                disabled={exposeMutation.isPending}
+                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-brand-main-600 bg-brand-main-800/50 hover:bg-brand-main-700/50 hover:border-brand-secondary-500/40 transition-colors text-xs disabled:opacity-50"
+                                                title={`Expose port ${dp.port}`}
+                                            >
+                                                <span className="font-mono text-white/80 light:text-black/80">{dp.port}</span>
+                                                {dp.process && (
+                                                    <span className="text-white/40 light:text-black/40">({dp.process})</span>
+                                                )}
+                                                {isLocalOnly(dp.address) && (
+                                                    <span className="text-[10px] text-white/50 light:text-black/50" title={LOCALHOST_PREVIEW_HINT}>
+                                                        localhost
+                                                    </span>
+                                                )}
+                                                <Iconify.Icon icon="heroicons:plus" className="size-3 text-brand-secondary-400" />
+                                            </button>
+                                            {sandboxId && isLocalOnly(dp.address) && dp.protocol?.toLowerCase() !== 'udp' && (
+                                                <Link
+                                                    to="/deployments/sandboxes/$sandboxId"
+                                                    params={{ sandboxId }}
+                                                    search={{ panel: 'preview', port: dp.port }}
+                                                    aria-label={`Open preview for port ${dp.port}`}
+                                                    title={LOCALHOST_PREVIEW_HINT}
+                                                    className="rounded p-1 text-white/50 light:text-black/50 hover:bg-white/5 light:hover:bg-black/5 hover:text-brand-secondary-400"
+                                                >
+                                                    <Iconify.Icon icon="heroicons:arrow-top-right-on-square" className="size-3.5" />
+                                                </Link>
                                             )}
-                                            {isLocalhost(dp.address) && (
-                                                <span className="px-1 py-0 rounded text-[10px] bg-warning-surface-strong text-warning border border-warning-border">
-                                                    localhost
-                                                </span>
-                                            )}
-                                            <Iconify.Icon icon="heroicons:plus" className="size-3 text-brand-secondary-400" />
-                                        </button>
+                                        </div>
                                     ))}
                                 </div>
                             </div>
@@ -377,16 +414,29 @@ export function PortsTab() {
                                                             >
                                                                 <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5" />
                                                             </button>
-                                                            <a
-                                                                {...replayBlock}
-                                                                href={p.url}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                                className="p-0.5 rounded text-white/40 light:text-black/40 hover:text-white/70 light:hover:text-black/70 hover:bg-white/5 light:hover:bg-black/5 transition-colors shrink-0"
-                                                                title="Open in new tab"
-                                                            >
-                                                                <Iconify.Icon icon="heroicons:arrow-top-right-on-square" className="size-3.5" />
-                                                            </a>
+                                                            {sandboxId && isLocalPreviewPort(detectedPorts ?? [], p.port) ? (
+                                                                <Link
+                                                                    to="/deployments/sandboxes/$sandboxId"
+                                                                    params={{ sandboxId }}
+                                                                    search={{ panel: 'preview', port: p.port }}
+                                                                    aria-label={`Open preview for port ${p.port}`}
+                                                                    title={LOCALHOST_PREVIEW_HINT}
+                                                                    className="p-0.5 rounded text-white/40 light:text-black/40 hover:text-white/70 light:hover:text-black/70 hover:bg-white/5 light:hover:bg-black/5 transition-colors shrink-0"
+                                                                >
+                                                                    <Iconify.Icon icon="heroicons:arrow-top-right-on-square" className="size-3.5" />
+                                                                </Link>
+                                                            ) : (
+                                                                <a
+                                                                    {...replayBlock}
+                                                                    href={p.url}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    className="p-0.5 rounded text-white/40 light:text-black/40 hover:text-white/70 light:hover:text-black/70 hover:bg-white/5 light:hover:bg-black/5 transition-colors shrink-0"
+                                                                    title="Open in new tab"
+                                                                >
+                                                                    <Iconify.Icon icon="heroicons:arrow-top-right-on-square" className="size-3.5" />
+                                                                </a>
+                                                            )}
                                                             {sandboxId && (
                                                                 <button
                                                                     disabled={sharingPort === p.port}
@@ -467,6 +517,9 @@ export function PortsTab() {
                             <p className="text-[11px] text-white/40 light:text-black/40 leading-relaxed">
                                 Protocol: TCP. UDP forwarding is not currently supported by
                                 the sandbox backend.
+                            </p>
+                            <p className="text-[11px] text-white/40 light:text-black/40 leading-relaxed">
+                                A signed preview link gives its holder access to this port until the link expires, including services bound to localhost.
                             </p>
                         </div>
                     </div>

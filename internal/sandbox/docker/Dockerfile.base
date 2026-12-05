@@ -21,6 +21,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-venv \
     python3-dev \
     python3-pip \
+    zsh \
+    zsh-autosuggestions \
+    zsh-syntax-highlighting \
     && rm -rf /var/lib/apt/lists/*
 
 # Common Python packages (lightweight only — agents can pip install heavier libs on demand)
@@ -52,6 +55,13 @@ ENV PATH="/usr/local/go/bin:${PATH}"
 # Use the existing ubuntu user (UID/GID 1000) for sandbox execution
 # Workspace directory (will be tmpfs in production)
 RUN mkdir -p /workspace && chown ubuntu:ubuntu /workspace
+
+# Interactive shell: zsh as the login shell, plus the shared prompt, history
+# and completion setup (same script as the Firecracker rootfs). The build
+# context is this directory; the embedded local build ships common/shell/ in
+# its tar context too (see buildContext in backend.go).
+COPY common/shell/ /tmp/everstack-shell/
+RUN sh /tmp/everstack-shell/install.sh ubuntu && rm -rf /tmp/everstack-shell
 
 WORKDIR /workspace
 USER ubuntu

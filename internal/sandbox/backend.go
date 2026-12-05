@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"time"
 
@@ -509,6 +510,11 @@ type BackendTargeter interface {
 	// BackendTarget returns the host:port address the proxy should dial to
 	// reach the given sandbox port.
 	BackendTarget(ctx context.Context, id string, port int) (string, error)
+}
+
+// PortDialer opens a stream to an app port inside a sandbox.
+type PortDialer interface {
+	DialPort(ctx context.Context, sandboxID string, port int) (net.Conn, error)
 }
 
 // PortMapping represents an active port exposure for a sandbox.

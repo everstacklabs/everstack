@@ -1,69 +1,97 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link, redirect } from '@tanstack/react-router'
+import { ArrowLeft, BookOpen } from 'lucide-react'
 import { z } from 'zod'
-import { ui } from '@everstack/ui'
-import { OverviewTab, InstancesTab, NetworkTab, SnapshotsTab, VolumesTab, SandboxProvider } from '@/components/deployments/sandbox'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { SnapshotsTab, VolumesTab } from '@/components/deployments/sandbox'
+import { EmptyStart } from '@/components/deployments/sandbox/empty-start'
+import { SandboxesList } from '@/components/deployments/sandbox/sandboxes-list'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import {
+    OverflowMenu,
+    PrimaryAction,
+    QUIET_BUTTON,
+    ToolbarDivider,
+    ToolbarSearch,
+} from '@/components/layout/shell/toolbar-controls'
+import { usePermissions } from '@/hooks/auth/use-permissions'
 
-const { Tabs, TabsContent, TabsTrigger } = ui
+const SANDBOX_DOCS_URL = 'https://docs.everstack.ai/getting-started/sandboxes/overview/'
 
-// Inventory-first (Daytona-style). The root holds the sandbox LIST plus
-// the account/fleet-level surfaces (overview tiles, gateway network,
-// the snapshot + volume catalogs). Everything PER-SANDBOX — terminal,
-// files, processes, logs, metrics, ports, events, crons, webhooks,
-// settings — lives on the sandbox detail page
-// (/deployments/sandboxes/$sandboxId), reached by clicking a row.
+// The list is the page. Search and the group a footer count narrowed it to
+// live in the URL, so a filtered list can be linked and survives Back.
+// Snapshots and volumes are account-wide catalogues reached from "...".
+//
+// `tab` is the old five-tab page's parameter. Links to it still arrive (saved
+// bookmarks, older emails), so it is accepted and redirected, never rendered.
 const sandboxSearchSchema = z.object({
-    tab: z.enum(['instances', 'overview', 'network', 'snapshots', 'volumes']).optional().default('instances'),
+    q: z.string().optional().catch(undefined),
+    show: z.enum(['started', 'busy', 'error', 'stopped', 'deleted']).optional().catch(undefined),
+    view: z.enum(['snapshots', 'volumes']).optional().catch(undefined),
+    tab: z.string().optional().catch(undefined),
 })
 
 export const Route = createFileRoute('/deployments/sandboxes/')({
     component: SandboxPage,
     validateSearch: sandboxSearchSchema,
+    beforeLoad: ({ search }) => {
+        if (search.tab === undefined) return
+        const view = search.tab === 'snapshots' || search.tab === 'volumes' ? search.tab : undefined
+        throw redirect({ to: '/deployments/sandboxes', search: { view }, replace: true })
+    },
 })
 
-
 function SandboxPage() {
-    const { tab } = Route.useSearch()
+    const { q = '', show, view } = Route.useSearch()
     const navigate = Route.useNavigate()
+    const { can } = usePermissions()
+
+    if (view) {
+        return (
+            <div className="flex h-full w-full flex-col">
+                <PageTabsTrailing>
+                    <Link to="/deployments/sandboxes" className={QUIET_BUTTON}>
+                        <ArrowLeft aria-hidden className="size-3.5" />
+                        All sandboxes
+                    </Link>
+                </PageTabsTrailing>
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    {view === 'snapshots' ? <SnapshotsTab /> : <VolumesTab />}
+                </div>
+            </div>
+        )
+    }
 
     return (
-        <div className="flex flex-col h-full w-full">
-            <SandboxProvider>
-                <Tabs
-                    value={tab}
-                    onValueChange={(value) => navigate({ search: (prev) => ({ ...prev, tab: value as typeof tab }) })}
-                    className="flex-1 flex flex-col overflow-hidden"
-                >
-                    <PageToolbar>
-                        <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="instances">Instances</TabsTrigger>
-                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="overview">Overview</TabsTrigger>
-                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="network">Network</TabsTrigger>
-                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="snapshots">Snapshots</TabsTrigger>
-                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="volumes">Volumes</TabsTrigger>
-                        </SlidingTabsList>
-                    </PageToolbar>
-
-                    <div className="flex-1 overflow-hidden">
-                        <TabsContent value="instances" className="h-full overflow-hidden flex flex-col">
-                            <InstancesTab />
-                        </TabsContent>
-                        <TabsContent value="overview" className="h-full overflow-hidden flex flex-col">
-                            <OverviewTab />
-                        </TabsContent>
-                        <TabsContent value="network" className="h-full overflow-hidden flex flex-col">
-                            <NetworkTab />
-                        </TabsContent>
-                        <TabsContent value="snapshots" className="h-full overflow-hidden flex flex-col">
-                            <SnapshotsTab />
-                        </TabsContent>
-                        <TabsContent value="volumes" className="h-full overflow-hidden flex flex-col">
-                            <VolumesTab />
-                        </TabsContent>
-                    </div>
-                </Tabs>
-            </SandboxProvider>
+        <div className="flex h-full w-full flex-col">
+            <PageTabsTrailing>
+                <ToolbarSearch
+                    value={q}
+                    onChange={(value) => void navigate({ search: (prev) => ({ ...prev, q: value || undefined }), replace: true })}
+                    placeholder="Search sandboxes"
+                    label="Search sandboxes"
+                />
+                <ToolbarDivider />
+                <a href={SANDBOX_DOCS_URL} target="_blank" rel="noreferrer" className={`${QUIET_BUTTON} max-md:hidden`}>
+                    <BookOpen aria-hidden className="size-3.5" />
+                    Docs
+                </a>
+                {can('resource:create') && (
+                    <PrimaryAction label="New sandbox" onClick={() => void navigate({ to: '/deployments/sandboxes/new' })} />
+                )}
+                <OverflowMenu
+                    label="More"
+                    actions={[
+                        { key: 'snapshots', label: 'Snapshots', onSelect: () => void navigate({ search: { view: 'snapshots' } }) },
+                        { key: 'volumes', label: 'Volumes', onSelect: () => void navigate({ search: { view: 'volumes' } }) },
+                    ]}
+                />
+            </PageTabsTrailing>
+            <SandboxesList
+                query={q}
+                show={show}
+                onShow={(next) => void navigate({ search: (prev) => ({ ...prev, show: next }), replace: true })}
+                onClearQuery={() => void navigate({ search: (prev) => ({ ...prev, q: undefined }), replace: true })}
+                empty={<EmptyStart />}
+            />
         </div>
     )
 }
