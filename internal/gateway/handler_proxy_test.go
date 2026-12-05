@@ -391,3 +391,43 @@ func TestEmbeddedPreviewServesAppAndAssetsWithScopedCookie(t *testing.T) {
 		}
 	}
 }
+
+func TestSignedPreviewKeepsApplicationCookiesAndLinkLifetime(t *testing.T) {
+	signer := newTestPreviewSigner(t)
+	// Issued before hostnames were lowercased: the claim keeps the mixed-case code.
+	token := signTestPreviewToken(t, signer, previewtoken.Claims{
+		SandboxID: "sbx-a", Subdomain: "ABC-3000", TenantID: "tenant-a", Port: 3000,
+	})
+	const appCookies = `prefs={"theme":"dark"}; a=b c; e=x\y; plain=1; flag`
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Cookie"); got != appCookies {
+			t.Errorf("application cookies changed: %q", got)
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer app.Close()
+	h := newTestProxyHandler(t, testPreviewMapping(app.URL))
+	h.SetPreviewSigner(signer)
+	h.SetRequirePreviewToken(true)
+
+	r := httptest.NewRequest("GET", "https://abc-3000.preview.test/?"+previewtoken.QueryParam+"="+token, nil)
+	r.Header.Set("Cookie", previewtoken.CookiePrefix+"abc-3000=stale; "+appCookies)
+	w := httptest.NewRecorder()
+	h.ServeSubdomain(w, r, "abc-3000")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].MaxAge < int((50*time.Minute).Seconds()) {
+		t.Fatalf("preview cookie must last as long as the link, got %+v", cookies)
+	}
+}
+
+func TestStripPreviewCookiesDropsOnlyProxyCredentials(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("Cookie", previewtoken.CookiePrefix+"abc-3000=tok")
+	stripPreviewCookies(r)
+	if _, ok := r.Header["Cookie"]; ok {
+		t.Fatal("expected no Cookie header when only the proxy credential was present")
+	}
+}

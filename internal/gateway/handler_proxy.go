@@ -167,39 +167,65 @@ func (h *ProxyHandler) validatePreviewAccess(w http.ResponseWriter, r *http.Requ
 	if tokenSource == "query" {
 		cookie := &http.Cookie{
 			Name: previewtoken.CookiePrefix + subdomain, Value: tokenStr,
-			Path: "/", MaxAge: int(previewtoken.CookieMaxAge.Seconds()),
+			Path: "/", MaxAge: previewCookieMaxAge(claims),
 			HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
 		}
 		if claims.FrameOrigin != "" {
 			cookie.SameSite, cookie.Secure, cookie.Partitioned = http.SameSiteNoneMode, true, true
-			cookie.MaxAge = max(1, int(claims.ExpiresAt-time.Now().Unix()))
 		}
 		http.SetCookie(w, cookie)
 		stripPreviewTokenQuery(r)
 		if claims.FrameOrigin != "" && r.Method == http.MethodGet && r.URL.Path == "/" {
 			// Leave the bearer token out of the loaded document's location.
 			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			http.Redirect(w, r, r.URL.RequestURI(), http.StatusSeeOther)
 			return false
 		}
 	}
-	// Keep the proxy credential outside the user application's request.
-	cookies := r.Cookies()
-	r.Header.Del("Cookie")
-	for _, c := range cookies {
-		if !strings.HasPrefix(c.Name, previewtoken.CookiePrefix) {
-			r.AddCookie(c)
-		}
-	}
+	stripPreviewCookies(r)
 	logPreviewProxyAudit("preview_access_allowed", subdomain, mapping, tokenSource).Info("preview audit: access allowed")
 	return true
+}
+
+// previewCookieMaxAge keeps the cookie for the token's remaining lifetime, so a
+// shared link keeps loading assets until the link itself expires. The cookie
+// value is the token, so expiry is still enforced on every request.
+func previewCookieMaxAge(claims previewtoken.Claims) int {
+	return max(1, int(claims.ExpiresAt-time.Now().Unix()))
+}
+
+// stripPreviewCookies keeps the proxy credential out of the user application's
+// request. It filters the raw header pairs rather than re-encoding parsed
+// cookies, so application cookies the Go parser rejects (JSON, backslashes,
+// non-ASCII) reach the app byte for byte.
+func stripPreviewCookies(r *http.Request) {
+	values := r.Header.Values("Cookie")
+	if len(values) == 0 {
+		return
+	}
+	var kept []string
+	for _, line := range values {
+		for _, pair := range strings.Split(line, ";") {
+			pair = strings.TrimSpace(pair)
+			name, _, _ := strings.Cut(pair, "=")
+			if pair == "" || strings.HasPrefix(strings.TrimSpace(name), previewtoken.CookiePrefix) {
+				continue
+			}
+			kept = append(kept, pair)
+		}
+	}
+	r.Header.Del("Cookie")
+	if len(kept) > 0 {
+		r.Header.Set("Cookie", strings.Join(kept, "; "))
+	}
 }
 
 func validatePreviewClaimsAgainstMapping(claims previewtoken.Claims, subdomain string, mapping *sandbox.PortMapping) error {
 	if mapping == nil {
 		return fmt.Errorf("mapping is required")
 	}
-	if claims.Subdomain != subdomain {
+	// Tokens issued before hostnames were lowercased carry the mixed-case code.
+	if !strings.EqualFold(claims.Subdomain, subdomain) {
 		return fmt.Errorf("subdomain claim %q does not match %q", claims.Subdomain, subdomain)
 	}
 	if claims.SandboxID != mapping.SandboxID {
