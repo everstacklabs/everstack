@@ -45,6 +45,10 @@ service AlertsService {
     option (google.api.http) = { get: "/v1/alerts/rules" };
   }
 
+  rpc GetSlackDestinationAuthorization(GetSlackDestinationAuthorizationRequest) returns (GetSlackDestinationAuthorizationResponse) {
+    option (google.api.http) = { post: "/v1/alerts/destinations/slack/authorization" body: "*" };
+  }
+
   // NotificationTarget CRUD
   rpc CreateNotificationTarget(CreateNotificationTargetRequest) returns (CreateNotificationTargetResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
@@ -85,7 +89,10 @@ service AlertsService {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: { key: "200" value: { description: "Test a notification target" } }
     };
-    option (google.api.http) = { post: "/v1/alerts/targets/{id}/test" body: "*" };
+    option (google.api.http) = {
+      post: "/v1/alerts/targets/{id}/test" body: "*"
+      additional_bindings: { post: "/v1/alerts/destinations/test" body: "*" }
+    };
   }
 
   // AlertEvent operations

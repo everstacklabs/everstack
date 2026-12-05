@@ -33,6 +33,7 @@ func ManagedAlertEntitlements(ctx context.Context) (plans.AlertEntitlements, boo
 		switch {
 		case err == nil:
 			if org.Exempt {
+				return cfg.AlertsForTier("enterprise"), true, nil
 			}
 			tier = normalizeTier(org.Tier)
 		case errors.Is(err, billingidentity.ErrNoOrganization), errors.Is(err, billingidentity.ErrContestedTenant):

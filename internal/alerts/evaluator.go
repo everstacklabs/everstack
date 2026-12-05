@@ -170,7 +170,7 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 			if !claimed {
 				return nil // another replica fired it
 			}
-			delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
+			delivered := e.notifier.notifyFiring(ctx, rule, metricValue, event.ID)
 			if err := e.store.RecordDelivery(ctx, event.ID, delivered, metricValue); err != nil {
 				return fmt.Errorf("record delivery: %w", err)
 			}
@@ -191,7 +191,7 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 					// resolves, not every renotify interval.
 					nctx = WithoutEmail(ctx)
 				}
-				delivered := e.notifier.NotifyFiring(nctx, rule, metricValue)
+				delivered := e.notifier.notifyFiring(nctx, rule, metricValue, activeEvent.ID)
 				if err := e.store.RecordDelivery(ctx, activeEvent.ID, delivered, metricValue); err != nil {
 					return fmt.Errorf("update event: %w", err)
 				}
@@ -205,7 +205,7 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 		// Condition OK but active event exists: auto-resolve. Only metric
 		// events (subject "") can be resolved here; issue events never
 		// auto-resolve.
-		resolved, err := e.store.ResolveActiveEvent(ctx, activeEvent.ID)
+		resolved, err := e.store.ResolveActiveEvent(ctx, activeEvent.ID, rule.TenantID)
 		if err != nil {
 			return fmt.Errorf("resolve event: %w", err)
 		}

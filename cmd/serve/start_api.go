@@ -3389,6 +3389,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr, alertDashboardURL)
+		alertNotifier.SetDestinationCipher(credentialCipher)
 		alertNotifier.SetEmailSender(emailSender)
 		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
 
@@ -3412,6 +3413,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}()
 
 		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
+		alertsServer.SetDestinationCipher(credentialCipher)
 		alertsServer.SetFeatureGate(alertsGate.CheckWithPlan)
 		if channelConfigStore != nil {
 			alertsServer.SetChannelConfigs(channelConfigStore)
