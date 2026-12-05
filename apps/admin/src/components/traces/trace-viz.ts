@@ -97,10 +97,10 @@ export const meaningTint = {
         text: 'text-danger',
         tile: 'bg-danger-surface text-danger',
         soft: 'bg-danger-surface',
-        // Opaque, with a 1px edge in the lighter danger text colour: amber at 60% is
-        // brighter than danger-solid, so without the edge a healthy tool bar would
-        // outshine a failed span. Mirrored in `meaningHex.*.error`.
-        bar: 'bg-danger-solid shadow-[inset_0_0_0_1px_var(--color-danger)]',
+        // Opaque, lifted 40% toward the danger text colour, with a 1px edge in that
+        // colour: plain danger-solid is darker than amber at 60%, so a healthy tool bar
+        // would outshine a failed span. Mirrored in `meaningHex.*.error`.
+        bar: 'bg-[color-mix(in_srgb,var(--color-danger-solid),var(--color-danger)_40%)] shadow-[inset_0_0_0_1px_var(--color-danger)]',
         dot: 'bg-danger-solid',
         rule: 'before:bg-danger-solid/70',
         border: 'border-danger-border',
@@ -144,8 +144,9 @@ export type TimelineColor = {
  * amber and teal are Tailwind's own steps. Measured with getComputedStyle; if
  * a token above changes, re-measure and update these.
  *
- * Errors are the one bar drawn opaque with a lighter edge, so a failed span
- * stays the loudest bar even beside full-strength amber.
+ * Errors are the one bar drawn opaque (danger-solid mixed 40% toward the
+ * danger text colour) with an edge in that text colour, so a failed span is
+ * the highest-contrast bar on the track in both themes, amber included.
  */
 export const meaningHex: Record<ChartMode, Record<Meaning, TimelineColor>> = {
     dark: {
@@ -154,7 +155,7 @@ export const meaningHex: Record<ChartMode, Record<Meaning, TimelineColor>> = {
         tool: { fill: '#ffb90099', border: 'transparent', solid: '#ffb900' },
         data: { fill: '#00d5be99', border: 'transparent', solid: '#00d5be' },
         ok: { fill: '#55bd7db3', border: 'transparent', solid: '#55bd7d' },
-        error: { fill: '#c04c4a', border: '#f69b98', solid: '#c04c4a' },
+        error: { fill: '#d66c69', border: '#f69b98', solid: '#c04c4a' },
         neutral: { fill: '#4247558c', border: 'transparent', solid: '#424755' },
     },
     light: {
@@ -163,7 +164,7 @@ export const meaningHex: Record<ChartMode, Record<Meaning, TimelineColor>> = {
         tool: { fill: '#fe9a0099', border: 'transparent', solid: '#fe9a00' },
         data: { fill: '#00bba799', border: 'transparent', solid: '#00bba7' },
         ok: { fill: '#117555b3', border: 'transparent', solid: '#117555' },
-        error: { fill: '#b8474a', border: '#9f393c', solid: '#b8474a' },
+        error: { fill: '#ae4144', border: '#9f393c', solid: '#b8474a' },
         neutral: { fill: '#5d576773', border: 'transparent', solid: '#5d5767' },
     },
 }
