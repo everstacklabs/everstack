@@ -53,10 +53,6 @@ func TestInstancesListsAndSwitchesUsingSavedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	saved := credentials.Token{AccessToken: token, OrgID: testOrgID, OrgSlug: "example"}
-	if err := credentials.Save(cfg.ActiveContext, saved); err != nil {
-		t.Fatal(err)
-	}
 	stub := &gatewayStub{t: t, token: token}
 	path, handler := cliconnect.NewCLIServiceHandler(stub)
 	gateway := startStub(t, path, handler)
@@ -67,7 +63,12 @@ func TestInstancesListsAndSwitchesUsingSavedToken(t *testing.T) {
 	}
 	path, handler = controlplaneconnect.NewControlPlaneServiceHandler(cloudStub{t: t, token: token, instances: instances})
 	cloud := startStub(t, path, handler)
-	t.Setenv("EVS_CLOUD_URL", cloud.URL)
+	// The token goes back to the cloud that issued it, not to EVS_CLOUD_URL.
+	t.Setenv("EVS_CLOUD_URL", "https://unused-cloud.invalid")
+	saved := credentials.Token{AccessToken: token, OrgID: testOrgID, OrgSlug: "example", CloudURL: cloud.URL}
+	if err := credentials.Save(cfg.ActiveContext, saved); err != nil {
+		t.Fatal(err)
+	}
 
 	table, err := runInstancesCommand(t, "list")
 	if err != nil {
@@ -156,6 +157,24 @@ func TestInstancesRequiresSavedAccessToken(t *testing.T) {
 			if _, err := runInstancesCommand(t, args...); err == nil || err.Error() != "Run evs auth login first." {
 				t.Errorf("instances %v returned %v", args, err)
 			}
+		}
+	}
+}
+
+func TestInstancesRefusesTokenFromInstanceLogin(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("EVS_OUTPUT", "")
+	cloud := startStub(t, "/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("an instance login token was sent to the cloud")
+		http.NotFound(w, r)
+	}))
+	t.Setenv("EVS_CLOUD_URL", cloud.URL)
+	if err := credentials.Save("default", credentials.Token{AccessToken: "self-hosted-token", OrgID: testOrgID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"list"}, {"use", "prod"}} {
+		if _, err := runInstancesCommand(t, args...); err == nil || !strings.Contains(err.Error(), "not signed in through Everstack Cloud") {
+			t.Errorf("instances %v returned %v", args, err)
 		}
 	}
 }

@@ -139,6 +139,13 @@ func loadCatalog(cmd *cobra.Command) (*clicfg.Config, *cloudinstances.Catalog, e
 	if token.AccessToken == "" || token.APIKey != "" {
 		return nil, nil, errors.New("Run evs auth login first.")
 	}
+	// Only a token from Everstack Cloud login goes to the cloud. A token from
+	// `evs auth login --api-url` belongs to that gateway, which may be
+	// self-hosted, and is never sent anywhere else.
+	if token.CloudURL == "" {
+		return nil, nil, errors.New("This context is not signed in through Everstack Cloud. Run evs auth login without --api-url first.")
+	}
+	catalog, err := cloudinstances.List(cmd.Context(), token.CloudURL, token.AccessToken)
 	return cfg, catalog, err
 }
 

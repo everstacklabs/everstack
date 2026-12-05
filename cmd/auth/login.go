@@ -180,7 +180,7 @@ func loginWithCloud(cmd *cobra.Command, cfg *clicfg.Config, selector string) err
 	if err != nil {
 		return err
 	}
-	if err := saveDeviceLogin(cfg, instance.GetGatewayUrl(), accessToken, identity); err != nil {
+	if err := saveDeviceLogin(cfg, instance.GetGatewayUrl(), cloudURL, accessToken, identity); err != nil {
 		return err
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Logged in as %s (%s) on %s\n", identity.Email, identity.OrgSlug, instance.GetSlug())
@@ -196,15 +196,18 @@ func loginWithDeviceAuth(ctx context.Context, cfg *clicfg.Config, apiURL string)
 	if err != nil {
 		return fmt.Errorf("validate device authorization: %w", err)
 	}
-	if err := saveDeviceLogin(cfg, apiURL, accessToken, identity); err != nil {
+	if err := saveDeviceLogin(cfg, apiURL, "", accessToken, identity); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stdout, "Logged in as %s (%s)\n", identity.Email, identity.OrgSlug)
 	return nil
 }
 
-func saveDeviceLogin(cfg *clicfg.Config, apiURL, accessToken string, identity *client.WhoamiResult) error {
+// saveDeviceLogin stores a device-flow login. cloudURL is set only for Everstack
+// Cloud login, whose token is organization-wide (see credentials.Token.CloudURL).
+func saveDeviceLogin(cfg *clicfg.Config, apiURL, cloudURL, accessToken string, identity *client.WhoamiResult) error {
 	tok := credentials.Token{
+		CloudURL:    cloudURL,
 		AccessToken: accessToken,
 		OrgID:       identity.OrgID,
 		OrgSlug:     identity.OrgSlug,

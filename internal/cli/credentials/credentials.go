@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +35,11 @@ type Token struct {
 	OrgSlug string `json:"org_slug,omitempty"`
 	UserID  string `json:"user_id,omitempty"`
 	Email   string `json:"email,omitempty"`
+	// CloudURL is set when the token came from Everstack Cloud login. That
+	// token works on every instance of the organization, so the CLI sends it
+	// only to this cloud host (to list instances) and to the instance saved in
+	// its context.
+	CloudURL string `json:"cloud_url,omitempty"`
 }
 
 const refreshLeeway = time.Minute
@@ -96,6 +102,21 @@ func (s *Source) AccessToken(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("save refreshed credentials: %w", err)
 	}
 	return token.AccessToken, nil
+}
+
+// CheckEndpoint refuses to send an Everstack Cloud token anywhere other than
+// the instance its context was saved with. Instance tokens and API keys are not
+// restricted here.
+func (t *Token) CheckEndpoint(contextURL, target string) error {
+	if t.CloudURL == "" || t.AccessToken == "" || sameEndpoint(contextURL, target) {
+		return nil
+	}
+	return fmt.Errorf("this Everstack Cloud login is for %s, not %s; run `evs instances use <slug>` to switch instances, or `evs auth login --api-url %s` to sign in there", contextURL, target, target)
+}
+
+func sameEndpoint(a, b string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), "/")) }
+	return norm(a) != "" && norm(a) == norm(b)
 }
 
 // IsEmpty returns true when the token carries no credential.

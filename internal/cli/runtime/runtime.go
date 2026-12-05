@@ -70,8 +70,9 @@ func Resolve(overrides Overrides) (Session, error) {
 	}
 
 	refreshable := false
+	var token credentials.Token
 	if resolved.APIKey == "" {
-		token, err := credentials.Load(cfg.ActiveContext)
+		token, err = credentials.Load(cfg.ActiveContext)
 		if err != nil {
 			return Session{}, err
 		}
@@ -88,6 +89,9 @@ func Resolve(overrides Overrides) (Session, error) {
 	}
 
 	resolved.APIURL = strings.TrimRight(resolved.APIURL, "/")
+	if err := token.CheckEndpoint(active.APIURL, resolved.APIURL); err != nil {
+		return Session{}, err
+	}
 	if resolved.AccessToken != "" && refreshable {
 		resolved.AccessTokenSource = credentials.NewSource(cfg.ActiveContext, resolved.APIURL, nil)
 	}

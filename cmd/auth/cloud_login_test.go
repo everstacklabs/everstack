@@ -75,7 +75,8 @@ func TestFirstLoginDiscoversCloudInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	if saved.AccessToken != token || saved.APIKey != "" || saved.OrgID != cloudTestOrgID ||
-		saved.OrgSlug != "whoami-org" || saved.UserID != "user-1" || saved.Email != "owner@example.com" {
+		saved.OrgSlug != "whoami-org" || saved.UserID != "user-1" || saved.Email != "owner@example.com" ||
+		saved.CloudURL == "" || saved.CloudURL != clicfg.CloudURL() {
 		t.Fatal("saved credentials do not match the device token and Whoami identity")
 	}
 }
