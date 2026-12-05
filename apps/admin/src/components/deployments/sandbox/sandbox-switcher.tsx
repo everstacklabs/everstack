@@ -9,7 +9,8 @@ import { isSandboxRunning } from './lifecycle'
 
 export const SandboxSwitcherTarget = createContext<HTMLElement | null>(null)
 export const sandboxPages = [
-  { segment: '', label: 'Console' }, { segment: 'activity', label: 'Activity' },
+  { segment: '', label: 'Console' }, { segment: 'automations', label: 'Automations' },
+  { segment: 'activity', label: 'Activity' },
   { segment: 'network', label: 'Network' }, { segment: 'settings', label: 'Settings' },
 ] as const
 

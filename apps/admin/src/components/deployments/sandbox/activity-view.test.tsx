@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const now = Date.now()
@@ -17,8 +17,6 @@ vi.mock('@tanstack/react-router', () => ({
     },
 }))
 vi.mock('@everstack/ui/components', async (importOriginal) => ({ ...(await importOriginal<object>()), toast: { success: vi.fn(), error: vi.fn() } }))
-vi.mock('./create-cron-dialog', () => ({ CreateCronDialog: ({ open }: any) => (open ? <div>cron dialog open</div> : null) }))
-vi.mock('./create-webhook-dialog', () => ({ CreateWebhookDialog: ({ open }: any) => (open ? <div>webhook dialog open</div> : null) }))
 vi.mock('@/hooks/deployments/use-sandbox', () => {
     const mutation = () => ({ mutate: vi.fn(), isPending: false })
     return {
@@ -82,26 +80,7 @@ describe('ActivityView', () => {
         expect(text()).not.toContain('View the run')
     })
 
-    it('reads crons in words beside the expression, with next, last and Run now', () => {
-        render(<ActivityView />)
-        expect(text()).toContain('Daily at 02:00')
-        expect(text()).toContain('0 2 * * *')
-        expect(text()).toContain('Every 30 min')
-        expect(text()).toContain('in 15 h')
-        expect(text()).toContain('failed today')
-        fireEvent.click(screen.getAllByRole('button', { name: 'Run now' })[0])
-        expect(runNow).toHaveBeenCalledWith('c1', expect.anything())
-    })
 
-    it('shows the webhook path and copies it', async () => {
-        const writeText = vi.fn().mockResolvedValue(undefined)
-        Object.assign(navigator, { clipboard: { writeText } })
-        render(<ActivityView />)
-        expect(text()).toContain('/wh/p3n8/review-pr')
-        expect(text()).toContain('23, none failed')
-        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy path of review-pr' })) })
-        expect(writeText).toHaveBeenCalledWith('/wh/p3n8/review-pr')
-    })
 
     it('lists events newest first with durations, and counts in the footer', () => {
         render(<ActivityView />)
@@ -109,10 +88,8 @@ describe('ActivityView', () => {
         expect(rows[0]).toContain('Execution completed')
         expect(rows[0]).toContain('6.8 s')
         expect(rows[1]).toContain('Git clone completed')
-        expect(text()).toContain('2 crons')
-        expect(text()).toContain('1 webhook')
-        expect(text()).toContain('next run prune-cache in 12 min')
         expect(text()).toContain('142 events')
+        expect(screen.getByRole('link', { name: '3 automations' }).getAttribute('href')).toBe('/deployments/sandboxes/$sandboxId/automations')
     })
 
     it('marks a failed cron run as failed and shows why', () => {
@@ -121,24 +98,6 @@ describe('ActivityView', () => {
         const row = document.querySelector('ol li')!
         expect(row.textContent).toContain('exit status 1')
         expect(row.querySelector('span.block.text-danger')?.textContent).toBe("Cron 'prune-cache' executed")
-    })
-
-    it('does not claim nothing is scheduled when crons fail to load', () => {
-        state.crons = []
-        state.webhooks = []
-        state.cronError = new Error('boom')
-        render(<ActivityView />)
-        expect(text()).not.toContain('Nothing runs on this sandbox')
-        expect(text()).toContain('Couldn’t load this sandbox’s crons')
-    })
-
-    it('offers to add a cron or webhook when nothing is scheduled', () => {
-        state.crons = []
-        state.webhooks = []
-        render(<ActivityView />)
-        expect(text()).toContain('Nothing runs on this sandbox on a schedule or when called.')
-        fireEvent.click(screen.getByRole('button', { name: 'New webhook' }))
-        expect(text()).toContain('webhook dialog open')
     })
 })
 
