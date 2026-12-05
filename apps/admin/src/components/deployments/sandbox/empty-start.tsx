@@ -292,7 +292,19 @@ export function EmptyStart() {
             <Copy aria-hidden className="size-3.5" />
             Copy
           </Button>
+          {canCreate && (
+            <Button
+              variant="ghost"
+              className="text-brand-main-300"
+              onClick={() => void navigate({ to: '/deployments/sandboxes/new', search: { advanced: true } })}
+            >
+              More options
+            </Button>
+          )}
         </div>
+        {canCreate && (
+          <p className="mt-2 text-xs text-brand-main-450">More options covers a custom image, a git repository, environment variables and host rules.</p>
+        )}
 
         <dl className="mt-10 border-t border-[var(--es-edge)]">
           <After term="Shell">Opens on this page as soon as the machine is up, next to its files.</After>
