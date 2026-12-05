@@ -73,7 +73,7 @@ function FrameContent({ frame, record, compact, children, style, onKeyDown, onOp
             type="button"
             aria-label="Resize panel"
             title="Drag to resize, or use the left and right arrow keys"
-            className="absolute inset-y-4 left-0 hidden w-1.5 cursor-ew-resize touch-none rounded transition-colors hover:bg-[var(--es-edge-strong)] focus-visible:bg-brand-secondary-500 md:block"
+            className="absolute inset-y-4 left-0 hidden w-2 cursor-ew-resize touch-none bg-transparent outline-none focus-visible:after:absolute focus-visible:after:inset-x-0.5 focus-visible:after:top-1/2 focus-visible:after:h-4 focus-visible:after:-translate-y-1/2 focus-visible:after:rounded-full focus-visible:after:bg-brand-main-400 md:block"
             onPointerDown={(event) => {
               if (event.button !== 0) return
               event.preventDefault()
