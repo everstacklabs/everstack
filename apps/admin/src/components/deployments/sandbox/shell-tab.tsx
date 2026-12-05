@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useReducer } from 'react'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
 import { ShellRail } from './shell-rail'
-import { mintShellId, shellRows, shellsReducer, type Shells } from './shell-set'
+import { mintShellId, nextShell, shellRows, shellsReducer, type Shells } from './shell-set'
 import { TerminalPlaceholder } from './terminal-placeholder'
 import { useNotifyShellSessionCreated, useSandboxShellSessions } from '@/hooks/deployments/use-sandbox'
 
@@ -77,12 +77,6 @@ export function ShellTab() {
             </div>
         </div>
     )
-}
-
-/** The first other shell in the rail, offered when this one ends. */
-function nextShell(rows: { id: string }[], id: string): { id: string; ordinal: number } | undefined {
-    const index = rows.findIndex((row) => row.id !== id)
-    return index < 0 ? undefined : { id: rows[index]!.id, ordinal: index + 1 }
 }
 
 // ActiveShellPane is the per-instance subtree that owns the shells this

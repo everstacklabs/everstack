@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shellRows, shellsReducer, type Shells } from './shell-set'
+import { nextShell, shellRows, shellsReducer, type Shells } from './shell-set'
 
 const one: Shells = { open: ['a'], activeId: 'a', unread: [] }
 
@@ -46,5 +46,22 @@ describe('the rows the rail shows', () => {
 
   it('counts every shell this tab opened when the sandbox reports none', () => {
     expect(shellRows([], ['a', 'b', 'c'])).toHaveLength(3)
+  })
+})
+
+describe('the shell offered when one ends', () => {
+  const row = (id: string) => ({ id, attached_clients: 0, idle_seconds: 0, created_unix: 1 })
+
+  it('numbers the ended shell and the offered one as the rail does, once the sandbox stops listing it', () => {
+    // Shell 1 of three ended; the sandbox lists only the other two now, and
+    // this tab still holds the ended one open, so the rail shows it last.
+    const rows = shellRows([row('b'), row('c')], ['a', 'b'])
+    expect(rows.map((r) => r.id)).toEqual(['b', 'c', 'a'])
+    expect(rows.findIndex((r) => r.id === 'a') + 1).toBe(3)
+    expect(nextShell(rows, 'a')).toEqual({ id: 'b', ordinal: 1 })
+  })
+
+  it('offers nothing when no other shell is left', () => {
+    expect(nextShell(shellRows([], ['a']), 'a')).toBeUndefined()
   })
 })

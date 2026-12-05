@@ -12,7 +12,6 @@ import { ConsoleStatusSlot } from './console-panel'
 import { ConsoleStatusLine, type ShellConnection } from './console-status-line'
 import { TerminalPlaceholder } from './terminal-placeholder'
 import { CenterState } from './console-state'
-import { sandboxTitle } from './sandbox-model'
 import type { SandboxInstance } from '@/server/sandbox'
 import {
     TERMINAL_FONT_FAMILY,
@@ -267,12 +266,6 @@ export function ShellTerminal({ sandboxId, instance, shellSessionId: pinnedShell
         if (isSessionEnded && !visible) onShellEndedRef.current?.()
     }, [isSessionEnded, visible])
 
-    // The number this shell had while it was running. Once it ends it leaves
-    // the sandbox's list and the rail would number it differently.
-    const liveOrdinalRef = useRef(ordinal)
-    if (!isSessionEnded) liveOrdinalRef.current = ordinal
-    const shownOrdinal = liveOrdinalRef.current
-
     const state: ShellConnection = isSessionEnded ? 'ended'
         : isGone ? 'gone'
         : isConnected ? 'connected'
@@ -283,7 +276,7 @@ export function ShellTerminal({ sandboxId, instance, shellSessionId: pinnedShell
     // shell keeps its output on screen, set back until input works again.
     const stale = opened && attachedOnce.current && state !== 'connected'
 
-    const statusLine = <ConsoleStatusLine instance={instance} ordinal={shownOrdinal} state={state} resumed={isConnected && reattached} otherShells={otherShells} onReconnect={handleReconnect} />
+    const statusLine = <ConsoleStatusLine instance={instance} ordinal={ordinal} state={state} resumed={isConnected && reattached} otherShells={otherShells} onReconnect={handleReconnect} />
 
     return (
         <div className={cn('flex h-full min-w-0 flex-col bg-[var(--term-bg)]', !visible && 'hidden')}>
@@ -307,13 +300,13 @@ export function ShellTerminal({ sandboxId, instance, shellSessionId: pinnedShell
                     <CenterState
                         className="absolute inset-0 z-[1]"
                         icon={<SquareTerminal aria-hidden className="size-6" />}
-                        title={`Shell ${shownOrdinal} has ended`}
+                        title={`Shell ${ordinal} has ended`}
                         actions={<>
                             {onNewShell && <Button size="sm" variant="outline" onClick={onNewShell}><Plus aria-hidden className="size-3.5" />New shell</Button>}
                             {nextShell && onSelectShell && <Button size="sm" variant="outline" onClick={() => onSelectShell(nextShell.id)}>Attach Shell {nextShell.ordinal}</Button>}
                         </>}
                     >
-                        It was ended here or in another window. {sandboxTitle(instance)} is still started.
+                        It ended here or in another window. The sandbox is still started.
                     </CenterState>
                 )}
             </div>

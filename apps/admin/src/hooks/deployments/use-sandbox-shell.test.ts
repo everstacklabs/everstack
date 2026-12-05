@@ -101,6 +101,7 @@ it('treats session_gone after the shell was attached as ended', () => {
 })
 
 it('still hands a stale id nobody saw back to the page, as before', () => {
+  vi.useFakeTimers()
   const sockets = fakeSockets()
   const onShellEnded = vi.fn()
   const { result, unmount } = renderHook(() => useSandboxShell('sandbox', { shellSessionId: 'stale', onShellEnded }))
@@ -112,6 +113,7 @@ it('still hands a stale id nobody saw back to the page, as before', () => {
   expect(onShellEnded).toHaveBeenCalledTimes(1)
   expect(result.current.isSessionEnded).toBe(false)
   unmount()
+  vi.useRealTimers()
 })
 
 it('does not reset the retry count for a socket that opens and drops straight away', () => {

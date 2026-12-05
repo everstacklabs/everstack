@@ -18,7 +18,7 @@ export interface PrestartRow {
 
 export interface PrestartStep {
   title: string
-  detail?: string
+  detail?: ReactNode
 }
 
 export function PrestartView({

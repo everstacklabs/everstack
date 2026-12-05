@@ -53,3 +53,13 @@ export function shellRows(sessions: ShellSessionRow[], open: string[]): ShellSes
     ...open.filter((id) => !listed.has(id)).map((id) => ({ id, attached_clients: 1, idle_seconds: -1, created_unix: 0 })),
   ]
 }
+
+/**
+ * The first other shell in the rail, offered when one ends. Its number is
+ * the rail's, so the button, the heading and the tiles agree; an ended shell
+ * the sandbox no longer lists sits after the listed ones, as in the rail.
+ */
+export function nextShell(rows: ShellSessionRow[], id: string): { id: string; ordinal: number } | undefined {
+  const index = rows.findIndex((row) => row.id !== id)
+  return index < 0 ? undefined : { id: rows[index]!.id, ordinal: index + 1 }
+}

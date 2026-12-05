@@ -31,7 +31,8 @@ export function SandboxActions({ sandboxId }: { sandboxId: string }) {
   return (
     <div className="flex items-center gap-1">
       {/* The state in the same words the console and the list use. */}
-      <StatePill phase={sandboxPhase(inst)} className="mr-1" />
+      {/* Narrow screens keep the dot and give the tabs the room. */}
+      <StatePill phase={sandboxPhase(inst)} className="mr-1 max-lg:px-1.5" labelClassName="max-lg:sr-only" />
       {(running || stopped || archived) && (
         <Button size="sm" variant={running ? 'outline' : 'default'} disabled={busy} aria-label={running ? 'Stop sandbox' : 'Start sandbox'}
           onClick={() => running ? stop.mutate(sandboxId, callbacks('Stop requested')) : start.mutate(sandboxId, callbacks('Start requested'))}>
