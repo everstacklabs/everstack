@@ -8,7 +8,7 @@ const { Badge, Collapsible, CollapsibleContent, CollapsibleTrigger } = ui
 
 // ─── Types ──────────────────────────────────────────────────────────
 
-interface SandboxEvent {
+export interface SandboxEvent {
     id: string
     sandboxId: string
     type: string
@@ -26,7 +26,7 @@ type EventCategory = 'success' | 'info' | 'warning' | 'error'
 // into the canonical SandboxEvent shape used by the component.
 // SSE sends: { id, sandbox_id, event_type, message, metadata, duration_ms, created_at }
 // REST sends: { id, sandboxId, eventType, message, metadata, durationMs, createdAt }
-function normalizeEvent(raw: Record<string, unknown>): SandboxEvent | null {
+export function normalizeEvent(raw: Record<string, unknown>): SandboxEvent | null {
     const type = (raw.event_type ?? raw.eventType ?? raw.type) as string | undefined
     const timestamp = (raw.created_at ?? raw.createdAt ?? raw.timestamp) as string | undefined
     if (!type) return null
@@ -184,7 +184,7 @@ const CATEGORY_BADGE_VARIANT: Record<EventCategory, 'success' | 'default' | 'war
 
 // ─── SSE Hook ───────────────────────────────────────────────────────
 
-function useSandboxEventsStream(sandboxId: string | undefined) {
+export function useSandboxEventsStream(sandboxId: string | undefined) {
     const [events, setEvents] = useState<SandboxEvent[]>([])
     const [isStreaming, setIsStreaming] = useState(false)
     const abortRef = useRef<AbortController | null>(null)
@@ -258,9 +258,13 @@ function useSandboxEventsStream(sandboxId: string | undefined) {
                     console.error('Sandbox events stream error:', err)
                 }
             } finally {
-                streamingRef.current = false
-                setIsStreaming(false)
-                abortRef.current = null
+                // A stop() + start() pair can let this stream end after the
+                // next one began; only reset state that still belongs to it.
+                if (abortRef.current === controller) {
+                    streamingRef.current = false
+                    setIsStreaming(false)
+                    abortRef.current = null
+                }
             }
         })()
     }, [sandboxId])
