@@ -268,7 +268,7 @@ export function EmptyStart() {
             <Mono>/workspace</Mono> is kept when it stops and comes back when it starts.
           </After>
           <After term="Stops">
-            After {idleWords(DRAFT_AUTO_STOP_MINUTES)} idle. Start it again from here or the CLI.
+            After {idleWords(DRAFT_AUTO_STOP_MINUTES)} idle, your plan's default. Start it again from here or the CLI.
           </After>
           <After term="SSH">
             <Mono>{`evs sandbox ssh ${exampleName}`}</Mono> from your own terminal.
