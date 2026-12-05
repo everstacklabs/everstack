@@ -2,10 +2,12 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/gorilla/mux"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -278,4 +280,51 @@ func (s *Server) resolveOwnedSandbox(ctx context.Context, vars map[string]string
 	// should only be mounted on routes that carry one; treat a missing id as
 	// not-found rather than silently allowing through.
 	return nil, false
+}
+
+// sessionIDUsableByTenant guards cron jobs and webhooks, which run commands
+// by session id. See sandbox.SessionUsableByTenant; the scheduler and webhook
+// router run the same check again every time a job runs.
+func (s *Server) sessionIDUsableByTenant(ctx context.Context, sessionID, tenantID string) error {
+	if s.sandboxMgr == nil {
+		return nil
+	}
+	if err := s.sandboxMgr.SessionUsableByTenant(ctx, sessionID, tenantID); err != nil {
+		return errSessionIDUnavailable
+	}
+	return nil
+}
+
+var errSandboxIDUnavailable = errors.New("sandbox_id is not available")
+
+// jobSandboxID resolves the sandbox a new cron job or webhook is stored
+// against. It is read from the caller's own sandbox for the session, never
+// taken from the request: warm-on-boot and the idle reaper find a sandbox's
+// jobs by that id, so a job naming another tenant's sandbox would keep it
+// alive and billing. A sandbox_id in the request must match what the session
+// resolves to. The console sends only the session id.
+func (s *Server) jobSandboxID(ctx context.Context, sessionID, requested, tenantID string) (string, error) {
+	if s.sandboxMgr == nil || s.sandboxMgr.DB() == nil {
+		return "", connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+	if sessionID == "" || tenantID == "" {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("session_id is required"))
+	}
+	var id string
+	err := s.sandboxMgr.DB().GetContext(ctx, &id, `
+		SELECT id FROM sandbox_instances
+		WHERE session_id = $1 AND tenant_id = $2
+		ORDER BY (destroyed_at IS NULL) DESC, created_at DESC
+		LIMIT 1`, sessionID, tenantID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", connect.NewError(connect.CodeFailedPrecondition,
+			errors.New("this session has no sandbox yet; start the sandbox, then add the job"))
+	}
+	if err != nil {
+		return "", connect.NewError(connect.CodeInternal, errors.New("could not look up the session's sandbox"))
+	}
+	if requested != "" && requested != id {
+		return "", connect.NewError(connect.CodeInvalidArgument, errSandboxIDUnavailable)
+	}
+	return id, nil
 }

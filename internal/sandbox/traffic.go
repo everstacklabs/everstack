@@ -74,6 +74,18 @@ func (r *TrafficRecorder) RecordIngress(tenantID, sandboxID string, port, status
 	r.add(trafficKey{tenantID, sandboxID, TrafficInbound, strconv.Itoa(port), statusClass(status)}, time.Now())
 }
 
+// TrafficTargetSSH is the inbound target for SSH connections, stored beside
+// the port numbers that HTTP requests are counted under.
+const TrafficTargetSSH = "ssh"
+
+// RecordSSH counts one authenticated SSH connection to a sandbox.
+func (r *TrafficRecorder) RecordSSH(tenantID, sandboxID string) {
+	if r == nil || sandboxID == "" {
+		return
+	}
+	r.add(trafficKey{tenantID, sandboxID, TrafficInbound, TrafficTargetSSH, statusClass(0)}, time.Now())
+}
+
 func statusClass(status int) string {
 	switch {
 	case status >= 500:

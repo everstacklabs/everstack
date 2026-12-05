@@ -17,15 +17,15 @@ import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
 import { PlanLimitNotice } from '@/components/billing/plan-limit-notice'
 import { usePermissions } from '@/hooks/auth/use-permissions'
-import { useCreateSandbox, useSandboxInstance, useSandboxInstances, useSandboxTemplates } from '@/hooks/deployments/use-sandbox'
+import { useCreateSandbox, useSandboxInstance, useSandboxInstances, useSandboxMachines, useSandboxTemplates } from '@/hooks/deployments/use-sandbox'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { isPlanLimitError } from '@/lib/plan-limit-error'
 import { cn } from '@/lib/utils'
-import type { SandboxInstance, SandboxTemplate } from '@/server/sandbox'
+import type { SandboxInstance, SandboxMachineSizeOption, SandboxTemplate } from '@/server/sandbox'
 import { CommandBox, copyLine, FAINT, LINE_TOKEN, META } from './command-box'
-import { draftName, DRAFT_AUTO_STOP_MINUTES } from './command-line'
+import { draftName } from './command-line'
 import { CenterState } from './console-state'
 import {
   buildCreateRequest,
@@ -33,16 +33,19 @@ import {
   CUSTOM_IMAGE,
   CUSTOM_SIZE,
   formTemplate,
-  getTtlOptionsForTier,
   hourlyEstimate,
+  idleStopWords,
   initialForm,
   keptWhitelistWords,
+  knownPlan,
+  listedSizes,
   lineNote,
   networkChoice,
   parseGitHubRepo,
   priceWords,
   recreateForm,
   resolveTemplates,
+  retentionOptions,
   shellWord,
   sizeId,
   startBlocker,
@@ -85,6 +88,10 @@ export function SandboxCreatePage({ recreateFromSandboxId }: { recreateFromSandb
   const templates = useSandboxTemplates()
   const license = useLicenseStatus()
   const existing = useSandboxInstances()
+  // The sizes a managed gateway sells this plan. The license cannot say: on
+  // a managed gateway its tier is "cloud" for everyone.
+  const machines = useSandboxMachines()
+  const waitingForSizes = isCloudManaged() && machines.isLoading
   const source = useSandboxInstance(recreateFromSandboxId)
   const waitingForSource = !!recreateFromSandboxId && source.isLoading
 
@@ -111,6 +118,7 @@ export function SandboxCreatePage({ recreateFromSandboxId }: { recreateFromSandb
       key={recreateFromSandboxId ?? 'new'}
       apiTemplates={templates.data}
       tier={license.data?.license?.tier || 'free'}
+      planSizes={machines.data?.sizes}
       billingEnabled={license.data?.license?.sandbox_billing_enabled ?? false}
       taken={(existing.data?.instances ?? []).map((instance) => instance.name ?? '')}
       source={recreateFromSandboxId ? source.data : undefined}
@@ -230,12 +238,16 @@ const capital = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1
 export function SandboxCreateForm({
   apiTemplates,
   tier,
+  planSizes,
   billingEnabled,
   taken,
   source,
 }: {
   apiTemplates: SandboxTemplate[] | undefined
+  /** The license tier. A plan on a self-hosted gateway; "cloud", which is no plan, on a managed one. */
   tier: string
+  /** The sizes a managed gateway lists for this plan; undefined when it could not say. */
+  planSizes?: SandboxMachineSizeOption[]
   /** The plan still has sandbox compute to spend; only asked of a managed gateway. */
   billingEnabled: boolean
   /** Names sandboxes here already have. */
@@ -250,8 +262,19 @@ export function SandboxCreateForm({
   const sandboxBillingEnabled = !managedCloud || billingEnabled
 
   const { templates, fromApi } = useMemo(() => resolveTemplates(apiTemplates), [apiTemplates])
-  const ttlOptions = useMemo(() => getTtlOptionsForTier(tier), [tier])
-  const profiles = useMemo(() => (managedCloud ? sandboxMachineProfilesForTier(tier) : SANDBOX_MACHINE_PROFILES), [managedCloud, tier])
+  // '' on a managed gateway, where the license names the deployment and not the plan.
+  const plan = knownPlan(tier, managedCloud)
+  const ttlOptions = useMemo(() => retentionOptions(plan), [plan])
+  // A managed gateway sells fixed sizes and lists the ones this plan may
+  // start, each with its own disk. If the list did not come, the smallest
+  // size of the page's own catalog stands in, and the popover says so; the
+  // gateway still checks it against the plan.
+  const listed = useMemo(() => listedSizes(planSizes), [planSizes])
+  const sizesListed = !managedCloud || listed.length > 0
+  const profiles = useMemo(
+    () => (managedCloud ? (listed.length > 0 ? listed : SANDBOX_MACHINE_PROFILES.slice(0, 1)) : SANDBOX_MACHINE_PROFILES),
+    [managedCloud, listed],
+  )
   const context = useMemo<CreateContext>(() => ({ templates, templatesFromApi: fromApi, ttlOptions }), [templates, fromApi, ttlOptions])
 
   // Made once: the names in use and the plan are settled before this mounts.
@@ -265,17 +288,21 @@ export function SandboxCreateForm({
   // True from the press until the request settles: two quick presses are one.
   const sending = useRef(false)
 
-  // A plan that changes under the page takes its retention with it.
+  // A plan that changes under the page takes its retention with it. Where
+  // there are no choices there is nothing to hold on to: none is sent.
   useEffect(() => {
-    setForm((current) => (ttlOptions.some((option) => option.value === current.ttl) ? current : { ...current, ttl: ttlOptions[0]?.value ?? '1d' }))
+    if (ttlOptions.length === 0) return
+    setForm((current) => (ttlOptions.some((option) => option.value === current.ttl) ? current : { ...current, ttl: ttlOptions[0]!.value }))
   }, [ttlOptions])
 
   const request = useMemo(() => buildCreateRequest(form, context), [form, context])
   const parts = useMemo(() => createParts(request, context, lang), [request, context, lang])
   const note = lineNote(request, lang)
-  const blocker = startBlocker(form, { managedCloud, catalog: SANDBOX_MACHINE_PROFILES })
+  const blocker = startBlocker(form, { managedCloud, catalog: profiles })
   const paused = !sandboxBillingEnabled
-  const price = priceWords(hourlyEstimate(form, pricing, tier), pricing.currency)
+  const price = priceWords(hourlyEstimate(form, pricing, plan), pricing.currency)
+  // From the request, so the sentence is about what Start sends and nothing else.
+  const idleStop = idleStopWords(request, context)
 
   const press = () => {
     if (sending.current) return
@@ -311,7 +338,7 @@ export function SandboxCreateForm({
   // What each row says.
   const template = formTemplate(form, templates)
   const custom = form.image === CUSTOM_IMAGE
-  const size = sizeId(form, SANDBOX_MACHINE_PROFILES)
+  const size = sizeId(form, profiles)
   const network = networkChoice(form)
   const repo = parseGitHubRepo(form.gitRepoUrl)
   const mounts = validMounts(form.mounts)

@@ -158,12 +158,13 @@ export function SandboxRowActions({
   const working = [start, stop, recover, recreate, archive].some((m) => m.isPending)
   const run = (mutation: { mutate: (id: string, opts: { onError: (e: unknown) => void }) => void }) =>
     mutation.mutate(id, { onError: failed })
-  const open = (to: '/deployments/sandboxes/$sandboxId' | '/deployments/sandboxes/$sandboxId/activity' | '/deployments/sandboxes/$sandboxId/settings') =>
+  const open = (to: '/deployments/sandboxes/$sandboxId' | '/deployments/sandboxes/$sandboxId/automations' | '/deployments/sandboxes/$sandboxId/activity' | '/deployments/sandboxes/$sandboxId/settings') =>
     void navigate({ to, params: { sandboxId: id } })
 
   const actions: Array<OverflowAction | 'separator'> = []
   if (phase !== 'deleted') {
     actions.push({ key: 'open', label: phase === 'started' ? 'Open console' : 'Open', onSelect: () => open('/deployments/sandboxes/$sandboxId') })
+    actions.push({ key: 'automations', label: 'Automations', onSelect: () => open('/deployments/sandboxes/$sandboxId/automations') })
     actions.push({ key: 'activity', label: 'Activity', onSelect: () => open('/deployments/sandboxes/$sandboxId/activity') })
     actions.push({ key: 'settings', label: 'Settings', onSelect: () => open('/deployments/sandboxes/$sandboxId/settings') })
     if (phase === 'started') {

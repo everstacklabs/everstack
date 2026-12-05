@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/retention"
 	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 )
 
@@ -94,12 +95,16 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 		entryDB = nil
 	}
 
+	traffic := sandbox.NewTrafficRecorder(db)
+	defer traffic.Stop()
+
 	proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
 		ListenAddr:      sshCfg.ListenAddr,
 		HostKeySigner:   hostKeySigner,
 		KeyStore:        sshpkg.NewKeyStore(db),
 		AuthorizationDB: entryDB,
 		SandboxManager:  sandboxMgr,
+		Traffic:         traffic,
 	})
 	if err := proxy.Start(); err != nil {
 		return err

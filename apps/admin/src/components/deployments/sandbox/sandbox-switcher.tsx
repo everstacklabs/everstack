@@ -6,10 +6,12 @@ import { Iconify } from '@everstack/ui/icons'
 import { replayMask } from '@/lib/replay-privacy'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
+import { listBucket, sandboxPhase } from './sandbox-model'
 
 export const SandboxSwitcherTarget = createContext<HTMLElement | null>(null)
 export const sandboxPages = [
-  { segment: '', label: 'Console' }, { segment: 'activity', label: 'Activity' },
+  { segment: '', label: 'Console' }, { segment: 'automations', label: 'Automations' },
+  { segment: 'activity', label: 'Activity' },
   { segment: 'network', label: 'Network' }, { segment: 'settings', label: 'Settings' },
 ] as const
 
@@ -19,6 +21,8 @@ export function SandboxSwitcher({ sandboxId }: { sandboxId: string }) {
   const pathname = useLocation({ select: (location) => location.pathname })
   const page = sandboxPages.find(({ segment }) => segment && pathname.endsWith('/' + segment))
   const current = instances.find((item) => item.id === sandboxId)
+  // Same rows as the list page: deleted sandboxes stay out, except the one open.
+  const choices = instances.filter((item) => item.id === sandboxId || listBucket(sandboxPhase(item)) !== 'deleted')
   if (!target) return null
   return createPortal(
     <DropdownMenu>
@@ -31,7 +35,7 @@ export function SandboxSwitcher({ sandboxId }: { sandboxId: string }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64">
         <div className="max-h-72 overflow-auto" {...replayMask}>
-          {instances.map((item) => (
+          {choices.map((item) => (
             <DropdownMenuItem asChild key={item.id}>
               <Link to={`/deployments/sandboxes/${encodeURIComponent(item.id)}${page ? '/' + page.segment : ''}` as never}>
                 <span className={`size-1.5 shrink-0 rounded-full ${isSandboxRunning(item) ? 'bg-success-solid' : 'bg-brand-main-400'}`} />

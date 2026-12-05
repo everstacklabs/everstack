@@ -5243,8 +5243,12 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 	}
 
 	// The job will run by this session id. It must not be another tenant's.
-	if err := s.sessionIDAvailableToTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.sessionIDUsableByTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	sandboxID, err := s.jobSandboxID(ctx, req.Msg.GetSessionId(), req.Msg.GetSandboxId(), tenantID)
+	if err != nil {
+		return nil, err
 	}
 
 	var sandboxConfig []byte
@@ -5275,7 +5279,7 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 		CreatedAt string `db:"created_at"`
 	}
 	if err := db.GetContext(ctx, &row, q,
-		tenantID, req.Msg.GetSandboxId(), req.Msg.GetSessionId(),
+		tenantID, sandboxID, req.Msg.GetSessionId(),
 		req.Msg.GetName(), req.Msg.GetSchedule(), req.Msg.GetCommand(),
 		workDir, timeoutSecs, req.Msg.GetAutoRecreate(), sandboxConfig,
 	); err != nil {
@@ -5286,7 +5290,7 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 		Cron: &agentspb.SandboxCron{
 			Id:             row.ID,
 			TenantId:       tenantID,
-			SandboxId:      req.Msg.GetSandboxId(),
+			SandboxId:      sandboxID,
 			SessionId:      req.Msg.GetSessionId(),
 			Name:           req.Msg.GetName(),
 			Schedule:       req.Msg.GetSchedule(),
@@ -5517,8 +5521,12 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	// The job will run by this session id. It must not be another tenant's.
-	if err := s.sessionIDAvailableToTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.sessionIDUsableByTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	sandboxID, err := s.jobSandboxID(ctx, req.Msg.GetSessionId(), req.Msg.GetSandboxId(), tenantID)
+	if err != nil {
+		return nil, err
 	}
 
 	var sandboxConfig []byte
@@ -5553,7 +5561,7 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 		CreatedAt string `db:"created_at"`
 	}
 	if err := db.GetContext(ctx, &row, q,
-		tenantID, req.Msg.GetSandboxId(), req.Msg.GetSessionId(),
+		tenantID, sandboxID, req.Msg.GetSessionId(),
 		req.Msg.GetName(), path, secret, req.Msg.GetCommand(),
 		workDir, timeoutSecs, rateLimitRPM, req.Msg.GetAutoRecreate(), sandboxConfig,
 	); err != nil {
@@ -5564,7 +5572,7 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 		Webhook: &agentspb.SandboxWebhookDef{
 			Id:             row.ID,
 			TenantId:       tenantID,
-			SandboxId:      req.Msg.GetSandboxId(),
+			SandboxId:      sandboxID,
 			SessionId:      req.Msg.GetSessionId(),
 			Name:           req.Msg.GetName(),
 			Path:           path,

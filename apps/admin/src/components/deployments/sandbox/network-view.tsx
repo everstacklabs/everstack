@@ -47,7 +47,7 @@ export function NetworkView() {
                     ) : traffic.isLoading ? (
                         <Note>Loading…</Note>
                     ) : (
-                        <Note>No requests yet. Requests to its exposed ports show up here within a few seconds.</Note>
+                        <Note>Nothing yet. SSH connections and requests to its exposed ports show up here within a few seconds.</Note>
                     )}
                 </TrafficSection>
                 <TrafficSection title="Going out" targetLabel="Host" rows={outbound} kind="out">
@@ -284,12 +284,12 @@ function TrafficRow({ row, kind, targetLabel }: { row: TargetTotals; kind: 'in' 
         : row.blocked > 0 ? (row.blocked === row.count ? 'blocked' : `${row.blocked} blocked`) : 'allowed'
     const bad = kind === 'in' ? row.failed > 0 : row.blocked > 0
     return (
-        <li className={`${ROW} min-h-10 border-b border-[var(--es-edge)] py-2`} aria-label={`${targetLabel} ${row.target}`}>
+        <li className={`${ROW} min-h-10 border-b border-[var(--es-edge)] py-2`} aria-label={row.target === 'ssh' ? 'SSH' : `${targetLabel} ${row.target}`}>
             <span className="truncate font-mono text-[13px] font-semibold text-brand-main-50">
-                {kind === 'in' ? `:${row.target}` : row.target}
+                {targetName(row.target, kind)}
             </span>
             <span className="text-[13px] tabular-nums text-brand-main-100">
-                {row.count.toLocaleString()} <span className="text-brand-main-400 md:hidden">{kind === 'in' ? 'requests' : 'lookups'}</span>
+                {row.count.toLocaleString()} <span className="text-brand-main-400 md:hidden">{kind === 'out' ? 'lookups' : row.target === 'ssh' ? 'connections' : 'requests'}</span>
             </span>
             <span className={`hidden truncate text-[13px] md:block ${bad ? 'text-danger' : 'text-brand-main-400'}`}>
                 {problems || 'none'}
@@ -310,6 +310,12 @@ function Note({ children, tone }: { children: ReactNode; tone?: 'bad' }) {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────
+
+// Inbound rows are counted per port, plus one "ssh" row for SSH connections.
+function targetName(target: string, kind: 'in' | 'out'): string {
+    if (kind === 'out') return target
+    return target === 'ssh' ? 'SSH' : `:${target}`
+}
 
 // The DNS proxy treats "*.example.com" as subdomains only, never the apex.
 function isWildcard(host: string): boolean {
