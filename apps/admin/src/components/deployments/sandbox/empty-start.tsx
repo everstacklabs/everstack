@@ -8,9 +8,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Bot, Copy, Play } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { Button, toast } from '@everstack/ui/components'
-import { SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS, SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
-import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import { Button } from '@everstack/ui/components'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { replayMask } from '@/lib/replay-privacy'
@@ -24,7 +22,6 @@ import {
   draftTemplate,
   DRAFT_AUTO_STOP_MINUTES,
   goParts,
-  lineText,
   memoryChoices,
   nodeParts,
   pythonParts,
@@ -32,58 +29,12 @@ import {
   type DraftSearch,
   type LinePart,
 } from './command-line'
-import { useLineColors, type LineLang } from './line-colors'
+import { CommandBox, copyLine, LINE_TOKEN } from './command-box'
+import type { LineLang } from './line-colors'
 import { idleWords, memoryWords, networkWords, specWords, templateIncludes } from './sandbox-model'
 import { useSandboxDraftOptions } from './use-sandbox-draft'
 
-const {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-  Tabs,
-  TabsTrigger,
-} = ui
-
-const LANGS: { value: LineLang; label: string }[] = [
-  { value: 'cli', label: 'evs CLI' },
-  { value: 'node', label: 'Node' },
-  { value: 'python', label: 'Python' },
-  { value: 'go', label: 'Go' },
-]
-
-/**
- * `text` in its colours, starting `start` characters into the line. Words
- * never break inside themselves when the command wraps (a flag would break at
- * its own hyphens otherwise); within a word, each run of one colour is a span.
- */
-function painted(text: string, start: number, colors: (string | undefined)[] | null): ReactNode {
-  let offset = start
-  return text.split(/(\s+)/).map((word, at) => {
-    const from = offset
-    offset += word.length
-    if (!/\S/.test(word)) return word
-    if (!colors) return <span key={at} className="whitespace-nowrap">{word}</span>
-    const runs: ReactNode[] = []
-    let runStart = 0
-    for (let i = 1; i <= word.length; i += 1) {
-      if (i === word.length || colors[from + i] !== colors[from + runStart]) {
-        runs.push(
-          <span key={runStart} style={{ color: colors[from + runStart] }}>
-            {word.slice(runStart, i)}
-          </span>,
-        )
-        runStart = i
-      }
-    }
-    return <span key={at} className="whitespace-nowrap">{runs}</span>
-  })
-}
-
-/** A value in the line that opens its choices when pressed. */
-const TOKEN =
-  'whitespace-nowrap rounded-sm text-brand-main-50 underline decoration-dashed decoration-[var(--es-edge-strong)] decoration-1 underline-offset-4 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-press)]'
+const { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } = ui
 
 interface Choice {
   value: string
@@ -108,7 +59,7 @@ function Token({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={name} className={TOKEN}>
+        <button type="button" aria-label={name} className={LINE_TOKEN}>
           {text}
         </button>
       </DropdownMenuTrigger>
@@ -183,19 +134,7 @@ export function EmptyStart() {
         : lang === 'python'
           ? pythonParts(draft, sdk)
           : goParts(draft, sdk)
-  const colors = useLineColors(lineText(parts), lang)
-  let offset = 0
-  const starts = parts.map((part) => {
-    const start = offset
-    offset += part.text.length
-    return start
-  })
-  const copy = () => {
-    void navigator.clipboard
-      .writeText(lineText(parts))
-      .then(() => toast.success(lang === 'cli' ? 'Command copied' : 'Code copied'))
-      .catch(() => toast.error('Copying did not work. Select the line and copy it by hand.'))
-  }
+  const copy = () => copyLine(parts, lang)
 
   const change = (next: DraftSearch) => setSearch({ ...draftSearch(draft), ...next })
   const spec = { cpu: draft.cpu, memoryMb: draft.memoryMb }
@@ -276,33 +215,7 @@ export function EmptyStart() {
           Change any underlined value, then start it here or run the same line anywhere.
         </p>
 
-        <div className="mt-8 rounded-lg border border-[var(--es-edge-strong)] bg-[var(--es-control-bg)]">
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--es-edge)] px-2 py-1.5">
-            <Tabs value={lang} onValueChange={(value) => setLang(value as LineLang)}>
-              <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                {LANGS.map((item) => (
-                  <TabsTrigger key={item.value} className={SEGMENTED_TRIGGER_CLASS} value={item.value}>
-                    {item.label}
-                  </TabsTrigger>
-                ))}
-              </SlidingTabsList>
-            </Tabs>
-            <QuietIconButton label={lang === 'cli' ? 'Copy command' : 'Copy code'} icon={<Copy aria-hidden className="size-3.5" />} onClick={copy} />
-          </div>
-          {/* The command wraps so every value stays in reach; the code keeps its own lines. */}
-          <div
-            className={cn(
-              'px-5 py-5 font-mono text-[15px] leading-7 text-brand-main-100',
-              lang === 'cli' ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto whitespace-pre [tab-size:4]',
-            )}
-          >
-            {lang === 'cli' && <span aria-hidden className="mr-2 select-none text-brand-main-450">$</span>}
-            {parts.map((part, index) => {
-              const text = painted(part.text, starts[index], colors)
-              return <span key={index}>{part.field ? token(part.field, text) : text}</span>
-            })}
-          </div>
-        </div>
+        <CommandBox className="mt-8" lang={lang} onLangChange={setLang} parts={parts} token={token} />
 
         <p className="mt-4 text-sm text-brand-main-400">
           <b className="font-medium text-brand-main-100">{template?.name ?? draft.template}</b>

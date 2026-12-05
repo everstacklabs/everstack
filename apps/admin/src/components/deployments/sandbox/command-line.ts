@@ -200,7 +200,7 @@ export function goParts(draft: SandboxDraft, opts: { fixedSizes: boolean; templa
 }
 
 /** The line as it is copied. */
-export const lineText = (parts: LinePart[]) => parts.map((part) => part.text).join('')
+export const lineText = (parts: { text: string }[]) => parts.map((part) => part.text).join('')
 
 // ─── The request ────────────────────────────────────────────────────
 
