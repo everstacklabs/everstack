@@ -1,8 +1,12 @@
 package entryaccess
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -314,7 +318,7 @@ func TestWatchEnforcingFirstLoadIsBounded(t *testing.T) {
 	defer cancel()
 	started := time.Now()
 	c.watchEnforcing(ctx, new(sqlx.DB), time.Hour)
-	if took := time.Since(started); took > enforcingFirstLoadBudget+time.Second {
+	if took := time.Since(started); took > enforcingReadBudget+time.Second {
 		t.Fatalf("startup waited %s for the list", took)
 	}
 	if alarms.Load() != 1 {
@@ -425,4 +429,43 @@ func TestEnforcingListAppliesWhicheverPoolTheSiteUses(t *testing.T) {
 	if sc := c.resolveMode(context.Background(), sitePool, Target{InstanceID: listedInstance}, targetResolver{}, false, Shadow); sc.mode != Enforce || sc.organizationID != listedOrg {
 		t.Fatalf("scope through another pool = %+v", sc)
 	}
+}
+
+// Every process that decides entry on a platform pool must keep the
+// enforcing list, or an enforcing organization there depends on its own
+// first read again. This pins the three places that start the watcher, and
+// requires it next to every WithAuthorizationDB (the gateway's own wiring).
+// It is a text check: it does not prove the call is reached, only that
+// removing it does not go unnoticed.
+func TestEveryEntryProcessWatchesTheEnforcingList(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const call = "entryaccess.WatchEnforcingOrganizations("
+	skipDirs := map[string]bool{".git": true, "node_modules": true, "dist": true, ".artifacts": true, ".turbo": true, ".worktrees": true, "vendor": true}
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if skipDirs[d.Name()] || rel == "internal/auth/entryaccess" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if filepath.Ext(path) != ".go" || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		if bytes.Contains(body, []byte("entryaccess.WithAuthorizationDB(")) && !bytes.Contains(body, []byte(call)) {
+			t.Errorf("%s installs the entry pool and does not start the enforcing list watcher", rel)
+		}
+		return nil
+	})
 }

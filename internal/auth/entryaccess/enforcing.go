@@ -22,9 +22,9 @@ import (
 // changed since the last refresh.
 
 const (
-	enforcingRefreshEvery    = 5 * time.Second
-	enforcingReadBudget      = 2 * time.Second
-	enforcingFirstLoadBudget = 3 * time.Second
+	enforcingRefreshEvery = 5 * time.Second
+	// One read, the first at startup included, may take this long.
+	enforcingReadBudget = 2 * time.Second
 )
 
 // enforcingSet is immutable once published: a refresh builds a new one.
@@ -93,9 +93,8 @@ func (c *checker) watchEnforcing(ctx context.Context, db *sqlx.DB, every time.Du
 	c.watching[db] = true
 	c.mu.Unlock()
 
-	firstCtx, cancel := context.WithTimeout(ctx, enforcingFirstLoadBudget)
-	_ = c.refreshEnforcing(firstCtx, db)
-	cancel()
+	// Synchronous, and bounded by the read budget.
+	_ = c.refreshEnforcing(ctx, db)
 	go func() {
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()

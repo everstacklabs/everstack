@@ -202,11 +202,14 @@ type checker struct {
 	// Per-organization mode, resolved from the target before the load. Only
 	// server-resolved targets are keys here; a host is first turned into its
 	// target through hosts, a separate map with its own bound.
-	modes                 map[modeKey]modeEntry
-	modeFlights           map[modeKey]*modeFlight
-	modeLoads, hostLoads  int
-	hosts                 map[hostKey]hostEntry
-	hostFlights           map[hostKey]*hostFlight
+	modes                map[modeKey]modeEntry
+	modeFlights          map[modeKey]*modeFlight
+	modeLoads, hostLoads int
+	hosts                map[hostKey]hostEntry
+	hostFlights          map[hostKey]*hostFlight
+	// hostMisses remembers, briefly, hosts that name no instance. It is a
+	// separate map so that Host headers can only ever push out each other.
+	hostMisses            map[hostKey]time.Time
 	resolverModeSlowUntil map[*sqlx.DB]time.Time
 	modeNotes             map[modeNoteKey]time.Time
 	loadMode              func(context.Context, *sqlx.DB, Target) (string, Mode, error)
@@ -231,7 +234,7 @@ func newChecker() *checker {
 	return &checker{entries: make(map[cacheKey]result), warnings: make(map[warningKey]time.Time), flights: make(map[cacheKey]*pendingLoad), capacityChanged: make(chan struct{}), now: time.Now, load: loadSnapshot,
 		warn:  func(message string, fields ...any) { logger.WithFields(fields...).Warn(message) },
 		modes: make(map[modeKey]modeEntry), modeFlights: make(map[modeKey]*modeFlight), resolverModeSlowUntil: make(map[*sqlx.DB]time.Time), modeNotes: make(map[modeNoteKey]time.Time),
-		hosts: make(map[hostKey]hostEntry), hostFlights: make(map[hostKey]*hostFlight),
+		hosts: make(map[hostKey]hostEntry), hostFlights: make(map[hostKey]*hostFlight), hostMisses: make(map[hostKey]time.Time),
 		enforcing: make(map[*sqlx.DB]*enforcingState), watching: make(map[*sqlx.DB]bool), loadEnforcing: loadEnforcingOrganizations,
 		loadMode: loadOrgMode, note: func(message string, fields ...any) { logger.WithFields(fields...).Warn(message) },
 		alarm:      func(message string, fields ...any) { logger.WithFields(fields...).Error(message) },

@@ -59,6 +59,12 @@ const (
 	maxHostLoads   = 64
 	maxModeEntries = 4096
 	maxHostEntries = 4096
+	// A host that names no instance is remembered for this long, so a
+	// client that keeps sending it costs one lookup per period, not one per
+	// request. Short, because the answer changes when an instance is
+	// created; capped, because the key space is the Host header.
+	hostMissTTL   = 5 * time.Second
+	maxHostMisses = 4096
 )
 
 // modeKey is a server-resolved target on one pool. It never contains request
@@ -84,9 +90,11 @@ type modeFlight struct {
 	entry modeEntry
 }
 
-// hostKey is a normalized host on one pool. The map it indexes holds hits
-// only (hosts that name an instance), so its size is bounded by the number
-// of real instance hosts, not by what a client can type into a Host header.
+// hostKey is a normalized host on one pool. The hosts map holds hits only
+// (hosts that name an instance), so its size is bounded by the number of
+// real instance hosts, not by what a client can type into a Host header.
+// Misses go to hostMisses, which such a client can fill without touching a
+// known host or an organization's mode.
 type hostKey struct {
 	db  *sqlx.DB
 	key string
@@ -292,6 +300,13 @@ func (c *checker) resolveHost(ctx context.Context, db *sqlx.DB, resolver targetR
 		c.mu.Unlock()
 		return entry.target, hostFound
 	}
+	if until, missed := c.hostMisses[key]; missed && !cached {
+		if now.Before(until) {
+			c.mu.Unlock()
+			return Target{}, hostNone
+		}
+		delete(c.hostMisses, key)
+	}
 	flight := c.hostFlights[key]
 	saturated := false
 	if flight == nil && !now.Before(entry.retryAt) && !now.Before(c.resolverModeSlowUntil[db]) {
@@ -344,10 +359,12 @@ func (c *checker) runHostLoad(ctx context.Context, key hostKey, flight *hostFlig
 	c.mu.Lock()
 	switch state {
 	case hostFound:
+		delete(c.hostMisses, key)
 		c.storeHost(key, hostEntry{target: target, expires: started.Add(sessionlive.MaxCacheTTL)}, started)
 	case hostNone:
-		// Misses are not stored: their key space is the Host header.
+		// Never stored with the hits: the key space is the Host header.
 		delete(c.hosts, key)
+		c.storeHostMiss(key, started)
 	case hostUndetermined:
 		if hadPrevious {
 			previous.retryAt = c.now().Add(modeRetryAfter)
@@ -394,6 +411,25 @@ func (c *checker) storeHost(key hostKey, entry hostEntry, now time.Time) {
 		}
 	}
 	c.hosts[key] = entry
+}
+
+// storeHostMiss bounds the map of hosts that name no instance. Callers hold
+// c.mu.
+func (c *checker) storeHostMiss(key hostKey, now time.Time) {
+	if _, present := c.hostMisses[key]; !present && len(c.hostMisses) >= maxHostMisses {
+		for k, until := range c.hostMisses {
+			if !now.Before(until) {
+				delete(c.hostMisses, k)
+			}
+		}
+		for k := range c.hostMisses {
+			if len(c.hostMisses) < maxHostMisses {
+				break
+			}
+			delete(c.hostMisses, k)
+		}
+	}
+	c.hostMisses[key] = now.Add(hostMissTTL)
 }
 
 // storeMode bounds the mode cache. Entries that keep a last known "enforce"

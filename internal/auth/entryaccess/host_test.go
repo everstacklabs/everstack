@@ -306,3 +306,68 @@ func TestUnresolvableColdHostIsUnavailableOnlyWhenSomeoneEnforces(t *testing.T) 
 		})
 	}
 }
+
+// A host that names no instance is remembered briefly, in its own map. The
+// same host costs one lookup per period, not one per request, and any number
+// of such hosts leaves known hosts and organizations' modes alone.
+func TestHostThatNamesNoInstanceIsRememberedBriefly(t *testing.T) {
+	c, db, _, modeReads := modeChecker(excludedMember, func(Target) (string, Mode, error) { return "org", Enforce, nil })
+	clock := newTestClock(c)
+	var resolves atomic.Int64
+	var exists atomic.Bool
+	created := Target{OrganizationID: "org", InstanceID: "inst-new"}
+	ctx := WithTargetResolver(context.Background(), "Later.Example.Test:443", func(context.Context) (Target, error) {
+		resolves.Add(1)
+		if exists.Load() {
+			return created, nil
+		}
+		return Target{}, sql.ErrNoRows
+	})
+	for i := 0; i < 50; i++ {
+		if got := c.effectiveMode(ctx, db, Target{}, Shadow); got != Shadow {
+			t.Fatalf("request %d: mode = %s", i, got)
+		}
+	}
+	if resolves.Load() != 1 || modeReads.Load() != 0 {
+		t.Fatalf("50 requests for a host with no instance ran %d lookups and %d mode reads", resolves.Load(), modeReads.Load())
+	}
+	// The instance is created. The miss is not believed past its period.
+	exists.Store(true)
+	if got := c.effectiveMode(ctx, db, Target{}, Shadow); got != Shadow || resolves.Load() != 1 {
+		t.Fatalf("inside the period: mode = %s lookups = %d", got, resolves.Load())
+	}
+	clock.advance(hostMissTTL)
+	if got := c.effectiveMode(ctx, db, Target{}, Shadow); got != Enforce {
+		t.Fatalf("after the period: mode = %s", got)
+	}
+	c.mu.Lock()
+	_, stillMissed := c.hostMisses[hostKey{db: db, key: "later.example.test"}]
+	known := c.hosts[hostKey{db: db, key: "later.example.test"}].target
+	c.mu.Unlock()
+	if stillMissed || known != created || resolves.Load() != 2 {
+		t.Fatalf("missed=%v known=%+v lookups=%d", stillMissed, known, resolves.Load())
+	}
+
+	// Far more unknown hosts than the miss map holds.
+	modesBefore := 0
+	c.mu.Lock()
+	modesBefore = len(c.modes)
+	c.mu.Unlock()
+	for i := 0; i < maxHostMisses+500; i++ {
+		junk := WithTargetResolver(context.Background(), fmt.Sprintf("junk-%d.example.test", i), func(context.Context) (Target, error) { return Target{}, sql.ErrNoRows })
+		if got := c.effectiveMode(junk, db, Target{}, Shadow); got != Shadow {
+			t.Fatalf("junk host %d: mode = %s", i, got)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.hostMisses) > maxHostMisses {
+		t.Fatalf("miss map=%d, cap %d", len(c.hostMisses), maxHostMisses)
+	}
+	if len(c.hosts) != 1 || c.hosts[hostKey{db: db, key: "later.example.test"}].target != created {
+		t.Fatalf("unknown hosts changed the known hosts: %+v", c.hosts)
+	}
+	if len(c.modes) != modesBefore {
+		t.Fatalf("unknown hosts changed the mode cache: %d, was %d", len(c.modes), modesBefore)
+	}
+}
