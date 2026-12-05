@@ -23,6 +23,16 @@ func managedCLIAuthRouting(managed bool, issuer http.Handler) mux.MiddlewareFunc
 				next.ServeHTTP(w, r)
 				return
 			}
+			if r.URL.Path == oauthMetadataPath {
+				// Browser (PKCE) login cannot complete on an instance host.
+				// The cloud issuer identifies the browser by the cloud sign-in
+				// cookie, which is scoped to the cloud app host and never sent
+				// here, so /oauth/authorize can only send the browser back to
+				// sign-in. Without metadata the CLI uses device login, which
+				// is approved on the cloud app where that cookie is present.
+				http.NotFound(w, r)
+				return
+			}
 			if issuer == nil {
 				http.Error(w, "CLI authorization service unavailable", http.StatusServiceUnavailable)
 				return
@@ -56,9 +66,11 @@ func managedCLIAuthRouting(managed bool, issuer http.Handler) mux.MiddlewareFunc
 	}
 }
 
+const oauthMetadataPath = "/.well-known/oauth-authorization-server"
+
 func isCLIAuthRoute(path string) bool {
 	switch path {
-	case "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/token", "/oauth/revoke",
+	case oauthMetadataPath, "/oauth/authorize", "/oauth/token", "/oauth/revoke",
 		"/everstack.auth.v1.AuthService/CreateDeviceAuthorization",
 		"/everstack.auth.v1.AuthService/ExchangeDeviceCode",
 		"/everstack.auth.v1.AuthService/ApproveDeviceAuthorization",
