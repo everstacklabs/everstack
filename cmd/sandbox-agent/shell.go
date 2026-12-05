@@ -217,7 +217,19 @@ func runShellSession(params shellOpenParams, ack func(*shellOpenResponse, error)
 	// JSON decoder's leftover whitespace bytes are prepended so we
 	// don't lose them. For WS, r is a frame-buffering wrapper around
 	// the websocket.Conn. shellframe.ReadFrame doesn't care which.
-	readErr := pumpInputFrames(r, ptmx, attachCmd.Process)
+	//
+	// The input pump only notices a dead PTY on its next write, so on its
+	// own it would hold the exit frame back until the user typed again and
+	// leave the host waiting on a shell that is gone. Whichever finishes
+	// first ends the attachment; a still-blocked input pump returns when the
+	// host closes the connection after the exit frame.
+	inputDone := make(chan error, 1)
+	go func() { inputDone <- pumpInputFrames(r, ptmx, attachCmd.Process) }()
+	var readErr error
+	select {
+	case readErr = <-inputDone:
+	case <-pumpDone:
+	}
 
 	// At this point either the host closed (readErr != nil), or the
 	// attach client exited (pumpDone closed because PTY hit EOF).
