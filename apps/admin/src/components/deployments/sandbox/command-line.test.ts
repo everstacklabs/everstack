@@ -9,10 +9,13 @@ import {
   draftName,
   draftSearch,
   draftTemplate,
+  goParts,
   lineText,
   memoryChoices,
   nodeParts,
+  pythonParts,
   type SandboxDraft,
+  type LinePart,
 } from './command-line'
 
 const templates = [
@@ -96,6 +99,33 @@ describe('the line', () => {
     expect(text).toContain('template_id: "tpl_ubuntu"')
     expect(text).toContain('cpu_limit: 1, memory_mb: 1024')
     expect(text).toContain('network_mode: "deny"')
+  })
+
+  it('is the Python call with the SDK field names', () => {
+    const text = lineText(pythonParts({ ...draft, network: 'deny' }, { fixedSizes: false, templateId: 'tpl_ubuntu' }))
+    expect(text).toContain('from everstack import Everstack')
+    expect(text).toContain('client.agents.sandboxes.create(')
+    expect(text).toContain('template_id="tpl_ubuntu"')
+    expect(text).toContain('cpu_limit=1, memory_mb=1024')
+    expect(text).toContain('network_mode="deny"')
+  })
+
+  it('is the Go call with the request field names', () => {
+    const text = lineText(goParts({ ...draft, network: 'deny' }, { fixedSizes: false, templateId: 'tpl_ubuntu' }))
+    expect(text).toContain('everstack.NewClient(os.Getenv("EVERSTACK_API_KEY"))')
+    expect(text).toContain('client.Agents.Sandboxes.Create(context.Background(), map[string]any{')
+    expect(text).toContain('"template_id": "tpl_ubuntu"')
+    expect(text).toContain('"cpu_limit": 1, "memory_mb": 1024')
+    expect(text).toContain('"network_mode": "deny"')
+  })
+
+  it('offers the same values to change in every language', () => {
+    const fields = (parts: LinePart[]) => parts.flatMap((part) => (part.field ? [part.field] : []))
+    const opts = { fixedSizes: true, templateId: 'tpl_ubuntu' }
+    const cli = fields(cliParts(draft, { fixedSizes: true }))
+    expect(fields(nodeParts(draft, opts))).toEqual(cli)
+    expect(fields(pythonParts(draft, opts))).toEqual(cli)
+    expect(fields(goParts(draft, opts))).toEqual(cli)
   })
 })
 

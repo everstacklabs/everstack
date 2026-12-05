@@ -23,13 +23,16 @@ import {
   draftSearch,
   draftTemplate,
   DRAFT_AUTO_STOP_MINUTES,
+  goParts,
   lineText,
   memoryChoices,
   nodeParts,
+  pythonParts,
   type DraftField,
   type DraftSearch,
   type LinePart,
 } from './command-line'
+import { useLineColors, type LineLang } from './line-colors'
 import { idleWords, memoryWords, networkWords, specWords, templateIncludes } from './sandbox-model'
 import { useSandboxDraftOptions } from './use-sandbox-draft'
 
@@ -43,7 +46,40 @@ const {
   TabsTrigger,
 } = ui
 
-type Lang = 'cli' | 'node'
+const LANGS: { value: LineLang; label: string }[] = [
+  { value: 'cli', label: 'evs CLI' },
+  { value: 'node', label: 'Node' },
+  { value: 'python', label: 'Python' },
+  { value: 'go', label: 'Go' },
+]
+
+/**
+ * `text` in its colours, starting `start` characters into the line. Words
+ * never break inside themselves when the command wraps (a flag would break at
+ * its own hyphens otherwise); within a word, each run of one colour is a span.
+ */
+function painted(text: string, start: number, colors: (string | undefined)[] | null): ReactNode {
+  let offset = start
+  return text.split(/(\s+)/).map((word, at) => {
+    const from = offset
+    offset += word.length
+    if (!/\S/.test(word)) return word
+    if (!colors) return <span key={at} className="whitespace-nowrap">{word}</span>
+    const runs: ReactNode[] = []
+    let runStart = 0
+    for (let i = 1; i <= word.length; i += 1) {
+      if (i === word.length || colors[from + i] !== colors[from + runStart]) {
+        runs.push(
+          <span key={runStart} style={{ color: colors[from + runStart] }}>
+            {word.slice(runStart, i)}
+          </span>,
+        )
+        runStart = i
+      }
+    }
+    return <span key={at} className="whitespace-nowrap">{runs}</span>
+  })
+}
 
 /** A value in the line that opens its choices when pressed. */
 const TOKEN =
@@ -64,7 +100,7 @@ function Token({
 }: {
   /** What the value is, for assistive tech: "Image". */
   name: string
-  text: string
+  text: ReactNode
   value: string
   choices: Choice[]
   onChange: (value: string) => void
@@ -133,15 +169,27 @@ export function EmptyStart() {
   const canCreate = can('resource:create')
   const options = useSandboxDraftOptions()
   const [search, setSearch] = useState<DraftSearch>({})
-  const [lang, setLang] = useState<Lang>('cli')
+  const [lang, setLang] = useState<LineLang>('cli')
   const draft = useMemo(() => draftFrom(search, options.templates, options.limits), [search, options.templates, options.limits])
   const template = draftTemplate(draft, options.templates)
   const { fixedSizes, limits } = options
 
+  const sdk = { fixedSizes, templateId: template?.id ?? `tpl_${draft.template}` }
   const parts: LinePart[] =
     lang === 'cli'
       ? cliParts(draft, { fixedSizes, machineClass: options.machineClass || undefined })
-      : nodeParts(draft, { fixedSizes, templateId: template?.id ?? `tpl_${draft.template}` })
+      : lang === 'node'
+        ? nodeParts(draft, sdk)
+        : lang === 'python'
+          ? pythonParts(draft, sdk)
+          : goParts(draft, sdk)
+  const colors = useLineColors(lineText(parts), lang)
+  let offset = 0
+  const starts = parts.map((part) => {
+    const start = offset
+    offset += part.text.length
+    return start
+  })
   const copy = () => {
     void navigator.clipboard
       .writeText(lineText(parts))
@@ -158,13 +206,13 @@ export function EmptyStart() {
   // An example only: the start page picks the real name when it opens.
   const exampleName = useMemo(() => draftName([]), [])
 
-  const token = (part: LinePart, field: DraftField) => {
+  const token = (field: DraftField, text: ReactNode) => {
     switch (field) {
       case 'template':
         return (
           <Token
             name="Image"
-            text={part.text}
+            text={text}
             value={draft.template}
             onChange={(value) => change({ template: value })}
             choices={options.templates.map((item) => ({ value: item.slug, label: item.name, meta: templateIncludes(item.slug) }))}
@@ -174,7 +222,7 @@ export function EmptyStart() {
         return (
           <Token
             name="Size"
-            text={part.text}
+            text={text}
             value={size?.id ?? ''}
             onChange={(value) => {
               const picked = limits.sizes.find((item) => item.id === value)
@@ -187,7 +235,7 @@ export function EmptyStart() {
         return (
           <Token
             name="CPU"
-            text={part.text}
+            text={text}
             value={String(draft.cpu)}
             onChange={(value) => change({ cpu: Number(value) })}
             choices={cpuChoices(limits).map((cpu) => ({ value: String(cpu), label: `${cpu} vCPU` }))}
@@ -197,7 +245,7 @@ export function EmptyStart() {
         return (
           <Token
             name="Memory"
-            text={part.text}
+            text={text}
             value={String(draft.memoryMb)}
             onChange={(value) => change({ memory: Number(value) })}
             choices={memoryChoices(limits).map((mb) => ({ value: String(mb), label: memoryWords(mb) }))}
@@ -207,7 +255,7 @@ export function EmptyStart() {
         return (
           <Token
             name="Network"
-            text={part.text}
+            text={text}
             value={draft.network}
             onChange={(value) => change({ network: value })}
             choices={[
@@ -230,10 +278,13 @@ export function EmptyStart() {
 
         <div className="mt-8 rounded-lg border border-[var(--es-edge-strong)] bg-[var(--es-control-bg)]">
           <div className="flex items-center justify-between gap-2 border-b border-[var(--es-edge)] px-2 py-1.5">
-            <Tabs value={lang} onValueChange={(value) => setLang(value as Lang)}>
+            <Tabs value={lang} onValueChange={(value) => setLang(value as LineLang)}>
               <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="cli">evs CLI</TabsTrigger>
-                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="node">Node SDK</TabsTrigger>
+                {LANGS.map((item) => (
+                  <TabsTrigger key={item.value} className={SEGMENTED_TRIGGER_CLASS} value={item.value}>
+                    {item.label}
+                  </TabsTrigger>
+                ))}
               </SlidingTabsList>
             </Tabs>
             <QuietIconButton label={lang === 'cli' ? 'Copy command' : 'Copy code'} icon={<Copy aria-hidden className="size-3.5" />} onClick={copy} />
@@ -242,27 +293,14 @@ export function EmptyStart() {
           <div
             className={cn(
               'px-5 py-5 font-mono text-[15px] leading-7 text-brand-main-100',
-              lang === 'cli' ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto whitespace-pre',
+              lang === 'cli' ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto whitespace-pre [tab-size:4]',
             )}
           >
             {lang === 'cli' && <span aria-hidden className="mr-2 select-none text-brand-main-450">$</span>}
-            {parts.map((part, index) =>
-              part.field ? (
-                <span key={index}>{token(part, part.field)}</span>
-              ) : lang === 'cli' ? (
-                // A flag never breaks at its own hyphens when the command wraps.
-                <span key={index}>
-                  {part.text.split(/(\s+)/).map((word, at) =>
-                    /\S/.test(word) ? (
-                      // Flags read quieter than the command and the values the person picks.
-                      <span key={at} className={cn('whitespace-nowrap', word.startsWith('--') && 'text-brand-main-450')}>{word}</span>
-                    ) : word,
-                  )}
-                </span>
-              ) : (
-                <span key={index}>{part.text}</span>
-              ),
-            )}
+            {parts.map((part, index) => {
+              const text = painted(part.text, starts[index], colors)
+              return <span key={index}>{part.field ? token(part.field, text) : text}</span>
+            })}
           </div>
         </div>
 

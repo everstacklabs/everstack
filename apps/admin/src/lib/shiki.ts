@@ -74,3 +74,26 @@ export async function highlightCode(
     return null
   }
 }
+
+/**
+ * The colour of each character of `code`, for callers that draw their own
+ * spans (a line whose values are buttons, say) but want the same colours as
+ * every other code block. Null on failure, so the caller keeps plain text.
+ */
+export async function highlightColors(
+  code: string,
+  language: string,
+): Promise<(string | undefined)[] | null> {
+  try {
+    const highlighter = await getHighlighter()
+    const lang = await ensureLanguage(highlighter, language)
+    const { tokens } = highlighter.codeToTokens(code, { lang: lang as BundledLanguage, theme: SHIKI_THEME })
+    const colors = new Array<string | undefined>(code.length).fill(undefined)
+    for (const line of tokens) {
+      for (const token of line) colors.fill(token.color, token.offset, token.offset + token.content.length)
+    }
+    return colors
+  } catch {
+    return null
+  }
+}
