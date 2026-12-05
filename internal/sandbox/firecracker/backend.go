@@ -793,8 +793,8 @@ func (b *FirecrackerBackend) UpdateInstanceWorkDir(id, newWorkDir string) {
 // protocol. The returned ShellSession exposes the bytes pipe and a
 // working Resize callback that forwards TIOCSWINSZ to the guest.
 //
-// cmd is currently ignored — the guest always runs `bash -l` inside
-// the tmux session as the sandbox user. Per-command exec lives on
+// cmd is currently ignored — the guest agent runs the sandbox user's
+// login shell (passwd shell, else zsh, bash, sh) inside the tmux session. Per-command exec lives on
 // backend.Exec(); this path is exclusively for interactive sessions.
 func (b *FirecrackerBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
 	return b.ShellWithSession(ctx, id, "", cmd)

@@ -2,7 +2,6 @@
 package docker
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -839,24 +838,13 @@ func (b *DockerBackend) buildImage(ctx context.Context, imageName string) error 
 	logger.WithFields("image", imageName).
 		Info("docker_sandbox: building image from embedded Dockerfile (this may take a few minutes)")
 
-	// Create tar build context with embedded Dockerfile
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{
-		Name: "Dockerfile",
-		Mode: 0644,
-		Size: int64(len(EmbeddedDockerfile)),
-	}); err != nil {
+	// Tar build context: the embedded Dockerfile plus the files it COPYs.
+	buf, err := buildContextTar()
+	if err != nil {
 		return fmt.Errorf("failed to create build context: %w", err)
 	}
-	if _, err := tw.Write(EmbeddedDockerfile); err != nil {
-		return fmt.Errorf("failed to write Dockerfile to build context: %w", err)
-	}
-	if err := tw.Close(); err != nil {
-		return fmt.Errorf("failed to close build context: %w", err)
-	}
 
-	resp, err := b.client.ImageBuild(ctx, &buf, build.ImageBuildOptions{
+	resp, err := b.client.ImageBuild(ctx, buf, build.ImageBuildOptions{
 		Dockerfile:  "Dockerfile",
 		Tags:        []string{imageName},
 		Remove:      true,
@@ -1051,12 +1039,15 @@ func (c *shellConn) Close() error                { return c.closer.Close() }
 // Shell opens an interactive TTY shell session inside the container.
 func (b *DockerBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
 	if len(cmd) == 0 {
-		cmd = []string{"/bin/sh"}
+		cmd = sandbox.InteractiveShellCommand()
 	}
 
+	// No PS1 here: the image's shell config (/etc/everstack/shell.*) owns
+	// the prompt. An injected one with unwrapped colour codes made the
+	// line editor miscount its width, so backspace ate into the prompt.
 	execConfig := container.ExecOptions{
 		Cmd:          cmd,
-		Env:          []string{"TERM=xterm-256color", "PS1=\033[1;32m$(id -un)@$(hostname)\033[0m:\033[1;34m$PWD\033[0m$ "},
+		Env:          []string{"TERM=xterm-256color"},
 		Tty:          true,
 		AttachStdin:  true,
 		AttachStdout: true,
@@ -1784,8 +1775,9 @@ func (b *DockerBackend) DetectListeningPorts(ctx context.Context, id string) ([]
 	ssCtx, ssCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer ssCancel()
 	ssResult, err := b.Exec(ssCtx, id, sandbox.ExecRequest{
-		Command: []string{"ss", "-tlnp"},
-		Timeout: 5 * time.Second,
+		Command:   []string{"ss", "-tlnp"},
+		Timeout:   5 * time.Second,
+		SilentLog: true, // port polling from the console; not user activity
 	})
 	if err == nil && ssResult.ExitCode == 0 && ssResult.Stdout != "" {
 		return sandbox.ParseListeningSockets(ssResult.Stdout), nil

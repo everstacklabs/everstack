@@ -5,7 +5,7 @@ import { useSandboxStatsStream } from '@/hooks/deployments/use-sandbox'
 import { type SandboxInstance } from '@/server/sandbox'
 import { cn } from '@/lib/utils'
 import { CONSOLE_META, CONSOLE_SECONDARY } from './console-panel'
-import { useDetectedPorts } from './ports-tab'
+import { isLocalOnly, useDetectedPorts } from './ports-tab'
 import { ShellIdleWarning } from './shell-idle-warning'
 import { autoStopMinutes, costWords, idleWords, keptByAgent, phaseLabel, sandboxPhase } from './sandbox-model'
 import { useSandboxBilled } from './use-sandbox-billed'
@@ -68,7 +68,10 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShel
   const { latestStats, stats, start, stop } = useSandboxStatsStream(instance.sessionId)
   useEffect(() => { start(); return stop }, [start, stop])
   const { data: detected } = useDetectedPorts(instance.sessionId)
-  const port = detected?.find(item => item.port > 0 && item.protocol?.toLowerCase() !== 'udp')?.port
+  const listening = detected?.filter(item => item.port > 0 && item.protocol?.toLowerCase() !== 'udp') ?? []
+  const port = listening.find(item => !isLocalOnly(item.address))?.port
+  // A server bound to localhost can't be previewed; say so instead of offering a link that fails.
+  const localPort = port ? undefined : listening.find(item => isLocalOnly(item.address))?.port
   const billed = useSandboxBilled()
   const cost = billed ? costWords(instance.currentComputeCostUsd) : ''
   // A shell cut off with its sandbox says what the sandbox is doing, in the
@@ -124,7 +127,12 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShel
             )}
           </span>
         )}
-        {port && cost && <Sep />}
+        {localPort && (
+          <span title="Only the sandbox can reach it. Start the server on 0.0.0.0 (for example --host 0.0.0.0) to preview it.">
+            {localPort} is listening on localhost only
+          </span>
+        )}
+        {(port || localPort) && cost && <Sep />}
         {cost && <span><span className={CONSOLE_SECONDARY}>{cost}</span> since it started</span>}
       </span>
     </footer>

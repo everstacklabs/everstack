@@ -19,16 +19,20 @@ import {
   cliParts,
   cpuChoices,
   draftFrom,
+  draftName,
   draftSearch,
   draftTemplate,
   DRAFT_AUTO_STOP_MINUTES,
+  goParts,
   lineText,
   memoryChoices,
   nodeParts,
+  pythonParts,
   type DraftField,
   type DraftSearch,
   type LinePart,
 } from './command-line'
+import { useLineColors, type LineLang } from './line-colors'
 import { idleWords, memoryWords, networkWords, specWords, templateIncludes } from './sandbox-model'
 import { useSandboxDraftOptions } from './use-sandbox-draft'
 
@@ -42,7 +46,40 @@ const {
   TabsTrigger,
 } = ui
 
-type Lang = 'cli' | 'node'
+const LANGS: { value: LineLang; label: string }[] = [
+  { value: 'cli', label: 'evs CLI' },
+  { value: 'node', label: 'Node' },
+  { value: 'python', label: 'Python' },
+  { value: 'go', label: 'Go' },
+]
+
+/**
+ * `text` in its colours, starting `start` characters into the line. Words
+ * never break inside themselves when the command wraps (a flag would break at
+ * its own hyphens otherwise); within a word, each run of one colour is a span.
+ */
+function painted(text: string, start: number, colors: (string | undefined)[] | null): ReactNode {
+  let offset = start
+  return text.split(/(\s+)/).map((word, at) => {
+    const from = offset
+    offset += word.length
+    if (!/\S/.test(word)) return word
+    if (!colors) return <span key={at} className="whitespace-nowrap">{word}</span>
+    const runs: ReactNode[] = []
+    let runStart = 0
+    for (let i = 1; i <= word.length; i += 1) {
+      if (i === word.length || colors[from + i] !== colors[from + runStart]) {
+        runs.push(
+          <span key={runStart} style={{ color: colors[from + runStart] }}>
+            {word.slice(runStart, i)}
+          </span>,
+        )
+        runStart = i
+      }
+    }
+    return <span key={at} className="whitespace-nowrap">{runs}</span>
+  })
+}
 
 /** A value in the line that opens its choices when pressed. */
 const TOKEN =
@@ -63,7 +100,7 @@ function Token({
 }: {
   /** What the value is, for assistive tech: "Image". */
   name: string
-  text: string
+  text: ReactNode
   value: string
   choices: Choice[]
   onChange: (value: string) => void
@@ -91,7 +128,7 @@ function Token({
 
 function After({ term, children }: { term: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-3 border-b border-[var(--es-edge)] py-2.5 text-sm">
+    <div className="grid grid-cols-[4rem_minmax(0,1fr)] gap-3 text-sm leading-6">
       <dt className="text-brand-main-450">{term}</dt>
       <dd className="text-brand-main-200">{children}</dd>
     </div>
@@ -132,15 +169,27 @@ export function EmptyStart() {
   const canCreate = can('resource:create')
   const options = useSandboxDraftOptions()
   const [search, setSearch] = useState<DraftSearch>({})
-  const [lang, setLang] = useState<Lang>('cli')
+  const [lang, setLang] = useState<LineLang>('cli')
   const draft = useMemo(() => draftFrom(search, options.templates, options.limits), [search, options.templates, options.limits])
   const template = draftTemplate(draft, options.templates)
   const { fixedSizes, limits } = options
 
+  const sdk = { fixedSizes, templateId: template?.id ?? `tpl_${draft.template}` }
   const parts: LinePart[] =
     lang === 'cli'
       ? cliParts(draft, { fixedSizes, machineClass: options.machineClass || undefined })
-      : nodeParts(draft, { fixedSizes, templateId: template?.id ?? `tpl_${draft.template}` })
+      : lang === 'node'
+        ? nodeParts(draft, sdk)
+        : lang === 'python'
+          ? pythonParts(draft, sdk)
+          : goParts(draft, sdk)
+  const colors = useLineColors(lineText(parts), lang)
+  let offset = 0
+  const starts = parts.map((part) => {
+    const start = offset
+    offset += part.text.length
+    return start
+  })
   const copy = () => {
     void navigator.clipboard
       .writeText(lineText(parts))
@@ -154,14 +203,16 @@ export function EmptyStart() {
   const diskMb = size?.diskMb ?? template?.diskMb
   const network = networkWords(draft.network)
   const includes = templateIncludes(draft.template)
+  // An example only: the start page picks the real name when it opens.
+  const exampleName = useMemo(() => draftName([]), [])
 
-  const token = (part: LinePart, field: DraftField) => {
+  const token = (field: DraftField, text: ReactNode) => {
     switch (field) {
       case 'template':
         return (
           <Token
             name="Image"
-            text={part.text}
+            text={text}
             value={draft.template}
             onChange={(value) => change({ template: value })}
             choices={options.templates.map((item) => ({ value: item.slug, label: item.name, meta: templateIncludes(item.slug) }))}
@@ -171,7 +222,7 @@ export function EmptyStart() {
         return (
           <Token
             name="Size"
-            text={part.text}
+            text={text}
             value={size?.id ?? ''}
             onChange={(value) => {
               const picked = limits.sizes.find((item) => item.id === value)
@@ -184,7 +235,7 @@ export function EmptyStart() {
         return (
           <Token
             name="CPU"
-            text={part.text}
+            text={text}
             value={String(draft.cpu)}
             onChange={(value) => change({ cpu: Number(value) })}
             choices={cpuChoices(limits).map((cpu) => ({ value: String(cpu), label: `${cpu} vCPU` }))}
@@ -194,7 +245,7 @@ export function EmptyStart() {
         return (
           <Token
             name="Memory"
-            text={part.text}
+            text={text}
             value={String(draft.memoryMb)}
             onChange={(value) => change({ memory: Number(value) })}
             choices={memoryChoices(limits).map((mb) => ({ value: String(mb), label: memoryWords(mb) }))}
@@ -204,7 +255,7 @@ export function EmptyStart() {
         return (
           <Token
             name="Network"
-            text={part.text}
+            text={text}
             value={draft.network}
             onChange={(value) => change({ network: value })}
             choices={[
@@ -218,19 +269,22 @@ export function EmptyStart() {
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
-      <div className="max-w-3xl px-6 py-10 sm:px-14 sm:py-14">
-        <h1 className="font-head text-xl font-semibold text-brand-main-50">Start a sandbox</h1>
-        <p className="mt-1.5 text-base text-brand-main-400">
-          A private Linux machine with its own files, shells and network rules. Change any underlined value, then start
-          it here or run the same line anywhere.
+      <div className="max-w-[58rem] px-6 py-10 sm:px-14 sm:py-16">
+        <h1 className="font-head text-2xl font-semibold tracking-tight text-brand-main-50">Start a sandbox</h1>
+        <p className="mt-2 max-w-[34rem] text-base leading-7 text-brand-main-400">
+          A private Linux machine with its own files, network rules and shells that keep running when you close the tab.
+          Change any underlined value, then start it here or run the same line anywhere.
         </p>
 
         <div className="mt-8 rounded-lg border border-[var(--es-edge-strong)] bg-[var(--es-control-bg)]">
           <div className="flex items-center justify-between gap-2 border-b border-[var(--es-edge)] px-2 py-1.5">
-            <Tabs value={lang} onValueChange={(value) => setLang(value as Lang)}>
+            <Tabs value={lang} onValueChange={(value) => setLang(value as LineLang)}>
               <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="cli">evs CLI</TabsTrigger>
-                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="node">Node SDK</TabsTrigger>
+                {LANGS.map((item) => (
+                  <TabsTrigger key={item.value} className={SEGMENTED_TRIGGER_CLASS} value={item.value}>
+                    {item.label}
+                  </TabsTrigger>
+                ))}
               </SlidingTabsList>
             </Tabs>
             <QuietIconButton label={lang === 'cli' ? 'Copy command' : 'Copy code'} icon={<Copy aria-hidden className="size-3.5" />} onClick={copy} />
@@ -238,25 +292,15 @@ export function EmptyStart() {
           {/* The command wraps so every value stays in reach; the code keeps its own lines. */}
           <div
             className={cn(
-              'px-4 py-3.5 font-mono text-sm leading-6 text-brand-main-300',
-              lang === 'cli' ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto whitespace-pre',
+              'px-5 py-5 font-mono text-[15px] leading-7 text-brand-main-100',
+              lang === 'cli' ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto whitespace-pre [tab-size:4]',
             )}
           >
             {lang === 'cli' && <span aria-hidden className="mr-2 select-none text-brand-main-450">$</span>}
-            {parts.map((part, index) =>
-              part.field ? (
-                <span key={index}>{token(part, part.field)}</span>
-              ) : lang === 'cli' ? (
-                // A flag never breaks at its own hyphens when the command wraps.
-                <span key={index}>
-                  {part.text.split(/(\s+)/).map((word, at) =>
-                    /\S/.test(word) ? <span key={at} className="whitespace-nowrap">{word}</span> : word,
-                  )}
-                </span>
-              ) : (
-                <span key={index}>{part.text}</span>
-              ),
-            )}
+            {parts.map((part, index) => {
+              const text = painted(part.text, starts[index], colors)
+              return <span key={index}>{part.field ? token(part.field, text) : text}</span>
+            })}
           </div>
         </div>
 
@@ -274,7 +318,8 @@ export function EmptyStart() {
               {diskMb ? `, ${memoryWords(diskMb)} disk` : ''}.
             </>
           )}{' '}
-          <b className="font-medium text-brand-main-100">{network.title}.</b>
+          <b className="font-medium text-brand-main-100">{network.title}.</b>{' '}
+          Named for you, like <span className="font-mono text-brand-main-200">{exampleName}</span>.
         </p>
 
         <div className={cn('mt-6 flex flex-wrap items-center gap-2', permissionsLoading && 'invisible')}>
@@ -288,21 +333,33 @@ export function EmptyStart() {
               Your role here can look at sandboxes but not start one. An owner or admin of this organization can.
             </span>
           )}
-          <Button variant="ghost" onClick={copy}>
+          <Button variant="transparent" className="text-brand-main-300" onClick={copy}>
             <Copy aria-hidden className="size-3.5" />
             Copy
           </Button>
+          {canCreate && (
+            <Button
+              variant="transparent"
+              className="text-brand-main-400"
+              title="A custom image, a git repository, environment variables or host rules"
+              onClick={() => void navigate({ to: '/deployments/sandboxes/new', search: { advanced: true } })}
+            >
+              More options
+            </Button>
+          )}
         </div>
 
-        <dl className="mt-10 border-t border-[var(--es-edge)]">
-          <After term="Shell">Opens on this page as soon as the machine is up, next to its files.</After>
+        <dl className="mt-12 grid gap-x-12 gap-y-5 border-t border-[var(--es-edge)] pt-7 sm:grid-cols-2">
+          <After term="Shell">Opens on this page. Close the tab and it keeps running; come back and it resumes.</After>
           <After term="Files">
             <Mono>/workspace</Mono> is kept when it stops and comes back when it starts.
           </After>
           <After term="Stops">
-            After {idleWords(DRAFT_AUTO_STOP_MINUTES)} idle. Start it again from here or with <Mono>evs sandbox revive</Mono>.
+            After {idleWords(DRAFT_AUTO_STOP_MINUTES)} idle, your plan's default. Start it again from here or the CLI.
           </After>
-          <After term="SSH">The command for your own terminal is under its Settings once it has started.</After>
+          <After term="SSH">
+            <Mono>{`evs sandbox ssh ${exampleName}`}</Mono> from your own terminal.
+          </After>
         </dl>
 
         <AgentsLine />

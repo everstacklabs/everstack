@@ -29,6 +29,9 @@ func ParseListeningSockets(output string) []ListeningPort {
 		if err != nil || portNum == 0 {
 			continue
 		}
+		if isResolverStub(addr) {
+			continue
+		}
 
 		protocol := "tcp"
 		if strings.HasPrefix(addr, "[") || addr == "::" || addr == "::1" {
@@ -88,4 +91,13 @@ func parseSSUsers(s string) (process string, pid int) {
 		pid, _ = strconv.Atoi(rest[:end])
 	}
 	return
+}
+
+// isResolverStub reports whether addr is systemd-resolved's DNS stub
+// (127.0.0.53, or 127.0.0.54 in proxy mode), shown by ss as e.g.
+// "127.0.0.53%lo". It is part of the guest OS, not something the user
+// started, and only listens on loopback, so it can never be previewed.
+func isResolverStub(addr string) bool {
+	host, _, _ := strings.Cut(addr, "%")
+	return host == "127.0.0.53" || host == "127.0.0.54"
 }

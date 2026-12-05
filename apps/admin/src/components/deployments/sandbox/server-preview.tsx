@@ -7,7 +7,7 @@ import { replayBlock } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import { getSandboxPreviewUrl, type SandboxInstance } from '@/server/sandbox'
 import { CONSOLE_META, CONSOLE_SECONDARY, ConsolePanelHeader } from './console-panel'
-import { useDetectedPorts, useExposePort, useSandboxPorts } from './ports-tab'
+import { isLocalOnly, useDetectedPorts, useExposePort, useSandboxPorts } from './ports-tab'
 
 const { Button, Input, Tooltip, TooltipProvider } = ui
 
@@ -26,7 +26,10 @@ export function ServerPreview({ instance, initialPort, onClose }: { instance: Sa
   const expose = useExposePort(instance.sessionId)
 
   const exposedPorts = (exposed.data ?? []).filter((p) => isTcp(p.protocol)).map((p) => p.port)
-  const listening = (detected ?? []).filter((p) => p.port > 0 && isTcp(p.protocol))
+  const tcp = (detected ?? []).filter((p) => p.port > 0 && isTcp(p.protocol))
+  // Only listeners reachable from outside the sandbox can be previewed.
+  const listening = tcp.filter((p) => !isLocalOnly(p.address))
+  const localOnly = tcp.find((p) => isLocalOnly(p.address))
   const ports = [...new Set([...listening.map((p) => p.port), ...exposedPorts])].sort((a, b) => a - b)
 
   const open = useMutation({
@@ -121,7 +124,12 @@ export function ServerPreview({ instance, initialPort, onClose }: { instance: Sa
             </div>
           </form>
 
-          {ports.length === 0 ? (
+          {ports.length === 0 && localOnly ? (
+            <p className={cn('text-[13px] leading-5', CONSOLE_SECONDARY)}>
+              Port {localOnly.port} is listening on localhost only, so the preview can't reach it. Restart it on all interfaces, for example with{' '}
+              <code className="rounded-sm bg-[var(--es-hover)] px-1 py-0.5 font-mono text-xs text-brand-main-50">--host 0.0.0.0</code>.
+            </p>
+          ) : ports.length === 0 ? (
             <p className={cn('text-[13px] leading-5', CONSOLE_SECONDARY)}>
               Nothing is listening yet. Start a server in the shell, for example{' '}
               <code className="rounded-sm bg-[var(--es-hover)] px-1 py-0.5 font-mono text-xs text-brand-main-50">python3 -m http.server 8000</code>, and its port shows up here.

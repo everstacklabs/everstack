@@ -43,8 +43,10 @@ type shellOpenParams struct {
 	// Extra env vars. Merged on top of the inherited environment.
 	// Only applied on session creation.
 	Env map[string]string `json:"env"`
-	// Shell binary. Defaults to /bin/bash (login shell). Override is here
-	// for future flexibility; the host doesn't currently set it.
+	// Shell binary, run as a login shell. Empty → the sandbox user's
+	// passwd shell, falling back to zsh, bash, then sh (see
+	// resolveLoginShell). Override is here for future flexibility; the
+	// host doesn't currently set it.
 	Shell string `json:"shell"`
 }
 
@@ -315,13 +317,16 @@ func buildTmuxAttachCommand(sessionID string) (*exec.Cmd, error) {
 	tmuxArgs := []string{"-u", "-S", tmuxSocketPath, "attach-session", "-t", sessionID}
 	cmd := exec.Command("tmux", tmuxArgs...)
 
-	cred, home, _ := resolveSandboxUserCred()
+	cred, home, shell := resolveSandboxUserCred()
 	cmd.Env = append(os.Environ(),
 		// TERM=xterm-256color is what every modern terminal expects;
 		// without it tools like less and vim fall back to dumb mode and
 		// look broken.
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
+		// A tmux server this client happens to start takes its
+		// default-shell from SHELL; keep it on the console shell.
+		"SHELL="+shell,
 	)
 	if home != "" {
 		cmd.Env = append(cmd.Env,

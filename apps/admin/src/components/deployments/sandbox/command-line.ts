@@ -1,7 +1,7 @@
 /**
  * A sandbox that does not exist yet: the few values that decide what it will
- * be, and the two ways of asking for it in writing (the evs CLI line and the
- * Node SDK call). The empty state shows the line as its form; the draft page
+ * be, and the ways of asking for it in writing (the evs CLI line and the
+ * Node, Python and Go SDK calls). The empty state shows the line as its form; the draft page
  * turns the same values into the create request.
  *
  * Pure functions only, so the line on screen, the line that is copied and the
@@ -154,6 +154,45 @@ export function nodeParts(draft: SandboxDraft, opts: { fixedSizes: boolean; temp
     { text: ',\n  network_mode: ' },
     { text: JSON.stringify(draft.network), field: 'network' },
     { text: ',\n});' },
+  ]
+}
+
+export function pythonParts(draft: SandboxDraft, opts: { fixedSizes: boolean; templateId: string }): LinePart[] {
+  return [
+    { text: 'from everstack import Everstack\n\nclient = Everstack()\nsandbox = client.agents.sandboxes.create(\n    template_id=' },
+    { text: JSON.stringify(opts.templateId), field: 'template' },
+    { text: ',\n    ' },
+    ...sizeParts(
+      { text: `cpu_limit=${draft.cpu}`, field: 'cpu' },
+      { text: `memory_mb=${draft.memoryMb}`, field: 'memory' },
+      ', ',
+      opts.fixedSizes,
+    ),
+    { text: ',\n    network_mode=' },
+    { text: JSON.stringify(draft.network), field: 'network' },
+    { text: ',\n)' },
+  ]
+}
+
+export function goParts(draft: SandboxDraft, opts: { fixedSizes: boolean; templateId: string }): LinePart[] {
+  return [
+    {
+      text:
+        'import everstack "github.com/everstacklabs/everstack/packages/sdks/everstack-go"\n\n' +
+        'client := everstack.NewClient(os.Getenv("EVERSTACK_API_KEY"))\n' +
+        'sandbox, err := client.Agents.Sandboxes.Create(context.Background(), map[string]any{\n\t"template_id": ',
+    },
+    { text: JSON.stringify(opts.templateId), field: 'template' },
+    { text: ',\n\t' },
+    ...sizeParts(
+      { text: `"cpu_limit": ${draft.cpu}`, field: 'cpu' },
+      { text: `"memory_mb": ${draft.memoryMb}`, field: 'memory' },
+      ', ',
+      opts.fixedSizes,
+    ),
+    { text: ',\n\t"network_mode": ' },
+    { text: JSON.stringify(draft.network), field: 'network' },
+    { text: ',\n})' },
   ]
 }
 

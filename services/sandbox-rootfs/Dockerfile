@@ -55,6 +55,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     sudo \
     openssh-server \
     tmux \
+    zsh \
+    zsh-autosuggestions \
+    zsh-syntax-highlighting \
     docker.io \
     python3 \
     python3-pip \
@@ -177,13 +180,6 @@ RUN install -d -o sandbox -g sandbox -m 0755 /home/sandbox/.npm-global \
 # workflows aligned.
 RUN echo "sandbox" > /etc/hostname
 
-# Bash readline must exclude ANSI escapes when computing the prompt width.
-RUN cat >> /home/sandbox/.bashrc <<'BASHRC'
-if [ "$TERM" != dumb ]; then
-    PS1='\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
-fi
-BASHRC
-
 # Wheel events in tmux's alternate screen scroll the pane's own history.
 COPY <<'TMUX' /etc/tmux.conf
 set -g mouse on
@@ -254,6 +250,18 @@ if [ -n "$BASH_VERSION" ] && [ -z "$__EVERSTACK_AUDIT_INSTALLED" ]; then
     PROMPT_COMMAND="__everstack_audit; ${PROMPT_COMMAND:-:}"
 fi
 BASHRC
+
+# Interactive shell: zsh as the sandbox user's login shell, plus the shared
+# prompt, history, completion and plugin setup. The same script builds the
+# Docker sandbox images (internal/sandbox/docker/Dockerfile.base and
+# infra/images/Dockerfile.base), so every sandbox shell looks the same. The
+# prompt (bash and zsh) lives in /etc/everstack/shell.{bash,zsh}; the zsh
+# side also carries a twin of the audit hook above, and login zsh sources
+# /etc/profile.d like login bash, so the npm-global PATH applies to both.
+# sandbox-agent opens console shells with the user's passwd shell, falling
+# back to zsh, bash, then sh.
+COPY internal/sandbox/docker/common/shell/ /tmp/everstack-shell/
+RUN sh /tmp/everstack-shell/install.sh sandbox && rm -rf /tmp/everstack-shell
 
 COPY <<'EOF' /etc/ssh/sshd_config.d/everstack-sandbox.conf
 PermitRootLogin no

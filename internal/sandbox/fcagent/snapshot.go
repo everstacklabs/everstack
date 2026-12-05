@@ -87,6 +87,15 @@ func (b *FCAgentBackend) Snapshot(ctx context.Context, id string, srcPath string
 	return nil
 }
 
+// snapshotArchiveRoot is where the agent must unpack a Snapshot archive.
+// The agent's Snapshot runs `tar -C / <path>`, so every entry already
+// carries its full path ("workspace/...") and has to be unpacked at "/".
+// Sending destPath itself nested the workspace one level deeper on every
+// stop and wake (/workspace/workspace/...). An archive can therefore only
+// be restored to the path it was taken from, which is what every caller
+// passes as destPath.
+const snapshotArchiveRoot = "/"
+
 // Restore satisfies sandbox.Snapshotter. Reads srcPath from local disk
 // and streams it to the routed agent in 1 MiB chunks. The first frame
 // carries the sandbox_id + dest_path metadata; subsequent frames carry
@@ -112,7 +121,7 @@ func (b *FCAgentBackend) Restore(ctx context.Context, id string, srcPath string,
 	// distinguish "first frame" without a special-case wire format.
 	if err := stream.Send(&fcpb.RestoreChunk{
 		SandboxId: id,
-		DestPath:  destPath,
+		DestPath:  snapshotArchiveRoot,
 	}); err != nil {
 		return fmt.Errorf("restore: send header: %w", err)
 	}

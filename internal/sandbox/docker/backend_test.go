@@ -1,8 +1,11 @@
 package docker
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"testing"
 
 	"github.com/docker/docker/api/types/container"
@@ -132,4 +135,38 @@ func (r *recordingEgressController) Start(_ context.Context, sandboxID string, c
 
 func (r *recordingEgressController) Stop(context.Context, string) error {
 	return nil
+}
+
+// TestBuildContextTar_ShipsShellSetup guards the embedded AutoBuild: the
+// Dockerfile COPYs common/shell/, so the tar context must carry it.
+func TestBuildContextTar_ShipsShellSetup(t *testing.T) {
+	buf, err := buildContextTar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	tr := tar.NewReader(buf)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[h.Name] = true
+	}
+	for _, want := range []string{
+		"Dockerfile",
+		"common/shell/install.sh",
+		"common/shell/shell.zsh",
+		"common/shell/shell.bash",
+	} {
+		if !got[want] {
+			t.Errorf("build context missing %s (have %v)", want, got)
+		}
+	}
+	if !bytes.Contains(EmbeddedDockerfile, []byte("COPY common/shell/")) {
+		t.Error("Dockerfile.base no longer COPYs common/shell/; update this test with it")
+	}
 }

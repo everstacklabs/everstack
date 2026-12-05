@@ -1,11 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useRef, useEffect, useState } from 'react'
+import { useCallback, useMemo, useRef, useEffect, useState } from 'react'
 import { streamLogs } from '@/server/logs'
 import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { LogsConsole } from '@/components/logs/logs-console'
 import { LogsViewControls, rangePhrase } from '@/components/logs/logs-view-controls'
 import { LogTimeline } from '@/components/logs/log-timeline'
 import { LogsSummary } from '@/components/logs/logs-summary'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
 import { z } from 'zod'
@@ -204,10 +206,25 @@ function Logs() {
     // reports the end, so a short first page counts as complete).
     const partial = hasMore && sortedLogs.length >= PAGE_SIZE
 
+    const query = search.query?.trim().toLowerCase() ?? ''
+    const matchingLogs = useMemo(() => {
+        if (!query) return sortedLogs
+        return sortedLogs.filter(log => [
+            log.correlationId, log.traceId, log.spanId, log.provider, log.model,
+            log.requestedModel, log.servedModel, log.commandType, log.status,
+            log.severity, log.logEvent, log.requestText, log.responseText,
+            ...Object.values(log.customColumns),
+        ].some(value => value.toLowerCase().includes(query)))
+    }, [sortedLogs, query])
+
+    const updateQuery = useCallback((value: string) => {
+        void navigate({ search: prev => ({ ...prev, query: value || undefined }), replace: true })
+    }, [navigate])
+
     const summary = useMemo(() => {
         let failed = 0
         const latencies: number[] = []
-        for (const log of sortedLogs) {
+        for (const log of matchingLogs) {
             if (log.status === 'error') failed++
             const l = Number(log.latencyMs)
             if (l > 0) latencies.push(l)
@@ -215,16 +232,16 @@ function Logs() {
         latencies.sort((a, b) => a - b)
         const p50 = latencies.length ? latencies[Math.floor((latencies.length - 1) / 2)] : null
         return { failed, p50 }
-    }, [sortedLogs])
+    }, [matchingLogs])
 
     const points = useMemo(
-        () => sortedLogs.map((log) => ({ t: logMs(log), error: log.status === 'error' })),
-        [sortedLogs],
+        () => matchingLogs.map((log) => ({ t: logMs(log), error: log.status === 'error' })),
+        [matchingLogs],
     )
 
     const visibleLogs = useMemo(
-        () => (errorsOnly ? sortedLogs.filter((log) => log.status === 'error') : sortedLogs),
-        [sortedLogs, errorsOnly],
+        () => (errorsOnly ? matchingLogs.filter((log) => log.status === 'error') : matchingLogs),
+        [matchingLogs, errorsOnly],
     )
 
     const setSearch = (patch: Record<string, unknown>, replace = false) =>
@@ -234,6 +251,15 @@ function Logs() {
 
     return (
         <div data-density="compact" className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
+            <PageToolbar>
+                <ToolbarSearch
+                    label="Search logs"
+                    placeholder="Search loaded logs…"
+                    value={search.query ?? ''}
+                    onChange={updateQuery}
+                    className="w-full sm:max-w-md"
+                />
+            </PageToolbar>
             <PageTabsTrailing>
                 <LogsViewControls
                     search={search as Record<string, unknown>}
@@ -266,16 +292,17 @@ function Logs() {
                     isLoading={showLoading}
                     selectedLogId={search.log}
                     hasInstanceData={hasInstanceData}
+                    searching={Boolean(query)}
                     // A filter that leaves few rows would page through the
                     // whole window on its own; while filtered, older logs
                     // load from the footer instead.
-                    fetchNextPage={errorsOnly ? undefined : fetchNextPage}
+                    fetchNextPage={errorsOnly || query ? undefined : fetchNextPage}
                     isFetchingMore={isFetchingMore}
                 />
             </div>
-            {(sortedLogs.length > 0 || !showLoading) && hasInstanceData !== false && (
+            {(sortedLogs.length > 0 || (!showLoading && hasInstanceData !== false)) && (
                 <LogsSummary
-                    total={sortedLogs.length}
+                    total={matchingLogs.length}
                     failed={summary.failed}
                     p50={summary.p50}
                     partial={partial}
@@ -285,7 +312,7 @@ function Logs() {
                     onRangeClick={() => setRangeOpen(true)}
                     onErrorsToggle={() => setSearch({ status: errorsOnly ? undefined : 'error' })}
                     onLiveToggle={toggleLive}
-                    onLoadMore={fetchNextPage}
+                    onLoadMore={errorsOnly || query ? fetchNextPage : undefined}
                     isFetchingMore={isFetchingMore}
                 />
             )}

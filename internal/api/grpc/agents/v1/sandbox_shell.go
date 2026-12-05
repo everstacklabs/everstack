@@ -227,7 +227,11 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 		logger.WithFields("sandbox_session", sessionID).
 			Debug("sandbox_shell: client did not supply shell_session id — server will generate one (legacy client)")
 	}
-	shell, err := s.sandboxMgr.Shell(ctx, sessionID, []string{"/bin/sh"}, requestedShellSession)
+	// The console shell is the sandbox user's own (zsh in current images,
+	// falling back to bash, then sh), as a login shell so its prompt,
+	// history and completion load. Firecracker ignores this argv and
+	// resolves the same order in the guest agent.
+	shell, err := s.sandboxMgr.Shell(ctx, sessionID, sandbox.InteractiveShellCommand(), requestedShellSession)
 	if err != nil {
 		// A specific "session_gone" surface lets the client decide
 		// whether to surface "your shell ended" to the user or

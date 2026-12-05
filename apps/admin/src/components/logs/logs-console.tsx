@@ -141,6 +141,7 @@ export const LogsConsole = ({
 	isLoading,
 	selectedLogId: selectedLogIdProp,
 	hasInstanceData,
+	searching,
 	isLiveMode,
 	fetchNextPage,
 	isFetchingMore,
@@ -150,6 +151,7 @@ export const LogsConsole = ({
 	isLiveMode?: boolean
 	selectedLogId?: string
 	hasInstanceData?: boolean
+	searching?: boolean
 	fetchNextPage?: () => void
 	isFetchingMore?: boolean
 }) => {
@@ -278,7 +280,9 @@ export const LogsConsole = ({
 			{/* Empty state or log lines */}
 			{pageLogs.length === 0 ? (
 				<div className='flex-1 flex items-center justify-center'>
-					{hasInstanceData === false && pageLogs.length === 0 && !isLoading ? (
+					{searching && !isLoading ? (
+						<span className='text-sm text-brand-main-300'>No loaded logs match your search.</span>
+					) : hasInstanceData === false && pageLogs.length === 0 && !isLoading ? (
 						<div className='flex flex-col items-center justify-center'>
 							<div className='relative mb-6'>
 								<div className='absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl' />
