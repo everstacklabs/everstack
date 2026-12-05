@@ -101,8 +101,13 @@ func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 func (s *Server) AppName() string      { return issuesconnect.IssuesServiceName }
 func (s *Server) MethodPrefix() string { return issuesconnect.IssuesServiceName }
 
-func (s *Server) RegisterGateway(_ context.Context, _ *gwruntime.ServeMux, _ string, _ []grpc.DialOption) error {
-	return nil
+// RegisterGateway mounts the IssuesService REST routes (its google.api.http
+// options) on the JSON gateway mux, for API-key callers such as the SDKs.
+// They forward to the Connect handler, so its tenant checks apply unchanged;
+// like every REST route, a browser session is not forwarded and stays on
+// Connect.
+func (s *Server) RegisterGateway(ctx context.Context, mux *gwruntime.ServeMux, endpoint string, opts []grpc.DialOption) error {
+	return issuespb.RegisterIssuesServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
 }
 
 func (s *Server) ExplainIssue(ctx context.Context, req *connect.Request[issuespb.ExplainIssueRequest]) (*connect.Response[issuespb.ExplainIssueResponse], error) {

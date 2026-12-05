@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	gwruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
@@ -27,6 +28,7 @@ import (
 	clipb "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 	"github.com/everstacklabs/everstack/pkg/tenant"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -176,6 +178,16 @@ func (s *CLIServer) AppName() string {
 
 func (s *CLIServer) MethodPrefix() string {
 	return cliconnect.CLIServiceName
+}
+
+// RegisterGateway mounts the CLIService REST routes (GET /v1/cli/whoami and
+// the rest of its google.api.http options) on the JSON gateway mux, for
+// API-key callers such as the SDKs. They forward to the Connect handler, so
+// its API-key resolution runs unchanged. The gateway's HTTP middleware
+// rejects bearer tokens on these routes, so device-flow callers stay on
+// Connect.
+func (s *CLIServer) RegisterGateway(ctx context.Context, mux *gwruntime.ServeMux, endpoint string, opts []grpc.DialOption) error {
+	return clipb.RegisterCLIServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
 }
 
 // resolveJWTContext verifies a CLI device-flow token and extracts its identity.
