@@ -275,13 +275,14 @@ export function SizeBody({
   onChange,
   profiles,
   managedCloud,
-  tier,
+  listed,
   price,
 }: BodyProps & {
   /** The sizes this plan may start. */
   profiles: SandboxMachineProfile[]
   managedCloud: boolean
-  tier: string
+  /** The sizes are the gateway's own list for this plan, not a stand-in for it. */
+  listed: boolean
   /** What a size costs an hour, in words; '' when there is nothing to say. */
   price: (size: SandboxMachineProfile) => string
 }) {
@@ -304,7 +305,10 @@ export function SizeBody({
       {managedCloud ? (
         <Hint className="px-2.5 pb-1.5 pt-1">
           {custom ? `${specWords(form, true)} is not a size sold here. ` : ''}
-          Fixed sizes available on the {tier} plan. Every running second is billed.
+          {listed
+            ? 'The fixed sizes your plan can start.'
+            : "Your plan's sizes could not be loaded, so only the smallest is offered."}{' '}
+          Every running second is billed.
         </Hint>
       ) : (
         // Where the gateway takes any size, the three numbers are the size

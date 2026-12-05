@@ -24,6 +24,8 @@ import {
   initialForm,
   isLikelyCidr,
   keptWhitelistWords,
+  knownPlan,
+  listedSizes,
   lineGaps,
   lineNote,
   networkChoice,
@@ -31,6 +33,7 @@ import {
   priceWords,
   recreateForm,
   resolveTemplates,
+  retentionOptions,
   setAllowCidrs,
   shellWord,
   sizeId,
@@ -55,6 +58,72 @@ const form = (patch: Partial<CreateForm> = {}): CreateForm => ({
 })
 const request = (patch: Partial<CreateForm> = {}, ctx: CreateContext = context) => buildCreateRequest(form(patch), ctx)
 const SECRET = 'tskey-auth-kTESTSECRET-do-not-leak'
+
+describe('the plan this page may speak of', () => {
+  it('is the license tier on a self-hosted gateway', () => {
+    expect(knownPlan('basic', false)).toBe('basic')
+    expect(knownPlan(' Pro ', false)).toBe('pro')
+  })
+
+  it('is unknown on a managed gateway, which answers "cloud" for every tenant', () => {
+    expect(knownPlan('cloud', true)).toBe('')
+    // Whatever the license says there, it is not the plan.
+    expect(knownPlan('basic', true)).toBe('')
+    // And "cloud" is no plan anywhere.
+    expect(knownPlan('cloud', false)).toBe('')
+    expect(knownPlan(undefined, true)).toBe('')
+  })
+
+  it('offers no retention for a plan it does not know, instead of the Free one', () => {
+    expect(retentionOptions('')).toEqual([])
+    expect(retentionOptions('basic')).toEqual(getTtlOptionsForTier('basic'))
+    // Nothing chosen from nothing is nothing sent, in the request or in any line.
+    const unknown: CreateContext = { ...context, ttlOptions: retentionOptions(knownPlan('cloud', true)) }
+    const made = buildCreateRequest(initialForm({ templates: api, managedCloud: true, profiles, ttlOptions: unknown.ttlOptions, name: 'calm-fox' }), unknown)
+    expect(made.idleRetentionSeconds).toBeUndefined()
+    expect(idleStopWords(made, unknown)).toBe('')
+    for (const parts of [createCliParts(made, unknown), createNodeParts(made), createPythonParts(made), createGoParts(made)]) {
+      expect(lineText(parts)).not.toMatch(/retention/i)
+    }
+  })
+})
+
+describe('the sizes a managed gateway lists', () => {
+  const wire = [
+    { id: 'nano', cpu: 0.5, memoryMb: 512, diskMb: 1024 },
+    { id: 'small', cpu: 1, memoryMb: 1024, diskMb: 10240 },
+  ]
+
+  it('are taken whole: the listed CPU, memory and disk, never a disk of the page', () => {
+    expect(listedSizes(wire)).toEqual([
+      { id: 'nano', label: 'nano', cpu: 0.5, memoryMb: 512, diskMb: 1024 },
+      { id: 'small', label: 'small', cpu: 1, memoryMb: 1024, diskMb: 10240 },
+    ])
+    const made = initialForm({ templates: api, managedCloud: true, profiles: listedSizes(wire), ttlOptions: [], name: 'calm-fox' })
+    expect(buildCreateRequest(made, { ...context, ttlOptions: [] })).toMatchObject({ cpuLimit: 1, memoryMb: 1024, diskMb: 10240 })
+    expect(sizeId(made, listedSizes(wire))).toBe('small')
+    // The same CPU and memory with the catalog's 20 GB is not a size this plan lists.
+    expect(sizeId({ ...made, diskMb: 20480 }, listedSizes(wire))).toBe(CUSTOM_SIZE)
+    expect(startBlocker({ ...made, diskMb: 20480 }, { managedCloud: true, catalog: listedSizes(wire) })).toBe(
+      'Choose one of the supported fixed sandbox sizes',
+    )
+  })
+
+  it('leave out a size with a figure missing, and are none when nothing came', () => {
+    expect(listedSizes([...wire, { id: 'odd', cpu: 2, memoryMb: 2048, diskMb: 0 }]).map((size) => size.id)).toEqual(['nano', 'small'])
+    expect(listedSizes(undefined)).toEqual([])
+    expect(listedSizes([])).toEqual([])
+  })
+
+  it('are priced by their own figures', () => {
+    const pricing = { enabled: true, cpuPerHourUsd: 1, memoryGbPerHourUsd: 1, diskGbPerHourUsd: 0, platformFeePerHourUsd: 0, tierMultipliers: { pro: 0.5 } } as never
+    const [nano, small] = listedSizes(wire)
+    expect(hourlyEstimate(small!, pricing, '')).toBeCloseTo(2)
+    expect(hourlyEstimate(nano!, pricing, '')).toBeCloseTo(1)
+    // An unknown plan is the list price: no discount is guessed.
+    expect(hourlyEstimate(small!, pricing, knownPlan('cloud', true))).toBeCloseTo(2)
+  })
+})
 
 describe('what a plan keeps', () => {
   it('offers each tier its retention, in seconds', () => {

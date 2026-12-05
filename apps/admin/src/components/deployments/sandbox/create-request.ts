@@ -8,10 +8,24 @@
  * Secrets are the one exception: a line names the environment variable to
  * read, never the value typed here.
  */
-import type { CreateSandboxParams, SandboxInstance, SandboxStorageMount, SandboxTemplate } from '@/server/sandbox'
+import type { CreateSandboxParams, SandboxInstance, SandboxMachineSizeOption, SandboxStorageMount, SandboxTemplate } from '@/server/sandbox'
 import { DEFAULT_TEMPLATE, defaultSize, GO_OPEN, NODE_IMPORT, PYTHON_OPEN } from './command-line'
 
 // ─── What can be chosen ─────────────────────────────────────────────
+
+/**
+ * The plan as this page may speak of it, or '' when it does not know it.
+ *
+ * A managed gateway answers "cloud" for every tenant: the name of the
+ * deployment, not of a plan. Read as a plan it matches none, and everything
+ * derived from it falls back to Free (one size, one day). So there the plan
+ * is unknown: the sizes come from the gateway's own list, which is limited to
+ * the real plan, and the retention is left to the gateway.
+ */
+export function knownPlan(tier: string | undefined, managedCloud: boolean): string {
+  const value = (tier ?? '').trim().toLowerCase()
+  return managedCloud || value === 'cloud' ? '' : value
+}
 
 /** How long an idle sandbox is kept. `seconds` is what the API takes; -1 is forever. */
 export interface TtlOption {
@@ -54,6 +68,23 @@ const fallback = (slug: string, name: string, description: string, image: string
   networkMode: 'allow',
   workDir: '/workspace',
 })
+
+/** The retention choices of a plan. None for a plan this page does not know: it sends none, and the gateway applies its own. */
+export function retentionOptions(plan: string): TtlOption[] {
+  return plan ? getTtlOptionsForTier(plan) : []
+}
+
+/**
+ * The sizes a managed gateway lists for this plan, as the page's sizes. Each
+ * is taken whole, CPU, memory and disk as listed, because that tuple is what
+ * the gateway sells and checks a request against; a size with a figure
+ * missing is not one that can be sent.
+ */
+export function listedSizes(sizes: SandboxMachineSizeOption[] | undefined): SandboxMachineProfile[] {
+  return (sizes ?? [])
+    .filter((size) => size.id && size.cpu > 0 && size.memoryMb > 0 && size.diskMb > 0)
+    .map((size) => ({ id: size.id, label: size.id, cpu: size.cpu, memoryMb: size.memoryMb, diskMb: size.diskMb }))
+}
 
 /**
  * The images offered when the gateway lists none (an older gateway, say).
