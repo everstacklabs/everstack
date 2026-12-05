@@ -4,17 +4,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
 const (
 	defaultAPIURL    = ""
+	defaultCloudURL  = "https://app.everstack.ai"
 	defaultOutput    = "table"
 	defaultTransport = "grpc"
 	configDir        = ".config/everstack"
 	configFile       = "config.yaml"
 )
+
+// CloudURL returns the Everstack Cloud endpoint used for login and instance discovery.
+func CloudURL() string {
+	return coalesce(strings.TrimRight(strings.TrimSpace(os.Getenv("EVS_CLOUD_URL")), "/"), defaultCloudURL)
+}
 
 // Config holds the full CLI config file contents.
 type Config struct {
