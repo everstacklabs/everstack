@@ -2,9 +2,10 @@ import { useNavigate } from '@tanstack/react-router'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { useArchiveSandbox, useRecoverSandbox, useReviveSandbox, useStopSandbox } from '@/hooks/deployments/use-sandbox'
-import { cn } from '@/lib/utils'
 import { useSandboxContext } from './sandbox-context'
-import { isSandboxError, isSandboxIntermediate, isSandboxRunning, isSandboxStopped, sandboxStatusLabel } from './lifecycle'
+import { isSandboxError, isSandboxIntermediate, isSandboxRunning, isSandboxStopped } from './lifecycle'
+import { sandboxPhase } from './sandbox-model'
+import { StatePill } from './status-line'
 import { SandboxQuestions, useSandboxQuestion } from './sandbox-row-menu'
 
 export function SandboxActions({ sandboxId }: { sandboxId: string }) {
@@ -27,20 +28,12 @@ export function SandboxActions({ sandboxId }: { sandboxId: string }) {
     onSuccess: () => toast.success(message),
     onError: (err: Error) => toast.error(err.message),
   })
-  const status = sandboxStatusLabel(inst)
-  const failed = isSandboxError(inst)
   return (
     <div className="flex items-center gap-1">
-      {/* The state reads as a pill; only a running or failed sandbox takes a colour. */}
-      <span className={cn(
-        'mr-1 inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs font-medium capitalize max-lg:px-1.5',
-        running ? 'bg-success-surface text-success' : failed ? 'bg-danger-surface text-danger' : 'bg-[var(--es-hover)] text-brand-main-200 light:text-brand-main-400',
-      )}>
-        <span className={cn('size-1.5 rounded-full', running ? 'bg-success-solid' : failed ? 'bg-danger-solid' : 'bg-brand-main-400')} />
-        <span className="max-lg:sr-only">{status}</span>
-      </span>
+      {/* The state in the same words the console and the list use. */}
+      <StatePill phase={sandboxPhase(inst)} className="mr-1" />
       {(running || stopped || archived) && (
-        <Button size="sm" variant="outline" disabled={busy} aria-label={running ? 'Stop sandbox' : 'Start sandbox'}
+        <Button size="sm" variant={running ? 'outline' : 'default'} disabled={busy} aria-label={running ? 'Stop sandbox' : 'Start sandbox'}
           onClick={() => running ? stop.mutate(sandboxId, callbacks('Stop requested')) : start.mutate(sandboxId, callbacks('Start requested'))}>
           <Iconify.Icon className="size-3.5" icon={running ? 'lucide:square' : 'lucide:play'} />
           <span className="max-sm:hidden">{running ? 'Stop' : 'Start'}</span>

@@ -258,7 +258,7 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
 
   const machine = [words.image.name, words.size ?? specWords(words.spec)].filter(Boolean).join(' on ')
   const steps: PrestartStep[] = [
-    { title: 'Boots the same machine', detail: machine ? `${machine}, with the same network rules` : undefined },
+    { title: 'Boots the same machine', detail: machine ? `${machine}, with the network rules on the left` : undefined },
     { title: 'Brings back /workspace', detail: 'exactly as it was when it stopped' },
     { title: 'Opens a new shell on this page', detail: 'the shells from before the stop ended with it' },
   ]

@@ -1282,6 +1282,8 @@ const shellSessionStorageKey = (sandboxId: string) =>
 
 const MAX_RECONNECT_DELAY_MS = 3_000
 const INITIAL_RECONNECT_DELAY_MS = 300
+/** How long a shell socket stays open before a quiet one counts as connected. */
+const SETTLED_AFTER_MS = 5_000
 const HEARTBEAT_INTERVAL_MS = 25_000
 const HEARTBEAT_TIMEOUT_MS = 5_000
 
@@ -1342,6 +1344,17 @@ export function useSandboxShell(
   // terminal reattaches once the new VM answers. Cleared on a successful
   // open.
   const [isRecovering, setIsRecovering] = useState(false)
+  // isSessionEnded: the shell this hook was attached to ended while it was
+  // attached (it exited, or it was ended from another window). Terminal
+  // for this shell only: the sandbox is still started, so the reconnect
+  // loop stops and the UI offers a new shell instead of quietly opening
+  // one under the same id. A stale id found on a fresh attach is
+  // different: nothing was on screen, so that still goes to onShellEnded
+  // (or, unpinned, mints a new id) as before.
+  const [isSessionEnded, setIsSessionEnded] = useState(false)
+  const endedRef = useRef(false)
+  // True once the gateway confirmed a shell since the last connect().
+  const sessionLiveRef = useRef(false)
   const wsRef = useRef<WebSocket | null>(null)
   // Active connection callbacks. Kept on a ref so the auto-reconnect
   // loop can re-invoke connect() with the same handlers without the
@@ -1473,6 +1486,20 @@ export function useSandboxShell(
       wsRef.current = ws
       handlersRef.current = { onData, onClose }
 
+      // A socket that opens and drops straight away (the machine behind it
+      // is gone) must not reset the retry count, or the page retries several
+      // times a second and never admits it cannot get through. The count
+      // resets once the shell has said something or stayed open a while.
+      let settled = false
+      let settleTimer: number | null = null
+      const settle = () => {
+        if (settled) return
+        settled = true
+        if (connectionGenerationRef.current !== generation || wsRef.current !== ws) return
+        setReconnectAttempt(0)
+        reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS
+      }
+
       ws.onopen = () => {
         if (
           connectionGenerationRef.current !== generation ||
@@ -1482,12 +1509,11 @@ export function useSandboxShell(
         setIsConnected(true)
         setIsReconnecting(false)
         setIsRecovering(false)
-        setReconnectAttempt(0)
         setNextRetryAtMs(null)
         setConnectedAtMs(Date.now())
         setLastCloseCode(null)
         setLastCloseReason('')
-        reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS
+        settleTimer = window.setTimeout(settle, SETTLED_AFTER_MS)
         startHeartbeat(ws, generation)
       }
 
@@ -1497,6 +1523,7 @@ export function useSandboxShell(
           wsRef.current !== ws
         )
           return
+        settle()
         if (event.data instanceof ArrayBuffer) {
           const output = decoder.decode(event.data, { stream: true })
           if (output) onData(output)
@@ -1524,6 +1551,7 @@ export function useSandboxShell(
                 setShellSessionId(ev.session_id)
               }
               setReattached(Boolean(ev.reattached))
+              sessionLiveRef.current = true
               if (typeof ev.transport === 'string') {
                 setTransport(ev.transport)
               }
@@ -1577,8 +1605,16 @@ export function useSandboxShell(
               // next openSocket call getOrCreateShellSession sees
               // empty storage and mints anew.
               clearStoredShellSession()
-              setShellSessionId('')
-              onShellEndedRef.current?.()
+              if (sessionLiveRef.current) {
+                // It ended under an attached terminal. Keep the id so the
+                // UI can still name the shell, stop the reconnect loop and
+                // let the person choose what happens next.
+                endedRef.current = true
+                setIsSessionEnded(true)
+              } else {
+                setShellSessionId('')
+                onShellEndedRef.current?.()
+              }
               try {
                 ws.close(1000, 'session_gone')
               } catch {
@@ -1597,7 +1633,7 @@ export function useSandboxShell(
       const scheduleReconnect = () => {
         if (connectionGenerationRef.current !== generation) return
         if (userDisconnectedRef.current) return
-        if (goneRef.current) return
+        if (goneRef.current || endedRef.current) return
         if (reconnectTimerRef.current !== null) return
         stopHeartbeat()
         const base = reconnectDelayRef.current
@@ -1623,6 +1659,7 @@ export function useSandboxShell(
       }
 
       ws.onclose = (event) => {
+        if (settleTimer !== null) window.clearTimeout(settleTimer)
         if (connectionGenerationRef.current !== generation) return
         const tail = decoder.decode()
         if (tail) onData(tail)
@@ -1645,6 +1682,16 @@ export function useSandboxShell(
         if (event.reason === 'sandbox_gone') {
           goneRef.current = true
           setIsGone(true)
+        }
+        // The gateway closes this way when the shell itself finished and
+        // the sandbox is fine (it was ended elsewhere, or it exited; a dead
+        // machine closes as sandbox_gone/recovering instead). Reconnecting
+        // would start a different shell under the same id, so stop and say
+        // that it ended.
+        if (event.code === 1000 && event.reason === 'shell exited') {
+          endedRef.current = true
+          setIsSessionEnded(true)
+          clearStoredShellSession()
         }
         // Fire the user-supplied onClose ONCE per top-level
         // connect() call so the component can show a banner. The
@@ -1684,6 +1731,9 @@ export function useSandboxShell(
       // real attempt (the server re-marks gone if it still is).
       goneRef.current = false
       setIsGone(false)
+      endedRef.current = false
+      sessionLiveRef.current = false
+      setIsSessionEnded(false)
       reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS
       setReattached(false)
       // Always send a client-minted id (or persisted one). The server
@@ -1748,6 +1798,7 @@ export function useSandboxShell(
     isReconnecting,
     isGone,
     isRecovering,
+    isSessionEnded,
     reattached,
     transport,
     reconnectAttempt,

@@ -3,20 +3,24 @@ import { Link, useSearch } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
 import { useSandboxStatsStream } from '@/hooks/deployments/use-sandbox'
 import { type SandboxInstance } from '@/server/sandbox'
-import { isCloudManaged } from '@/lib/cloud-mode'
 import { cn } from '@/lib/utils'
 import { CONSOLE_META, CONSOLE_SECONDARY } from './console-panel'
 import { useDetectedPorts } from './ports-tab'
 import { ShellIdleWarning } from './shell-idle-warning'
+import { autoStopMinutes, costWords, idleWords, keptByAgent, phaseLabel, sandboxPhase } from './sandbox-model'
+import { useSandboxBilled } from './use-sandbox-billed'
 
-export type ShellConnection = 'connected' | 'reconnecting' | 'restarting' | 'disconnected' | 'gone'
+export type ShellConnection = 'connected' | 'reconnecting' | 'unreachable' | 'restarting' | 'disconnected' | 'ended' | 'gone'
 
 // Only a shell that needs attention takes a colour or a dot.
 const CONNECTION: Record<ShellConnection, { label: string; tone?: string; dot?: string }> = {
   connected: { label: 'connected' },
   reconnecting: { label: 'reconnecting', tone: 'text-warning', dot: 'bg-warning-solid motion-safe:animate-pulse' },
-  restarting: { label: 'sandbox is restarting', tone: 'text-warning', dot: 'bg-warning-solid motion-safe:animate-pulse' },
+  // Several tries failed in a row, so nothing is claimed about the shell any more.
+  unreachable: { label: 'cannot reach the sandbox, still trying', tone: 'text-warning', dot: 'bg-warning-solid motion-safe:animate-pulse' },
+  restarting: { label: 'sandbox is starting again', tone: 'text-warning', dot: 'bg-warning-solid motion-safe:animate-pulse' },
   disconnected: { label: 'disconnected', tone: CONSOLE_SECONDARY },
+  ended: { label: 'ended', tone: CONSOLE_SECONDARY, dot: 'bg-brand-main-400' },
   gone: { label: 'sandbox is no longer running', tone: 'text-danger', dot: 'bg-danger-solid' },
 }
 
@@ -52,20 +56,29 @@ function Spark({ values }: { values: number[] }) {
  * connected, where it is, what the sandbox is using, and a way into the
  * preview when a server is listening. Meta text on the console's own surface.
  */
-export function ConsoleStatusLine({ instance, ordinal, state, resumed, onReconnect }: {
+export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShells = 0, onReconnect }: {
   instance: SandboxInstance
   ordinal: number
   state: ShellConnection
   resumed: boolean
+  /** Shells still open besides this one, said once this one has ended. */
+  otherShells?: number
   onReconnect: () => void
 }) {
   const { latestStats, stats, start, stop } = useSandboxStatsStream(instance.sessionId)
   useEffect(() => { start(); return stop }, [start, stop])
   const { data: detected } = useDetectedPorts(instance.sessionId)
   const port = detected?.find(item => item.port > 0 && item.protocol?.toLowerCase() !== 'udp')?.port
-  const connection = CONNECTION[state]
+  const billed = useSandboxBilled()
+  const cost = billed ? costWords(instance.currentComputeCostUsd) : ''
+  // A shell cut off with its sandbox says what the sandbox is doing, in the
+  // words the header and the rest of the console use.
+  const phase = sandboxPhase(instance)
+  const connection = state === 'gone' && phase !== 'started'
+    ? { ...CONNECTION.gone, label: `sandbox is ${phaseLabel(phase).toLowerCase()}` }
+    : CONNECTION[state]
   const panel = useSearch({ strict: false, select: (search) => (search as { panel?: string }).panel })
-  const autoStop = !instance.persistent && !instance.keepWarm ? instance.autoStopInterval ?? 0 : 0
+  const autoStop = autoStopMinutes(instance)
   return (
     <footer aria-label="Console status" className={cn('flex h-10 shrink-0 items-center gap-x-3 overflow-x-auto whitespace-nowrap border-t border-[var(--es-edge)] px-4 text-xs tabular-nums scrollbar-hide', CONSOLE_META)}>
       <span aria-live="polite" className="inline-flex items-center gap-1.5">
@@ -73,7 +86,12 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, onReconne
         {connection.dot && <span aria-hidden className={cn('size-1.5 rounded-full', connection.dot)} />}
         <span className={connection.tone}>{connection.label}{state === 'connected' && resumed ? ', resumed' : ''}</span>
       </span>
-      {state === 'disconnected' && <button type="button" onClick={onReconnect} className={cn(LINK, 'text-brand-main-50 underline underline-offset-4')}>reconnect</button>}
+      {state === 'ended' && otherShells > 0 && <><Sep /><span>{otherShells} other {otherShells === 1 ? 'shell is' : 'shells are'} still running</span></>}
+      {(state === 'disconnected' || state === 'reconnecting' || state === 'unreachable') && (
+        <button type="button" onClick={onReconnect} className={cn(LINK, 'text-brand-main-50 underline underline-offset-4')}>
+          {state === 'disconnected' ? 'reconnect' : 'retry now'}
+        </button>
+      )}
       <Sep />
       <Link
         to="/deployments/sandboxes/$sandboxId"
@@ -93,8 +111,8 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, onReconne
           <Spark values={stats.map((sample) => sample.memoryPercent)} />
         </span>
       </>}
-      {autoStop > 0 && <><Sep /><span>stops after <span className={CONSOLE_SECONDARY}>{autoStop} min</span> idle</span></>}
-      {!instance.autoStopInterval && !instance.persistent && !instance.keepWarm && <ShellIdleWarning instance={instance} compact />}
+      {autoStop && <><Sep /><span>stops after <span className={CONSOLE_SECONDARY}>{idleWords(autoStop)}</span> idle</span></>}
+      {!instance.autoStopInterval && !keptByAgent(instance) && <ShellIdleWarning instance={instance} compact />}
       <span className="ml-auto flex items-center gap-x-3 pl-4">
         {port && (
           <span className="inline-flex items-center gap-1.5">
@@ -106,8 +124,8 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, onReconne
             )}
           </span>
         )}
-        {port && showCost && <Sep />}
-        {showCost && <span><span className={CONSOLE_SECONDARY}>${instance.currentComputeCostUsd!.toFixed(2)}</span> since it started</span>}
+        {port && cost && <Sep />}
+        {cost && <span><span className={CONSOLE_SECONDARY}>{cost}</span> since it started</span>}
       </span>
     </footer>
   )
