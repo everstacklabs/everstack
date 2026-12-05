@@ -39,7 +39,8 @@ import {
 import { useSession } from '@/hooks/auth/use-auth'
 import { isFeatureGateError } from '@/lib/feature-gate-error'
 
-function useOrganizationId(): string {
+/** The organization the alert hooks act for. */
+export function useOrganizationId(): string {
     const { data: session } = useSession()
     return session?.user?.organizations?.[0]?.id ?? ''
 }
