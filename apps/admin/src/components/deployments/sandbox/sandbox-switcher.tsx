@@ -42,7 +42,7 @@ export function SandboxSwitcher({ sandboxId }: { sandboxId: string }) {
           ))}
         </div>
         <DropdownMenuSeparator />
-        <DropdownMenuItem asChild><Link to="/deployments/sandboxes" search={{ tab: 'instances' }}>All sandboxes</Link></DropdownMenuItem>
+        <DropdownMenuItem asChild><Link to="/deployments/sandboxes">All sandboxes</Link></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>, target)
 }

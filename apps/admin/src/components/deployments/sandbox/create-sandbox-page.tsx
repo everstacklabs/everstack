@@ -513,7 +513,7 @@ export function CreateSandboxPage({
     createMutation.mutate(params, {
       onSuccess: () => {
         toast.success('Sandbox created successfully')
-        navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
+        navigate({ to: '/deployments/sandboxes' })
       },
       onError: (error) => {
         toast.error(

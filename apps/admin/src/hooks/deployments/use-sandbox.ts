@@ -9,6 +9,8 @@ import {
   getSandboxOverview,
   getSandboxInstance,
   listSandboxInstances,
+  listSandboxMachines,
+  type SandboxMachineCatalog,
   destroySandbox,
   createSandbox,
   recreateSandbox,
@@ -69,7 +71,7 @@ import {
   type Volume,
 } from '@/server/sandbox'
 import { useSession } from '@/hooks/auth/use-auth'
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from 'react'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 const SANDBOX_OVERVIEW_KEY = ['sandbox-overview']
@@ -180,6 +182,35 @@ export function useSandboxInstance(
   })
 }
 
+// Whether any lifecycle stream on this page is connected. Kept outside React
+// so the list's footer can say "updating live" without opening a stream of
+// its own; several mounted lists share the one answer.
+const liveStreams = new Set<symbol>()
+const liveListeners = new Set<() => void>()
+
+function markStreamLive(token: symbol, live: boolean) {
+  const before = liveStreams.size > 0
+  if (live) liveStreams.add(token)
+  else liveStreams.delete(token)
+  if (liveStreams.size > 0 !== before) liveListeners.forEach((listener) => listener())
+}
+
+function subscribeStreamLive(listener: () => void) {
+  liveListeners.add(listener)
+  return () => {
+    liveListeners.delete(listener)
+  }
+}
+
+/** True while sandbox changes arrive as they happen, not on a timer. */
+export function useSandboxLifecycleLive(): boolean {
+  return useSyncExternalStore(
+    subscribeStreamLive,
+    () => liveStreams.size > 0,
+    () => false,
+  )
+}
+
 // useSandboxLifecycleEventsStream subscribes to /v1/sandboxes/events
 // (Server-Sent Events) for the active tenant and applies incoming
 // lifecycle changes to the cached useSandboxInstances data. Returns
@@ -204,10 +235,12 @@ function useSandboxLifecycleEventsStream(
     const baseUrl = getApiBaseUrl()
     const url = `${baseUrl}/v1/sandboxes/events`
     let closedByError = false
+    const token = Symbol('sandbox-lifecycle-stream')
     const es = new EventSource(url, { withCredentials: true })
 
     es.addEventListener('ready', () => {
       setAvailable(true)
+      markStreamLive(token, true)
     })
 
     es.addEventListener('lifecycle', (raw) => {
@@ -238,12 +271,14 @@ function useSandboxLifecycleEventsStream(
         closedByError = true
         es.close()
         setAvailable(false)
+        markStreamLive(token, false)
       }
     }
 
     return () => {
       es.close()
       setAvailable(false)
+      markStreamLive(token, false)
     }
   }, [orgId, queryClient])
 
@@ -311,6 +346,21 @@ export function useSandboxExecutions(
 }
 
 // ─── Mutation Hooks ─────────────────────────────────────────────────
+
+/**
+ * Starts a brand-new sandbox from the draft page. Unlike useCreateSandbox it
+ * sends no tenant: the gateway takes that from who is signed in.
+ */
+export function useStartNewSandbox(): UseMutationResult<CreateSandboxResponse, Error, CreateSandboxParams> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: CreateSandboxParams) => createSandbox(params),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+    },
+  })
+}
 
 export function useDestroySandbox(): UseMutationResult<
   { success: boolean },
@@ -1984,5 +2034,14 @@ export function useDeleteVolume(): UseMutationResult<void, Error, string> {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_VOLUMES_KEY })
     },
+  })
+}
+
+export function useSandboxMachines(): UseQueryResult<SandboxMachineCatalog, Error> {
+  return useQuery({
+    queryKey: ['sandbox-machines'],
+    queryFn: listSandboxMachines,
+    staleTime: 5 * 60_000,
+    retry: 1,
   })
 }

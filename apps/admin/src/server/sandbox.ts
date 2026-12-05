@@ -480,7 +480,15 @@ export interface CreateSandboxParams {
   /** Enable computer-use (desktop/browser automation) support. */
   computerUse?: boolean
   /** Object-storage mounts (S3/R2/GCS/Azure) to attach at creation. */
-  mounts?: SandboxStorageMount[]
+  mounts?: SandboxStorageMount[]  /** Minutes of idleness before the sandbox stops. 0 leaves the plan default. */
+  autoStopInterval?: number
+  /** Machine class from the catalog, when the gateway offers fixed sizes. */
+  machineClass?: string
+  /**
+   * A UUID that makes a retried create return the first sandbox instead of a
+   * second one. Only gateways with live sandbox updates accept it.
+   */
+  requestId?: string
 }
 
 export interface CreateSandboxResponse {
@@ -520,6 +528,49 @@ export async function recreateSandbox(
     'RecreateSandbox',
     params,
   )
+}
+
+// ─── Machine sizes (read-only catalog) ───────────────────────────────
+
+export interface SandboxMachineSizeOption {
+  id: string
+  cpu: number
+  memoryMb: number
+  diskMb: number
+}
+
+export interface SandboxMachineCatalog {
+  /** Fixed sizes this gateway offers, already limited to the plan. Empty when it has none. */
+  sizes: SandboxMachineSizeOption[]
+  /** The gateway takes any CPU and memory values instead of fixed sizes. */
+  customSizes: boolean
+  /** The class the sizes belong to; sent back on create when sizes are fixed. */
+  machineClass: string
+}
+
+/**
+ * The sizes a sandbox can be created with. A gateway without a catalog
+ * (Docker, self-hosted) answers with no machines: that is an empty catalog,
+ * not an error. A failed call rejects, so callers can tell the two apart.
+ */
+export async function listSandboxMachines(): Promise<SandboxMachineCatalog> {
+  type WireSize = { id?: string; cpuLimit?: number; memoryMb?: number | string; diskMb?: number | string }
+  type WireClass = { id?: string; sizes?: WireSize[]; customSizes?: boolean }
+  const resp = await connectRPC<Record<string, never>, { machines?: WireClass[] }>('ListSandboxMachines', {})
+  const machine = resp.machines?.find((item) => (item.sizes?.length ?? 0) > 0) ?? resp.machines?.[0]
+  return {
+    machineClass: machine?.id ?? '',
+    customSizes: machine?.customSizes ?? false,
+    // Int64 fields arrive as decimal strings.
+    sizes: (machine?.sizes ?? [])
+      .map((size) => ({
+        id: size.id ?? '',
+        cpu: Number(size.cpuLimit ?? 0),
+        memoryMb: Number(size.memoryMb ?? 0),
+        diskMb: Number(size.diskMb ?? 0),
+      }))
+      .filter((size) => size.id && size.cpu > 0 && size.memoryMb > 0),
+  }
 }
 
 // ─── Sandbox Templates (read-only catalog) ───────────────────────────

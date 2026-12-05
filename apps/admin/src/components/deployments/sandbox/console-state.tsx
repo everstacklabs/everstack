@@ -1,0 +1,450 @@
+/**
+ * The Console page for a sandbox that has no shell to show: starting,
+ * stopped, archived, in error, being deleted, or gone. Each state says what
+ * the sandbox is, what happens next and the one thing you can do about it.
+ * A started sandbox never reaches this file; it gets the terminal.
+ */
+import type { ReactNode } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { Archive, Play, RotateCw, SearchX, Trash2, TriangleAlert } from 'lucide-react'
+import { Button, toast } from '@everstack/ui/components'
+import {
+  useRecoverSandbox,
+  useRecreateSandbox,
+  useReviveSandbox,
+  useSandboxMachines,
+  useSandboxTemplates,
+} from '@/hooks/deployments/use-sandbox'
+import type { SandboxInstance } from '@/server/sandbox'
+import { cn } from '@/lib/utils'
+import { replayMask } from '@/lib/replay-privacy'
+import { PrestartView, type PrestartRow, type PrestartStep } from './prestart-view'
+import {
+  autoStopMinutes,
+  errorSentence,
+  idleWords,
+  imageWords,
+  keptByAgent,
+  networkRule,
+  networkWords,
+  phaseLabel,
+  sandboxNetworkMode,
+  sandboxPhase,
+  sandboxSpec,
+  sandboxTitle,
+  shortDate,
+  sizeName,
+  specWords,
+  timeAgo,
+  type SandboxTone,
+} from './sandbox-model'
+import { Sep, Spinner, StateWord, StatusLine, StatusRight } from './status-line'
+import { useSandboxBilled } from './use-sandbox-billed'
+
+const ICON_TONE: Record<SandboxTone, string> = {
+  ok: 'text-success',
+  warn: 'text-warning',
+  bad: 'text-danger',
+  idle: 'text-brand-main-450',
+}
+
+/** A state said in the middle of the page: a mark, a title, a sentence, then what to do. */
+export function CenterState({
+  icon,
+  tone = 'idle',
+  title,
+  children,
+  actions,
+  className,
+}: {
+  icon: ReactNode
+  tone?: SandboxTone
+  title: ReactNode
+  children?: ReactNode
+  actions?: ReactNode
+  className?: string
+}) {
+  return (
+    <div
+      role="status"
+      className={cn(
+        'flex min-h-0 flex-1 flex-col items-center justify-center bg-[var(--term-bg)] p-6 text-center',
+        className,
+      )}
+    >
+      <span className={cn('mb-3', ICON_TONE[tone])}>{icon}</span>
+      <h2 className="text-base font-medium text-brand-main-50">{title}</h2>
+      {children && <p className="mt-1 max-w-md text-sm text-brand-main-400">{children}</p>}
+      {actions && <div className="mt-4 flex flex-wrap items-center justify-center gap-2">{actions}</div>}
+    </div>
+  )
+}
+
+function Page({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {children}
+      {footer}
+    </div>
+  )
+}
+
+function AllSandboxes() {
+  return (
+    <Button asChild variant="outline" size="sm">
+      <Link to="/deployments/sandboxes">All sandboxes</Link>
+    </Button>
+  )
+}
+
+function useSandboxWords(inst: SandboxInstance) {
+  const { data: templates } = useSandboxTemplates()
+  const { data: catalog } = useSandboxMachines()
+  const spec = sandboxSpec(inst)
+  return {
+    name: sandboxTitle(inst),
+    image: imageWords(inst.image, templates),
+    spec,
+    size: sizeName(spec, catalog?.sizes ?? []),
+    network: networkWords(networkRule(sandboxNetworkMode(inst))),
+  }
+}
+
+/** "small, Node.js", or whichever halves are known. */
+function shapeWords(words: ReturnType<typeof useSandboxWords>): string {
+  return [words.size ?? specWords(words.spec), words.image.name].filter(Boolean).join(', ')
+}
+
+export function ConsoleState({ instance, loading }: { instance: SandboxInstance | undefined; loading: boolean }) {
+  if (!instance) {
+    if (loading) {
+      return (
+        <Page>
+          <CenterState icon={<Spinner className="size-5" />} title="Opening sandbox" />
+        </Page>
+      )
+    }
+    return (
+      <Page>
+        <CenterState icon={<SearchX aria-hidden className="size-6" />} title="This sandbox was not found" actions={<AllSandboxes />}>
+          It may have been deleted, or the link is not quite right.
+        </CenterState>
+      </Page>
+    )
+  }
+  switch (sandboxPhase(instance)) {
+    case 'stopped':
+      return <StoppedState instance={instance} />
+    case 'error':
+      return <ErrorState instance={instance} />
+    case 'archived':
+      return <ArchivedState instance={instance} />
+    case 'deleted':
+      return <DeletedState instance={instance} />
+    default:
+      return <BusyState instance={instance} />
+  }
+}
+
+// ─── Starting, stopping, archiving, deleting ────────────────────────
+
+const BUSY_COPY: Record<string, { title: (name: string) => string; detail: string }> = {
+  starting: {
+    title: (name) => `Starting ${name}`,
+    detail: 'Your shell opens here as soon as the machine is up.',
+  },
+  stopping: {
+    title: (name) => `Stopping ${name}`,
+    detail: 'Its files are kept. You can start it again once it has stopped.',
+  },
+  archiving: {
+    title: (name) => `Archiving ${name}`,
+    detail: 'Its files are being moved to storage. Start brings them back.',
+  },
+  deleting: {
+    title: (name) => `Deleting ${name}`,
+    detail: 'Its files and shells are being removed.',
+  },
+}
+
+function BusyState({ instance }: { instance: SandboxInstance }) {
+  const words = useSandboxWords(instance)
+  const phase = sandboxPhase(instance)
+  const copy = BUSY_COPY[phase] ?? BUSY_COPY.starting!
+  const shape = shapeWords(words)
+  return (
+    <Page
+      footer={
+        <StatusLine label="Sandbox status">
+          <StateWord tone="warn" busy>
+            {phaseLabel(phase)}
+          </StateWord>
+          {shape && (
+            <>
+              <Sep />
+              <span>{shape}</span>
+            </>
+          )}
+        </StatusLine>
+      }
+    >
+      <CenterState icon={<Spinner className="size-5" />} title={<span {...replayMask}>{copy.title(words.name)}</span>}>
+        {copy.detail}
+      </CenterState>
+    </Page>
+  )
+}
+
+// ─── Stopped: the pre-start screen ──────────────────────────────────
+
+function repoWords(url: string | undefined): string {
+  const value = url?.trim() ?? ''
+  if (!value) return ''
+  return value
+    .replace(/^[a-z]+:\/\/[^/]+\//i, '')
+    .replace(/^git@[^:]+:/, '')
+    .replace(/\.git$/, '')
+}
+
+function StoppedState({ instance }: { instance: SandboxInstance }) {
+  const words = useSandboxWords(instance)
+  const billed = useSandboxBilled()
+  const start = useReviveSandbox()
+  const minutes = autoStopMinutes(instance)
+  const kept = keptByAgent(instance)
+  const stoppedAgo = timeAgo(instance.stoppedAt)
+  const usedAgo = timeAgo(instance.lastUsedAt)
+  const until = shortDate(instance.revivableUntil)
+  const repo = repoWords(instance.gitRepoUrl)
+  const sizeLong = specWords(words.spec, true)
+
+  const rows: PrestartRow[] = []
+  if (words.image.name) rows.push({ label: 'Image', value: words.image.name, detail: words.image.includes })
+  if (sizeLong) {
+    rows.push(words.size ? { label: 'Size', value: words.size, detail: sizeLong } : { label: 'Size', value: sizeLong })
+  }
+  if (words.network.title) rows.push({ label: 'Network', value: words.network.title, detail: words.network.detail })
+  if (repo) {
+    rows.push({
+      label: 'Code',
+      value: <span className="font-mono" {...replayMask}>{repo}</span>,
+      detail: instance.gitBranch ? `branch ${instance.gitBranch}, cloned at create` : 'cloned at create',
+    })
+  }
+  if (instance.sshEnabled && instance.name?.trim()) {
+    rows.push({
+      label: 'SSH',
+      value: 'On',
+      detail: <span className="font-mono" {...replayMask}>evs sandbox ssh {instance.name.trim()}</span>,
+    })
+  }
+  if (kept) {
+    rows.push({ label: 'Auto-stop', value: 'Kept by its agent', detail: 'it does not stop for being idle' })
+  } else if (minutes) {
+    rows.push({
+      label: 'Auto-stop',
+      value: `After ${idleWords(minutes)} idle`,
+      detail: (
+        <Link
+          to="/deployments/sandboxes/$sandboxId/settings"
+          params={{ sandboxId: instance.id }}
+          className="underline decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-200"
+        >
+          Change
+        </Link>
+      ),
+    })
+  }
+
+  const machine = [words.image.name, words.size ?? specWords(words.spec)].filter(Boolean).join(' on ')
+  const steps: PrestartStep[] = [
+    { title: 'Boots the same machine', detail: machine ? `${machine}, with the same network rules` : undefined },
+    { title: 'Brings back /workspace', detail: 'exactly as it was when it stopped' },
+    { title: 'Opens a new shell on this page', detail: 'the shells from before the stop ended with it' },
+  ]
+  if (minutes) {
+    steps.push({
+      title: `Stops again after ${idleWords(minutes)} idle`,
+      detail: 'a shell, a command, a file change or a preview request each count as use',
+    })
+  }
+
+  const lead = [
+    stoppedAgo ? `Stopped ${stoppedAgo}.` : '',
+    billed ? 'Nothing is running, so no compute is billed.' : 'Nothing is running.',
+    'Its files are kept.',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  return (
+    <PrestartView
+      title={`${words.name} is stopped`}
+      lead={lead}
+      rowsLabel="It will start as"
+      rows={rows}
+      stepsLabel="What Start does"
+      steps={steps}
+      action={
+        <Button
+          disabled={start.isPending}
+          onClick={() => start.mutate(instance.id, { onError: (error) => toast.error(error.message) })}
+        >
+          {start.isPending ? <Spinner /> : <Play aria-hidden className="size-3.5" />}
+          <span {...replayMask}>Start {words.name}</span>
+        </Button>
+      }
+      note={until ? `Start is available until ${until}.` : undefined}
+      footer={
+        <StatusLine label="Sandbox status">
+          <StateWord tone="idle">Stopped</StateWord>
+          <Sep />
+          <span>
+            files in <span className="font-mono">/workspace</span> are kept
+          </span>
+          {usedAgo && (
+            <>
+              <Sep />
+              <span>last used {usedAgo}</span>
+            </>
+          )}
+          {billed && (
+            <StatusRight>
+              <span>no compute billed while stopped</span>
+            </StatusRight>
+          )}
+        </StatusLine>
+      }
+    />
+  )
+}
+
+// ─── Error ──────────────────────────────────────────────────────────
+
+function ErrorState({ instance }: { instance: SandboxInstance }) {
+  const navigate = useNavigate()
+  const name = sandboxTitle(instance)
+  const recover = useRecoverSandbox()
+  const recreate = useRecreateSandbox()
+  const busy = recover.isPending || recreate.isPending
+  const why = errorSentence(instance.errorReason)
+  return (
+    <Page
+      footer={
+        <StatusLine label="Sandbox status">
+          <StateWord tone="bad">Error</StateWord>
+          <Sep />
+          <span>{why.charAt(0).toLowerCase() + why.slice(1).replace(/\.$/, '')}</span>
+        </StatusLine>
+      }
+    >
+      <CenterState
+        tone="bad"
+        icon={<TriangleAlert aria-hidden className="size-6" />}
+        title={<span {...replayMask}>{name} stopped unexpectedly</span>}
+        actions={
+          <>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                recover.mutate(instance.id, {
+                  onSuccess: () => toast.success('Recovery started'),
+                  onError: (error) => toast.error(error.message),
+                })
+              }
+            >
+              {recover.isPending ? <Spinner /> : <RotateCw aria-hidden className="size-3.5" />}
+              Recover
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                recreate.mutate(
+                  { sandboxId: instance.id },
+                  {
+                    onSuccess: (created) =>
+                      void navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: created.id } }),
+                    onError: (error) => toast.error(error.message),
+                  },
+                )
+              }
+            >
+              {recreate.isPending && <Spinner />}
+              Recreate
+            </Button>
+          </>
+        }
+      >
+        {why} Recover tries to bring it back. Recreate makes a new one from the same settings.
+      </CenterState>
+    </Page>
+  )
+}
+
+// ─── Archived ───────────────────────────────────────────────────────
+
+function ArchivedState({ instance }: { instance: SandboxInstance }) {
+  const name = sandboxTitle(instance)
+  const start = useReviveSandbox()
+  const ago = timeAgo(instance.archivedAt)
+  return (
+    <Page
+      footer={
+        <StatusLine label="Sandbox status">
+          <StateWord tone="idle">Archived</StateWord>
+          <Sep />
+          <span>files kept</span>
+          {ago && (
+            <>
+              <Sep />
+              <span>archived {ago}</span>
+            </>
+          )}
+        </StatusLine>
+      }
+    >
+      <CenterState
+        icon={<Archive aria-hidden className="size-6" />}
+        title={<span {...replayMask}>{name} is archived</span>}
+        actions={
+          <Button
+            size="sm"
+            disabled={start.isPending}
+            onClick={() => start.mutate(instance.id, { onError: (error) => toast.error(error.message) })}
+          >
+            {start.isPending ? <Spinner /> : <Play aria-hidden className="size-3.5" />}
+            Start
+          </Button>
+        }
+      >
+        Its files are kept. Start brings it back as it was.
+      </CenterState>
+    </Page>
+  )
+}
+
+// ─── Deleted ────────────────────────────────────────────────────────
+
+function DeletedState({ instance }: { instance: SandboxInstance }) {
+  const name = sandboxTitle(instance)
+  return (
+    <Page
+      footer={
+        <StatusLine label="Sandbox status">
+          <StateWord tone="idle">Deleted</StateWord>
+        </StatusLine>
+      }
+    >
+      <CenterState
+        icon={<Trash2 aria-hidden className="size-6" />}
+        title={<span {...replayMask}>{name} was deleted</span>}
+        actions={<AllSandboxes />}
+      >
+        Its files and shells are gone. Activity and usage stay in the record.
+      </CenterState>
+    </Page>
+  )
+}
