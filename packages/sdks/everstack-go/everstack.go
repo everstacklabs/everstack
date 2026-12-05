@@ -38,6 +38,7 @@ type Client struct {
 	Agents        *AgentsResource
 	Datasets      *DatasetsResource
 	Evaluations   *EvaluationsResource
+	Memory        *MemoryResource
 	Observability *ObservabilityResource
 	Traces        *TracesResource
 	OpenAIAgents  *OpenAIAgentsResource
@@ -88,6 +89,7 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c.Agents = newAgentsResource(t)
 	c.Datasets = newDatasetsResource(t)
 	c.Evaluations = newEvaluationsResource(t)
+	c.Memory = newMemoryResource(t)
 	c.Observability = newObservabilityResource(t)
 	c.Traces = newTracesResource(t)
 	c.OpenAIAgents = newOpenAIAgentsResource(t)

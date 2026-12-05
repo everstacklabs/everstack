@@ -74,25 +74,31 @@ func parseAPIError(statusCode int, body []byte) error {
 		Message string          `json:"message"`
 		Code    json.RawMessage `json:"code"`
 		Param   string          `json:"param"`
-		Err     struct {
+		Err     json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(body, &errBody); err == nil {
+		var stringError string
+		var objectError struct {
 			Message string          `json:"message"`
 			Code    json.RawMessage `json:"code"`
 			Param   string          `json:"param"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(body, &errBody); err == nil {
+		}
+		_ = json.Unmarshal(errBody.Err, &stringError)
+		_ = json.Unmarshal(errBody.Err, &objectError)
 		if errBody.Message != "" {
 			apiErr.Message = errBody.Message
-		} else if errBody.Err.Message != "" {
-			apiErr.Message = errBody.Err.Message
+		} else if stringError != "" {
+			apiErr.Message = stringError
+		} else if objectError.Message != "" {
+			apiErr.Message = objectError.Message
 		}
 		apiErr.Code = errorCode(errBody.Code)
 		if apiErr.Code == "" {
-			apiErr.Code = errorCode(errBody.Err.Code)
+			apiErr.Code = errorCode(objectError.Code)
 		}
 		apiErr.Param = errBody.Param
 		if apiErr.Param == "" {
-			apiErr.Param = errBody.Err.Param
+			apiErr.Param = objectError.Param
 		}
 	}
 

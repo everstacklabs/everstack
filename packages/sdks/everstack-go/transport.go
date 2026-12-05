@@ -89,6 +89,8 @@ func (t *Transport) request(ctx context.Context, method, path string, body any, 
 	}
 	ctx, cancel := t.requestContext(ctx)
 	defer cancel()
+	body = stripTenantBody(body)
+	params = stripTenantParams(params)
 	u := t.baseURL + path
 	if len(params) > 0 {
 		u += "?" + params.Encode()
@@ -132,6 +134,38 @@ func (t *Transport) request(ctx context.Context, method, path string, body any, 
 	return decode(respBody, resp.StatusCode, result)
 }
 
+func stripTenantBody(body any) any {
+	values, ok := body.(map[string]any)
+	if !ok {
+		return body
+	}
+	if values == nil {
+		// A nil map would marshal to JSON null, which the gateway rejects;
+		// send no body instead.
+		return nil
+	}
+	clean := make(map[string]any, len(values))
+	for key, value := range values {
+		if key != "tenant_id" && key != "tenantId" {
+			clean[key] = value
+		}
+	}
+	return clean
+}
+
+func stripTenantParams(params url.Values) url.Values {
+	if params == nil {
+		return nil
+	}
+	clean := make(url.Values, len(params))
+	for key, values := range params {
+		if key != "tenant_id" && key != "tenantId" {
+			clean[key] = append([]string(nil), values...)
+		}
+	}
+	return clean
+}
+
 // StreamRaw sends an HTTP request and returns the raw response body for SSE streaming.
 // The caller is responsible for closing the returned io.ReadCloser.
 func (t *Transport) StreamRaw(ctx context.Context, method, path string, body any) (io.ReadCloser, error) {
@@ -139,6 +173,7 @@ func (t *Transport) StreamRaw(ctx context.Context, method, path string, body any
 		return nil, err
 	}
 	u := t.baseURL + path
+	body = stripTenantBody(body)
 
 	var bodyReader io.Reader
 	if body != nil {

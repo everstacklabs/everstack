@@ -130,7 +130,15 @@ def _raise_for_status(
 
     error = body.get("error")
     details = error if isinstance(error, dict) else {}
-    message = str(body.get("message") or details.get("message", "Unknown error"))
+    # Prefer the top-level message: envelopes such as
+    # {"error": "unauthorized", "message": "API key expired"} carry the
+    # useful text there. A bare {"error": "..."} string comes next.
+    if body.get("message"):
+        message = str(body["message"])
+    elif isinstance(error, str) and error:
+        message = error
+    else:
+        message = str(details.get("message", "Unknown error"))
     raw_code = body.get("code") or details.get("code")
     code = str(raw_code) if raw_code is not None else None
 

@@ -141,6 +141,38 @@ also works. Errors in any frame raise `APIError`, and an empty stream raises
 For async streaming, await `client.responses.create(..., stream=True)` and
 iterate the returned stream with `async for`.
 
+## Memory
+
+```python
+from everstack import Everstack
+
+with Everstack() as client:
+    collection = client.memory.collections.create(
+        name="product-docs",
+        description="Product documentation",
+    )
+    added = client.memory.collections.add_documents(
+        "product-docs",
+        documents=[
+            {
+                "content": "Everstack routes requests across model providers.",
+                "metadata": {"section": "gateway"},
+                "source": "overview.md",
+            }
+        ],
+    )
+    matches = client.memory.collections.query(
+        "product-docs",
+        query="How are model requests routed?",
+        top_k=5,
+    )
+    print(collection["name"], added["document_ids"], matches["results"])
+    client.memory.collections.delete("product-docs")
+```
+
+Memory calls use `/v1/memory/collections` and return plain dictionaries.
+With `AsyncEverstack`, use the same resource and method names with `await`.
+
 ## Streaming responses
 
 `client.responses.create(..., stream=True)` yields the gateway's stream
@@ -229,6 +261,7 @@ sync and async method layouts; the examples below show the existing sync API.
 | `evaluations` | `evaluations.runs.create(...)`, `evaluations.schedules.create(...)`, `evaluations.score(...)` |
 | `observability` | `observability.metrics.get_dashboard(...)`, `observability.sessions.list(...)` |
 | `traces` | `traces.get(trace_id=...)`, `traces.span(...)`, `traces.capture_exception(...)` |
+| `memory` | `memory.collections.create(...)`, `memory.collections.add_documents(...)`, `memory.collections.query(...)` |
 | `openai_agents` | `openai_agents.connections.create(...)`, `openai_agents.sessions.create(...)` |
 
 For example, async agent management uses `await client.agents.create_session(...)`
@@ -239,6 +272,14 @@ async observability uses `await client.observability.get_metrics_dashboard(...)`
 dictionaries; chat, embeddings, models and Responses return Pydantic models.
 The package also exports `everstack.evals` helpers for pytest evaluation gating
 and generated model aliases under `everstack.generated.models`.
+
+## Sampling rules and scorer generation
+
+Use `client.evaluations.sampling_rules` to create, get, update, delete, list,
+and run online evaluation sampling rules. Use
+`client.evaluations.generate_scorer(...)` to draft a scorer from an intent,
+optional data type, and examples. The same methods are available on
+`AsyncEverstack` and are awaitable.
 
 ## Examples and development
 

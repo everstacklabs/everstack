@@ -44,7 +44,7 @@ import uuid
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import wraps
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from typing import Any, Callable, Dict, List, Optional, TypeVar, cast
 
 from .._transport import Transport, AsyncTransport
 
@@ -53,6 +53,14 @@ _current_observation_id: ContextVar[Optional[str]] = ContextVar(
     "everstack_current_trace_observation_id",
     default=None,
 )
+
+
+def _without_tenant_fields(values: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in values.items()
+        if key not in {"tenant_id", "tenantId"}
+    }
 
 
 class TraceSpan:
@@ -374,6 +382,20 @@ class Traces:
         }
         body.update({k: v for k, v in optional_values.items() if v is not None})
         return self._t.request("POST", "/v1/traces/observations/custom", json_body=body)
+
+    def create_custom_observations(
+        self, observations: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "POST",
+                "/v1/traces/observations/custom/batch",
+                json_body={
+                    "observations": [_without_tenant_fields(item) for item in observations]
+                },
+            ),
+        )
 
     def span(self, *, trace_id: str, name: str, **kwargs: Any) -> "_TraceSpanContext":
         return _TraceSpanContext(self, trace_id=trace_id, name=name, **kwargs)
@@ -736,6 +758,20 @@ class AsyncTraces:
         }
         body.update({k: v for k, v in optional_values.items() if v is not None})
         return await self._t.request("POST", "/v1/traces/observations/custom", json_body=body)
+
+    async def create_custom_observations(
+        self, observations: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            await self._t.request(
+                "POST",
+                "/v1/traces/observations/custom/batch",
+                json_body={
+                    "observations": [_without_tenant_fields(item) for item in observations]
+                },
+            ),
+        )
 
     def span(self, *, trace_id: str, name: str, **kwargs: Any) -> "_AsyncTraceSpanContext":
         return _AsyncTraceSpanContext(self, trace_id=trace_id, name=name, **kwargs)

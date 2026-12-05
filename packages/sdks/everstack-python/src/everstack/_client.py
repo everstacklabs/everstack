@@ -14,6 +14,7 @@ from .resources.decisions import AsyncDecisions, Decisions
 from .resources.embeddings import AsyncEmbeddings, Embeddings
 from .resources.evaluations import AsyncEvaluations, Evaluations
 from .resources.images import AsyncImages, Images
+from .resources.memory import AsyncMemory, Memory
 from .resources.models import AsyncModels, Models
 from .resources.moderations import AsyncModerations, Moderations
 from .resources.observability import AsyncObservability, Observability
@@ -52,6 +53,7 @@ class Everstack:
     evaluations: Evaluations
     observability: Observability
     traces: Traces
+    memory: Memory
     openai_agents: OpenAIAgents
 
     def __init__(
@@ -96,6 +98,7 @@ class Everstack:
         self.evaluations = Evaluations(self._transport)
         self.observability = Observability(self._transport)
         self.traces = Traces(self._transport)
+        self.memory = Memory(self._transport)
         self.openai_agents = OpenAIAgents(self._transport)
 
     def capture_exception(self, error: BaseException, **kwargs: object) -> Dict:
@@ -154,6 +157,7 @@ class AsyncEverstack:
     evaluations: AsyncEvaluations
     observability: AsyncObservability
     traces: AsyncTraces
+    memory: AsyncMemory
     openai_agents: AsyncOpenAIAgents
 
     def __init__(
@@ -198,6 +202,7 @@ class AsyncEverstack:
         self.evaluations = AsyncEvaluations(self._transport)
         self.observability = AsyncObservability(self._transport)
         self.traces = AsyncTraces(self._transport)
+        self.memory = AsyncMemory(self._transport)
         self.openai_agents = AsyncOpenAIAgents(self._transport)
 
     async def capture_exception(self, error: BaseException, **kwargs: object) -> Dict:

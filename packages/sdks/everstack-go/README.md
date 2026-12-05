@@ -99,6 +99,134 @@ if err != nil {
 fmt.Println(embeddings.Data)
 ```
 
+## Memory
+
+Create a collection, add documents, search it, and delete it when finished:
+
+```go
+collection, err := client.Memory.Collections.Create(ctx, &everstack.MemoryCollectionCreateParams{
+    Name:        "product-docs",
+    Description: "Product documentation",
+    Metadata:    map[string]string{"team": "support"},
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+_, err = client.Memory.Collections.AddDocuments(ctx, collection.Name, &everstack.MemoryAddDocumentsParams{
+    Documents: []everstack.MemoryDocument{{
+        Content:  "Returns are accepted within 30 days.",
+        Source:   "returns-policy.md",
+        Metadata: map[string]string{"topic": "returns"},
+    }},
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+results, err := client.Memory.Collections.Query(ctx, collection.Name, &everstack.MemoryQueryParams{
+    Query: "How long do I have to return an order?",
+    TopK:  3,
+})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(results)
+
+if err := client.Memory.Collections.Delete(ctx, collection.Name); err != nil {
+    log.Fatal(err)
+}
+```
+
+## Trace scores
+
+Create and inspect typed scores, or use the verdict helper for the canonical
+fix-attempt outcome:
+
+```go
+quality := 0.9
+score, err := client.Traces.Scores.Create(ctx, everstack.TraceScoreCreate{
+    TraceID:      "4bf92f3577b34da6a3ce929d0e0e4736",
+    Name:         "quality",
+    DataType:     "NUMERIC",
+    NumericValue: &quality,
+    Comment:      "Followed the rubric",
+})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(score.ID)
+
+_, err = client.Traces.Scores.Verdict(
+    ctx,
+    "4bf92f3577b34da6a3ce929d0e0e4736",
+    everstack.VerdictWin,
+    nil,
+)
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+## Sampling rules and scorer generation
+
+`Evaluations.SamplingRules` supports `Create`, `Get`, `Update`, `Delete`, `List`,
+and `RunNow`. `Evaluations.GenerateScorer` drafts a scorer from an evaluation
+intent. These map-based methods preserve the gateway response fields.
+
+```go
+rule, err := client.Evaluations.SamplingRules.Create(ctx, map[string]any{
+    "name":         "production-quality",
+    "sampleRate":   0.1,
+    "enabled":      true,
+})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(rule["id"])
+
+run, err := client.Evaluations.SamplingRules.RunNow(ctx, rule["id"].(string))
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(run)
+```
+
+## Traces and agent operations
+
+Trace queries include `GetSpans`, `ListRich`, `GetAnalytics`, and the
+`Performance.Breakdown` and `Performance.Utilization` methods.
+
+Agent resources include Opencode import and export, expanded sandbox operations,
+crons, webhooks and trigger history, GitHub installations, SSH keys, memory
+setup, deployment keys and invocations, and trigger tests and executions.
+Sandbox operations also include spawn trees, auto-interval updates, and the
+`Start`, `Archive`, `Delete`, and `Recover` lifecycle methods.
+
+## Error capture
+
+Capture caught errors or free-form messages as event observations. Error-level
+events can surface in Issues with provider, model, and status facets.
+
+```go
+if err := callProvider(); err != nil {
+    _, captureErr := client.Traces.CaptureException(ctx, err, &everstack.CaptureOptions{
+        Provider:   "openai",
+        Model:      "gpt-4o",
+        StatusCode: 504,
+        Context:    map[string]string{"request.id": "req-123"},
+    })
+    if captureErr != nil {
+        log.Print(captureErr)
+    }
+}
+
+_, err = client.Traces.CaptureMessage(ctx, "worker unavailable", nil)
+if err != nil {
+    log.Fatal(err)
+}
+```
+
 ## Responses and errors
 
 `Responses.Create` uses `/v1/responses` and returns the last snapshot from the
@@ -133,9 +261,10 @@ The resource fields on `Client` are:
 - `Rerank`
 - `Decisions`
 - `Responses`
-- `Agents`
+- `Agents` (including `Sandboxes`, `Crons`, `Webhooks`, `GitHub`, and `SSHKeys`)
 - `Datasets`
-- `Evaluations`
+- `Evaluations` (including `Evaluations.SamplingRules`)
+- `Memory` (including `Memory.Collections`)
 - `Observability`
-- `Traces`
+- `Traces` (including `Traces.Scores` and `Traces.Performance`)
 - `OpenAIAgents`

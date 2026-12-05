@@ -6,15 +6,22 @@ to keep it thin and maintenance-free as new fields are added to the proto.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, Optional, Callable, Awaitable, TypeVar
-from urllib.parse import quote
 import asyncio
 import time
+from typing import Any, Awaitable, Callable, Dict, Iterator, Optional, TypeVar, cast
+from urllib.parse import quote
+
+from .._transport import AsyncTransport, Transport
 
 T = TypeVar("T")
 
 
-from .._transport import Transport, AsyncTransport
+def _without_tenant_fields(values: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in values.items()
+        if key not in {"tenant_id", "tenantId"}
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -190,6 +197,66 @@ class _Sandboxes:
 
     def detect_listening_ports(self, session_id: str) -> Dict[str, Any]:
         return self._t.request("GET", f"/v1/sandbox/{session_id}/ports/detect")
+
+    def get_spawn_tree(self, tree_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "GET", f"/v1/agents/spawn-trees/{quote(tree_id, safe='')}"
+            ),
+        )
+
+    def list_spawn_nodes(self, session_id: str, **kwargs: Any) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "GET",
+                f"/v1/agents/sessions/{quote(session_id, safe='')}/spawn-nodes",
+                params=_without_tenant_fields(kwargs),
+            ),
+        )
+
+    def update_auto_intervals(self, sandbox_id: str, **kwargs: Any) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "POST",
+                f"/v1/sandbox/instances/{quote(sandbox_id, safe='')}/auto-intervals",
+                json_body=_without_tenant_fields(kwargs),
+            ),
+        )
+
+    def start(self, sandbox_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "POST", f"/v1/sandbox/instances/{quote(sandbox_id, safe='')}/start"
+            ),
+        )
+
+    def archive(self, sandbox_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "POST", f"/v1/sandbox/instances/{quote(sandbox_id, safe='')}/archive"
+            ),
+        )
+
+    def delete(self, sandbox_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "DELETE", f"/v1/sandbox/instances/{quote(sandbox_id, safe='')}"
+            ),
+        )
+
+    def recover(self, sandbox_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "POST", f"/v1/sandbox/instances/{quote(sandbox_id, safe='')}/recover"
+            ),
+        )
 
 
 class _Lifecycle:
@@ -371,6 +438,16 @@ class _Webhooks:
 
     def list(self, **kwargs: Any) -> Dict[str, Any]:
         return self._t.request("GET", "/v1/sandbox/webhooks", params=kwargs)
+
+    def list_trigger_history(self, **kwargs: Any) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "GET",
+                "/v1/sandbox/triggers",
+                params=_without_tenant_fields(kwargs),
+            ),
+        )
 
 
 class _GitHub:
