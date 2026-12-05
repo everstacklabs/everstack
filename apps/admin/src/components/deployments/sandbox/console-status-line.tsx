@@ -6,7 +6,7 @@ import { type SandboxInstance } from '@/server/sandbox'
 import { isCloudManaged } from '@/lib/cloud-mode'
 import { cn } from '@/lib/utils'
 import { CONSOLE_META, CONSOLE_SECONDARY } from './console-panel'
-import { useDetectedPorts } from './ports-tab'
+import { isLocalOnly, useDetectedPorts } from './ports-tab'
 import { ShellIdleWarning } from './shell-idle-warning'
 
 export type ShellConnection = 'connected' | 'reconnecting' | 'restarting' | 'disconnected' | 'gone'
@@ -62,7 +62,10 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, onReconne
   const { latestStats, stats, start, stop } = useSandboxStatsStream(instance.sessionId)
   useEffect(() => { start(); return stop }, [start, stop])
   const { data: detected } = useDetectedPorts(instance.sessionId)
-  const port = detected?.find(item => item.port > 0 && item.protocol?.toLowerCase() !== 'udp')?.port
+  const listening = detected?.filter(item => item.port > 0 && item.protocol?.toLowerCase() !== 'udp') ?? []
+  const port = listening.find(item => !isLocalOnly(item.address))?.port
+  // A server bound to localhost can't be previewed; say so instead of offering a link that fails.
+  const localPort = port ? undefined : listening.find(item => isLocalOnly(item.address))?.port
   const connection = CONNECTION[state]
   const panel = useSearch({ strict: false, select: (search) => (search as { panel?: string }).panel })
   const autoStop = !instance.persistent && !instance.keepWarm ? instance.autoStopInterval ?? 0 : 0
@@ -106,7 +109,12 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, onReconne
             )}
           </span>
         )}
-        {port && showCost && <Sep />}
+        {localPort && (
+          <span title="Only the sandbox can reach it. Start the server on 0.0.0.0 (for example --host 0.0.0.0) to preview it.">
+            {localPort} is listening on localhost only
+          </span>
+        )}
+        {(port || localPort) && showCost && <Sep />}
         {showCost && <span><span className={CONSOLE_SECONDARY}>${instance.currentComputeCostUsd!.toFixed(2)}</span> since it started</span>}
       </span>
     </footer>

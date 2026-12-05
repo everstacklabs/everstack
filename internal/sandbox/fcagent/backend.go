@@ -581,7 +581,11 @@ func (b *FCAgentBackend) Destroy(ctx context.Context, id string) error {
 }
 
 func (b *FCAgentBackend) DetectListeningPorts(ctx context.Context, id string) ([]sandbox.ListeningPort, error) {
-	result, err := b.Exec(ctx, id, sandbox.ExecRequest{Command: []string{"ss", "-tlnp"}, Timeout: 5 * time.Second})
+	result, err := b.Exec(ctx, id, sandbox.ExecRequest{
+		Command:   []string{"ss", "-tlnp"},
+		Timeout:   5 * time.Second,
+		SilentLog: true, // port polling from the console; not user activity
+	})
 	if err != nil {
 		return nil, err
 	}
