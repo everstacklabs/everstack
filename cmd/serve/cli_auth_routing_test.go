@@ -1,6 +1,9 @@
 package serve
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,12 +13,13 @@ import (
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/cli/oauthflow"
 	"github.com/gorilla/mux"
 )
 
 func TestManagedCLIAuthUsesCloudIssuerBeforeBuiltinRoutes(t *testing.T) {
 	paths := []string{
-		"/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/token", "/oauth/revoke",
+		"/oauth/authorize", "/oauth/token", "/oauth/revoke",
 		"/everstack.auth.v1.AuthService/CreateDeviceAuthorization",
 		"/everstack.auth.v1.AuthService/ExchangeDeviceCode",
 		"/everstack.auth.v1.AuthService/ApproveDeviceAuthorization",
@@ -86,6 +90,7 @@ func TestManagedCLIAuthKeepsBrowserAndSelfHostedRoutesLocal(t *testing.T) {
 		{true, "/x/oauth/token"}, {true, "/oauth/token/extra"},
 		{true, "/everstack.auth.v1.AuthService/ExchangeDeviceCodeExtra"},
 		{false, "/oauth/authorize"}, {false, "/oauth/token"},
+		{false, "/.well-known/oauth-authorization-server"},
 		{false, "/everstack.auth.v1.AuthService/ApproveDeviceAuthorization"},
 	}
 	for _, tc := range cases {
@@ -144,5 +149,46 @@ func TestManagedCLIAuthRequiresInstanceHost(t *testing.T) {
 	managedCLIAuthRouting(true, issuer)(http.NotFoundHandler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d, want hostless request denied", rec.Code)
+	}
+}
+
+// The browser leg of PKCE cannot authenticate on a managed instance host: the
+// cloud issuer identifies the browser by the cloud sign-in cookie, which is
+// scoped to the cloud app host and never sent to an instance host, so
+// /oauth/authorize there only ever redirects back to sign-in and the CLI waits
+// forever. Released CLIs fall back to device login (approved on the cloud app,
+// where that cookie is present) only when OAuth metadata is absent.
+func TestManagedCLIAuthSteersCLIToDeviceLogin(t *testing.T) {
+	var server *httptest.Server
+	issuer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/oauth-authorization-server" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                           server.URL,
+			"authorization_endpoint":           server.URL + "/oauth/authorize",
+			"token_endpoint":                   server.URL + "/oauth/token",
+			"grant_types_supported":            []string{"authorization_code", "refresh_token"},
+			"code_challenge_methods_supported": []string{"S256"},
+		})
+	})
+	router := mux.NewRouter()
+	router.PathPrefix("/").Handler(issuer)
+	router.Use(managedCLIAuthRouting(true, issuer))
+	server = httptest.NewServer(router)
+	defer server.Close()
+
+	_, err := oauthflow.Login(context.Background(), oauthflow.Options{
+		APIURL: server.URL,
+		OpenBrowser: func(string) error {
+			t.Error("managed instance offered browser login, which cannot complete there")
+			return errors.New("browser disabled in test")
+		},
+		HTTPClient: server.Client(),
+	})
+	if !errors.Is(err, oauthflow.ErrUnavailable) {
+		t.Fatalf("login error = %v, want ErrUnavailable so the CLI uses device login", err)
 	}
 }
