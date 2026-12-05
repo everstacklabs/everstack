@@ -1,4 +1,12 @@
-import { showAlertPlanError } from '@/lib/alert-plan-error'
+import {
+    LOCKED_KIND_PLAN,
+    isAlertPlanRefusal,
+    noteRefusedTargetKind,
+    showAlertPlanError,
+    useLockedTargetKinds,
+} from '@/lib/alert-plan-error'
+import { addAddresses } from '@/lib/alert-email-addresses'
+import { EmailAddressInput, addressProblem } from '@/components/observability/alerts/email-address-input'
 import { useState, useCallback, useEffect } from 'react'
 import { useSearch } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
@@ -206,6 +214,22 @@ export function TargetMultiSelect({
 const SELECT_TRIGGER = 'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800 h-8 text-sm'
 const SELECT_CONTENT = 'bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800'
 const INPUT_CLASS = 'w-full bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm'
+
+/** Target kinds in the order the picker offers them: email works on every plan. */
+const TARGET_KINDS = [
+    { type: NotificationTargetType.EMAIL, label: 'Email' },
+    { type: NotificationTargetType.WEBHOOK, label: 'Webhook' },
+    { type: NotificationTargetType.CHANNEL, label: 'Channel (Slack/Discord/Telegram)' },
+] as const
+
+/** A quiet mark naming the plan a locked kind needs. */
+function PlanBadge({ plan }: { plan: string }) {
+    return (
+        <span className="rounded border border-brand-main-500 px-1 py-px text-[10px] leading-none font-medium text-brand-main-300">
+            {plan}
+        </span>
+    )
+}
 
 // ─── Alert Rule Sheet (Create / Edit) ────────────────────────────────
 
@@ -577,9 +601,14 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
     const updateTarget = useUpdateNotificationTarget()
     const { data: channels } = useChannels()
 
+    const lockedKinds = useLockedTargetKinds()
+
     const [name, setName] = useState('')
-    const [targetType, setTargetType] = useState<number>(NotificationTargetType.CHANNEL)
+    // Email is on every plan, so a new target starts there.
+    const [targetType, setTargetType] = useState<number>(NotificationTargetType.EMAIL)
     const [channelConfigId, setChannelConfigId] = useState('')
+    const [emailAddresses, setEmailAddresses] = useState<string[]>([])
+    const [emailDraft, setEmailDraft] = useState('')
 
     const { data: platformChannels, isLoading: platformChannelsLoading } = usePlatformChannels(channelConfigId)
     const [platformChannelRef, setPlatformChannelRef] = useState('')
@@ -604,6 +633,8 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
             setChannelConfigId(target.channelConfigId ?? '')
             setPlatformChannelRef(target.platformChannelRef ?? '')
             setWebhookUrl(target.webhookUrl ?? '')
+            setEmailAddresses(target.emailAddresses ?? [])
+            setEmailDraft('')
             setMinSeverity(target.minSeverity)
             setEnabled(target.enabled)
         }
@@ -611,17 +642,40 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
 
     const handleClose = useCallback(() => {
         setName('')
-        setTargetType(NotificationTargetType.CHANNEL)
+        setTargetType(NotificationTargetType.EMAIL)
         setChannelConfigId('')
         setPlatformChannelRef('')
         setWebhookUrl('')
+        setEmailAddresses([])
+        setEmailDraft('')
         setMinSeverity(AlertSeverity.WARNING)
         setEnabled(true)
+        createTarget.reset()
+        updateTarget.reset()
         onOpenChange(false)
-    }, [onOpenChange])
+    }, [onOpenChange, createTarget, updateTarget])
+
+    const isEmail = targetType === NotificationTargetType.EMAIL
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+        let addresses: string[] | undefined
+        if (isEmail) {
+            // Text still in the address field counts, as if Enter was pressed.
+            const result = addAddresses(emailAddresses, emailDraft)
+            const problem = addressProblem(result)
+            if (problem) {
+                toast.error(problem)
+                return
+            }
+            if (result.addresses.length === 0) {
+                toast.error('Add at least one email address.')
+                return
+            }
+            setEmailAddresses(result.addresses)
+            setEmailDraft('')
+            addresses = result.addresses
+        }
         try {
             if (mode === 'edit' && target) {
                 await updateTarget.mutateAsync({
@@ -631,6 +685,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                     channelConfigId: targetType === NotificationTargetType.CHANNEL ? channelConfigId : undefined,
                     platformChannelRef: targetType === NotificationTargetType.CHANNEL && platformChannelRef ? platformChannelRef : undefined,
                     webhookUrl: targetType === NotificationTargetType.WEBHOOK ? webhookUrl : undefined,
+                    emailAddresses: addresses,
                     minSeverity,
                     enabled,
                 })
@@ -642,6 +697,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                     channelConfigId: targetType === NotificationTargetType.CHANNEL ? channelConfigId : undefined,
                     platformChannelRef: targetType === NotificationTargetType.CHANNEL && platformChannelRef ? platformChannelRef : undefined,
                     webhookUrl: targetType === NotificationTargetType.WEBHOOK ? webhookUrl : undefined,
+                    emailAddresses: addresses,
                     minSeverity,
                     enabled,
                 })
@@ -649,7 +705,10 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
             }
             handleClose()
         } catch (error) {
-            if (mode !== 'edit' && showAlertPlanError(error, 'target')) return
+            // Updates are checked against the plan too: the kind on every save,
+            // the address count whenever addresses are sent.
+            noteRefusedTargetKind(error, targetType, NotificationTargetType.EMAIL)
+            if (showAlertPlanError(error, 'target')) return
             toast.error(mode === 'edit' ? 'Failed to update notification target' : 'Failed to create notification target')
         }
     }
@@ -661,7 +720,8 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                     <SheetTitle>{mode === 'edit' ? 'Edit Notification Target' : 'Create Notification Target'}</SheetTitle>
                 </SheetHeader>
 
-                {mutation.error && (
+                {/* A plan refusal already has its toast with the link to plans. */}
+                {mutation.error && !isAlertPlanRefusal(mutation.error, 'target') && (
                     <div className="rounded-lg border border-danger-border bg-danger-surface p-3 text-sm text-danger mx-4">
                         {(mutation.error as Error).message}
                     </div>
@@ -675,7 +735,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                                 <Input
                                     value={name}
                                     onChange={e => setName(e.target.value)}
-                                    placeholder="Slack Alerts"
+                                    placeholder={isEmail ? 'On-call email' : targetType === NotificationTargetType.WEBHOOK ? 'Incident webhook' : 'Slack alerts'}
                                     className={INPUT_CLASS}
                                     required
                                 />
@@ -687,12 +747,36 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent className={SELECT_CONTENT}>
-                                        <SelectItem value={String(NotificationTargetType.CHANNEL)}>Channel (Slack/Discord/Telegram)</SelectItem>
-                                        <SelectItem value={String(NotificationTargetType.WEBHOOK)}>Webhook</SelectItem>
-                                        <SelectItem value={String(NotificationTargetType.EMAIL)}>Email (coming soon)</SelectItem>
+                                        {TARGET_KINDS.map(kind => (
+                                            <SelectItem key={kind.type} value={String(kind.type)}>
+                                                <span className="inline-flex items-center gap-2">
+                                                    {kind.label}
+                                                    {lockedKinds.has(kind.type) && <PlanBadge plan={LOCKED_KIND_PLAN} />}
+                                                </span>
+                                            </SelectItem>
+                                        ))}
                                     </SelectContent>
                                 </Select>
+                                {lockedKinds.has(targetType) && (
+                                    <p className="text-xs text-white/40 light:text-brand-main-400">
+                                        Your plan does not include this kind. Email works on every plan.
+                                    </p>
+                                )}
                             </div>
+
+                            {isEmail && (
+                                <div className="space-y-2">
+                                    <Label htmlFor="target-email-addresses" className="text-white light:text-brand-main-50 font-medium">Send to</Label>
+                                    <EmailAddressInput
+                                        id="target-email-addresses"
+                                        addresses={emailAddresses}
+                                        onChange={setEmailAddresses}
+                                        draft={emailDraft}
+                                        onDraftChange={setEmailDraft}
+                                        disabled={isPending}
+                                    />
+                                </div>
+                            )}
 
                             {targetType === NotificationTargetType.CHANNEL && (
                                 <>
@@ -809,7 +893,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                             <Button
                                 type="submit"
                                 className="w-1/2"
-                                disabled={isPending || !name}
+                                disabled={isPending || !name || (isEmail && emailAddresses.length === 0 && !emailDraft.trim())}
                             >
                                 {isPending
                                     ? (mode ==='edit' ? 'Saving...' : 'Creating...')

@@ -1,4 +1,5 @@
-import { showAlertPlanError } from '@/lib/alert-plan-error'
+import { noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
+import { summarizeAddresses } from '@/lib/alert-email-addresses'
 import { Fragment, useRef, useState, useMemo, type ReactNode } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
@@ -813,7 +814,11 @@ function TargetsTab() {
         try {
             await updateTarget.mutateAsync({ id: target.id, enabled: !target.enabled })
             toast.success(`${target.name} ${target.enabled ? 'off' : 'on'}`)
-        } catch {
+        } catch (error) {
+            // Every update is checked against the plan, so a kind the plan
+            // dropped (after a downgrade) refuses even this toggle.
+            noteRefusedTargetKind(error, target.targetType, NotificationTargetType.EMAIL)
+            if (showAlertPlanError(error, 'target')) return
             toast.error('Failed to update notification target')
         }
     }
@@ -851,21 +856,33 @@ function TargetsTab() {
             ) : (
                 <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
                     {targets.map(target => {
-                        const channel = target.channelConfigId ? channels?.find(c => c.id === target.channelConfigId) : undefined
+                        // A target keeps the fields of a kind it was switched away
+                        // from, so the kind decides which one names the destination.
+                        const isChannel = target.targetType === NotificationTargetType.CHANNEL
+                        const channel = isChannel && target.channelConfigId ? channels?.find(c => c.id === target.channelConfigId) : undefined
                         const plat = channel?.platform ? PLATFORM_ICONS[channel.platform] : undefined
+                        const emails = target.targetType === NotificationTargetType.EMAIL ? summarizeAddresses(target.emailAddresses ?? []) : null
                         const destination: Seg[] = channel
                             ? [plain(' to '), strong(channel.name), plain(plat ? ` on ${plat.label}` : '')]
-                            : target.webhookUrl
+                            : target.targetType === NotificationTargetType.WEBHOOK && target.webhookUrl
                                 ? [plain(' to '), strong(webhookHost(target.webhookUrl))]
-                                : target.emailAddresses?.length
-                                    ? [plain(' to '), strong(target.emailAddresses[0]!), plain(target.emailAddresses.length > 1 ? ` and ${target.emailAddresses.length - 1} more` : '')]
+                                : emails
+                                    ? [plain(' to '), strong(emails.first)]
                                     : []
                         return (
                             <li key={target.id} className="flex items-center gap-3 px-4 py-3">
                                 <RuleIcon icon={plat?.icon ?? TYPE_ICON[target.targetType] ?? 'lucide:send'} />
                                 <div className="min-w-0 flex-1">
-                                    <p className="text-sm">
-                                        <Sentence segs={[strong(target.name), ...destination]} />
+                                    <p className="flex min-w-0 items-baseline gap-1.5 text-sm">
+                                        <Sentence segs={[strong(target.name), ...destination]} className="min-w-0 truncate" />
+                                        {emails && emails.more > 0 && (
+                                            <span
+                                                className={cn('shrink-0 font-mono text-xs tabular-nums', MUTED_TEXT_CLASS)}
+                                                title={target.emailAddresses.slice(1).join(', ')}
+                                            >
+                                                +{emails.more}
+                                            </span>
+                                        )}
                                     </p>
                                     <Meta
                                         parts={[
