@@ -42,6 +42,12 @@ const (
 	// One caller waits this long for a cold organization lookup. It is kept
 	// well under the callers' own one-second lookup contexts.
 	defaultModeBudget = 500 * time.Millisecond
+	// The read for a server-resolved target may outlast the caller that
+	// started it. Otherwise a store that answers in 600 ms would never fill
+	// the cache, and a cold enforcing organization would stay at the floor
+	// for as long as the store stayed that slow. Host-keyed reads get no such
+	// allowance: their timeout is what pauses lookups on that branch.
+	defaultModeReadBudget = 2 * time.Second
 	// A failed lookup is not retried for this long, so an outage costs one
 	// wait per target rather than one per request.
 	modeRetryAfter = 5 * time.Second
@@ -173,7 +179,11 @@ func (c *checker) runModeLoad(ctx context.Context, key modeKey, flight *modeFlig
 	started := c.now()
 	// Detached from the caller: a cancelled first caller must not fail the
 	// lookup for everyone who joined it.
-	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.modeBudget)
+	readBudget := c.modeReadBudget
+	if useResolver || readBudget < c.modeBudget {
+		readBudget = c.modeBudget
+	}
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readBudget)
 	defer cancel()
 	target, err := key.target, error(nil)
 	definitive := false

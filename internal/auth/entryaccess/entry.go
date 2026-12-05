@@ -189,7 +189,10 @@ type checker struct {
 	modeNotes                    map[modeNoteKey]time.Time
 	loadMode                     func(context.Context, *sqlx.DB, Target) (string, Mode, error)
 	note                         func(string, ...any)
-	modeBudget, enforceBudget    time.Duration
+	// modeBudget is how long one request waits for the organization read;
+	// modeReadBudget is how long that read may run for a server-resolved
+	// target, so a slow store still fills the cache for the next request.
+	modeBudget, modeReadBudget, enforceBudget time.Duration
 }
 
 // Under an enforcing mode a request waits this long for a slot plus the
@@ -202,7 +205,7 @@ func newChecker() *checker {
 		warn:  func(message string, fields ...any) { logger.WithFields(fields...).Warn(message) },
 		modes: make(map[modeKey]modeEntry), modeFlights: make(map[modeKey]*modeFlight), resolverModeSlowUntil: make(map[*sqlx.DB]time.Time), modeNotes: make(map[modeNoteKey]time.Time),
 		loadMode: loadOrgMode, note: func(message string, fields ...any) { logger.WithFields(fields...).Warn(message) },
-		modeBudget: defaultModeBudget, enforceBudget: defaultEnforceBudget}
+		modeBudget: defaultModeBudget, modeReadBudget: defaultModeReadBudget, enforceBudget: defaultEnforceBudget}
 }
 
 var process = newChecker()
@@ -436,12 +439,14 @@ func (c *checker) loadDecision(ctx context.Context, key cacheKey, resolver targe
 	}
 	if err == nil && loadTarget.InstanceID != "" {
 		if localDB != nil {
-			var identity string
+			// external_id is null for a purely local account. That is a
+			// person with no platform identity, not a failed lookup.
+			var identity sql.NullString
 			err = localDB.GetContext(loadCtx, &identity, `SELECT external_id FROM everstack.users WHERE id::text=$1`, userID)
 			if errors.Is(err, sql.ErrNoRows) && storedUser {
 				err = nil
 			} else if err == nil {
-				resolvedID, err = resolveCloudIdentity(loadCtx, db, identity)
+				resolvedID, err = resolveCloudIdentity(loadCtx, db, identity.String)
 			}
 		} else if external {
 			resolvedID, err = resolveCloudIdentity(loadCtx, db, userID)

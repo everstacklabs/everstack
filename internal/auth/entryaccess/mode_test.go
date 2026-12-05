@@ -299,6 +299,36 @@ func TestSlowModeLookupFallsBackWithinBudget(t *testing.T) {
 	joinLoads(c)
 }
 
+// A store slower than one request's patience still fills the cache: the read
+// outlives the caller that started it, so the next request sees the setting.
+func TestSlowModeReadStillFillsTheCache(t *testing.T) {
+	c, db, _, modeReads := modeChecker(excludedMember, nil)
+	c.modeBudget, c.modeReadBudget = 20*time.Millisecond, 5*time.Second
+	c.loadMode = func(ctx context.Context, _ *sqlx.DB, _ Target) (string, Mode, error) {
+		modeReads.Add(1)
+		select {
+		case <-time.After(80 * time.Millisecond):
+			return "org", Enforce, nil
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		}
+	}
+	target := Target{OrganizationID: "org", InstanceID: "inst"}
+	if c.effectiveMode(context.Background(), db, target, Shadow) != Shadow {
+		t.Fatal("the first caller waited past its budget")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for c.effectiveMode(context.Background(), db, target, Shadow) != Enforce {
+		if time.Now().After(deadline) {
+			t.Fatal("a slow read never filled the cache: the organization stayed at the floor")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if modeReads.Load() != 1 {
+		t.Fatalf("mode reads=%d, want the one slow read", modeReads.Load())
+	}
+}
+
 // The asymmetry that keeps a blip from opening an enforcing organization: a
 // failed read never lowers a setting that was read successfully before.
 func TestLastKnownEnforceSurvivesFailedRefresh(t *testing.T) {

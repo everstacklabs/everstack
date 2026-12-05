@@ -1,6 +1,7 @@
 package entryaccess
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -66,6 +67,11 @@ func TestAccessEnforcementColumnIsNotCustomerReachable(t *testing.T) {
 		}
 		body, err := os.ReadFile(path)
 		if err != nil {
+			return nil
+		}
+		// Cheap pre-filter: the regexps only run on the few files that
+		// mention enforcement at all (this walk is slow under -race).
+		if !bytes.Contains(body, []byte("nforcement")) && !bytes.Contains(body, []byte("NFORCEMENT")) {
 			return nil
 		}
 		if column.Match(capable.ReplaceAll(body, nil)) {

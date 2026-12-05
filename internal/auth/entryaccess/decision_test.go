@@ -2,6 +2,7 @@ package entryaccess
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"testing"
@@ -256,6 +257,75 @@ func TestIdentityFailureKinds(t *testing.T) {
 	d = c.evaluate(context.Background(), db, "some-subject", target, "signin", Enforce, true, nil, false).decision("some-subject")
 	if d.Allowed || !d.Unavailable {
 		t.Fatalf("identity store error: %+v", d)
+	}
+}
+
+// A gateway-local user is mapped through its stored cloud identity. Only a
+// failed lookup is an outage; a local account with no platform identity, or no
+// local row at all, is a refusal that a retry will not change.
+func TestLocalIdentityFailureKinds(t *testing.T) {
+	const localQuery = "SELECT external_id FROM everstack.users WHERE id::text"
+	target := Target{OrganizationID: testOrg, InstanceID: "instance"}
+	tests := []struct {
+		name        string
+		storedUser  bool
+		local       func(sqlmock.Sqlmock)
+		platform    func(sqlmock.Sqlmock)
+		allowed     bool
+		unavailable bool
+	}{
+		{"null external id", false, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(localQuery).WithArgs(testUser).WillReturnRows(sqlmock.NewRows([]string{"external_id"}).AddRow(nil))
+		}, nil, false, false},
+		{"empty external id", false, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(localQuery).WithArgs(testUser).WillReturnRows(sqlmock.NewRows([]string{"external_id"}).AddRow(""))
+		}, nil, false, false},
+		{"no local row", false, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(localQuery).WithArgs(testUser).WillReturnError(sql.ErrNoRows)
+		}, nil, false, false},
+		{"local store error", false, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(localQuery).WithArgs(testUser).WillReturnError(errors.New("connection reset"))
+		}, nil, false, true},
+		{"local store error for a stored user", true, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(localQuery).WithArgs(testUser).WillReturnError(errors.New("connection reset"))
+		}, nil, false, true},
+		{"external id unknown to the platform", false, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(localQuery).WithArgs(testUser).WillReturnRows(sqlmock.NewRows([]string{"external_id"}).AddRow("ext-1"))
+		}, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery("SELECT id::text FROM everstack.users").WithArgs("ext-1").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		}, false, false},
+		{"platform identity store error", false, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(localQuery).WithArgs(testUser).WillReturnRows(sqlmock.NewRows([]string{"external_id"}).AddRow("ext-1"))
+		}, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery("SELECT id::text FROM everstack.users").WithArgs("ext-1").WillReturnError(errors.New("connection reset"))
+		}, false, true},
+		{"resolved owner", false, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(localQuery).WithArgs(testUser).WillReturnRows(sqlmock.NewRows([]string{"external_id"}).AddRow("ext-1"))
+		}, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery("SELECT id::text FROM everstack.users").WithArgs("ext-1").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testOrg))
+			m.ExpectBegin()
+			m.ExpectQuery("FROM everstack.organization_members").WithArgs(testOrg, testOrg).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("owner"))
+			m.ExpectCommit()
+		}, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			platformDB, pm := mockStore(t)
+			localDB, lm := mockStore(t)
+			tt.local(lm)
+			if tt.platform != nil {
+				tt.platform(pm)
+			}
+			c := newChecker()
+			c.warn = func(string, ...any) {}
+			d := c.evaluate(context.Background(), platformDB, testUser, target, "connect_cookie", Enforce, !tt.storedUser, localDB, tt.storedUser).decision(testUser)
+			if d.Allowed != tt.allowed || d.Unavailable != tt.unavailable {
+				t.Fatalf("decision=%+v want allowed=%v unavailable=%v", d, tt.allowed, tt.unavailable)
+			}
+			if tt.allowed && (d.UserID != testUser || d.PlatformUserID != testOrg || !d.Perms.Has("api_keys.write")) {
+				t.Fatalf("resolved decision: %+v", d)
+			}
+		})
 	}
 }
 
