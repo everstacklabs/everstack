@@ -1,0 +1,696 @@
+/**
+ * The full create page, without the page: the values it holds, the request
+ * Start sends for them, and the same request written as the evs command and
+ * the Node, Python and Go calls.
+ *
+ * Pure functions only. The lines are written from the request, never from
+ * the form, so what is shown, what is copied and what is sent cannot drift.
+ * Secrets are the one exception: a line names the environment variable to
+ * read, never the value typed here.
+ */
+import type { CreateSandboxParams, SandboxInstance, SandboxStorageMount, SandboxTemplate } from '@/server/sandbox'
+import { DEFAULT_TEMPLATE, defaultSize, GO_OPEN, NODE_IMPORT, PYTHON_OPEN } from './command-line'
+
+// ─── What can be chosen ─────────────────────────────────────────────
+
+/** How long an idle sandbox is kept. `seconds` is what the API takes; -1 is forever. */
+export interface TtlOption {
+  value: string
+  label: string
+  seconds: number
+}
+
+const DAY = 24 * 60 * 60
+
+/** What a plan offers. One option means the plan fixes it. */
+export function getTtlOptionsForTier(tier: string): TtlOption[] {
+  switch (tier) {
+    case 'pro':
+      return [
+        { value: '30d', label: '30 days', seconds: 30 * DAY },
+        { value: 'never', label: 'No expiration', seconds: -1 },
+      ]
+    case 'enterprise':
+      return [{ value: 'never', label: 'No expiration', seconds: -1 }]
+    case 'basic':
+      return [{ value: '7d', label: '7 days', seconds: 7 * DAY }]
+    default:
+      return [{ value: '1d', label: '1 day', seconds: DAY }]
+  }
+}
+
+const fallback = (slug: string, name: string, description: string, image: string, big = false): SandboxTemplate => ({
+  id: `tpl_${slug}`,
+  name,
+  slug,
+  description,
+  icon: '',
+  iconColor: '',
+  image: `ghcr.io/everstacklabs/sandbox:${image}`,
+  cpuLimit: big ? 2 : 1,
+  memoryMb: big ? 1024 : 512,
+  diskMb: big ? 2048 : 1024,
+  timeoutSeconds: big ? 600 : 300,
+  networkMode: 'allow',
+  workDir: '/workspace',
+})
+
+/**
+ * The images offered when the gateway lists none (an older gateway, say).
+ * Mirrors the server's catalog in internal/sandbox/templates.go.
+ */
+export const FALLBACK_TEMPLATES: SandboxTemplate[] = [
+  fallback('node', 'Node.js', 'JavaScript/TypeScript runtime', 'node'),
+  fallback('deno', 'Deno', 'Secure TypeScript runtime', 'deno'),
+  fallback('python', 'Python', 'Python 3 with pip', 'python'),
+  fallback('rust', 'Rust', 'Rust with cargo', 'rust', true),
+  fallback('go', 'Go', 'Go with modules', 'go', true),
+  fallback('ubuntu', 'Ubuntu', 'General-purpose Linux with Node.js and Python', 'fullstack'),
+]
+
+/**
+ * The images to offer. `fromApi` decides what is sent: a template id only
+ * means something to a gateway that listed it; otherwise the image goes.
+ */
+export function resolveTemplates(api: SandboxTemplate[] | undefined): { templates: SandboxTemplate[]; fromApi: boolean } {
+  return api && api.length > 0 ? { templates: api, fromApi: true } : { templates: FALLBACK_TEMPLATES, fromApi: false }
+}
+
+/** The `image` value that means "an image I name myself". */
+export const CUSTOM_IMAGE = 'custom'
+/** The size that is none of the offered ones. */
+export const CUSTOM_SIZE = 'custom'
+
+export const CPU_RANGE = { min: 0.5, max: 16, step: 0.5 }
+export const MEMORY_RANGE = { min: 128, max: 32768, step: 64 }
+export const DISK_RANGE = { min: 256, max: 1048576, step: 256 }
+export const TIMEOUT_RANGE = { min: 30, max: 3600 }
+export const DEFAULT_TIMEOUT_SECONDS = 300
+/** The most private ranges the gateway lets through a blocked network. */
+export const MAX_ALLOW_CIDRS = 10
+
+export function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min
+  return Math.max(min, Math.min(max, value))
+}
+
+export const STORAGE_MOUNT_TYPES = [
+  { value: 's3', label: 'Amazon S3' },
+  { value: 'r2', label: 'Cloudflare R2' },
+  { value: 'gcs', label: 'Google Cloud Storage' },
+  { value: 'azure', label: 'Azure Blob' },
+] as const
+
+export function emptyMount(): SandboxStorageMount {
+  return { type: 's3', bucket: '', mountPath: '', endpoint: '', subpath: '', readOnly: false }
+}
+
+/** Only S3 and R2 take another endpoint. */
+export const mountTakesEndpoint = (type: string) => type === 'r2' || type === 's3'
+/** Azure calls its bucket a container. */
+export const bucketWord = (type: string) => (type === 'azure' ? 'Container' : 'Bucket')
+
+/** `owner/repo` or `https://github.com/owner/repo`, taken apart. */
+export function parseGitHubRepo(value: string): { owner: string; repo: string; fullName: string } | null {
+  const raw = value.trim()
+  if (!raw) return null
+  const prefix = 'https://github.com/'
+  const path = (raw.startsWith(prefix) ? raw.slice(prefix.length) : raw).replace(/\.git$/, '').replace(/^\/+|\/+$/g, '')
+  const [owner, repo] = path.split('/')
+  if (!owner || !repo) return null
+  return { owner, repo, fullName: `${owner}/${repo}` }
+}
+
+/** A rough IPv4/prefix shape; the gateway checks it properly. */
+export function isLikelyCidr(value: string): boolean {
+  return /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(value.trim())
+}
+
+/** `hosts` with `input` added: lowercased, and only if it is new. */
+export function addHost(hosts: string[], input: string): string[] {
+  const host = input.trim().toLowerCase()
+  return host && !hosts.includes(host) ? [...hosts, host] : hosts
+}
+
+/** `cidrs` with `input` added, if it looks like one, is new and there is room. */
+export function addCidr(cidrs: string[], input: string): string[] {
+  const cidr = input.trim()
+  return isLikelyCidr(cidr) && !cidrs.includes(cidr) && cidrs.length < MAX_ALLOW_CIDRS ? [...cidrs, cidr] : cidrs
+}
+
+export interface Label {
+  key: string
+  value: string
+}
+
+/** `labels` with one more; a label needs a key. */
+export function addLabel(labels: Label[], key: string, value: string): Label[] {
+  return key.trim() ? [...labels, { key: key.trim(), value }] : labels
+}
+
+// ─── The form ───────────────────────────────────────────────────────
+
+export interface CreateForm {
+  name: string
+  /** A template's id, or CUSTOM_IMAGE. */
+  image: string
+  customImage: string
+  cpu: number
+  memoryMb: number
+  diskMb: number
+  /** How long one command may run. */
+  timeoutSeconds: number
+  /** allow, whitelist or deny. Kept as sent, so a copied sandbox loses nothing. */
+  networkMode: string
+  allowedHosts: string[]
+  /** Blocks all egress whatever the mode; the only state private ranges apply in. */
+  networkBlockAll: boolean
+  allowCidrs: string[]
+  /** A TtlOption's value. */
+  ttl: string
+  sshEnabled: boolean
+  computerUse: boolean
+  /** A secret: sent on Start, never shown, copied or put in the address bar. */
+  tailscaleAuthKey: string
+  labels: Label[]
+  /** As text, the way a picker holds it; "" for none. */
+  gitInstallationId: string
+  gitRepoUrl: string
+  gitBranch: string
+  mounts: SandboxStorageMount[]
+}
+
+/** What the form's choices are read against. */
+export interface CreateContext {
+  templates: SandboxTemplate[]
+  /** The gateway listed the templates, so their ids can be sent. */
+  templatesFromApi: boolean
+  ttlOptions: TtlOption[]
+}
+
+export function formTemplate(form: Pick<CreateForm, 'image'>, templates: SandboxTemplate[]): SandboxTemplate | undefined {
+  if (form.image === CUSTOM_IMAGE) return undefined
+  return templates.find((template) => template.id === form.image || template.slug === form.image)
+}
+
+/**
+ * The form with a template picked. The template brings its command timeout
+ * and network rule; where the gateway takes any size it brings that too. A
+ * managed gateway sells fixed sizes, so there the size is left alone.
+ */
+export function applyTemplate(form: CreateForm, template: SandboxTemplate, managedCloud: boolean): CreateForm {
+  return {
+    ...form,
+    image: template.id,
+    ...(managedCloud
+      ? {}
+      : { cpu: template.cpuLimit || 1, memoryMb: template.memoryMb || 512, diskMb: template.diskMb || 1024 }),
+    timeoutSeconds: template.timeoutSeconds || DEFAULT_TIMEOUT_SECONDS,
+    networkMode: template.networkMode || 'deny',
+  }
+}
+
+/** The page as it opens: Ubuntu, a sensible size, the plan's retention, a name. */
+export function initialForm(opts: {
+  templates: SandboxTemplate[]
+  managedCloud: boolean
+  /** The sizes this plan may start. */
+  profiles: SandboxMachineProfile[]
+  ttlOptions: TtlOption[]
+  name: string
+}): CreateForm {
+  const size = defaultSize(opts.profiles)
+  const blank: CreateForm = {
+    name: opts.name,
+    image: CUSTOM_IMAGE,
+    customImage: '',
+    cpu: size?.cpu ?? 1,
+    memoryMb: size?.memoryMb ?? 512,
+    diskMb: size?.diskMb ?? 1024,
+    timeoutSeconds: DEFAULT_TIMEOUT_SECONDS,
+    networkMode: 'allow',
+    allowedHosts: [],
+    networkBlockAll: false,
+    allowCidrs: [],
+    ttl: opts.ttlOptions[0]?.value ?? '1d',
+    sshEnabled: false,
+    computerUse: false,
+    tailscaleAuthKey: '',
+    labels: [],
+    gitInstallationId: '',
+    gitRepoUrl: '',
+    gitBranch: '',
+    mounts: [],
+  }
+  const template = opts.templates.find((item) => item.slug === DEFAULT_TEMPLATE) ?? opts.templates[0]
+  return template ? applyTemplate(blank, template, opts.managedCloud) : blank
+}
+
+type Config = Record<string, unknown>
+const number = (config: Config, ...keys: string[]) => keys.map((key) => config[key]).find((v): v is number => typeof v === 'number')
+const text = (config: Config, ...keys: string[]) => keys.map((key) => config[key]).find((v): v is string => typeof v === 'string')
+const flag = (config: Config, ...keys: string[]) => keys.map((key) => config[key]).find((v): v is boolean => typeof v === 'boolean')
+const texts = (config: Config, ...keys: string[]) =>
+  keys.map((key) => config[key]).find((v): v is string[] => Array.isArray(v) && v.every((item) => typeof item === 'string'))
+
+/**
+ * The form filled from a sandbox that exists, to start another like it. Its
+ * image comes across as a custom image, since that is the one thing known to
+ * be what it runs. Labels, mounts, the tailnet key and retention are not
+ * copied: the first three are not returned, the last belongs to the plan.
+ */
+export function recreateForm(
+  form: CreateForm,
+  source: Pick<SandboxInstance, 'image' | 'name' | 'config' | 'sshEnabled' | 'gitRepoUrl' | 'gitBranch'>,
+): CreateForm {
+  const config = (source.config ?? {}) as Config
+  const next = { ...form }
+  const image = source.image || text(config, 'image') || ''
+  if (image) {
+    next.image = CUSTOM_IMAGE
+    next.customImage = image
+  }
+  if (source.name) next.name = `${source.name} (edited)`
+  const positive = (value: number | undefined) => (value && value > 0 ? value : undefined)
+  next.cpu = positive(number(config, 'cpu_limit', 'cpuLimit')) ?? next.cpu
+  next.memoryMb = positive(number(config, 'memory_mb', 'memoryMb')) ?? next.memoryMb
+  next.diskMb = positive(number(config, 'disk_mb', 'diskMb')) ?? next.diskMb
+  next.timeoutSeconds = positive(number(config, 'timeout_seconds', 'timeoutSeconds')) ?? next.timeoutSeconds
+  next.networkMode = text(config, 'network_mode', 'networkMode') || next.networkMode
+  const hosts = texts(config, 'allowed_hosts', 'allowedHosts')
+  if (hosts && hosts.length > 0) next.allowedHosts = hosts
+  if (source.sshEnabled != null) next.sshEnabled = !!source.sshEnabled
+  next.networkBlockAll = flag(config, 'network_block_all', 'networkBlockAll') ?? next.networkBlockAll
+  const cidrs = texts(config, 'network_allow_cidrs', 'networkAllowCidrs')
+  if (cidrs && cidrs.length > 0) next.allowCidrs = cidrs
+  next.computerUse = flag(config, 'computer_use', 'computerUse') ?? next.computerUse
+  next.gitRepoUrl = text(config, 'git_repo_url', 'gitRepoUrl') || source.gitRepoUrl || next.gitRepoUrl
+  next.gitBranch = text(config, 'git_branch', 'gitBranch') || source.gitBranch || next.gitBranch
+  const installation = positive(number(config, 'git_installation_id', 'gitInstallationId'))
+  if (installation) next.gitInstallationId = String(installation)
+  return next
+}
+
+// ─── Reading the form ───────────────────────────────────────────────
+
+/** The three network choices the page offers. */
+export type NetworkChoice = 'allow' | 'whitelist' | 'none'
+
+/**
+ * Which choice the form is on. Blocking all egress overrides the mode at the
+ * gateway, so it reads as no internet whatever the mode underneath says.
+ */
+export function networkChoice(form: Pick<CreateForm, 'networkMode' | 'networkBlockAll'>): NetworkChoice {
+  if (form.networkBlockAll) return 'none'
+  return form.networkMode === 'allow' ? 'allow' : form.networkMode === 'whitelist' ? 'whitelist' : 'none'
+}
+
+/**
+ * The form on another network choice. No internet is the deny mode; it only
+ * becomes "block all egress" while private ranges are let through, because
+ * that is the only state the gateway accepts ranges in.
+ */
+export function chooseNetwork(form: CreateForm, choice: NetworkChoice): CreateForm {
+  if (choice === 'none') return { ...form, networkMode: 'deny', networkBlockAll: form.allowCidrs.length > 0 }
+  return { ...form, networkMode: choice, networkBlockAll: false }
+}
+
+/** The form with its private ranges replaced, while on no internet. */
+export function setAllowCidrs(form: CreateForm, allowCidrs: string[]): CreateForm {
+  return { ...form, allowCidrs, networkBlockAll: allowCidrs.length > 0 }
+}
+
+/** The offered size the form is on, or CUSTOM_SIZE. */
+export function sizeId(form: Pick<CreateForm, 'cpu' | 'memoryMb' | 'diskMb'>, profiles: SandboxMachineProfile[]): string {
+  return (
+    profiles.find((item) => item.cpu === form.cpu && item.memoryMb === form.memoryMb && item.diskMb === form.diskMb)?.id ?? CUSTOM_SIZE
+  )
+}
+
+/** Mounts that will be attached: a mount needs its bucket and where to put it. */
+export function validMounts(mounts: SandboxStorageMount[]): SandboxStorageMount[] {
+  return mounts.filter((mount) => mount.bucket.trim().length > 0 && mount.mountPath.trim().length > 0)
+}
+
+/**
+ * Why Start cannot be pressed, in words for the page, or '' when it can.
+ * `managedCloud` gateways only start the sizes they sell.
+ */
+export function startBlocker(form: CreateForm, opts: { managedCloud: boolean; catalog: SandboxMachineProfile[] }): string {
+  if (form.image === CUSTOM_IMAGE && !form.customImage.trim()) return 'Name an image to start from.'
+  if (opts.managedCloud && sizeId(form, opts.catalog) === CUSTOM_SIZE) return 'Choose one of the supported fixed sandbox sizes'
+  return ''
+}
+
+/** What an hour of this sandbox costs while it runs; 0 where pricing is off. */
+export function hourlyEstimate(
+  form: Pick<CreateForm, 'cpu' | 'memoryMb' | 'diskMb'>,
+  tier: string,
+): number {
+  if (!pricing.enabled) return 0
+  return raw * (pricing.tierMultipliers[tier] ?? 1)
+}
+
+/** "$0.07", or to four places under a cent. '' for nothing, so a zero is never shown as a price. */
+export function priceWords(amount: number, currency: string): string {
+  if (!Number.isFinite(amount) || amount <= 0) return ''
+  const figure = amount.toFixed(amount >= 0.01 ? 2 : 4)
+  return currency === 'USD' ? `$${figure}` : `${currency} ${figure}`
+}
+
+// ─── The request ────────────────────────────────────────────────────
+
+const unique = (values: string[]) => [...new Set(values)]
+
+/**
+ * What Start sends. No tenant: the create hook adds the organization. No
+ * machine class and no auto-stop: this page leaves both to the gateway.
+ */
+export function buildCreateRequest(form: CreateForm, context: CreateContext): CreateSandboxParams {
+  const custom = form.image === CUSTOM_IMAGE
+  const template = formTemplate(form, context.templates)
+  const hosts = unique(form.allowedHosts.map((host) => host.trim().toLowerCase()).filter(Boolean))
+  const cidrs = unique(form.allowCidrs.map((cidr) => cidr.trim()).filter(Boolean)).slice(0, MAX_ALLOW_CIDRS)
+  const labels = Object.fromEntries(form.labels.filter((label) => label.key.trim()).map((label) => [label.key.trim(), label.value]))
+  const mounts = validMounts(form.mounts)
+  const installation = Number(form.gitInstallationId)
+  return {
+    templateId: !custom && context.templatesFromApi ? (template?.id ?? form.image) : undefined,
+    image: (custom ? form.customImage.trim() : template?.image) || undefined,
+    cpuLimit: clamp(form.cpu, CPU_RANGE.min, CPU_RANGE.max),
+    memoryMb: clamp(form.memoryMb, MEMORY_RANGE.min, MEMORY_RANGE.max),
+    diskMb: clamp(form.diskMb, DISK_RANGE.min, DISK_RANGE.max),
+    timeoutSeconds: clamp(form.timeoutSeconds, TIMEOUT_RANGE.min, TIMEOUT_RANGE.max),
+    networkMode: form.networkMode,
+    allowedHosts: form.networkMode === 'whitelist' && hosts.length > 0 ? hosts : undefined,
+    idleRetentionSeconds: context.ttlOptions.find((option) => option.value === form.ttl)?.seconds,
+    name: form.name.trim() || undefined,
+    sshEnabled: form.sshEnabled || undefined,
+    labels: Object.keys(labels).length > 0 ? labels : undefined,
+    networkBlockAll: form.networkBlockAll || undefined,
+    networkAllowCidrs: form.networkBlockAll && cidrs.length > 0 ? cidrs : undefined,
+    computerUse: form.computerUse || undefined,
+    tailscaleAuthKey: form.tailscaleAuthKey.trim() || undefined,
+    mounts:
+      mounts.length > 0
+        ? mounts.map((mount) => ({
+            type: mount.type,
+            bucket: mount.bucket.trim(),
+            mountPath: mount.mountPath.trim(),
+            endpoint: (mountTakesEndpoint(mount.type) && mount.endpoint?.trim()) || undefined,
+            subpath: mount.subpath?.trim() || undefined,
+            readOnly: mount.readOnly || undefined,
+          }))
+        : undefined,
+    gitRepoUrl: form.gitRepoUrl.trim() || undefined,
+    gitBranch: form.gitBranch.trim() || undefined,
+    gitInstallationId: installation > 0 ? installation : undefined,
+  }
+}
+
+// ─── The request, written out ───────────────────────────────────────
+
+/** The row of the page a piece of a line belongs to; plain text has none. */
+export type CreateField =
+  | 'name'
+  | 'image'
+  | 'size'
+  | 'network'
+  | 'code'
+  | 'storage'
+  | 'ssh'
+  | 'desktop'
+  | 'tailnet'
+  | 'commands'
+  | 'labels'
+  | 'kept'
+
+export interface CreatePart {
+  text: string
+  /** Set when pressing this piece opens that row. */
+  field?: CreateField
+}
+
+/** The environment variable every line reads the tailnet key from. */
+export const TAILSCALE_KEY_ENV = 'TAILSCALE_AUTH_KEY'
+
+/** A word as a shell takes it: bare when it is safe to, in single quotes otherwise. */
+export function shellWord(value: string): string {
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+/** What the gateway does with a value the line leaves out. */
+function defaults(request: CreateSandboxParams, context: CreateContext) {
+  const template = request.templateId
+    ? context.templates.find((item) => item.id === request.templateId || item.slug === request.templateId)
+    : undefined
+  return {
+    template,
+    diskMb: template?.diskMb,
+    timeoutSeconds: template?.timeoutSeconds || DEFAULT_TIMEOUT_SECONDS,
+    idleRetentionSeconds: context.ttlOptions[0]?.seconds,
+  }
+}
+
+/**
+ * The evs command, with only the flags `evs sandbox create` has. A flag whose
+ * value is what the template or the plan gives anyway is left out; the size
+ * and the network rule are always said.
+ */
+export function createCliParts(request: CreateSandboxParams, context: CreateContext): CreatePart[] {
+  const given = defaults(request, context)
+  const parts: CreatePart[] = [{ text: 'evs sandbox create' }]
+  const flag = (name: string, value: string | number | undefined, field: CreateField) => {
+    parts.push({ text: ` ${name}` })
+    if (value !== undefined) parts.push({ text: ' ' }, { text: typeof value === 'number' ? String(value) : shellWord(value), field })
+  }
+  if (request.name) flag('--name', request.name, 'name')
+  if (given.template) flag('--template', given.template.slug || given.template.id, 'image')
+  else if (request.image) flag('--image', request.image, 'image')
+  parts.push(
+    { text: ' ' },
+    {
+      text: [
+        `--cpu ${request.cpuLimit}`,
+        `--memory-mb ${request.memoryMb}`,
+        ...(request.diskMb !== given.diskMb ? [`--disk-mb ${request.diskMb}`] : []),
+      ].join(' '),
+      field: 'size',
+    },
+  )
+  if (request.timeoutSeconds !== given.timeoutSeconds) flag('--timeout-seconds', request.timeoutSeconds, 'commands')
+  flag('--network-mode', request.networkMode, 'network')
+  if (request.idleRetentionSeconds !== undefined && request.idleRetentionSeconds !== given.idleRetentionSeconds) {
+    flag('--idle-retention-seconds', request.idleRetentionSeconds, 'kept')
+  }
+  if (request.gitRepoUrl) flag('--git-repo-url', request.gitRepoUrl, 'code')
+  if (request.gitBranch) flag('--git-branch', request.gitBranch, 'code')
+  if (request.gitInstallationId) flag('--git-installation-id', request.gitInstallationId, 'code')
+  if (request.sshEnabled) flag('--ssh-enabled', undefined, 'ssh')
+  return parts
+}
+
+/** A list of words as a sentence: "a", "a or b", "a, b or c". */
+function listWords(words: string[], joiner: string): string {
+  if (words.length <= 1) return words.join('')
+  return `${words.slice(0, -1).join(', ')} ${joiner} ${words[words.length - 1]}`
+}
+
+/**
+ * What the request holds that a line cannot say. The CLI has no flag for
+ * `cli`; the SDK calls carry those. Nothing but this page sends `api`: the
+ * create call has no field for it, so no line can carry it.
+ */
+export function lineGaps(request: CreateSandboxParams): { cli: string[]; api: string[] } {
+  return {
+    cli: [
+      ...(request.networkBlockAll ? ['private ranges'] : []),
+      ...(request.mounts?.length ? ['storage'] : []),
+      ...(request.computerUse ? ['the desktop'] : []),
+      ...(request.tailscaleAuthKey ? ['the tailnet key'] : []),
+      ...(request.labels ? ['labels'] : []),
+    ],
+    api: request.allowedHosts?.length ? ['allowed hosts'] : [],
+  }
+}
+
+/** The sentence under the line about what it leaves out, or '' when it says everything. */
+export function lineNote(request: CreateSandboxParams, lang: 'cli' | 'node' | 'python' | 'go'): string {
+  const gaps = lineGaps(request)
+  const sentences: string[] = []
+  if (lang === 'cli' && gaps.cli.length > 0) {
+    sentences.push(
+      `The CLI can't set ${listWords(gaps.cli, 'or')} yet. The Node, Python and Go calls include ${gaps.cli.length === 1 ? 'it' : 'them'}.`,
+    )
+  }
+  if (gaps.api.length > 0) {
+    sentences.push(
+      lang === 'cli'
+        ? `Allowed hosts have no flag, and no field in the create call yet.`
+        : `The create call has no field for allowed hosts yet, so this leaves them out.`,
+    )
+  }
+  return sentences.join(' ')
+}
+
+type Lang = 'node' | 'python' | 'go'
+
+/** How one language writes names and values. */
+interface Dialect {
+  /** A field name from its API (snake_case) name. */
+  key: (snake: string) => string
+  pair: (key: string, value: string) => string
+  /** A 64-bit whole number. */
+  long: (value: number) => string
+  bool: (value: boolean) => string
+  list: (items: string[]) => string
+  /** A map of text to text. */
+  map: (entries: [string, string][]) => string
+  /** A list of records; each record is its [field, value] pairs. */
+  records: (records: [string, string][][]) => string
+  /** Reads an environment variable. */
+  env: (name: string) => string
+  indent: string
+}
+
+const camel = (snake: string) => snake.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
+const quoted = (value: string) => JSON.stringify(value)
+
+const DIALECTS: Record<Lang, Dialect> = {
+  // The typed client: generated field names, and bigint for 64-bit numbers.
+  node: {
+    key: camel,
+    pair: (key, value) => `${key}: ${value}`,
+    long: (value) => `${value}n`,
+    bool: String,
+    list: (items) => `[${items.join(', ')}]`,
+    map: (entries) => `{ ${entries.map(([key, value]) => `${quoted(key)}: ${value}`).join(', ')} }`,
+    records: (records) =>
+      `[${records.map((record) => `{ ${record.map(([key, value]) => `${camel(key)}: ${value}`).join(', ')} }`).join(', ')}]`,
+    env: (name) => `process.env.${name}`,
+    indent: '  ',
+  },
+  python: {
+    key: (snake) => snake,
+    pair: (key, value) => `${key}=${value}`,
+    long: String,
+    bool: (value) => (value ? 'True' : 'False'),
+    list: (items) => `[${items.join(', ')}]`,
+    map: (entries) => `{${entries.map(([key, value]) => `${quoted(key)}: ${value}`).join(', ')}}`,
+    records: (records) =>
+      `[${records.map((record) => `{${record.map(([key, value]) => `${quoted(key)}: ${value}`).join(', ')}}`).join(', ')}]`,
+    env: (name) => `os.environ[${quoted(name)}]`,
+    indent: '    ',
+  },
+  go: {
+    key: quoted,
+    pair: (key, value) => `${key}: ${value}`,
+    long: String,
+    bool: String,
+    list: (items) => `[]string{${items.join(', ')}}`,
+    map: (entries) => `map[string]string{${entries.map(([key, value]) => `${quoted(key)}: ${value}`).join(', ')}}`,
+    records: (records) =>
+      `[]map[string]any{${records.map((record) => `{${record.map(([key, value]) => `${quoted(key)}: ${value}`).join(', ')}}`).join(', ')}}`,
+    env: (name) => `os.Getenv(${quoted(name)})`,
+    indent: '\t',
+  },
+}
+
+/**
+ * The request as lines of `field: value`, one line per row of the page, in
+ * the page's order. Every field of the create call that the request sets is
+ * here, under its real name. Allowed hosts are not: the call has no such
+ * field. The tailnet key is read from the environment, never written out.
+ */
+function requestLines(request: CreateSandboxParams, d: Dialect): CreatePart[][] {
+  const lines: CreatePart[][] = []
+  const line = (field: CreateField, pairs: ([string, string] | undefined)[]) => {
+    const said = pairs.filter((pair): pair is [string, string] => pair !== undefined)
+    if (said.length > 0) lines.push([{ text: said.map(([key, value]) => d.pair(d.key(key), value)).join(', '), field }])
+  }
+  const has = <T,>(value: T | undefined | '' | false | 0, write: (value: T) => string, key: string): [string, string] | undefined =>
+    value ? [key, write(value as T)] : undefined
+
+  line('name', [has(request.name, quoted, 'name')])
+  line('image', [request.templateId ? ['template_id', quoted(request.templateId)] : has(request.image, quoted, 'image')])
+  line('size', [
+    has(request.cpuLimit, String, 'cpu_limit'),
+    has(request.memoryMb, d.long, 'memory_mb'),
+    has(request.diskMb, d.long, 'disk_mb'),
+  ])
+  line('commands', [has(request.timeoutSeconds, String, 'timeout_seconds')])
+  line('network', [
+    has(request.networkMode, quoted, 'network_mode'),
+    has(request.networkBlockAll, d.bool, 'network_block_all'),
+    has(request.networkAllowCidrs, (cidrs: string[]) => d.list(cidrs.map(quoted)), 'network_allow_cidrs'),
+  ])
+  line('kept', [has(request.idleRetentionSeconds, String, 'idle_retention_seconds')])
+  line('code', [
+    has(request.gitRepoUrl, quoted, 'git_repo_url'),
+    has(request.gitBranch, quoted, 'git_branch'),
+    has(request.gitInstallationId, d.long, 'git_installation_id'),
+  ])
+  line('ssh', [has(request.sshEnabled, d.bool, 'ssh_enabled')])
+  line('desktop', [has(request.computerUse, d.bool, 'computer_use')])
+  line('tailnet', [request.tailscaleAuthKey ? ['tailscale_auth_key', d.env(TAILSCALE_KEY_ENV)] : undefined])
+  line('storage', [
+    has(
+      request.mounts,
+      (mounts: SandboxStorageMount[]) =>
+        d.records(
+          mounts.map((mount) => [
+            ['type', quoted(mount.type)],
+            ['bucket', quoted(mount.bucket)],
+            ['mount_path', quoted(mount.mountPath)],
+            ...(mount.subpath ? [['subpath', quoted(mount.subpath)] as [string, string]] : []),
+            ...(mount.endpoint ? [['endpoint', quoted(mount.endpoint)] as [string, string]] : []),
+            ...(mount.readOnly ? [['read_only', d.bool(true)] as [string, string]] : []),
+          ]),
+        ),
+      'mounts',
+    ),
+  ])
+  line('labels', [
+    has(request.labels, (labels: Record<string, string>) => d.map(Object.entries(labels).map(([key, value]) => [key, quoted(value)])), 'labels'),
+  ])
+  return lines
+}
+
+function sdkParts(open: string, close: string, request: CreateSandboxParams, lang: Lang): CreatePart[] {
+  const d = DIALECTS[lang]
+  return [
+    { text: open },
+    ...requestLines(request, d).flatMap((line) => [{ text: `\n${d.indent}` }, ...line, { text: ',' }]),
+    { text: `\n${close}` },
+  ]
+}
+
+/**
+ * The Node call, on the typed client: `client.agents.sandboxes.create` takes
+ * the generated request, so the names are camelCase and it needs no session.
+ */
+export function createNodeParts(request: CreateSandboxParams): CreatePart[] {
+  return sdkParts(`${NODE_IMPORT}const sandbox = await client.agents.sandboxes.create({`, '});', request, 'node')
+}
+
+export function createPythonParts(request: CreateSandboxParams): CreatePart[] {
+  return sdkParts(`${request.tailscaleAuthKey ? 'import os\n' : ''}${PYTHON_OPEN}`, ')', request, 'python')
+}
+
+export function createGoParts(request: CreateSandboxParams): CreatePart[] {
+  return sdkParts(GO_OPEN, '})', request, 'go')
+}
+
+/** The line in `lang`. */
+export function createParts(request: CreateSandboxParams, context: CreateContext, lang: 'cli' | Lang): CreatePart[] {
+  switch (lang) {
+    case 'cli':
+      return createCliParts(request, context)
+    case 'node':
+      return createNodeParts(request)
+    case 'python':
+      return createPythonParts(request)
+    default:
+      return createGoParts(request)
+  }
+}

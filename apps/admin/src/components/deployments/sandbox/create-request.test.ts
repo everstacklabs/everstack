@@ -1,0 +1,655 @@
+import { describe, expect, it } from 'vitest'
+import { resolveSandboxPricing, sandboxMachineProfilesForTier, SANDBOX_MACHINE_PROFILES } from '@/lib/sandbox-pricing'
+import type { SandboxTemplate } from '@/server/sandbox'
+import { lineText } from './command-line'
+import {
+  addCidr,
+  addHost,
+  addLabel,
+  applyTemplate,
+  buildCreateRequest,
+  chooseNetwork,
+  clamp,
+  createCliParts,
+  createGoParts,
+  createNodeParts,
+  createParts,
+  createPythonParts,
+  CUSTOM_IMAGE,
+  CUSTOM_SIZE,
+  emptyMount,
+  FALLBACK_TEMPLATES,
+  getTtlOptionsForTier,
+  hourlyEstimate,
+  initialForm,
+  isLikelyCidr,
+  lineGaps,
+  lineNote,
+  networkChoice,
+  parseGitHubRepo,
+  priceWords,
+  recreateForm,
+  resolveTemplates,
+  setAllowCidrs,
+  shellWord,
+  sizeId,
+  startBlocker,
+  type CreateContext,
+  type CreateForm,
+} from './create-request'
+
+const api: SandboxTemplate[] = [
+  { ...FALLBACK_TEMPLATES.find((item) => item.slug === 'ubuntu')!, id: 'tpl_ubuntu' },
+  { ...FALLBACK_TEMPLATES.find((item) => item.slug === 'rust')!, id: 'tpl_rust' },
+]
+const basic = getTtlOptionsForTier('basic')
+const context: CreateContext = { templates: api, templatesFromApi: true, ttlOptions: basic }
+const profiles = SANDBOX_MACHINE_PROFILES
+const small = profiles.find((item) => item.id === 'small')!
+
+/** A managed-cloud page as it opens, then changed. */
+const form = (patch: Partial<CreateForm> = {}): CreateForm => ({
+  ...initialForm({ templates: api, managedCloud: true, profiles, ttlOptions: basic, name: 'calm-fox' }),
+  ...patch,
+})
+const request = (patch: Partial<CreateForm> = {}, ctx: CreateContext = context) => buildCreateRequest(form(patch), ctx)
+const SECRET = 'tskey-auth-kTESTSECRET-do-not-leak'
+
+describe('what a plan keeps', () => {
+  it('offers each tier its retention, in seconds', () => {
+    expect(getTtlOptionsForTier('free')).toEqual([{ value: '1d', label: '1 day', seconds: 86400 }])
+    expect(getTtlOptionsForTier('basic')).toEqual([{ value: '7d', label: '7 days', seconds: 604800 }])
+    expect(getTtlOptionsForTier('pro').map((option) => option.seconds)).toEqual([2592000, -1])
+    expect(getTtlOptionsForTier('enterprise')).toEqual([{ value: 'never', label: 'No expiration', seconds: -1 }])
+    expect(getTtlOptionsForTier('something-new')).toEqual(getTtlOptionsForTier('free'))
+  })
+})
+
+describe('the page as it opens', () => {
+  it('starts on Ubuntu with the name it was given and the plan retention', () => {
+    const made = form()
+    expect(made).toMatchObject({ name: 'calm-fox', image: 'tpl_ubuntu', ttl: '7d', timeoutSeconds: 300, networkMode: 'allow' })
+    expect(made).toMatchObject({ sshEnabled: false, computerUse: false, tailscaleAuthKey: '', labels: [], mounts: [] })
+  })
+
+  it('opens a managed gateway on the largest offered size up to small', () => {
+    expect(sizeId(form(), profiles)).toBe('small')
+    const free = sandboxMachineProfilesForTier('free')
+    const onFree = initialForm({ templates: api, managedCloud: true, profiles: free, ttlOptions: basic, name: '' })
+    expect(sizeId(onFree, free)).toBe(free[free.length - 1]!.id)
+  })
+
+  it('takes the size from the template where the gateway takes any size', () => {
+    const made = initialForm({ templates: api, managedCloud: false, profiles, ttlOptions: basic, name: '' })
+    expect(made).toMatchObject({ cpu: 1, memoryMb: 512, diskMb: 1024 })
+  })
+
+  it('falls back to the first image when there is no Ubuntu', () => {
+    const made = initialForm({ templates: [api[1]!], managedCloud: true, profiles, ttlOptions: basic, name: '' })
+    expect(made.image).toBe('tpl_rust')
+  })
+})
+
+describe('picking a template', () => {
+  const rust = api[1]!
+
+  it('brings its timeout and network rule, and leaves a managed size alone', () => {
+    const made = applyTemplate(form({ networkMode: 'whitelist' }), rust, true)
+    expect(made).toMatchObject({ image: 'tpl_rust', timeoutSeconds: 600, networkMode: 'allow', cpu: small.cpu, memoryMb: small.memoryMb })
+  })
+
+  it('brings its size where the gateway takes any size', () => {
+    expect(applyTemplate(form(), rust, false)).toMatchObject({ cpu: 2, memoryMb: 1024, diskMb: 2048 })
+  })
+
+  it('fills what a template leaves empty', () => {
+    const bare = { ...rust, cpuLimit: 0, memoryMb: 0, diskMb: 0, timeoutSeconds: 0, networkMode: '' }
+    expect(applyTemplate(form(), bare, false)).toMatchObject({
+      cpu: 1,
+      memoryMb: 512,
+      diskMb: 1024,
+      timeoutSeconds: 300,
+      networkMode: 'deny',
+    })
+  })
+})
+
+describe('the image that is sent', () => {
+  it('sends the template id and its image when the gateway listed the templates', () => {
+    expect(request()).toMatchObject({ templateId: 'tpl_ubuntu', image: 'ghcr.io/everstacklabs/sandbox:fullstack' })
+  })
+
+  it('sends only the image when the templates are the fallback list', () => {
+    const { templates, fromApi } = resolveTemplates([])
+    expect(fromApi).toBe(false)
+    expect(resolveTemplates(undefined).templates).toBe(FALLBACK_TEMPLATES)
+    const made = buildCreateRequest(form({ image: 'tpl_python' }), { ...context, templates, templatesFromApi: fromApi })
+    expect(made.templateId).toBeUndefined()
+    expect(made.image).toBe('ghcr.io/everstacklabs/sandbox:python')
+  })
+
+  it('uses the listed templates when there are any', () => {
+    expect(resolveTemplates(api)).toEqual({ templates: api, fromApi: true })
+  })
+
+  it('sends a custom image trimmed, and no template id', () => {
+    const made = request({ image: CUSTOM_IMAGE, customImage: '  ubuntu:22.04 ' })
+    expect(made.templateId).toBeUndefined()
+    expect(made.image).toBe('ubuntu:22.04')
+  })
+})
+
+describe('the name', () => {
+  it('is trimmed, and left out when empty', () => {
+    expect(request({ name: '  my box ' }).name).toBe('my box')
+    expect(request({ name: '   ' }).name).toBeUndefined()
+  })
+})
+
+describe('the size', () => {
+  it('clamps CPU, memory and disk to what the gateway takes', () => {
+    expect(request({ cpu: 0.1, memoryMb: 1, diskMb: 1 })).toMatchObject({ cpuLimit: 0.5, memoryMb: 128, diskMb: 256 })
+    expect(request({ cpu: 99, memoryMb: 1e9, diskMb: 1e9 })).toMatchObject({ cpuLimit: 16, memoryMb: 32768, diskMb: 1048576 })
+    expect(request({ cpu: Number.NaN }).cpuLimit).toBe(0.5)
+    expect(clamp(5, 1, 10)).toBe(5)
+  })
+
+  it('never sends a machine class or an auto-stop', () => {
+    expect(request()).not.toHaveProperty('machineClass')
+    expect(request()).not.toHaveProperty('autoStopInterval')
+    expect(request()).not.toHaveProperty('tenantId')
+  })
+
+  it('knows an offered size from a custom one', () => {
+    expect(sizeId({ cpu: small.cpu, memoryMb: small.memoryMb, diskMb: small.diskMb }, profiles)).toBe('small')
+    expect(sizeId({ cpu: 3, memoryMb: 1000, diskMb: 5000 }, profiles)).toBe(CUSTOM_SIZE)
+  })
+
+  it('refuses a custom size on a managed gateway, and takes it elsewhere', () => {
+    const odd = form({ cpu: 3, memoryMb: 1000, diskMb: 5000 })
+    expect(startBlocker(odd, { managedCloud: true, catalog: profiles })).toBe('Choose one of the supported fixed sandbox sizes')
+    expect(startBlocker(odd, { managedCloud: false, catalog: profiles })).toBe('')
+    expect(startBlocker(form(), { managedCloud: true, catalog: profiles })).toBe('')
+  })
+
+  it('refuses a custom image with no name', () => {
+    expect(startBlocker(form({ image: CUSTOM_IMAGE, customImage: ' ' }), { managedCloud: false, catalog: profiles })).not.toBe('')
+  })
+})
+
+describe('the command timeout', () => {
+  it('defaults to five minutes and is clamped to 30 seconds to an hour', () => {
+    expect(request().timeoutSeconds).toBe(300)
+    expect(request({ timeoutSeconds: 5 }).timeoutSeconds).toBe(30)
+    expect(request({ timeoutSeconds: 99999 }).timeoutSeconds).toBe(3600)
+  })
+})
+
+describe('the network', () => {
+  it('sends the mode as chosen', () => {
+    for (const mode of ['allow', 'deny', 'whitelist']) expect(request({ networkMode: mode }).networkMode).toBe(mode)
+  })
+
+  it('sends hosts only for chosen hosts, lowercased and once each', () => {
+    const hosts = ['GitHub.com', ' github.com ', 'registry.npmjs.org', '']
+    expect(request({ networkMode: 'whitelist', allowedHosts: hosts }).allowedHosts).toEqual(['github.com', 'registry.npmjs.org'])
+    expect(request({ networkMode: 'allow', allowedHosts: hosts }).allowedHosts).toBeUndefined()
+    expect(request({ networkMode: 'whitelist', allowedHosts: [] }).allowedHosts).toBeUndefined()
+  })
+
+  it('adds a host lowercased, once', () => {
+    expect(addHost([], ' API.Example.com ')).toEqual(['api.example.com'])
+    expect(addHost(['api.example.com'], 'API.example.com')).toEqual(['api.example.com'])
+    expect(addHost(['a.com'], '  ')).toEqual(['a.com'])
+  })
+
+  it('sends private ranges only while all egress is blocked', () => {
+    const cidrs = ['10.0.0.0/8', '192.168.1.5/32']
+    expect(request({ networkBlockAll: true, allowCidrs: cidrs })).toMatchObject({ networkBlockAll: true, networkAllowCidrs: cidrs })
+    const open = request({ networkBlockAll: false, allowCidrs: cidrs })
+    expect(open.networkBlockAll).toBeUndefined()
+    expect(open.networkAllowCidrs).toBeUndefined()
+    expect(request({ networkBlockAll: true, allowCidrs: [] }).networkAllowCidrs).toBeUndefined()
+  })
+
+  it('takes a range that looks like one, once, up to ten', () => {
+    expect(isLikelyCidr('10.0.0.0/8')).toBe(true)
+    expect(isLikelyCidr(' 192.168.1.5/32 ')).toBe(true)
+    for (const bad of ['10.0.0.0', '10.0.0/8', 'fd00::/8', 'example.com', '10.0.0.0/123']) expect(isLikelyCidr(bad)).toBe(false)
+    expect(addCidr([], ' 10.0.0.0/8 ')).toEqual(['10.0.0.0/8'])
+    expect(addCidr(['10.0.0.0/8'], '10.0.0.0/8')).toEqual(['10.0.0.0/8'])
+    expect(addCidr([], 'nope')).toEqual([])
+    const full = Array.from({ length: 10 }, (_, i) => `10.0.${i}.0/24`)
+    expect(addCidr(full, '10.9.9.0/24')).toBe(full)
+    expect(request({ networkBlockAll: true, allowCidrs: [...full, '10.9.9.0/24'] }).networkAllowCidrs).toHaveLength(10)
+  })
+
+  it('reads the three choices from the mode, and blocked egress as no internet', () => {
+    expect(networkChoice({ networkMode: 'allow', networkBlockAll: false })).toBe('allow')
+    expect(networkChoice({ networkMode: 'whitelist', networkBlockAll: false })).toBe('whitelist')
+    expect(networkChoice({ networkMode: 'deny', networkBlockAll: false })).toBe('none')
+    expect(networkChoice({ networkMode: 'allow', networkBlockAll: true })).toBe('none')
+  })
+
+  it('makes no internet the deny mode, blocking all egress only for private ranges', () => {
+    expect(chooseNetwork(form(), 'none')).toMatchObject({ networkMode: 'deny', networkBlockAll: false })
+    const ranged = setAllowCidrs(chooseNetwork(form(), 'none'), ['10.0.0.0/8'])
+    expect(ranged).toMatchObject({ networkMode: 'deny', networkBlockAll: true })
+    expect(setAllowCidrs(ranged, [])).toMatchObject({ networkBlockAll: false })
+    // Leaving for another choice stops sending the ranges; coming back sends them again.
+    const left = chooseNetwork(ranged, 'allow')
+    expect(buildCreateRequest(left, context)).toMatchObject({ networkMode: 'allow' })
+    expect(buildCreateRequest(left, context).networkAllowCidrs).toBeUndefined()
+    expect(buildCreateRequest(chooseNetwork(left, 'none'), context)).toMatchObject({ networkBlockAll: true, networkAllowCidrs: ['10.0.0.0/8'] })
+  })
+})
+
+describe('retention', () => {
+  it('sends the chosen option in seconds, -1 for no expiration', () => {
+    expect(request().idleRetentionSeconds).toBe(604800)
+    const pro: CreateContext = { ...context, ttlOptions: getTtlOptionsForTier('pro') }
+    expect(request({ ttl: '30d' }, pro).idleRetentionSeconds).toBe(2592000)
+    expect(request({ ttl: 'never' }, pro).idleRetentionSeconds).toBe(-1)
+    expect(request({ ttl: 'gone' }, pro).idleRetentionSeconds).toBeUndefined()
+  })
+})
+
+describe('the switches, the key and the labels', () => {
+  it('sends SSH and the desktop only when on', () => {
+    expect(request().sshEnabled).toBeUndefined()
+    expect(request().computerUse).toBeUndefined()
+    expect(request({ sshEnabled: true, computerUse: true })).toMatchObject({ sshEnabled: true, computerUse: true })
+  })
+
+  it('sends the tailnet key trimmed, and nothing for none', () => {
+    expect(request({ tailscaleAuthKey: ` ${SECRET} ` }).tailscaleAuthKey).toBe(SECRET)
+    expect(request({ tailscaleAuthKey: '  ' }).tailscaleAuthKey).toBeUndefined()
+  })
+
+  it('sends labels under their trimmed keys', () => {
+    const labels = addLabel(addLabel([], ' team ', 'growth'), 'env', '')
+    expect(labels).toEqual([
+      { key: 'team', value: 'growth' },
+      { key: 'env', value: '' },
+    ])
+    expect(addLabel(labels, '  ', 'x')).toBe(labels)
+    expect(request({ labels }).labels).toEqual({ team: 'growth', env: '' })
+    expect(request({ labels: [{ key: ' ', value: 'x' }] }).labels).toBeUndefined()
+    expect(request().labels).toBeUndefined()
+  })
+})
+
+describe('the repository', () => {
+  it('reads owner/repo and GitHub addresses', () => {
+    expect(parseGitHubRepo('acme/storefront')).toEqual({ owner: 'acme', repo: 'storefront', fullName: 'acme/storefront' })
+    expect(parseGitHubRepo(' https://github.com/acme/storefront.git ')?.fullName).toBe('acme/storefront')
+    expect(parseGitHubRepo('https://github.com/acme/storefront/')?.repo).toBe('storefront')
+    expect(parseGitHubRepo('acme')).toBeNull()
+    expect(parseGitHubRepo('')).toBeNull()
+  })
+
+  it('sends the address and branch trimmed, and the installation only when it is one', () => {
+    const made = request({ gitRepoUrl: ' acme/storefront ', gitBranch: ' main ', gitInstallationId: '42' })
+    expect(made).toMatchObject({ gitRepoUrl: 'acme/storefront', gitBranch: 'main', gitInstallationId: 42 })
+    const none = request({ gitInstallationId: '' })
+    expect(none.gitRepoUrl).toBeUndefined()
+    expect(none.gitBranch).toBeUndefined()
+    expect(none.gitInstallationId).toBeUndefined()
+    expect(request({ gitInstallationId: '0' }).gitInstallationId).toBeUndefined()
+    expect(request({ gitInstallationId: 'abc' }).gitInstallationId).toBeUndefined()
+  })
+})
+
+describe('storage', () => {
+  it('sends a mount only with its bucket and where to put it', () => {
+    const mounts = [
+      { ...emptyMount(), bucket: ' acme-data ', mountPath: ' /mnt/data ', subpath: ' logs ', readOnly: true },
+      { ...emptyMount(), bucket: 'no-path' },
+      { ...emptyMount(), mountPath: '/no-bucket' },
+    ]
+    expect(request({ mounts }).mounts).toEqual([
+      { type: 's3', bucket: 'acme-data', mountPath: '/mnt/data', endpoint: undefined, subpath: 'logs', readOnly: true },
+    ])
+    expect(request({ mounts: [emptyMount()] }).mounts).toBeUndefined()
+  })
+
+  it('sends another endpoint only for S3 and R2', () => {
+    const at = (type: string) =>
+      request({ mounts: [{ type, bucket: 'b', mountPath: '/m', endpoint: ' https://x.r2.cloudflarestorage.com ' }] }).mounts![0]!
+    expect(at('r2').endpoint).toBe('https://x.r2.cloudflarestorage.com')
+    expect(at('s3').endpoint).toBe('https://x.r2.cloudflarestorage.com')
+    expect(at('gcs').endpoint).toBeUndefined()
+    expect(at('azure').endpoint).toBeUndefined()
+  })
+})
+
+describe('starting another like an existing sandbox', () => {
+  const source = {
+    image: 'ghcr.io/acme/app:1.4',
+    name: 'keen-owl',
+    sshEnabled: true,
+    config: {
+      cpu_limit: 2,
+      memory_mb: 2048,
+      disk_mb: 20480,
+      timeout_seconds: 900,
+      network_mode: 'whitelist',
+      allowed_hosts: ['github.com'],
+      network_block_all: true,
+      network_allow_cidrs: ['10.0.0.0/8'],
+      computer_use: true,
+      git_repo_url: 'acme/storefront',
+      git_branch: 'main',
+      git_installation_id: 42,
+      labels: { team: 'growth' },
+    },
+  }
+
+  it('copies the image as a custom image and everything it is told about', () => {
+    expect(recreateForm(form(), source)).toMatchObject({
+      image: CUSTOM_IMAGE,
+      customImage: 'ghcr.io/acme/app:1.4',
+      name: 'keen-owl (edited)',
+      cpu: 2,
+      memoryMb: 2048,
+      diskMb: 20480,
+      timeoutSeconds: 900,
+      networkMode: 'whitelist',
+      allowedHosts: ['github.com'],
+      sshEnabled: true,
+      networkBlockAll: true,
+      allowCidrs: ['10.0.0.0/8'],
+      computerUse: true,
+      gitRepoUrl: 'acme/storefront',
+      gitBranch: 'main',
+      gitInstallationId: '42',
+    })
+  })
+
+  it('reads the camelCase spellings too', () => {
+    const made = recreateForm(form(), {
+      image: '',
+      config: { image: 'node:22', cpuLimit: 4, memoryMb: 4096, networkMode: 'deny', gitRepoUrl: 'a/b', computerUse: true },
+    })
+    expect(made).toMatchObject({ customImage: 'node:22', cpu: 4, memoryMb: 4096, networkMode: 'deny', gitRepoUrl: 'a/b', computerUse: true })
+  })
+
+  it('does not copy labels, mounts, the tailnet key or retention', () => {
+    const made = recreateForm(form({ ttl: '7d' }), source)
+    expect(made).toMatchObject({ labels: [], mounts: [], tailscaleAuthKey: '', ttl: '7d' })
+  })
+
+  it('keeps what the page had where the sandbox says nothing, or says zero', () => {
+    const made = recreateForm(form(), { image: '', config: { cpu_limit: 0, memory_mb: -1, timeout_seconds: 0 } })
+    expect(made).toEqual(form())
+  })
+
+  it('loses nothing of a mode that had all egress blocked on top', () => {
+    const made = recreateForm(form(), { image: 'x', config: { network_mode: 'allow', network_block_all: true } })
+    expect(networkChoice(made)).toBe('none')
+    expect(buildCreateRequest(made, context)).toMatchObject({ networkMode: 'allow', networkBlockAll: true })
+  })
+})
+
+describe('the estimate', () => {
+  const pricing = resolveSandboxPricing(undefined)
+
+  it('adds CPU, memory, disk beyond what is included and the fee, times the plan multiplier', () => {
+    const size = { cpu: 2, memoryMb: 2048, diskMb: 30 * 1024 }
+    const raw = 2 * pricing.cpuPerHourUsd + 2 * pricing.memoryGbPerHourUsd + 10 * pricing.diskGbPerHourUsd + pricing.platformFeePerHourUsd
+    expect(hourlyEstimate(size, pricing, 'basic')).toBeCloseTo(raw, 10)
+    expect(hourlyEstimate(size, pricing, 'pro')).toBeCloseTo(raw * 0.93, 10)
+    expect(hourlyEstimate(size, pricing, 'enterprise')).toBeCloseTo(raw * 0.88, 10)
+    expect(hourlyEstimate(size, pricing, 'unheard-of')).toBeCloseTo(raw, 10)
+  })
+
+  it('is nothing where pricing is off', () => {
+    expect(hourlyEstimate({ cpu: 2, memoryMb: 2048, diskMb: 20480 }, { ...pricing, enabled: false }, 'basic')).toBe(0)
+  })
+
+  it('reads as money, and never as a zero', () => {
+    expect(priceWords(0.0666, 'USD')).toBe('$0.07')
+    expect(priceWords(1.5, 'USD')).toBe('$1.50')
+    expect(priceWords(0.0042, 'USD')).toBe('$0.0042')
+    expect(priceWords(0.5, 'EUR')).toBe('EUR 0.50')
+    expect(priceWords(0, 'USD')).toBe('')
+  })
+})
+
+describe('the evs command', () => {
+  const cli = (patch: Partial<CreateForm> = {}, ctx: CreateContext = context) => lineText(createCliParts(request(patch, ctx), ctx))
+
+  it('says the name, the template by slug, the size and the network rule', () => {
+    expect(cli()).toBe(
+      `evs sandbox create --name calm-fox --template ubuntu --cpu ${small.cpu} --memory-mb ${small.memoryMb} --disk-mb ${small.diskMb} --network-mode allow`,
+    )
+  })
+
+  it('leaves out what the template and the plan give anyway', () => {
+    const line = cli({ diskMb: 1024 })
+    expect(line).not.toContain('--disk-mb')
+    expect(line).not.toContain('--timeout-seconds')
+    expect(line).not.toContain('--idle-retention-seconds')
+  })
+
+  it('says a timeout and a retention that are not the default', () => {
+    expect(cli({ timeoutSeconds: 900 })).toContain('--timeout-seconds 900')
+    const pro: CreateContext = { ...context, ttlOptions: getTtlOptionsForTier('pro') }
+    expect(cli({ ttl: '30d' }, pro)).not.toContain('--idle-retention-seconds')
+    expect(cli({ ttl: 'never' }, pro)).toContain('--idle-retention-seconds -1')
+  })
+
+  it('names a custom image, and a fallback template by its image', () => {
+    expect(cli({ image: CUSTOM_IMAGE, customImage: 'ubuntu:22.04' })).toContain('--image ubuntu:22.04 ')
+    expect(cli({ image: CUSTOM_IMAGE, customImage: 'ubuntu:22.04' })).not.toContain('--template')
+    const offline: CreateContext = { ...context, templates: FALLBACK_TEMPLATES, templatesFromApi: false }
+    expect(cli({}, offline)).toContain('--image ghcr.io/everstacklabs/sandbox:fullstack')
+  })
+
+  it('says the repository, branch, installation and SSH', () => {
+    const line = cli({ gitRepoUrl: 'acme/storefront', gitBranch: 'main', gitInstallationId: '42', sshEnabled: true })
+    expect(line).toContain('--git-repo-url acme/storefront --git-branch main --git-installation-id 42 --ssh-enabled')
+  })
+
+  it('quotes what a shell would split or expand', () => {
+    expect(shellWord('calm-fox')).toBe('calm-fox')
+    expect(shellWord('ghcr.io/acme/app:1.4@sha256')).toBe('ghcr.io/acme/app:1.4@sha256')
+    expect(shellWord('keen-owl (edited)')).toBe(`'keen-owl (edited)'`)
+    expect(shellWord(`it's $HOME`)).toBe(`'it'\\''s $HOME'`)
+    expect(cli({ name: 'keen-owl (edited)' })).toContain(`--name 'keen-owl (edited)' `)
+  })
+
+  it('only ever uses flags evs sandbox create has', () => {
+    const real = [
+      '--name',
+      '--template',
+      '--image',
+      '--cpu',
+      '--memory-mb',
+      '--disk-mb',
+      '--timeout-seconds',
+      '--network-mode',
+      '--idle-retention-seconds',
+      '--git-repo-url',
+      '--git-branch',
+      '--git-installation-id',
+      '--ssh-enabled',
+    ]
+    const everything = cli({
+      image: CUSTOM_IMAGE,
+      customImage: 'ubuntu:22.04',
+      timeoutSeconds: 900,
+      networkMode: 'whitelist',
+      allowedHosts: ['github.com'],
+      networkBlockAll: true,
+      allowCidrs: ['10.0.0.0/8'],
+      sshEnabled: true,
+      computerUse: true,
+      tailscaleAuthKey: SECRET,
+      labels: [{ key: 'team', value: 'growth' }],
+      gitRepoUrl: 'acme/storefront',
+      gitBranch: 'main',
+      gitInstallationId: '42',
+      mounts: [{ ...emptyMount(), bucket: 'acme-data', mountPath: '/mnt/data' }],
+    })
+    const used = everything.match(/--[a-z-]+/g) ?? []
+    expect(used.length).toBeGreaterThan(8)
+    for (const flag of used) expect(real).toContain(flag)
+  })
+
+  it('points each value at the row that changes it', () => {
+    const fields = createCliParts(request({ sshEnabled: true, gitRepoUrl: 'a/b' }), context).flatMap((part) => (part.field ? [part.field] : []))
+    expect(fields).toEqual(['name', 'image', 'size', 'network', 'code'])
+  })
+})
+
+describe('what a line cannot say', () => {
+  const hosted: Partial<CreateForm> = {
+    networkMode: 'whitelist',
+    allowedHosts: ['api.internal.example'],
+    labels: [{ key: 'team', value: 'growth' }],
+    mounts: [{ ...emptyMount(), bucket: 'acme-data', mountPath: '/mnt/data' }],
+  }
+  const full = request(hosted)
+
+  it('is nothing for a request the CLI can write in full', () => {
+    expect(lineGaps(request())).toEqual({ cli: [], api: [] })
+    expect(lineNote(request(), 'cli')).toBe('')
+    expect(lineNote(request(), 'python')).toBe('')
+  })
+
+  it('names what the CLI has no flag for and the SDK calls carry', () => {
+    expect(lineGaps(full).cli).toEqual(['storage', 'labels'])
+    expect(lineNote(full, 'cli')).toContain("The CLI can't set storage or labels yet. The Node, Python and Go calls include them.")
+    expect(lineNote(request({ computerUse: true }), 'cli')).toBe(
+      "The CLI can't set the desktop yet. The Node, Python and Go calls include it.",
+    )
+    const all = request({ ...hosted, computerUse: true, tailscaleAuthKey: SECRET, networkBlockAll: true })
+    expect(lineNote(all, 'cli')).toContain("can't set private ranges, storage, the desktop, the tailnet key or labels yet")
+  })
+
+  it('says allowed hosts are in no line, because the create call has no field for them', () => {
+    expect(lineGaps(full).api).toEqual(['allowed hosts'])
+    expect(lineNote(full, 'cli')).toContain('Allowed hosts have no flag')
+    expect(lineNote(full, 'go')).toBe('The create call has no field for allowed hosts yet, so this leaves them out.')
+    for (const parts of [createNodeParts(full), createPythonParts(full), createGoParts(full), createCliParts(full, context)]) {
+      expect(lineText(parts)).not.toMatch(/allowed.?hosts/i)
+      expect(lineText(parts)).not.toContain('api.internal.example')
+    }
+  })
+})
+
+describe('the SDK calls', () => {
+  const everything = request({
+    timeoutSeconds: 900,
+    networkMode: 'deny',
+    networkBlockAll: true,
+    allowCidrs: ['10.0.0.0/8'],
+    sshEnabled: true,
+    computerUse: true,
+    tailscaleAuthKey: SECRET,
+    labels: [{ key: 'team', value: 'growth' }],
+    gitRepoUrl: 'acme/storefront',
+    gitBranch: 'main',
+    gitInstallationId: '42',
+    mounts: [{ type: 'r2', bucket: 'acme-data', mountPath: '/mnt/data', subpath: 'logs', endpoint: 'https://x.example', readOnly: true }],
+  })
+
+  it('is the Python call with every field under its API name', () => {
+    const code = lineText(createPythonParts(everything))
+    expect(code).toContain('client.agents.sandboxes.create(\n    name="calm-fox",\n    template_id="tpl_ubuntu",')
+    expect(code).toContain(`cpu_limit=${small.cpu}, memory_mb=${small.memoryMb}, disk_mb=${small.diskMb},`)
+    expect(code).toContain('timeout_seconds=900,')
+    expect(code).toContain('network_mode="deny", network_block_all=True, network_allow_cidrs=["10.0.0.0/8"],')
+    expect(code).toContain('idle_retention_seconds=604800,')
+    expect(code).toContain('git_repo_url="acme/storefront", git_branch="main", git_installation_id=42,')
+    expect(code).toContain('ssh_enabled=True,')
+    expect(code).toContain('computer_use=True,')
+    expect(code).toContain(
+      'mounts=[{"type": "r2", "bucket": "acme-data", "mount_path": "/mnt/data", "subpath": "logs", "endpoint": "https://x.example", "read_only": True}],',
+    )
+    expect(code).toContain('labels={"team": "growth"},')
+    expect(code.endsWith(',\n)')).toBe(true)
+  })
+
+  it('is the Node call on the typed client: generated names, bigint for 64-bit numbers, no session', () => {
+    const code = lineText(createNodeParts(everything))
+    expect(code).toContain('const sandbox = await client.agents.sandboxes.create({\n  name: "calm-fox",\n  templateId: "tpl_ubuntu",')
+    expect(code).toContain(`cpuLimit: ${small.cpu}, memoryMb: ${small.memoryMb}n, diskMb: ${small.diskMb}n,`)
+    expect(code).toContain('networkMode: "deny", networkBlockAll: true, networkAllowCidrs: ["10.0.0.0/8"],')
+    expect(code).toContain('gitRepoUrl: "acme/storefront", gitBranch: "main", gitInstallationId: 42n,')
+    expect(code).toContain('sshEnabled: true,')
+    expect(code).toContain('computerUse: true,')
+    expect(code).toContain(
+      'mounts: [{ type: "r2", bucket: "acme-data", mountPath: "/mnt/data", subpath: "logs", endpoint: "https://x.example", readOnly: true }],',
+    )
+    expect(code).toContain('labels: { "team": "growth" },')
+    expect(code).not.toMatch(/session/i)
+    expect(code).not.toMatch(/\b[a-z]+_[a-z_]+:/)
+    expect(code.endsWith(',\n});')).toBe(true)
+  })
+
+  it('is the Go call with every field under its API name', () => {
+    const code = lineText(createGoParts(everything))
+    expect(code).toContain('client.Agents.Sandboxes.Create(context.Background(), map[string]any{\n\t"name": "calm-fox",\n\t"template_id": "tpl_ubuntu",')
+    expect(code).toContain(`"cpu_limit": ${small.cpu}, "memory_mb": ${small.memoryMb}, "disk_mb": ${small.diskMb},`)
+    expect(code).toContain('"network_mode": "deny", "network_block_all": true, "network_allow_cidrs": []string{"10.0.0.0/8"},')
+    expect(code).toContain('"git_installation_id": 42,')
+    expect(code).toContain('"mounts": []map[string]any{{"type": "r2", "bucket": "acme-data", "mount_path": "/mnt/data", "subpath": "logs", "endpoint": "https://x.example", "read_only": true}},')
+    expect(code).toContain('"labels": map[string]string{"team": "growth"},')
+    expect(code.endsWith(',\n})')).toBe(true)
+  })
+
+  it('sends a custom image as the image', () => {
+    const custom = request({ image: CUSTOM_IMAGE, customImage: 'ubuntu:22.04' })
+    expect(lineText(createPythonParts(custom))).toContain('image="ubuntu:22.04"')
+    expect(lineText(createPythonParts(custom))).not.toContain('template_id')
+  })
+
+  it('leaves out what the request does not set', () => {
+    const code = lineText(createPythonParts(request()))
+    for (const absent of ['ssh_enabled', 'computer_use', 'mounts', 'labels', 'git_', 'tailscale', 'network_block_all', 'import os']) {
+      expect(code).not.toContain(absent)
+    }
+  })
+
+  it('points each line at the row that changes it', () => {
+    const fields = createPythonParts(everything).flatMap((part) => (part.field ? [part.field] : []))
+    expect(fields).toEqual(['name', 'image', 'size', 'commands', 'network', 'kept', 'code', 'ssh', 'desktop', 'tailnet', 'storage', 'labels'])
+    const go = createGoParts(everything).flatMap((part) => (part.field ? [part.field] : []))
+    expect(go).toEqual(fields)
+  })
+})
+
+describe('secrets', () => {
+  const secret = request({
+    tailscaleAuthKey: SECRET,
+    labels: [{ key: 'team', value: 'growth' }],
+    mounts: [{ ...emptyMount(), bucket: 'acme-data', mountPath: '/mnt/data' }],
+  })
+
+  it('sends the tailnet key in the request', () => {
+    expect(secret.tailscaleAuthKey).toBe(SECRET)
+  })
+
+  it('never writes the tailnet key into a line, in any language', () => {
+    for (const lang of ['cli', 'node', 'python', 'go'] as const) {
+      const code = lineText(createParts(secret, context, lang))
+      expect(code).not.toContain(SECRET)
+      expect(code).not.toContain('tskey')
+      expect(lineNote(secret, lang)).not.toContain(SECRET)
+    }
+  })
+
+  it('reads the key from the environment in each SDK call', () => {
+    expect(lineText(createPythonParts(secret))).toContain('tailscale_auth_key=os.environ["TAILSCALE_AUTH_KEY"],')
+    expect(lineText(createPythonParts(secret)).startsWith('import os\nfrom everstack import Everstack')).toBe(true)
+    expect(lineText(createNodeParts(secret))).toContain('tailscaleAuthKey: process.env.TAILSCALE_AUTH_KEY,')
+    expect(lineText(createGoParts(secret))).toContain('"tailscale_auth_key": os.Getenv("TAILSCALE_AUTH_KEY"),')
+  })
+
+  it('has no flag for it, and says so', () => {
+    expect(lineText(createCliParts(secret, context))).not.toMatch(/tailscale|tailnet/i)
+    expect(lineNote(secret, 'cli')).toContain('the tailnet key')
+  })
+})
