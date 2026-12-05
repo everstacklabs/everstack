@@ -48,6 +48,7 @@ import {
     DEFAULT_SPIKE_WINDOW,
 } from '@/components/observability/issues/issue-alerts'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { FilterChips, FilterMenu, OverflowMenu, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
@@ -395,8 +396,7 @@ function GroupHead({ title, count, info }: { title: string; count: number; info?
 }
 
 /** An empty list, in the list's place. */
-function EmptyCard({ icon, title, children, action }: { icon: string; title: string; children?: ReactNode; action?: ReactNode }) {
-}
+const EmptyCard = ListEmpty
 
 /** The scrolling body every tab sits in. */
 function TabBody({ children }: { children: ReactNode }) {
