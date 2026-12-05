@@ -349,3 +349,80 @@ func TestAdminWritesRefuseARoleFoundByEmailFallback(t *testing.T) {
 		t.Fatalf("membership by verified email still allows reads, got %v", err)
 	}
 }
+
+func TestApplyCLIBearerContextRequiresInstanceForManagedGateway(t *testing.T) {
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "off")
+	wasManaged := enterprise.ManagedGateway()
+	t.Cleanup(func() { enterprise.SetManagedGateway(wasManaged) })
+
+	tokens, err := deviceauth.NewTokenManager([]byte(strings.Repeat("k", 32)), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const orgID = "org-1"
+	const instanceID = "instance-1"
+	for _, test := range []struct {
+		name            string
+		managed         bool
+		requestInstance bool
+		tokenInstance   string
+		wantTenant      string
+	}{
+		{name: "managed without instance", managed: true},
+		{name: "self-hosted resolves organization", wantTenant: orgID},
+		{name: "managed resolves request instance", managed: true, requestInstance: true, wantTenant: instanceID},
+		{name: "managed resolves token instance", managed: true, tokenInstance: instanceID, wantTenant: instanceID},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			enterprise.SetManagedGateway(test.managed)
+			token, err := tokens.Issue(deviceauth.Identity{
+				UserID: "user-1", Email: "dev@example.com", OrganizationID: orgID, ClientID: "evs-cli", InstanceID: test.tokenInstance,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rawDB, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rawDB.Close()
+			rows := sqlmock.NewRows([]string{"role", "user_id"}).AddRow("owner", "user-1")
+			switch test.wantTenant {
+			case instanceID:
+				mock.ExpectQuery(`FROM everstack\.organization_members om JOIN everstack\.tenant_config`).
+					WithArgs("user-1", orgID, instanceID).WillReturnRows(rows)
+			default:
+				mock.ExpectQuery(`FROM everstack\.organization_members om WHERE`).
+					WithArgs("user-1", orgID).WillReturnRows(rows)
+			}
+			mock.ExpectQuery("user_credential_revocations").WithArgs("user-1").WillReturnError(sql.ErrNoRows)
+			mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("user-1").
+				WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+
+			ctx := context.Background()
+			if test.requestInstance {
+				ctx = contextkeys.WithRequestInstanceScope(ctx, contextkeys.RequestInstanceScope{
+					OrganizationID: orgID, InstanceID: instanceID,
+				})
+			}
+			i := &APIKeyConnectInterceptor{cliTokens: tokens, cliAuthDB: sqlx.NewDb(rawDB, "sqlmock")}
+			headers := make(http.Header)
+			headers.Set("Authorization", "Bearer "+token)
+			const procedure = "/everstack.providers.v1.ProvidersService/ListConfiguredProviders"
+			ctx, err = i.applyCLIBearerContext(ctx, headers, procedure, "corr-1")
+			if test.wantTenant == "" {
+				if connect.CodeOf(err) != connect.CodeUnauthenticated || contextkeys.HasVerifiedTenantPrincipal(ctx) {
+					t.Fatalf("managed request without an instance returned %v, want Unauthenticated", err)
+				}
+				// The mock would authorize an organization fallback if it were reached.
+				return
+			}
+			if err != nil || !contextkeys.HasVerifiedTenantPrincipal(ctx) || contextkeys.GetTenantID(ctx) != test.wantTenant {
+				t.Fatalf("authenticated tenant = %q, err = %v, want %q", contextkeys.GetTenantID(ctx), err, test.wantTenant)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
