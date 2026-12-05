@@ -8,26 +8,30 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## What it does
 
-`evs login` authenticates your CLI session against an Everstack instance. Interactive login uses browser-based OAuth Authorization Code with PKCE. On a headless machine, `--device` uses the Device Authorization Grant instead. For CI and automation, use `--api-key` to skip the browser.
+With no configured API URL, `evs login` signs in through Everstack Cloud using device authorization. If your organization has one running instance, the CLI selects it automatically. If it has several, the CLI prompts at a terminal. Pass `--instance <slug|host>` to sign in through Everstack Cloud and select an instance, even when the active context already has an endpoint.
 
-The first login for a context needs the API URL for the instance you want to manage. Once login succeeds, the CLI saves that endpoint with the context, so subsequent commands do not need `--api-url` or `--api-key`.
+An explicit `--api-url`, `EVS_API_URL`, or an endpoint saved in the active context targets that server. A targeted login uses browser OAuth with PKCE where available and falls back to device authorization. Use `--device` to start with device authorization, or `--api-key` with an instance endpoint for automation.
 
-Related commands: `evs logout`, `evs whoami`.
+A successful login saves the endpoint in the active context. With an Everstack Cloud login, use `evs instances list` to see your organization's instances and `evs instances use <slug|host>` to switch to a running instance.
 
 ## Basic usage
 
 ```bash
-# Browser flow (recommended for interactive use)
+# Sign in to Everstack Cloud with a fresh context
+evs login
+
+# Sign in through Everstack Cloud and select a specific instance
+evs login --instance production
+
+# List instances or switch to another one after a Cloud login
+evs instances list -o json
+evs instances use staging
+
+# Sign in to a specific Everstack server
 evs login --api-url https://api.your-domain.com
 
-# API key (CI / scripts)
+# Authenticate with an instance API key in CI
 evs login --api-url https://api.your-domain.com --api-key evs_...
-
-# Headless device flow
-evs login --api-url https://api.your-domain.com --device
-
-# After the endpoint has been saved for this context
-evs login
 ```
 
 ## Device authorization flow
@@ -37,16 +41,16 @@ $ evs login --api-url https://api.your-domain.com --device
 
 Open this URL in your browser:
 
-  https://everstack.ai/device
+  https://api.your-domain.com/device?code=ABCD-1234
 
-Enter code: ABCD-1234
+Authorization code: ABCD-1234
 
 Waiting for authorization...
 Logged in as you@example.com (your-org)
 ```
 
-1. The CLI calls the selected Everstack instance and receives a user code and verification URL.
-2. Your browser opens automatically (or you open the URL manually).
+1. The CLI requests a user code and verification URL from Everstack Cloud or the targeted server.
+2. Open the verification URL if the browser does not open automatically.
 3. Sign in and enter the code on the page. The CLI polls in the background.
 4. Once approved, your access token is stored in `~/.config/everstack/credentials` with `0600` permissions.
 
@@ -55,7 +59,8 @@ Logged in as you@example.com (your-org)
 | Flag | Default | Description |
 |---|---|---|
 | `--api-key` | | Authenticate with an existing API key instead of the browser flow |
-| `--api-url` | Active context | Everstack instance API endpoint (env: `EVS_API_URL`; required when the context has no saved endpoint) |
+| `--api-url` | Active context | Target a specific server (env: `EVS_API_URL`) |
+| `--instance` | | Sign in through Everstack Cloud and select an instance by slug or host |
 | `--device` | `false` | Use the device authorization flow for a headless environment |
 
 ## Environment variables
@@ -64,6 +69,7 @@ Logged in as you@example.com (your-org)
 |---|---|
 | `EVS_API_KEY` | Equivalent to `--api-key`. Useful in CI without storing the key in shell history. |
 | `EVS_API_URL` | Select the Everstack instance API endpoint. |
+| `EVS_CLOUD_URL` | Override the Everstack Cloud URL, which defaults to `https://app.everstack.ai`. |
 
 ## Credential storage
 

@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1/channelsconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/controlplane/v1/controlplaneconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
@@ -103,6 +104,11 @@ func (f *Factory) Auth() authconnect.AuthServiceClient {
 // CLI returns a Connect client for the CLIService.
 func (f *Factory) CLI() cliconnect.CLIServiceClient {
 	return cliconnect.NewCLIServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// ControlPlane returns a Connect client for the ControlPlaneService.
+func (f *Factory) ControlPlane() controlplaneconnect.ControlPlaneServiceClient {
+	return controlplaneconnect.NewControlPlaneServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
 // HTTPClient returns an authenticated client for REST, streaming, and

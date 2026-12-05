@@ -23,6 +23,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/doctor"
 	evalscmd "github.com/everstacklabs/everstack/cmd/evals"
 	functionscmd "github.com/everstacklabs/everstack/cmd/functions"
+	"github.com/everstacklabs/everstack/cmd/instances"
 	issuescmd "github.com/everstacklabs/everstack/cmd/issues"
 	keyscmd "github.com/everstacklabs/everstack/cmd/keys"
 	logscmd "github.com/everstacklabs/everstack/cmd/logs"
@@ -218,6 +219,7 @@ Get started:
 	// User-facing cloud CLI commands.
 	authCmd := auth.New()
 	rootCmd.AddCommand(authCmd)
+	rootCmd.AddCommand(instances.New())
 	rootCmd.AddCommand(cliconfig.New())
 
 	// Top-level aliases so users can type `evs login` / `evs whoami` / `evs logout`
