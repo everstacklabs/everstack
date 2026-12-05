@@ -33,12 +33,12 @@ function entryIsDir(e: SandboxFsEntry): boolean {
     return Boolean(e.is_dir ?? e.isDir)
 }
 
-export function FilesTab() {
+export function FilesTab({ initialPath = '/workspace' }: { initialPath?: string } = {}) {
     const { instances, activeSandboxId } = useSandboxContext()
     const inst = instances.find((i) => i.id === activeSandboxId)
     const running = inst ? isSandboxRunning(inst) : false
 
-    const [path, setPath] = useState('/workspace')
+    const [path, setPath] = useState(initialPath)
     const queryClient = useQueryClient()
     const fileInputRef = useRef<HTMLInputElement>(null)
     const [busy, setBusy] = useState(false)

@@ -3,7 +3,6 @@ export * from './studio';
 export {
     DeploymentsSandboxesActions,
     DeploymentsSandboxesNewActions,
-    DeploymentsSandboxesDetailActions,
 } from './sandboxes';
 export * from './agents';
 export { DeploymentsMemoryActions, DeploymentsMemoryDetailActions } from './memory';

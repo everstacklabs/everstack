@@ -39,7 +39,7 @@ function writeActiveShellSession(sandboxId: string, shellSessionId: string) {
 const XTerminal = lazy(() => import('./shell-terminal').then((mod) => ({ default: mod.ShellTerminal })))
 
 export function ShellTab() {
-    const { instances, activeSessionId, activeSandboxId } = useSandboxContext()
+    const { instances, activeSessionId, activeSandboxId, pinned } = useSandboxContext()
     const runningInstances = instances.filter(isSandboxRunning)
     const activeInstance = activeSandboxId
         ? runningInstances.find((i) => i.id === activeSandboxId)
@@ -47,10 +47,9 @@ export function ShellTab() {
 
     return (
         <div className="flex flex-col h-full">
-            {/* Sandbox selector */}
-            <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
+            {!pinned && <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
                 <SandboxSessionPicker />
-            </div>
+            </div>}
 
             {/* Idle-timeout warning. Sits above the terminal so a user
                 mid-output keeps reading content while still seeing the

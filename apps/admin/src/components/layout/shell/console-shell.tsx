@@ -41,6 +41,7 @@ import { SidebarResizer } from './sidebar-resizer'
 import { pageIsOn } from './products'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
 import { PanelFrame } from './floating-panel'
+import { sandboxPages, SandboxSwitcherTarget } from '@/components/deployments/sandbox/sandbox-switcher'
 import { replayMask } from '@/lib/replay-privacy'
 
 const {
@@ -297,10 +298,12 @@ function TopBar({
   nav,
   collapsed,
   onOpenDrawer,
+  switcherRef,
 }: {
   nav: ConsoleNav
   collapsed: boolean
   onOpenDrawer: () => void
+  switcherRef: (node: HTMLElement | null) => void
 }) {
   const { isMobile } = useMediaQuery()
   // Cloud's bar: logo / organization / page, with the logo centred on the
@@ -331,11 +334,15 @@ function TopBar({
           <EverstackLogo size="sm" />
         </Link>
         <Slash />
-        <span className="flex min-w-0">
+        <span className={cn("flex min-w-0", nav.sandboxId && "max-md:hidden")}>
           <OrgMenu nav={nav} />
         </span>
       </div>
-      <WhereYouAre nav={nav} />
+      {nav.sandboxId ? (
+        <div className="flex min-w-0 items-center gap-2 md:ml-2">
+          <Slash className="max-md:hidden" /><div ref={switcherRef} className="flex min-w-0" />
+        </div>
+      ) : <WhereYouAre nav={nav} />}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <HelpMenu />
         <UserMenu />
@@ -374,26 +381,27 @@ function FrameTabs({
   tabs,
   watch,
   trailing,
+  compact = false,
 }: {
+  compact?: boolean
   tabs: FrameTab[]
   watch: string
   trailing?: ReactNode
 }) {
   const ref = useRef<HTMLElement>(null)
   return (
-    // On a phone the page's tab-row controls take their own line under
-    // the tabs, so neither squeezes the other.
-    <div className="relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b max-md:flex-wrap max-md:gap-y-0">
+    <div className={cn("relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b", compact ? "max-sm:gap-1 max-sm:px-1.5" : "max-md:flex-wrap max-md:gap-y-0")}>
       <nav
         ref={ref}
         aria-label="Pages"
-        className="relative flex min-w-0 flex-1 items-end gap-5 overflow-x-auto scrollbar-hide max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:flex-none max-md:px-4 max-md:es-rule-b"
+        className={cn("relative flex min-w-0 flex-1 items-end gap-5 overflow-x-auto scrollbar-hide", compact ? "max-sm:gap-2.5" : "max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:flex-none max-md:px-4 max-md:es-rule-b")}
       >
         {tabs.map((tab) => (
           <Link
             key={tab.href}
             to={tab.href as never}
             aria-current={tab.on ? 'page' : undefined}
+            activeOptions={{ exact: true }}
             data-tab-on={tab.on || undefined}
             className={cn(
               'relative flex items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm outline-none transition-colors focus-visible:text-brand-main-50',
@@ -513,21 +521,23 @@ export function ConsoleShell({ children }: PropsWithChildren) {
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  const [switcherTarget, setSwitcherTarget] = useState<HTMLElement | null>(null)
   const showTabs =
-    !!nav.current && !nav.agentId && !nav.studioEditor && !nav.isHome
+    !!nav.current && !nav.sandboxId && !nav.agentId && !nav.studioEditor && !nav.isHome
   // On an agent the actions sit at the right of its tabs instead.
-  const showActions = !nav.studioEditor && !nav.isHome && !nav.agentId
+  const showActions = !nav.sandboxId && !nav.studioEditor && !nav.isHome && !nav.agentId
   // The tab says which page this is; the actions row keeps its title only
   // on pages below a tab (a run, an issue) and on pages without tabs.
   const hideTitle =
     showTabs && !!nav.page && nav.pathname.replace(/\/$/, '') === nav.page.href
   const toolbar = usePageToolbarSlot(showActions)
-  const tabsTrailing = usePageTabsTrailingSlot(showTabs)
+  const tabsTrailing = usePageTabsTrailingSlot(showTabs || !!nav.sandboxId)
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
       <TopBar
         nav={nav}
+        switcherRef={setSwitcherTarget}
         collapsed={collapsed}
         onOpenDrawer={() => setDrawerOpen(true)}
       />
@@ -550,6 +560,13 @@ export function ConsoleShell({ children }: PropsWithChildren) {
         <div className="flex min-w-0 flex-1 flex-col md:pb-2 md:pr-2">
           <div ref={setFrame} className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
             <PanelFrame.Provider value={nav.pathname.startsWith('/observability/') ? frame : null}>
+              {nav.sandboxId && (
+                <FrameTabs compact watch={nav.pathname} tabs={sandboxPages.map(({ segment, label }) => {
+                  const base = `/deployments/sandboxes/${encodeURIComponent(nav.sandboxId!)}`
+                  const href = segment ? `${base}/${segment}` : base
+                  return { href, label, on: nav.pathname.replace(/\/$/, '') === href }
+                })} trailing={<div ref={tabsTrailing.setTarget} className="shrink-0 empty:hidden" />} />
+              )}
               {showTabs && (
                 <ProductTabs nav={nav} trailingRef={tabsTrailing.setTarget} />
               )}
@@ -566,7 +583,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
               )}
               <PageToolbarProvider value={toolbar.slot}>
                 <PageTabsTrailingProvider value={tabsTrailing.slot}>
-                  {children}
+                  <SandboxSwitcherTarget.Provider value={switcherTarget}>{children}</SandboxSwitcherTarget.Provider>
                 </PageTabsTrailingProvider>
               </PageToolbarProvider>
             </PanelFrame.Provider>

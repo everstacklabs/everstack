@@ -104,6 +104,8 @@ const PENDING_LIFECYCLE_STATES = new Set([
   'pending',
   'provisioning',
   'creating',
+  'reviving',
+  'terminating',
   'restoring',
   'stopping',
   'archiving',
@@ -174,6 +176,7 @@ export function useSandboxInstance(
     queryFn: () => getSandboxInstance(orgId, sandboxId!),
     enabled: !!sandboxId,
     staleTime: 30_000,
+    refetchInterval: ({ state }) => PENDING_LIFECYCLE_STATES.has(state.data?.lifecycleState ?? '') ? 1500 : 30_000,
   })
 }
 
@@ -218,6 +221,9 @@ function useSandboxLifecycleEventsStream(
           status: string
           updated_at: number
         }
+        queryClient.setQueryData<SandboxInstance>(['sandbox-instance', orgId, evt.id], (prev) =>
+          prev && { ...prev, lifecycleState: evt.lifecycle_state, status: evt.status, state: undefined },
+        )
         applyLifecycleEventToCache(queryClient, cacheKeyRef.current, evt)
       } catch {
         // Malformed payload — ignore; the safety-net poll catches drift.
@@ -275,6 +281,7 @@ function applyLifecycleEventToCache(
       next[idx] = {
         ...next[idx],
         lifecycleState: evt.lifecycle_state,
+        state: undefined,
         status: evt.status,
       }
       return { ...prev, instances: next }
@@ -376,7 +383,8 @@ export function useStopSandbox(): UseMutationResult<void, Error, string> {
 
   return useMutation({
     mutationFn: (sandboxId: string) => stopSandbox(orgId, sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
@@ -394,7 +402,8 @@ export function useReviveSandbox(): UseMutationResult<
 
   return useMutation({
     mutationFn: (sandboxId: string) => reviveSandbox(orgId, sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
@@ -408,7 +417,8 @@ export function useTerminateSandbox(): UseMutationResult<void, Error, string> {
 
   return useMutation({
     mutationFn: (sandboxId: string) => terminateSandbox(orgId, sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
@@ -421,11 +431,13 @@ export function useTerminateSandbox(): UseMutationResult<void, Error, string> {
 // sandbox's desired state (typically recreating a dead VM and
 // restoring its workspace snapshot).
 export function useRecoverSandbox(): UseMutationResult<void, Error, string> {
+  const orgId = useOrganizationId()
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: (sandboxId: string) => recoverSandbox(sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
@@ -436,11 +448,13 @@ export function useRecoverSandbox(): UseMutationResult<void, Error, string> {
 // useArchiveSandbox moves a stopped sandbox's workspace to object
 // storage (Daytona archive).
 export function useArchiveSandbox(): UseMutationResult<void, Error, string> {
+  const orgId = useOrganizationId()
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: (sandboxId: string) => archiveSandbox(sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
     },

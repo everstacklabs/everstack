@@ -12,6 +12,7 @@ import {
 import {
   activePage,
   agentInPath,
+  sandboxInPath,
   buildProducts,
   isStudioEditor,
   productForPath,
@@ -104,6 +105,7 @@ export function useConsoleNav() {
     current,
     page,
     agentId: agentInPath(pathname),
+    sandboxId: sandboxInPath(pathname),
     studioEditor: isStudioEditor(pathname),
     inChat: pathname === '/chat' || pathname.startsWith('/chat/'),
     isHome: pathname === '/',

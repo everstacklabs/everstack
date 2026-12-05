@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   activePage,
   agentInPath,
+  sandboxInPath,
   buildProducts,
   isStudioEditor,
   productForPath,
@@ -112,5 +113,15 @@ describe('admin products', () => {
     expect(agentInPath('/deployments/agents/a1/chat')).toBe('a1')
     expect(agentInPath('/deployments/agents')).toBeNull()
     expect(agentInPath('/deployments/agents/sessions/s1')).toBeNull()
+  })
+})
+
+describe('sandbox detail navigation', () => {
+  it('shows the frame on detail pages, including encoded ids and child routes', () => {
+    expect(sandboxInPath('/deployments/sandboxes/a%20b/network')).toBe('a b')
+    expect(sandboxInPath('/deployments/sandboxes/abc')).toBe('abc')
+  })
+  it.each(['', '/', '/new', '/start'])('keeps the list and create frame for %s', (suffix) => {
+    expect(sandboxInPath('/deployments/sandboxes' + suffix)).toBeNull()
   })
 })

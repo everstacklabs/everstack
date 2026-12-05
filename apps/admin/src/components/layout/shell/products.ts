@@ -415,3 +415,10 @@ export function agentInPath(pathname: string): string | null {
     return null
   return id
 }
+
+export function sandboxInPath(pathname: string): string | null {
+  const segment = pathname.match(/^\/deployments\/sandboxes\/([^/]+)/)?.[1]
+  if (!segment) return null
+  const id = decodeURIComponent(segment)
+  return id === 'new' || id === 'start' ? null : id
+}

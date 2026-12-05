@@ -1005,12 +1005,11 @@ export function InstancesTab() {
         const goShell: NavigateOptions = {
           to: '/deployments/sandboxes/$sandboxId',
           params: { sandboxId: inst.id },
-          search: { tab: 'terminal' },
         }
         const goLogs: NavigateOptions = {
-          to: '/deployments/sandboxes/$sandboxId',
+          to: '/deployments/sandboxes/$sandboxId/settings',
           params: { sandboxId: inst.id },
-          search: { tab: 'logs' },
+          hash: 'logs',
         }
         // Sandbox config lives on the owning agent's read model for
         // agent-owned sandboxes (single source of truth), but orphan
@@ -1317,15 +1316,14 @@ export function InstancesTab() {
           navigate({
             to: '/deployments/sandboxes/$sandboxId',
             params: { sandboxId: inst.id },
-            search: { tab: 'terminal' },
           })
         }}
         onViewLogs={(inst) => {
           setSelectedSandboxId(null)
           navigate({
-            to: '/deployments/sandboxes/$sandboxId',
+            to: '/deployments/sandboxes/$sandboxId/settings',
             params: { sandboxId: inst.id },
-            search: { tab: 'logs' },
+            hash: 'logs',
           })
         }}
         onEditConfig={(inst) => {

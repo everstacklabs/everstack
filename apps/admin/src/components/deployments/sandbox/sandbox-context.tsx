@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
-import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
+import { useSandboxInstance, useSandboxInstances } from '@/hooks/deployments/use-sandbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { SandboxInstance } from '@/server/sandbox'
 import { useNavigate } from '@tanstack/react-router'
@@ -47,8 +47,16 @@ interface SandboxProviderProps {
 }
 
 export function SandboxProvider({ children, initialSessionId, initialSandboxId, pinned = false }: SandboxProviderProps) {
-    const { data, isLoading } = useSandboxInstances()
-    const instances = data?.instances ?? []
+    const list = useSandboxInstances()
+    // A direct link can point outside the current list page.
+    const missingId = pinned && !list.data?.instances.some((item) => item.id === initialSandboxId)
+        ? initialSandboxId : undefined
+    const detail = useSandboxInstance(missingId)
+    const instances = useMemo(() => {
+        const rows = list.data?.instances ?? []
+        return detail.data && missingId ? [...rows, detail.data] : rows
+    }, [list.data, missingId, detail.data])
+    const isLoading = list.isLoading || (!!missingId && detail.isLoading)
     const navigate = useNavigate({ from: '/deployments/sandboxes/' })
 
     const selectedSessionId = initialSessionId ?? ''
