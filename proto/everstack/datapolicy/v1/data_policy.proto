@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package everstack.datapolicy.v1;
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/datapolicy/v1;datapolicy";
+
+// GatewayStorage controls what the gateway itself stores.
+message GatewayStorage {
+  // When true the gateway stores no customer content: caches, events, traces
+  // and content-bearing APIs are bypassed or refused.
+  bool zero_data_retention = 1;
+}
+
+// DataPolicy is the data policy of one scope: an organization, or one
+// instance. It is shared by the organization API (auth service) and the
+// instance API (gateway) so that both describe a policy the same way.
+//
+// Writers name the parts they are changing in an update mask. A client that
+// only knows some parts therefore never clears the parts it does not know.
+message DataPolicy {
+  GatewayStorage gateway_storage = 1;
+
+  // Fields 2 and 3 are intended for provider retention rules and data
+  // training rules (docs/design/data-policies-2026-12-02.md).
+
+  // Version of this scope's policy, for compare-and-swap. 0 if never set.
+  int64 version = 4;
+}

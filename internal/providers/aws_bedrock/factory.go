@@ -3,17 +3,21 @@ package aws_bedrock
 import (
 	"context"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/providers/billing"
+	"github.com/everstacklabs/everstack/internal/providers/endpoint"
 	"github.com/everstacklabs/everstack/internal/providers/factory"
 	"github.com/everstacklabs/everstack/internal/providers/logging"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/providers/tracing"
 	"github.com/everstacklabs/everstack/internal/services/api_key_selector"
 )
+
+var bareRegion = regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`)
 
 func init() {
 	factory.Default.Register("aws-bedrock", func(in factory.AggregatedInput) (gw.Provider, error) {
@@ -41,6 +45,14 @@ func init() {
 			return nil, err
 		}
 		tracedProvider := tracing.NewMiddlewareWithKey(billing.Wrap(baseProvider, in.BillingConfig(key.ID)), in.CatalogCache, key.ID, key.KeyName, key.Source)
+		// Public model metrics count only calls to the official API. A bare
+		// region ("us-east-1") addresses the official runtime too.
+		origin := endpoint.Origin(in.BaseURL, endpoint.Bedrock)
+		if bareRegion.MatchString(strings.TrimSpace(in.BaseURL)) {
+			origin = tracing.EndpointOfficial
+		}
+		endpoint.Mark(tracedProvider, origin)
+
 		return logging.NewMiddleware(
 			tracedProvider,
 			logging.SelectExtractor(baseProvider.Name()),

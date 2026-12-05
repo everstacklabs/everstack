@@ -11,6 +11,7 @@ import { useDeleteSite, useSite, useUpdateSite } from '@/hooks/sites/use-sites'
 import type { Site, SiteAccess } from '@/server/sites'
 import { SiteStatusBadge } from '@/components/sites/site-status-badge'
 import { formatBytes } from '@/utils/trace-formatters'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const {
   Button,

@@ -20,6 +20,8 @@ export interface PlanCardProps {
     billingPeriod: BillingPeriod
     onUpgrade?: (planId: string) => void
     loading?: boolean
+    /** Route paid self-hosted tiers through sales. */
+    contactSales?: boolean
     upgradesDisabled?: boolean
     /** Stagger animation index — passed by the parent grid. */
     index?: number
@@ -41,18 +43,22 @@ export function PlanCard({
     onUpgrade,
     loading,
     upgradesDisabled = false,
+    contactSales = false,
     index = 0,
 }: PlanCardProps) {
     const isCurrent = currentPlanId === plan.tier
     const isEnterprise = plan.tier === 'enterprise'
+    const salesOnly = isEnterprise || (contactSales && plan.tier !== 'free')
     const meta = PLAN_META[plan.tier] ?? DEFAULT_META
     const isHighlighted = plan.highlight && !isCurrent
 
     const currentRank = PLAN_RANK[currentPlanId || ''] ?? -1
     const thisRank = PLAN_RANK[plan.tier] ?? -1
     const isDowngrade = thisRank < currentRank && currentRank !== -1
+    const showComingSoon = upgradesDisabled && !isCurrent && !salesOnly
 
     const yearly = billingPeriod === 'yearly'
+    const displayPrice = plan.pricing.display ?? plan.pricing[billingPeriod]
     const isCustom = displayPrice === 'Custom'
 
     const enabledFeatures = listedPlanFeatures(plan.features)
@@ -65,6 +71,15 @@ export function PlanCard({
         enabledFeatures.length -
         (keyUsageLimits.length + keyFeatures.length)
 
+    const ctaLabel = isCurrent
+        ? 'Current plan'
+        : salesOnly
+        ? 'Contact sales'
+        : showComingSoon
+        ? 'Coming soon'
+        : isDowngrade
+        ? 'Switch plan'
+        : meta.cta
 
     const ctaDisabled = isCurrent || loading || showComingSoon
 

@@ -46,6 +46,9 @@ type Score struct {
 	QueueID      string                 // Reference to annotation queue
 	Metadata     map[string]interface{} // Additional metadata
 	Environment  string                 // Environment from which score originated
+	// TenantID owns the score. Readers scope by it (see TenantFilter); the
+	// recorder fills it from the request context when the caller has not.
+	TenantID string
 }
 
 // NumericScore is a convenience constructor for numeric scores
@@ -177,4 +180,3 @@ type ScoreError struct {
 func (e *ScoreError) Error() string {
 	return e.Message
 }
-

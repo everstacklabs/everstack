@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"net"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,19 +20,21 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
+	"github.com/google/uuid"
 )
 
 // FirecrackerBackend implements sandbox.Backend using Firecracker microVMs.
 // Each sandbox gets a dedicated VM with hardware-level KVM isolation.
 type FirecrackerBackend struct {
-	config  FirecrackerConfig
-	pool    *VMPool
-	vms     map[string]*MicroVM // sandbox ID → running VM
-	mu      sync.RWMutex
-	logsMu  sync.RWMutex
-	logs    map[string]*logbuffer.Buffer // sandbox ID → log buffer
-	statsMu sync.Mutex
-	stats   map[string]cpuSample // sandbox ID → previous CPU sample
+	allocationLocks [1024]allocationLock
+	config          FirecrackerConfig
+	pool            *VMPool
+	vms             map[string]*MicroVM // sandbox ID → running VM
+	mu              sync.RWMutex
+	logsMu          sync.RWMutex
+	logs            map[string]*logbuffer.Buffer // sandbox ID → log buffer
+	statsMu         sync.Mutex
+	stats           map[string]cpuSample // sandbox ID → previous CPU sample
 
 	portMu       sync.Mutex
 	portMappings map[string]map[int]*firecrackerPortMapping // sandbox ID -> guest port -> mapping
@@ -102,6 +106,16 @@ func DefaultFirecrackerConfig() FirecrackerConfig {
 
 // New creates a new Firecracker sandbox backend.
 func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
+	return newBackend(context.Background(), cfg, false)
+}
+
+// NewRecovered reattaches surviving allocations before the pool starts booting
+// guests in the same state directory.
+func NewRecovered(ctx context.Context, cfg FirecrackerConfig) (*FirecrackerBackend, error) {
+	return newBackend(ctx, cfg, true)
+}
+
+func newBackend(ctx context.Context, cfg FirecrackerConfig, recoverVMs bool) (*FirecrackerBackend, error) {
 	// Validate pool sizing invariants before anything else — a
 	// MaxSize > MaxTotal misconfig used to silently spin the
 	// replenish loop forever after the hard cap was hit.
@@ -119,7 +133,7 @@ func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
 		return nil, fmt.Errorf("KVM not available: %w", err)
 	}
 
-	pool := NewVMPool(cfg)
+	pool := newVMPool(cfg)
 
 	b := &FirecrackerBackend{
 		config: cfg,
@@ -131,6 +145,12 @@ func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
 		portMappings: make(map[string]map[int]*firecrackerPortMapping),
 	}
 
+	if recoverVMs {
+		if err := b.Recover(ctx); err != nil {
+			return nil, fmt.Errorf("recover runner allocations: %w", err)
+		}
+	}
+	pool.start()
 	logger.WithFields(
 		"binary", cfg.BinaryPath,
 		"kernel", cfg.KernelPath,
@@ -183,7 +203,7 @@ func (b *FirecrackerBackend) TrackedPIDs() []int {
 	return pids
 }
 
-// TrackedIDs returns the set of sandbox IDs currently held in the
+// TrackedIDs returns the set of work directory names currently held in the
 // backend's live map (active VMs + warm pool slots). The workdir
 // reconciler uses this to distinguish "this directory belongs to a
 // live VM" from "this directory is an orphan." Returned as a set so
@@ -191,7 +211,10 @@ func (b *FirecrackerBackend) TrackedPIDs() []int {
 func (b *FirecrackerBackend) TrackedIDs() map[string]struct{} {
 	b.mu.RLock()
 	ids := make(map[string]struct{}, len(b.vms))
-	for id := range b.vms {
+	for id, vm := range b.vms {
+		if vm != nil && vm.workDir != "" {
+			id = filepath.Base(vm.workDir)
+		}
 		ids[id] = struct{}{}
 	}
 	b.mu.RUnlock()
@@ -257,12 +280,68 @@ func (b *FirecrackerBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 	return sl
 }
 
+var allocationHashSeed = maphash.MakeSeed()
+
+// Serialize create, revive and destroy for a sandbox, including guest restore
+// I/O and teardown. A fixed lock table bounds memory across sandbox churn.
+type allocationLock struct {
+	sync.Mutex
+	probeToken string
+}
+
+func (b *FirecrackerBackend) allocationLock(id string) *allocationLock {
+	return &b.allocationLocks[maphash.String(allocationHashSeed, id)%uint64(len(b.allocationLocks))]
+}
+
 // Create provisions a new Firecracker microVM for the sandbox.
 func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
+	lock := b.allocationLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	return b.create(ctx, id, config, "")
+}
+
+func (b *FirecrackerBackend) create(ctx context.Context, id string, config sandbox.InstanceConfig, frozenRootfs string) (*sandbox.Instance, error) {
+	if err := validateVMID(id); err != nil {
+		return nil, err
+	}
 	b.mu.Lock()
 
+	// A gateway may have lost the original create response. The allocation ID
+	// and tenant survive agent restarts in the VM state file.
+	if vm := b.vms[id]; vm != nil && (config.AllocationID != "" || vm.Config.AllocationID != "") {
+		defer b.mu.Unlock()
+		if config.AllocationID != vm.Config.AllocationID || config.TenantID != vm.Config.TenantID || config.SessionID != vm.Config.SessionID || (config.OwnerRunID != "" && config.OwnerRunID != vm.Config.OwnerRunID) {
+			return nil, fmt.Errorf("sandbox id already allocated")
+		}
+		if err := writeVMState(vm); err != nil {
+			return nil, fmt.Errorf("persist assigned VM before acknowledging replay: %w", err)
+		}
+		return &sandbox.Instance{
+			ID: id, ContainerID: "fc-" + vm.ID, Status: vm.Status, Config: vm.Config,
+			CreatedAt: vm.CreatedAt, ExpiresAt: vm.ExpiresAt, Backend: "firecracker",
+		}, nil
+	}
+
+	if config.OwnerRunID == "" {
+		config.OwnerRunID = uuid.NewString()
+	}
+	if existing := b.vms[id]; existing != nil {
+		b.mu.Unlock()
+		if existing.Config.ProvisioningOperationID == config.ProvisioningOperationID && existing.Config.TenantID == config.TenantID && existing.Config.OwnerRunID == config.OwnerRunID {
+			return &sandbox.Instance{ID: id, ContainerID: fmt.Sprintf("fc-%s", id), Config: existing.Config, Status: existing.Status, CreatedAt: existing.CreatedAt, ExpiresAt: existing.ExpiresAt, Backend: b.Name()}, nil
+		}
+		return nil, fmt.Errorf("sandbox already exists")
+	}
+
 	// Try to acquire a warm VM from the pool
-	vm, err := b.pool.Acquire(ctx, id, config)
+	var vm *MicroVM
+	var err error
+	if frozenRootfs == "" {
+		vm, err = b.pool.Acquire(ctx, id, config)
+	} else {
+		vm, err = b.pool.acquireFromRootfs(ctx, id, config, frozenRootfs)
+	}
 	if err != nil {
 		b.mu.Unlock()
 		return nil, fmt.Errorf("failed to create VM: %w", err)
@@ -291,8 +370,9 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 	// no record of them and shell/exec/logs all fail with "VM not found."
 	// Best-effort: log the error but don't fail Create — the VM is alive
 	// and the user can still use it for this agent's lifetime.
-	if err := writeVMState(vm); err != nil {
-		logger.WithFields("sandbox_id", id, "error", err.Error()).
+	stateErr := writeVMState(vm)
+	if stateErr != nil {
+		logger.WithFields("sandbox_id", id, "error", stateErr.Error()).
 			Warn("firecracker_sandbox: failed to persist VM state; agent restart will lose this VM")
 	}
 
@@ -320,6 +400,9 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 		}
 	}
 
+	if config.AllocationID != "" && stateErr != nil {
+		return nil, fmt.Errorf("persist assigned VM before acknowledging create: %w", stateErr)
+	}
 	return &sandbox.Instance{
 		ID:          id,
 		ContainerID: fmt.Sprintf("fc-%s", vm.ID),
@@ -477,6 +560,12 @@ func (b *FirecrackerBackend) ListFiles(ctx context.Context, id string, path stri
 // on an otherwise-idle node — visible on dev clusters after just a
 // handful of sandbox cycles.
 func (b *FirecrackerBackend) Destroy(ctx context.Context, id string) error {
+	lock := b.allocationLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	// Invalidate streams that passed their gateway generation check before
+	// this destroy but have not reached the runner yet.
+	lock.probeToken = ""
 	b.mu.Lock()
 	vm, ok := b.vms[id]
 	if ok {
@@ -532,6 +621,7 @@ func (b *FirecrackerBackend) Status(ctx context.Context, id string) (*sandbox.In
 		ID:           id,
 		ContainerID:  fmt.Sprintf("fc-%s", vm.ID),
 		Status:       vm.Status,
+		Config:       sandbox.InstanceConfig{TenantID: vm.Config.TenantID, OwnerRunID: vm.Config.OwnerRunID},
 		Backend:      "firecracker",
 		CreatedAt:    vm.CreatedAt,
 		ExpiresAt:    vm.ExpiresAt,

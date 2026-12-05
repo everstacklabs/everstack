@@ -80,7 +80,7 @@ export function Tooltip({
           {typeof content === "string" ? (
             <span
               className={cn(
-                "block max-w-xs text-pretty px-2 py-1 text-center text-xs text-white light:text-brand-main-50"
+                "block max-w-xs text-pretty px-2 py-1 text-left text-xs text-white light:text-brand-main-50"
               )}
             >
               {content}

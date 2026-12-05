@@ -50,6 +50,7 @@ const (
 	EmailTypeMagicLink         = types.EmailTypeMagicLink
 	EmailTypePasswordReset     = types.EmailTypePasswordReset
 	EmailTypeEmailVerification = types.EmailTypeEmailVerification
+	EmailTypeAlert             = types.EmailTypeAlert
 )
 
 // SendEmailRequest is the request to send an email.

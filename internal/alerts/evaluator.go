@@ -11,6 +11,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
+	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/google/uuid"
 )
 
@@ -25,15 +26,27 @@ type Evaluator struct {
 	store    AlertStore
 	chConn   clickhouse.Conn
 	notifier *NotificationRouter
+	// gate decides per tenant whether its rules run (the alerts feature);
+	// nil runs every tenant's rules.
+	gate TenantGate
+	// query reads a rule's metric; queryMetric unless a test replaces it.
+	query func(ctx context.Context, rule *AlertRuleRecord) (float64, error)
 }
+
+// SetGate makes the evaluator skip tenants without the alerts feature, the
+// check the alerts RPCs apply, so a workspace that can no longer manage its
+// rules stops being alerted by them.
+func (e *Evaluator) SetGate(gate TenantGate) { e.gate = gate }
 
 // NewEvaluator creates a new alert Evaluator.
 func NewEvaluator(store AlertStore, chConn clickhouse.Conn, notifier *NotificationRouter) *Evaluator {
-	return &Evaluator{
+	e := &Evaluator{
 		store:    store,
 		chConn:   chConn,
 		notifier: notifier,
 	}
+	e.query = e.queryMetric
+	return e
 }
 
 // Start begins the evaluation loop. It blocks until the context is cancelled.
@@ -59,13 +72,39 @@ func (e *Evaluator) TestNotificationTarget(ctx context.Context, target *Notifica
 }
 
 func (e *Evaluator) evaluateAll(ctx context.Context) {
+	ctx = WithEntitlementPass(ctx)
 	rules, err := e.store.ListAllEnabledRules(ctx)
 	if err != nil {
 		logger.WithError(err).Warn("alerts: failed to list enabled rules")
 		return
 	}
 
+	// One feature check per tenant per pass.
+	allowed := map[string]bool{}
 	for _, rule := range rules {
+		if e.gate != nil {
+			ok, seen := allowed[rule.TenantID]
+			if !seen {
+				var err error
+				ok, err = e.gate(ctx, rule.TenantID)
+				if err != nil {
+					logger.WithFields("tenant", rule.TenantID).WithError(err).Warn("alerts: feature check failed; skipping the tenant this pass")
+					ok = false
+				}
+				allowed[rule.TenantID] = ok
+			}
+			if !ok {
+				continue
+			}
+		}
+		effective, err := RuleEffective(ctx, e.store, rule)
+		if err != nil {
+			logger.WithError(err).Warn("alerts: entitlement lookup failed; skipping rule")
+			continue
+		}
+		if !effective {
+			continue
+		}
 		if err := e.evaluateRule(ctx, rule); err != nil {
 			logger.WithFields("rule", rule.Name).WithError(err).Warn("alerts: evaluation failed")
 		}
@@ -82,11 +121,19 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 		return nil
 	}
 
-	metricValue, err := e.queryMetric(ctx, rule)
+	metricValue, err := e.query(ctx, rule)
 	if err != nil {
 		return fmt.Errorf("query metric %s: %w", rule.Metric, err)
 	}
+	return e.applyValue(ctx, rule, metricValue)
+}
 
+// applyValue fires, renotifies or resolves a metric rule for one evaluated
+// value. Every replica runs this loop, so each transition is claimed in the
+// database first and only the replica whose write won sends the
+// notification: the event insert (the active-subject unique index), the
+// renotify stamp and the resolve are all conditional writes.
+func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metricValue float64) error {
 	breached := isBreached(rule.Operator, metricValue, rule.Threshold)
 	activeEvent, err := e.store.GetActiveEventForRule(ctx, rule.ID)
 	if err != nil {
@@ -95,56 +142,92 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 
 	if breached {
 		if activeEvent == nil {
-			// New firing — create event and notify
-			delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
+			// New firing: claim the event, then notify. The claim stamps
+			// last_notified_at, so another replica's renotify claim waits
+			// out the interval instead of firing right behind it.
+			now := time.Now()
 			event := &AlertEventRecord{
-				ID:                uuid.New().String(),
-				TenantID:          rule.TenantID,
-				AlertRuleID:       rule.ID,
-				Status:            "firing",
-				MetricValue:       metricValue,
-				Threshold:         rule.Threshold,
-				FiredAt:           time.Now(),
-				LastNotifiedAt:    sql.NullTime{Time: time.Now(), Valid: delivered > 0},
-				NotificationCount: int32(delivered),
+				ID:             uuid.New().String(),
+				TenantID:       rule.TenantID,
+				AlertRuleID:    rule.ID,
+				Status:         "firing",
+				MetricValue:    metricValue,
+				Threshold:      rule.Threshold,
+				FiredAt:        now,
+				LastNotifiedAt: sql.NullTime{Time: now, Valid: true},
 			}
-			if err := e.store.CreateAlertEvent(ctx, event); err != nil {
+			claimed, err := e.store.ClaimAlertEvent(ctx, event)
+			if err != nil {
 				return fmt.Errorf("create event: %w", err)
 			}
+			if !claimed {
+				return nil // another replica fired it
+			}
+			delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
+			if err := e.store.RecordDelivery(ctx, event.ID, delivered, metricValue); err != nil {
+				return fmt.Errorf("record delivery: %w", err)
+			}
+			if delivered == 0 {
+				e.retrySoon(ctx, event.ID)
+			}
 		} else if activeEvent.Status == "firing" {
-			// Already firing — re-notify if interval elapsed
-			if !activeEvent.LastNotifiedAt.Valid || time.Since(activeEvent.LastNotifiedAt.Time) >= renotifyInterval {
-				delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
-				activeEvent.MetricValue = metricValue
-				if delivered > 0 {
-					activeEvent.LastNotifiedAt = sql.NullTime{Time: time.Now(), Valid: true}
-					activeEvent.NotificationCount += int32(delivered)
+			// Already firing: re-notify once the interval has passed, on the
+			// one replica that claims the renotify.
+			claimed, err := e.store.ClaimRenotify(ctx, activeEvent.ID, renotifyInterval)
+			if err != nil {
+				return fmt.Errorf("claim renotify: %w", err)
+			}
+			if claimed {
+				nctx := ctx
+				if activeEvent.NotificationCount > 0 {
+					// Email goes out when an alert fires and when it
+					// resolves, not every renotify interval.
+					nctx = WithoutEmail(ctx)
 				}
-				if err := e.store.UpdateAlertEvent(ctx, activeEvent); err != nil {
+				delivered := e.notifier.NotifyFiring(nctx, rule, metricValue)
+				if err := e.store.RecordDelivery(ctx, activeEvent.ID, delivered, metricValue); err != nil {
 					return fmt.Errorf("update event: %w", err)
+				}
+				if delivered == 0 && activeEvent.NotificationCount == 0 {
+					e.retrySoon(ctx, activeEvent.ID)
 				}
 			}
 		}
 		// If acknowledged, don't re-notify
 	} else if activeEvent != nil {
-		// Condition OK but active event exists — auto-resolve
-		activeEvent.Status = "resolved"
-		activeEvent.ResolvedAt = sql.NullTime{Time: time.Now(), Valid: true}
-		if err := e.store.UpdateAlertEvent(ctx, activeEvent); err != nil {
+		// Condition OK but active event exists: auto-resolve. Only metric
+		// events (subject "") can be resolved here; issue events never
+		// auto-resolve.
+		resolved, err := e.store.ResolveActiveEvent(ctx, activeEvent.ID)
+		if err != nil {
 			return fmt.Errorf("resolve event: %w", err)
 		}
-		e.notifier.NotifyResolved(ctx, rule)
+		if resolved {
+			e.notifier.NotifyResolved(ctx, rule)
+		}
 	}
 
 	return nil
 }
 
+// retryAfterNothingDelivered is how soon a firing event that reached no
+// target is tried again: the next pass, not the renotify interval.
+const retryAfterNothingDelivered = evaluationInterval - 5*time.Second
+
+func (e *Evaluator) retrySoon(ctx context.Context, eventID string) {
+	if err := e.store.RetryDeliverySoon(ctx, eventID, renotifyInterval, retryAfterNothingDelivered); err != nil {
+		logger.WithError(err).Warn("alerts: could not schedule a delivery retry")
+	}
+}
+
 // isEventDrivenMetric reports whether a rule's metric is fired by an external
 // producer rather than evaluated by the polling loop. The "eval." namespace is
 // owned by the eval runner (see internal/services/eval_runner/regression_notifier.go),
-// which pushes events directly; the evaluator has no ClickHouse query for it.
+// which pushes events directly; "issue." by the issues loop
+// (internal/issues/issuealerts). The evaluator has no ClickHouse query for
+// either, and must never auto-resolve their events.
 func isEventDrivenMetric(metric string) bool {
-	return strings.HasPrefix(metric, "eval.")
+	return strings.HasPrefix(metric, "eval.") || strings.HasPrefix(metric, IssueMetricPrefix)
 }
 
 func (e *Evaluator) queryMetric(ctx context.Context, rule *AlertRuleRecord) (float64, error) {
@@ -305,13 +388,14 @@ func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord)
 	now := time.Now()
 	start := now.Add(-window)
 
-	// queryMetric guarantees non-empty tenant. Tenant lives in the
-	// Environment column for otel_trace_scores (set by the recorder).
+	// queryMetric guarantees non-empty tenant. See scores.TenantFilter for
+	// why this is not a plain Environment match.
+	tenantClause, tenantArgs := scores.TenantFilter("", rule.TenantID)
 	whereConditions := append(
 		nanoTimestampRange("Timestamp"),
-		"Name = ?", "Source = 'EVAL'", "Environment = ?",
+		"Name = ?", "Source = 'EVAL'", tenantClause,
 	)
-	args := []interface{}{start, now, scoreName, rule.TenantID}
+	args := append([]interface{}{start, now, scoreName}, tenantArgs...)
 
 	where := ""
 	for i, cond := range whereConditions {

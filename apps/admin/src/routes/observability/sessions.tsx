@@ -29,9 +29,7 @@ function formatDuration(ns: number): string {
 
 function SessionsPage() {
     const navigate = useNavigate()
-    const { data, isLoading } = useTraceSessions()
-
-    const sessions = data?.sessions ?? []
+    const { sessions, totalCount, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } = useTraceSessions(50)
 
     const columns: ColumnConfig<any>[] = useMemo(() => [
         {
@@ -152,6 +150,9 @@ function SessionsPage() {
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
+            <div className="px-4 py-2 text-xs text-brand-main-100" aria-live="polite">
+                {sessions.length.toLocaleString()} of {totalCount.toLocaleString()} sessions
+            </div>
             {isLoading ? (
                 <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                     <Loader loaderText="Loading sessions..." />
@@ -171,6 +172,9 @@ function SessionsPage() {
                 </div>
             ) : (
                 <ResponsiveTable
+                    enableVirtualization
+                    onScrollNearEnd={hasNextPage && !isFetchingNextPage ? () => { void fetchNextPage() } : undefined}
+                    isLoadingMore={isFetchingNextPage}
                     columns={columns}
                     data={sessions}
                     enableResizing={true}

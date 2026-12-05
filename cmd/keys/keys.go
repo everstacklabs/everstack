@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/client"
@@ -29,6 +30,8 @@ type apiKeyView struct {
 	LastUsedAt     string   `json:"last_used_at,omitempty" yaml:"last_used_at,omitempty"`
 	CreatedAt      string   `json:"created_at,omitempty" yaml:"created_at,omitempty"`
 	UpdatedAt      string   `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
+	ExpiresAt      string   `json:"expires_at,omitempty" yaml:"expires_at,omitempty"`
+	Expired        bool     `json:"expired" yaml:"expired"`
 }
 
 type apiKeySecretResult struct {
@@ -94,9 +97,9 @@ func newListCmd() *cobra.Command {
 			}
 			rows := make([][]string, 0, len(views))
 			for _, item := range views {
-				rows = append(rows, []string{item.ID, item.Name, item.Type, item.Hint, item.LastUsedAt, item.CreatedAt})
+				rows = append(rows, []string{item.ID, item.Name, item.Type, item.Hint, item.LastUsedAt, item.CreatedAt, expiryLabel(item)})
 			}
-			printer.Table([]string{"ID", "NAME", "TYPE", "HINT", "LAST USED", "CREATED"}, rows)
+			printer.Table([]string{"ID", "NAME", "TYPE", "HINT", "LAST USED", "CREATED", "EXPIRES"}, rows)
 			return nil
 		},
 	}
@@ -129,31 +132,49 @@ func newGetCmd() *cobra.Command {
 }
 
 func newCreateCmd() *cobra.Command {
+	var expires string
 	cmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create an organization API key",
-		Args:  cobra.ExactArgs(1),
+		Example: `  evs keys create ci-deploy --expires 30d
+  evs keys create contractor --expires 2027-01-31 --permissions read-only`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			factory, err := requireFactory(cmd)
-			if err != nil {
-				return err
-			}
 			permissions, err := keyPermissionsFlags(cmd, false)
 			if err != nil {
 				return err
 			}
-			resp, err := factory.APIKeys().CreateApiKey(cmd.Context(), connect.NewRequest(&apikeyv1.CreateApiKeyRequest{
+			expiresAt, err := parseExpiry(expires, time.Now())
+			if err != nil {
+				return err
+			}
+			factory, err := requireFactory(cmd)
+			if err != nil {
+				return err
+			}
+			req := &apikeyv1.CreateApiKeyRequest{
 				Name:        args[0],
 				Permissions: permissions,
 				Type:        apikeyv1.ApiKeyType_API_KEY_TYPE_ORG,
-			}))
+			}
+			if expiresAt != nil {
+				req.ExpiresAt = timestamppb.New(*expiresAt)
+			}
+			resp, err := factory.APIKeys().CreateApiKey(cmd.Context(), connect.NewRequest(req))
 			if err != nil {
 				return cmdutil.MapError(err)
 			}
-			return printOneTimeSecret(cmd, resp.Msg.GetApiKey())
+			created := resp.Msg.GetApiKey()
+			if expiresAt != nil && created != nil && created.GetExpiresAt() == nil {
+				// An older gateway drops the field and makes a permanent key.
+				// Revoke it rather than hand out a credential that never expires.
+				return revokeUnexpiringKey(cmd, factory, created.GetId())
+			}
+			return printOneTimeSecret(cmd, created)
 		},
 	}
 	addPermissionFlags(cmd)
+	cmd.Flags().StringVar(&expires, "expires", "never", expiresFlagHelp)
 	return cmd
 }
 
@@ -263,6 +284,17 @@ func newRevokeCmd() *cobra.Command {
 	}
 }
 
+func revokeUnexpiringKey(cmd *cobra.Command, factory *client.Factory, id string) error {
+	const msg = "this server does not support API key expiry, so it created a key that never expires"
+	if id == "" {
+		return fmt.Errorf("%s; revoke it in the dashboard", msg)
+	}
+	if _, err := factory.APIKeys().DeleteApiKey(cmd.Context(), connect.NewRequest(&apikeyv1.DeleteApiKeyRequest{Id: id})); err != nil {
+		return fmt.Errorf("%s, and revoking it failed (%v); revoke key %s now", msg, cmdutil.MapError(err), id)
+	}
+	return fmt.Errorf("%s; it was revoked. Upgrade the gateway, or create the key without --expires", msg)
+}
+
 func requireFactory(cmd *cobra.Command) (*client.Factory, error) {
 	factory, _, err := cmdutil.NewFactory(cmd, cliruntime.Overrides{}, 0)
 	return factory, err
@@ -321,6 +353,7 @@ func printAPIKey(cmd *cobra.Command, item apiKeyView) error {
 		{"Last used", item.LastUsedAt},
 		{"Created", item.CreatedAt},
 		{"Updated", item.UpdatedAt},
+		{"Expires", expiryLabel(item)},
 	})
 	return nil
 }
@@ -349,6 +382,7 @@ func printOneTimeSecret(cmd *cobra.Command, item *apikeyv1.ApiKey) error {
 		{"ID", result.APIKey.ID},
 		{"Name", result.APIKey.Name},
 		{"Type", result.APIKey.Type},
+		{"Expires", expiryLabel(result.APIKey)},
 		{"Secret", result.Secret},
 		{"Note", result.Note},
 	})
@@ -369,7 +403,12 @@ func newAPIKeyView(item *apikeyv1.ApiKey) apiKeyView {
 			mode = "restricted"
 		}
 	}
+	var expired bool
+	if exp := item.GetExpiresAt(); exp != nil {
+		expired = !exp.AsTime().After(time.Now())
+	}
 	return apiKeyView{
+		ExpiresAt: timestampString(item.GetExpiresAt()), Expired: expired,
 		PermissionMode: mode, Scopes: permissions.GetScopes(), RequestsToday: item.GetRequestsToday(), RequestsMonth: item.GetRequestsMonth(),
 		ID:         item.GetId(),
 		Name:       item.GetName(),

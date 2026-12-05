@@ -1,6 +1,7 @@
-// Package modelmetrics builds privacy-safe, cross-tenant model activity
-// reports. The repository returns tenant-aware aggregate buckets; Service is
-// the only place allowed to turn those buckets into a public response.
+// Package modelmetrics builds cross-tenant model activity reports for the
+// public catalog. The repository returns tenant-aware aggregate buckets;
+// Service is the only place allowed to turn those buckets into a public
+// response. Responses never carry tenant ids, prompts or outputs, only counts.
 package modelmetrics
 
 import (
@@ -16,39 +17,29 @@ import (
 )
 
 const (
-	SchemaVersion         = "1.0"
-	SemanticVersion       = "2026-07-30"
-	MinimumPublicTenants  = uint64(5)
-	MinimumPublicRequests = uint64(100)
+	SchemaVersion   = "1.0"
+	SemanticVersion = "2026-07-30"
+	// MinimumPublicTenants and MinimumPublicRequests are the default floor a
+	// bucket must reach before it is published. Every call counts by default,
+	// so the catalog shows real activity from the first request. Operators can
+	// raise either floor with EVS_PUBLIC_MODEL_METRICS_MIN_TENANTS and
+	// EVS_PUBLIC_MODEL_METRICS_MIN_REQUESTS without a release.
+	MinimumPublicTenants  = uint64(1)
+	MinimumPublicRequests = uint64(1)
 
 	// MinimumStreamSamples is the smallest number of streaming requests that
-	// may back a published avg_ttft_ms or avg_throughput_tps.
-	//
-	// Both figures are streaming-only: the gateway stamps
-	// llm.stream.time_to_first_token_ms and llm.stream.total_latency_ms on a
-	// provider span only when the response actually streamed
-	// (attributes.SetLLMStreamMetrics), and mv_model_metrics_hourly counts a
-	// sample by the presence of those attributes. Everything else in the
-	// bucket contributes to Requests without contributing a sample, so the
-	// denominator is a sample size, not a request count, and it can be
-	// arbitrarily small while the bucket looks busy.
-	//
-	// Twenty is the conventional floor at which a mean is worth quoting at
-	// all. It is not a precision guarantee; it is the point below which the
-	// number says more about which single request happened to stream than
-	// about the model.
-	MinimumStreamSamples = uint64(20)
+	// may back a published avg_ttft_ms or avg_throughput_tps. Both figures are
+	// streaming-only: the gateway stamps llm.stream.time_to_first_token_ms and
+	// llm.stream.total_latency_ms on a provider span only when the response
+	// actually streamed. One sample is enough to publish, so a model's speed
+	// shows from its first streamed call. Small samples are noisy (a single
+	// 4-token reply timed over 20 ms reads as 200 tokens/s); that is accepted.
+	MinimumStreamSamples = uint64(1)
 
 	// MinimumStreamCoverage is the smallest share of a bucket's requests that
-	// must have produced a streaming sample before the derived figure is
-	// published.
-	//
-	// MinimumStreamSamples alone is not enough on a high-volume model: twenty
-	// streams out of a hundred thousand requests clears the absolute floor
-	// while still being a rounding-error slice of the traffic the public
-	// catalog labels it with. One percent is deliberately permissive so a
-	// model that is genuinely used mostly non-streaming still reports.
-	MinimumStreamCoverage         = 0.01
+	// must have streamed before the derived figures are published. Zero
+	// publishes them whenever any request in the bucket streamed.
+	MinimumStreamCoverage         = 0.0
 	MaximumTestingThresholdWindow = 48 * time.Hour
 	DefaultBreakdownSeriesLimit   = uint32(10)
 	MaximumBreakdownSeriesLimit   = uint32(12)
@@ -100,8 +91,13 @@ const (
 )
 
 type Query struct {
-	Kind     Kind
-	Key      string
+	Kind Kind
+	Key  string
+	// Provider narrows a model's report to one serving provider. It is only
+	// accepted with KindModel. Provider is a dimension of every fact row, so
+	// the narrowed report is a sum of whole rows and a model's providers add
+	// up to the model.
+	Provider string
 	Window   Window
 	Interval Interval
 
@@ -140,8 +136,13 @@ type BreakdownQuery struct {
 // Metrics is the additive representation stored in the internal hourly fact
 // table. Ratios and averages are derived only after aggregation.
 type Metrics struct {
-	Requests             uint64
-	Errors               uint64
+	Requests uint64
+	Errors   uint64
+	// ProviderErrors and CallerErrors split Errors by whose fault the
+	// failure was; the rest of Errors had no evidence either way. See
+	// internal/providers/tracing/error_origin.go.
+	ProviderErrors       uint64
+	CallerErrors         uint64
 	InputTokens          uint64
 	OutputTokens         uint64
 	ReasoningTokens      uint64
@@ -259,8 +260,8 @@ func normalizeTenantIDs(ids []string) []string {
 //
 // Two independent ways to qualify:
 //
-//   - k-anonymity: enough distinct tenants AND enough requests that no single
-//     tenant's behaviour is recoverable from the aggregate.
+//   - the floor: at least minimumTenants distinct tenants AND minimumRequests
+//     requests. Both default to 1, so any bucket with a call qualifies.
 //   - first-party self-disclosure: every contributing tenant is operated by
 //     Everstack, so publishing the bucket reveals only Everstack's own usage.
 //
@@ -332,6 +333,18 @@ type PublicMetrics struct {
 	AvgTTFTMS        *float64 `json:"avg_ttft_ms,omitempty"`
 	AvgThroughputTPS *float64 `json:"avg_throughput_tps,omitempty"`
 	SuccessRate      float64  `json:"success_rate"`
+	// ProviderErrors are failures the provider caused (5xx, overload, a cut
+	// stream, a timeout). CallerErrors are the caller's own (bad key, bad
+	// request, their rate limit, a client that left). UnclassifiedErrors
+	// had no evidence either way.
+	ProviderErrors     uint64 `json:"provider_errors"`
+	CallerErrors       uint64 `json:"caller_errors"`
+	UnclassifiedErrors uint64 `json:"unclassified_errors"`
+	// Uptime is the share of judged requests the provider served:
+	// successes / (successes + provider errors). Caller errors and
+	// unclassified errors are not judged. Nil when nothing was judged, which
+	// is not the same as down.
+	Uptime *float64 `json:"uptime,omitempty"`
 }
 
 type Point struct {
@@ -353,6 +366,8 @@ type Coverage struct {
 }
 
 type Report struct {
+	// Provider is the serving provider the report was narrowed to, if any.
+	Provider        string        `json:"provider,omitempty"`
 	SchemaVersion   string        `json:"schema_version"`
 	SemanticVersion string        `json:"semantic_version"`
 	GeneratedAt     time.Time     `json:"generated_at"`
@@ -433,6 +448,7 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 		Status:          StatusInsufficientData,
 		Kind:            resolved.Kind,
 		Key:             resolved.Key,
+		Provider:        resolved.Provider,
 		Window:          resolved.Window,
 		Interval:        resolved.Interval,
 		Points:          make([]Point, 0, len(raw.Buckets)),
@@ -491,6 +507,7 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 			float64(cumulativeSuccesses),
 			float64(cumulative.Requests),
 		)
+		cumulativePublic.Uptime = uptimeOf(cumulativeSuccesses, cumulative.ProviderErrors)
 		result.Points = append(result.Points, Point{
 			Timestamp:  bucket.Period.UTC(),
 			Increment:  increment,
@@ -845,6 +862,15 @@ func resolveQuery(query Query, now time.Time) (Query, error) {
 	default:
 		return Query{}, fmt.Errorf("unsupported metrics kind %q", query.Kind)
 	}
+	query.Provider = strings.TrimSpace(query.Provider)
+	if query.Provider != "" {
+		if query.Kind != KindModel {
+			return Query{}, errors.New("a provider can only narrow a model report")
+		}
+		if err := validatePublicKey(query.Provider); err != nil {
+			return Query{}, fmt.Errorf("invalid provider: %w", err)
+		}
+	}
 	switch query.Interval {
 	case IntervalHour, IntervalDay, IntervalMonth:
 	default:
@@ -935,6 +961,8 @@ func addMetrics(a, b Metrics) Metrics {
 	return Metrics{
 		Requests:             a.Requests + b.Requests,
 		Errors:               a.Errors + b.Errors,
+		ProviderErrors:       a.ProviderErrors + b.ProviderErrors,
+		CallerErrors:         a.CallerErrors + b.CallerErrors,
 		InputTokens:          a.InputTokens + b.InputTokens,
 		OutputTokens:         a.OutputTokens + b.OutputTokens,
 		ReasoningTokens:      a.ReasoningTokens + b.ReasoningTokens,
@@ -982,7 +1010,32 @@ func derivePublicMetrics(metrics Metrics) PublicMetrics {
 		AvgTTFTMS:                avgTTFT,
 		AvgThroughputTPS:         avgThroughput,
 		SuccessRate:              safeRatio(float64(successes), float64(metrics.Requests)),
+		ProviderErrors:           metrics.ProviderErrors,
+		CallerErrors:             metrics.CallerErrors,
+		UnclassifiedErrors:       unclassifiedErrors(metrics),
+		Uptime:                   uptimeOf(successes, metrics.ProviderErrors),
 	}
+}
+
+// unclassifiedErrors is the part of Errors with no origin. The fact table
+// writes all three counts from the same span, so the split never exceeds the
+// total; the clamp only guards against a hand-edited row.
+func unclassifiedErrors(metrics Metrics) uint64 {
+	classified := metrics.ProviderErrors + metrics.CallerErrors
+	if classified >= metrics.Errors {
+		return 0
+	}
+	return metrics.Errors - classified
+}
+
+// uptimeOf is successes over the requests the provider can be judged on.
+func uptimeOf(successes, providerErrors uint64) *float64 {
+	judged := successes + providerErrors
+	if judged == 0 {
+		return nil
+	}
+	value := float64(successes) / float64(judged)
+	return &value
 }
 
 // streamAverages derives the two streaming-only averages, or nil for either
@@ -997,12 +1050,9 @@ func derivePublicMetrics(metrics Metrics) PublicMetrics {
 // retained provider spans, 30 carry llm.stream.time_to_first_token_ms, 30
 // carry llm.stream.total_latency_ms, and the two sets are identical.
 //
-// Why this exists: openai/gpt-5.4-mini was publishing an avg_throughput_tps of
-// exactly 200 on the public model catalog. That was 4 output tokens over a
-// 20 ms window -- one streamed request out of 510 in the bucket. The number
-// was not wrong arithmetic, it was a mean over a sample of one, and there is
-// no honest way to publish it. Omitting the figure is the correct answer;
-// consumers render "no data" rather than a fabricated speed.
+// A bucket with no streamed request has no speed to report, so both stay nil
+// and consumers render "no data" rather than a zero. With the default floors
+// (MinimumStreamSamples) a single streamed call is published as it was timed.
 func streamAverages(metrics Metrics) (ttftMS, throughputTPS *float64) {
 	if metrics.TTFTSamples < MinimumStreamSamples {
 		return nil, nil

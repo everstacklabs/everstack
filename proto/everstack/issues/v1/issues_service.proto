@@ -27,11 +27,125 @@ service IssuesService {
     option (google.api.http) = { get: "/v1/issues/{fingerprint}" };
   }
 
+  // ExplainIssue explains an issue on demand using the tenant's configured model
+  // provider. Requires issues.write and uses ordinary billable inference.
+  // Results are cached per tenant and fingerprint; calls are rate limited.
+  rpc ExplainIssue(ExplainIssueRequest) returns (ExplainIssueResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Explain an issue" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/explain" body: "*" };
+  }
+
   // UpdateIssueStatus changes an issue's triage state (resolve/ignore/reopen).
   rpc UpdateIssueStatus(UpdateIssueStatusRequest) returns (UpdateIssueStatusResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: { key: "200" value: { description: "Update an issue's triage status" } }
     };
     option (google.api.http) = { post: "/v1/issues/{fingerprint}/status" body: "*" };
+  }
+
+  // AddIssueLabel adds one label to an issue. Separate add and remove calls,
+  // not a full-set write, so concurrent edits do not undo each other.
+  rpc AddIssueLabel(AddIssueLabelRequest) returns (AddIssueLabelResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Add a label to an issue" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/labels" body: "*" };
+  }
+
+  // RemoveIssueLabel removes one label from an issue.
+  rpc RemoveIssueLabel(RemoveIssueLabelRequest) returns (RemoveIssueLabelResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Remove a label from an issue" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/labels/remove" body: "*" };
+  }
+
+  // ListIssueLabels returns the workspace's labels with use counts, for
+  // autocomplete.
+  rpc ListIssueLabels(ListIssueLabelsRequest) returns (ListIssueLabelsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "List the workspace's issue labels" } }
+    };
+    option (google.api.http) = { get: "/v1/issue-labels" };
+  }
+
+  // AddIssueComment posts a comment on an issue. Needs a signed-in user.
+  rpc AddIssueComment(AddIssueCommentRequest) returns (AddIssueCommentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Comment on an issue" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/comments" body: "*" };
+  }
+
+  // UpdateIssueComment edits a comment. Only its author may.
+  rpc UpdateIssueComment(UpdateIssueCommentRequest) returns (UpdateIssueCommentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Edit a comment" } }
+    };
+    option (google.api.http) = { patch: "/v1/issue-comments/{id}" body: "*" };
+  }
+
+  // DeleteIssueComment deletes a comment for good, leaving a marker. Its
+  // author or a workspace admin may.
+  rpc DeleteIssueComment(DeleteIssueCommentRequest) returns (DeleteIssueCommentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Delete a comment" } }
+    };
+    option (google.api.http) = { delete: "/v1/issue-comments/{id}" };
+  }
+
+  // GetGitHubIssueAccess says whether the workspace's GitHub App
+  // installations can create issues, and how to fix it when not.
+  rpc GetGitHubIssueAccess(GetGitHubIssueAccessRequest) returns (GetGitHubIssueAccessResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "GitHub issue access for the workspace" } }
+    };
+    option (google.api.http) = { get: "/v1/issue-github/access" };
+  }
+
+  // ListGitHubIssueRepositories lists the repositories an installation has
+  // selected, for the create dialog's picker. Needs a caller who can write.
+  rpc ListGitHubIssueRepositories(ListGitHubIssueRepositoriesRequest) returns (ListGitHubIssueRepositoriesResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Repositories an installation can create issues in" } }
+    };
+    option (google.api.http) = { get: "/v1/issue-github/installations/{installation_id}/repositories" };
+  }
+
+  // PreviewGitHubIssue returns the default title and body for a GitHub
+  // issue about this issue.
+  rpc PreviewGitHubIssue(PreviewGitHubIssueRequest) returns (PreviewGitHubIssueResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Default GitHub issue title and body" } }
+    };
+    option (google.api.http) = { get: "/v1/issues/{fingerprint}/github/preview" };
+  }
+
+  // CreateGitHubIssue creates a GitHub issue in one of the workspace's
+  // repositories and links it. Needs a signed-in user above viewer.
+  rpc CreateGitHubIssue(CreateGitHubIssueRequest) returns (CreateGitHubIssueResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Create and link a GitHub issue" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/github/issues" body: "*" };
+  }
+
+  // LinkGitHubIssue links an existing GitHub issue or pull request, read
+  // through the API to verify it. Needs a signed-in user above viewer.
+  rpc LinkGitHubIssue(LinkGitHubIssueRequest) returns (LinkGitHubIssueResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Link a GitHub issue or pull request" } }
+    };
+    option (google.api.http) = { post: "/v1/issues/{fingerprint}/github/links" body: "*" };
+  }
+
+  // UnlinkGitHubIssue removes a link. The GitHub issue is left as it is.
+  rpc UnlinkGitHubIssue(UnlinkGitHubIssueRequest) returns (UnlinkGitHubIssueResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "Unlink a GitHub issue or pull request" } }
+    };
+    option (google.api.http) = { delete: "/v1/issue-github-links/{id}" };
   }
 }

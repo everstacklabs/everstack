@@ -1,3 +1,4 @@
+import { isSpanError } from '@/utils/span-status'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
@@ -7,17 +8,16 @@ import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime, formatTimestamp } from '@everstack/utils/functions/datetime'
 import { lazy, Suspense, startTransition, useState, useRef, useEffect, useMemo } from 'react'
 import type { ReactNode } from 'react'
-import { Check, AlertCircle, GitCompare, GitBranch, Layers, Zap, User, Hash, Database, Brain, X } from 'lucide-react'
-import { Link } from '@tanstack/react-router'
+import { AlertCircle, GitBranch, Layers, Zap, User, Hash, Database, Brain } from 'lucide-react'
 import { Route } from '@/routes/observability/traces'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { ESQL_MANAGED_KEYS } from '@/utils/esql'
-import { NavigationButtons } from '../common/navigation-buttons'
+import { TraceDetailSummary, TraceDetailTopBar } from './trace-detail-header'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 import { useQuery } from '@tanstack/react-query'
 import { getTrace, listCustomColumns } from '@/server/traces'
-import { CUSTOM_COLUMNS_QUERY_KEY } from './custom-column-manager'
+import { CUSTOM_COLUMNS_QUERY_KEY } from './trace-setup'
 import { TraceSheetSkeleton } from './trace-sheet-skeleton'
 import {
     formatDuration,
@@ -29,11 +29,11 @@ import {
 } from '@/utils/trace-formatters'
 import { cn } from '@everstack/utils/functions/cn'
 import { ProviderDisplay } from '../providers/provider-icon'
-import { getTraceNameBadge } from '@/utils/span-display-helpers'
+import { TONE_CLASS, traceKindStyle } from '@/utils/trace-kind-style'
 import { capitalize } from '@everstack/utils/functions/capitalize'
 import { inferProviderFromModel } from '@/utils/infer-provider-from-model'
 
-const { Badge, Tooltip, TooltipProvider } = ui
+const { Badge, TooltipProvider } = ui
 const TraceSheet = lazy(() => import('./trace-sheet').then((module) => ({ default: module.TraceSheet })))
 
 const RANGE_ORDER: TimeRangePreset[] = ['15m', '6h', '12h', '24h', '3d', '7d', '14d', '30d', '90d']
@@ -97,6 +97,7 @@ const outputPreviewCache = new Map<string, string>()
 const timestampObjectCache = new WeakMap<object, string>()
 const timestampPrimitiveCache = new Map<string, string>()
 const TRACE_SHEET_WORKSPACE_DELAY_MS = 120
+const NAV_KEYS = ['ArrowUp', 'ArrowDown', 'k', 'j']
 
 function useTraceSheetWorkspaceReady(open: boolean, traceId?: string): boolean {
     const [ready, setReady] = useState(false)
@@ -197,24 +198,13 @@ function TraceSidePanel({
                 aria-modal="false"
                 aria-label="Trace details"
                 className={cn(
-                    'absolute inset-y-0 right-0 flex w-[82vw] flex-col overflow-hidden border-l border-brand-main-600 bg-brand-main-700 text-brand-main-50 antialiased shadow-[-24px_0_50px_-32px_rgba(0,0,0,0.95)] transition-transform duration-100 ease-out light:border-border light:bg-background light:text-foreground',
+                    'absolute inset-y-0 right-0 flex w-[82vw] flex-col overflow-hidden bg-[var(--es-sheet-bg)] text-brand-main-50 antialiased [--es-sheet-bg:var(--color-brand-main-900)] shadow-[-0.5px_0_0_var(--es-edge-strong),-30px_0_70px_-20px_rgb(0_0_0/0.7)] transition-transform duration-100 ease-out light:text-foreground light:[--es-sheet-bg:var(--color-brand-main-950)]',
                     open ? 'translate-x-0 [will-change:auto]' : 'translate-x-full will-change-transform',
                 )}
                 onClick={(event) => event.stopPropagation()}
             >
                 <TooltipProvider>
-                    <div data-slot="trace-details-panel-header" className="flex min-h-10 items-center justify-between border-b border-brand-main-500 px-3 light:border-border">
-                        <div className="flex min-w-0 flex-1">{header}</div>
-                        <button
-                            data-slot="trace-details-close"
-                            type="button"
-                            aria-label="Close trace details"
-                            className="z-10 rounded-sm p-1 opacity-70 transition-opacity hover:bg-white/10 hover:opacity-100 focus:outline-none focus:ring-0 light:text-muted-foreground light:hover:bg-black/10 light:hover:text-foreground"
-                            onClick={onClose}
-                        >
-                            <X className="size-4" />
-                        </button>
-                    </div>
+                    {header}
                     {children}
                 </TooltipProvider>
             </aside>
@@ -597,7 +587,6 @@ export const TracesTable = ({
         Boolean(search.q) || ESQL_MANAGED_KEYS.some((k) => Boolean((search as Record<string, unknown>)[k]))
     const selectedTraceId = selectedTraceIdProp || null
     const isExpanded = !!selectedTraceId
-    const [isCopied, setIsCopied] = useState(false)
     const [tableTooltipsSuspended, setTableTooltipsSuspended] = useState(isExpanded)
 
     // Selection state for checkboxes
@@ -697,27 +686,26 @@ export const TracesTable = ({
         setTableTooltipsSuspended(isExpanded)
     }, [isExpanded])
 
-    const handleCopy = async (text: string) => {
-        await copyToClipboard(text)
-        toast.success(`Trace ID copied to clipboard`)
-        setIsCopied(true)
-        setTimeout(() => setIsCopied(false), 2000)
+    // "Logs for this trace": switch the detail's left pane to the trace's logs.
+    const handleShowLogs = () => {
+        navigate({
+            search: (prev) => ({ ...prev, logs: prev.logs === 'true' ? undefined : 'true', graph: undefined, timeline: undefined }),
+            replace: true,
+        })
     }
 
-    // Keyboard navigation
+    // Previous / next trace while the details are open; never while typing.
     useKeyboardKeys(
-        ['ArrowUp', 'ArrowDown'],
-        (key) => {
-            if (key === 'ArrowUp') {
-                handlePrevious()
-            } else if (key === 'ArrowDown') {
-                handleNext()
-            }
+        NAV_KEYS,
+        (key, event) => {
+            const el = event.target as HTMLElement | null
+            if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
+            if (event.metaKey || event.ctrlKey || event.altKey) return
+            event.preventDefault()
+            if (key === 'ArrowUp' || key === 'k') handlePrevious()
+            else handleNext()
         },
-        {
-            enabled: isExpanded,
-            preventDefault: true
-        }
+        { enabled: isExpanded },
     )
 
     // Scroll selected trace into view when it changes
@@ -780,11 +768,11 @@ export const TracesTable = ({
             sizing: 'fixed',
             kind: 'status',
             align: 'center',
-            tooltip: (trace) => trace.status?.toUpperCase() === 'ERROR' ? 'Error' : 'OK',
+            tooltip: (trace) => isSpanError(trace.status) ? 'Error' : 'OK',
             render: (trace: Trace) => {
                 // Determine error status based on root span status only
                 // errorCount includes non-critical errors (like cache misses) which shouldn't mark the trace as failed
-                const isError = trace.status?.toUpperCase() === 'ERROR'
+                const isError = isSpanError(trace.status)
                 return (
                     <div className='flex items-center justify-center'>
                         <span
@@ -834,7 +822,8 @@ export const TracesTable = ({
                 if (!name) {
                     return <span className='text-brand-main-50 light:text-black'>—</span>
                 }
-                const badge = getTraceNameBadge(String(name))
+                const kind = traceKindStyle(String(name), trace.traceKinds)
+                const KindIcon = kind.icon
                 return (
                     <span className='flex items-center gap-2 min-w-0'>
                         {client ? (
@@ -847,17 +836,8 @@ export const TracesTable = ({
                                 />
                             </span>
                         ) : (
-                            <span
-                                className={cn(
-                                    'flex size-5 shrink-0 items-center justify-center rounded border',
-                                    badge.bg,
-                                    badge.border,
-                                )}
-                            >
-                                <Iconify.Icon
-                                    icon={badge.icon}
-                                    className={cn('size-3.5', badge.iconColor)}
-                                />
+                            <span className={cn('grid size-5 shrink-0 place-items-center rounded-md', TONE_CLASS[kind.tone])}>
+                                <KindIcon className='size-3' strokeWidth={2} aria-hidden />
                             </span>
                         )}
                         <span className='text-sm text-brand-main-50 truncate light:text-black'>
@@ -1555,49 +1535,20 @@ export const TracesTable = ({
                 open={isExpanded}
                 onClose={handleSheetClose}
                 header={(
-                    <div className='flex min-w-0 items-center mr-2'>
-                        <div className='flex items-center gap-2 mr-2'>
-                            <NavigationButtons
-                                canGoPrevious={canGoPrevious}
-                                canGoNext={canGoNext}
-                                onPrevious={handlePrevious}
-                                onNext={handleNext}
-                                previousLabel='Previous Trace'
-                                nextLabel='Next Trace'
-                                iconClassName='size-3'
-                            />
-                        </div>
-                        {selectedTraceId && (
-                            <div className='flex min-w-0 items-center justify-start gap-2 py-2 text-brand-main-50 font-semibold light:text-brand-main-50'>
-                                <Tooltip content={
-                                    <div className='flex items-center gap-2 px-2 py-1'>
-                                        <span className='text-brand-main-50 text-sm light:text-black'>Copy Trace ID</span>
-                                    </div>
-                                }>
-                                    <Badge variant='secondary' className='text-sm rounded-sm py-1.5' onClick={() => handleCopy(selectedTraceId)}>
-                                        <span className='text-brand-main-50 text-sm light:text-black'>{selectedTraceId}</span>
-                                    </Badge>
-                                </Tooltip>
-                                {isCopied && (
-                                    <div>
-                                        <Check className='size-3 text-success' />
-                                    </div>
-                                )}
-                                <Link
-                                    to="/observability/traces/compare"
-                                    search={{ a: selectedTraceId }}
-                                    className="inline-flex items-center gap-1 text-xs font-normal text-brand-main-50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors light:text-black"
-                                    title="Compare this trace with another"
-                                >
-                                    <GitCompare className="h-3 w-3" />
-                                    Compare
-                                </Link>
-                            </div>
-                        )}
-                    </div>
+                    <TraceDetailTopBar
+                        traceId={selectedTraceId}
+                        canGoPrevious={canGoPrevious}
+                        canGoNext={canGoNext}
+                        onPrevious={handlePrevious}
+                        onNext={handleNext}
+                        onShowLogs={handleShowLogs}
+                        logsActive={search.logs === 'true'}
+                        onClose={handleSheetClose}
+                    />
                 )}
             >
                 <div className="flex min-h-0 flex-1 flex-col">
+                    {currentTrace && <TraceDetailSummary trace={currentTrace} />}
                     {isLoadingTrace && shouldFetchTrace ? (
                         <TraceSheetSkeleton label="Loading trace" />
                     ) : currentTrace ? (

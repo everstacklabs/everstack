@@ -12,9 +12,11 @@ import {
     FilesTab,
     ProcessesTab,
     SettingsTab,
+    RecoveryTab,
     DetailOverview,
     SandboxProvider,
 } from '@/components/deployments/sandbox'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
 
@@ -26,7 +28,7 @@ const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
 
 const detailSearchSchema = z.object({
     tab: z
-        .enum(['overview', 'terminal', 'files', 'processes', 'logs', 'metrics', 'ports', 'events', 'crons', 'webhooks', 'settings'])
+        .enum(['overview', 'terminal', 'files', 'processes', 'logs', 'metrics', 'ports', 'events', 'crons', 'webhooks', 'settings', 'recovery'])
         .optional()
         .default('overview'),
 })

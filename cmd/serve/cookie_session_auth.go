@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -90,7 +91,7 @@ type cookieOrganizationMembership struct {
 // can be installed before the DB pool is opened — the closure returns
 // nil until the pool is ready, and on nil we just skip enrichment for
 // that request.
-func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.Handler {
+func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// The cloud instance-token exchange and the launch-code callback
@@ -183,7 +184,17 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 				if storeUnavailable {
 					ctx = contextkeys.WithSessionUnavailable(ctx)
 				}
-				next.ServeHTTP(w, withShellInstanceScope(r.WithContext(ctx), func() *sqlx.DB { return db }))
+				request := r.WithContext(ctx)
+				if entryaccess.Managed(ctx) {
+					// Host resolution is part of the detached Controls load.
+					// Shadow must not add a synchronous DB read on this branch.
+					host := r.Host
+					request = request.WithContext(entryaccess.WithTargetResolver(request.Context(), host, func(loadCtx context.Context) (entryaccess.Target, error) {
+						scope, err := resolveInstanceFromHost(loadCtx, db, host)
+						return entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}, err
+					}))
+				}
+				next.ServeHTTP(w, withShellInstanceScope(request, func() *sqlx.DB { return db }))
 				return
 			}
 
@@ -204,6 +215,7 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 				if err == nil && resolvedInstance.InstanceID != "" {
 					hostResolved = true
 					hostInstance = resolvedInstance
+					r = r.WithContext(entryaccess.WithTarget(r.Context(), entryaccess.Target{OrganizationID: resolvedInstance.OrganizationID, InstanceID: resolvedInstance.InstanceID}))
 					// Verify the authenticated user belongs to this
 					// instance's org before trusting the hostname.
 					var role string
@@ -211,7 +223,7 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 						`SELECT COALESCE(role, '') FROM everstack.organization_members
 						 WHERE user_id = $1 AND organization_id = $2::uuid
 						 LIMIT 1`, userID, resolvedInstance.OrganizationID)
-					if membershipErr == nil {
+					if membershipErr == nil && entryaccess.Allowed(lookupCtx, policyDBFn(), userID, entryaccess.Target{OrganizationID: resolvedInstance.OrganizationID, InstanceID: resolvedInstance.InstanceID}, "gateway_cookie") {
 						// Only a verified member gets the host's instance
 						// scope. Stamping it before this check handed a
 						// non-member the victim's org/instance ids, which

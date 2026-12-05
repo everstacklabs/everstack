@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/everstacklabs/everstack/internal/retention"
 
 	"github.com/everstacklabs/everstack/internal/lib/keyidentity"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
@@ -162,6 +163,9 @@ func GetAPIKeyID(ctx context.Context) string {
 // WithTenantID returns a new context with the tenant ID stored.
 // Delegates to pkg/ctxkeys for cross-module compatibility.
 func WithTenantID(ctx context.Context, tenantID string) context.Context {
+	if previous := GetTenantID(ctx); previous != "" && previous != tenantID {
+		ctx = retention.WithoutPolicy(ctx)
+	}
 	return ctxkeys.WithTenantID(ctx, tenantID)
 }
 

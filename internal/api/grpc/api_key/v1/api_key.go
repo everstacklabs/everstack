@@ -39,11 +39,37 @@ func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	if apikeylib.IsPermissionPolicy(contextkeys.GetAPIKeySurfaces(ctx)) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("restricted keys cannot create credentials"))
 	}
+	var expiresAt *time.Time
+	if req.Msg.ExpiresAt != nil {
+		if err := req.Msg.ExpiresAt.CheckValid(); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid expiry"))
+		}
+		at := req.Msg.ExpiresAt.AsTime().UTC()
+		expiresAt = &at
+	}
+	if err := apikeylib.ValidateExpiry(expiresAt, time.Now()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	// A key created with an API key never outlives it, so an expiring key
+	// cannot be used to mint a permanent one.
+	parentExpiry, err := s.callerKeyExpiry(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if parentExpiry != nil {
+		if expiresAt == nil || expiresAt.After(*parentExpiry) {
+			at := *parentExpiry
+			expiresAt = &at
+		}
+		if err := apikeylib.ValidateExpiry(expiresAt, time.Now()); err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the API key making this request expires too soon to create keys"))
+		}
+	}
 	userID := strings.TrimSpace(req.Msg.GetUserId())
 	if userID == "" {
 		userID = contextkeys.GetAuthenticatedUserID(ctx)
 	}
-	key, err := s.createKey(ctx, strings.TrimSpace(req.Msg.GetName()), req.Msg.GetType(), userID, caps)
+	key, err := s.createKey(ctx, strings.TrimSpace(req.Msg.GetName()), req.Msg.GetType(), userID, caps, expiresAt)
 	if err != nil {
 		return nil, err
 	}
@@ -52,6 +78,9 @@ func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	// Return one-time plaintext in body; DB stores only hash
 	resp.ApiKey.Hash = plaintext
 	resp.ApiKey.Permissions = permissionsToProto(caps)
+	if expiresAt != nil {
+		resp.ApiKey.ExpiresAt = timestamppb.New(*expiresAt)
+	}
 	out := connect.NewResponse(resp)
 	out.Header().Set("Cache-Control", "no-store")
 	out.Header().Set("Pragma", "no-cache")
@@ -373,12 +402,43 @@ func billingErrorTransient(err error) bool {
 	return false
 }
 
+// callerKeyExpiry is the expiry of the API key that authenticated this
+// request, or nil for a session, an internal call, or a key that never
+// expires. A failed lookup refuses the request rather than letting the new
+// key escape the caller's expiry.
+func (s *Server) callerKeyExpiry(ctx context.Context) (*time.Time, error) {
+	keyID := contextkeys.GetAPIKeyID(ctx)
+	if keyID == "" {
+		return nil, nil
+	}
+	orgID := contextkeys.GetTenantID(ctx)
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil || sys == nil || sys.QueryBus == nil || orgID == "" {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("could not verify the calling API key"))
+	}
+	res, err := sys.QueryBus.Execute(ctx, apikey.NewGetApiKeyByIDQuery(keyID, orgID, ""))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("could not verify the calling API key"))
+	}
+	if qr, ok := res.(*query.Response); ok {
+		res = qr.Data
+	}
+	rm, ok := res.(apikey.APIKeyReadModel)
+	if !ok {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("the calling API key was not found"))
+	}
+	return rm.ExpiresAt, nil
+}
+
 // createdKey is the one-time credential returned by the shared creation path.
 type createdKey struct{ ID, Plaintext, Hint string }
 
 // createKey is shared by the public RPC and the trusted bot service. Surfaces
 // never come from a public protobuf request.
-func (s *Server) createKey(ctx context.Context, name string, keyType api_keypb.ApiKeyType, userID string, surfaces []string) (createdKey, error) {
+func (s *Server) createKey(ctx context.Context, name string, keyType api_keypb.ApiKeyType, userID string, surfaces []string, expiresAt *time.Time) (createdKey, error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
@@ -404,6 +464,7 @@ func (s *Server) createKey(ctx context.Context, name string, keyType api_keypb.A
 	plaintext := fmt.Sprintf("%s%s-%s", acct, apiVersion, base64.RawURLEncoding.EncodeToString(buf))
 	cmd := api_keycmd.NewCreateApiKeyCommand(name, keyType.String(), plaintext, userID, orgID, os.Getenv("EVS_INSTANCE_ID"))
 	cmd.Surfaces = surfaces
+	cmd.ExpiresAt = expiresAt
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		// A dispatch can fail after persistence. Revoke any partially created key.
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -420,7 +481,7 @@ func (s *Server) CreateBotKey(ctx context.Context, name string, surfaces []strin
 	if contextkeys.GetTenantID(ctx) == "" || surfaces == nil {
 		return "", "", "", errors.New("bot tenant and surfaces required")
 	}
-	key, err := s.createKey(ctx, "bot:"+name, api_keypb.ApiKeyType_API_KEY_TYPE_ORG, contextkeys.GetAuthenticatedUserID(ctx), surfaces)
+	key, err := s.createKey(ctx, "bot:"+name, api_keypb.ApiKeyType_API_KEY_TYPE_ORG, contextkeys.GetAuthenticatedUserID(ctx), surfaces, nil)
 	return key.ID, key.Plaintext, key.Hint, err
 }
 
@@ -482,5 +543,8 @@ func applyKeyMetadata(pb *api_keypb.ApiKey, rm apikey.APIKeyReadModel) {
 	pb.Permissions = permissionsToProto(rm.Surfaces)
 	if rm.LastUsedAt != nil {
 		pb.LastUsedAt = timestamppb.New(*rm.LastUsedAt)
+	}
+	if rm.ExpiresAt != nil {
+		pb.ExpiresAt = timestamppb.New(*rm.ExpiresAt)
 	}
 }

@@ -303,8 +303,11 @@ export function useMetricsClock(live: boolean, stepMs: number): { now: number; r
   const refresh = useCallback(() => {
     setNow(floorToMinute(Date.now()))
     void queryClient.invalidateQueries({
+      // outcome- covers the outcome reads the Metrics page also shows (the
+      // win-rate tile); they no longer poll on their own.
       predicate: (query) =>
-        typeof query.queryKey[0] === 'string' && query.queryKey[0].startsWith('metrics-'),
+        typeof query.queryKey[0] === 'string' &&
+        (query.queryKey[0].startsWith('metrics-') || query.queryKey[0].startsWith('outcome-')),
     })
   }, [queryClient])
 

@@ -82,9 +82,12 @@ export async function* streamChatCompletion(
             params.maxTokens !== undefined ||
             params.topP !== undefined
                 ? {
-                      temperature: params.temperature ?? 0,
-                      maxTokens: params.maxTokens ?? 0,
-                      topP: params.topP ?? 0,
+                      // Each field is proto3 `optional`: leave unset ones out so
+                      // the gateway doesn't forward e.g. top_p=0 alongside a
+                      // temperature (Anthropic rejects both, and 0 is degenerate).
+                      temperature: params.temperature,
+                      maxTokens: params.maxTokens,
+                      topP: params.topP,
                   }
                 : undefined,
         responseFormat: params.responseFormat as never,

@@ -1,5 +1,15 @@
 package enterprise
 
+// CE (Community Edition) entitlement defaults.
+//
+// These mirror the FREE tier in pkg/plans/plans.json, except for the keys
+// listed in ceDivergesFromFree and ceFeaturesDivergeFromFree, and apply whenever no plan data is available:
+// CE builds, EE builds without an active license, and (fail-closed) licensed
+// instances whose limit data is missing. A unit test (ce_defaults_test.go)
+// pins both halves of that statement so neither the mirror nor the divergence
+// set can drift; Phase 1 of docs/design/editions-and-billing.md replaces the
+// mirror with a single generated source.
+
 // CEUsageLimits is the effective CE entitlement set. -1 means unlimited,
 // 0 means the resource is unavailable.
 var CEUsageLimits = map[UsageType]int64{
@@ -48,6 +58,14 @@ var ceDivergesFromFree = map[UsageType]int64{
 	UsageTypeMessagesMonthly: -1,
 }
 
+// ceFeaturesDivergeFromFree declares deliberate feature differences from cloud.
+// CE has no configured email sender, so alerts remain unavailable.
+var ceFeaturesDivergeFromFree = map[string]bool{"alerts": false}
+
+// ceFeatures follows the free tier except for ceFeaturesDivergeFromFree. Keys absent from this registry
+// are treated as ENABLED under CE: plans.json has not modeled them yet, and
+// blocking unmodeled keys would take core product surface away from free
+// users (see CEFeatureEnabled).
 var ceFeatures = map[string]bool{
 	"core_api":            true,
 	"persistent_agents":   true,

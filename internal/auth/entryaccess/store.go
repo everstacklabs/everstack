@@ -1,0 +1,138 @@
+package entryaccess
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/everstacklabs/everstack/internal/lib/access"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jmoiron/sqlx"
+)
+
+func fmtKey(db *sqlx.DB, parts []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%p", db)
+	for _, p := range parts {
+		fmt.Fprintf(&b, ":%d:%s", len(p), p)
+	}
+	return b.String()
+}
+
+func loadSnapshot(ctx context.Context, db *sqlx.DB, target Target, userID string) (snapshot, error) {
+	s := snapshot{organizationID: target.OrganizationID}
+	if _, err := uuid.Parse(userID); err != nil {
+		return s, nil // Invalid platform IDs are nonmembers; do not query or cast.
+	}
+	if db == nil {
+		return s, errors.New("platform database unavailable")
+	}
+	// One repeatable snapshot prevents mixing a default before its edit with an
+	// exclusion or role after it. All policy reads use the configured org UUID.
+	tx, err := db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return s, err
+	}
+	defer tx.Rollback()
+	if s.organizationID == "" {
+		err = tx.GetContext(ctx, &s.organizationID, `SELECT tc.organization_id::text
+   FROM everstack.tenant_config tc JOIN everstack.organizations o ON o.id=tc.organization_id
+   WHERE tc.instance_id::text=$1 AND ($2='' OR o.slug=$2) LIMIT 1`, target.InstanceID, target.OrganizationSlug)
+		if errors.Is(err, sql.ErrNoRows) {
+			return s, nil
+		}
+		if err != nil {
+			return s, err
+		}
+	}
+	err = tx.GetContext(ctx, &s.role, `SELECT COALESCE(role,'') FROM everstack.organization_members WHERE organization_id=$1::uuid AND user_id=$2::uuid LIMIT 1`, s.organizationID, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	s.member = true
+	if s.role == "owner" || s.role == "admin" {
+		return s, tx.Commit()
+	}
+	if s.role != "member" && s.role != "viewer" {
+		logger.WithFields("organization_id", s.organizationID, "user_id", userID).Warn("access entry: unknown organization role treated as viewer")
+	}
+	var present bool
+	err = tx.GetContext(ctx, &present, `SELECT to_regclass('everstack.org_access_bindings') IS NOT NULL`)
+	if err != nil {
+		return s, err
+	}
+	if !present {
+		s.legacy = true
+		return s, tx.Commit()
+	}
+	// Resolve the workspace from the instance, never a token's workspace claim.
+	err = tx.GetContext(ctx, &s.workspaceID, `SELECT w.id::text FROM everstack.tenant_config tc
+  JOIN everstack.workspaces w ON w.organization_id=tc.organization_id AND w.id=tc.workspace_id
+  WHERE tc.organization_id=$1::uuid AND tc.instance_id::text=$2 LIMIT 1`, s.organizationID, target.InstanceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	var raw []byte
+	err = tx.GetContext(ctx, &raw, policyQuery, s.organizationID)
+	if err != nil {
+		var pg *pgconn.PgError
+		// A missing roles/exclusions table is a broken migration, not the
+		// compatibility fallback. Only the bindings relation qualifies.
+		if errors.As(err, &pg) && pg.Code == "42P01" && (pg.TableName == "org_access_bindings" || strings.Contains(pg.Message, `"everstack.org_access_bindings"`)) {
+			s.legacy = true
+			return s, nil // transaction is aborted; rollback before compatibility use
+		}
+		return s, err
+	}
+	var policy struct {
+		Bindings   []access.Binding
+		Exclusions []access.Exclusion
+		Roles      []access.Role
+	}
+	if err = json.Unmarshal(raw, &policy); err != nil {
+		return s, err
+	}
+	s.bindings, s.exclusions = policy.Bindings, policy.Exclusions
+	s.roles = make(map[string]access.Role, len(policy.Roles))
+	for _, role := range policy.Roles {
+		s.roles[role.ID] = role
+	}
+	return s, tx.Commit()
+}
+
+const policyQuery = `SELECT jsonb_build_object(
+ 'Bindings', COALESCE((SELECT jsonb_agg(jsonb_build_object('UserID',COALESCE(user_id::text,''), 'BuiltinRole',COALESCE(builtin_role,''), 'RoleID',COALESCE(role_id::text,''), 'WorkspaceID',COALESCE(workspace_id::text,''))) FROM everstack.org_access_bindings WHERE organization_id=$1::uuid), '[]'::jsonb),
+ 'Exclusions', COALESCE((SELECT jsonb_agg(jsonb_build_object('UserID',user_id::text, 'WorkspaceID',COALESCE(workspace_id::text,''))) FROM everstack.org_access_exclusions WHERE organization_id=$1::uuid), '[]'::jsonb),
+ 'Roles', COALESCE((SELECT jsonb_agg(jsonb_build_object('ID',id::text, 'Permissions',permissions)) FROM everstack.org_roles WHERE organization_id=$1::uuid), '[]'::jsonb))`
+
+// The cloud's OIDC/launch-code subject is users.id; legacy exchange tokens
+// carry users.external_id. Both are authoritative platform identifiers. Refuse
+// ambiguous matches rather than guessing. No email-based linking happens here.
+func resolveCloudIdentity(ctx context.Context, db *sqlx.DB, identity string) (string, error) {
+	if db == nil || identity == "" {
+		return "", errors.New("platform identity unavailable")
+	}
+	var ids []string
+	err := db.SelectContext(ctx, &ids, `SELECT id::text FROM everstack.users WHERE id::text=$1 OR external_id=$1`, identity)
+	if err != nil {
+		return "", err
+	}
+	if len(ids) != 1 {
+		return "", errors.New("platform identity unresolved")
+	}
+	if _, err := uuid.Parse(ids[0]); err != nil {
+		return "", err
+	}
+	return ids[0], nil
+}

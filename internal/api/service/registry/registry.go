@@ -7,6 +7,7 @@ import (
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -16,6 +17,8 @@ type Registry struct {
 	LP              *apilic.Policy
 	cliDeviceTokens *deviceauth.TokenManager
 	cliAuthDB       *sqlx.DB
+	entryDB         *sqlx.DB
+	entryDBSet      bool
 
 	// Managed reports whether this gateway serves other people's tenants. Its
 	// only consumer is LocalTenantInterceptor, which must inject nothing on a
@@ -85,11 +88,16 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 	}
 	if r.cliAuthDB != nil {
 		apiKeyInterceptor.SetCLIAuthorizationDB(r.cliAuthDB)
+		apiKeyInterceptor.SetEntryAuthorizationDB(r.cliAuthDB)
+	}
+	if r.entryDBSet {
+		apiKeyInterceptor.SetEntryAuthorizationDB(r.entryDB)
 	}
 	db := dbFromConn(r.DBConn)
 	base := []connect.Interceptor{
 		apiKeyInterceptor,
 		middleware.NewLocalTenantInterceptor(db, r.Managed),
+		retention.Interceptor{},
 	}
 
 	base = append(base,
@@ -118,3 +126,6 @@ func dbFromConn(conn *database.Conn) *sqlx.DB {
 	}
 	return conn.RW
 }
+
+// SetEntryAuthorizationDB explicitly selects the platform Controls pool.
+func (r *Registry) SetEntryAuthorizationDB(db *sqlx.DB) { r.entryDB = db; r.entryDBSet = true }

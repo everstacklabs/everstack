@@ -1,13 +1,18 @@
 package engine
 
 import (
+	"encoding/json"
 	"time"
 
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
 
 // ExecutionContext is the data bus flowing between nodes during workflow execution.
 type ExecutionContext struct {
+	// Gateway resolves model providers against the current node request context.
+	Gateway *agentrt.Engine
+
 	// Execution identity
 	ExecutionID   string // UUID of this execution record
 	CorrelationID string // Format: wfx_{uuid}, links to OTEL traces/logs
@@ -15,8 +20,8 @@ type ExecutionContext struct {
 	TenantID      string // Tenant that owns the workflow
 
 	// Input
-	Messages []gw.Message          // Chat messages from caller
-	Metadata map[string]string     // Key-value metadata from request
+	Messages []gw.Message      // Chat messages from caller
+	Metadata map[string]string // Key-value metadata from request
 
 	// State (modified by nodes as execution progresses)
 	Variables        map[string]interface{} // Named variables written by nodes
@@ -32,14 +37,14 @@ type ExecutionContext struct {
 	AuthToken     string
 
 	// Branching flags
-	CacheHit        bool
-	CacheMiss       bool   // Set by cache executor on miss; triggers post-provider cache write
-	CacheType       string // "exact" or "semantic" — used for post-provider cache write
-	CacheQuery      string // Query text for semantic cache write
+	CacheHit   bool
+	CacheMiss  bool   // Set by cache executor on miss; triggers post-provider cache write
+	CacheType  string // "exact" or "semantic" — used for post-provider cache write
+	CacheQuery string // Query text for semantic cache write
 	// CacheKey is the request the cache node looked up, snapshotted before
 	// the provider node rewrites Messages. The post-provider write reuses it
 	// so the lookup and write keys agree.
-	CacheKey *gw.ChatCompletionRequest
+	CacheKey        *gw.ChatCompletionRequest
 	InputBlocked    bool
 	OutputBlocked   bool
 	ConditionResult bool
@@ -49,11 +54,16 @@ type ExecutionContext struct {
 	OnEvent          func(ExecutionEvent) error
 
 	// Timing
-	StartTime  time.Time
+	StartTime   time.Time
 	NodeTimings map[string]int64 // nodeID -> duration in ms
 
 	// Per-node execution details (cleared between nodes, copied into events)
 	NodeData map[string]string
+
+	// PendingStateWrites are committed by the workflow runner only after the
+	// entire graph completes successfully. This keeps change detection
+	// transactional with downstream notification nodes.
+	PendingStateWrites map[string]json.RawMessage
 
 	// Execution ledger — ordered log of all node outputs
 	Ledger *ExecutionLedger
@@ -66,13 +76,28 @@ type ExecutionContext struct {
 // NewExecutionContext creates a new execution context with defaults.
 func NewExecutionContext() *ExecutionContext {
 	return &ExecutionContext{
-		Variables:   make(map[string]interface{}),
-		Metadata:    make(map[string]string),
-		NodeTimings: make(map[string]int64),
-		NodeData:    make(map[string]string),
-		Ledger:      NewExecutionLedger(),
-		StartTime:   time.Now(),
+		Variables:          make(map[string]interface{}),
+		Metadata:           make(map[string]string),
+		NodeTimings:        make(map[string]int64),
+		NodeData:           make(map[string]string),
+		PendingStateWrites: make(map[string]json.RawMessage),
+		Ledger:             NewExecutionLedger(),
+		StartTime:          time.Now(),
 	}
+}
+
+// QueueStateWrite stages a workflow-state value for commit after a successful run.
+func (ec *ExecutionContext) QueueStateWrite(key string, value json.RawMessage) {
+	if ec.PendingStateWrites == nil {
+		ec.PendingStateWrites = make(map[string]json.RawMessage)
+	}
+	ec.PendingStateWrites[key] = append(json.RawMessage(nil), value...)
+}
+
+// PendingStateValue returns the latest value staged by this run.
+func (ec *ExecutionContext) PendingStateValue(key string) (json.RawMessage, bool) {
+	value, ok := ec.PendingStateWrites[key]
+	return append(json.RawMessage(nil), value...), ok
 }
 
 // SetNodeData sets a key-value pair in the per-node execution data.

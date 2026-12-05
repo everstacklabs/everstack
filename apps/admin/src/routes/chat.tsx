@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { ArrowRight, Loader2, ChevronDown, Bot, AlertTriangle } from 'lucide-react'
+import { Loader2, ChevronDown, Bot, AlertTriangle } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { create } from '@everstack/client'
 import {
@@ -21,7 +21,6 @@ import {
   MentionComposerInput,
   type MentionComposerInputHandle,
 } from '@/components/deployments/agents/mention-composer-input'
-import { Button } from '@everstack/ui/components'
 import { QuickTopics } from '@/components/home/quick-topics'
 import {
   AssistantSetupCard,
@@ -29,7 +28,13 @@ import {
 } from '@/components/home/assistant-setup'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { cn } from '@/lib/utils'
-import { EverstackLogo } from '@/components/brand/everstack-logo'
+import {
+  COMPOSER_CHIP,
+  COMPOSER_FRAME,
+  HomeColumn,
+  HomeHero,
+  SendButton,
+} from '@/components/home/home-layout'
 
 export const Route = createFileRoute('/chat')({
   component: ChatPage,
@@ -286,17 +291,14 @@ function NewChatView({
   }, [])
 
   return (
-    <div className="flex h-full flex-col items-center justify-center overflow-y-auto scrollbar-macos">
-      <div className="w-full max-w-2xl px-6 space-y-6">
-        {/* Logo + heading */}
-        <div className="text-center space-y-2">
-          <EverstackLogo className="mx-auto mb-4" />
-          <h1 className="text-2xl font-semibold text-white light:text-brand-main-50">How can I help you?</h1>
-          <p className="text-sm text-white/40 light:text-black/40">Create and manage agents by chat, or jump to any part of the platform.</p>
-        </div>
+    <HomeColumn>
+      <HomeHero
+        title="How can I help you?"
+        subtitle="Create and manage agents by chat, or jump to any part of the platform."
+      />
 
-        {/* Prompt bar */}
-        <div className="w-full rounded-lg border border-brand-main-600 bg-brand-main-800/60 transition-colors focus-within:border-brand-main-500 focus-within:ring-1 focus-within:ring-brand-secondary-500/30">
+      <div className="space-y-3">
+        <div className={COMPOSER_FRAME}>
           <MentionComposerInput
             ref={composerRef}
             value={userInput}
@@ -305,7 +307,7 @@ function NewChatView({
             placeholder="Ask a question or / for commands"
             className="min-h-16"
           />
-          <div className="flex items-center justify-between px-3 pb-2.5">
+          <div className="flex items-center justify-between px-2.5 pb-2.5">
             <div className="flex items-center gap-1.5">
               <AgentPicker
                 value={effectiveAgentId}
@@ -316,19 +318,13 @@ function NewChatView({
               />
             </div>
             <div className="flex items-center gap-1.5">
-              <ModelPicker value={model} onChange={setModel} variant="compact" />
-              <Button
-                variant={userInput.trim() ? 'default' : 'ghost'}
-                onClick={handleSend}
+              <ModelPicker value={model} onChange={setModel} variant="chip" />
+              <SendButton
+                ready={!!userInput.trim()}
+                busy={sending}
                 disabled={!userInput.trim() || sending || !effectiveAgentId}
-                className="h-6 w-6"
-              >
-                {sending ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <ArrowRight className="size-4" />
-                )}
-              </Button>
+                onClick={handleSend}
+              />
             </div>
           </div>
         </div>
@@ -343,7 +339,7 @@ function NewChatView({
             retry={retryPlatformAgent}
           />
         ) : !effectiveAgentId && !isPlatformAgentLoading && !isUserAgentsLoading ? (
-          <div className="rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs text-white/50 light:text-black/50 text-center">
+          <div className="es-raised rounded-lg px-3 py-2 text-center text-xs text-brand-main-400">
             No agents available yet. Create one in Agents to start chatting.
           </div>
         ) : effectiveAgentId && platformAgentError && !platformAgentId ? (
@@ -363,10 +359,9 @@ function NewChatView({
           </p>
         ) : null}
 
-        {/* Quick topic pills */}
         <QuickTopics onPrompt={seedPrompt} />
       </div>
-    </div>
+    </HomeColumn>
   )
 }
 
@@ -413,7 +408,7 @@ function AgentPicker({
       <button
         onClick={() => setOpen(!open)}
         disabled={!options.length}
-        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 transition-colors hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600 disabled:opacity-50 disabled:cursor-not-allowed"
+        className={COMPOSER_CHIP}
       >
         <Bot className="size-3.5" />
         <span className="max-w-[140px] truncate">{label}</span>

@@ -1,11 +1,16 @@
+import { isSpanError } from '@/utils/span-status'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useEffect, useRef, useState } from 'react'
 import { streamTraces } from '@/server/traces'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { TracesControls } from '@/components/traces/traces-controls'
-import { SavedViews } from '@/components/traces/saved-views'
 import { TracesTable } from '@/components/traces/traces-table'
-import { TracesChart } from '@/components/traces/traces-chart'
+import { TraceSetupMenu } from '@/components/traces/trace-setup'
+import { LogsViewControls, rangePhrase } from '@/components/logs/logs-view-controls'
+import { LogTimeline } from '@/components/logs/log-timeline'
+import { LogsSummary } from '@/components/logs/logs-summary'
+import { EsqlFilterBar, useEsqlQuery } from '@/components/common/esql-filter-bar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { useNow, useTimelinePreference } from '@/hooks/use-timeline-preference'
 import {
   TIME_RANGE_LABELS,
   calculateTimeRange,
@@ -14,22 +19,32 @@ import {
 import { ui } from '@everstack/ui'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
-const {
-  Accordion,
-  AccordionItem,
-  AccordionTrigger,
-  AccordionContent,
-  TooltipProvider,
-} = ui
+const { TooltipProvider } = ui
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { timestampFromDate, create } from '@everstack/client'
 import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
-import { compileToClauses, parseEsql } from '@/utils/esql'
+import { compileToClauses, parseEsql, type PresetId } from '@/utils/esql'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
-import { cn } from '@everstack/utils/functions/cn'
-import { TraceToolbar } from '@/components/traces/trace-filter-bar'
+
+const TIMELINE_KEY = 'evs.traces.timeline'
+const PAGE_SIZE = 100
+const QUICK_FILTERS: PresetId[] = ['failed', 'slow', 'expensive', 'tool_error']
+
+function traceMs(trace: Trace): number {
+  const ts = trace.startTime
+  if (!ts) return 0
+  const seconds =
+    typeof ts.seconds === 'bigint' ? safeBigIntToNumber(ts.seconds) : Number(ts.seconds || 0)
+  return seconds * 1000 + Math.floor(Number(ts.nanos || 0) / 1_000_000)
+}
+
+function money(v: number): string {
+  if (v <= 0) return '$0'
+  if (v < 0.01) return `$${v.toFixed(4)}`
+  return `$${v.toFixed(2)}`
+}
 
 // URL search params schema
 const tracesSearchSchema = z.object({
@@ -252,9 +267,9 @@ function Traces() {
     to: stableTo,
     isLiveMode,
     enableInfiniteScroll: true,
-    pageSize: 100,
+    pageSize: PAGE_SIZE,
     queryKeyExtra: filterParams,
-    streamFn: async function* (signal, offset = 0, limit = 100) {
+    streamFn: async function* (signal, offset = 0, limit = PAGE_SIZE) {
       // Always respect the specified time range
       // Don't pass correlationId to backend - we'll filter client-side to show all traces in range
       // For direct trace links, the TracesTable component uses getTrace() fallback
@@ -440,48 +455,129 @@ function Traces() {
   const showLoading =
     !isLiveMode && (isLoading || isFetching) && traces.length === 0
 
-  const [activeChart, setActiveChart] = useState<'total' | 'success' | 'error'>(
-    'total',
+  const [timelineOpen, toggleTimeline] = useTimelinePreference(TIMELINE_KEY)
+  const [rangeOpen, setRangeOpen] = useState(false)
+  const clock = useNow(isLiveMode && timelineOpen)
+  const { committed, apply, hasPreset, togglePreset } = useEsqlQuery(
+    search as Record<string, unknown>,
+    navigate,
   )
+  const filterCount = committed.nodes.length
+  // Older traces in the window are still to load (the live tail never
+  // reports the end, so a short first page counts as complete).
+  const partial = hasMore && sortedTraces.length >= PAGE_SIZE
 
-  const totals = useMemo(() => {
-    // Determine error status based on root span status only
-    // errorCount includes non-critical errors (like cache misses) which shouldn't mark the trace as failed
-    return {
-      total: sortedTraces.length,
-      success: sortedTraces.filter((t) => t.status?.toUpperCase() !== 'ERROR')
-        .length,
-      error: sortedTraces.filter((t) => t.status?.toUpperCase() === 'ERROR')
-        .length,
+  const summary = useMemo(() => {
+    let failed = 0
+    let spent = 0
+    const durations: number[] = []
+    for (const trace of sortedTraces) {
+      if (isSpanError(trace.status)) failed++
+      spent += trace.totalCost || 0
+      const ms = Number(trace.totalDuration) / 1_000_000
+      if (ms > 0) durations.push(ms)
     }
+    durations.sort((a, b) => a - b)
+    const p50 = durations.length
+      ? durations[Math.floor((durations.length - 1) / 2)]
+      : null
+    return { failed, spent, p50 }
   }, [sortedTraces])
 
-  const chartConfig = {
-    total: { label: 'Total' },
-    success: { label: 'Success' },
-    error: { label: 'Error' },
-  }
+  const points = useMemo(
+    () =>
+      sortedTraces.map((trace) => ({
+        t: traceMs(trace),
+        error: isSpanError(trace.status),
+      })),
+    [sortedTraces],
+  )
+
+  const setSearch = (patch: Record<string, unknown>) =>
+    navigate({ search: (prev) => ({ ...prev, ...patch }) as never })
+  const toggleLive = () =>
+    setSearch(
+      isLiveMode
+        ? { live: 'false' }
+        : { live: 'true', range: '15m', from: undefined, to: undefined },
+    )
+
+  // AI-written filters may map words onto the model and provider ids of the
+  // loaded traces. Only those typed columns: never users, sessions, tags,
+  // names, metadata or content. Read at generate time, so a ref keeps it fresh.
+  const tracesRef = useRef(traces)
+  tracesRef.current = traces
+  const aiFilters = useMemo(
+    () => ({
+      context: () => ({
+        models: tracesRef.current.flatMap((t) => [t.requestedModel, t.servedModel, t.llmModel]),
+        providers: tracesRef.current.map((t) => t.provider),
+      }),
+    }),
+    [],
+  )
 
   return (
     <TooltipProvider>
-      <div data-density="compact" className="flex flex-col h-full w-full ">
-        <div className="flex items-center justify-between bg-brand-main-950 border-b border-brand-main-600">
-          <TracesControls
-            isLoading={showLoading}
-            onRefresh={() => {
-              refetch({ cancelRefetch: false })
-            }}
-          />
-          <SavedViews
-            path="/observability/traces"
+      <div
+        data-density="compact"
+        className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden"
+      >
+        <PageTabsTrailing>
+          <LogsViewControls
             search={search as Record<string, unknown>}
-            onApply={(s) => navigate({ search: () => s as any, replace: true })}
-            className="px-2"
+            navigate={(o) =>
+              navigate({ search: () => o.search as never, replace: o.replace })
+            }
+            isLive={isLiveMode}
+            isLoading={isFetching && !isLiveMode}
+            onRefresh={() => refetch({ cancelRefetch: false })}
+            timelineOpen={timelineOpen}
+            onTimelineToggle={toggleTimeline}
+            rangeOpen={rangeOpen}
+            onRangeOpenChange={setRangeOpen}
+            path="/observability/traces"
+            tools={<TraceSetupMenu />}
+            summary={[
+              isLiveMode ? 'Live' : 'Paused',
+              rangePhrase(timeRange, search.from, search.to),
+              ...(filterCount > 0
+                ? [`${filterCount} ${filterCount === 1 ? 'filter' : 'filters'}`]
+                : []),
+            ]}
           />
-        </div>
-        <TraceToolbar />
-        {/* Traces chart accordion */}
-        <div className="flex-1 min-h-0 h-full  overflow-hidden flex flex-col">
+        </PageTabsTrailing>
+        <EsqlFilterBar
+          variant="row"
+          search={search as Record<string, unknown>}
+          navigate={navigate}
+          placeholder="Filter traces: status:error, duration>2s, model:gpt-4o, or any text"
+          quickFilters={QUICK_FILTERS}
+          aiFilters={aiFilters}
+        />
+        {timelineOpen && (
+          <LogTimeline
+            noun={['trace', 'traces']}
+            points={points}
+            from={new Date(stableFrom).getTime()}
+            to={
+              isLiveMode
+                ? Math.max(clock, Date.now())
+                : new Date(stableTo).getTime()
+            }
+            isLive={isLiveMode}
+            partial={partial}
+            onZoom={(r) =>
+              setSearch({
+                range: 'custom',
+                from: r.start.toISOString(),
+                to: r.end.toISOString(),
+                live: 'false',
+              })
+            }
+          />
+        )}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <TracesTable
             pageTraces={sortedTraces}
             isLiveMode={isLiveMode}
@@ -493,78 +589,26 @@ function Traces() {
             isFetchingMore={isFetchingMore}
             error={error}
           />
-          <Accordion
-            type="single"
-            collapsible
-            className="focus-within:outline-none focus-visible:ring-0"
-          >
-            <AccordionItem
-              value="chart"
-              className="border-y border-brand-main-600  bg-brand-main-950"
-            >
-              <AccordionTrigger
-                direction="up"
-                className="px-4 py-2 hover:no-underline focus-within:outline-none focus-visible:ring-0"
-              >
-                <div className="flex items-center justify-between w-full pr-2">
-                  <span className="text-sm font-semibold text-white">
-                    Trace Activity
-                  </span>
-                  <div className="flex items-center gap-0">
-                    {(['total', 'success', 'error'] as const).map((key) => {
-                      const chart = key as keyof typeof chartConfig
-                      return (
-                        <div
-                          key={chart}
-                          className={cn(
-                            "flex items-center gap-2 after:content-['|'] after:w-1 after:mr-2 after:opacity-50 last:after:hidden after:ml-1",
-                            activeChart === chart
-                              ? 'text-brand-secondary-500 after:text-white/50 after:opacity-50'
-                              : 'text-white/50 after:opacity-50',
-                          )}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setActiveChart(chart)
-                          }}
-                        >
-                          <span className="text-xs ">
-                            {chartConfig[chart].label}
-                          </span>
-                          <span className="text-xs leading-none font-semibold">
-                            {totals[chart].toLocaleString()}
-                          </span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              </AccordionTrigger>
-              <AccordionContent className="px-0 py-0">
-                <TracesChart
-                  traces={sortedTraces}
-                  from={from}
-                  to={to}
-                  activeChart={activeChart}
-                  onChartChange={setActiveChart}
-                  totals={totals}
-                  onZoom={(zoomFrom, zoomTo) => {
-                    navigate({
-                      search: (prev) => ({
-                        ...prev,
-                        from: zoomFrom,
-                        to: zoomTo,
-                        live: 'false',
-                        range: 'custom',
-                      }),
-                      replace: true,
-                    })
-                  }}
-                  isLiveMode={isLiveMode}
-                />
-              </AccordionContent>
-            </AccordionItem>
-          </Accordion>
         </div>
+        {(sortedTraces.length > 0 || !showLoading) &&
+          hasInstanceData !== false && (
+            <LogsSummary
+              noun={['trace', 'traces']}
+              total={sortedTraces.length}
+              failed={summary.failed}
+              p50={summary.p50}
+              spent={summary.spent > 0 ? money(summary.spent) : undefined}
+              partial={partial}
+              rangeText={rangePhrase(timeRange, search.from, search.to)}
+              isLive={isLiveMode}
+              errorsOnly={hasPreset('failed')}
+              filterCount={filterCount}
+              onClearFilters={() => apply('')}
+              onRangeClick={() => setRangeOpen(true)}
+              onErrorsToggle={() => togglePreset('failed')}
+              onLiveToggle={toggleLive}
+            />
+          )}
       </div>
     </TooltipProvider>
   )

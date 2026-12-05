@@ -33,6 +33,7 @@ import {
     NotificationTargetType,
 } from '@/server/alerts'
 import { useSession } from '@/hooks/auth/use-auth'
+import { isFeatureGateError } from '@/lib/feature-gate-error'
 
 function useOrganizationId(): string {
     const { data: session } = useSession()
@@ -65,6 +66,26 @@ export function useAlertRules(params: {
         enabled: !!orgId,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
+    })
+}
+
+/**
+ * The alert rules, for a view outside the alerts page (the issue detail's
+ * alerts panel). It shares the alerts page's cache, waits until `active`
+ * (so a plan without alerts never asks), and does not retry a plan refusal.
+ */
+export function useAlertRulesQuiet(active: boolean): UseQueryResult<AlertRule[], Error> {
+    const orgId = useOrganizationId()
+    return useQuery({
+        queryKey: [...ALERT_RULES_KEY, orgId, undefined, undefined],
+        queryFn: async () => {
+            const response = await listAlertRules({ tenantId: orgId, limit: 250 })
+            return response.rules ?? []
+        },
+        enabled: !!orgId && active,
+        refetchOnWindowFocus: false,
+        staleTime: 30_000,
+        retry: (count, err) => !isFeatureGateError(err) && count < 2,
     })
 }
 
@@ -111,7 +132,9 @@ export function useNotificationTargets(params: {
     })
 }
 
-export function useAlertsSummary(): UseQueryResult<AlertsSummary | undefined, Error> {
+export function useAlertsSummary(
+    options: { enabled?: boolean } = {},
+): UseQueryResult<AlertsSummary | undefined, Error> {
     const orgId = useOrganizationId()
     return useQuery({
         queryKey: [...ALERTS_SUMMARY_KEY, orgId],
@@ -119,7 +142,7 @@ export function useAlertsSummary(): UseQueryResult<AlertsSummary | undefined, Er
             const response = await getAlertsSummary({ tenantId: orgId })
             return response.summary
         },
-        enabled: !!orgId,
+        enabled: !!orgId && (options.enabled ?? true),
         refetchOnWindowFocus: false,
         staleTime: 30_000,
         refetchInterval: 30_000,

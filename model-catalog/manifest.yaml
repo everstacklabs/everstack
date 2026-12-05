@@ -2,8 +2,8 @@
 # Auto-generated - DO NOT EDIT MANUALLY
 # Run: ./scripts/generate-manifest.sh to regenerate
 
-version: "2.13.0"
-generated_at: "2026-11-26T13:39:31Z"
+version: "2.14.0"
+generated_at: "2026-12-02T11:01:18Z"
 schema_version: "1.0"
 
 providers:
@@ -73,6 +73,7 @@ providers:
       - providers/aws-bedrock/models/anthropic.claude-sonnet-5.yaml
       - providers/aws-bedrock/models/deepseek.v3.2.yaml
       - providers/aws-bedrock/models/global.anthropic.claude-fable-5-2.yaml
+      - providers/aws-bedrock/models/global.anthropic.claude-haiku-5-5.yaml
       - providers/aws-bedrock/models/global.moonshotai.kimi-k3.1.yaml
       - providers/aws-bedrock/models/global.openai.gpt-6.1-terra.yaml
       - providers/aws-bedrock/models/global.openai.gpt-6.2-astra.yaml
@@ -82,6 +83,7 @@ providers:
       - providers/aws-bedrock/models/mistral.mistral-large-2407-v1:0.yaml
       - providers/aws-bedrock/models/mistral.mistral-large-3-675b-instruct.yaml
       - providers/aws-bedrock/models/us.anthropic.claude-fable-5-2.yaml
+      - providers/aws-bedrock/models/us.anthropic.claude-haiku-5-5.yaml
       - providers/aws-bedrock/models/us.moonshotai.kimi-k3.1.yaml
       - providers/aws-bedrock/models/us.openai.gpt-6.1-terra.yaml
       - providers/aws-bedrock/models/us.openai.gpt-6.2-astra.yaml
@@ -1162,6 +1164,6 @@ providers:
 # Statistics
 stats:
   total_providers: 35
-  total_models: 912
+  total_models: 914
   static_providers: 22
   meta_providers: 13

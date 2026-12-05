@@ -843,7 +843,7 @@ func toProtoSpan(span *query.SpanReadModel) *tracespb.Span {
 		SpanKind:           span.SpanKind,
 		Timestamp:          timestamppb.New(span.Timestamp),
 		Duration:           span.Duration, // Already int64 from ClickHouse Int64
-		StatusCode:         span.StatusCode,
+		StatusCode:         otelstatus.Canonical(span.StatusCode),
 		StatusMessage:      span.StatusMessage,
 		SpanAttributes:     span.SpanAttributes,
 		ResourceAttributes: span.ResourceAttributes,
@@ -1626,6 +1626,7 @@ func (s *Server) ListRichTraces(
 	)
 	listQuery.Limit = limit
 	listQuery.Offset = int(req.Msg.GetOffset())
+	listQuery.FilterUserID = req.Msg.GetUserId()
 	if req.Msg.SessionId != nil {
 		listQuery.FilterSessionID = *req.Msg.SessionId
 	}
@@ -1726,10 +1727,10 @@ func transformToRichTrace(traceID string, spans []query.SpanReadModel) *tracespb
 	if name, ok := rootSpan.SpanAttributes["trace.name"]; ok {
 		richTrace.Name = &name
 	}
-	if userID, ok := rootSpan.SpanAttributes["trace.user_id"]; ok {
+	if userID := traceshandler.UserFromAttrs(rootSpan.SpanAttributes); userID != "" {
 		richTrace.UserId = &userID
 	}
-	if sessionID, ok := rootSpan.SpanAttributes["trace.session_id"]; ok {
+	if sessionID := traceshandler.SessionFromAttrs(rootSpan.SpanAttributes); sessionID != "" {
 		richTrace.SessionId = &sessionID
 	}
 	if env, ok := rootSpan.ResourceAttributes["deployment.environment"]; ok {
@@ -2536,6 +2537,9 @@ func (s *Server) DeleteScore(
 	}
 
 	if err := s.scoreRecorder.Delete(ctx, scoreID, traceID); err != nil {
+		if errors.Is(err, scores.ErrScoreNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
 		logger.WithFields("score_id", scoreID, "trace_id", traceID, "error", err.Error()).Error("failed to delete score")
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete score: %w", err))
 	}

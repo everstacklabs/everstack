@@ -31,6 +31,7 @@ import {
   SessionStatus,
   AgentSessionSchema,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const {
   Input,

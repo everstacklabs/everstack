@@ -133,6 +133,7 @@ func (h *LogsHandler) insertLogs(ctx context.Context, tenantID string, rls []*lo
 		stripClientKeyAttributes(rl.ProtoReflect())
 		resAttrs := attrsToMap(rl.GetResource().GetAttributes())
 		resAttrs["tenant.id"] = tenantID
+		resAttrs["tenant_id"] = tenantID
 		stampKey(ctx, resAttrs)
 		serviceName := resAttrs["service.name"]
 		resourceSchemaURL := rl.GetSchemaUrl()
@@ -146,6 +147,7 @@ func (h *LogsHandler) insertLogs(ctx context.Context, tenantID string, rls []*lo
 			for _, lr := range sl.GetLogRecords() {
 				logAttrs := attrsToMap(lr.GetAttributes())
 				logAttrs["tenant.id"] = tenantID
+				logAttrs["tenant_id"] = tenantID
 
 				tsNs := int64(lr.GetTimeUnixNano())
 				if tsNs == 0 {

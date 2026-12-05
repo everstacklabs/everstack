@@ -1,4 +1,22 @@
 versions:
+  - version: "2.14.0"
+    date: "2026-12-02"
+    description: "Claude Haiku 5.5 on Amazon Bedrock and Google Vertex AI now bills prompts over 100,000 tokens at 5x every rate for the whole request, as both clouds publish; previously these requests were billed at the standard rate. The US and Global Bedrock inference profiles of Claude Haiku 5.5 get their own entries so requests to those ids are priced: Global at 0.10 / 0.50 per million tokens and US at 10 percent more, checked against AWS's price list. Azure prices for GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra are now checked against Azure's retail price list and are unchanged; they are the Global Standard rates, and Data Zone deployments cost 10 percent more in the US and 20 percent more in the EU. Azure prices for Claude Haiku 5.5 and Claude Fable 5.2 are still taken from Anthropic's list, because Azure's price list does not include Claude. Gemini 4 Argon and Gemini 4 Carbon move to their standard prices on Google, Vertex AI and OpenRouter (4.00 / 20.00 per million tokens, cached input 0.20), since the introductory pricing ended on November 30, 2026. Claude Sonnet 4.5 is marked deprecated: Anthropic retired it on its own API on November 30, 2026, and Bedrock lists it as deprecated."
+    changes:
+      new_models:
+        - { provider: aws-bedrock, model: "global.anthropic.claude-haiku-5-5", display_name: "Claude Haiku 5.5 (Global) (Bedrock)" }
+        - { provider: aws-bedrock, model: "us.anthropic.claude-haiku-5-5", display_name: "Claude Haiku 5.5 (US) (Bedrock)" }
+      updated_models: []
+      deprecated_models:
+        - { provider: anthropic, model: "claude-sonnet-4-5", description: "Retired by Anthropic on 2026-11-30; requests now fail upstream. Migrate to claude-sonnet-5-5." }
+        - { provider: anthropic, model: "claude-sonnet-4-5-20250929", description: "Retired by Anthropic on 2026-11-30; requests now fail upstream. Migrate to claude-sonnet-5-5." }
+        - { provider: aws-bedrock, model: "anthropic.claude-sonnet-4-5-20250929-v1:0", description: "Deprecated on Bedrock and still callable; no retirement date published. Migrate to Claude Sonnet 5.5." }
+      pricing_changes:
+        - "Amazon Bedrock anthropic.claude-haiku-5-5: prompts over 100K tokens now bill the whole request at 5x every rate ($0.00055/$0.00275 per 1k)"
+        - "Vertex AI claude-haiku-5-5@default: prompts over 100K tokens now bill the whole request at 5x every rate ($0.0005/$0.0025 per 1k)"
+        - "Google, Vertex AI and OpenRouter gemini-4-argon and gemini-4-carbon: $0.002/$0.01 to $0.004/$0.02 per 1k, cache read $0.0001 to $0.0002 (introductory pricing ended 2026-11-30)"
+        - "OpenRouter google/gemini-4-argon and google/gemini-4-carbon cache write: $0.0001875 to $0.000375 per 1k"
+
   - version: "2.13.0"
     date: "2026-11-26"
     description: "11 models on Azure and Amazon Bedrock that the gateway can now serve. Azure: GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra, called through Azure's v1 Responses API, and Claude Haiku 5.5 and Claude Fable 5.2, called through the Foundry Messages API. These need a gateway that includes the Azure Responses and Claude routes; an older gateway lists them but cannot call them. An Azure deployment must be named after the model id. Amazon Bedrock: GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra through their US and Global inference profiles, which is the form Bedrock's Converse API accepts for these models; prices, including the higher rate for prompts over 272K input tokens, are checked against the AWS model cards. Azure prices are copied from the first-party entries, which match the Azure list prices on models.dev as of 2026-11-26, and were not checked against Azure's own pricing page. All carry the same request-setting exclusions as the first-party models."

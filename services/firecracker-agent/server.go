@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
+	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -29,7 +30,8 @@ type AgentServer struct {
 	// rootfsRefs collects the gateways' referenced-image reports for the
 	// rootfs GC. Created with the server so reports received before the
 	// GC starts are not lost.
-	rootfsRefs *firecracker.RootfsReferences
+	rootfsRefs  *firecracker.RootfsReferences
+	reviveBytes *semaphore.Weighted
 }
 
 // NewAgentServer creates a new agent server wrapping the Firecracker backend.
@@ -42,8 +44,9 @@ type AgentServer struct {
 // never sees a nil backend.
 func NewAgentServer(backend *firecracker.FirecrackerBackend, nodeName string) *AgentServer {
 	return &AgentServer{
-		backend:  backend,
-		nodeName: nodeName,
+		backend:     backend,
+		nodeName:    nodeName,
+		reviveBytes: semaphore.NewWeighted(sandbox.WorkspaceSnapshotTransportMaxBytes),
 		// No reporter is trusted until SetRootfsReporters runs, so the GC
 		// keeps every tag image by default.
 		rootfsRefs: firecracker.NewRootfsReferences(firecracker.DefaultRootfsReferenceMaxAge, nil),
@@ -114,6 +117,110 @@ func (s *AgentServer) CreateSandbox(ctx context.Context, req *fcpb.CreateSandbox
 		return nil, fmt.Errorf("node %s: create failed: %w", s.nodeName, err)
 	}
 	return s.instanceToProto(inst), nil
+}
+
+func (s *AgentServer) CreateAssignedSandbox(ctx context.Context, req *fcpb.CreateAssignedSandboxRequest) (*fcpb.SandboxInstance, error) {
+	cfg, err := s.assignedConfig(req)
+	if err != nil {
+		return nil, err
+	}
+	inst, err := s.backend.Create(ctx, req.Id, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return s.instanceToProto(inst), nil
+}
+
+func (s *AgentServer) assignedConfig(req *fcpb.CreateAssignedSandboxRequest) (sandbox.InstanceConfig, error) {
+	if s.nodeName == "unknown" || req.GetExpectedNode() == "" || req.GetExpectedNode() != s.nodeName {
+		return sandbox.InstanceConfig{}, status.Error(codes.FailedPrecondition, "runner assignment does not match this node")
+	}
+	if req.GetId() == "" || req.GetAllocationId() == "" || req.GetConfig().GetTenantId() == "" || req.GetConfig().GetSessionId() == "" {
+		return sandbox.InstanceConfig{}, status.Error(codes.InvalidArgument, "missing sandbox allocation identity")
+	}
+	cfg := configFromProto(req.Config)
+	if err := sandbox.ValidateUserSandboxIdentity(cfg.SessionID, cfg.Name); err != nil {
+		return sandbox.InstanceConfig{}, status.Error(codes.InvalidArgument, err.Error())
+	}
+	cfg.AllocationID = req.AllocationId
+	return cfg, nil
+}
+
+func (s *AgentServer) reviveResult(inst *sandbox.Instance) *fcpb.ReviveResult {
+	result := &fcpb.ReviveResult{Instance: s.instanceToProto(inst)}
+	if inst != nil {
+		result.CpuLimit, result.MemoryMb = inst.Config.CPULimit, inst.Config.MemoryMB
+		if !inst.BillingStartedAt.IsZero() {
+			result.ReadyUnixNano = inst.BillingStartedAt.UnixNano()
+		}
+	}
+	return result
+}
+
+func (s *AgentServer) CheckAssignedRevive(ctx context.Context, req *fcpb.CreateAssignedSandboxRequest) (*fcpb.ReviveResult, error) {
+	cfg, err := s.assignedConfig(req)
+	if err != nil {
+		return nil, err
+	}
+	inst, token, err := s.backend.CheckAssignedRevive(ctx, req.Id, cfg)
+	if err != nil {
+		return nil, err
+	}
+	result := s.reviveResult(inst)
+	result.ProbeToken = token
+	return result, nil
+}
+
+func (s *AgentServer) ReviveAssignedSandbox(stream grpc.ClientStreamingServer[fcpb.ReviveChunk, fcpb.ReviveResult]) error {
+	header, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	req := header.GetAssignment()
+	cfg, err := s.assignedConfig(req)
+	if err != nil {
+		return err
+	}
+	if len(header.Data) != 0 {
+		return status.Error(codes.InvalidArgument, "expected assignment header before archive data")
+	}
+	size := header.GetArchiveSize()
+	if size < 0 || size > sandbox.WorkspaceSnapshotTransportMaxBytes {
+		return status.Error(codes.InvalidArgument, "invalid revive archive size")
+	}
+	if header.GetProbeToken() == "" {
+		return status.Error(codes.InvalidArgument, "missing revive probe token")
+	}
+	if err := s.reviveBytes.Acquire(stream.Context(), size); err != nil {
+		return err
+	}
+	defer s.reviveBytes.Release(size)
+	archive := make([]byte, size)
+	offset := 0
+	for {
+		frame, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if frame.Assignment != nil {
+			return status.Error(codes.InvalidArgument, "repeated assignment header")
+		}
+		if len(frame.Data) > len(archive)-offset {
+			return status.Error(codes.InvalidArgument, "revive upload exceeds declared size")
+		}
+		offset += copy(archive[offset:], frame.Data)
+	}
+	if offset != len(archive) {
+		return status.Error(codes.InvalidArgument, "incomplete revive archive")
+	}
+	inst, err := s.backend.ReviveAssigned(stream.Context(), req.Id, cfg, header.ProbeToken, archive)
+	if err != nil {
+		return err
+	}
+	return stream.SendAndClose(s.reviveResult(inst))
 }
 
 func (s *AgentServer) Exec(ctx context.Context, req *fcpb.ExecRequest) (*fcpb.ExecResult, error) {
@@ -257,9 +364,11 @@ func (s *AgentServer) ListSandboxes(ctx context.Context, _ *fcpb.Empty) (*fcpb.L
 
 func (s *AgentServer) NodeInfo(_ context.Context, _ *fcpb.Empty) (*fcpb.NodeInfoResponse, error) {
 	return &fcpb.NodeInfoResponse{
-		NodeName:      s.nodeName,
-		Backend:       s.backend.Name(),
-		TimestampUnix: time.Now().Unix(),
+		NodeName:       s.nodeName,
+		AssignedCreate: s.nodeName != "" && s.nodeName != "unknown",
+		AssignedRevive: s.nodeName != "" && s.nodeName != "unknown",
+		Backend:        s.backend.Name(),
+		TimestampUnix:  time.Now().Unix(),
 	}, nil
 }
 
@@ -687,21 +796,23 @@ func configFromProto(c *fcpb.SandboxConfig) sandbox.InstanceConfig {
 		return sandbox.InstanceConfig{}
 	}
 	return sandbox.InstanceConfig{
-		Image:          c.Image,
-		CPULimit:       c.CpuLimit,
-		MemoryMB:       c.MemoryMb,
-		DiskMB:         c.DiskMb,
-		TimeoutSeconds: int(c.TimeoutSeconds),
-		NetworkMode:    sandbox.NetworkMode(c.NetworkMode),
-		AllowedHosts:   c.AllowedHosts,
-		EnvVars:        c.EnvVars,
-		WorkDir:        c.WorkDir,
-		TenantID:       c.TenantId,
-		SessionID:      c.SessionId,
-		DNSServers:     c.DnsServers,
-		Name:           c.Name,
-		AgentID:        c.AgentId,
-		SSHEnabled:     c.SshEnabled,
+		OwnerRunID:              c.OwnerRunId,
+		ProvisioningOperationID: c.ProvisioningOperationId,
+		Image:                   c.Image,
+		CPULimit:                c.CpuLimit,
+		MemoryMB:                c.MemoryMb,
+		DiskMB:                  c.DiskMb,
+		TimeoutSeconds:          int(c.TimeoutSeconds),
+		NetworkMode:             sandbox.NetworkMode(c.NetworkMode),
+		AllowedHosts:            c.AllowedHosts,
+		EnvVars:                 c.EnvVars,
+		WorkDir:                 c.WorkDir,
+		TenantID:                c.TenantId,
+		SessionID:               c.SessionId,
+		DNSServers:              c.DnsServers,
+		Name:                    c.Name,
+		AgentID:                 c.AgentId,
+		SSHEnabled:              c.SshEnabled,
 	}
 }
 
@@ -710,6 +821,8 @@ func (s *AgentServer) instanceToProto(inst *sandbox.Instance) *fcpb.SandboxInsta
 		return nil
 	}
 	return &fcpb.SandboxInstance{
+		OwnerRunId:    inst.Config.OwnerRunID,
+		TenantId:      inst.Config.TenantID,
 		Id:            inst.ID,
 		ContainerId:   inst.ContainerID,
 		Status:        string(inst.Status),
@@ -720,4 +833,22 @@ func (s *AgentServer) instanceToProto(inst *sandbox.Instance) *fcpb.SandboxInsta
 		Name:          inst.Name,
 		AgentHealthy:  inst.AgentHealthy,
 	}
+}
+
+func (s *AgentServer) ForkFilesystem(ctx context.Context, req *fcpb.ForkFilesystemRequest) (*fcpb.SandboxInstance, error) {
+	if req == nil || req.Config == nil {
+		return nil, status.Error(codes.InvalidArgument, "fork configuration required")
+	}
+	if err := filesystemDeadline(ctx); err != nil {
+		return nil, err
+	}
+	cfg := configFromProto(req.Config)
+	if err := sandbox.ValidateUserSandboxIdentity(cfg.SessionID, cfg.Name); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	inst, err := s.backend.ForkFilesystem(ctx, req.SourceSandboxId, req.SourceRunId, req.ChildSandboxId, cfg, req.RequireReflink)
+	if err != nil {
+		return nil, err
+	}
+	return s.instanceToProto(inst), nil
 }

@@ -16,8 +16,41 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func newMachinesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "machines",
+		Short: "List sandbox machine classes and sizes for this gateway",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c := newClient(cmd)
+			machines, err := c.ListMachines()
+			if err != nil {
+				return err
+			}
+			if handled, err := cmdutil.PrintStructured(cmd, machines); handled || err != nil {
+				return err
+			}
+			for _, machine := range machines.Machines {
+				fmt.Fprintln(cmd.OutOrStdout(), machine.Id, strings.Join(machine.Capabilities, ", "))
+				if machine.CustomSizes {
+					fmt.Fprintln(cmd.OutOrStdout(), "  Custom sizes")
+				}
+				for _, size := range machine.Sizes {
+					fmt.Fprintf(cmd.OutOrStdout(), "  %s  %g vCPU  %d MiB RAM  %d MiB disk\n", size.Id, size.CpuLimit, size.MemoryMb, size.DiskMb)
+				}
+			}
+			if len(machines.Machines) == 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "No VM machine classes on this gateway.")
+			}
+			return nil
+		},
+	}
+}
+
 func newCreateCmd() *cobra.Command {
 	var (
+		requestID         string
+		machineClass      string
 		sessionID         string
 		name              string
 		templateID        string
@@ -40,6 +73,12 @@ func newCreateCmd() *cobra.Command {
 		Short: "Create a sandbox instance",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload := map[string]interface{}{}
+			if requestID != "" {
+				payload["request_id"] = requestID
+			}
+			if machineClass != "" {
+				payload["machine_class"] = machineClass
+			}
 			if sessionID != "" {
 				payload["session_id"] = sessionID
 			}
@@ -106,6 +145,8 @@ func newCreateCmd() *cobra.Command {
 		},
 	}
 
+	cmd.Flags().StringVar(&requestID, "request-id", "", "UUID to retry a create on a reconciled gateway")
+	cmd.Flags().StringVar(&machineClass, "machine-class", "", "machine class from sandbox machines")
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "session ID (auto-generated when omitted)")
 	cmd.Flags().StringVar(&name, "name", "", "friendly sandbox name")
 	cmd.Flags().StringVar(&templateID, "template", "", "sandbox template id/slug")

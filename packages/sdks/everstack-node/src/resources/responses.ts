@@ -29,8 +29,25 @@ import { fromConnectError } from "../errors.js";
 export interface ResponseInput {
   type?: "message" | "item_reference";
   role?: "user" | "assistant" | "system" | "developer";
-  content?: Array<{ type: string; text?: string }>;
+  /** Message content: a plain string, or typed content parts. */
+  content?: string | Array<{ type: string; text?: string }>;
   item_id?: string;
+}
+
+/**
+ * Normalise `input` the way the OpenAI Responses API does: a bare string is a
+ * single user message, and a message's string content is one text part.
+ */
+function normalizeInput(input: string | ResponseInput[] | undefined): ResponseInput[] {
+  if (input == null) return [];
+  if (typeof input === "string") {
+    return [{ type: "message", role: "user", content: [{ type: "text", text: input }] }];
+  }
+  return input.map((i) =>
+    typeof i.content === "string"
+      ? { ...i, content: [{ type: "text", text: i.content }] }
+      : i,
+  );
 }
 
 export interface BuiltInTool {
@@ -60,8 +77,8 @@ export interface CreateResponseParams {
   model: string;
   /** System instructions */
   instructions?: string;
-  /** Input messages / item references */
-  input: ResponseInput[];
+  /** Input: a plain string (one user message), or messages / item references */
+  input: string | ResponseInput[];
   /** Function tool definitions (JSON Schema) */
   tools?: Array<Record<string, unknown>>;
   /** Built-in tools (web_search, file_search, code_interpreter, etc.) */
@@ -330,11 +347,11 @@ export class Responses {
     params: CreateResponseParams,
   ): Promise<ResponseObject | AsyncIterable<ResponseStreamEvent>> {
     try {
-      const inputMessages = (params.input ?? []).map((i) =>
+      const inputMessages = normalizeInput(params.input).map((i) =>
         create(ResponseInputSchema, {
           type: i.type ?? "message",
           role: toProtoRole(i.role ?? "user"),
-          content: (i.content ?? []).map((c) =>
+          content: ((i.content ?? []) as Array<{ type: string; text?: string }>).map((c) =>
             create(ContentPartSchema, {
               type: c.type,
               data: c.text != null ? { case: "text" as const, value: c.text } : { case: undefined, value: undefined },

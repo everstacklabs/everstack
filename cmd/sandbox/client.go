@@ -246,6 +246,17 @@ func (c *Client) streamSSE(ctx context.Context, path string, query url.Values, o
 	}
 }
 
+func (c *Client) ListMachines() (*agentspb.ListSandboxMachinesResponse, error) {
+	if err := c.connectReady(); err != nil {
+		return nil, err
+	}
+	resp, err := c.rpc.ListSandboxMachines(c.callContext(), connect.NewRequest(&agentspb.ListSandboxMachinesRequest{}))
+	if err != nil {
+		return nil, cliClient.MapError(err)
+	}
+	return resp.Msg, nil
+}
+
 func (c *Client) CreateSandbox(body map[string]interface{}) (map[string]interface{}, error) {
 	if err := c.connectReady(); err != nil {
 		return nil, err

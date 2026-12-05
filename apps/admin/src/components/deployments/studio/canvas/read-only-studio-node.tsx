@@ -2,7 +2,7 @@ import { memo, useMemo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { Icon } from '@iconify/react'
 import type { StudioNode, StudioNodeData } from '../types'
-import { NODE_REGISTRY } from '../node-registry'
+import { NODE_REGISTRY, getNodeHandles } from '../node-registry'
 
 /**
  * Read-only variant of StudioNodeComponent for use outside the Studio context
@@ -13,13 +13,17 @@ function ReadOnlyStudioNodeComponent({ data, selected }: NodeProps<StudioNode>) 
     const nodeData = data as StudioNodeData
     const meta = NODE_REGISTRY[nodeData.nodeType] ?? NODE_REGISTRY.start
 
+    const handles = useMemo(
+        () => getNodeHandles(nodeData.nodeType, nodeData.config),
+        [nodeData.nodeType, nodeData.config]
+    )
     const sourceHandles = useMemo(
-        () => meta.handles.filter((h) => h.type === 'source'),
-        [meta.handles]
+        () => handles.filter((h) => h.type === 'source'),
+        [handles]
     )
     const targetHandles = useMemo(
-        () => meta.handles.filter((h) => h.type === 'target'),
-        [meta.handles]
+        () => handles.filter((h) => h.type === 'target'),
+        [handles]
     )
 
     return (
@@ -152,6 +156,15 @@ function ConfigSummary({ nodeType, config }: { nodeType: string; config: Record<
             summary = cExpr ? `${cType}: ${cExpr}` : cType
             break
         }
+        case 'state': {
+            const opLabels: Record<string, string> = { get: 'Get', set: 'Set', detect_change: 'Detect change' }
+            const op = opLabels[config.operation ?? 'get'] ?? config.operation
+            summary = config.key ? `${op}: ${config.key}` : op
+            break
+        }
+        case 'notify':
+            summary = config.target === 'webhook' ? 'Webhook' : (config.channelRef ? `Channel ${config.channelRef}` : 'Channel')
+            break
         case 'response':
             summary = config.streaming ? 'Streaming' : 'Batch'
             break

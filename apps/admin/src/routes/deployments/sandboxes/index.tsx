@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
 import { OverviewTab, InstancesTab, NetworkTab, SnapshotsTab, VolumesTab, SandboxProvider } from '@/components/deployments/sandbox'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
 

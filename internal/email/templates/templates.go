@@ -26,6 +26,9 @@ func registerTemplateSet(set map[types.EmailType]*EmailTemplate) bool {
 // init prepends darkModeStyleBlock to every template's <head> so callers
 // don't have to think about it. Templates that have no <head> are left alone.
 func init() {
+	for typ, tmpl := range alertTemplates {
+		emailTemplates[typ] = tmpl
+	}
 	for typ, tmpl := range accountTemplates {
 		emailTemplates[typ] = tmpl
 	}

@@ -15,6 +15,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
@@ -236,6 +237,9 @@ var responseOwnerCache sync.Map
 // authenticated tenant principal (API key or user session); such a request
 // must neither store nor see any response.
 func (s *Server) responseOwner(ctx context.Context) (owner string, ok bool) {
+	if retention.Enabled(ctx) {
+		return "", false
+	}
 	if !s.isSharedMode() {
 		return singleTenantResponseOwner, true
 	}

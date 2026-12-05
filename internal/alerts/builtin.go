@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/google/uuid"
 )
@@ -18,6 +19,9 @@ type BuiltinRule struct {
 	Operator        string
 	Threshold       float64
 	DurationSeconds int32
+	// Disabled seeds the rule switched off. Rules that notify per event
+	// (issue alerts) start off so seeding never starts paging anyone.
+	Disabled bool
 }
 
 // builtinGatewayAlerts are the gateway-level built-in rules that can be
@@ -201,22 +205,98 @@ var builtinRegressionAlerts = []BuiltinRule{
 	},
 }
 
-// AllBuiltinRules returns gateway-level, outcome-level, and regression built-in rules.
+// Issue alert metrics. They are event-driven: the issues loop
+// (internal/issues/issuealerts) evaluates them from the first-seen registry
+// and the triage state, never the polling evaluator.
+const (
+	IssueMetricPrefix    = "issue."
+	IssueMetricNew       = "issue.new"
+	IssueMetricRegressed = "issue.regressed"
+	IssueMetricSpike     = "issue.spike"
+)
+
+// Issue alert defaults.
+const (
+	// DefaultSpikeMinEvents is the fewest events in the window that can be a
+	// spike (the issues list's spike rule).
+	DefaultSpikeMinEvents = 10
+	// DefaultSpikeWindowSeconds is the spike window: an hour against the
+	// hour before.
+	DefaultSpikeWindowSeconds = 3600
+)
+
+// builtinIssueAlerts notify on issue events. Disabled until a tenant turns
+// them on.
+var builtinIssueAlerts = []BuiltinRule{
+	{
+		Key:         "issue_new",
+		Name:        "New issue",
+		Description: "An error group is seen for the first time",
+		Category:    "issues",
+		Severity:    "warning",
+		Metric:      IssueMetricNew,
+		Operator:    ">",
+		Disabled:    true,
+	},
+	{
+		Key:         "issue_regressed",
+		Name:        "Issue regressed",
+		Description: "A resolved issue happens again",
+		Category:    "issues",
+		Severity:    "warning",
+		Metric:      IssueMetricRegressed,
+		Operator:    ">",
+		Disabled:    true,
+	},
+	{
+		Key:             "issue_spike",
+		Name:            "Issue spiking",
+		Description:     "An issue has at least the threshold of events in the window and 3 times the window before",
+		Category:        "issues",
+		Severity:        "warning",
+		Metric:          IssueMetricSpike,
+		Operator:        ">=",
+		Threshold:       DefaultSpikeMinEvents,
+		DurationSeconds: DefaultSpikeWindowSeconds,
+		Disabled:        true,
+	},
+}
+
+// AllBuiltinRules returns gateway-level, outcome-level, regression and issue built-in rules.
 func AllBuiltinRules() []BuiltinRule {
-	all := make([]BuiltinRule, 0, len(builtinGatewayAlerts)+len(builtinOutcomeAlerts)+len(builtinRegressionAlerts))
+	all := make([]BuiltinRule, 0, len(builtinGatewayAlerts)+len(builtinOutcomeAlerts)+len(builtinRegressionAlerts)+len(builtinIssueAlerts))
 	all = append(all, builtinGatewayAlerts...)
 	all = append(all, builtinOutcomeAlerts...)
 	all = append(all, builtinRegressionAlerts...)
+	all = append(all, builtinIssueAlerts...)
 	return all
 }
 
+// IssueBuiltinRules returns the issue alert built-ins.
+func IssueBuiltinRules() []BuiltinRule {
+	return append([]BuiltinRule(nil), builtinIssueAlerts...)
+}
+
 // SeedBuiltinRules inserts built-in rules for a tenant, skipping any that
-// already exist (matched by builtin_key). Seeds both gateway-level and
-// outcome-level alert rules.
+// already exist (matched by builtin_key). Seeds gateway-level, outcome-level,
+// regression and issue alert rules; each starts enabled unless its
+// definition says Disabled.
 func SeedBuiltinRules(ctx context.Context, store AlertStore, tenantID string) (int32, error) {
+	return seedRules(ctx, store, tenantID, AllBuiltinRules())
+}
+
+// EnsureIssueRules seeds the issue alert built-ins a tenant is missing,
+// switched off, so the alerts page always lists them. Safe to call on every
+// read: an existing rule is never touched.
+func EnsureIssueRules(ctx context.Context, store AlertStore, tenantID string) (int32, error) {
+	return seedRules(ctx, store, tenantID, builtinIssueAlerts)
+}
+
+func seedRules(ctx context.Context, store AlertStore, tenantID string, rules []BuiltinRule) (int32, error) {
+	ctx = WithEntitlementPass(ctx)
 	var seeded int32
 
-	for _, b := range AllBuiltinRules() {
+	for _, b := range rules {
 		existing, err := store.GetAlertRuleByBuiltinKey(ctx, tenantID, b.Key)
 		if err != nil {
 			return seeded, err
@@ -238,13 +318,30 @@ func SeedBuiltinRules(ctx context.Context, store AlertStore, tenantID string) (i
 			Threshold:       b.Threshold,
 			DurationSeconds: b.DurationSeconds,
 			Filters:         []byte("{}"),
-			Enabled:         true,
+			Enabled:         !b.Disabled,
 		}
 
-		if err := store.CreateAlertRule(ctx, record); err != nil {
+		if record.Enabled {
+			if err := CheckRuleCapacity(ctx, store, tenantID); err != nil {
+				var capErr *RuleCapError
+				if !errors.As(err, &capErr) {
+					return seeded, err
+				}
+				record.Enabled = false
+			}
+		}
+
+		// Concurrent seeds (two console tabs, the alerts page's own
+		// ensure) race between the lookup and the insert; the insert skips
+		// a key that appeared meanwhile instead of failing on the unique
+		// index.
+		created, err := store.CreateBuiltinRuleIfMissing(ctx, record)
+		if err != nil {
 			return seeded, err
 		}
-		seeded++
+		if created {
+			seeded++
+		}
 	}
 
 	return seeded, nil

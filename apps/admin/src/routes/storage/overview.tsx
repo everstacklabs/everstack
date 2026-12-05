@@ -19,6 +19,7 @@ import { Button, Loader, toast } from '@everstack/ui/components'
 import { Trash2, Download, Folder, File, ChevronRight, Pencil } from 'lucide-react'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { storageConfigActionPolicy } from './-storage-config-view-model'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const {
     Card,

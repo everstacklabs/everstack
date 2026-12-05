@@ -42,7 +42,7 @@ const SET_CHIP =
  * of their own, so a set chip shows its whole value; only an unusually long
  * one (a long model id) truncates.
  */
-function FilterSelect({
+export function FilterSelect({
   value,
   allLabel,
   options,

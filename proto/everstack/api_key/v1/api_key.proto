@@ -45,6 +45,8 @@ message ApiKey {
   int64 requests_month = 14;
   // Present only when local spend controls are available on this self-hosted gateway.
   ApiKeyLocalSpend local_spend = 15;
+  // Unset when the key never expires. Expired keys are listed but refused.
+  google.protobuf.Timestamp expires_at = 16;
 }
 
 message CreateApiKeyRequest {
@@ -53,6 +55,8 @@ message CreateApiKeyRequest {
   string org_id = 3;
   ApiKeyType type = 4;
   ApiKeyPermissions permissions = 5;
+  // Optional, must be in the future. Fixed for the life of the key.
+  google.protobuf.Timestamp expires_at = 6;
 }
 
 message CreateApiKeyResponse {

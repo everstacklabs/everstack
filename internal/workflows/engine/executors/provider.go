@@ -4,20 +4,18 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
-	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
+	"github.com/google/uuid"
 )
 
 const maxToolLoopIterations = 10
 
 // ProviderExecutor handles LLM provider calls (chat completion).
 type ProviderExecutor struct {
-	Registry *gw.Registry
-	Router   *gw.Router
 	ToolLoop *toolloop.LoopManager
 }
 
@@ -38,28 +36,30 @@ func (e *ProviderExecutor) Execute(ctx context.Context, node *engine.GraphNode, 
 		providerType = ec.ResolvedProvider
 	}
 
+	registry, router, err := ec.Gateway.ProvidersForContext(ctx)
+	if err != nil {
+		return engine.NodeResult{Error: err}
+	}
+
 	// Try to resolve provider from registry
 	var provider gw.Provider
-	if providerType != "" && e.Registry != nil {
-		p, ok := e.Registry.Get(providerType)
+	if providerType != "" {
+		p, ok := registry.Get(providerType)
 		if ok {
 			provider = p
 		}
 	}
 
 	// If no provider found via direct name, try via router
-	if provider == nil && e.Router != nil {
-		resolvedProvider, route, err := e.Router.Resolve(model)
-		if err == nil {
-			provider = resolvedProvider
-			if route.ModelName != "" {
-				model = route.ModelName
-			}
-		}
-	}
-
 	if provider == nil {
-		return engine.NodeResult{Error: fmt.Errorf("provider %q not found in registry", providerType)}
+		resolvedProvider, route, err := router.ResolveWithContext(ctx, model)
+		if err != nil {
+			return engine.NodeResult{Error: fmt.Errorf("resolve workflow model %q: %w", model, err)}
+		}
+		provider = resolvedProvider
+		if route.ModelName != "" {
+			model = route.ModelName
+		}
 	}
 
 	// Build sampling params

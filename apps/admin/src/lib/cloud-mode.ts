@@ -39,6 +39,19 @@ export function getCloudConsoleUrl(): string {
 }
 
 /**
+ * Returns a page of the current organization in the cloud console, for
+ * example `settings/data-policies`. Uses the slug the Go SPA handler injects,
+ * then the one given, and falls back to the console's home page.
+ */
+export function getCloudOrganizationUrl(path: string, fallbackSlug?: string): string {
+    const base = getCloudConsoleUrl().replace(/\/+$/, '')
+    const env = typeof window === 'undefined' ? {} : (window as any).__env || {}
+    const orgSlug = String(env.ORGANIZATION_SLUG || fallbackSlug || '').trim()
+    if (!orgSlug) return base
+    return `${base}/${encodeURIComponent(orgSlug)}/${path.replace(/^\/+/, '')}`
+}
+
+/**
  * Returns the cloud console billing URL for the current org.
  * Falls back to the generic cloud console URL if org can't be determined.
  */

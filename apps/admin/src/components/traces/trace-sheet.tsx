@@ -1,107 +1,92 @@
-import { Iconify, ui } from '@everstack/ui'
-import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, Search } from 'lucide-react'
-import { TraceTreeView, type TraceTreeViewRef } from './trace-tree-view'
-import { spanMatchesQuery } from '@/utils/trace-search'
-import { InputWithIcon } from '@everstack/ui/components'
-import { Route } from '@/routes/observability/traces'
-import { cn } from '@everstack/utils/functions/cn'
-import { useTracesStore } from '@/stores/traces-store'
-import { motion, AnimatePresence } from 'framer-motion'
+/**
+ * The body of the trace detail overlay: a split view. Left, the trace as a
+ * Waterfall (span tree with inline timing), a Graph, or its Logs; right, the
+ * selected span (or, with none selected, the trace summary with scores,
+ * annotations and the cost breakdown).
+ *
+ * The left view lives in the URL as before (`graph=true`, `logs=true`), so
+ * old links keep working; `timeline=true` opens the waterfall, which now
+ * carries the timeline inline.
+ */
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Search, SlidersHorizontal, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
+import { ui } from '@everstack/ui'
+import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import { cn } from '@everstack/utils/functions/cn'
+import { Route } from '@/routes/observability/traces'
 import { getTraceByID } from '@/server/traces'
+import { spanMatchesQuery } from '@/utils/trace-search'
+import { TraceTreeView, type TraceTreeViewRef } from './trace-tree-view'
 import { TraceSheetSkeleton } from './trace-sheet-skeleton'
+import { DETAIL_GUTTER, PANE_BAR_H } from './trace-detail-layout'
+import { Segmented } from './trace-detail-parts'
+import { useTracesStore } from '@/stores/traces-store'
 
-const { ResizablePanel, ResizablePanelGroup, ResizableHandle, Switch, Label, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider, Button } = ui
+const { ResizablePanel, ResizablePanelGroup, ResizableHandle, TooltipProvider, Switch, Popover, PopoverContent, PopoverTrigger } = ui
 
-const TraceTimeline = lazy(() => import('./trace-timeline').then((module) => ({ default: module.TraceTimeline })))
 const AgentGraph = lazy(() => import('./agent-graph').then((module) => ({ default: module.AgentGraph })))
 const TraceOverview = lazy(() => import('./trace-overview').then((module) => ({ default: module.TraceOverview })))
 const TraceLogs = lazy(() => import('./trace-logs').then((module) => ({ default: module.TraceLogs })))
 
-interface ImperativePanelHandle {
-    collapse: () => void
-    expand: () => void
-    resize: (size: number) => void
-    getSize: () => number
-    isCollapsed: () => boolean
-    isExpanded: () => boolean
-    getId: () => string
-}
+type LeftView = 'waterfall' | 'graph' | 'logs'
+
+const VIEWS = [
+    { value: 'waterfall', label: 'Waterfall' },
+    { value: 'graph', label: 'Graph' },
+    { value: 'logs', label: 'Logs' },
+] as const
 
 interface TraceSheetProps {
     trace: Trace
     traces: Trace[]
 }
 
+/** Two frames after the trace changes, so the overlay paints before the spans. */
 function useDeferredSheetReady(key: string): boolean {
     const [ready, setReady] = useState(false)
-
     useEffect(() => {
         setReady(false)
         if (typeof window === 'undefined') {
             setReady(true)
             return
         }
-
         let secondFrame = 0
         const firstFrame = window.requestAnimationFrame(() => {
             secondFrame = window.requestAnimationFrame(() => setReady(true))
         })
-
         return () => {
             window.cancelAnimationFrame(firstFrame)
             if (secondFrame) window.cancelAnimationFrame(secondFrame)
         }
     }, [key])
-
     return ready
 }
 
-function TracePanelLoading({
-    label = 'Loading trace view',
-    variant = 'detail',
-}: {
-    label?: string
-    variant?: 'tree' | 'detail'
-}) {
-    return <TraceSheetSkeleton variant={variant} label={label} className="h-full" />
+function PaneLoading({ label, variant = 'detail' }: { label: string; variant?: 'tree' | 'detail' }) {
+    return <TraceSheetSkeleton variant={variant} label={label} className='h-full' />
 }
 
 export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
     const search = Route.useSearch()
     const navigate = Route.useNavigate()
     const selectedSpanId = search.span as string | undefined
-    const isCollapsed = search.panelCollapsed === 'true'
-    const isAllExpanded = search.treeExpanded !== 'false' // Default to true
-    const showTimeline = search.timeline === 'true'
-    const showGraph = search.graph === 'true'
-    const showLogs = search.logs === 'true'
-    const { showMetadata, showDuration, setShowMetadata, setShowDuration } = useTracesStore()
-    const leftPanelRef = useRef<HTMLDivElement | null>(null)
-    const panelRef = useRef<ImperativePanelHandle>(null)
-    const panelElementRef = useRef<HTMLDivElement>(null)
+    const view: LeftView = search.graph === 'true' ? 'graph' : search.logs === 'true' ? 'logs' : 'waterfall'
     const treeViewRef = useRef<TraceTreeViewRef>(null)
-    // Animate the panel width only when NOT dragging (programmatic collapse),
-    // so live resizing tracks the cursor instantly instead of lagging behind.
-    const [isResizing, setIsResizing] = useState(false)
-    const [hoveredSpanId, setHoveredSpanId] = useState<string | undefined>(undefined)
-    const [layoutVersion, setLayoutVersion] = useState(0)
     const [searchQuery, setSearchQuery] = useState('')
+    const [allExpanded, setAllExpanded] = useState(true)
     const isContentReady = useDeferredSheetReady(trace.traceId)
 
-    // Fetch spans to get selected span details
+    useEffect(() => setSearchQuery(''), [trace.traceId])
+
     const { data: spans } = useQuery({
         queryKey: ['trace-spans', trace.traceId],
         queryFn: () => getTraceByID(trace.traceId),
         enabled: isContentReady && !!trace.traceId,
     })
 
-    // Find the selected span
-    const selectedSpan = selectedSpanId ? spans?.find(s => s.spanId === selectedSpanId) : undefined
+    const selectedSpan = selectedSpanId ? spans?.find((s) => s.spanId === selectedSpanId) : undefined
 
-    // Live count of spans matching the in-trace search box.
     const searchMatchCount = useMemo(() => {
         const q = searchQuery.trim()
         if (!q || !spans) return 0
@@ -110,8 +95,7 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
         return n
     }, [spans, searchQuery])
 
-    // Session id for correlated logs (fallback path when log records carry no
-    // trace id). Derived from the trace's spans.
+    // Session id for correlated logs (the fallback when log records carry no trace id).
     const sessionId = useMemo(() => {
         for (const s of spans ?? []) {
             const v = s.spanAttributes?.['session.id'] || s.spanAttributes?.['session_id']
@@ -120,320 +104,142 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
         return undefined
     }, [spans])
 
-    useEffect(() => {
-        if (!leftPanelRef.current) return
-        const el = leftPanelRef.current
-        const ro = new ResizeObserver((entries) => {
-            for (const entry of entries) {
-                const width = entry.contentRect.width
-                const shouldBeCollapsed = width <= 30
-                if (shouldBeCollapsed !== isCollapsed) {
-                    navigate({
-                        search: (prev) => ({
-                            ...prev,
-                            panelCollapsed: shouldBeCollapsed ? 'true' : undefined,
-                        }),
-                        replace: true,
-                    })
-                }
-            }
+    const setView = (next: LeftView) =>
+        navigate({
+            search: (prev) => ({
+                ...prev,
+                graph: next === 'graph' ? 'true' : undefined,
+                logs: next === 'logs' ? 'true' : undefined,
+                timeline: undefined,
+                view: undefined,
+            }),
+            replace: true,
         })
-        ro.observe(el)
-        return () => ro.disconnect()
-    }, [isCollapsed, navigate])
 
-    // Check if all nodes are expanded and sync to URL
-    useEffect(() => {
-        if (!isContentReady || !treeViewRef.current) return
-        const checkExpanded = () => {
-            const allExpanded = treeViewRef.current?.isAllExpanded() ?? true
-            if ((allExpanded && isAllExpanded !== true) || (!allExpanded && isAllExpanded === true)) {
-                navigate({
-                    search: (prev) => ({
-                        ...prev,
-                        treeExpanded: allExpanded ? undefined : 'false',
-                    }),
-                    replace: true,
-                })
-            }
-        }
-        // Check initially and periodically to sync with URL
-        checkExpanded()
-        const interval = setInterval(checkExpanded, 100)
-        return () => clearInterval(interval)
-    }, [trace.traceId, isAllExpanded, navigate, isContentReady])
-
-    // Collapse left panel when timeline is shown
-    useEffect(() => {
-        if (showTimeline && panelRef.current) {
-            panelRef.current.collapse()
-        }
-    }, [showTimeline])
+    const onAllExpandedChange = useCallback((v: boolean) => setAllExpanded(v), [])
+    const selectSpan = useCallback(
+        (id: string) => navigate({ search: (prev) => ({ ...prev, span: id }), replace: true }),
+        [navigate],
+    )
 
     return (
         <TooltipProvider>
-            <ResizablePanelGroup
-                key={layoutVersion}
-                direction="horizontal"
-                className="flex-1 flex-col h-full"
-            >
-                <ResizablePanel
-                    ref={panelRef}
-                    className={cn(
-                        'min-w-0 overflow-hidden',
-                        !isResizing &&
-                            'transition-[flex-basis,flex-grow] duration-300 ease-in-out',
-                    )}
-                    defaultSize={33}
-                    collapsible={true}
-                    minSize={1}
-                    maxSize={55}
-                >
-                    <div ref={panelElementRef} className='w-full h-full'>
-                        <div ref={leftPanelRef} className='w-full h-full'>
-                            <AnimatePresence mode="wait">
-                                {isCollapsed ? (
-                                    <motion.div
-                                        key="collapsed"
-                                        initial={{ opacity: 0 }}
-                                        animate={{ opacity: 1 }}
-                                        exit={{ opacity: 0 }}
-                                        transition={{ duration: 0.3, ease: "easeInOut" }}
-                                        onClick={() => {
-                                            navigate({
-                                                search: (prev) => ({
-                                                    ...prev,
-                                                    panelCollapsed: undefined,
-                                                }),
-                                                replace: true,
-                                            })
-                                            setLayoutVersion((v) => v + 1)
-                                        }}
-                                        className='w-full h-full flex items-center justify-center cursor-pointer rounded-sm p-1 hover:bg-brand-main-500/50'
-                                    >
-                                        <motion.div
-                                            className='flex flex-col items-center justify-center gap-2 text-brand-main-50 light:text-black'
-                                            whileHover={{ scale: 1.1 }}
-                                            transition={{ duration: 0.1 }}
-                                        >
-                                            <ChevronRight className='w-4 h-4' />
-                                        </motion.div>
-                                    </motion.div>
-                                ) : (
-                                    <motion.div
-                                        key="expanded"
-                                        initial={{ opacity: 0, x: -20 }}
-                                        animate={{ opacity: 1, x: 0 }}
-                                        exit={{ opacity: 0, x: -20 }}
-                                        transition={{ duration: 0.1, ease: "easeInOut" }}
-                                        className='w-full h-full'
-                                    >
-                                        <div data-slot="trace-details-tree-toolbar" className='flex items-center justify-start gap-2 w-full pt-2 px-1.5'>
-                                            <InputWithIcon
-                                                icon={<Search className='w-4 h-4' />}
-                                                placeholder='Search spans'
-                                                className='border'
-                                                containerClassName='flex-1 min-w-0'
-                                                value={searchQuery}
-                                                onChange={(e) => setSearchQuery(e.target.value)}
-                                            />
-                                            {searchQuery.trim() && (
-                                                <span className='shrink-0 text-[10px] text-brand-main-50 whitespace-nowrap light:text-black'>
-                                                    {searchMatchCount} match{searchMatchCount === 1 ? '' : 'es'}
-                                                </span>
-                                            )}
-                                            <div className='flex items-center justify-center gap-0.5'>
-                                                {isAllExpanded ? (
-                                                    <Tooltip content="Collapse All">
-                                                        <Button
-                                                            onClick={() => {
-                                                                treeViewRef.current?.collapseAll()
-                                                                navigate({
-                                                                    search: (prev) => ({
-                                                                        ...prev,
-                                                                        treeExpanded: 'false',
-                                                                    }),
-                                                                    replace: true,
-                                                                })
-                                                            }}
-                                                            variant='ghost'
-                                                            size='icon'
-                                                            title="Collapse All"
-                                                        >
-                                                            <Iconify.Icon icon='bi:arrows-collapse' className='w-5 h-5 text-brand-main-50 light:text-black' />
-                                                        </Button>
-                                                    </Tooltip>
-                                                ) : (
-                                                    <Tooltip content="Expand All">
-                                                        <Button
-                                                            onClick={() => {
-                                                                treeViewRef.current?.expandAll()
-                                                                navigate({
-                                                                    search: (prev) => ({
-                                                                        ...prev,
-                                                                        treeExpanded: undefined,
-                                                                    }),
-                                                                    replace: true,
-                                                                })
-                                                            }}
-                                                            variant='ghost'
-                                                            size='icon'
-                                                            title="Expand All"
-                                                        >
-                                                            <Iconify.Icon icon='bi:arrows-expand' className='w-5 h-5 text-brand-main-50 light:text-black' />
-                                                        </Button>
-                                                    </Tooltip>
-                                                )}
-                                                <Tooltip content={showTimeline ? "Hide Timeline" : "Show Timeline"}>
-                                                    <Button
-                                                        variant='ghost'
-                                                        size='icon'
-                                                        onClick={() => {
-                                                            navigate({
-                                                                search: (prev) => ({
-                                                                    ...prev,
-                                                                    timeline: showTimeline ? undefined : 'true',
-                                                                    graph: undefined,
-                                                                    view: undefined,
-                                                                }),
-                                                                replace: true,
-                                                            })
-                                                        }}
-                                                    >
-                                                        <Iconify.Icon
-                                                            icon='ic:round-view-timeline'
-                                                            className={cn('w-6 h-6 transition-colors', showTimeline ? 'text-brand-secondary-400' : 'text-brand-main-50 light:text-black')}
-                                                        />
-                                                    </Button>
-                                                </Tooltip>
-                                                <Tooltip content={showGraph ? "Hide Graph" : "Agent Graph"}>
-                                                    <Button
-                                                        variant='ghost'
-                                                        size='icon'
-                                                        onClick={() => {
-                                                            navigate({
-                                                                search: (prev) => ({
-                                                                    ...prev,
-                                                                    graph: showGraph ? undefined : 'true',
-                                                                    timeline: undefined,
-                                                                    view: undefined,
-                                                                }),
-                                                                replace: true,
-                                                            })
-                                                        }}
-                                                    >
-                                                        <Iconify.Icon
-                                                            icon='hugeicons:workflow-square-06'
-                                                            className={cn('w-5 h-5 transition-colors', showGraph ? 'text-brand-secondary-400' : 'text-brand-main-50 light:text-black')}
-                                                        />
-                                                    </Button>
-                                                </Tooltip>
-                                                <Tooltip content={showLogs ? "Hide Logs" : "Logs"}>
-                                                    <Button
-                                                        variant='ghost'
-                                                        size='icon'
-                                                        onClick={() => {
-                                                            navigate({
-                                                                search: (prev) => ({
-                                                                    ...prev,
-                                                                    logs: showLogs ? undefined : 'true',
-                                                                    graph: undefined,
-                                                                    timeline: undefined,
-                                                                    view: undefined,
-                                                                }),
-                                                                replace: true,
-                                                            })
-                                                        }}
-                                                    >
-                                                        <Iconify.Icon
-                                                            icon='ph:scroll-duotone'
-                                                            className={cn('w-5 h-5 transition-colors', showLogs ? 'text-brand-secondary-400' : 'text-brand-main-50 light:text-black')}
-                                                        />
-                                                    </Button>
-                                                </Tooltip>
-                                                <Popover>
-                                                    <Tooltip content="Options">
-                                                        <PopoverTrigger asChild>
-                                                            <Button variant='ghost' size='icon'>
-                                                                <Iconify.Icon icon='mynaui:cog-two' className='w-6 h-6 text-brand-main-50 light:text-black' />
-                                                            </Button>
-                                                        </PopoverTrigger>
-                                                    </Tooltip>
-                                                    <PopoverContent side='bottom' align='end' className='p-1 w-auto'>
-                                                        <div className='flex items-start justify-start gap-2 border-b border-brand-main-600 p-2'>
-                                                            <span className='text-xs font-semibold'>
-                                                                Trace Options
-                                                            </span>
-                                                        </div>
-                                                        <div className='flex flex-col items-start justify-start w-full'>
-                                                            <div className='flex items-center justify-between gap-2 p-2'>
-                                                                <Label htmlFor="show-trace-metadata" className='text-xs'>Show Trace Metadata</Label>
-                                                                <Switch id="show-trace-metadata" checked={showMetadata} onCheckedChange={setShowMetadata} />
-                                                            </div>
+            <ResizablePanelGroup direction='horizontal' className='mt-3.5 min-h-0 flex-1 border-t border-[var(--es-edge)]'>
+                <ResizablePanel defaultSize={50} minSize={34} maxSize={72} className='flex min-w-0 flex-col'>
+                    <div
+                        data-slot='trace-pane-bar'
+                        className='flex shrink-0 items-center gap-2 border-b border-[var(--es-edge)]'
+                        style={{ height: PANE_BAR_H, paddingLeft: DETAIL_GUTTER, paddingRight: DETAIL_GUTTER }}
+                    >
+                        <Segmented value={view} options={VIEWS} onChange={setView} />
+                        {view === 'waterfall' && (
+                            <>
+                                <label className='flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] text-brand-main-450 transition-colors focus-within:bg-[var(--es-control-bg)] hover:bg-[var(--es-hover)]'>
+                                    <Search className='size-3.5 shrink-0' aria-hidden />
+                                    <input
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        onKeyDown={(e) => e.key === 'Escape' && searchQuery && (e.stopPropagation(), setSearchQuery(''))}
+                                        placeholder='Find a span'
+                                        aria-label='Find a span'
+                                        className='min-w-0 flex-1 bg-transparent text-brand-main-50 outline-none placeholder:text-brand-main-450'
+                                    />
+                                    {searchQuery.trim() && (
+                                        <>
+                                            <span className='shrink-0 text-[11.5px] whitespace-nowrap text-brand-main-400 tabular-nums'>
+                                                {searchMatchCount} {searchMatchCount === 1 ? 'match' : 'matches'}
+                                            </span>
+                                            <button
+                                                type='button'
+                                                aria-label='Clear search'
+                                                onClick={() => setSearchQuery('')}
+                                                className='grid size-5 shrink-0 place-items-center rounded text-brand-main-400 hover:text-brand-main-50'
+                                            >
+                                                <X className='size-3' />
+                                            </button>
+                                        </>
+                                    )}
+                                </label>
+                                <RowDetailsMenu />
+                                <button
+                                    type='button'
+                                    onClick={() => (allExpanded ? treeViewRef.current?.collapseAll() : treeViewRef.current?.expandAll())}
+                                    className='-mr-2 h-7 shrink-0 rounded-[7px] px-2 text-[12.5px] text-brand-main-300 transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50'
+                                >
+                                    {allExpanded ? 'Collapse all' : 'Expand all'}
+                                </button>
+                            </>
+                        )}
+                    </div>
 
-                                                            <div className='flex items-center justify-between gap-2 w-full p-2' id="show-status-badge">
-                                                                <Label htmlFor="show-duration" className='text-xs'>Show Duration</Label>
-                                                                <Switch id="show-duration" checked={showDuration} onCheckedChange={setShowDuration} />
-                                                            </div>
-                                                        </div>
-                                                    </PopoverContent>
-                                                </Popover>
-                                            </div>
-                                        </div>
-                                        <div data-slot="trace-details-tree-body" className='h-full overflow-auto px-1.5'>
-                                            {isContentReady ? (
-                                                <TraceTreeView
-                                                    ref={treeViewRef}
-                                                    traceId={trace.traceId}
-                                                    hoveredSpanId={hoveredSpanId}
-                                                    searchQuery={searchQuery}
-                                                />
-                                            ) : (
-                                                <TracePanelLoading variant="tree" label="Preparing spans" />
-                                            )}
-                                        </div>
-                                    </motion.div>
+                    <div className={cn('flex min-h-0 flex-1 flex-col', view !== 'waterfall' && 'overflow-auto')}>
+                        {!isContentReady ? (
+                            <PaneLoading variant='tree' label='Preparing spans' />
+                        ) : view === 'waterfall' ? (
+                            <TraceTreeView
+                                ref={treeViewRef}
+                                traceId={trace.traceId}
+                                searchQuery={searchQuery}
+                                onAllExpandedChange={onAllExpandedChange}
+                            />
+                        ) : (
+                            <Suspense fallback={<PaneLoading label='Loading view' />}>
+                                {view === 'graph' ? (
+                                    <div className='h-full w-full'>
+                                        <AgentGraph spans={spans ?? []} selectedSpanId={selectedSpanId} onSelectSpan={selectSpan} />
+                                    </div>
+                                ) : (
+                                    <TraceLogs traceId={trace.traceId} sessionId={sessionId} selectedSpanId={selectedSpanId} />
                                 )}
-                            </AnimatePresence>
-                        </div>
+                            </Suspense>
+                        )}
                     </div>
                 </ResizablePanel>
-                <ResizableHandle onDragging={setIsResizing} />
-                <ResizablePanel
-                    className='min-w-0 overflow-hidden'
-                    defaultSize={67}
-                    minSize={40}
-                >
+                <ResizableHandle className='bg-[var(--es-edge)] after:bg-[var(--es-edge-strong)]' />
+                <ResizablePanel defaultSize={50} minSize={28} className='flex min-w-0 flex-col'>
                     {!isContentReady ? (
-                        <TracePanelLoading label="Preparing trace" />
+                        <PaneLoading label='Preparing trace' />
                     ) : (
-                        <Suspense fallback={<TracePanelLoading />}>
-                            {showGraph ? (
-                                <div className='h-full w-full'>
-                                    <AgentGraph
-                                        spans={spans ?? []}
-                                        selectedSpanId={selectedSpanId}
-                                        onSelectSpan={(id) => navigate({ search: (prev) => ({ ...prev, span: id }), replace: true })}
-                                    />
-                                </div>
-                            ) : showLogs ? (
-                                <div className='h-full overflow-auto'>
-                                    <TraceLogs traceId={trace.traceId} sessionId={sessionId} selectedSpanId={selectedSpanId} />
-                                </div>
-                            ) : (
-                                <div className='h-full overflow-auto'>
-                                    {showTimeline && (
-                                        <div className='px-2 overflow-auto'>
-                                            <TraceTimeline traceId={trace.traceId} onSpanHover={setHoveredSpanId} selectedSpanId={selectedSpanId} />
-                                        </div>
-                                    )}
-                                    <TraceOverview trace={trace} selectedSpan={selectedSpan} allSpans={spans} />
-                                </div>
-                            )}
+                        <Suspense fallback={<PaneLoading label='Loading span' />}>
+                            <TraceOverview trace={trace} selectedSpan={selectedSpan} allSpans={spans} />
                         </Suspense>
                     )}
                 </ResizablePanel>
             </ResizablePanelGroup>
-        </TooltipProvider >
+        </TooltipProvider>
     )
 })
+
+/** "Row details": master's per-row options (metadata line, duration label). */
+function RowDetailsMenu() {
+    const { showMetadata, showDuration, setShowMetadata, setShowDuration } = useTracesStore()
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <button
+                    type='button'
+                    className='flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] text-brand-main-300 transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50'
+                >
+                    <SlidersHorizontal className='size-3.5' aria-hidden />
+                    Row details
+                </button>
+            </PopoverTrigger>
+            <PopoverContent side='bottom' align='end' className='w-56 p-1'>
+                {(
+                    [
+                        { id: 'row-details-metadata', label: 'Show metadata', hint: 'Kind, node, type, status, share', on: showMetadata, set: setShowMetadata },
+                        { id: 'row-details-duration', label: 'Show duration', hint: 'Duration label beside each bar', on: showDuration, set: setShowDuration },
+                    ] as const
+                ).map((o) => (
+                    <label key={o.id} htmlFor={o.id} className='flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 hover:bg-[var(--es-hover)]'>
+                        <span className='flex min-w-0 flex-1 flex-col'>
+                            <span className='text-[12.5px] text-brand-main-50'>{o.label}</span>
+                            <span className='text-[11px] text-brand-main-400'>{o.hint}</span>
+                        </span>
+                        <Switch id={o.id} checked={o.on} onCheckedChange={o.set} />
+                    </label>
+                ))}
+            </PopoverContent>
+        </Popover>
+    )
+}

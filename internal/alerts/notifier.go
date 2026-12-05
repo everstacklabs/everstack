@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/channels"
+	"github.com/everstacklabs/everstack/internal/email"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 )
@@ -46,9 +50,19 @@ const (
 type ChannelNotifier interface {
 }
 
+// AlertEmailSender is the alert-only part of email.Sender.
+type AlertEmailSender interface {
+	SendAlert(context.Context, email.AlertParams) error
+}
+
+// SetEmailSender configures optional outbound alert email before starting workers.
+func (n *NotificationRouter) SetEmailSender(sender AlertEmailSender) { n.emailSender = sender }
+
 // NotificationRouter dispatches alert notifications to the appropriate target.
 type NotificationRouter struct {
 	store        AlertStore
+	emailSender  AlertEmailSender
+	emailWarning sync.Once
 	channelMgr   ChannelNotifier
 	httpClient   *http.Client
 	dashboardURL string // optional base URL for deep-linking (e.g. "https://app.everstack.ai")
@@ -75,6 +89,10 @@ func (n *NotificationRouter) alertURL(ruleID string) string {
 // NotifyFiring sends a "firing" notification for a rule to all linked targets.
 // Returns the number of targets that were successfully notified.
 func (n *NotificationRouter) NotifyFiring(ctx context.Context, rule *AlertRuleRecord, metricValue float64) int {
+	ctx = WithEntitlementPass(ctx)
+	if !n.ruleEffective(ctx, rule) {
+		return 0
+	}
 	targets, err := n.store.GetTargetsForRule(ctx, rule.ID)
 	if err != nil {
 		logger.WithError(err).Warn("alerts: failed to get targets for rule")
@@ -83,7 +101,7 @@ func (n *NotificationRouter) NotifyFiring(ctx context.Context, rule *AlertRuleRe
 
 	if len(targets) == 0 {
 		logger.WithFields("rule", rule.Name, "rule_id", rule.ID).
-			Warn("alerts: rule has no notification targets linked — add targets in Alerts → Targets and link them to this rule")
+			Warn("alerts: rule has no notification targets linked: add targets in Alerts → Targets and link them to this rule")
 		return 0
 	}
 
@@ -91,12 +109,21 @@ func (n *NotificationRouter) NotifyFiring(ctx context.Context, rule *AlertRuleRe
 	delivered := 0
 
 	for _, target := range targets {
+		if target.TargetType == "email" && emailSkipped(ctx) {
+			continue
+		}
+		if err := CheckTargetType(ctx, rule.TenantID, target.TargetType); err != nil {
+			continue
+		}
 		if !severityMeetsMin(severity, target.MinSeverity) {
 			logger.WithFields("rule", rule.Name, "target", target.Name, "rule_severity", severity, "target_min_severity", target.MinSeverity).
-				Debug("alerts: skipping target — rule severity below target minimum")
+				Debug("alerts: skipping target: rule severity below target minimum")
 			continue
 		}
 		if err := n.sendFiring(ctx, target, rule, metricValue); err != nil {
+			if errors.Is(err, errEmailNotConfigured) {
+				continue
+			}
 			logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
 				WithError(err).Warn("alerts: failed to deliver notification")
 		} else {
@@ -106,8 +133,167 @@ func (n *NotificationRouter) NotifyFiring(ctx context.Context, rule *AlertRuleRe
 	return delivered
 }
 
+// Details is a notification about one event with content of its own, for
+// event-driven rules (an issue, an eval regression), instead of the metric
+// sentence NotifyFiring builds. Every string is shown as given: callers pass
+// text already scrubbed for an outside reader.
+type Details struct {
+	// Headline says what happened: "New issue", "Issue regressed".
+	Headline string
+	// Subject is what it happened to (an issue title, an eval run), shown
+	// as code so chat platforms render it literally.
+	Subject string
+	// Fields are short facts, in order: events, users, provider, model.
+	Fields []DetailField
+	// Link opens it in the console; "" leaves the link out.
+	Link string
+	// Data is sent to webhook targets as the "details" object, for
+	// receivers that parse the payload. Keep it to the same facts.
+	Data map[string]any
+}
+
+// DetailField is one fact in a Details notification.
+type DetailField struct {
+	Name, Value string
+}
+
+// NotifyDetails sends a details notification for a rule to all linked
+// targets. Returns the number of targets that were successfully notified.
+func (n *NotificationRouter) NotifyDetails(ctx context.Context, rule *AlertRuleRecord, d Details) int {
+	ctx = WithEntitlementPass(ctx)
+	if !n.ruleEffective(ctx, rule) {
+		return 0
+	}
+	targets, err := n.store.GetTargetsForRule(ctx, rule.ID)
+	if err != nil {
+		logger.WithError(err).Warn("alerts: failed to get targets for rule")
+		return 0
+	}
+	if len(targets) == 0 {
+		logger.WithFields("rule", rule.Name, "rule_id", rule.ID).
+			Debug("alerts: rule has no notification targets linked")
+		return 0
+	}
+	// Targets are sent to at once: one slow webhook must not hold up the
+	// others, or use up the caller's budget for them.
+	var (
+		wg        sync.WaitGroup
+		delivered atomic.Int32
+	)
+	for _, target := range targets {
+		if err := CheckTargetType(ctx, rule.TenantID, target.TargetType); err != nil {
+			continue
+		}
+		if !severityMeetsMin(rule.Severity, target.MinSeverity) {
+			continue
+		}
+		wg.Add(1)
+		go func(target *NotificationTargetRecord) {
+			defer wg.Done()
+			var err error
+			switch target.TargetType {
+			case "email":
+				err = n.sendEmail(ctx, target, rule, "details", d)
+			case "channel":
+				err = n.sendViaChannel(ctx, target, buildDetailsMessage(rule, d))
+			case "webhook":
+				err = n.sendWebhookPayload(ctx, target, formatDetailsPlaintext(rule, d), d.Data)
+			default:
+				err = fmt.Errorf("unknown target type: %s", target.TargetType)
+			}
+			if err != nil {
+				if errors.Is(err, errEmailNotConfigured) {
+					return
+				}
+				logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
+					WithError(err).Warn("alerts: failed to deliver notification")
+				return
+			}
+			delivered.Add(1)
+		}(target)
+	}
+	wg.Wait()
+	return int(delivered.Load())
+}
+
+// inlineCode renders text as an inline code span for Slack, Discord and
+// Telegram markdown: backticks inside are replaced so the text cannot close
+// the span, and line breaks are flattened.
+func inlineCode(s string) string {
+	s = strings.ReplaceAll(s, "`", "'")
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return ""
+	}
+	return "`" + s + "`"
+}
+
+// detailsTitle names the rule and what happened, once when the rule is
+// named after it ("New issue", not "New issue: New issue").
+func detailsTitle(rule *AlertRuleRecord, d Details) string {
+	if d.Headline == "" || strings.EqualFold(strings.TrimSpace(rule.Name), strings.TrimSpace(d.Headline)) {
+		return rule.Name
+	}
+	return rule.Name + ": " + d.Headline
+}
+
+func buildDetailsMessage(rule *AlertRuleRecord, d Details) channels.OutboundMessage {
+	emoji := severityEmoji(rule.Severity)
+	title := detailsTitle(rule, d)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s *%s*\n", emoji, title)
+	if d.Subject != "" {
+		fmt.Fprintf(&b, "\n%s\n", inlineCode(d.Subject))
+	}
+	if len(d.Fields) > 0 {
+		parts := make([]string, 0, len(d.Fields))
+		for _, f := range d.Fields {
+			parts = append(parts, fmt.Sprintf("*%s:* %s", f.Name, f.Value))
+		}
+		fmt.Fprintf(&b, "\n%s\n", strings.Join(parts, "  ·  "))
+	}
+	fmt.Fprintf(&b, "\n%s", buildTags(rule))
+	if d.Link != "" {
+		fmt.Fprintf(&b, "\n\n<%s|Open in Everstack>", d.Link)
+	}
+	return channels.OutboundMessage{
+		Text: fmt.Sprintf("%s %s", emoji, title),
+		Embeds: []channels.Embed{{
+			Color:       severityColor(rule.Severity),
+			Description: b.String(),
+		}},
+	}
+}
+
+func formatDetailsPlaintext(rule *AlertRuleRecord, d Details) string {
+	var b strings.Builder
+	b.WriteString(detailsTitle(rule, d))
+	if d.Subject != "" {
+		fmt.Fprintf(&b, ": %s", strings.Join(strings.Fields(d.Subject), " "))
+	}
+	for i, f := range d.Fields {
+		sep := ", "
+		if i == 0 {
+			sep = " ("
+		}
+		fmt.Fprintf(&b, "%s%s %s", sep, strings.ToLower(f.Name), f.Value)
+		if i == len(d.Fields)-1 {
+			b.WriteString(")")
+		}
+	}
+	fmt.Fprintf(&b, " [severity:%s category:%s]", rule.Severity, rule.Category)
+	if d.Link != "" {
+		fmt.Fprintf(&b, " %s", d.Link)
+	}
+	return b.String()
+}
+
 // NotifyResolved sends a "resolved" notification for a rule.
 func (n *NotificationRouter) NotifyResolved(ctx context.Context, rule *AlertRuleRecord) {
+	ctx = WithEntitlementPass(ctx)
+	if !n.ruleEffective(ctx, rule) {
+		return
+	}
 	targets, err := n.store.GetTargetsForRule(ctx, rule.ID)
 	if err != nil {
 		logger.WithError(err).Warn("alerts: failed to get targets for resolution")
@@ -119,7 +305,13 @@ func (n *NotificationRouter) NotifyResolved(ctx context.Context, rule *AlertRule
 	}
 
 	for _, target := range targets {
+		if err := CheckTargetType(ctx, rule.TenantID, target.TargetType); err != nil {
+			continue
+		}
 		if err := n.sendResolved(ctx, target, rule); err != nil {
+			if errors.Is(err, errEmailNotConfigured) {
+				continue
+			}
 			logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
 				WithError(err).Warn("alerts: failed to deliver resolution notification")
 		}
@@ -128,20 +320,22 @@ func (n *NotificationRouter) NotifyResolved(ctx context.Context, rule *AlertRule
 
 // SendTestNotification sends a test message to a single target.
 func (n *NotificationRouter) SendTestNotification(ctx context.Context, target *NotificationTargetRecord) error {
+	if err := CheckTargetType(ctx, target.TenantID, target.TargetType); err != nil {
+		return err
+	}
 	switch target.TargetType {
 	case "channel":
 		return n.sendViaChannel(ctx, target, channels.OutboundMessage{
-			Text: "Everstack Alert — Test Notification",
+			Text: "Everstack Alert: Test Notification",
 			Embeds: []channels.Embed{{
 				Color:       colorInfo,
 				Description: "🔔 *Test Notification*\n\nThis target is configured correctly and receiving alerts.",
 			}},
 		})
 	case "webhook":
-		return n.sendViaWebhook(ctx, target, "Everstack Alert — Test Notification: this target is working correctly.")
+		return n.sendViaWebhook(ctx, target, "Everstack Alert: Test Notification: this target is working correctly.")
 	case "email":
-		logger.Info("alerts: email notifications not yet implemented")
-		return nil
+		return n.sendEmail(ctx, target, &AlertRuleRecord{ID: target.ID, TenantID: target.TenantID, Name: target.Name, Severity: "info"}, "test", Details{})
 	default:
 		return fmt.Errorf("unknown target type: %s", target.TargetType)
 	}
@@ -156,8 +350,10 @@ func (n *NotificationRouter) sendFiring(ctx context.Context, target *Notificatio
 	case "webhook":
 		return n.sendViaWebhook(ctx, target, formatFiringPlaintext(rule, metricValue))
 	case "email":
-		logger.Info("alerts: email notifications not yet implemented")
-		return nil
+		return n.sendEmail(ctx, target, rule, "firing", Details{
+			Subject: fmt.Sprintf("The value of %s is %.2f, which %s the threshold of %.2f over %s.", strings.ReplaceAll(rule.Metric, "_", " "), metricValue, operatorVerb(rule.Operator), rule.Threshold, formatDuration(rule.DurationSeconds)),
+			Fields:  []DetailField{{Name: "Value", Value: fmt.Sprintf("%.2f", metricValue)}, {Name: "Threshold", Value: fmt.Sprintf("%.2f", rule.Threshold)}},
+		})
 	default:
 		return fmt.Errorf("unknown target type: %s", target.TargetType)
 	}
@@ -168,10 +364,9 @@ func (n *NotificationRouter) sendResolved(ctx context.Context, target *Notificat
 	case "channel":
 		return n.sendViaChannel(ctx, target, n.buildResolvedMessage(rule))
 	case "webhook":
-		return n.sendViaWebhook(ctx, target, fmt.Sprintf("Resolved: %s — the condition is no longer breaching the threshold.", rule.Name))
+		return n.sendViaWebhook(ctx, target, fmt.Sprintf("Resolved: %s: the condition is no longer breaching the threshold.", rule.Name))
 	case "email":
-		logger.Info("alerts: email notifications not yet implemented")
-		return nil
+		return n.sendEmail(ctx, target, rule, "resolved", Details{Subject: "The condition is no longer breaching the threshold."})
 	default:
 		return fmt.Errorf("unknown target type: %s", target.TargetType)
 	}
@@ -181,13 +376,13 @@ func (n *NotificationRouter) sendResolved(ctx context.Context, target *Notificat
 
 func (n *NotificationRouter) sendViaChannel(ctx context.Context, target *NotificationTargetRecord, msg channels.OutboundMessage) error {
 	if n.channelMgr == nil {
-		return fmt.Errorf("channel manager not available — channels service may not be initialized")
+		return fmt.Errorf("channel manager not available: channels service may not be initialized")
 	}
 	if !target.ChannelConfigID.Valid {
-		return fmt.Errorf("channel config ID not set on target %q (%s) — edit the target and select a channel integration", target.Name, target.ID)
+		return fmt.Errorf("channel config ID not set on target %q (%s): edit the target and select a channel integration", target.Name, target.ID)
 	}
 	if !target.PlatformChannelRef.Valid || target.PlatformChannelRef.String == "" {
-		return fmt.Errorf("platform channel/room not set on target %q — edit the target and select a channel", target.Name)
+		return fmt.Errorf("platform channel/room not set on target %q: edit the target and select a channel", target.Name)
 	}
 
 	logger.WithFields("target", target.Name, "channel_config_id", target.ChannelConfigID.String, "channel_ref", target.PlatformChannelRef.String).
@@ -196,7 +391,7 @@ func (n *NotificationRouter) sendViaChannel(ctx context.Context, target *Notific
 	err := n.channelMgr.SendRichNotification(ctx, target.ChannelConfigID.String, target.PlatformChannelRef.String, msg)
 	if err != nil {
 		logger.WithFields("target", target.Name, "channel_config_id", target.ChannelConfigID.String, "channel_ref", target.PlatformChannelRef.String).WithError(err).
-			Warn("alerts: failed to send channel notification — verify the bot has Send Messages permission in this channel")
+			Warn("alerts: failed to send channel notification: verify the bot has Send Messages permission in this channel")
 		return err
 	}
 	return nil
@@ -205,6 +400,12 @@ func (n *NotificationRouter) sendViaChannel(ctx context.Context, target *Notific
 // ── Webhook delivery ────────────────────────────────────────────────
 
 func (n *NotificationRouter) sendViaWebhook(ctx context.Context, target *NotificationTargetRecord, message string) error {
+	return n.sendWebhookPayload(ctx, target, message, nil)
+}
+
+// sendWebhookPayload posts {"text", "message"} plus, when details is set, a
+// "details" object with the same facts for receivers that parse them.
+func (n *NotificationRouter) sendWebhookPayload(ctx context.Context, target *NotificationTargetRecord, message string, details map[string]any) error {
 	if !target.WebhookURL.Valid {
 		return fmt.Errorf("webhook URL not set on target %s", target.ID)
 	}
@@ -218,10 +419,14 @@ func (n *NotificationRouter) sendViaWebhook(ctx context.Context, target *Notific
 		return httpclient.TenantEgressError(err)
 	}
 
-	payload, _ := json.Marshal(map[string]string{
+	body := map[string]any{
 		"text":    message,
 		"message": message,
-	})
+	}
+	if len(details) > 0 {
+		body["details"] = details
+	}
+	payload, _ := json.Marshal(body)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.WebhookURL.String, bytes.NewReader(payload))
 	if err != nil {
@@ -274,11 +479,11 @@ func (n *NotificationRouter) buildFiringMessage(rule *AlertRuleRecord, metricVal
 	// Title line
 	fmt.Fprintf(&b, "%s *Alert triggered: %s*\n\n", emoji, rule.Name)
 
-	// Metric sentence — factual, operator-focused
+	// Metric sentence: factual, operator-focused
 	fmt.Fprintf(&b, "The value of `%s` is *%.2f*, which %s the threshold of *%.2f* over *%s*.\n",
 		rule.Metric, metricValue, operatorVerb(rule.Operator), rule.Threshold, formatDuration(rule.DurationSeconds))
 
-	// Tags line — compact key:value pairs from filters + severity + category
+	// Tags line: compact key:value pairs from filters + severity + category
 	if tags := buildTags(rule); tags != "" {
 		fmt.Fprintf(&b, "\n%s", tags)
 	}
@@ -368,7 +573,7 @@ func operatorVerb(op string) string {
 // formatFiringPlaintext returns a plain-text fallback for webhooks.
 func formatFiringPlaintext(rule *AlertRuleRecord, metricValue float64) string {
 	return fmt.Sprintf(
-		"Alert triggered: %s — %s is %.2f, which %s the threshold of %.2f over %s [severity:%s category:%s]",
+		"Alert triggered: %s: %s is %.2f, which %s the threshold of %.2f over %s [severity:%s category:%s]",
 		rule.Name, rule.Metric, metricValue, operatorVerb(rule.Operator), rule.Threshold,
 		formatDuration(rule.DurationSeconds), rule.Severity, rule.Category,
 	)

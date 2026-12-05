@@ -1,3 +1,4 @@
+import { showAlertPlanError } from '@/lib/alert-plan-error'
 import { useState, useCallback, useEffect } from 'react'
 import { useSearch } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
@@ -135,7 +136,7 @@ function targetTypeLabel(t: number): string {
 
 // ─── Target Multi-Select ────────────────────────────────────────────
 
-function TargetMultiSelect({
+export function TargetMultiSelect({
     targets,
     selected,
     onChange,
@@ -317,7 +318,8 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                 toast.success('Alert rule created successfully')
             }
             handleClose()
-        } catch {
+        } catch (error) {
+            if (showAlertPlanError(error, 'rule')) return
             toast.error(mode === 'edit' ? 'Failed to update alert rule' : 'Failed to create alert rule')
         }
     }
@@ -646,7 +648,8 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                 toast.success('Notification target created successfully')
             }
             handleClose()
-        } catch {
+        } catch (error) {
+            if (mode !== 'edit' && showAlertPlanError(error, 'target')) return
             toast.error(mode === 'edit' ? 'Failed to update notification target' : 'Failed to create notification target')
         }
     }

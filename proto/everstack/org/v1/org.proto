@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package everstack.org.v1;
 
+import "everstack/datapolicy/v1/data_policy.proto";
+import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1;org";
@@ -147,6 +149,34 @@ message UpdateOrganizationIdentityPolicyRequest {
 
 message UpdateOrganizationIdentityPolicyResponse {
   OrganizationIdentityPolicy policy = 1;
+}
+
+message GetOrganizationDataPolicyRequest {
+  string organization_id = 1;
+}
+
+message GetOrganizationDataPolicyResponse {
+  // The organization's own policy. Every instance of the organization
+  // inherits it and can only tighten it.
+  everstack.datapolicy.v1.DataPolicy policy = 1;
+  // True when the caller may change the policy (organization owners only).
+  bool can_manage = 2;
+}
+
+message UpdateOrganizationDataPolicyRequest {
+  string organization_id = 1;
+  // Only the parts named in update_mask are read.
+  everstack.datapolicy.v1.DataPolicy policy = 2;
+  // Required. Supported paths: "gateway_storage".
+  google.protobuf.FieldMask update_mask = 3;
+  // Version from GetOrganizationDataPolicy (0 if never set). A stale version
+  // is refused with ABORTED.
+  int64 expected_version = 4;
+}
+
+message UpdateOrganizationDataPolicyResponse {
+  everstack.datapolicy.v1.DataPolicy policy = 1;
+  bool can_manage = 2;
 }
 
 enum OrganizationAccessDecision {

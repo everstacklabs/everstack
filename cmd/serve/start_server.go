@@ -72,5 +72,5 @@ func startGatewayServer(ctx context.Context, config *validator.Config, configPat
 		}
 		close(server)
 	}
-	return listenAndServe(ctx, router, uint16(config.Server.Config.Port), uint16(config.Server.Config.ExternalPort), tlsConfig, shutdown, runtime.managedStorageDefaults)
+	return listenAndServe(ctx, router, uint16(config.Server.Config.Port), uint16(config.Server.Config.ExternalPort), tlsConfig, shutdown, runtime.managedStorageDefaults, runtime.entryPolicyDB)
 }

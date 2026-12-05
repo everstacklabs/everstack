@@ -12,11 +12,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/jmoiron/sqlx"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/time/rate"
-
-	"github.com/everstacklabs/everstack/internal/lib/logger"
-	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
 // ProxyConfig holds configuration for the SSH proxy server.
@@ -25,6 +27,7 @@ type ProxyConfig struct {
 	HostKeySigner         ssh.Signer
 	KeyStore              *KeyStore
 	SandboxManager        *sandbox.SandboxManager
+	AuthorizationDB       *sqlx.DB // nil on standalone self-hosted
 	MaxSessionsPerSandbox int
 	ConnRatePerIP         int // connections per minute per IP
 }
@@ -598,6 +601,9 @@ func (p *Proxy) authorizePublicKeySandbox(
 	scope sandbox.TenantInstanceScope,
 	inst *sandbox.Instance,
 ) (*ssh.Permissions, error) {
+	if retention.Enabled(contextkeys.WithTenantID(ctx, sshKey.TenantID)) {
+		return nil, retention.ErrContentPersistence
+	}
 	if paused, ok := p.pausedTenant(ctx, sshKey.TenantID); ok {
 		p.logSSHAudit("ssh_key_auth_denied",
 			"user", idOrName,
@@ -641,6 +647,11 @@ func (p *Proxy) authorizePublicKeySandbox(
 		return nil, fmt.Errorf("auth failed")
 	}
 
+	// API-key principals have a separate grant model. Their historical
+	// hash-derived aliases and stable IDs are not human user identities.
+	if !p.config.KeyStore.AllowsEntry(ctx, p.config.AuthorizationDB, sshKey.UserID, tenantID, "ssh_user_key") {
+		return nil, fmt.Errorf("auth failed")
+	}
 	go p.config.KeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
 	p.logSSHAudit("ssh_key_auth_succeeded",
 		"user", idOrName,
@@ -725,6 +736,11 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 		return nil, errInstancePaused
 	}
 
+	policyCtx := contextkeys.WithTenantID(ctx, scope.TenantID)
+	policyCtx = contextkeys.WithRequestInstanceScope(policyCtx, contextkeys.RequestInstanceScope{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID})
+	if retention.Enabled(policyCtx) {
+		return nil, retention.ErrContentPersistence
+	}
 	inst, lookupErr := p.lookupSandboxByIdentifierInScope(ctx, token.SandboxID, scope.TenantInstance())
 	if lookupErr != nil || inst == nil {
 		p.logSSHAudit("ssh_token_auth_failed",
@@ -769,6 +785,15 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 		return nil, fmt.Errorf("auth failed")
 	}
 
+	// Resolve the organization from the server's instance row, never from the
+	// token's organization field. Recheck the human creator at every use.
+	entryInstanceID := inst.InstanceID
+	if entryInstanceID == "" {
+		entryInstanceID = inst.Config.TenantID
+	}
+	if !p.config.KeyStore.AllowsEntry(ctx, p.config.AuthorizationDB, token.CreatedBy, entryInstanceID, "ssh_temporary_token") {
+		return nil, fmt.Errorf("auth failed")
+	}
 	remoteIP, _, _ := net.SplitHostPort(connMeta.RemoteAddr().String())
 	go p.config.KeyStore.TouchSandboxSSHToken(context.Background(), token.ID, remoteIP)
 	p.logSSHAudit("ssh_token_auth_succeeded",

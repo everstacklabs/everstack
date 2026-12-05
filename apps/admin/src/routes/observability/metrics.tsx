@@ -52,6 +52,7 @@ function isRequestKind(value: string): value is RequestKind {
   return (REQUEST_KINDS as readonly string[]).includes(value)
 }
 import { ui } from '@everstack/ui'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const { Tabs, TabsList, TabsTrigger } = ui
 
@@ -379,8 +380,8 @@ function MetricsDashboardPageContent() {
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
-      <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-2">
-        <div className="flex items-center justify-between gap-3">
+        <PageToolbar>
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Tabs
               // No tab is selected while a dashboard is open, so clicking the
@@ -413,6 +414,8 @@ function MetricsDashboardPageContent() {
           </div>
           {renderToolbar('controls')}
         </div>
+        </PageToolbar>
+        <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-4 py-2">
 
         <div className="flex items-center justify-between gap-3">
           {renderToolbar('filters')}

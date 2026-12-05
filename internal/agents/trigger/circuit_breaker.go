@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -11,6 +12,10 @@ const (
 	// circuitResetPeriod is how long the circuit stays open before transitioning to half-open.
 	circuitResetPeriod = 5 * time.Minute
 )
+
+// ErrCircuitNotOpen means another caller already moved the circuit to
+// half-open (or closed it), so this caller must not probe.
+var ErrCircuitNotOpen = errors.New("trigger circuit is no longer open")
 
 // CircuitBreaker manages the circuit breaker state for a trigger.
 type CircuitBreaker struct {

@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"os"
 	"path/filepath"
 
@@ -321,4 +322,13 @@ func (s *KeyStore) ListAccessBySandbox(ctx context.Context, sandboxID, tenantID 
 		return nil, fmt.Errorf("failed to list access grants: %w", err)
 	}
 	return grants, nil
+}
+
+// AllowsEntry rechecks a stored human principal after the existing key/token
+// credential and sandbox scope checks. API-key principals keep their grants.
+func (s *KeyStore) AllowsEntry(ctx context.Context, platformDB *sqlx.DB, userID, instanceID, path string) bool {
+	if !entryaccess.HumanPrincipal(userID) || (platformDB == nil && !entryaccess.Managed(ctx)) {
+		return true
+	}
+	return entryaccess.AllowedStoredUser(ctx, platformDB, s.db, userID, entryaccess.Target{InstanceID: instanceID}, path)
 }
