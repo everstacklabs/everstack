@@ -51,7 +51,7 @@ var (
 		Help:      "Refreshes of the list of organizations that enforce role permissions, by result (ok, error).",
 	}, []string{"result"})
 	// 0 until the first successful read on this gateway. While it is 0 an
-	// enforcing organization can still run at the floor on a cold cache.
+	// organization needs a successful individual lookup before shadow access.
 	enforcingLoaded = promauto.NewGauge(prometheus.GaugeOpts{
 		Namespace: "everstack",
 		Subsystem: "gateway",

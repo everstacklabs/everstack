@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/google/uuid"
@@ -50,6 +51,7 @@ func TestGatewayCookieEntryExclusion(t *testing.T) {
 			}
 			defer platform.Close()
 			policyDB := sqlx.NewDb(platform, "sqlmock")
+			entryaccesstest.StartGateway(policyDB, policy)
 			m.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("cookie").WillReturnRows(sessionlivetest.LegacyRows("22222222-2222-2222-2222-222222222222", time.Now().Add(time.Hour)))
 			m.ExpectQuery(`SELECT[\s\S]*tc\.instance_id::text[\s\S]*FROM everstack\.tenant_config AS tc`).WithArgs("prod-a1b2c3").WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).AddRow("instance", "11111111-1111-1111-1111-111111111111", "acme"))
 			m.ExpectQuery(`SELECT COALESCE\(role, ''\) FROM everstack\.organization_members`).WithArgs("22222222-2222-2222-2222-222222222222", "11111111-1111-1111-1111-111111111111").WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("member"))

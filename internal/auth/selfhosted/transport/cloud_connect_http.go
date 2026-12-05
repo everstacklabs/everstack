@@ -162,6 +162,10 @@ func (h *SelfHostedAuthHandler) handleTokenExchange(w http.ResponseWriter, r *ht
 		WorkspaceID: workspaceID, WorkspaceSlug: workspaceSlug, InstanceURL: instanceURL,
 	})
 	if err != nil {
+		if errors.Is(err, errCloudSignInUnavailable) {
+			http.Error(w, "Access verification unavailable. Please retry sign-in.", http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, service.ErrNoOrganization) {
 			http.Redirect(w, r, "/login?error=no_organization", http.StatusFound)
 			return
@@ -540,6 +544,10 @@ func (h *SelfHostedAuthHandler) handleCloudCallback(w http.ResponseWriter, r *ht
 		OrgID: exch.OrganizationID, OrgSlug: exch.OrganizationSlug, OrgRole: exch.OrganizationRole,
 	})
 	if err != nil {
+		if errors.Is(err, errCloudSignInUnavailable) {
+			http.Error(w, "Access verification unavailable. Please retry sign-in.", http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, service.ErrNoOrganization) {
 			http.Redirect(w, r, "/login?error=no_organization", http.StatusFound)
 			return
