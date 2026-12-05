@@ -12,7 +12,12 @@ const newSandboxSearchSchema = z.object({
     // The full form: custom image, git repository, environment variables and
     // host rules. Without it, New sandbox opens the same start line as the
     // empty list, which creates nothing until Start.
-    advanced: z.boolean().optional(),
+    // The app's parseSearch hands every value over as a string, so "true"
+    // from the address bar has to count as well as a boolean from a Link.
+    advanced: z
+        .union([z.boolean(), z.enum(['true', 'false'])])
+        .optional()
+        .transform((value) => value === true || value === 'true'),
 })
 
 export const Route = createFileRoute('/deployments/sandboxes/new')({

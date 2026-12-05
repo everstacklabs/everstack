@@ -175,26 +175,30 @@ export function SandboxesList({
         const phase = sandboxPhase(inst)
         const quiet = listBucket(phase) === 'stopped' || phase === 'deleted'
         return (
-          <div className="flex min-w-0 flex-col gap-px py-1">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <Link
-                to="/deployments/sandboxes/$sandboxId"
-                params={{ sandboxId: inst.id }}
-                onClick={(event) => event.stopPropagation()}
-                className={cn(
-                  'truncate rounded-sm font-mono text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-                  quiet ? 'text-brand-main-300' : 'text-brand-main-50',
-                )}
-                {...replayMask}
-              >
-                {sandboxTitle(inst)}
-              </Link>
-              {inst.name && inst.shortCode && (
-                <span className="shrink-0 font-mono text-xs text-brand-main-450" {...replayMask}>{inst.shortCode}</span>
+          // One line in every state, so every row is the same height. An
+          // error's sentence sits after the name and truncates with it.
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Link
+              to="/deployments/sandboxes/$sandboxId"
+              params={{ sandboxId: inst.id }}
+              onClick={(event) => event.stopPropagation()}
+              className={cn(
+                'truncate rounded-sm font-mono text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+                quiet ? 'text-brand-main-300' : 'text-brand-main-50',
               )}
-              {inst.agentId && <AgentChip agentId={inst.agentId} />}
-            </div>
-            {phase === 'error' && <span className="truncate text-sm text-danger">{errorSentence(inst.errorReason)}</span>}
+              {...replayMask}
+            >
+              {sandboxTitle(inst)}
+            </Link>
+            {inst.name && inst.shortCode && (
+              <span className="shrink-0 font-mono text-xs text-brand-main-450" {...replayMask}>{inst.shortCode}</span>
+            )}
+            {inst.agentId && <AgentChip agentId={inst.agentId} />}
+            {phase === 'error' && (
+              <span title={errorSentence(inst.errorReason)} className="min-w-0 truncate text-sm text-danger">
+                {errorSentence(inst.errorReason)}
+              </span>
+            )}
           </div>
         )
       },
