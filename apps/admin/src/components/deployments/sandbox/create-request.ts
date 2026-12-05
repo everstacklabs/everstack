@@ -330,12 +330,14 @@ export function chooseNetwork(form: CreateForm, choice: NetworkChoice): CreateFo
 }
 
 /**
- * Where an allow-listed network came from, for its row and its choice. Says
- * that the list stays behind: the copy is on the mode, without the hosts.
+ * Where an allow-listed network came from. The row has room for where; the
+ * choice in the popover (`full`) also says that the list stays behind: the
+ * copy is on the mode, without the hosts.
  */
-export function keptWhitelistWords(form: Pick<CreateForm, 'keptWhitelist'>, sourceName?: string): string {
+export function keptWhitelistWords(form: Pick<CreateForm, 'keptWhitelist'>, sourceName?: string, full = false): string {
   if (!form.keptWhitelist) return 'set by the image'
-  return `kept from ${sourceName || 'the sandbox you are copying'}; its host list is not copied`
+  const from = `kept from ${sourceName || 'the sandbox you are copying'}`
+  return full ? `${from}; its host list is not copied` : from
 }
 
 /** The form with its private ranges replaced, while on no internet. */

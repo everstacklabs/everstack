@@ -240,12 +240,14 @@ describe('SandboxCreatePage', () => {
     }
     render(<SandboxCreatePage recreateFromSandboxId="sbx_keen" />)
     expect(screen.getByText('Allow-listed hosts')).toBeTruthy()
-    expect(screen.getByText('kept from keen-owl; its host list is not copied')).toBeTruthy()
+    // The row says where it came from, short enough to read in one line.
+    expect(screen.getByText('kept from keen-owl')).toBeTruthy()
     expect(code().textContent).toContain('--network-mode whitelist')
     expect(document.body.textContent).not.toContain('api.example.com')
 
     open('Change network')
     const kept = screen.getByRole('radio', { name: /Allow-listed hosts/ })
+    expect(kept.textContent).toContain('kept from keen-owl; its host list is not copied')
     expect(kept.getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByRole('textbox', { name: /host/i })).toBeNull()
     fireEvent.click(screen.getByRole('radio', { name: /No internet/ }))

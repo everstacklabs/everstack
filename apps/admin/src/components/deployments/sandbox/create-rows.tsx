@@ -337,7 +337,7 @@ export function NetworkBody({ form, onChange, sourceName }: BodyProps & { source
           on={choice === 'whitelist'}
           onSelect={() => onChange(chooseNetwork(form, 'whitelist'))}
           title="Allow-listed hosts"
-          detail={keptWhitelistWords(form, sourceName)}
+          detail={keptWhitelistWords(form, sourceName, true)}
         />
       )}
       <Choice

@@ -208,8 +208,9 @@ describe('the network', () => {
   })
 
   it('says where an allow-listed network came from, and that the list stays behind', () => {
-    expect(keptWhitelistWords({ keptWhitelist: true }, 'keen-owl')).toBe('kept from keen-owl; its host list is not copied')
-    expect(keptWhitelistWords({ keptWhitelist: true })).toBe('kept from the sandbox you are copying; its host list is not copied')
+    expect(keptWhitelistWords({ keptWhitelist: true }, 'keen-owl')).toBe('kept from keen-owl')
+    expect(keptWhitelistWords({ keptWhitelist: true }, 'keen-owl', true)).toBe('kept from keen-owl; its host list is not copied')
+    expect(keptWhitelistWords({ keptWhitelist: true }, undefined, true)).toBe('kept from the sandbox you are copying; its host list is not copied')
     expect(keptWhitelistWords({ keptWhitelist: false })).toBe('set by the image')
   })
 
