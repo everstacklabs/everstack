@@ -1,3 +1,4 @@
+import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
 import { useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
@@ -37,7 +38,6 @@ const {
   SheetTitle,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
 } = ui
 
@@ -229,14 +229,14 @@ function PopulateButton() {
 
           <SheetBody className={evaluationSheetBodyClass}>
             <Tabs value={tab} onValueChange={setTab}>
-              <TabsList className="grid h-9 w-full grid-cols-2 rounded border border-brand-main-700 bg-brand-main-900 p-0.5 light:border-brand-main-200 light:bg-white">
+              <SlidingTabsList className="grid h-9 w-full grid-cols-2 rounded p-0.5">
                 <TabsTrigger value="traces" className="text-xs">
                   From Traces
                 </TabsTrigger>
                 <TabsTrigger value="dataset" className="text-xs">
                   From Dataset
                 </TabsTrigger>
-              </TabsList>
+              </SlidingTabsList>
 
               <TabsContent value="traces" className="mt-5 space-y-5">
                 <EvaluationField label="Model">

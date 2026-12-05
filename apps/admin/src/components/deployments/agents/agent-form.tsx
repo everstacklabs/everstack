@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
   X,
@@ -81,7 +82,6 @@ const {
   SelectLabel,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
   Popover,
   PopoverTrigger,

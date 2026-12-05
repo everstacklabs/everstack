@@ -2,6 +2,8 @@
 @import '@everstack/tailwind-config';
 @import '@everstack/tailwind-config/console-look.css';
 @import 'tw-animate-css';
+/* The shared row parts use console-look utilities this app builds. */
+@source '../../../../packages/ui/src/components/rows';
 /* Shared pages live in admin-core; Tailwind only auto-scans this app. */
 @source '../../../../packages/admin-core/src';
 @plugin '@tailwindcss/typography';

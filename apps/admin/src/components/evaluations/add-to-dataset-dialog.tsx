@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
@@ -26,7 +27,6 @@ const {
   SelectTrigger,
   SelectValue,
   Tabs,
-  TabsList,
   TabsTrigger,
   Sheet,
   SheetBody,
@@ -289,20 +289,20 @@ export function AddToDatasetDialog({
           {/* Mode: plain row vs nested scorer input */}
           <div className="space-y-2">
             <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)}>
-              <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
+              <SlidingTabsList className={`${SEGMENTED_LIST_CLASS} grid w-full grid-cols-2`}>
                 <TabsTrigger
                   value="row"
-                  className="py-1 text-brand-secondary-100 transition-colors hover:text-white data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 light:hover:text-brand-main-50"
+                  className="py-1 transition-colors"
                 >
                   Dataset row
                 </TabsTrigger>
                 <TabsTrigger
                   value="scorer"
-                  className="py-1 text-brand-secondary-100 transition-colors hover:text-white data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 light:hover:text-brand-main-50"
+                  className="py-1 transition-colors"
                 >
                   As scorer input
                 </TabsTrigger>
-              </TabsList>
+              </SlidingTabsList>
             </Tabs>
             {mode === 'scorer' && (
               <p className="text-[11px] leading-relaxed text-white/45 light:text-black/45">

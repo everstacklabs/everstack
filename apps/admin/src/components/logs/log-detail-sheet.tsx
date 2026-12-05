@@ -5,6 +5,7 @@
  * and the identifiers. Responses render as markdown, with the raw text a
  * toggle away. ↑/↓ or J/K step through the list.
  */
+import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import dayjs from 'dayjs'
@@ -167,6 +168,7 @@ function Message({
 	tone?: 'partial'
 }) {
 	const [raw, setRaw] = useState(false)
+	const formatRef = useRef<HTMLSpanElement>(null)
 	const rendered = markdown && !raw
 	return (
 		<div className={BOX}>
@@ -180,7 +182,8 @@ function Message({
 				{meta && <span className='text-brand-main-450'>· {meta}</span>}
 				<span className='ml-auto flex items-center gap-1'>
 					{markdown && (
-						<span role='group' aria-label='Format' className='inline-flex rounded-md bg-[var(--es-control-bg)] p-0.5 text-[11.5px]'>
+						<span ref={formatRef} role='group' aria-label='Format' className='relative inline-flex rounded-md bg-[var(--es-control-bg)] p-0.5 text-[11.5px]'>
+							<SlidingMark rowRef={formatRef} watch={raw} variant='pill' className='rounded bg-[var(--es-press)]' />
 							{(['Rendered', 'Raw'] as const).map((m) => {
 								const on = (m === 'Raw') === raw
 								return (
@@ -188,10 +191,11 @@ function Message({
 										key={m}
 										type='button'
 										aria-pressed={on}
+										data-tab-on={on || undefined}
 										onClick={() => setRaw(m === 'Raw')}
 										className={cn(
-											'rounded px-1.5 py-px transition-colors',
-											on ? 'bg-[var(--es-press)] text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-50',
+											'relative rounded px-1.5 py-px transition-colors',
+											on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-50',
 										)}
 									>
 										{m}

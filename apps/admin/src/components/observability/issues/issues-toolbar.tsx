@@ -1,26 +1,25 @@
 /**
  * The Issues controls. View controls (refresh, time range, Connect SDK, copy
  * link) sit at the right end of the product tabs, as on Logs and Traces. The
- * list's own controls sit in its header: search, one filter button, the
- * status tabs and the sort.
+ * list's own controls are the page's toolbar row: the status tabs as its
+ * views, then search, the one Filter button and the sort. Set filters show
+ * as chips under the row.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import dayjs from 'dayjs'
 import { ui } from '@everstack/ui'
-import { ArrowDown, Check, ChevronDown, Link as LinkIcon, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowDownWideNarrow, Check, ChevronDown, Link as LinkIcon, RefreshCw, Search, X } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { RANGE_PRESETS, type RangeKey, type RangePreset } from '@/components/observability/metrics/time-window'
-import { QUIET_ICON_BUTTON } from '@/components/traces/saved-views'
+import { QUIET_BUTTON, QUIET_ICON_BUTTON, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { categoryLabel } from '@/components/observability/issue-status-badge'
 import { IssueConnectSheet } from '@/components/observability/issue-connect-sheet'
 import {
   ASSIGNEE_ME,
   ASSIGNEE_UNASSIGNED,
   CATEGORY_KEYS,
-  CLEARED_FILTERS,
   SORT_KEYS,
   SORT_LABELS,
-  SORT_SHORT_LABELS,
   STATUS_TABS,
   STATUS_TAB_LABELS,
   formatTotal,
@@ -32,7 +31,7 @@ import {
   type StatusCounts,
   type StatusTab,
 } from './model'
-import { QUIET_LINK, TextTabs } from './pane-ui'
+import { TextTabs } from './pane-ui'
 import { shortcutBlocked } from './shortcuts'
 
 const {
@@ -45,11 +44,6 @@ const {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Tooltip,
 } = ui
 
@@ -211,7 +205,7 @@ export function IssuesSearchInput({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   return (
-    <div className="group flex h-8 items-center gap-2 rounded-md pr-1 pl-2.5 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)]">
+    <div className="group flex h-7 w-56 min-w-0 items-center gap-2 rounded-md pr-1 pl-2 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)] max-md:flex-1">
       <Search className="size-3.5 shrink-0" aria-hidden />
       <input
         ref={input}
@@ -246,30 +240,21 @@ export function IssuesSearchInput({
   )
 }
 
-/**
- * Status as quiet text tabs. The open tab always shows its count. With room
- * (the full-width list) every tab shows its own; beside an open issue only
- * the open tab is counted, so the row fits the column.
- */
+/** Status as the page's views, each with its count. */
 export function IssuesStatusTabs({
   status,
   counts,
   truncated,
-  allCounts,
   onChange,
 }: {
   status: StatusTab
   counts?: StatusCounts
   truncated: boolean
-  /** Show every tab's count, not only the open one's. */
-  allCounts?: boolean
   onChange: (status: StatusTab) => void
 }) {
   return (
     <TextTabs
       label="Status"
-      className={cn('min-w-0 overflow-x-auto scrollbar-hide', !allCounts && 'gap-0')}
-      tabClassName={cn('h-[26px] text-[12.5px] focus-visible:ring-inset', !allCounts && 'px-1.5')}
       value={status}
       onChange={onChange}
       tabs={STATUS_TABS.map((tab) => ({
@@ -277,7 +262,7 @@ export function IssuesStatusTabs({
         label: (
           <>
             {STATUS_TAB_LABELS[tab]}
-            {!!counts && (allCounts || tab === status) && (
+            {!!counts && (
               <span className={cn('font-mono text-[11px]', tab === status ? 'text-brand-main-200' : 'text-brand-main-450')}>
                 {formatTotal(statusTabCount(counts, tab), truncated)}
               </span>
@@ -289,18 +274,14 @@ export function IssuesStatusTabs({
   )
 }
 
-/** The list order. Its label heads the number column it sits above. */
+/** The list order, as a quiet control in the toolbar row. */
 export function IssuesSortMenu({ value, onChange }: { value: SortKey; onChange: (sort: SortKey) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label="Sort issues"
-          className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-md pr-1.5 pl-2 text-xs text-brand-main-450 outline-none transition-colors hover:text-brand-main-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:text-brand-main-50"
-        >
-          {SORT_SHORT_LABELS[value]}
-          <ArrowDown className="size-3" aria-hidden />
+        <button type="button" aria-label="Sort issues" className={QUIET_BUTTON}>
+          <ArrowDownWideNarrow aria-hidden />
+          {SORT_LABELS[value]}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-40">
@@ -322,58 +303,14 @@ const CATEGORY_OPTIONS = Object.keys(CATEGORY_KEYS) as CategoryKey[]
 
 export type IssueFilterSearch = Pick<IssuesContext, 'category' | 'provider' | 'env' | 'assignee' | 'label' | 'signal'>
 
-/** How many of the menu's filters are set. Search is not one of them. */
-export function activeFilterCount(s: IssueFilterSearch): number {
-  return [s.signal, s.category, s.provider, s.env, s.assignee, s.label].filter(Boolean).length
-}
-
-/** A ghost select trigger: the value as text, a face only on hover and focus. */
-const GHOST_SELECT =
-  // The shared trigger is a bordered field; important overrides strip it to text.
-  '-ml-2 !h-[29px] w-[calc(100%+0.5rem)] min-w-0 rounded-md !border-0 !bg-transparent px-2 text-[13px] !shadow-none transition-colors hover:!bg-[var(--es-hover)] focus-visible:!bg-[var(--es-hover)] data-[state=open]:!bg-[var(--es-hover)] [&>div]:min-w-0 [&>div]:justify-start [&>div]:gap-1.5 [&_[data-slot=select-value]]:truncate [&_svg]:!size-3 [&_svg]:opacity-0 hover:[&_svg]:opacity-60 focus-visible:[&_svg]:opacity-60 data-[state=open]:[&_svg]:opacity-60'
-
-/** One filter as a label and its value, set like a row of the pane's Details. */
-function FilterRow({
-  label,
-  value,
-  anyLabel,
-  options,
-  optionLabel = (v) => v,
-  onChange,
-}: {
-  label: string
-  value: string | undefined
-  anyLabel: string
-  options: readonly string[]
-  optionLabel?: (value: string) => string
-  onChange: (value: string | undefined) => void
-}) {
-  return (
-    <>
-      <span className="text-[13px] leading-[29px] text-brand-main-450">{label}</span>
-      <Select value={value ?? 'all'} onValueChange={(v) => onChange(v === 'all' ? undefined : v)}>
-        <SelectTrigger aria-label={label} className={cn(GHOST_SELECT, value ? 'text-brand-main-50' : 'text-brand-main-400')}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">{anyLabel}</SelectItem>
-          {options.map((opt) => (
-            <SelectItem key={opt} value={opt}>
-              {optionLabel(opt)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </>
-  )
-}
-
 /**
- * Signal, category, provider, environment, assignee and label: one value
- * per dimension. Environment and provider options come from the window's
- * issues; labels from the workspace.
+ * Signal, category, provider, environment, assignee and label as the
+ * shared Filter menu's dimensions: one value each. Environment and provider
+ * options come from the window's issues, labels from the workspace; a value
+ * set by a link but not seen in this window stays listed, so its chip reads
+ * and clears.
  */
-export function IssuesFilters({
+export function issueFilterDimensions({
   search,
   environments,
   providers,
@@ -390,116 +327,72 @@ export function IssuesFilters({
   labels?: readonly string[]
   /** "Assigned to me" needs the signed-in user's email. */
   canFilterMine: boolean
-  /** How many issues in the window are new or spiking, shown beside the option. */
+  /** How many issues in the window are new or spiking. */
   summary?: { new: number; spiking: number }
   /** Spikes need a full previous window; without one the option says so. */
   spikesKnown: boolean
   onChange: (patch: Partial<IssuesContext>) => void
-}) {
-  // A value set by a link but not seen in this window stays selectable, so
-  // the field still reads it and can be cleared.
+}): FilterDimension[] {
   const withCurrent = (opts: readonly string[], current?: string) =>
     current && !opts.includes(current) ? [current, ...opts] : opts
+  const plainOptions = (opts: readonly string[]) => opts.map((value) => ({ value, label: value }))
   const assigneeOptions = [
-    ...(canFilterMine || search.assignee === ASSIGNEE_ME ? [ASSIGNEE_ME] : []),
-    ASSIGNEE_UNASSIGNED,
-    ...(search.assignee && search.assignee !== ASSIGNEE_ME && search.assignee !== ASSIGNEE_UNASSIGNED ? [search.assignee] : []),
+    ...(canFilterMine || search.assignee === ASSIGNEE_ME ? [{ value: ASSIGNEE_ME, label: 'Assigned to me' }] : []),
+    { value: ASSIGNEE_UNASSIGNED, label: 'Unassigned' },
+    ...(search.assignee && search.assignee !== ASSIGNEE_ME && search.assignee !== ASSIGNEE_UNASSIGNED
+      ? [{ value: search.assignee, label: search.assignee }]
+      : []),
   ]
-  const signalLabel = (v: string) => {
-    if (v === 'new') return summary ? `New (${summary.new.toLocaleString('en-US')})` : 'New'
-    if (!spikesKnown) return 'Spiking (no earlier window to compare)'
-    return summary ? `Spiking (${summary.spiking.toLocaleString('en-US')})` : 'Spiking'
-  }
-  return (
-    <div className="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5">
-      <FilterRow
-        label="Signal"
-        value={search.signal}
-        anyLabel="Any signal"
-        options={['new', 'spiking']}
-        optionLabel={signalLabel}
-        onChange={(v) => onChange({ signal: v as SignalKey | undefined })}
-      />
-      <FilterRow
-        label="Category"
-        value={search.category}
-        anyLabel="Any category"
-        options={CATEGORY_OPTIONS}
-        optionLabel={(k) => categoryLabel(CATEGORY_KEYS[k as CategoryKey])}
-        onChange={(v) => onChange({ category: v as CategoryKey | undefined })}
-      />
-      <FilterRow
-        label="Provider"
-        value={search.provider}
-        anyLabel="Any provider"
-        options={withCurrent(providers, search.provider)}
-        onChange={(v) => onChange({ provider: v })}
-      />
-      {(environments.length > 0 || search.env) && (
-        <FilterRow
-          label="Environment"
-          value={search.env}
-          anyLabel="Any environment"
-          options={withCurrent(environments, search.env)}
-          onChange={(v) => onChange({ env: v })}
-        />
-      )}
-      <FilterRow
-        label="Assignee"
-        value={search.assignee}
-        anyLabel="Anyone"
-        options={assigneeOptions}
-        optionLabel={(v) => (v === ASSIGNEE_ME ? 'Assigned to me' : v === ASSIGNEE_UNASSIGNED ? 'Unassigned' : v)}
-        onChange={(v) => onChange({ assignee: v })}
-      />
-      {(labels.length > 0 || search.label) && (
-        <FilterRow
-          label="Label"
-          value={search.label}
-          anyLabel="Any label"
-          options={withCurrent(labels, search.label)}
-          onChange={(v) => onChange({ label: v })}
-        />
-      )}
-    </div>
-  )
-}
-
-/** The one filter button of the list header, and the menu behind it. */
-export function IssuesFilterMenu({
-  search,
-  onChange,
-  ...filters
-}: Omit<Parameters<typeof IssuesFilters>[0], 'search'> & { search: IssueFilterSearch & Pick<IssuesContext, 'q'> }) {
-  const count = activeFilterCount(search)
-  return (
-    <Popover>
-      <Tooltip content={count > 0 ? `Filters (${count} on)` : 'Filter'}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            aria-label="Filter issues"
-            className={
-              count > 0
-                ? 'inline-flex h-[26px] shrink-0 items-center gap-1 rounded-md bg-[var(--es-press)] px-1.5 text-brand-main-50 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
-                : cn(QUIET_ICON_BUTTON, 'size-[26px]')
-            }
-          >
-            <SlidersHorizontal className="size-3.5" />
-            {count > 0 && <span className="font-mono text-[11px]">{count}</span>}
-          </button>
-        </PopoverTrigger>
-      </Tooltip>
-      <PopoverContent align="end" sideOffset={8} aria-label="Filters" className="w-[300px] px-4 py-2.5">
-        <IssuesFilters search={search} onChange={onChange} {...filters} />
-        {(count > 0 || !!search.q) && (
-          <div className="mt-1.5 pt-1 pb-0.5">
-            <button type="button" className={QUIET_LINK} onClick={() => onChange(CLEARED_FILTERS)}>
-              {search.q ? 'Clear filters and search' : 'Clear filters'}
-            </button>
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
-  )
+  const dimensions: FilterDimension[] = [
+    {
+      key: 'signal',
+      label: 'Signal',
+      value: search.signal,
+      options: [
+        { value: 'new', label: 'New', count: summary?.new },
+        spikesKnown
+          ? { value: 'spiking', label: 'Spiking', count: summary?.spiking }
+          : { value: 'spiking', label: 'Spiking (no earlier window to compare)' },
+      ],
+      onChange: (v) => onChange({ signal: v as SignalKey | undefined }),
+    },
+    {
+      key: 'category',
+      label: 'Category',
+      value: search.category,
+      options: CATEGORY_OPTIONS.map((k) => ({ value: k, label: categoryLabel(CATEGORY_KEYS[k]) })),
+      onChange: (v) => onChange({ category: v as CategoryKey | undefined }),
+    },
+    {
+      key: 'provider',
+      label: 'Provider',
+      value: search.provider,
+      options: plainOptions(withCurrent(providers, search.provider)),
+      onChange: (v) => onChange({ provider: v }),
+    },
+  ]
+  if (environments.length > 0 || search.env)
+    dimensions.push({
+      key: 'env',
+      label: 'Environment',
+      value: search.env,
+      options: plainOptions(withCurrent(environments, search.env)),
+      onChange: (v) => onChange({ env: v }),
+    })
+  dimensions.push({
+    key: 'assignee',
+    label: 'Assignee',
+    value: search.assignee,
+    options: assigneeOptions,
+    onChange: (v) => onChange({ assignee: v }),
+  })
+  if (labels.length > 0 || search.label)
+    dimensions.push({
+      key: 'label',
+      label: 'Label',
+      value: search.label,
+      options: plainOptions(withCurrent(labels, search.label)),
+      onChange: (v) => onChange({ label: v }),
+    })
+  return dimensions
 }

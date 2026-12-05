@@ -1,3 +1,4 @@
+import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
 import { useState, useRef, useEffect } from 'react'
 import { Icon } from '@iconify/react'
 import Markdown from 'react-markdown'
@@ -165,6 +166,7 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
   const [input, setInput] = useState('')
   const [showHeaders, setShowHeaders] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const tabRowRef = useRef<HTMLDivElement>(null)
 
   const tab = useExecutionStore((s) => s.activeTab)
   const setTab = useExecutionStore((s) => s.setActiveTab)

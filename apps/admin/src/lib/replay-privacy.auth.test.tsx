@@ -16,6 +16,22 @@ import { isReplayReadableRoute, REPLAY_MASK_TEXT_SELECTOR } from './replay-priva
 
 const SECRET = 'victim@example.com'
 
+// jsdom has neither; the login form's sliding tab pill measures with both.
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+)
+vi.stubGlobal('matchMedia', (query: string) => ({
+  matches: false,
+  media: query,
+  addEventListener() {},
+  removeEventListener() {},
+}))
+
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/x">{children}</a>,
 }))

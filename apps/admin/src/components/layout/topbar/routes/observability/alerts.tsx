@@ -4,6 +4,7 @@ import { useSearch } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS, SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import {
@@ -41,7 +42,6 @@ const {
     Switch,
     Tabs,
     TabsContent,
-    TabsList,
     TabsTrigger,
     Textarea,
     Popover,
@@ -202,7 +202,6 @@ export function TargetMultiSelect({
     )
 }
 
-const TAB_TRIGGER = 'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3'
 const SELECT_TRIGGER = 'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800 h-8 text-sm'
 const SELECT_CONTENT = 'bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800'
 const INPUT_CLASS = 'w-full bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm'
@@ -339,11 +338,11 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
 
                 <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
                     <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col min-h-0">
-                        <TabsList className="mt-2 ml-4 w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                            <TabsTrigger value="condition" className={TAB_TRIGGER}>Condition</TabsTrigger>
-                            <TabsTrigger value="settings" className={TAB_TRIGGER}>Settings</TabsTrigger>
-                            <TabsTrigger value="notify" className={TAB_TRIGGER}>Notify</TabsTrigger>
-                        </TabsList>
+                        <SlidingTabsList className={`mt-2 ml-4 ${SEGMENTED_LIST_CLASS}`}>
+                            <TabsTrigger value="condition" className={SEGMENTED_TRIGGER_CLASS}>Condition</TabsTrigger>
+                            <TabsTrigger value="settings" className={SEGMENTED_TRIGGER_CLASS}>Settings</TabsTrigger>
+                            <TabsTrigger value="notify" className={SEGMENTED_TRIGGER_CLASS}>Notify</TabsTrigger>
+                        </SlidingTabsList>
 
                         <div className="flex-1 overflow-y-auto scrollbar-macos pb-10 px-4">
                             {/* ─── Tab 1: Condition ─── */}
@@ -839,7 +838,7 @@ function AlertsActionButton() {
         return (
             <>
                 <Button variant="default" onClick={() => setTargetSheetOpen(true)}>
-                    Create Target
+                    Create target
                 </Button>
                 <NotificationTargetSheet mode="create" open={targetSheetOpen} onOpenChange={setTargetSheetOpen} />
             </>
@@ -849,7 +848,7 @@ function AlertsActionButton() {
     return (
         <>
             <Button variant="default" onClick={() => setRuleSheetOpen(true)}>
-                Create Alert Rule
+                Create alert rule
             </Button>
             <AlertRuleSheet mode="create" open={ruleSheetOpen} onOpenChange={setRuleSheetOpen} />
         </>

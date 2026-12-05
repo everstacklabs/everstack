@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
@@ -6,7 +7,7 @@ import { McpToolCatalog } from '@/components/gateway/mcp/mcp-tool-catalog'
 import { McpPublishPanel } from '@/components/gateway/mcp/mcp-publish-panel'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
-const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
+const { Tabs, TabsContent, TabsTrigger } = ui
 
 const mcpSearchSchema = z.object({
     tab: z.enum(['servers', 'tools', 'publish']).optional().default('servers'),
@@ -28,11 +29,11 @@ function McpGatewayPage() {
         <div className="flex flex-col h-full w-full">
             <Tabs value={tab} onValueChange={(value) => navigate({ search: { tab: value as McpTab } })} className="flex-1 flex flex-col overflow-hidden">
                 <PageToolbar>
-                    <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                        <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1" value="servers">Servers</TabsTrigger>
-                        <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1" value="tools">Tools</TabsTrigger>
-                        <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1" value="publish">Publish</TabsTrigger>
-                    </TabsList>
+                    <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="servers">Servers</TabsTrigger>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="tools">Tools</TabsTrigger>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="publish">Publish</TabsTrigger>
+                    </SlidingTabsList>
                 </PageToolbar>
 
                 <div className="flex-1 overflow-hidden">

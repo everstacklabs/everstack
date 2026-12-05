@@ -10,12 +10,14 @@ import { RANGE_PRESETS } from '@/components/observability/metrics/time-window'
 import { IssueList } from '@/components/observability/issues/issue-list'
 import { IssuePane } from '@/components/observability/issues/issue-pane'
 import {
-  IssuesFilterMenu,
   IssuesSearchInput,
   IssuesSortMenu,
   IssuesStatusTabs,
   IssuesViewControls,
+  issueFilterDimensions,
 } from '@/components/observability/issues/issues-toolbar'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { FilterChips, FilterMenu } from '@/components/layout/shell/toolbar-controls'
 import { IssuesErrorState, IssuesListSkeleton, IssuesPageState } from '@/components/observability/issues/issue-states'
 import { shortcutBlocked } from '@/components/observability/issues/shortcuts'
 import { useIssuesWindow } from '@/components/observability/issues/use-issues-window'
@@ -216,37 +218,16 @@ function IssuesPage() {
     return undefined
   })()
 
-  const header = (
-    <>
-      <IssuesSearchInput
-        value={search.q ?? ''}
-        onChange={(q) => filter({ q: q || undefined })}
-        trailing={
-          <IssuesFilterMenu
-            search={search}
-            environments={data?.environments ?? []}
-            providers={data?.providers ?? []}
-            labels={workspaceLabels}
-            canFilterMine={!!myEmail}
-            summary={data?.summary}
-            spikesKnown={previousComplete || !data}
-            onChange={filter}
-          />
-        }
-      />
-      <div className="mt-1 flex items-center gap-2">
-        <IssuesStatusTabs
-          status={search.status}
-          counts={counts}
-          truncated={truncated}
-          allCounts={!selected}
-          onChange={(status) => filter({ status })}
-        />
-        <span className="flex-1" />
-        <IssuesSortMenu value={search.sort} onChange={(sort) => filter({ sort })} />
-      </div>
-    </>
-  )
+  const filterDimensions = issueFilterDimensions({
+    search,
+    environments: data?.environments ?? [],
+    providers: data?.providers ?? [],
+    labels: workspaceLabels,
+    canFilterMine: !!myEmail,
+    summary: data?.summary,
+    spikesKnown: previousComplete || !data,
+    onChange: filter,
+  })
 
   return (
     <TooltipProvider>
@@ -262,9 +243,25 @@ function IssuesPage() {
             onRefresh={refresh}
           />
         </PageTabsTrailing>
+        <PageToolbar>
+          <IssuesStatusTabs
+            status={search.status}
+            counts={counts}
+            truncated={truncated}
+            onChange={(status) => filter({ status })}
+          />
+          <span className="ml-auto" />
+          <IssuesSearchInput value={search.q ?? ''} onChange={(q) => filter({ q: q || undefined })} />
+          <FilterMenu dimensions={filterDimensions} />
+          <IssuesSortMenu value={search.sort} onChange={(sort) => filter({ sort })} />
+        </PageToolbar>
+        <FilterChips
+          dimensions={filterDimensions}
+          onClearAll={() => filter({ ...CLEARED_FILTERS, q: search.q })}
+          className="shrink-0 px-4 py-1.5 es-rule-b"
+        />
         <div className="flex min-h-0 flex-1">
           <IssueList
-            header={header}
             issues={issues}
             selected={selected}
             sort={search.sort}

@@ -15,7 +15,8 @@ import { cn } from '@everstack/utils/functions/cn'
 import { TIME_RANGE_LABELS, shouldBeLiveMode } from '@/lib/time-ranges'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { LogColumnManager } from './log-column-manager'
-import { QUIET_ICON_BUTTON, SavedViews } from '@/components/traces/saved-views'
+import { SavedViews } from '@/components/traces/saved-views'
+import { QuietIconButton, ToolbarDivider } from '@/components/layout/shell/toolbar-controls'
 
 const { DateTimePicker, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } = ui
 
@@ -104,27 +105,20 @@ export function LogsViewControls({
 
   return (
     <TooltipProvider>
-      <Tooltip content={timelineOpen ? 'Hide timeline' : 'Show timeline'}>
-        <button
-          type="button"
-          aria-label="Timeline"
-          aria-pressed={timelineOpen}
-          onClick={onTimelineToggle}
-          className={cn(
-            QUIET_ICON_BUTTON,
-            timelineOpen && 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]',
-          )}
-        >
-          <ChartColumn className="size-3.5" />
-        </button>
-      </Tooltip>
+      <QuietIconButton
+        label="Timeline"
+        tooltip={timelineOpen ? 'Hide timeline' : 'Show timeline'}
+        pressed={timelineOpen}
+        onClick={onTimelineToggle}
+        icon={<ChartColumn className="size-3.5" />}
+      />
 
       {!isLive && (
-        <Tooltip content="Refresh">
-          <button type="button" aria-label="Refresh" onClick={onRefresh} className={QUIET_ICON_BUTTON}>
-            <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
-          </button>
-        </Tooltip>
+        <QuietIconButton
+          label="Refresh"
+          onClick={onRefresh}
+          icon={<RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />}
+        />
       )}
 
       <Popover open={rangeOpen} onOpenChange={onRangeOpenChange}>
@@ -172,7 +166,7 @@ export function LogsViewControls({
         </PopoverContent>
       </Popover>
 
-      <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-[var(--es-edge-strong)]" />
+      <ToolbarDivider />
 
       {tools ?? <LogColumnManager />}
       <SavedViews

@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
   X,
@@ -39,7 +40,6 @@ const {
   SelectLabel,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
   Popover,
   PopoverTrigger,
@@ -54,8 +54,6 @@ const brandInputClass = 'bg-brand-main-900 border-brand-main-600'
 const brandTextareaClass =
   'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500 focus-visible:ring-[1px]'
 
-const TAB_TRIGGER_CLASS =
-  'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3'
 
 const TROOPER_VM_IMAGE = 'ubuntu:22.04'
 

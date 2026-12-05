@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -21,7 +22,7 @@ import { openAIRequest, type OpenAISession } from '@/server/openai-agents'
 import { OpenAIPendingApprovals } from '@/components/deployments/agents/openai-pending-approvals'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
-const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
+const { Tabs, TabsContent, TabsTrigger } = ui
 
 const CREATE_TABS = [
   'basics',
@@ -93,32 +94,32 @@ function AgentsPage() {
         className="flex-1 flex flex-col overflow-hidden "
       >
         <PageToolbar>
-          <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
+          <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
             <TabsTrigger
-              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
+              className={SEGMENTED_TRIGGER_CLASS}
               value="agents"
             >
               Agents
             </TabsTrigger>
             <TabsTrigger
-              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
+              className={SEGMENTED_TRIGGER_CLASS}
               value="runtime"
             >
               Runtime
             </TabsTrigger>
             <TabsTrigger
-              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
+              className={SEGMENTED_TRIGGER_CLASS}
               value="sessions"
             >
               Sessions
             </TabsTrigger>
             <TabsTrigger
-              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
+              className={SEGMENTED_TRIGGER_CLASS}
               value="approvals"
             >
               Approvals
             </TabsTrigger>
-          </TabsList>
+          </SlidingTabsList>
         </PageToolbar>
 
         <div className="flex-1 overflow-hidden">

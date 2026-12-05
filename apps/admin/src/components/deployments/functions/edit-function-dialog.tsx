@@ -1,3 +1,4 @@
+import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
 import { useState, useEffect } from 'react'
 import { ui } from '@everstack/ui'
 import { ExecutionMode, type Function } from '@/server/functions'
@@ -27,7 +28,6 @@ const {
   Switch,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
 } = ui
 
@@ -262,11 +262,11 @@ export function EditFunctionDialog({
 
         <SheetBody className="flex-1 overflow-y-auto py-4 scrollbar-macos">
           <Tabs defaultValue="details" className="space-y-4">
-            <TabsList>
+            <SlidingTabsList>
               <TabsTrigger value="details">Details</TabsTrigger>
               <TabsTrigger value="config">Configuration</TabsTrigger>
               <TabsTrigger value="advanced">Advanced</TabsTrigger>
-            </TabsList>
+            </SlidingTabsList>
 
             <TabsContent value="details" className="mt-0 space-y-4">
               <div className="flex items-center justify-between rounded-lg border border-brand-main-600 bg-brand-main-800 p-3">

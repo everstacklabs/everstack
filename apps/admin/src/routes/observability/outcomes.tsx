@@ -19,11 +19,7 @@ import {
   type OutcomesContext,
   type ValueState,
 } from '@/components/observability/outcomes/outcome-ui'
-import {
-  AgentFilter,
-  OutcomesControls,
-  downloadText,
-} from '@/components/observability/outcomes/outcomes-toolbar'
+import { downloadText } from '@/components/observability/outcomes/outcomes-export'
 import { OverviewTab } from '@/components/observability/outcomes/overview-tab'
 import { TrendsTab } from '@/components/observability/outcomes/trends-tab'
 import { ScoreExplorerTab } from '@/components/observability/outcomes/score-explorer-tab'
@@ -33,6 +29,7 @@ import {
   scoreRowsCsv,
   toNumber,
 } from '@/components/observability/outcomes/scores'
+import { GRANULARITY_LABELS } from '@/components/observability/metrics/buckets'
 import {
   OUTCOME_GRANULARITIES,
   allowedOutcomeGranularities,
@@ -40,9 +37,15 @@ import {
   tracesSearch,
   type OutcomeGranularity,
 } from '@/components/observability/outcomes/window'
+import { Download } from 'lucide-react'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { FilterChips, FilterMenu, OverflowMenu, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
+import { ObservabilityTimeControls } from '@/components/observability/time-scope'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
-const { Tabs, TabsList, TabsTrigger, TooltipProvider } = ui
+const { TooltipProvider } = ui
 
 const TABS = ['overview', 'trends', 'scores'] as const
 type OutcomesTab = (typeof TABS)[number]
@@ -75,9 +78,13 @@ const outcomesSearchSchema = z.object({
 
 type OutcomesSearch = z.infer<typeof outcomesSearchSchema>
 
+/** What the page remembers between visits: its view, window and agent. */
+const MEMORY_KEYS = ['tab', 'range', 'granularity', 'compare', 'agent'] as const
+
 export const Route = createFileRoute('/observability/outcomes')({
   component: OutcomesPage,
   validateSearch: outcomesSearchSchema,
+  beforeLoad: restorePageMemory('outcomes', MEMORY_KEYS, (s) => outcomesSearchSchema.safeParse(s).success),
 })
 
 function OutcomesPage() {
@@ -104,7 +111,10 @@ function OutcomesPage() {
   const granularity = resolveOutcomeGranularity(search.granularity, rangeMs)
   const granularityOptions = useMemo(() => allowedOutcomeGranularities(rangeMs), [rangeMs])
 
-  const { data: agents = [] } = useAgents({ limit: 200 })
+  // An unset agent is "all"; remember only a chosen one.
+  useRememberPage('outcomes', { ...search, agent: agentId }, MEMORY_KEYS)
+
+  const { data: agents = [], isPending: agentsPending } = useAgents({ limit: 200 })
   const agentOptions = useMemo(() => {
     const list = agents.map((a) => ({ id: a.id, label: a.name || a.id }))
     // An agent from the URL stays selectable even when it is not registered.
@@ -180,44 +190,26 @@ function OutcomesPage() {
     )
   }
 
+  const filterDimensions: FilterDimension[] = [
+    {
+      key: 'agent',
+      label: 'Agent',
+      value: agentId,
+      options: agentOptions.map((a) => ({ value: a.id, label: a.label })),
+      loading: agentsPending,
+      onChange: (value) => updateSearch({ agent: value ?? 'all', score: undefined }),
+    },
+  ]
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-        <PageToolbar>
-          <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-          <Tabs
-            value={tab}
-            onValueChange={(value) => updateSearch({ tab: value as OutcomesTab })}
-            className="w-auto"
-          >
-            <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
-              {TABS.map((t) => (
-                <TabsTrigger
-                  key={t}
-                  value={t}
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors hover:text-white data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 light:hover:text-brand-main-50"
-                >
-                  {TAB_LABELS[t]}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-          <OutcomesControls
-            timeRange={search.range}
+      <PageTabsTrailing>
+        <TooltipProvider>
+          <ObservabilityTimeControls<OutcomeGranularity>
+            range={search.range}
             from={search.from}
             to={search.to}
-            granularity={granularity}
-            granularityOptions={granularityOptions}
-            compare={compare}
-            lastUpdatedAt={summary.dataUpdatedAt || undefined}
-            canExport={!!data}
-            onTimeRangeChange={(value) =>
-              updateSearch({
-                range: value as OutcomesSearch['range'],
-                from: undefined,
-                to: undefined,
-                granularity: undefined,
-              })
-            }
+            onRangeChange={(range) => updateSearch({ range, from: undefined, to: undefined, granularity: undefined })}
             onCustomRangeChange={(range) =>
               updateSearch({
                 range: 'custom',
@@ -226,27 +218,39 @@ function OutcomesPage() {
                 granularity: undefined,
               })
             }
-            onGranularityChange={(value: OutcomeGranularity) => updateSearch({ granularity: value })}
-            onCompareChange={(value) => updateSearch({ compare: value ? 'true' : 'false' })}
+            granularity={{
+              value: granularity,
+              options: granularityOptions.map((g) => ({ value: g, label: GRANULARITY_LABELS[g] })),
+              onChange: (value) => updateSearch({ granularity: value }),
+            }}
+            compare={{
+              value: compare,
+              hint: 'Overlay the previous period on charts. Values always compare.',
+              onChange: (value) => updateSearch({ compare: value ? 'true' : 'false' }),
+            }}
+            updatedAt={summary.dataUpdatedAt || undefined}
+            isFetching={summary.isFetching}
             onRefresh={refresh}
-            onExport={exportData}
           />
-        </div>
-        </PageToolbar>
-        <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-4 py-2">
-        <div className="flex items-center justify-between gap-3">
-          <AgentFilter
-            value={search.agent}
-            options={agentOptions}
-            onChange={(value) => updateSearch({ agent: value, score: undefined })}
-          />
-          {summary.dataUpdatedAt > 0 && (
-            <span className="shrink-0 text-xs text-white/35 light:text-black/35">
-              Updated {new Date(summary.dataUpdatedAt).toLocaleTimeString()}
-            </span>
-          )}
-        </div>
-      </div>
+        </TooltipProvider>
+      </PageTabsTrailing>
+      <PageToolbar>
+        <PageViews
+          label="Outcomes views"
+          value={tab}
+          tabs={TABS.map((t) => ({ key: t, label: TAB_LABELS[t] }))}
+          onChange={(value) => updateSearch({ tab: value })}
+        />
+        <span className="ml-auto" />
+        <FilterMenu dimensions={filterDimensions} />
+        <OverflowMenu
+          actions={[
+            { key: 'csv', label: 'Export scores as CSV', icon: <Download />, disabled: !data, onSelect: () => exportData('csv') },
+            { key: 'json', label: 'Export JSON', icon: <Download />, disabled: !data, onSelect: () => exportData('json') },
+          ]}
+        />
+      </PageToolbar>
+      <FilterChips dimensions={filterDimensions} className="shrink-0 px-4 py-1.5 es-rule-b" />
 
       <TooltipProvider>
         <div className="min-h-0 flex-1 overflow-y-auto">

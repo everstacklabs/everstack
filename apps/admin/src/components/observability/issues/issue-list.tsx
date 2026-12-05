@@ -193,8 +193,8 @@ export function IssueList({
   onSelect,
   onPage,
 }: {
-  /** Search, filter, status tabs and sort. */
-  header: ReactNode
+  /** Controls above the rows; the page's toolbar row holds them now. */
+  header?: ReactNode
   issues: readonly Issue[]
   /** The open issue's fingerprint. */
   selected?: string
@@ -230,7 +230,7 @@ export function IssueList({
         wide ? 'flex-1' : 'w-[416px] shrink-0 shadow-[0.5px_0_0_0_var(--es-edge)] max-lg:hidden',
       )}
     >
-      <div className={'shrink-0 px-2.5 pt-2.5 pb-1.5'}>{header}</div>
+      {header && <div className="shrink-0 px-2.5 pt-2.5 pb-1.5">{header}</div>}
       <div className="min-h-0 flex-1 overflow-auto px-1.5 py-1">
         {state ?? (
           <ul className={'space-y-px'}>

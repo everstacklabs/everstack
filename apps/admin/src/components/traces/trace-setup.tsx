@@ -7,7 +7,8 @@
  * (a column's "bool" type reads "Yes / no", "attribute_path" reads "Span
  * attribute"). Column keys are derived from the label, as on Logs.
  */
-import { useMemo, useState, type ReactNode } from 'react'
+import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
@@ -199,6 +200,7 @@ export function TraceSetupMenu() {
 
 function TraceSetupDialog({ tab, onTabChange }: { tab: Tab | null; onTabChange: (tab: Tab | null) => void }) {
     const data = useSetupData()
+    const tabsRef = useRef<HTMLDivElement>(null)
     const tabs: { id: Tab; label: string; count: number }[] = [
         { id: 'columns', label: 'Columns', count: data.columns.length },
         { id: 'mappings', label: 'Attribute mappings', count: data.mappings.length },
@@ -221,25 +223,25 @@ function TraceSetupDialog({ tab, onTabChange }: { tab: Tab | null; onTabChange: 
                     </button>
                 </div>
 
-                <div role='tablist' className='mt-3 flex gap-5 border-b border-[var(--es-edge)] px-5'>
+                <div ref={tabsRef} role='tablist' className='relative mt-3 flex gap-5 border-b border-[var(--es-edge)] px-5'>
                     {tabs.map((t) => (
                         <button
                             key={t.id}
                             type='button'
                             role='tab'
                             aria-selected={tab === t.id}
+                            data-tab-on={tab === t.id || undefined}
                             onClick={() => onTabChange(t.id)}
                             className={cn(
-                                '-mb-px flex h-9 items-center gap-1.5 border-b-2 text-[13.5px] outline-none transition-colors focus-visible:text-brand-main-50',
-                                tab === t.id
-                                    ? 'border-brand-main-50 text-brand-main-50'
-                                    : 'border-transparent text-brand-main-400 hover:text-brand-main-100',
+                                'relative -mb-px flex h-9 items-center gap-1.5 text-[13.5px] outline-none transition-colors focus-visible:text-brand-main-50',
+                                tab === t.id ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-100',
                             )}
                         >
                             {t.label}
                             {t.count > 0 && <span className='text-brand-main-450 tabular-nums'>{t.count}</span>}
                         </button>
                     ))}
+                    <SlidingMark rowRef={tabsRef} watch={tab} variant='underline' className='-bottom-px h-[2px] bg-brand-main-50' />
                 </div>
 
                 <div className='min-h-[236px] px-5 pt-4'>

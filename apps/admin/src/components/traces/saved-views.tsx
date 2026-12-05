@@ -11,6 +11,7 @@ import {
     deleteTraceView,
 } from '@/server/traces'
 import type { TraceView } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import { QUIET_ICON_BUTTON } from '@/components/layout/shell/toolbar-controls'
 
 dayjs.extend(relativeTime)
 
@@ -94,9 +95,8 @@ interface SavedViewsProps {
     summary?: string[]
 }
 
-/** A bare icon button: no face until hovered. */
-export const QUIET_ICON_BUTTON =
-    'inline-grid size-7 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-press)] data-[state=open]:text-brand-main-50'
+/** A bare icon button: no face until hovered. It lives with the shell's toolbar controls. */
+export { QUIET_ICON_BUTTON }
 
 export function SavedViews({ path, search, onApply, className, quiet = false, summary }: SavedViewsProps) {
     const queryClient = useQueryClient()

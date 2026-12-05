@@ -1,11 +1,11 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { useTraceSession } from '@/hooks/observability/use-sessions'
 import { ui } from '@everstack/ui'
-import { Icon } from '@iconify/react'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { LinkedTracesTable } from '@/components/observability/linked-traces-table'
 
 const {
-    Button,
     Card,
     CardHeader,
     CardTitle,
@@ -26,13 +26,32 @@ function formatDuration(ns: number): string {
 
 function SessionDetailPage() {
     const { sessionId } = Route.useParams()
-    const navigate = useNavigate()
     const { data, isLoading } = useTraceSession(sessionId)
+    const userId = data?.session?.userId
+    const header = (
+        <PageToolbar>
+            <DetailHeading
+                backTo="/observability/sessions"
+                backLabel="Sessions"
+                title={sessionId}
+                mono
+                meta={userId ? `User ${userId}` : undefined}
+            />
+            {userId && (
+                <Link to="/observability/users/$userId" params={{ userId }} className={`${QUIET_BUTTON} ml-auto`}>
+                    Open user
+                </Link>
+            )}
+        </PageToolbar>
+    )
 
     if (isLoading) {
         return (
-            <div className="flex flex-col h-full w-full items-center justify-center">
-                <div className="text-white/60 light:text-black/60">Loading session...</div>
+            <div className="flex flex-col h-full w-full">
+                {header}
+                <div className="flex flex-1 items-center justify-center text-sm text-white/60 light:text-black/60">
+                    Loading session...
+                </div>
             </div>
         )
     }
@@ -41,8 +60,11 @@ function SessionDetailPage() {
 
     if (!session) {
         return (
-            <div className="flex flex-col h-full w-full items-center justify-center">
-                <div className="text-white/60 light:text-black/60">Session not found.</div>
+            <div className="flex flex-col h-full w-full">
+                {header}
+                <div className="flex flex-1 items-center justify-center text-sm text-white/60 light:text-black/60">
+                    Session not found.
+                </div>
             </div>
         )
     }
@@ -51,23 +73,7 @@ function SessionDetailPage() {
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
-            <div className="flex items-center gap-3 px-6 py-3 border-b border-brand-main-800/40">
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => navigate({ to: '/observability/sessions' })}
-                    className="text-white/60 light:text-black/60 hover:text-white light:hover:text-brand-main-50"
-                >
-                    <Icon icon="lucide:arrow-left" className="h-4 w-4 mr-1" />
-                    Back
-                </Button>
-                <div>
-                    <span className="text-white light:text-brand-main-50 font-mono text-sm">{session.sessionId}</span>
-                    {session.userId && (
-                        <span className="text-white/40 light:text-black/40 ml-3 text-sm">User: {session.userId}</span>
-                    )}
-                </div>
-            </div>
+            {header}
 
             <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-4">

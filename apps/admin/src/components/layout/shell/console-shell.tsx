@@ -380,11 +380,13 @@ function FrameTabs({
 }) {
   const ref = useRef<HTMLElement>(null)
   return (
-    <div className="relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b">
+    // On a phone the page's tab-row controls take their own line under
+    // the tabs, so neither squeezes the other.
+    <div className="relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b max-md:flex-wrap max-md:gap-y-0">
       <nav
         ref={ref}
         aria-label="Pages"
-        className="relative flex min-w-0 flex-1 items-end gap-5 overflow-x-auto scrollbar-hide"
+        className="relative flex min-w-0 flex-1 items-end gap-5 overflow-x-auto scrollbar-hide max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:flex-none max-md:px-4 max-md:es-rule-b"
       >
         {tabs.map((tab) => (
           <Link
@@ -438,7 +440,7 @@ function ProductTabs({
         trailingRef && (
           <div
             ref={trailingRef}
-            className="flex shrink-0 items-center gap-1.5 py-1.5 empty:hidden"
+            className="flex shrink-0 items-center gap-1.5 py-1.5 empty:hidden max-md:w-full max-md:justify-end"
           />
         )
       }

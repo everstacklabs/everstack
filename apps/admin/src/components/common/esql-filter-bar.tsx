@@ -471,7 +471,7 @@ export function EsqlFilterBar({
             <div
                 className={cn(
                     row
-                        ? 'flex h-11 min-w-0 items-center gap-1.5 overflow-hidden px-4 text-sm'
+                        ? 'flex h-11 min-w-0 items-center gap-1.5 overflow-hidden px-4 text-sm max-md:h-auto max-md:min-h-11 max-md:flex-wrap max-md:py-1'
                         : 'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded border bg-brand-main-950 px-1 py-0.5 text-sm transition-colors focus-within:border-brand-secondary-500/70 focus-within:shadow-[0_0_0_3px_rgba(118,126,255,0.13)] light:bg-white/90',
                     !row && (error ? 'border-danger-border' : 'border-brand-main-500'),
                 )}
@@ -683,7 +683,8 @@ export function EsqlFilterBar({
                             </button>
                         )}
                         {quickFilters.length > 0 && (
-                            <span className="ml-1 flex shrink-0 items-center gap-0.5">
+                            // On a phone the quick filters take the row's second line.
+                            <span className="ml-1 flex shrink-0 items-center gap-0.5 max-md:order-last max-md:ml-0 max-md:w-full max-md:overflow-x-auto max-md:scrollbar-hide">
                                 {quickFilters.map((id) => {
                                     const on = hasPreset(id)
                                     return (

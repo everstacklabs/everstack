@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { replayBlock } from '@/lib/replay-privacy'
 import { useState, type ReactNode } from 'react'
@@ -27,7 +28,6 @@ const {
   Switch,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
 } = ui
 

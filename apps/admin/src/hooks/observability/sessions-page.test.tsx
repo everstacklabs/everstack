@@ -6,7 +6,18 @@ import { Route } from '@/routes/observability/sessions'
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...await importOriginal<typeof import('@tanstack/react-router')>(),
+  // The route object is its options plus the hooks the page calls on it.
+  createFileRoute: () => (options: object) => ({
+    ...options,
+    useSearch: () => ({ range: '24h' }),
+    useNavigate: () => vi.fn(),
+  }),
   useNavigate: () => vi.fn(),
+}))
+// The toolbar (window pill, search) has its own pieces; here only its count matters.
+vi.mock('@/components/observability/identity-list-toolbar', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/components/observability/identity-list-toolbar')>(),
+  IdentityListToolbar: ({ count }: { count?: string }) => <span>{count}</span>,
 }))
 vi.mock('@/hooks/observability/use-sessions', () => ({ useTraceSessions: vi.fn() }))
 vi.mock('@everstack/ui', () => ({ Iconify: { Icon: () => null }, ui: { Badge: () => null } }))

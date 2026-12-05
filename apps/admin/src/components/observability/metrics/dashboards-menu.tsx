@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import { ChevronDown, LayoutDashboard, Plus, Copy } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { Badge, Button, toast } from '@everstack/ui/components'
+import { Badge, toast } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
+import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { replayMask } from '@/lib/replay-privacy'
 import {
   useCreateCustomDashboard,
   useCustomDashboards,
@@ -73,6 +75,8 @@ export function DashboardsMenu({
   }
 
   const active = !!activeId
+  // While a dashboard is open no view tab is selected; the menu names it.
+  const activeName = activeId ? (list.data?.dashboards ?? []).find((d) => d.id === activeId)?.name || 'Dashboard' : undefined
 
 }
 

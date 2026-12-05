@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -32,7 +33,6 @@ const {
   Textarea,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
   Button,
   Switch,
@@ -320,26 +320,26 @@ function GeneralSettingsPage() {
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
         <Tabs defaultValue="profile" className="w-full">
           <PageToolbar>
-            <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1 light:border-brand-main-700 light:bg-white">
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="profile">
+            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="profile">
                 Profile
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="regional">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="regional">
                 Regional
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="interface">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="interface">
                 Interface
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="notifications">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="notifications">
                 Notifications
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="security">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="security">
                 Security
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="danger">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="danger">
                 Danger
               </TabsTrigger>
-            </TabsList>
+            </SlidingTabsList>
           </PageToolbar>
 
           <TabsContent value="profile" className="mt-4">

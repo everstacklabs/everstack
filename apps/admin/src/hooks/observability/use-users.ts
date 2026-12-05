@@ -5,12 +5,14 @@ import type {
     GetTraceUserResponse,
 } from '@everstack/proto/everstack/traces/v1/observability_pb'
 
+import { identityWindow, type IdentityListScope } from './use-sessions'
+
 const TRACE_USERS_KEY = ['trace-users']
 
-export function useTraceUsers(limit = 50, offset = 0): UseQueryResult<ListTraceUsersResponse, Error> {
+export function useTraceUsers(limit = 50, offset = 0, scope: IdentityListScope = {}): UseQueryResult<ListTraceUsersResponse, Error> {
     return useQuery({
-        queryKey: [...TRACE_USERS_KEY, limit, offset],
-        queryFn: () => listTraceUsers({ limit, offset }),
+        queryKey: [...TRACE_USERS_KEY, limit, offset, scope.search ?? '', scope.range ?? '24h', scope.from ?? '', scope.to ?? ''],
+        queryFn: () => listTraceUsers({ limit, offset, search: scope.search || undefined, ...identityWindow(scope) }),
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })

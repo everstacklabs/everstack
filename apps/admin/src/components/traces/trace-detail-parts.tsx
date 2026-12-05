@@ -7,6 +7,7 @@
  * Labels on these are string literals on purpose: session replay records
  * attributes, so no title or aria-label may carry span names, models or ids.
  */
+import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -80,7 +81,8 @@ export function Segmented<T extends string>({
     onChange: (value: T) => void
 }) {
     return (
-        <span role='radiogroup' aria-label='View' className='inline-flex shrink-0 rounded-[7px] bg-[var(--es-control-bg)] p-0.5 text-xs'>
+        <span ref={ref} role='radiogroup' aria-label='View' className='relative inline-flex shrink-0 rounded-[7px] bg-[var(--es-control-bg)] p-0.5 text-xs'>
+            <SlidingMark rowRef={ref} watch={value} variant='pill' className='rounded-[5px] bg-[var(--es-press)] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]' />
             {options.map((o) => {
                 const on = o.value === value
                 return (
@@ -89,12 +91,11 @@ export function Segmented<T extends string>({
                         type='button'
                         role='radio'
                         aria-checked={on}
+                        data-tab-on={on || undefined}
                         onClick={() => onChange(o.value)}
                         className={cn(
-                            'h-6 rounded-[5px] px-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-                            on
-                                ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
-                                : 'text-brand-main-400 hover:text-brand-main-50',
+                            'relative h-6 rounded-[5px] px-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+                            on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-50',
                         )}
                     >
                         {o.label}
@@ -227,6 +228,7 @@ export function MessageCard({
     children?: ReactNode
 }) {
     const [raw, setRaw] = useState(false)
+    const formatRef = useRef<HTMLSpanElement>(null)
     const rendered = markdown && !raw
     return (
         <div className={CARD}>
@@ -238,7 +240,8 @@ export function MessageCard({
                 <span className='ml-auto flex shrink-0 items-center gap-1'>
                     {trailing}
                     {markdown && (
-                        <span role='group' aria-label='Format' className='inline-flex rounded-md p-0.5 text-[11.5px]'>
+                        <span ref={formatRef} role='group' aria-label='Format' className='relative inline-flex rounded-md p-0.5 text-[11.5px]'>
+                            <SlidingMark rowRef={formatRef} watch={raw} variant='pill' className='rounded bg-[var(--es-press)]' />
                             {(['Rendered', 'Raw'] as const).map((m) => {
                                 const on = (m === 'Raw') === raw
                                 return (
@@ -246,10 +249,11 @@ export function MessageCard({
                                         key={m}
                                         type='button'
                                         aria-pressed={on}
+                                        data-tab-on={on || undefined}
                                         onClick={() => setRaw(m === 'Raw')}
                                         className={cn(
-                                            'rounded px-1.5 py-px transition-colors',
-                                            on ? 'bg-[var(--es-press)] text-brand-main-50' : 'text-brand-main-450 hover:text-brand-main-50',
+                                            'relative rounded px-1.5 py-px transition-colors',
+                                            on ? 'text-brand-main-50' : 'text-brand-main-450 hover:text-brand-main-50',
                                         )}
                                     >
                                         {m}

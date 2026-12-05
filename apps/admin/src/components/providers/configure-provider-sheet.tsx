@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ui, useCopyToClipboard } from '@everstack/ui'
@@ -37,7 +38,6 @@ const {
   Input,
   Label,
   Tabs,
-  TabsList,
   TabsTrigger,
   TabsContent,
   InputWithIcon,
@@ -650,26 +650,26 @@ export function ConfigureProviderSheet({
                 onValueChange={setActiveTab}
                 className="flex-1 flex flex-col min-h-0"
               >
-                <TabsList className="mt-2 ml-4 w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
+                <SlidingTabsList className={`${SEGMENTED_LIST_CLASS} mt-2 ml-4`}>
                   <TabsTrigger
                     value="general"
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
+                    className={SEGMENTED_TRIGGER_CLASS}
                   >
                     General
                   </TabsTrigger>
                   <TabsTrigger
                     value="parameters"
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
+                    className={SEGMENTED_TRIGGER_CLASS}
                   >
                     Parameters
                   </TabsTrigger>
                   <TabsTrigger
                     value="models"
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
+                    className={SEGMENTED_TRIGGER_CLASS}
                   >
                     Models
                   </TabsTrigger>
-                </TabsList>
+                </SlidingTabsList>
 
                 <div className="flex-1 min-h-0 overflow-hidden pb-10 px-4">
                   <TabsContent

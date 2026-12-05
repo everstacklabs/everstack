@@ -13,7 +13,7 @@ import {
 } from '@/hooks/observability/use-metrics'
 import { useProviderKeyNames } from '@/hooks/observability/use-provider-key-names'
 import { MetricsBoard } from '@/components/observability/metrics/metrics-board'
-import { MetricsToolbar } from '@/components/observability/metrics/metrics-toolbar'
+import { downloadMetricsExport } from '@/components/observability/metrics/metrics-export'
 import { DashboardsMenu } from '@/components/observability/metrics/dashboards-menu'
 import { CustomDashboardView } from '@/components/observability/metrics/custom-dashboard-view'
 import {
@@ -23,8 +23,10 @@ import {
 } from '@/components/observability/metrics/metric-widget'
 import {
   GRANULARITIES,
+  GRANULARITY_LABELS,
   allowedGranularities,
   resolveGranularity,
+  type Granularity,
 } from '@/components/observability/metrics/buckets'
 import {
   DEFAULT_RANGE,
@@ -40,21 +42,33 @@ import {
   WIDGET_VISIBILITY_KEY,
   isWidgetVisible,
   parseWidgetVisibility,
-  type MetricsTab,
   type WidgetVisibility,
 } from '@/components/observability/metrics/widgets'
 import {
   REQUEST_KINDS,
+  REQUEST_KIND_LABELS,
   type RequestKind,
 } from '@/components/observability/metrics/catalog'
+import { ui } from '@everstack/ui'
+import { Download } from 'lucide-react'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { PageViews } from '@/components/layout/shell/page-views'
+import {
+  FilterChips,
+  FilterMenu,
+  OverflowChecklist,
+  OverflowMenu,
+  type FilterDimension as ToolbarFilter,
+} from '@/components/layout/shell/toolbar-controls'
+import { ObservabilityTimeControls } from '@/components/observability/time-scope'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 function isRequestKind(value: string): value is RequestKind {
   return (REQUEST_KINDS as readonly string[]).includes(value)
 }
-import { ui } from '@everstack/ui'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
-const { Tabs, TabsList, TabsTrigger } = ui
+const { TooltipProvider } = ui
 
 const TABS = ['overview', 'requests', 'performance', 'costs'] as const
 
@@ -79,9 +93,13 @@ const metricsSearchSchema = z.object({
   dashboard: z.string().optional(),
 })
 
+/** What the page remembers between visits: its view, window and filters. */
+const MEMORY_KEYS = ['tab', 'range', 'granularity', 'compare', 'env', 'kind', 'provider', 'model'] as const
+
 export const Route = createFileRoute('/observability/metrics')({
   component: MetricsDashboardPage,
   validateSearch: metricsSearchSchema,
+  beforeLoad: restorePageMemory('metrics', MEMORY_KEYS, (s) => metricsSearchSchema.safeParse(s).success),
 })
 
 function MetricsDashboardPage() {
@@ -117,11 +135,13 @@ function readVisibility(): WidgetVisibility {
 function withSelected(
   options: string[] | undefined,
   selected: string,
-): string[] {
+): Array<{ value: string; label: string }> {
   const list = options ?? []
-  return selected !== 'all' && !list.includes(selected)
-    ? [...list, selected].sort()
-    : list
+  const values =
+    selected !== 'all' && !list.includes(selected)
+      ? [...list, selected].sort()
+      : list
+  return values.map((v) => ({ value: v, label: v }))
 }
 
 function MetricsDashboardPageContent() {
@@ -317,115 +337,123 @@ function MetricsDashboardPageContent() {
     return { window: window_, granularity, filters, dashboard: dashboardId, queries: entries }
   }
 
-  const renderToolbar = (part: 'filters' | 'controls') => (
-    <MetricsToolbar
-      part={part}
-      provider={provider}
-      model={model}
-      environment={environment}
-      kind={kind}
-      granularity={granularity}
-      granularityOptions={granularityOptions}
-      compare={compare}
-      timeRange={timeRange}
-      from={search.from}
-      to={search.to}
-      providerOptions={withSelected(providerOptions.data, provider)}
-      modelOptions={withSelected(modelOptions.data, model)}
-      environmentOptions={withSelected(environmentOptions.data, environment)}
-      graphs={dashboardId ? undefined : graphs}
-      lastUpdatedAt={dashboard.dataUpdatedAt || undefined}
-      getExportPayload={getExportPayload}
-      onProviderChange={(value) =>
-        updateSearch({ provider: value === 'all' ? undefined : value })
-      }
-      onModelChange={(value) =>
-        updateSearch({ model: value === 'all' ? undefined : value })
-      }
-      onEnvironmentChange={(value) =>
-        updateSearch({ env: value === 'all' ? undefined : value })
-      }
-      onKindChange={(value) =>
-        updateSearch({
-          kind: value === 'all' ? undefined : (value as RequestKind),
-        })
-      }
-      onGranularityChange={(value) =>
-        updateSearch({ granularity: value as (typeof GRANULARITIES)[number] })
-      }
-      onCompareChange={(value) =>
-        updateSearch({ compare: value ? 'true' : 'false' })
-      }
-      onTimeRangeChange={(value) =>
-        updateSearch({
-          range: value as typeof timeRange,
-          from: undefined,
-          to: undefined,
-          // A granularity picked for another range rarely suits this one.
-          granularity: undefined,
-        })
-      }
-      onCustomRangeChange={(range) =>
-        updateSearch({
-          range: 'custom',
-          from: range.start.toISOString(),
-          to: range.end.toISOString(),
-          granularity: undefined,
-        })
-      }
-      onGraphToggle={setGraphVisible}
-      onRefresh={refresh}
-    />
-  )
+  useRememberPage('metrics', search, MEMORY_KEYS)
+
+  // Each dimension the page can narrow by; only the set ones show, as chips.
+  const filterDimensions: ToolbarFilter[] = [
+    {
+      key: 'env',
+      label: 'Environment',
+      value: search.env,
+      options: withSelected(environmentOptions.data, environment),
+      loading: environmentOptions.isPending,
+      onChange: (value) => updateSearch({ env: value }),
+    },
+    {
+      key: 'kind',
+      label: 'Kind',
+      value: search.kind,
+      options: REQUEST_KINDS.map((k) => ({ value: k, label: REQUEST_KIND_LABELS[k] })),
+      onChange: (value) =>
+        updateSearch({ kind: value && isRequestKind(value) ? value : undefined }),
+    },
+    {
+      key: 'provider',
+      label: 'Provider',
+      value: search.provider,
+      options: withSelected(providerOptions.data, provider),
+      loading: providerOptions.isPending,
+      onChange: (value) => updateSearch({ provider: value }),
+    },
+    {
+      key: 'model',
+      label: 'Model',
+      value: search.model,
+      options: withSelected(modelOptions.data, model),
+      loading: modelOptions.isPending,
+      onChange: (value) => updateSearch({ model: value }),
+    },
+  ]
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
-        <PageToolbar>
-          <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Tabs
-              // No tab is selected while a dashboard is open, so clicking the
-              // tab that was last open still leaves the dashboard.
-              value={dashboardId ? '' : activeTab}
-              // Automatic activation selects a tab on focus, which would
-              // leave the dashboard when the user only tabs through.
-              activationMode={dashboardId ? 'manual' : 'automatic'}
-              onValueChange={(tab) => updateSearch({ tab: tab as MetricsTab, dashboard: undefined })}
-              className="w-auto"
-            >
-              <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                {TABS.map((tab) => (
-                  <TabsTrigger
-                    key={tab}
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
-                    value={tab}
-                  >
-                    {TAB_LABELS[tab]}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-            <DashboardsMenu
-              activeId={dashboardId}
-              activeTab={activeTab}
-              upgradeUrl={dashboardsGate.upgradeUrl}
-              onOpen={(id) => void openDashboard(id)}
-            />
-          </div>
-          {renderToolbar('controls')}
-        </div>
-        </PageToolbar>
-        <div className="shrink-0 space-y-2 border-b border-brand-main-700 bg-brand-main-900/50 px-4 py-2">
-
-        <div className="flex items-center justify-between gap-3">
-          {renderToolbar('filters')}
-          {dashboard.dataUpdatedAt > 0 && (
-            <span className="shrink-0 text-xs text-white/35 light:text-black/35">
-              Updated {new Date(dashboard.dataUpdatedAt).toLocaleTimeString()}
-            </span>
+      <PageTabsTrailing>
+        <TooltipProvider>
+          <ObservabilityTimeControls<Granularity>
+            range={timeRange}
+            from={search.from}
+            to={search.to}
+            onRangeChange={(range) =>
+              updateSearch({
+                range,
+                from: undefined,
+                to: undefined,
+                // A granularity picked for another range rarely suits this one.
+                granularity: undefined,
+              })
+            }
+            onCustomRangeChange={(range) =>
+              updateSearch({
+                range: 'custom',
+                from: range.start.toISOString(),
+                to: range.end.toISOString(),
+                granularity: undefined,
+              })
+            }
+            granularity={{
+              value: granularity,
+              options: granularityOptions.map((g) => ({ value: g, label: GRANULARITY_LABELS[g] })),
+              onChange: (value) => updateSearch({ granularity: value }),
+            }}
+            compare={{
+              value: compare,
+              hint: 'Overlay the previous period on charts and show each change in tables. Headline numbers always compare.',
+              onChange: (value) => updateSearch({ compare: value ? 'true' : 'false' }),
+            }}
+            updatedAt={dashboard.dataUpdatedAt || undefined}
+            isFetching={dashboard.isFetching}
+            onRefresh={refresh}
+          />
+        </TooltipProvider>
+      </PageTabsTrailing>
+      <PageToolbar>
+        <PageViews
+          label="Metrics views"
+          // No view is selected while a custom dashboard is open.
+          value={dashboardId ? null : activeTab}
+          tabs={TABS.map((tab) => ({ key: tab, label: TAB_LABELS[tab] }))}
+          onChange={(tab) => updateSearch({ tab, dashboard: undefined })}
+        />
+        <DashboardsMenu
+          activeId={dashboardId}
+          activeTab={activeTab}
+          upgradeUrl={dashboardsGate.upgradeUrl}
+          onOpen={(id) => void openDashboard(id)}
+        />
+        <span className="ml-auto" />
+        <FilterMenu dimensions={filterDimensions} />
+        <OverflowMenu
+          actions={[
+            {
+              key: 'csv',
+              label: 'Export CSV',
+              icon: <Download />,
+              onSelect: () => downloadMetricsExport(getExportPayload(), 'csv'),
+            },
+            {
+              key: 'json',
+              label: 'Export JSON',
+              icon: <Download />,
+              onSelect: () => downloadMetricsExport(getExportPayload(), 'json'),
+            },
+          ]}
+        >
+          {!dashboardId && (
+            <OverflowChecklist label="Graphs" items={graphs.map((g) => ({ id: g.id, label: g.label, checked: g.visible }))} onToggle={setGraphVisible} />
           )}
-        </div>
-      </div>
+        </OverflowMenu>
+      </PageToolbar>
+      <FilterChips dimensions={filterDimensions} className="shrink-0 px-4 py-1.5 es-rule-b" />
 
       <div className="flex-1 min-h-0 overflow-y-auto">
         {dashboardId ? (

@@ -9,15 +9,23 @@ import { formatCost, formatDuration, formatTokens, safeBigIntToNumber } from '@/
 import { getAttr } from '@/utils/traces-common'
 import { diffWords, diffStats, type DiffOp } from '@/lib/diff'
 import { cn } from '@everstack/utils/functions/cn'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 
-const { Card, CardContent, CardHeader, CardTitle, Badge, Button } = ui
+const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
+
+/** A trace id field in the toolbar row. */
+const TRACE_ID_INPUT =
+    'h-7 w-60 min-w-0 rounded-md bg-[var(--es-control-bg)] px-2 font-mono text-[12px] text-brand-main-50 shadow-[0_0_0_0.5px_var(--es-edge-strong)] outline-none placeholder:font-sans placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] max-md:flex-1'
 
 const compareSearchSchema = z.object({
     a: z.string().optional(),
     b: z.string().optional(),
 })
 
-export const Route = createFileRoute('/observability/traces/compare')({
+// Not nested under the Traces list (which renders no outlet), so the page
+// shows at /observability/traces/compare.
+export const Route = createFileRoute('/observability/traces_/compare')({
     component: TraceCompare,
     validateSearch: compareSearchSchema,
 })
@@ -31,41 +39,37 @@ function TraceCompare() {
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
-            <div className="shrink-0 px-4 py-2 border-b border-brand-main-700 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                    <GitCompare className="h-4 w-4 text-brand-secondary-400" />
-                    <span className="text-sm font-medium text-white light:text-brand-main-50">Compare traces</span>
-                </div>
-                <div className="flex items-center gap-2 text-xs">
+            <PageToolbar>
+                <DetailHeading backTo="/observability/traces" backLabel="Traces" title="Compare" />
+                <div className="ml-auto flex min-w-0 items-center gap-1 max-md:ml-0 max-md:w-full">
                     <input
                         type="text"
+                        aria-label="Trace A id"
                         placeholder="Trace A id"
                         value={traceAId}
                         onChange={(e) => navigate({ search: (p) => ({ ...p, a: e.target.value || undefined }), replace: true })}
-                        className="w-64 bg-brand-main-700/60 text-zinc-200 light:text-zinc-800 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
+                        className={TRACE_ID_INPUT}
                     />
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        title="Swap"
+                    <QuietIconButton
+                        label="Swap"
+                        icon={<ArrowLeftRight className="size-3.5" />}
                         onClick={() =>
                             navigate({
                                 search: () => ({ a: traceBId || undefined, b: traceAId || undefined }),
                                 replace: true,
                             })
                         }
-                    >
-                        <ArrowLeftRight className="h-3.5 w-3.5 text-white/60 light:text-black/60" />
-                    </Button>
+                    />
                     <input
                         type="text"
+                        aria-label="Trace B id"
                         placeholder="Trace B id"
                         value={traceBId}
                         onChange={(e) => navigate({ search: (p) => ({ ...p, b: e.target.value || undefined }), replace: true })}
-                        className="w-64 bg-brand-main-700/60 text-zinc-200 light:text-zinc-800 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
+                        className={TRACE_ID_INPUT}
                     />
                 </div>
-            </div>
+            </PageToolbar>
 
             {(!traceAId || !traceBId) ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-white/40 light:text-black/40 gap-2">

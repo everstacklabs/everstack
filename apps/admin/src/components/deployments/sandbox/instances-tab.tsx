@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   useSandboxInstances,
@@ -53,7 +54,6 @@ const {
   SheetTitle,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
 } = ui
 

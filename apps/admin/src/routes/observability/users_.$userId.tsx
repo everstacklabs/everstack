@@ -1,13 +1,13 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { useTraceUser } from '@/hooks/observability/use-users'
 import { ui } from '@everstack/ui'
-import { Icon } from '@iconify/react'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading } from '@/components/layout/shell/toolbar-controls'
 import { LinkedTracesTable } from '@/components/observability/linked-traces-table'
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
 
 const {
-    Button,
     Card,
     CardContent,
     CardHeader,
@@ -27,13 +27,23 @@ function tsToDate(ts: ProtoTimestamp | undefined): Date | null {
 
 function UserDetailPage() {
     const { userId } = Route.useParams()
-    const navigate = useNavigate()
     const { data, isLoading } = useTraceUser(userId)
+    const seen = data?.user
+        ? `First seen ${tsToDate(data.user.firstSeen)?.toLocaleString() ?? '-'} · last seen ${tsToDate(data.user.lastSeen)?.toLocaleString() ?? '-'}`
+        : undefined
+    const header = (
+        <PageToolbar>
+            <DetailHeading backTo="/observability/users" backLabel="Users" title={userId} meta={seen} />
+        </PageToolbar>
+    )
 
     if (isLoading) {
         return (
-            <div className="flex flex-col h-full w-full items-center justify-center">
-                <div className="text-white/60 light:text-black/60">Loading user details...</div>
+            <div className="flex flex-col h-full w-full">
+                {header}
+                <div className="flex flex-1 items-center justify-center text-sm text-white/60 light:text-black/60">
+                    Loading user details...
+                </div>
             </div>
         )
     }
@@ -42,31 +52,18 @@ function UserDetailPage() {
 
     if (!user) {
         return (
-            <div className="flex flex-col h-full w-full items-center justify-center">
-                <div className="text-white/60 light:text-black/60">User not found.</div>
+            <div className="flex flex-col h-full w-full">
+                {header}
+                <div className="flex flex-1 items-center justify-center text-sm text-white/60 light:text-black/60">
+                    User not found.
+                </div>
             </div>
         )
     }
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
-            <div className="flex items-center gap-3 px-6 py-3 border-b border-brand-main-800/40">
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => navigate({ to: '/observability/users' })}
-                    className="text-white/60 light:text-black/60 hover:text-white light:hover:text-brand-main-50"
-                >
-                    <Icon icon="lucide:arrow-left" className="h-4 w-4 mr-1" />
-                    Back
-                </Button>
-                <div>
-                    <span className="text-white light:text-brand-main-50 font-medium">{user.userId}</span>
-                    <span className="text-white/40 light:text-black/40 ml-3 text-sm">
-                        First seen: {tsToDate(user.firstSeen)?.toLocaleString() ?? '-'} | Last seen: {tsToDate(user.lastSeen)?.toLocaleString() ?? '-'}
-                    </span>
-                </div>
-            </div>
+            {header}
 
             <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-4">

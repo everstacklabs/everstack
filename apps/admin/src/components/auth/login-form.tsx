@@ -1,3 +1,4 @@
+import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
 import { useState } from 'react'
 import { replayMask } from '@/lib/replay-privacy'
 import { useLogin, useRequestMagicLink } from '@/hooks/auth'
@@ -5,7 +6,7 @@ import { ui } from '@everstack/ui'
 import { Link } from '@tanstack/react-router'
 import { EverstackLogo } from '@/components/brand/everstack-logo'
 
-const { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, Input, Label, Tabs, TabsContent, TabsList, TabsTrigger } = ui
+const { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, Input, Label, Tabs, TabsContent, TabsTrigger } = ui
 
 export interface LoginFormProps {
     onSuccess?: () => void

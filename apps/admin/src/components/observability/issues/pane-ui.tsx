@@ -9,7 +9,6 @@ import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { inlineCodeSegments } from './diagnosis'
-import { tabKeyTarget } from './model'
 
 const { Tooltip } = ui
 
@@ -20,10 +19,6 @@ export const QUIET_LINK =
 /** A quiet action with a label: "Assign to me", "Ignore", and the diagnosis's second action. */
 export const QUIET_ACTION =
   'inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium text-brand-main-300 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-brand-main-400'
-
-/** A text tab: see TextTabs. */
-const TEXT_TAB =
-  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] text-brand-main-400 outline-none transition-colors hover:text-brand-main-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] aria-selected:bg-[var(--es-hover)] aria-selected:text-brand-main-50'
 
 /**
  * Diagnosis text: plain text in which paired backticks mark inline code.
@@ -127,71 +122,6 @@ export function PropList({ children, className }: { children: ReactNode; classNa
 
 /**
  * Quiet text tabs: the pane's Details / Occurrences switch, the list's
- * status tabs, the Connect sheet's languages. One tab stop for the whole
- * list; the arrows, Home and End move the selection and the focus with it,
- * as a tab list is expected to.
+ * status tabs, the Connect sheet's languages. The shell's page views.
  */
-export function TextTabs<T extends string>({
-  label,
-  tabs,
-  value,
-  onChange,
-  idPrefix,
-  panelId,
-  className,
-  tabClassName,
-}: {
-  /** The tab list's name. */
-  label: string
-  tabs: readonly { key: T; label: ReactNode }[]
-  value: T
-  onChange: (value: T) => void
-  /** With `panelId`, ties each tab to the panel it shows. */
-  idPrefix?: string
-  panelId?: string
-  className?: string
-  tabClassName?: string
-}) {
-  const buttons = useRef(new Map<T, HTMLButtonElement>())
-  const selected = tabs.findIndex((t) => t.key === value)
-  return (
-    <div
-      role="tablist"
-      aria-label={label}
-      className={cn('flex items-center gap-0.5', className)}
-      onKeyDown={(e) => {
-        if (e.metaKey || e.ctrlKey || e.altKey) return
-        const next = tabKeyTarget(e.key, selected, tabs.length)
-        const tab = next === null ? undefined : tabs[next]
-        if (!tab) return
-        e.preventDefault()
-        buttons.current.get(tab.key)?.focus()
-        if (tab.key !== value) onChange(tab.key)
-      }}
-    >
-      {tabs.map((t, i) => {
-        const on = i === selected
-        return (
-          <button
-            key={t.key}
-            ref={(el) => {
-              if (el) buttons.current.set(t.key, el)
-              else buttons.current.delete(t.key)
-            }}
-            type="button"
-            role="tab"
-            id={idPrefix ? `${idPrefix}-${t.key}` : undefined}
-            aria-selected={on}
-            aria-controls={panelId}
-            // Roving focus: Tab reaches the open tab, the arrows reach the rest.
-            tabIndex={on || (selected < 0 && i === 0) ? 0 : -1}
-            onClick={() => onChange(t.key)}
-            className={cn(TEXT_TAB, tabClassName)}
-          >
-            {t.label}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
+export { PageViews as TextTabs } from '@/components/layout/shell/page-views'

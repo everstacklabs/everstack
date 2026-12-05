@@ -187,14 +187,14 @@ export function TopbarActions({
               </div>
             )}
             {/* The page's own switcher (see PageToolbar) lands here. It never
-                shrinks; on a narrow screen the search wraps below it. */}
+                shrinks; on a narrow screen its controls wrap below it. */}
             {toolbarRef && (
               <div
                 ref={toolbarRef}
                 // The slot sits outside <main>, which masks page content in
                 // session replay; it masks the same way.
                 {...(isReplayReadableRoute(pathname) ? {} : replayMask)}
-                className="flex min-w-0 max-w-full flex-1 shrink-0 items-center gap-2 overflow-x-auto scrollbar-hide empty:hidden"
+                className="flex min-w-0 max-w-full flex-1 shrink-0 items-center gap-2 overflow-x-auto scrollbar-hide empty:hidden max-md:flex-wrap max-md:gap-y-1"
               />
             )}
             {searchActions.length > 0 && (

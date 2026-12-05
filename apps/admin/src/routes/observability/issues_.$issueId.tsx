@@ -7,7 +7,9 @@ import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { IssuePane } from '@/components/observability/issues/issue-pane'
 import { IssuesViewControls } from '@/components/observability/issues/issues-toolbar'
 import { useIssuesWindow } from '@/components/observability/issues/use-issues-window'
-import { issuesContextSchema, type IssuesContext } from '@/components/observability/issues/model'
+import { contextSearch, issuesContextSchema, type IssuesContext } from '@/components/observability/issues/model'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading } from '@/components/layout/shell/toolbar-controls'
 
 const { TooltipProvider } = ui
 
@@ -46,6 +48,16 @@ function IssuePage() {
             onRefresh={refresh}
           />
         </PageTabsTrailing>
+        {/* The way back keeps the list's window and filters, and reopens this issue there. */}
+        <PageToolbar>
+          <DetailHeading
+            backTo="/observability/issues"
+            backSearch={{ ...contextSearch(search), issue: issueId }}
+            backLabel="Issues"
+            title={issueId}
+            mono
+          />
+        </PageToolbar>
         <IssuePane
           fingerprint={issueId}
           mode="page"

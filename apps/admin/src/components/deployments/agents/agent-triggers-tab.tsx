@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAgent } from '@/hooks/deployments/use-agents'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'
@@ -26,10 +27,9 @@ import { Loader2, Pause, Play, PlayCircle, Trash2 } from 'lucide-react'
 import type { AgentTrigger } from '@/server/agent-triggers'
 import type { SandboxCron } from '@/server/sandbox'
 
-const { Button, Checkbox, Tabs, TabsList, TabsTrigger, Tooltip, TooltipProvider } = ui
+const { Button, Checkbox, Tabs, TabsTrigger, Tooltip, TooltipProvider } = ui
 
-const TAB_CLASS =
-  'relative flex items-center gap-1.5 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 text-xs light:hover:text-brand-main-50'
+const TAB_CLASS = 'relative flex items-center gap-1.5 transition-colors py-1 text-xs'
 
 const TRIGGER_TYPE_ICONS: Record<string, string> = {
   cron: 'heroicons:clock',
@@ -537,7 +537,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
               )
             }
           >
-            <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
+            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
               <TabsTrigger value="all" className={TAB_CLASS}>
                 All
               </TabsTrigger>
@@ -555,7 +555,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                   </span>
                 )}
               </TabsTrigger>
-            </TabsList>
+            </SlidingTabsList>
           </Tabs>
         </div>
 

@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
@@ -6,10 +7,8 @@ import { AdkStatusPanel } from '@/components/gateway/interop/adk-status-panel'
 import { useMcpToolSettings, useSetMcpTool } from '@/hooks/gateway/use-interop'
 import { MCP_CLIENTS, type McpClient, mcpEndpointUrl, buildMcpClientConfig } from '@/lib/interop/client-config'
 
-const { Tabs, TabsList, TabsTrigger, TabsContent, Switch, Badge } = ui
+const { Tabs, TabsTrigger, TabsContent, Switch, Badge } = ui
 
-const TAB_TRIGGER =
-    'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 // The tools the MCP server can expose. Read-only descriptions; the toggle writes
 // a per-tenant override.
@@ -53,13 +52,13 @@ export function McpPublishPanel() {
                     Connect a client
                 </div>
                 <Tabs value={client} onValueChange={(v) => setClient(v as McpClient)}>
-                    <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
+                    <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
                         {MCP_CLIENTS.map((c) => (
-                            <TabsTrigger key={c.id} value={c.id} className={TAB_TRIGGER}>
+                            <TabsTrigger key={c.id} value={c.id} className={SEGMENTED_TRIGGER_CLASS}>
                                 {c.label}
                             </TabsTrigger>
                         ))}
-                    </TabsList>
+                    </SlidingTabsList>
                     {MCP_CLIENTS.map((c) => (
                         <TabsContent key={c.id} value={c.id} className="mt-3">
                             <CodeBox code={buildMcpClientConfig(c.id, url, '')} language={c.lang} />

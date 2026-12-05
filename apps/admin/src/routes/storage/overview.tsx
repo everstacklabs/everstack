@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import {
@@ -34,7 +35,6 @@ const {
     Badge,
     Progress,
     Tabs,
-    TabsList,
     TabsTrigger,
     TabsContent,
     Sheet,
@@ -125,6 +125,33 @@ function getEntriesForPath(objects: StorageObject[], path: string[]): DirEntry[]
 // ─── Main page ───────────────────────────────────────────────────────
 
 function StoragePage() {
+    return (
+        <div className="flex flex-col h-full w-full">
+            <div className="flex-1 overflow-y-auto space-y-4 flex flex-col">
+                <Tabs defaultValue="configurations" className="w-full flex flex-col flex-1 h-full">
+                    <PageToolbar>
+                    <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="configurations">Configurations</TabsTrigger>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="objects">Objects</TabsTrigger>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="usage">Usage</TabsTrigger>
+                    </SlidingTabsList>
+                    </PageToolbar>
+
+                    <TabsContent value="configurations" className="space-y-6 mt-4 flex-1 flex flex-col">
+                        <ConfigurationsTab />
+                    </TabsContent>
+
+                    <TabsContent value="objects" className="space-y-6 mt-4 flex-1 flex flex-col">
+                        <ObjectsTab />
+                    </TabsContent>
+
+                    <TabsContent value="usage" className="space-y-6 mt-4 flex-1 flex flex-col">
+                        <UsageTab />
+                    </TabsContent>
+                </Tabs>
+            </div>
+        </div>
+    )
 }
 
 // ─── Configurations Tab ─────────────────────────────────────────────

@@ -8,7 +8,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
-import { Bell, BellOff, Check, ChevronDown, ChevronLeft, ChevronUp, Maximize2, RotateCcw, User, UserMinus, X } from 'lucide-react'
+import { Bell, BellOff, Check, ChevronDown, ChevronUp, Maximize2, RotateCcw, User, UserMinus, X } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { IssueStatus, type GetIssueResponse, type Issue } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { QUIET_ICON_BUTTON } from '@/components/traces/saved-views'
@@ -81,19 +81,6 @@ export function IssueEyebrow({
   return (
     <div className="flex min-h-7 items-center gap-2 text-[12.5px] text-brand-main-400">
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">
-        {mode === 'page' && (
-          <>
-            <Link
-              to="/observability/issues"
-              search={{ ...carried, issue: issue.fingerprint }}
-              className="-ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-sm text-brand-main-200 outline-none transition-colors hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
-            >
-              <ChevronLeft className="size-3.5 text-brand-main-400" />
-              Issues
-            </Link>
-            <Sep />
-          </>
-        )}
         {signals.map((s) => (
           <Tooltip key={s} content={signalMeta(s).hint} side="bottom" align="start">
             <span className={cn('inline-flex shrink-0 cursor-default items-center gap-2 font-medium', SIGNAL_TEXT[s])}>

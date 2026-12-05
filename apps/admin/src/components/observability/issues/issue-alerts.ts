@@ -114,3 +114,7 @@ export function parseSpikeThreshold(raw: string): number | null {
   const n = Number(t)
   return n >= 1 && n <= 1_000_000 ? n : null
 }
+
+/** The defaults a spike rule reads as until its threshold and window are set. */
+export const DEFAULT_SPIKE_THRESHOLD = 10
+export const DEFAULT_SPIKE_WINDOW = 3600
