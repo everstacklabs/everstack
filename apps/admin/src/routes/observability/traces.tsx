@@ -551,7 +551,6 @@ function Traces() {
           variant="row"
           search={search as Record<string, unknown>}
           navigate={navigate}
-          placeholder="Filter traces: status:error, duration>2s, model:gpt-4o, or any text"
           quickFilters={QUICK_FILTERS}
           aiFilters={aiFilters}
         />

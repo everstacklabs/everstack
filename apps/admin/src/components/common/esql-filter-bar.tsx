@@ -175,7 +175,7 @@ export function useEsqlQuery(search: Record<string, any>, navigate: (options: an
 export function EsqlFilterBar({
     search,
     navigate,
-    placeholder = 'Filter or search…',
+    placeholder,
     className,
     variant = 'boxed',
     resource = 'traces',
@@ -200,6 +200,9 @@ export function EsqlFilterBar({
 }) {
     const row = variant === 'row'
     const logs = resource === 'logs'
+    const emptyHint = placeholder ?? (row
+        ? `Filter ${resource}: status:error, duration>2s, model:gpt-4o, or any text`
+        : 'Filter or search…')
     const catalog = logs ? LOG_FIELDS : ESQL_FIELDS
     const families = logs ? LOG_FAMILIES : FAMILIES
     const [draft, setDraft] = useState('')
@@ -668,7 +671,7 @@ export function EsqlFilterBar({
                             if (draft.trim()) commitDraft()
                         }, 140)
                     }}
-                    placeholder={chips.length === 0 ? placeholder : row ? 'Add a filter…' : ''}
+                    placeholder={chips.length === 0 ? emptyHint : row ? 'Add a filter…' : ''}
                     spellCheck={false}
                     className={cn(
                         'min-w-[110px] flex-1 bg-transparent px-1 font-mono text-[13px] outline-none placeholder:font-sans',

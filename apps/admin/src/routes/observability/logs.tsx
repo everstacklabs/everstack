@@ -256,7 +256,6 @@ function Logs() {
                 resource="logs"
                 search={search}
                 navigate={navigate}
-                placeholder="Filter loaded logs: status:error, duration>2s, or any text"
                 quickFilters={['failed', 'slow', 'expensive']}
             />
             {!parsed.ok && <div role="alert" className="px-4 py-2 text-sm text-danger">{parsed.errors.join(' · ')}</div>}
