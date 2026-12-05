@@ -16,7 +16,7 @@ func TestExecEntries(t *testing.T) {
 		ExitCode:   1,
 		DurationMs: 2310,
 	})
-	end := start.Add(2310 * time.Millisecond)
+	end := start // the whole block carries the start time
 	want := []Entry{
 		{start, "system", "$ npm test"},
 		{end, "stdout", "> test"},
@@ -55,5 +55,32 @@ func TestAppendAllIsContiguous(t *testing.T) {
 		if e.Stream == "a" && (i+2 >= len(snap) || snap[i+1].Stream != "b" || snap[i+2].Stream != "c") {
 			t.Fatalf("block split at %d", i)
 		}
+	}
+}
+
+// A follower whose channel can't take a whole block still gets the block's
+// last entry (an exec's exit), so its row closes in the Logs tab.
+func TestAppendAllKeepsLastEntryForFollowers(t *testing.T) {
+	b := NewBuffer()
+	ch := b.Subscribe()
+	block := make([]Entry, 0, 400)
+	for i := 0; i < 399; i++ {
+		block = append(block, Entry{Stream: "stdout"})
+	}
+	block = append(block, Entry{Stream: StreamExit})
+	b.AppendAll(block)
+
+	var got []Entry
+	for len(ch) > 0 {
+		got = append(got, <-ch)
+	}
+	if len(got) != cap(ch) {
+		t.Fatalf("follower got %d entries, want a full channel (%d)", len(got), cap(ch))
+	}
+	if got[len(got)-1].Stream != StreamExit {
+		t.Fatalf("last delivered entry is %q, want exit", got[len(got)-1].Stream)
+	}
+	if n := len(b.Snapshot(0)); n != 400 {
+		t.Fatalf("buffer kept %d entries, want all 400", n)
 	}
 }

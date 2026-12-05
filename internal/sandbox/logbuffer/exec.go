@@ -28,15 +28,18 @@ type ExecResult struct {
 }
 
 // ExecEntries renders one exec as a block: the command ("$ ..." on the
-// system stream, stamped when it started), its stdout and stderr lines, and an
-// exit entry. Append it with AppendAll so concurrent execs don't interleave.
+// system stream), its stdout and stderr lines, and an exit entry. Append it
+// with AppendAll so concurrent execs don't interleave.
+//
+// Every entry carries the start time; the duration is in the exit entry. One
+// timestamp keeps the block whole under a `since` filter, which would
+// otherwise keep the output and drop the command it belongs to.
 func ExecEntries(r ExecResult) []Entry {
-	end := r.Start.Add(time.Duration(r.DurationMs) * time.Millisecond)
 	out := []Entry{{Timestamp: r.Start, Stream: "system", Line: "$ " + strings.Join(r.Command, " ")}}
 	for _, s := range []struct{ stream, text string }{{"stdout", r.Stdout}, {"stderr", r.Stderr}} {
 		if t := strings.TrimRight(s.text, "\n"); t != "" {
 			for _, line := range strings.Split(t, "\n") {
-				out = append(out, Entry{Timestamp: end, Stream: s.stream, Line: line})
+				out = append(out, Entry{Timestamp: r.Start, Stream: s.stream, Line: line})
 			}
 		}
 	}
@@ -44,5 +47,5 @@ func ExecEntries(r ExecResult) []Entry {
 	if r.TimedOut {
 		exit += " timed_out=true"
 	}
-	return append(out, Entry{Timestamp: end, Stream: StreamExit, Line: exit})
+	return append(out, Entry{Timestamp: r.Start, Stream: StreamExit, Line: exit})
 }

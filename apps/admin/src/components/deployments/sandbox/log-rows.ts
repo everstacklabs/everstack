@@ -95,7 +95,9 @@ export function parseLogLines(lines: readonly string[]): LogEntry[] {
 }
 
 // `user@host:/path$ cmd`, `sandbox:/workspace$ cmd`, `root@box:~# cmd`.
-const PROMPT_RE = /^[\w.@-]+:(~?\/?[^\s$#]*)[$#](?: (.*))?$/
+// The path must start with / or ~ so grep-style output (`README.md:# Title`,
+// `12:# TODO`) and text like `price:$ 5` are not read as prompts.
+const PROMPT_RE = /^[\w.@-]+:((?:~|\/)[^\s$#]*)[$#](?: (.*))?$/
 
 export function splitPrompt(text: string): { cwd: string; command: string } | null {
     const firstLine = text.split('\n', 1)[0]

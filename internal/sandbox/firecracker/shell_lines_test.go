@@ -67,9 +67,10 @@ func TestShellLines(t *testing.T) {
 			want: []string{"$ ls", "a.txt", "$ pwd", "/workspace"},
 		},
 		{
-			name:   "clear logs what it wipes but not the empty screen",
+			name:   "clear logs what it wipes; the fresh prompt stays open",
 			chunks: []string{"$ echo hi\r\nhi\r\n$ clear", "\r\n" + esc + "[H" + esc + "[2J$ "},
 			want:   []string{"$ echo hi", "hi", "$ clear"},
+			flush:  []string{"$"},
 		},
 		{
 			// tmux at the bottom of the screen: scroll up, then move the
@@ -163,4 +164,75 @@ func TestShellLinesTmuxCapture(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The guest controls every byte; none of these may panic, grow memory
+// without bound, or spin.
+func TestShellLinesHostileInput(t *testing.T) {
+	esc := "\x1b"
+	inputs := []string{
+		esc + "[-5;10r\r\n\r\n\r\n",
+		"hello\r" + esc + "[-1P",
+		"hello\r" + esc + "[-1@",
+		"hello\r" + esc + "[50000000@",
+		"hello\r" + strings.Repeat(esc+"[4000@", 1000),
+		esc + "[9223372036854775807S" + esc + "[9223372036854775807T",
+		esc + "[200000000L" + esc + "[200000000M",
+		esc + "[99999;99999H" + "x" + esc + "[99999G" + "y",
+		esc + "[99999r" + esc + "[0;0r" + esc + "[5;3r",
+		esc + "c" + esc + "[2J" + esc + "M" + esc + "M",
+	}
+	for _, in := range inputs {
+		s := newShellLines()
+		s.Write([]byte(in))
+		s.Write([]byte("after\r\n"))
+		s.Flush()
+		for r, row := range s.rows {
+			if len(row) > maxShellLineRunes {
+				t.Fatalf("%q: row %d grew to %d runes", in, r, len(row))
+			}
+		}
+	}
+}
+
+func TestShellLinesUnterminatedSequenceIsBounded(t *testing.T) {
+	s := newShellLines()
+	s.Write([]byte("\x1b]0;never ends"))
+	var got []string
+	for i := 0; i < 2000; i++ {
+		got = append(got, s.Write([]byte(fmt.Sprintf("line %d\r\n", i)))...)
+	}
+	if len(s.pending) > maxShellPending {
+		t.Fatalf("pending grew to %d bytes", len(s.pending))
+	}
+	if len(got) == 0 || got[len(got)-1] != "line 1999" {
+		t.Fatalf("logging never resumed after an unterminated OSC; last lines %q", got[max(0, len(got)-3):])
+	}
+}
+
+// `clear; echo hi` arrives as one frame: the clear (cursor home + erase)
+// and then new output. The output is new and must be logged.
+func TestShellLinesOutputAfterClearInSameFrame(t *testing.T) {
+	esc := "\x1b"
+	s := newShellLines()
+	got := feed(s,
+		"$ clear; echo hi; echo there",
+		"\r\n"+esc+"[H"+esc+"[2Jhi\r\nthere\r\n$ ",
+	)
+	want := []string{"$ clear; echo hi; echo there", "hi", "there"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func FuzzShellLines(f *testing.F) {
+	f.Add([]byte("\x1b[1;3r\x1b[3;1H$ ls\r\n"))
+	f.Add([]byte("\x1b[-5;10r\n\n\n"))
+	f.Add([]byte("hello\r\x1b[-1P\x1b[9@\x1b]0;t\x07"))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		s := newShellLines()
+		s.Write(b)
+		s.Write(b)
+		s.Flush()
+	})
 }

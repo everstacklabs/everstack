@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker/shellframe"
 	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
 )
@@ -146,7 +147,28 @@ func (c *firecrackerShellConn) readLoop() {
 	defer c.Close()
 	logs := c.backend.getOrCreateLogs(c.sandboxID)
 	screen := newShellLines()
-	appendShell := func(lines []string) {
+	// teeShell runs guest bytes through the screen model and logs the lines
+	// it completes (flush=true: everything still unlogged). The bytes are
+	// untrusted; the model is written not to panic on any input, and if it
+	// ever does, shell logging stops for this session rather than the panic
+	// taking down the process that serves every sandbox on this host.
+	teeShell := func(p []byte, flush bool) {
+		if screen == nil {
+			return
+		}
+		defer func() {
+			if r := recover(); r != nil {
+				screen = nil
+				logger.WithFields("sandbox_id", c.sandboxID, "panic", fmt.Sprint(r)).
+					Error("firecracker_shell: log line assembly panicked; shell logging off for this session")
+			}
+		}()
+		var lines []string
+		if flush {
+			lines = screen.Flush()
+		} else {
+			lines = screen.Write(p)
+		}
 		now := time.Now()
 		for _, l := range lines {
 			logs.Append(logbuffer.Entry{Timestamp: now, Stream: "shell", Line: l})
@@ -155,7 +177,7 @@ func (c *firecrackerShellConn) readLoop() {
 	// Whatever is still on screen and unlogged when the session goes away
 	// (a command typed without Enter, output without a trailing newline)
 	// is logged on the way out.
-	defer func() { appendShell(screen.Flush()) }()
+	defer teeShell(nil, true)
 	for {
 		f, err := shellframe.ReadFrame(c.conn)
 		if err != nil {
@@ -176,7 +198,7 @@ func (c *firecrackerShellConn) readLoop() {
 			// Tee the shell into the per-sandbox log buffer as the finished
 			// lines a person sees on screen, not raw PTY frames. See
 			// shellLines for why frames are the wrong unit.
-			appendShell(screen.Write(f.Payload))
+			teeShell(f.Payload, false)
 		case shellframe.TypeScrollback:
 			// Write scrollback bytes directly to the pipe as-is. These are
 			// pre-existing terminal history from tmux capture-pane, sent
@@ -192,7 +214,7 @@ func (c *firecrackerShellConn) readLoop() {
 			}
 		case shellframe.TypeExit:
 			code, _ := shellframe.DecodeExit(f.Payload)
-			appendShell(screen.Flush())
+			teeShell(nil, true)
 			c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
 				Timestamp: time.Now(),
 				Stream:    "system",

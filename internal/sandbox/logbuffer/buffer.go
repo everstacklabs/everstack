@@ -42,11 +42,40 @@ func (b *Buffer) Append(e Entry) {
 }
 
 // AppendAll adds entries as one unit: no other Append lands between them.
+//
+// Followers get the block too, but their channels are bounded and a full
+// channel drops entries. A block's last entry is the one a reader needs most
+// (an exec's exit entry closes its row), so when a block doesn't fit, the
+// follower gets the head that fits plus the last entry, and loses the
+// middle. The stored buffer always keeps every entry.
 func (b *Buffer) AppendAll(entries []Entry) {
+	if len(entries) == 0 {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
 	for _, e := range entries {
-		b.appendLocked(e)
+		b.store(e)
+	}
+	// All sends happen under b.mu, so free space can only grow (the reader
+	// drains) between this check and the sends.
+	last := entries[len(entries)-1]
+	for _, ch := range b.subs {
+		free := cap(ch) - len(ch)
+		switch {
+		case free >= len(entries):
+			for _, e := range entries {
+				ch <- e
+			}
+		case free >= 1:
+			for _, e := range entries[:free-1] {
+				ch <- e
+			}
+			ch <- last
+		}
 	}
 }
 
@@ -54,7 +83,19 @@ func (b *Buffer) appendLocked(e Entry) {
 	if b.closed {
 		return
 	}
+	b.store(e)
 
+	// Notify all followers
+	for _, ch := range b.subs {
+		select {
+		case ch <- e:
+		default: // drop if subscriber is slow
+		}
+	}
+}
+
+// store keeps e, evicting the oldest entries past MaxBufferBytes.
+func (b *Buffer) store(e Entry) {
 	entrySize := len(e.Line) + len(e.Stream) + 40 // rough overhead
 	b.entries = append(b.entries, e)
 	b.size += entrySize
@@ -64,14 +105,6 @@ func (b *Buffer) appendLocked(e Entry) {
 		old := b.entries[0]
 		b.size -= len(old.Line) + len(old.Stream) + 40
 		b.entries = b.entries[1:]
-	}
-
-	// Notify all followers
-	for _, ch := range b.subs {
-		select {
-		case ch <- e:
-		default: // drop if subscriber is slow
-		}
 	}
 }
 
@@ -94,7 +127,7 @@ func (b *Buffer) Snapshot(tail int) []Entry {
 func (b *Buffer) Subscribe() chan Entry {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	ch := make(chan Entry, 64)
+	ch := make(chan Entry, 256)
 	if b.closed {
 		close(ch)
 		return ch

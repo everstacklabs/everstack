@@ -23,10 +23,17 @@ import (
 // order, and keeps the line being typed open until Enter.
 //
 // Repaints: tmux redraws the whole screen after attach, resize or clear,
-// starting from cursor home or an erase-display. From that point to the end
-// of the frame, writes land on the grid without marking rows dirty, so text
-// already on screen is not logged twice. Repainted text that matches the grid
-// is never dirty even when a repaint spans frames.
+// starting from cursor home or an erase-display. Repainted text that matches
+// the grid never marks a row dirty, even when a repaint spans frames. In a
+// frame that started a repaint, a dirty row is logged only if it is not one
+// of the lines logged recently, so a reattach does not relog the screen but
+// `clear; echo hi` still logs "hi". A fresh session's first repaint (nothing
+// logged yet) is the screen it attached to, and is not logged at all.
+//
+// The guest is untrusted: it can send any bytes. Every numeric parameter is
+// clamped, rows are capped at maxShellLineRunes, the grid at maxShellRows,
+// and an escape sequence still unterminated after maxShellPending bytes is
+// dropped, so no input can panic, grow memory without bound, or spin.
 //
 // Not modelled: wide (CJK) cells, origin mode, tab stops other than every 8
 // columns, and full-screen apps' cell-level redraws beyond what the rules
@@ -41,6 +48,11 @@ type shellLines struct {
 	repaint bool
 	pending []byte // incomplete escape sequence or UTF-8 rune from the last frame
 	out     []string
+
+	// recent holds the last maxShellRecent logged lines (with counts in
+	// recentN) for the repaint rule above.
+	recent  []string
+	recentN map[string]int
 }
 
 const (
@@ -52,10 +64,13 @@ const (
 	// line feeds to scroll.
 	defaultShellRows = 200
 	maxShellRows     = 500
+	// maxShellPending bounds an escape sequence carried across frames.
+	maxShellPending = 4096
+	maxShellRecent  = 512
 )
 
 func newShellLines() *shellLines {
-	s := &shellLines{}
+	s := &shellLines{recentN: make(map[string]int)}
 	s.resize(defaultShellRows)
 	return s
 }
@@ -101,7 +116,13 @@ func (s *shellLines) Write(p []byte) []string {
 		case c == 0x1b:
 			used, ok := s.escape(b[i:])
 			if !ok {
+				if len(b)-i > maxShellPending {
+					// Unterminated for too long: drop the ESC and read on.
+					i++
+					continue
+				}
 				s.pending = append(s.pending, b[i:]...)
+				s.settle()
 				return s.out
 			}
 			i += used
@@ -125,6 +146,7 @@ func (s *shellLines) Write(p []byte) []string {
 			r, size := utf8.DecodeRune(b[i:])
 			if r == utf8.RuneError && size <= 1 && !utf8.FullRune(b[i:]) {
 				s.pending = append(s.pending, b[i:]...)
+				s.settle()
 				return s.out
 			}
 			s.put(r)
@@ -151,8 +173,22 @@ func (s *shellLines) emitRow(r int) {
 		return
 	}
 	s.dirty[r] = false
-	if l := strings.TrimRight(string(s.rows[r]), " "); l != "" {
-		s.out = append(s.out, l)
+	l := strings.TrimRight(string(s.rows[r]), " ")
+	if l == "" {
+		return
+	}
+	if s.repaint && (len(s.recent) == 0 || s.recentN[l] > 0) {
+		return // redrawn, not new
+	}
+	s.out = append(s.out, l)
+	s.recent = append(s.recent, l)
+	s.recentN[l]++
+	if len(s.recent) > maxShellRecent {
+		old := s.recent[0]
+		s.recent = s.recent[1:]
+		if s.recentN[old]--; s.recentN[old] <= 0 {
+			delete(s.recentN, old)
+		}
 	}
 }
 
@@ -178,11 +214,19 @@ func (s *shellLines) put(r rune) {
 	s.col++
 }
 
-// touch marks the cursor row changed, unless the change is a repaint.
-func (s *shellLines) touch() {
+// startRepaint marks the rest of this frame as a possible repaint. Rows
+// finished before it (output above the cursor) are logged first, under the
+// normal rule: they are new, whatever follows.
+func (s *shellLines) startRepaint() {
 	if !s.repaint {
-		s.dirty[s.row] = true
+		s.settle()
+		s.repaint = true
 	}
+}
+
+// touch marks the cursor row changed.
+func (s *shellLines) touch() {
+	s.dirty[s.row] = true
 }
 
 // moveTo puts the cursor on row r. It logs nothing: rows are settled at the
@@ -200,12 +244,8 @@ func (s *shellLines) moveTo(r int) {
 }
 
 // settle logs the unlogged rows other than the cursor's, top to bottom. It
-// runs at the end of every frame. After a repaint it does nothing: the
-// repaint frame rewrote what was already on screen.
+// runs at the end of every frame.
 func (s *shellLines) settle() {
-	if s.repaint {
-		return
-	}
 	for r := range s.rows {
 		if r != s.row {
 			s.emitRow(r)
@@ -226,6 +266,7 @@ func (s *shellLines) lineFeed() {
 // scrollUp moves the scroll region's rows up by n; rows leaving the top are
 // emitted first. Other rows keep their unlogged state as they move.
 func (s *shellLines) scrollUp(n int) {
+	n = min(n, s.bottom-s.top+1)
 	for ; n > 0; n-- {
 		s.emitRow(s.top)
 		copy(s.rows[s.top:s.bottom], s.rows[s.top+1:s.bottom+1])
@@ -235,6 +276,7 @@ func (s *shellLines) scrollUp(n int) {
 }
 
 func (s *shellLines) scrollDown(n int) {
+	n = min(n, s.bottom-s.top+1)
 	for ; n > 0; n-- {
 		s.emitRow(s.bottom)
 		copy(s.rows[s.top+1:s.bottom+1], s.rows[s.top:s.bottom])
@@ -252,11 +294,16 @@ func (s *shellLines) escape(b []byte) (used int, ok bool) {
 	switch b[1] {
 	case '[':
 		j := 2
-		for j < len(b) && (b[j] < 0x40 || b[j] > 0x7e) {
+		for j < len(b) && b[j] >= 0x20 && b[j] <= 0x3f {
 			j++
 		}
 		if j >= len(b) {
 			return 0, false
+		}
+		if b[j] < 0x40 || b[j] > 0x7e {
+			// Malformed (a control byte, ESC or non-ASCII before the final
+			// byte): drop what was read and let the caller handle b[j].
+			return j, true
 		}
 		s.csi(string(b[2:j]), b[j])
 		return j + 1, true
@@ -287,7 +334,7 @@ func (s *shellLines) escape(b []byte) (used int, ok bool) {
 			s.moveTo(s.row - 1)
 		}
 	case 'c': // full reset
-		s.repaint = true
+		s.startRepaint()
 		s.eraseRows(0, len(s.rows)-1)
 		s.resize(len(s.rows))
 		s.moveTo(0)
@@ -324,7 +371,7 @@ func (s *shellLines) csi(params string, final byte) {
 		r, c := n, csiArg(params, 1, 1)
 		if r == 1 && c == 1 {
 			// Home is where tmux starts every full repaint.
-			s.repaint = true
+			s.startRepaint()
 		}
 		s.moveTo(r - 1)
 		s.col = c - 1
@@ -337,7 +384,7 @@ func (s *shellLines) csi(params string, final byte) {
 			s.eraseLine(1)
 			s.eraseRows(0, s.row-1)
 		default:
-			s.repaint = true
+			s.startRepaint()
 			s.eraseRows(0, len(s.rows)-1)
 		}
 	case 'K': // erase in line
@@ -352,8 +399,9 @@ func (s *shellLines) csi(params string, final byte) {
 	case '@': // insert blanks
 		row := s.rows[s.row]
 		if s.col < len(row) {
-			blanks := []rune(strings.Repeat(" ", n))
-			s.rows[s.row] = append(row[:s.col], append(blanks, row[s.col:]...)...)
+			blanks := []rune(strings.Repeat(" ", min(n, maxShellLineRunes-s.col)))
+			row = append(row[:s.col], append(blanks, row[s.col:]...)...)
+			s.rows[s.row] = row[:min(len(row), maxShellLineRunes)]
 			s.touch()
 		}
 	case 'X': // erase characters
@@ -435,18 +483,17 @@ func (s *shellLines) eraseRows(lo, hi int) {
 }
 
 // csiArg returns the idx-th numeric CSI parameter, or def when it is missing,
-// empty or (for parameters whose default is non-zero) zero.
+// empty, malformed, negative or (for parameters whose default is non-zero)
+// zero. Values are capped at maxShellLineRunes; callers that use one as a row
+// count clamp further to the grid.
 func csiArg(params string, idx, def int) int {
 	parts := strings.Split(params, ";")
 	if idx >= len(parts) || parts[idx] == "" {
 		return def
 	}
 	v, err := strconv.Atoi(parts[idx])
-	if err != nil {
+	if err != nil || v < 0 || (v == 0 && def > 0) {
 		return def
 	}
-	if v == 0 && def > 0 {
-		return def
-	}
-	return v
+	return min(v, maxShellLineRunes)
 }

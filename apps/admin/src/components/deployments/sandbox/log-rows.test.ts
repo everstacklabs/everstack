@@ -105,6 +105,10 @@ describe('helpers', () => {
         expect(splitPrompt('root@box:~# whoami')).toEqual({ cwd: '~', command: 'whoami' })
         expect(splitPrompt('sandbox:/workspace$')).toEqual({ cwd: '/workspace', command: '' })
         expect(splitPrompt('a.txt  b.txt')).toBeNull()
+        for (const notPrompt of ['README.md:# Title', '12:# TODO: fix this', 'main.py:# comment', 'price:$ 5', '42:#']) {
+            expect(splitPrompt(notPrompt)).toBeNull()
+        }
+        expect(splitPrompt('dev@host:~/src/app$ make')).toEqual({ cwd: '~/src/app', command: 'make' })
         expect(splitPrompt('Serving HTTP on 0.0.0.0 port 5173 (http://0.0.0.0:5173/) ...')).toBeNull()
     })
 
