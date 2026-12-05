@@ -2886,7 +2886,7 @@ func (m *SandboxManager) flushLastUsedTimestamps() {
 	const q = `
 		UPDATE sandbox_instances
 		SET last_used_at = $1
-		WHERE id = $2
+		WHERE id = $2 AND (last_used_at IS NULL OR last_used_at < $1)
 		  AND status = 'running'
 		  AND COALESCE(NULLIF(lifecycle_state, ''), 'running') = 'running'`
 	for _, e := range entries {
@@ -4317,19 +4317,26 @@ func (m *SandboxManager) aggregateStats(ctx context.Context, tenantID string) *C
 //
 // Keep-warm sandboxes (KeepWarm=true) use DefaultKeepWarmIdleSecs as their
 // idle timeout and are skipped entirely when they still have active triggers.
-// IdleSleepCandidatesSpecial returns sandbox IDs for the rows the
+// IdleSleepCandidate carries the tier or keep-warm cutoff so the checker
+// can reject a stale manager decision when the database has newer activity.
+type IdleSleepCandidate struct {
+	ID         string
+	IdleBefore time.Time
+}
+
+// IdleSleepCandidatesSpecial returns candidates for the rows the
 // reconciler IdleChecker's SQL pass intentionally excludes: persistent
 // troopers (tier-resolved idle window, never while a turn is active)
 // and keep-warm sandboxes (longer window, skipped while triggers
 // exist). The IdleChecker calls this hook each tick and writes
 // desired_state='sleeping' for the returned IDs; SetDesiredState only
 // advances running rows, so a stale candidate is a harmless no-op.
-func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
+func (m *SandboxManager) IdleSleepCandidatesSpecial() []IdleSleepCandidate {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	now := time.Now()
-	var out []string
+	var out []IdleSleepCandidate
 	for _, inst := range m.instances {
 		if inst.LifecycleState != "" && inst.LifecycleState != LifecycleRunning {
 			continue
@@ -4351,7 +4358,7 @@ func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
 				continue
 			}
 			if !inst.LastUsedAt.IsZero() && now.After(inst.LastUsedAt.Add(idleTimeout)) {
-				out = append(out, inst.ID)
+				out = append(out, IdleSleepCandidate{ID: inst.ID, IdleBefore: now.Add(-idleTimeout)})
 			}
 		case inst.KeepWarm:
 			keepWarmSecs := m.globalConfig.DefaultKeepWarmIdleSecs
@@ -4364,7 +4371,7 @@ func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
 			if m.hasActiveTriggers(inst.ID) {
 				continue
 			}
-			out = append(out, inst.ID)
+			out = append(out, IdleSleepCandidate{ID: inst.ID, IdleBefore: now.Add(-time.Duration(keepWarmSecs) * time.Second)})
 		}
 	}
 	return out

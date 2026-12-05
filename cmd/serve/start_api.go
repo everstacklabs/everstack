@@ -2559,7 +2559,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// reconciler — scans running rows, writes desired_state=
 			// 'sleeping' on idle ones, and lets the reconciler converge.
 			// Decoupled so policy changes don't touch the state machine.
-			idle := sandboxlc.NewIdleChecker(agentsDB, repo)
+			idle := sandboxlc.NewIdleChecker(agentsDB)
 			// Persistent troopers and keep-warm sandboxes have idle
 			// policy the SQL pass can't express (active-session and
 			// trigger checks); the manager supplies those candidates.

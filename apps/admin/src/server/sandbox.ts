@@ -160,6 +160,7 @@ export interface SandboxInstance {
   errorReason?: string
   /** Auto-stop interval in minutes. 0 = disabled. */
   autoStopInterval?: number
+  autoStopConfigured?: boolean
   /** Auto-archive interval in minutes. 0 = disabled. */
   autoArchiveInterval?: number
   /** Auto-delete interval in minutes. -1 = never, 0 = ephemeral. */
@@ -358,6 +359,14 @@ function normalizeStatus(status: string | undefined): string {
   return status
 }
 
+function withAutoStopInterval(inst: SandboxInstance): SandboxInstance {
+  // Protobuf JSON omits scalar zero. A configured zero disables auto-stop.
+  if (inst.autoStopConfigured && inst.autoStopInterval === undefined) {
+    return { ...inst, autoStopInterval: 0 }
+  }
+  return inst
+}
+
 export async function listSandboxInstances(
   tenantId: string,
   opts?: { status?: string; limit?: number; offset?: number },
@@ -368,7 +377,7 @@ export async function listSandboxInstances(
   >('ListSandboxInstances', { tenantId, ...opts })
   // Normalize status from proto enum format
   const instances = (resp.instances ?? []).map((inst) => ({
-    ...inst,
+    ...withAutoStopInterval(inst),
     status: normalizeStatus(inst.status),
   }))
   return {
@@ -385,7 +394,7 @@ export async function getSandboxInstance(
     { tenantId?: string; sandboxId?: string },
     { instance: SandboxInstance }
   >('GetSandboxInstance', { tenantId, sandboxId })
-  return resp.instance
+  return withAutoStopInterval(resp.instance)
 }
 
 export async function destroySandbox(
@@ -1048,7 +1057,7 @@ export async function updateSandboxAutoIntervals(
     },
     { instance: SandboxInstance }
   >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals })
-  return resp.instance
+  return withAutoStopInterval(resp.instance)
 }
 
 // ─── File System API ─────────────────────────────────────────────────

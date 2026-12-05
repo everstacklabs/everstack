@@ -4852,7 +4852,13 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	if row.ErrorReason.Valid {
 		pb.ErrorReason = row.ErrorReason.String
 	}
+	setSandboxIntervals(pb, row)
+	return pb
+}
+
+func setSandboxIntervals(pb *agentspb.SandboxInstance, row *sandboxlc.Row) {
 	if row.AutoStopMinutes.Valid {
+		pb.AutoStopConfigured = true
 		pb.AutoStopInterval = int32(row.AutoStopMinutes.Int64)
 	}
 	if row.AutoArchiveMinutes.Valid {
@@ -4867,7 +4873,6 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	} else {
 		pb.AutoDeleteInterval = -1
 	}
-	return pb
 }
 
 func sandboxStatusFromString(s string) agentspb.SandboxStatus {
@@ -4901,23 +4906,25 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 
 	id := req.Msg.GetSandboxId()
 
-	// Live in-memory cache first, constrained to the authenticated scope.
-	if inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(id, scope); ok {
-		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
-			Instance: sandboxInstanceToProto(inst),
-		}), nil
+	inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(id, scope)
+	if !ok {
+		dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		inst, _ = s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, id, scope)
 	}
-
-	// Cache miss → DB fallback. Without this every existing sandbox
-	// 404s on its detail card during the gateway's post-rollout
-	// cold-start window. Single index hit; matches id, name, or
-	// short_code.
-	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, id, scope); dbErr == nil && dbInst != nil {
-		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
-			Instance: sandboxInstanceToProto(dbInst),
-		}), nil
+	if inst != nil {
+		pb := sandboxInstanceToProto(inst)
+		if s.LifecycleRepoEnabled() {
+			row, err := s.lifecycleRepo.GetByID(ctx, inst.ID)
+			if err != nil {
+				return nil, mapLifecycleError(err)
+			}
+			if row.TenantID != inst.Config.TenantID {
+				return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
+			}
+			setSandboxIntervals(pb, &row)
+		}
+		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{Instance: pb}), nil
 	}
 
 	return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
