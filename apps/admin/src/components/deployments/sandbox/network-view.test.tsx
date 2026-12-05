@@ -50,7 +50,7 @@ describe('NetworkView', () => {
         render(<NetworkView />)
         expect(text()).toContain('Open internet')
         expect(text()).toContain('Set when the sandbox was created.')
-        expect(text()).toContain('No requests yet')
+        expect(text()).toContain('SSH connections and requests to its exposed ports')
         expect(text()).toContain('Which hosts it reaches isn’t recorded yet')
     })
 
@@ -71,7 +71,22 @@ describe('NetworkView', () => {
         expect(rows[0]).toContain('3 failed, 12 refused')
         expect(rows[1]).toContain(':8080')
         expect(rows[1]).toContain('none')
-        expect(text()).not.toContain('No requests yet')
+        expect(text()).not.toContain('Nothing yet')
+    })
+
+    it('lists SSH connections as their own inbound row', () => {
+        state.policy.data = { mode: 'allow', allowedHosts: [] }
+        const seen = new Date(Date.now() - 60_000).toISOString()
+        state.traffic = [
+            { direction: 'in', target: 'ssh', outcome: '2xx', count: 4, firstSeen: seen, lastSeen: seen },
+            { direction: 'in', target: '3000', outcome: '2xx', count: 2, firstSeen: seen, lastSeen: seen },
+        ]
+        render(<NetworkView />)
+        const ssh = document.querySelector('li[aria-label="SSH"]')?.textContent ?? ''
+        expect(ssh).toContain('SSH')
+        expect(ssh).not.toContain(':ssh')
+        expect(ssh).toContain('4')
+        expect(document.querySelectorAll('li[aria-label^="Port"]')).toHaveLength(1)
     })
 
     it('says no internet for deny', () => {
