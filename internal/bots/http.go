@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/interop"
+	"github.com/everstacklabs/everstack/internal/lib/access"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/gorilla/mux"
@@ -59,6 +61,21 @@ func (h *Handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 			fail(w, http.StatusUnauthorized, "tenant_required")
 			return
 		}
+		// Every bot route needs a bots permission. Before this any signed-in
+		// person, viewers included, could mint a key with inference, mcp,
+		// telemetry and a2a surfaces.
+		need := "bots.view"
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		case http.MethodDelete:
+			need = "bots.delete"
+		default:
+			need = "bots.write"
+		}
+		if !callerPermissions(ctx).Has(need) {
+			denyPermission(w, need)
+			return
+		}
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 		default:
@@ -72,6 +89,56 @@ func (h *Handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 		next(w, r.WithContext(contextkeys.WithTenantID(ctx, tenant)))
 	}
 }
+
+// callerPermissions is the signed-in person's permission set on this
+// instance. Until per-request decisions land (Controls phase 4,
+// docs/design/controls-phase4-enforcement.md) it is the built-in set of
+// their organization role, so custom roles do not apply here yet. A person
+// with no recorded role gets the full set only on a self-hosted gateway,
+// where older single-operator installs have members without a role; on a
+// managed gateway they get nothing.
+func callerPermissions(ctx context.Context) access.Set {
+	role := strings.TrimSpace(contextkeys.GetUserRole(ctx))
+	if role == "" {
+		if enterprise.ManagedGateway() {
+			return access.Set{}
+		}
+		role = "owner"
+	}
+	set := access.Set{}
+	for _, p := range access.BuiltinPermissions(role) {
+		set[p] = struct{}{}
+	}
+	return set
+}
+
+// keyPermissions are what a bot key's surfaces let it do. A person may only
+// mint or rescope a key whose surfaces they could use themselves, so a bot
+// never holds more than the person who made it.
+func keyPermissions(surfaces []string) []string {
+	out := make([]string, 0, len(surfaces))
+	for _, s := range surfaces {
+		out = append(out, s+".write")
+	}
+	return out
+}
+
+// allowKey refuses when the caller lacks a permission one of the surfaces needs.
+func allowKey(w http.ResponseWriter, r *http.Request, surfaces []string) bool {
+	held := callerPermissions(r.Context())
+	for _, p := range keyPermissions(surfaces) {
+		if !held.Has(p) {
+			denyPermission(w, p)
+			return false
+		}
+	}
+	return true
+}
+
+func denyPermission(w http.ResponseWriter, permission string) {
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": "permission_required", "permission": permission})
+}
+
 func writeJSON(w http.ResponseWriter, status int, value interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -227,6 +294,9 @@ func (h *Handlers) collection(w http.ResponseWriter, r *http.Request) {
 		if !h.validRemote(w, r, body.RemoteAgent) {
 			return
 		}
+		if !allowKey(w, r, surfaces) {
+			return
+		}
 		id, plain, hint, err := h.keys.CreateBotKey(r.Context(), body.Name, surfaces)
 		if err != nil {
 			replyError(w, err)
@@ -313,6 +383,9 @@ func (h *Handlers) item(w http.ResponseWriter, r *http.Request) {
 				fail(w, 400, "invalid_surfaces")
 				return
 			}
+			if !allowKey(w, r, surfaces) {
+				return
+			}
 			bot.Surfaces = surfaces
 		}
 		if len(body.RemoteAgent) != 0 {
@@ -342,6 +415,10 @@ func (h *Handlers) rotate(w http.ResponseWriter, r *http.Request) {
 	bot, unlock := h.lockedBot(w, r)
 	defer unlock()
 	if bot == nil {
+		return
+	}
+	// Rotating mints a fresh secret with the bot's surfaces.
+	if !allowKey(w, r, bot.Surfaces) {
 		return
 	}
 	id, plain, hint, err := h.keys.CreateBotKey(r.Context(), bot.Name, bot.Surfaces)

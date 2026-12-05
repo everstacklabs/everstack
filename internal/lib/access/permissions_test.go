@@ -9,7 +9,7 @@ func TestVocabulary(t *testing.T) {
 	if View != "view" || Read != "read" || Write != "write" || Delete != "delete" {
 		t.Fatal("actions must be four distinct literal values")
 	}
-	want := []string{"models", "inference", "agents", "sandboxes", "memory", "functions", "workflows", "storage", "observability", "providers", "api_keys", "mcp", "telemetry", "a2a", "evals", "datasets", "prompts", "alerts", "issues", "annotations", "sites", "channels", "settings", "members"}
+	want := []string{"models", "inference", "agents", "sandboxes", "memory", "functions", "workflows", "storage", "observability", "providers", "api_keys", "mcp", "telemetry", "a2a", "evals", "datasets", "prompts", "alerts", "issues", "annotations", "sites", "channels", "settings", "members", "bots"}
 	if !slices.Equal(Resources, want) {
 		t.Fatalf("resources = %v", Resources)
 	}
