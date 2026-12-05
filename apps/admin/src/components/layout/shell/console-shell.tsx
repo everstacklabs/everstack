@@ -488,7 +488,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const { isMobile } = useMediaQuery()
   const saved = useSidebarStore((s) => s.collapsed)
-  const toggleSaved = useSidebarStore((s) => s.toggle)
+  const setSavedCollapsed = useSidebarStore((s) => s.setCollapsed)
   const sidebarWidth = useSidebarStore((s) => s.width)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [askOpen, setAskOpen] = useState(false)
@@ -497,8 +497,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const [studioExpanded, setStudioExpanded] = useState(false)
   useEffect(() => setStudioExpanded(false), [nav.pathname])
   const collapsed = nav.studioEditor ? !studioExpanded : saved
-  const toggleCollapse = () =>
-    nav.studioEditor ? setStudioExpanded((v) => !v) : toggleSaved()
+  const setCollapsed = (next: boolean) =>
+    nav.studioEditor ? setStudioExpanded(!next) : setSavedCollapsed(next)
+  const toggleCollapse = () => setCollapsed(!collapsed)
 
   // Close the drawer after following a link; stop the page scrolling under it.
   useEffect(() => setDrawerOpen(false), [nav.pathname])
@@ -550,11 +551,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
             {collapsed ? (
               <RailSidebar nav={nav} onAsk={() => setAskOpen(true)} />
             ) : (
-              <>
-                <ExpandedSidebar nav={nav} onAsk={() => setAskOpen(true)} />
-                <SidebarResizer onCollapse={toggleCollapse} />
-              </>
+              <ExpandedSidebar nav={nav} onAsk={() => setAskOpen(true)} />
             )}
+            <SidebarResizer collapsed={collapsed} onCollapsedChange={setCollapsed} />
           </aside>
         )}
         <div className="flex min-w-0 flex-1 flex-col md:pb-2 md:pr-2">
