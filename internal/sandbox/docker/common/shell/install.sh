@@ -32,6 +32,18 @@ EOF
 zsh-newuser-install() { :; }
 skip_global_compinit=1
 EOF
+	# Login zsh skips /etc/profile, so it would miss what the images put in
+	# /etc/profile.d (the rootfs's npm-global prefix and PATH, for one).
+	# Source those snippets the way a login bash does, so both shells start
+	# with the same environment.
+	cat >>/etc/zsh/zprofile <<'EOF'
+
+# Everstack: same login environment as bash (/etc/profile.d snippets).
+for _evs_profile in /etc/profile.d/*.sh(N); do
+  [[ -r $_evs_profile ]] && emulate sh -c 'source "$_evs_profile"'
+done
+unset _evs_profile
+EOF
 fi
 
 bash_hook='

@@ -54,10 +54,13 @@ zstyle ':completion:*' menu select
 zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
 zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
 
-# Prompt: one line, no user@host. Directory (home as ~, long paths cut to
-# first/.../last three), the git branch dimmed when inside a repo, then a
-# marker that turns red after a non-zero exit. Colours are ANSI palette
-# indexes so the terminal theme decides the actual shade.
+# Prompt: one line, no user@host. The directory in blue (home as ~), the
+# git branch dimmed when inside a repo, then a green marker that turns red
+# after a non-zero exit. A blank line separates each prompt from the
+# previous command's output (not before the first one). Colours are ANSI
+# palette indexes so the terminal theme decides the actual shade; zsh's
+# %F/%f sequences are zero-width to the line editor, so redraws, wrapping
+# and backspace never touch the prompt.
 zmodload zsh/langinfo 2>/dev/null
 if [[ ${langinfo[CODESET]} == UTF-8 ]]; then
   _evs_marker='❯'
@@ -65,30 +68,32 @@ else
   _evs_marker='>'
 fi
 
-# Walk up from $PWD looking for .git without forking, so directories outside
-# a repo cost nothing; git itself runs only inside one.
-_evs_git_branch() {
+# Walk up from $PWD looking for .git in-process, so directories outside a
+# repo cost no fork; git itself runs only inside one. The branch goes into
+# psvar and is shown with %v, never through prompt expansion, so a branch
+# name cannot inject prompt escapes or commands.
+_evs_prompt_precmd() {
+  if [[ -n $_evs_prompted ]]; then
+    print
+  else
+    _evs_prompted=1
+  fi
+  psvar[1]=
   local d=$PWD
   while true; do
     if [[ -e $d/.git ]]; then
-      command git symbolic-ref --quiet --short HEAD 2>/dev/null ||
-        command git rev-parse --short HEAD 2>/dev/null
+      psvar[1]=$(command git symbolic-ref --quiet --short HEAD 2>/dev/null ||
+        command git rev-parse --short HEAD 2>/dev/null)
       return
     fi
     [[ $d == / || -z $d ]] && return
     d=${d:h}
   done
 }
-
-# The branch goes through psvar and %v, never through prompt expansion, so
-# a branch name cannot inject prompt escapes or commands.
-_evs_prompt_precmd() {
-  psvar[1]=$(_evs_git_branch)
-}
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _evs_prompt_precmd
 
-PROMPT="%B%(5~|%-1~/…/%3~|%~)%b%(1V. %F{8}%1v%f.) %(?.%F{5}.%F{1})${_evs_marker}%f "
+PROMPT="%F{4}%~%f%(1V. %F{8}%1v%f.) %(?.%F{2}.%F{1})${_evs_marker}%f "
 RPROMPT=
 unset _evs_marker
 
