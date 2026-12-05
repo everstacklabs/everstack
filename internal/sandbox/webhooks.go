@@ -168,7 +168,10 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err == nil && !instanceBelongsToTenant(inst, webhook.TenantID) {
+	// The in-memory check alone trusts an instance with no tenant; the
+	// manager's check asks the database in that case.
+	if err == nil && (!instanceBelongsToTenant(inst, webhook.TenantID) ||
+		wr.manager.SessionUsableByTenant(ctx, webhook.SessionID, webhook.TenantID) != nil) {
 		logger.WithFields("webhook_id", webhook.ID, "tenant_id", webhook.TenantID).
 			Warn("webhook_router: session belongs to another tenant's sandbox; refusing")
 		err = fmt.Errorf("sandbox not running for session %s", webhook.SessionID)
