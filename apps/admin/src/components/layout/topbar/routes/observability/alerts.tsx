@@ -199,6 +199,9 @@ function PlanBadge({ plan }: { plan: string }) {
         <span className="rounded border border-brand-main-500 px-1 py-px text-[10px] leading-none font-medium text-brand-main-300">
             {plan}
         </span>
+    )
+}
+
 // ─── Score metric ───────────────────────────────────────────────────
 
 type MetricSource = 'traffic' | 'score'
