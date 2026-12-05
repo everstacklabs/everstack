@@ -70,7 +70,7 @@ func (s *policyStore) ListAlertRules(_ context.Context, tenant string, _ *string
 func (s *policyStore) ListAllEnabledRules(context.Context) ([]*AlertRuleRecord, error) {
 	return s.rules, nil
 }
-func (s *policyStore) GetTargetsForRule(context.Context, string) ([]*NotificationTargetRecord, error) {
+func (s *policyStore) GetTargetsForRule(context.Context, string, string) ([]*NotificationTargetRecord, error) {
 	return s.targets, nil
 }
 func (s *policyStore) GetAlertRuleByBuiltinKey(_ context.Context, tenant, key string) (*AlertRuleRecord, error) {

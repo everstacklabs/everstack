@@ -148,12 +148,16 @@ export function useNotificationTargets(params: {
     return useQuery({
         queryKey: [...NOTIFICATION_TARGETS_KEY, orgId, params.targetType],
         queryFn: async () => {
-            const response = await listNotificationTargets({
-                tenantId: orgId,
-                targetType: params.targetType,
-                limit: 250,
-            })
-            return response.targets ?? []
+            const targets: NotificationTarget[] = []
+            let total = 0
+            do {
+                const response = await listNotificationTargets({ tenantId: orgId, targetType: params.targetType, limit: 250, offset: targets.length })
+                if (!response.targets.length) break
+                targets.push(...response.targets)
+                total = response.total
+            } while (targets.length < total)
+            return targets
+
         },
         enabled: !!orgId,
         refetchOnWindowFocus: false,
@@ -216,7 +220,7 @@ export function useDeleteAlertRule(): UseMutationResult<unknown, Error, string> 
     })
 }
 
-export function useCreateNotificationTarget(): UseMutationResult<unknown, Error, Omit<CreateNotificationTargetParams, 'tenantId'>> {
+export function useCreateNotificationTarget(): UseMutationResult<Awaited<ReturnType<typeof createNotificationTarget>>, Error, Omit<CreateNotificationTargetParams, 'tenantId'>> {
     const queryClient = useQueryClient()
     const orgId = useOrganizationId()
     return useMutation({
@@ -249,11 +253,12 @@ export function useDeleteNotificationTarget(): UseMutationResult<unknown, Error,
     })
 }
 
-export function useTestNotificationTarget(): UseMutationResult<{ success: boolean; message: string }, Error, string> {
+export function useTestNotificationTarget(): UseMutationResult<{ success: boolean; message: string }, Error, string | { draftType: NotificationTargetType; destinationCredential: string }> {
     const orgId = useOrganizationId()
     return useMutation({
-        mutationFn: async (id) => {
-            const resp = await testNotificationTarget({ id, tenantId: orgId })
+        mutationFn: async (destination) => {
+            const params = typeof destination === 'string' ? { id: destination } : destination
+            const resp = await testNotificationTarget({ ...params, tenantId: orgId })
             return { success: resp.success, message: resp.message }
         },
     })

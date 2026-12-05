@@ -101,13 +101,13 @@ export function EmailAddressInput({
                         <span className="truncate">{address}</span>
                         <button
                             type="button"
-                            aria-label={`Remove ${address}`}
                             onClick={(e) => {
                                 e.stopPropagation()
                                 remove(index)
                             }}
                             className="grid size-4 shrink-0 place-items-center rounded text-brand-main-300 outline-none hover:bg-white/10 hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 light:hover:bg-black/10"
                         >
+                            <span className="sr-only">Remove {address}</span>
                             <Iconify.Icon icon="lucide:x" className="size-3" />
                         </button>
                     </span>

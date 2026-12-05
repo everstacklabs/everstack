@@ -43,6 +43,7 @@ var baseAlertMigrations = []string{
 	"alert_notification_targets_2*",
 	"alert_rule_targets_2*",
 	"alert_events_2*",
+	"alert_destination_credentials_2*",
 }
 
 const subjectMigration = "alert_events_subject_*"
@@ -444,7 +445,7 @@ func TestKeyedEventsNeverAutoResolve_Postgres(t *testing.T) {
 	}
 	var id string
 	_ = db.Get(&id, `SELECT id::text FROM alert_events WHERE subject = $1`, IssueSubjectNew("abcd"))
-	if ok, err := store.ResolveActiveEvent(ctx, id); err != nil || ok {
+	if ok, err := store.ResolveActiveEvent(ctx, id, "tA"); err != nil || ok {
 		t.Fatalf("ResolveActiveEvent resolved a keyed event: %v %v", ok, err)
 	}
 	// The same episode cannot be claimed twice.
@@ -567,7 +568,7 @@ func TestRuleTargetsTenantAndRollback_Postgres(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO alert_rule_targets(alert_rule_id,target_id) VALUES($1,$2)`, a, ids[0]); err != nil {
 		t.Fatal(err)
 	}
-	targets, err := store.GetTargetsForRule(ctx, a)
+	targets, err := store.GetTargetsForRule(ctx, a, "A")
 	if err != nil || len(targets) != 1 || targets[0].TenantID != "A" {
 		t.Fatal(targets, err)
 	}

@@ -39,6 +39,7 @@ import {
     DeleteAlertRuleRequestSchema,
     ListAlertRulesRequestSchema,
     CreateNotificationTargetRequestSchema,
+    GetSlackDestinationAuthorizationRequestSchema,
     GetNotificationTargetRequestSchema,
     UpdateNotificationTargetRequestSchema,
     DeleteNotificationTargetRequestSchema,
@@ -108,6 +109,8 @@ export type CreateNotificationTargetParams = {
     targetType: NotificationTargetType
     channelConfigId?: string
     platformChannelRef?: string
+    slackGrant?: { code: string; state: string }
+    destinationCredential?: string
     webhookUrl?: string
     webhookHeaders?: Record<string, string>
     emailAddresses?: string[]
@@ -122,6 +125,7 @@ export type UpdateNotificationTargetParams = {
     targetType?: NotificationTargetType
     channelConfigId?: string
     platformChannelRef?: string
+    destinationCredential?: string
     webhookUrl?: string
     webhookHeaders?: Record<string, string>
     emailAddresses?: string[]
@@ -157,6 +161,10 @@ export async function listAlertRules(params: {
     return alertsClient.listAlertRules(create(ListAlertRulesRequestSchema, params))
 }
 
+export function getSlackDestinationAuthorization(begin: boolean) {
+    return alertsClient.getSlackDestinationAuthorization(create(GetSlackDestinationAuthorizationRequestSchema, { begin }))
+}
+
 export async function createNotificationTarget(params: CreateNotificationTargetParams): Promise<CreateNotificationTargetResponse> {
     return alertsClient.createNotificationTarget(create(CreateNotificationTargetRequestSchema, params))
 }
@@ -182,7 +190,7 @@ export async function listNotificationTargets(params: {
     return alertsClient.listNotificationTargets(create(ListNotificationTargetsRequestSchema, params))
 }
 
-export async function testNotificationTarget(params: { id: string; tenantId: string }): Promise<TestNotificationTargetResponse> {
+export async function testNotificationTarget(params: { id?: string; tenantId: string; draftType?: NotificationTargetType; destinationCredential?: string }): Promise<TestNotificationTargetResponse> {
     return alertsClient.testNotificationTarget(create(TestNotificationTargetRequestSchema, params))
 }
 

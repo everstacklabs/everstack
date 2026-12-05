@@ -479,6 +479,7 @@ func (l *Loop) send(ctx context.Context, tenantID string, ev *alerts.IssueDelive
 		}
 
 	}
+	d.EventID = ev.ID
 	delivered := l.notifier.NotifyDetails(attempt, rule, d)
 	receipt, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer stop()

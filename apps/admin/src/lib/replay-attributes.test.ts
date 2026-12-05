@@ -19,6 +19,7 @@ const PROVIDER = 'provider id from the model catalog'
 const READINESS = 'product readiness message from taskReadinessError'
 
 const ALLOWED: Allowed[] = [
+  { file: 'components/observability/alerts/destination-sheet.tsx', attribute: 'href', expression: 'provider.setup', reason: 'provider documentation URL from the static alert destination catalog' },
   { file: 'components/home/model-selector.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
   { file: 'components/providers/model-picker.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
   { file: 'components/gateway/config/load-balancer-form.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
