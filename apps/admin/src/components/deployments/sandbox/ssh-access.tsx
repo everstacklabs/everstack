@@ -85,45 +85,21 @@ export function SSHAccessPanel({
   }, [createdTokenExpiresAt, createdTokenId, now, tokenData?.tokens])
 
   if (!enabled) {
-    return (
-      <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2.5">
-        <div className="flex items-center gap-2 text-sm text-white/55 light:text-black/55">
-          <Iconify.Icon
-            icon="heroicons:key"
-            className="size-4 text-white/30 light:text-black/30"
-          />
-          <span>SSH unlocks when the sandbox is running.</span>
-        </div>
-      </section>
-    )
+    return <p className={QUIET}>SSH unlocks when the sandbox is running.</p>
   }
 
   if (isLoading) {
-    return (
-      <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2.5 text-sm text-white/40 light:text-black/40">
-        Loading SSH access...
-      </section>
-    )
+    return <p className={QUIET}>Loading SSH access…</p>
   }
 
   if (!sshInfo) {
-    return (
-      <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2.5">
-        <p className="text-sm text-white/45 light:text-black/45">
-          SSH is unavailable for this sandbox.
-        </p>
-      </section>
-    )
+    return <p className={QUIET}>SSH is unavailable for this sandbox.</p>
   }
 
   const keyBasedEnabled = sshInfo.enabled
   const temporaryTokensEnabled =
     sshInfo.enabled || isKeyBasedOnlySSHBlock(sshInfo.disabledReason)
   const connStr = keyBasedEnabled ? formatSafeSSHCommand(sshInfo) : ''
-  const parsed = parseSSHCommand(connStr)
-  const user = parsed?.user ?? ''
-  const host = parsed?.host ?? sshInfo.host ?? ''
-  const shortLabel = user && host ? `${user}@${host}` : connStr
 
   const copyText = (text: string, message = 'Copied to clipboard') => {
     navigator.clipboard.writeText(text)
@@ -154,208 +130,149 @@ export function SSHAccessPanel({
       (token) => !token.revokedAt && !isTokenExpired(token.expiresAt, now),
     ) ?? []
 
+  const clearCreated = () => {
+    setCreatedCommand('')
+    setCreatedToken('')
+    setCreatedTokenId('')
+    setCreatedTokenExpiresAt('')
+  }
+
   return (
     // min-w-0: inside a dialog this is a grid item, which otherwise grows to
-    // fit the longest command and pushes every card past the dialog's edge.
-    <div className="min-w-0 space-y-3">
-      <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
-        <div className="mb-3 flex items-start justify-between gap-3">
-          <div>
-            <Label className="text-sm text-white light:text-brand-main-50">
-              Key-based SSH
-            </Label>
-            <p className="mt-1 text-xs text-white/45 light:text-black/45">
-              Uses your registered SSH keys for this sandbox.
-            </p>
-          </div>
-          {keyBasedEnabled && (
-            <button
-              type="button"
-              onClick={() => copyText(connStr, 'SSH command copied')}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-brand-main-600 bg-brand-main-800 px-2.5 py-1.5 text-xs text-white/65 light:text-black/65 transition-colors hover:border-brand-secondary-500/40 hover:text-white light:hover:text-brand-main-50"
-            >
-              <Iconify.Icon
-                icon={
-                  copied ? 'heroicons:check' : 'heroicons:clipboard-document'
-                }
-                className="size-3.5"
-              />
-              Copy
-            </button>
-          )}
-        </div>
+    // fit the longest command and pushes the body past the dialog's edge.
+    <div className="min-w-0 divide-y divide-[var(--es-edge)] [&>section]:py-4 [&>section:first-child]:pt-0 [&>section:last-child]:pb-0">
+      <section className="space-y-2.5">
+        <SectionHeading
+          title="Your SSH key"
+          hint="Connect with the keys registered to your account."
+        />
         {keyBasedEnabled ? (
-          <code className="block break-all rounded-md border border-brand-main-700 bg-black/35 px-3 py-2.5 font-mono text-xs text-brand-secondary-200 scrollbar-macos">
-            {connStr}
-          </code>
+          <CopyField
+            value={connStr}
+            label="Copy SSH command"
+            onCopy={() => copyText(connStr, 'SSH command copied')}
+            copied={copied}
+          />
         ) : (
-          <div className="rounded-md border border-dashed border-brand-main-700 bg-black/15 px-3 py-2.5 text-xs text-white/40 light:text-black/40">
+          <p className={QUIET}>
             {sshInfo.disabledReason ||
-              'Add an SSH key to use persistent key-based SSH.'}
-          </div>
-        )}
-        {keyBasedEnabled && shortLabel && (
-          <div className="mt-3 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
-            <Iconify.Icon
-              icon="heroicons:identification"
-              className="size-3.5"
-            />
-            <span className="font-mono">{shortLabel}</span>
-          </div>
+              'Add an SSH key to connect with it.'}
+          </p>
         )}
       </section>
 
-      <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
-        <div className="mb-3">
-          <Label className="text-sm text-white light:text-brand-main-50">
-            Temporary token
-          </Label>
-          <p className="mt-1 text-xs text-white/45 light:text-black/45">
-            Generate a one-time command for short-lived debugging access. No
-            registered SSH key required.
-          </p>
-        </div>
-        <div className="flex items-end gap-3">
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <Label
-              htmlFor={`ssh-token-expiry-${sandboxId}`}
-              className="text-xs text-white/55 light:text-black/55"
-            >
-              Expires in
-            </Label>
-            <div className="relative">
-              <Input
-                id={`ssh-token-expiry-${sandboxId}`}
-                type="number"
-                min={1}
-                max={1440}
-                value={expiresInMinutes}
-                onChange={(e) =>
-                  setExpiresInMinutes(clampTokenMinutes(Number(e.target.value)))
-                }
-                className="h-9 pr-12 font-mono"
-              />
-              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-white/35 light:text-black/35">
-                min
-              </span>
+      <section className="space-y-2.5">
+        <SectionHeading
+          title="Temporary token"
+          hint="A one-time command for short debugging sessions. No SSH key needed."
+        />
+        {temporaryTokensEnabled ? (
+          <div className="flex items-end gap-2">
+            <div className="w-32 space-y-1.5">
+              <Label
+                htmlFor={`ssh-token-expiry-${sandboxId}`}
+                className="text-xs text-brand-main-200"
+              >
+                Expires in
+              </Label>
+              <div className="relative">
+                <Input
+                  id={`ssh-token-expiry-${sandboxId}`}
+                  type="number"
+                  min={1}
+                  max={1440}
+                  value={expiresInMinutes}
+                  onChange={(e) =>
+                    setExpiresInMinutes(clampTokenMinutes(Number(e.target.value)))
+                  }
+                  className="pr-11 font-mono"
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-brand-main-400">
+                  min
+                </span>
+              </div>
             </div>
+            <Button
+              variant="outline"
+              onClick={handleCreateToken}
+              disabled={createToken.isPending}
+            >
+              {createToken.isPending ? 'Creating…' : 'Create token'}
+            </Button>
           </div>
-          <Button
-            onClick={handleCreateToken}
-            disabled={!temporaryTokensEnabled || createToken.isPending}
-            className="h-9 shrink-0"
-          >
-            {createToken.isPending ? 'Creating...' : 'Create'}
-          </Button>
-        </div>
-        {!temporaryTokensEnabled && (
-          <div className="mt-3 rounded-md border border-dashed border-brand-main-700 bg-black/15 px-3 py-2 text-xs text-white/40 light:text-black/40">
+        ) : (
+          <p className={QUIET}>
             {sshInfo.disabledReason ||
-              'Temporary SSH tokens are unavailable for this sandbox.'}
-          </div>
+              'Temporary tokens are unavailable for this sandbox.'}
+          </p>
         )}
 
         {createdCommand && (
-          <div className="mt-4 rounded-lg border border-brand-secondary-500/25 bg-brand-secondary-600/10 p-3">
-            <div className="mb-2 flex items-start gap-2 text-xs text-brand-secondary-100/80">
-              <Iconify.Icon
-                icon="heroicons:exclamation-circle"
-                className="mt-0.5 size-4 shrink-0 text-brand-secondary-300"
-              />
-              Run the command, then paste the token when SSH prompts for it. The
-              token cannot be viewed again.
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                copyText(createdCommand, 'Temporary SSH command copied')
-              }
-              className="group flex w-full items-center gap-2 rounded-md border border-brand-secondary-500/20 bg-brand-main-950/35 px-3 py-2 text-left font-mono text-xs text-brand-secondary-50/90 transition-colors hover:border-brand-secondary-300/40"
-            >
-              <span className="min-w-0 flex-1 break-all">
-                {createdCommand}
-              </span>
-              <Iconify.Icon
-                icon="heroicons:clipboard-document"
-                className="size-4 shrink-0 text-brand-secondary-200/60 group-hover:text-brand-secondary-100"
-              />
-            </button>
+          <div className="space-y-2 pt-1">
+            <p className="flex gap-2 text-xs leading-5 text-info">
+              <Iconify.Icon icon="lucide:info" className="mt-0.5 size-3.5 shrink-0" />
+              Run the command, then paste the token when SSH asks for it. You
+              won't see the token again.
+            </p>
+            <CopyField
+              value={createdCommand}
+              label="Copy temporary SSH command"
+              onCopy={() => copyText(createdCommand, 'Temporary SSH command copied')}
+            />
             {createdToken && (
-              <button
-                type="button"
-                onClick={() =>
-                  copyText(createdToken, 'Temporary SSH token copied')
-                }
-                className="group mt-2 flex w-full items-center gap-2 rounded-md border border-brand-secondary-500/20 bg-brand-main-950/35 px-3 py-2 text-left font-mono text-xs text-brand-secondary-50/90 transition-colors hover:border-brand-secondary-300/40"
-              >
-                <span className="text-brand-secondary-200/55">Token</span>
-                <span className="min-w-0 flex-1 break-all">
-                  {createdToken}
-                </span>
-                <Iconify.Icon
-                  icon="heroicons:clipboard-document"
-                  className="size-4 shrink-0 text-brand-secondary-200/60 group-hover:text-brand-secondary-100"
-                />
-              </button>
+              <CopyField
+                prefix="Token"
+                value={createdToken}
+                label="Copy temporary SSH token"
+                onCopy={() => copyText(createdToken, 'Temporary SSH token copied')}
+              />
             )}
           </div>
         )}
       </section>
 
-      <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
-        <div className="mb-3 flex items-start justify-between gap-3">
-          <div>
-            <Label className="text-sm text-white light:text-brand-main-50">
-              Active tokens
-            </Label>
-            <p className="mt-1 text-xs text-white/45 light:text-black/45">
-              Revoke tokens when a handoff is complete.
-            </p>
-          </div>
-          <span className="text-xs text-white/30 light:text-black/30">
-            {activeTokens.length} active
-          </span>
+      <section className="space-y-2.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <SectionHeading
+            title="Active tokens"
+            hint="Revoke a token once you're done with it."
+          />
+          {activeTokens.length > 0 && (
+            <span className="shrink-0 text-xs text-brand-main-400">
+              {activeTokens.length} active
+            </span>
+          )}
         </div>
-        <div className="max-h-52 space-y-2 overflow-auto pr-1 scrollbar-macos">
-          {tokensLoading ? (
-            <div className="rounded-md border border-brand-main-700 bg-brand-main-900/40 px-3 py-3 text-xs text-white/35 light:text-black/35">
-              Loading tokens...
-            </div>
-          ) : activeTokens.length === 0 ? (
-            <div className="rounded-md border border-dashed border-brand-main-700 bg-black/15 px-3 py-4 text-center text-xs text-white/35 light:text-black/35">
-              No temporary SSH tokens are active.
-            </div>
-          ) : (
-            activeTokens.map((token) => (
-              <div
-                key={token.id}
-                className="flex items-center gap-3 rounded-md border border-brand-main-700 bg-black/20 px-3 py-2"
-              >
+        {tokensLoading ? (
+          <p className={QUIET}>Loading tokens…</p>
+        ) : activeTokens.length === 0 ? (
+          <p className={QUIET}>No active tokens.</p>
+        ) : (
+          <ul className="max-h-52 divide-y divide-[var(--es-edge)] overflow-auto rounded-lg border border-[var(--es-edge)] scrollbar-macos">
+            {activeTokens.map((token) => (
+              <li key={token.id} className="flex items-center gap-3 px-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <div className="font-mono text-xs text-white/70 light:text-black/70">
-                    {token.tokenPrefix}...
+                  <div className="truncate font-mono text-xs text-brand-main-100">
+                    {token.tokenPrefix}…
                   </div>
-                  <div className="mt-0.5 text-[11px] text-white/30 light:text-black/30">
+                  <div className="mt-0.5 text-xs text-brand-main-400">
                     Expires {formatTokenTime(token.expiresAt)}
                     {token.lastUsedAt
                       ? ` · used ${formatTokenTime(token.lastUsedAt)}`
                       : ''}
                   </div>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   disabled={revokeToken.isPending}
+                  className="text-danger"
                   onClick={() =>
                     revokeToken.mutate(
                       { sandboxId, tokenId: token.id },
                       {
                         onSuccess: () => {
-                          if (createdTokenId === token.id) {
-                            setCreatedCommand('')
-                            setCreatedToken('')
-                            setCreatedTokenId('')
-                            setCreatedTokenExpiresAt('')
-                          }
+                          if (createdTokenId === token.id) clearCreated()
                           toast.success('SSH token revoked')
                         },
                         onError: (err) =>
@@ -363,15 +280,60 @@ export function SSHAccessPanel({
                       },
                     )
                   }
-                  className="rounded border border-danger-border px-2 py-1 text-xs text-danger hover:bg-danger-surface disabled:opacity-50"
                 >
                   Revoke
-                </button>
-              </div>
-            ))
-          )}
-        </div>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
+    </div>
+  )
+}
+
+/** The quiet sentence a section shows in place of its controls. */
+const QUIET = 'text-xs leading-5 text-brand-main-400'
+
+function SectionHeading({ title, hint }: { title: string; hint: string }) {
+  return (
+    <div className="min-w-0">
+      <h3 className="text-sm font-medium text-brand-main-50">{title}</h3>
+      <p className="mt-0.5 text-xs leading-5 text-brand-main-300">{hint}</p>
+    </div>
+  )
+}
+
+/** A value to copy: wraps rather than scrolls, so the whole command shows. */
+function CopyField({
+  value,
+  label,
+  onCopy,
+  copied,
+  prefix,
+}: {
+  value: string
+  label: string
+  onCopy: () => void
+  copied?: boolean
+  prefix?: string
+}) {
+  return (
+    <div className="flex items-start gap-2 rounded-lg border border-[var(--es-edge)] bg-brand-main-950/40 py-1.5 pl-3 pr-1.5">
+      <code className="min-w-0 flex-1 break-all py-1 font-mono text-xs leading-5 text-brand-main-100">
+        {prefix && <span className="mr-2 text-brand-main-400">{prefix}</span>}
+        {value}
+      </code>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={label}
+        title={label}
+        onClick={onCopy}
+        className="size-7 shrink-0 text-brand-main-300 hover:text-brand-main-50"
+      >
+        <Iconify.Icon icon={copied ? 'lucide:check' : 'lucide:copy'} className="size-3.5" />
+      </Button>
     </div>
   )
 }

@@ -17,7 +17,7 @@ import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { QuietIconButton, ToolbarDivider } from '@/components/layout/shell/toolbar-controls'
 import { cn } from '@/lib/utils'
 
-const { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } = ui
+const { Dialog, DialogContent, DialogHeader, DialogTitle } = ui
 
 export const Route = createFileRoute('/deployments/sandboxes/$sandboxId')({
   validateSearch: z.object({
@@ -87,10 +87,9 @@ function ConsoleTools({ sandboxId, onFullScreen }: { sandboxId: string; onFullSc
     <QuietIconButton label="Full screen" icon={<Iconify.Icon icon="lucide:maximize-2" className="size-4" />} onClick={onFullScreen} />
     <ToolbarDivider />
     <Dialog open={ssh} onOpenChange={setSsh}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent aria-describedby={undefined} className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>SSH access</DialogTitle>
-          <DialogDescription>Connect to this sandbox from your own terminal.</DialogDescription>
         </DialogHeader>
         {ssh && <SSHAccessPanel sandboxId={sandboxId} enabled />}
       </DialogContent>
