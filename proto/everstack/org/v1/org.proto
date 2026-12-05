@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package everstack.org.v1;
 
+import "everstack/datapolicy/v1/data_policy.proto";
+import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1;org";
@@ -114,13 +116,20 @@ message OrganizationIdentityPolicy {
   google.protobuf.Timestamp updated_at = 5;
 }
 
-// This is intentionally a bounded organization-facing view. Issuer URLs,
-// client IDs, provider IDs, and secrets remain in the Operations control plane.
+// Organization administrators can configure their own connection. Secrets are write-only.
 message OrganizationIdentityConnection {
   string id = 1;
   string display_name = 2;
   repeated string domains = 3;
   bool enabled = 4;
+  string issuer = 5;
+  string client_id = 6;
+  bool client_secret_configured = 7;
+  string callback_url = 8;
+  string verification_token = 9;
+  bool domains_verified = 10;
+  string updated_at = 11;
+  bool session_verified = 12;
 }
 
 message GetOrganizationIdentitySettingsRequest {
@@ -140,6 +149,34 @@ message UpdateOrganizationIdentityPolicyRequest {
 
 message UpdateOrganizationIdentityPolicyResponse {
   OrganizationIdentityPolicy policy = 1;
+}
+
+message GetOrganizationDataPolicyRequest {
+  string organization_id = 1;
+}
+
+message GetOrganizationDataPolicyResponse {
+  // The organization's own policy. Every instance of the organization
+  // inherits it and can only tighten it.
+  everstack.datapolicy.v1.DataPolicy policy = 1;
+  // True when the caller may change the policy (organization owners only).
+  bool can_manage = 2;
+}
+
+message UpdateOrganizationDataPolicyRequest {
+  string organization_id = 1;
+  // Only the parts named in update_mask are read.
+  everstack.datapolicy.v1.DataPolicy policy = 2;
+  // Required. Supported paths: "gateway_storage".
+  google.protobuf.FieldMask update_mask = 3;
+  // Version from GetOrganizationDataPolicy (0 if never set). A stale version
+  // is refused with ABORTED.
+  int64 expected_version = 4;
+}
+
+message UpdateOrganizationDataPolicyResponse {
+  everstack.datapolicy.v1.DataPolicy policy = 1;
+  bool can_manage = 2;
 }
 
 enum OrganizationAccessDecision {
@@ -360,3 +397,27 @@ message ListAvailableWorkspaceMembersRequest {
 message ListAvailableWorkspaceMembersResponse {
   repeated OrganizationMember members = 1;
 }
+
+// Saves a disabled draft. DNS verification activates email discovery.
+message SaveOrganizationIdentityConnectionRequest {
+  string organization_id = 1;
+  string id = 2;
+  string display_name = 3;
+  string issuer = 4;
+  repeated string domains = 5;
+  string client_id = 6;
+  optional string client_secret = 7;
+}
+message SaveOrganizationIdentityConnectionResponse {
+  string id = 1;
+}
+message VerifyOrganizationIdentityConnectionRequest {
+  string organization_id = 1;
+  string id = 2;
+}
+message VerifyOrganizationIdentityConnectionResponse {}
+message DeleteOrganizationIdentityConnectionRequest {
+  string organization_id = 1;
+  string id = 2;
+}
+message DeleteOrganizationIdentityConnectionResponse {}

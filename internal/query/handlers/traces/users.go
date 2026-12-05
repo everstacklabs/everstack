@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -15,7 +16,7 @@ import (
 // ListUsersHandler
 // ============================================================================
 
-// ListUsersHandler queries trace_users with filtering and pagination
+// ListUsersHandler queries live request samples with filtering and pagination
 type ListUsersHandler struct {
 	conn clickhouse.Conn
 }
@@ -36,84 +37,21 @@ func (h *ListUsersHandler) Handle(ctx context.Context, q query.Query) (interface
 
 	tenantID := database.TenantSchemaFromContext(ctx)
 	if tenantID == "" {
-		// Fail closed — see metrics_dashboard.go for rationale.
+		// Fail closed, see metrics_dashboard.go for rationale.
 		return UserListResult{Users: nil, TotalCount: 0}, nil
 	}
 
-	whereConditions := []string{"tenant_id = ?"}
-	args := []interface{}{tenantID}
-
-	if !listQuery.StartTime.IsZero() {
-		whereConditions = append(whereConditions, "last_seen >= ?")
-		args = append(args, listQuery.StartTime)
+	now := time.Now()
+	start := listQuery.StartTime
+	if start.IsZero() && listQuery.EndTime.IsZero() {
+		start = now.Add(-rawTraceRetention)
 	}
-
-	if !listQuery.EndTime.IsZero() {
-		whereConditions = append(whereConditions, "first_seen <= ?")
-		args = append(args, listQuery.EndTime)
-	}
-
-	if listQuery.Search != "" {
-		whereConditions = append(whereConditions, "user_id LIKE ?")
-		args = append(args, "%"+listQuery.Search+"%")
-	}
-
-	// Determine ORDER BY
-	orderBy := "last_seen DESC"
-	switch listQuery.OrderBy {
-	case "trace_count":
-		orderBy = "trace_count DESC"
-	case "total_cost":
-		orderBy = "total_cost DESC"
-	case "first_seen":
-		orderBy = "first_seen DESC"
-	case "session_count":
-		orderBy = "session_count DESC"
-	}
-
-	limit := listQuery.Limit
-	if limit <= 0 {
-		limit = 50
-	}
-	offset := listQuery.Offset
-	if offset < 0 {
-		offset = 0
-	}
-
-	// Count query
-	countSQL := fmt.Sprintf(`
-		SELECT count()
-		FROM trace_users FINAL
-		WHERE %s
-	`, joinConditions(whereConditions))
-
+	w := identityWindow(tenantID, start, listQuery.EndTime, now)
+	sqlQuery, dataArgs, countSQL, countArgs := listUsersSQL(w, listQuery, now)
 	var totalCount uint64
-	countRow := h.conn.QueryRow(ctx, countSQL, args...)
-	if err := countRow.Scan(&totalCount); err != nil {
-		logger.WithFields("error", err.Error()).Error("failed to count users")
+	if err := h.conn.QueryRow(ctx, countSQL, countArgs...).Scan(&totalCount); err != nil {
+		return nil, fmt.Errorf("failed to count users: %w", err)
 	}
-
-	// Data query
-	sqlQuery := fmt.Sprintf(`
-		SELECT
-			tenant_id,
-			user_id,
-			first_seen,
-			last_seen,
-			session_count,
-			trace_count,
-			total_tokens,
-			total_cost,
-			error_rate,
-			avg_latency_ns
-		FROM trace_users FINAL
-		WHERE %s
-		ORDER BY %s
-		LIMIT ?
-		OFFSET ?
-	`, joinConditions(whereConditions), orderBy)
-
-	dataArgs := append(args, limit, offset)
 
 	rows, err := h.conn.Query(ctx, sqlQuery, dataArgs...)
 	if err != nil {
@@ -124,9 +62,8 @@ func (h *ListUsersHandler) Handle(ctx context.Context, q query.Query) (interface
 
 	users := []UserReadModel{}
 	for rows.Next() {
-		var u UserReadModel
+		u := UserReadModel{TenantID: tenantID}
 		if err := rows.Scan(
-			&u.TenantID,
 			&u.UserID,
 			&u.FirstSeen,
 			&u.LastSeen,
@@ -138,7 +75,7 @@ func (h *ListUsersHandler) Handle(ctx context.Context, q query.Query) (interface
 			&u.AvgLatencyNs,
 		); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan user row")
-			continue
+			return nil, fmt.Errorf("failed to scan user: %w", err)
 		}
 		users = append(users, u)
 	}
@@ -176,30 +113,19 @@ func (h *GetUserHandler) Handle(ctx context.Context, q query.Query) (interface{}
 		return nil, fmt.Errorf("invalid query type for GetUserHandler")
 	}
 
+	if getQuery.TargetUserID == "" {
+		return nil, sql.ErrNoRows
+	}
+
 	tenantID := database.TenantSchemaFromContext(ctx)
 	if tenantID == "" {
 		return nil, fmt.Errorf("user not found")
 	}
 
-	whereConditions := []string{"user_id = ?", "tenant_id = ?"}
-	args := []interface{}{getQuery.TargetUserID, tenantID}
-
-	sqlQuery := fmt.Sprintf(`
-		SELECT
-			tenant_id,
-			user_id,
-			first_seen,
-			last_seen,
-			session_count,
-			trace_count,
-			total_tokens,
-			total_cost,
-			error_rate,
-			avg_latency_ns
-		FROM trace_users FINAL
-		WHERE %s
-		LIMIT 1
-	`, joinConditions(whereConditions))
+	now := time.Now()
+	w := identityWindow(tenantID, now.Add(-rawTraceRetention), now, now)
+	sqlQuery, args := groupedUsersSQL(w, &ListUsersQuery{}, getQuery.TargetUserID, nil)
+	sqlQuery += "\nLIMIT 1"
 
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)
 	if err != nil {
@@ -212,9 +138,8 @@ func (h *GetUserHandler) Handle(ctx context.Context, q query.Query) (interface{}
 		return nil, sql.ErrNoRows
 	}
 
-	var u UserReadModel
+	u := UserReadModel{TenantID: tenantID}
 	if err := rows.Scan(
-		&u.TenantID,
 		&u.UserID,
 		&u.FirstSeen,
 		&u.LastSeen,

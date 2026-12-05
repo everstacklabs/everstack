@@ -20,7 +20,10 @@ import (
 
 // Re-export the rich-parameter structs so callers can construct them without
 // reaching into the internal/service package directly.
-type ()
+type (
+	AlertParams = service.AlertParams
+	AlertField  = service.AlertField
+)
 
 type ()
 
@@ -32,6 +35,7 @@ type Sender interface {
 	SendEmailVerification(ctx context.Context, to, code, expiresIn string) error
 	SendInvitation(ctx context.Context, to, orgName, inviterName, inviterEmail, inviteLink, role string, expiresAt time.Time) error
 	SendWelcome(ctx context.Context, to, userName string) error
+	SendAlert(ctx context.Context, p AlertParams) error
 }
 
 // NewSenderFromEnv builds a Sender from EVS_* environment variables.
@@ -44,6 +48,10 @@ type Sender interface {
 //	EVS_SERVICES_EMAIL_RESEND_API_KEY   — Resend API key (required)
 //	EVS_SERVICES_EMAIL_CLOUD_URL        — overrides default https://app.everstack.ai
 //	EVS_SERVICES_EMAIL_DOCS_URL         — overrides default https://docs.everstack.ai
+//	EVS_SERVICES_EMAIL_BOOKING_URL:     optional https booking link for founder mail
+//	EVS_SERVICES_EMAIL_UNSUBSCRIBE_SECRET: signing secret, at least 32 characters
+//	EVS_SERVICES_EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS: previous secret, still accepted on verify
+//	EVS_SERVICES_EMAIL_UNSUBSCRIBE_URL: public unsubscribe route for this environment
 //	EVS_SERVICES_EMAIL_LOGO_URL:        overrides default https://everstack.ai/everstack-wordmark-dark-email.png
 //	EVS_SERVICES_EMAIL_LOGO_DARK_URL:   light logo shown in dark mode; defaults to the
 //	                                    light wordmark only while LOGO_URL is the default
@@ -64,6 +72,7 @@ func NewSenderFromEnv() Sender {
 		return nil
 	}
 	cfg := config.DefaultConfig()
+	cfg.ApplyOutreachEnv()
 	cfg.Resend.APIKey = apiKey
 	if v := os.Getenv("EVS_SERVICES_EMAIL_CLOUD_URL"); v != "" {
 		cfg.CloudURL = v

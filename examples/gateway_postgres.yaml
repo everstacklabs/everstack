@@ -84,7 +84,7 @@ server:
     enabled: true # EVS_CORS_ENABLED
     allowed_origins:
       - https://127.0.0.1.sslip.io
-      - http://100.64.0.1
+      - http://localhost
       - http://localhost
     allowed_methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
     allowed_headers: ["content-type", "authorization", "x-evs-api-key"]
@@ -130,6 +130,7 @@ database:
     busy_timeout: 5000 # EVS_DATABASE_MEMORY_BUSY_TIMEOUT (ms)
 
   postgres:
+    dsn: "postgres://postgres:postgres@localhost:5432/everstack" # EVS_DATABASE_POSTGRES_DSN
     max_open_conns: 200 # EVS_DATABASE_POSTGRES_MAX_OPEN_CONNS
     max_idle_conns: 200 # EVS_DATABASE_POSTGRES_MAX_IDLE_CONNS
     conn_max_lifetime: 5m # EVS_DATABASE_POSTGRES_CONN_MAX_LIFETIME
@@ -145,6 +146,7 @@ database:
     ssl_prefer_server_cipher_suites: false # EVS_DATABASE_POSTGRES_SSL_PREFER_SERVER_CIPHER_SUITES
 
   clickhouse:
+    dsn: "clickhouse://clickhouse:clickhouse@localhost:9000/everstack" # EVS_DATABASE_CLICKHOUSE_DSN
     max_open_conns: 100 # EVS_DATABASE_CLICKHOUSE_MAX_OPEN_CONNS (higher for analytics)
     max_idle_conns: 50 # EVS_DATABASE_CLICKHOUSE_MAX_IDLE_CONNS
     conn_max_lifetime: 10m # EVS_DATABASE_CLICKHOUSE_CONN_MAX_LIFETIME

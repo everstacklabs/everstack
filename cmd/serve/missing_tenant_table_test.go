@@ -150,7 +150,7 @@ func TestBearerRequestsOnSelfHostedDatabaseQueryOnce(t *testing.T) {
 	mock.ExpectQuery(tenantConfigLookup).WillReturnError(undefinedTable())
 
 	served := 0
-	handler := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb }, func() *sqlx.DB { return xdb })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		served++
 		if _, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
 			t.Errorf("request %d carries an instance scope on a database with no tenants", served)

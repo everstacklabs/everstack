@@ -2,7 +2,6 @@ package secretlog
 
 import (
 	"errors"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"

@@ -10,7 +10,7 @@ type ModelsResource struct {
 // List lists all available models.
 func (r *ModelsResource) List(ctx context.Context) (*ModelsListResponse, error) {
 	var resp ModelsListResponse
-	err := r.t.Request(ctx, "GET", "/v1/models", nil, nil, &resp)
+	err := r.t.Request(ctx, "GET", "/openai/v1/models", nil, nil, &resp)
 	if err != nil {
 		return nil, err
 	}

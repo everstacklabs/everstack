@@ -246,6 +246,8 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			s.QueryBus.RegisterHandler(functionsQueryHandler.NewFunctionsQueryHandler(db))
 			s.QueryBus.RegisterHandler(functionsQueryHandler.NewFunctionByNameQueryHandler(db))
 			s.QueryBus.RegisterHandler(functionsQueryHandler.NewListFunctionsQueryHandler(db))
+			s.QueryBus.RegisterHandler(functionsQueryHandler.NewListFunctionExecutionsQueryHandler(db))
+			s.QueryBus.RegisterHandler(functionsQueryHandler.NewGetFunctionExecutionQueryHandler(db))
 			// Workflows query handlers for pipeline/workflow management
 			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewWorkflowsQueryHandler(db))
 			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewListWorkflowsQueryHandler(db))
@@ -365,6 +367,7 @@ func (s *System) RegisterTraceHandlers(conn clickhouse.Conn) error {
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsDashboardHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsTimeSeriesHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsBreakdownHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsTableHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewListSessionsHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewGetSessionHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewListUsersHandler(conn))

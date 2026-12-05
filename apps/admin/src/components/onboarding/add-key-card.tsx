@@ -16,6 +16,7 @@ import {
   keyModelFor,
   type KeyProvider,
 } from '@/lib/first-request'
+import { reportOwnKeyAdded } from '@/lib/onboarding-events'
 
 // The providers an org can add from the playground (founder decision 8).
 const KEY_PROVIDERS: readonly {
@@ -119,6 +120,7 @@ export function AddKeyCard({
         enabledModels: model ? [model] : [],
       })
       setApiKey('')
+      reportOwnKeyAdded(provider)
       onSaved({ provider, model: keyModelFor(provider) })
     } catch (err) {
       setError(saveErrorMessage(err))

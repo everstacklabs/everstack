@@ -6,7 +6,7 @@ from everstack import AsyncEverstack
 
 
 async def main() -> None:
-    async with AsyncEverstack(api_key="pk_...") as client:
+    async with AsyncEverstack() as client:
         # Chat completion
         response = await client.chat.completions.create(
             model="@openai/gpt-4o",
@@ -19,11 +19,12 @@ async def main() -> None:
             model="@openai/text-embedding-3-small",
             input=["Hello world", "How are you?"],
         )
-        print(f"Got {len(embeddings['data'])} embeddings")
+        print(f"Got {len(embeddings.data)} embeddings")
 
         # List models
         models = await client.models.list()
-        print(f"Available models: {len(models['data'])}")
+        print(f"Available models: {len(models.data)}")
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

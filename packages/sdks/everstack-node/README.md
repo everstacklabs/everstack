@@ -19,6 +19,8 @@ import Everstack from "@everstack/node";
 
 const client = new Everstack({
   apiKey: process.env.EVERSTACK_API_KEY!,
+  // Your gateway: the instance URL from the console, or your self-hosted host.
+  baseUrl: "https://<instance>.<region>.everstack.ai",
 });
 
 const response = await client.chat.completions.create({
@@ -28,6 +30,10 @@ const response = await client.chat.completions.create({
 
 console.log(response.choices[0].message.content);
 ```
+
+`apiKey` and `baseUrl` default to the `EVERSTACK_API_KEY` and `EVERSTACK_BASE_URL`
+environment variables, so with those set `new Everstack()` is enough. There is no
+built-in default gateway: the constructor throws if no base URL is configured.
 
 ## Features
 
@@ -222,6 +228,14 @@ const run = await client.evaluations.runs.create({
 console.log(run.evalRun?.id);
 ```
 
+### Trace Scores
+
+Use `client.traces.scores.list`, `create`, and `delete` for trace scores. The
+legacy `client.scores.submit`, `submitBatch`, and `getByTrace` methods are
+deprecated and now use the same trace score API. That API has no author,
+metadata, config, queue or environment fields, so a legacy request that sets
+any of them is rejected with an error instead of being stored without them.
+
 ### Emitting Custom Traces
 
 Emit self-contained OpenTelemetry spans directly to the instance. Unlike custom
@@ -295,6 +309,7 @@ For cloud or multi-tenant setups set `EVERSTACK_ORG_ID` and optionally
 - `client.agents.deployments.*`, `client.agents.triggers.*`, `client.agents.memories.*`, `client.agents.ssh.*`, `client.agents.integrations.github.*`
 - `client.datasets.*`, `client.datasets.items.*`, `client.datasets.scoreConfigs.*`, `client.datasets.metrics.listBuiltin()`
 - `client.evaluations.runs.*`, `client.evaluations.schedules.*`
+- `client.traces.scores.*` (`client.scores.*` remains as a deprecated compatibility resource)
 
 ## Type-Safe Models
 
@@ -354,10 +369,10 @@ You can use the official OpenAI SDK with Everstack by configuring the base URL a
 
 ```typescript
 import OpenAI from "openai";
-import { createHeaders, EVERSTACK_GATEWAY_URL } from "@everstack/node";
+import { createHeaders } from "@everstack/node";
 
 const openai = new OpenAI({
-  baseURL: EVERSTACK_GATEWAY_URL,
+  baseURL: "https://<instance>.<region>.everstack.ai/openai/v1",
   apiKey: "ignored", // Required by OpenAI SDK but not used
   defaultHeaders: createHeaders({
     apiKey: "pk_...",
@@ -381,6 +396,8 @@ const openai = new OpenAI(
   createOpenAIConfig({
     apiKey: "pk_...",
     provider: "@openai",
+    // Gateway root; defaults to EVERSTACK_BASE_URL. "/openai/v1" is appended.
+    baseURL: "https://<instance>.<region>.everstack.ai",
   }),
 );
 ```
@@ -418,17 +435,17 @@ try {
 
 ```typescript
 const client = new Everstack({
-  // Required
+  // Default to EVERSTACK_API_KEY and EVERSTACK_BASE_URL
   apiKey: "pk_...",
+  baseUrl: "https://<instance>.<region>.everstack.ai", // `baseURL` also accepted
 
   // Optional
-  baseURL: "https://gateway.everstack.ai", // Custom gateway URL
   provider: "@openai", // Default provider
   orgId: "org_...", // Organization ID
   userId: "user_...", // User ID for tracking
   headers: { "X-Custom": "value" }, // Additional headers
   timeout: 60000, // Request timeout (ms)
-  maxRetries: 2, // Max retry attempts
+  fetch: customFetch, // Custom fetch (non-Node runtimes and REST calls)
 });
 ```
 

@@ -353,7 +353,10 @@ func selectedChildSandboxPolicy(
 	persistent bool,
 	hasProjectFunctions bool,
 ) (sandbox.SandboxConfig, sandbox.BrowserConfig, bool, error) {
-	sandboxConfig := sandbox.ParseSandboxConfig(config)
+	sandboxConfig, err := sandbox.ParseSandboxConfig(config)
+	if err != nil {
+		return sandboxConfig, sandbox.BrowserConfig{}, false, err
+	}
 	browserConfig := sandbox.ParseBrowserConfig(config)
 	if persistent {
 		sandboxConfig.Enabled = true
@@ -670,6 +673,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		// own policy. Remove any stale names stored on the definition first.
 		childTools = withoutSelectedChildRuntimeTools(childTools)
 	}
+	childTools = withoutBuiltinApprovalTools(childTools)
 
 	// Ensure the child inherits any runtime-injected synthetic tools from the parent.
 	// When agent_id or ephemeral agents are used, childTools comes from DB/planner
@@ -681,7 +685,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 			childToolSet[t] = struct{}{}
 		}
 		for name, handler := range parentInterceptor.Handlers {
-			if name == "spawn_agent" || name == "parallel_tasks" {
+			if name == "spawn_agent" || name == "parallel_tasks" || agentrt.IsBuiltinApprovalTool(name) {
 				continue // these get their own handlers
 			}
 			if usesSelectedChildDefinition && selectedChildOwnsRuntimeHandler(name, handler) {
@@ -858,6 +862,8 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		}
 		for name, handler := range parentInterceptor.Handlers {
 			switch {
+			case agentrt.IsBuiltinApprovalTool(name):
+				continue
 			case name == "spawn_agent":
 				// Dedicated spawn handler for the child with incremented depth.
 				nestedParentSandboxCtx := h.ParentSandboxCtx

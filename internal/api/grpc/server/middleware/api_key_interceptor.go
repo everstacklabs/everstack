@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/surfaceauth"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -31,8 +33,13 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/openai_agents/v1/openaiagentsconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
 )
 
 const (
@@ -65,6 +72,8 @@ type APIKeyConnectInterceptor struct {
 	allowMissing bool
 	policy       *apilic.Policy
 	cache        sync.Map // map[string]cacheEntry
+	entryDB      *sqlx.DB // authoritative platform policy DB, explicitly wired
+	entryDBSet   bool
 	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode (nil = disabled)
 	sessionCache sync.Map // map[token]sessionAuth (session validation cache)
 	cliTokens    *deviceauth.TokenManager
@@ -109,6 +118,7 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, policy *apilic.Policy,
 		allowMissing: allowMissing,
 		policy:       policy,
 		sessionDB:    db,
+		entryDB:      db,
 		lookups:      apikeylib.NewLookupGuard(apikeylib.DefaultFailureWindow),
 	}
 
@@ -194,6 +204,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	revision := apikeylib.CacheRevision()
 	start := time.Now()
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
+	q.SetCandidates(apikeylib.HashCandidatesFromContext(ctx, apiKey))
 	q.CallerEnforces = true
 	resp, qerr := i.lookups.Do(ctx, hash, func(lctx context.Context) (interface{}, error) {
 		return sys.QueryBus.Execute(lctx, q)
@@ -208,8 +219,10 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	if qr, ok := resp.(*query.Response); ok {
 		resp = qr.Data
 	}
+	var keyExpiresAt *time.Time
 	if rm, ok := resp.(apikeyq.APIKeyReadModel); qerr == nil && ok {
 		valid = true
+		keyExpiresAt = rm.ExpiresAt
 		keyID = rm.ID
 		surfaces = rm.Surfaces
 		rpm = rm.RateLimitRPM
@@ -240,7 +253,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 			keyID:        keyID,
 			surfaces:     surfaces,
 			rateLimitRPM: rpm,
-			expiresAt:    time.Now().Add(apikeylib.CacheTTL(surfaces, cacheExpiration)),
+			expiresAt:    apikeylib.CacheUntil(time.Now(), apikeylib.CacheTTL(surfaces, cacheExpiration), keyExpiresAt),
 		})
 	}) {
 		return "", "", nil, nil, false, nil
@@ -264,7 +277,8 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) (context.Context, error) {
 	// A forwarded identity is signed by this process, never copied from a client.
 	if identity, ok := internalauth.GatewayKeyIdentity(hdr); ok {
-		if !contextkeys.HostScopeAdmitsTenant(ctx, identity.TenantID) || tenantlive.Deleted(identity.TenantID) {
+		if !contextkeys.HostScopeAdmitsTenant(ctx, identity.TenantID) || tenantlive.Deleted(identity.TenantID) ||
+			tenantlive.Moderated(identity.TenantID, identity.KeyID, "") {
 			return ctx, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 		}
 		ctx = contextkeys.WithAuthenticatedAPIKeyID(ctx, identity.TenantID, identity.Hash, identity.KeyID)
@@ -293,7 +307,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 
 	if hasAuthBearer(hdr) {
 		if i.cliTokens != nil && isCLIBearerProcedure(proc) {
-			return i.applyCLIBearerContext(ctx, hdr, correlationID)
+			return i.applyCLIBearerContext(ctx, hdr, proc, correlationID)
 		}
 		// Keep the legacy CLIService handoff when token verification is not
 		// configured on the interceptor. Its handler performs the same signature
@@ -384,9 +398,10 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 			correlationID,
 		)
 	}
-	// A key of a deleted managed instance stops working, even while its
-	// positive answer is still cached (tenantlive, managed gateways only).
-	if valid && tenantlive.Deleted(orgID) {
+	// A key of a deleted managed instance, a suspended organisation or a
+	// banned user stops working, even while its positive answer is still
+	// cached (tenantlive, managed gateways only).
+	if valid && (tenantlive.Deleted(orgID) || tenantlive.Moderated(orgID, keyID, "")) {
 		valid = false
 	}
 	// A valid key on another tenant's hostname is answered exactly like an
@@ -433,19 +448,147 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	return admitInference(ctx, keyID, orgID, surfaces, rpm)
 }
 
+// isCLIBearerProcedure reports whether the CLI login token (`evs login`) may
+// authenticate procedure. The token is a user credential on a developer's
+// machine, so the surface it reaches is bounded on purpose.
+//
+// Whole services are admitted only where every RPC is part of the CLI's
+// agent workflow. Everything else is admitted by exact procedure, never by
+// service prefix, so adding an RPC to a service does not silently widen what
+// a login token can do. Inference is never admitted: the gateway's metering
+// and per-key limits are keyed on an API key.
 func isCLIBearerProcedure(procedure string) bool {
 	return strings.HasPrefix(procedure, "/everstack.cli.v1.CLIService/") ||
 		strings.HasPrefix(procedure, "/everstack.agents.v1.AgentsService/") ||
 		strings.HasPrefix(procedure, "/"+openaiagentsconnect.OpenAIAgentsServiceName+"/") ||
-		// Pulling a legacy agent probes each tool name to distinguish built-in
-		// tools from tenant functions. Keep the bearer surface read-only: agent
-		// deploys use immutable revisions and do not need Functions CRUD access.
-		procedure == functionsconnect.FunctionsServiceGetFunctionByNameProcedure
+		cliBearerProcedures[procedure] ||
+		cliBearerOrgAdminProcedures[procedure]
+}
+
+// cliBearerProcedures are the individual procedures any organization member
+// may call with a login token. They match what the same member can already
+// do from the dashboard with a session.
+var cliBearerProcedures = map[string]bool{
+	// Pulling a legacy agent probes each tool name to distinguish built-in
+	// tools from tenant functions. Keep the bearer surface read-only: agent
+	// deploys use immutable revisions and do not need Functions CRUD access.
+	functionsconnect.FunctionsServiceGetFunctionByNameProcedure: true,
+
+	// `evs providers list|catalog`, `evs models list`, `evs status`,
+	// `evs doctor`. Provider keys come back masked. ListModels reads the
+	// catalog and the tenant's provider rows; it runs no inference.
+	providersconnect.ProvidersServiceListConfiguredProvidersProcedure: true,
+	providersconnect.ProvidersServiceListProviderCatalogProcedure:     true,
+	gatewayconnect.GatewayServiceListModelsProcedure:                  true,
+
+	// `evs org list|get` and `evs org members list`. The handler pins a
+	// login token to the organization it was issued for. Writes are not
+	// admitted.
+	orgconnect.OrganizationServiceListOrganizationsProcedure: true,
+	orgconnect.OrganizationServiceGetOrganizationProcedure:   true,
+	orgconnect.OrganizationServiceListMembersProcedure:       true,
+
+	// `evs keys list|get`.
+	api_keyconnect.ApiKeyServiceListApiKeysProcedure: true,
+	api_keyconnect.ApiKeyServiceGetApiKeyProcedure:   true,
+
+	// `evs memory collections ...` and `evs memory analytics`. Left out on
+	// purpose: AddDocuments and QueryCollection run embedding models, which
+	// is inference with no per-key metering, and SetupPgVector runs shared
+	// DDL. Those stay API-key operations.
+	memorypbconnect.MemoryServiceListCollectionsProcedure:    true,
+	memorypbconnect.MemoryServiceGetCollectionProcedure:      true,
+	memorypbconnect.MemoryServiceCreateCollectionProcedure:   true,
+	memorypbconnect.MemoryServiceDeleteCollectionProcedure:   true,
+	memorypbconnect.MemoryServiceGetMemoryAnalyticsProcedure: true,
+}
+
+// cliBearerOrgAdminProcedures are admitted only when the token's user is an
+// owner or admin of the organization. They write credentials or change
+// routing: a provider secret, or an API key that outlives the login token and
+// can call inference. The handlers themselves do not check role, so the check
+// is made here, where the membership row has just been read.
+var cliBearerOrgAdminProcedures = map[string]bool{
+	// `evs providers add|update|remove`.
+	providersconnect.ProvidersServiceConfigureProviderProcedure:           true,
+	providersconnect.ProvidersServiceToggleProviderProcedure:              true,
+	providersconnect.ProvidersServiceDeleteProviderConfigurationProcedure: true,
+
+	// `evs keys create|revoke`.
+	api_keyconnect.ApiKeyServiceCreateApiKeyProcedure: true,
+	api_keyconnect.ApiKeyServiceDeleteApiKeyProcedure: true,
+	api_keyconnect.ApiKeyServiceUpdateApiKeyProcedure: true,
+}
+
+// orgAdminWriteAllowed is the role check for credential and routing writes,
+// applied to every signed-in person however they authenticated (dashboard
+// session or CLI login token). The handlers for these procedures do not check
+// role, so before this any member could mint a full-surface API key or
+// replace a provider secret.
+//
+// It only constrains people. An API key or an internal caller carries no role
+// and is not affected: a key that can reach these procedures was itself
+// created by an owner or admin.
+//
+// A person whose role is not recorded is refused on a managed gateway. On a
+// self-hosted gateway an unrecorded role is let through, because older
+// single-operator installs have members with no role and would otherwise be
+// locked out of their own provider settings.
+func orgAdminWriteAllowed(ctx context.Context, procedure string) error {
+	if !orgAdminWriteProcedures[procedure] || !contextkeys.IsDashboardUser(ctx) {
+		return nil
+	}
+	switch strings.TrimSpace(contextkeys.GetUserRole(ctx)) {
+	case "owner", "admin":
+		return nil
+	case "":
+		if !enterprise.ManagedGateway() {
+			return nil
+		}
+	}
+	return connect.NewError(connect.CodePermissionDenied, errors.New("this action needs an organization owner or admin"))
+}
+
+// orgAdminWriteProcedures are the procedures orgAdminWriteAllowed gates: the
+// login token's admin set plus shared DDL the login token cannot reach at all.
+var orgAdminWriteProcedures = func() map[string]bool {
+	set := map[string]bool{
+		memorypbconnect.MemoryServiceSetupPgVectorProcedure: true,
+		// Per-provider upstream keys: adding one routes the organization's
+		// traffic through the caller's own provider account; the others
+		// reweight, disable or remove keys.
+		providersconnect.ProvidersServiceAddProviderAPIKeyProcedure:    true,
+		providersconnect.ProvidersServiceUpdateAPIKeyWeightProcedure:   true,
+		providersconnect.ProvidersServiceToggleAPIKeyProcedure:         true,
+		providersconnect.ProvidersServiceDeleteProviderAPIKeyProcedure: true,
+		// Whole-gateway configuration (self-hosted; managed refuses these).
+		providersconnect.ProvidersServiceSaveConfigYAMLProcedure: true,
+		providersconnect.ProvidersServiceReloadConfigProcedure:   true,
+	}
+	for procedure := range cliBearerOrgAdminProcedures {
+		set[procedure] = true
+	}
+	return set
+}()
+
+// cliBearerRoleAllows reports whether a member with role may call procedure
+// with a login token. It fails closed: an empty or unknown role is not an
+// admin. The role names match contextkeys.IsVerifiedOrgAdmin.
+func cliBearerRoleAllows(procedure, role string) bool {
+	if !cliBearerOrgAdminProcedures[procedure] {
+		return true
+	}
+	switch strings.TrimSpace(role) {
+	case "owner", "admin":
+		return true
+	}
+	return false
 }
 
 func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	ctx context.Context,
 	header http.Header,
+	procedure string,
 	correlationID string,
 ) (context.Context, error) {
 	reject := func() (context.Context, error) {
@@ -505,6 +648,10 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		UserID string `db:"user_id"`
 	}
 	var membership cliMembership
+	// Set when the member was found by verified email rather than by the
+	// token's own user id. That lookup is good enough to establish
+	// membership but not to borrow a role from: email_at_link is not unique.
+	viaIdentityLink := false
 	if tenantID != identity.OrganizationID {
 		err = authDB.GetContext(queryCtx, &membership,
 			`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
@@ -527,6 +674,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		// Everstack user. Resolve that boundary through an authoritative identity
 		// link, accepting an email match only when the link itself is verified.
 		membership = cliMembership{}
+		viaIdentityLink = true
 		if tenantID != identity.OrganizationID {
 			err = authDB.GetContext(queryCtx, &membership,
 				`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
@@ -568,6 +716,34 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	if revoked {
 		return reject()
 	}
+	target := entryaccess.Target{}
+	if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+		target = entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}
+	} else if tenantID != identity.OrganizationID {
+		target.InstanceID = tenantID
+	}
+	entryDB := i.entryDB
+	if entryDB == nil && !i.entryDBSet {
+		entryDB = authDB
+	}
+	if !entryaccess.Allowed(queryCtx, entryDB, membership.UserID, target, "connect_cli") {
+		return reject()
+	}
+	// The token is valid and the user is a member. Credential and routing
+	// writes additionally need an owner or admin.
+	// Two cases where a role must not be trusted for those writes: the
+	// member was matched by email rather than by the token's user id, and a
+	// managed gateway where the request did not resolve to an instance, so
+	// the write would land on the bare organization id.
+	adminWriteUnsafe := cliBearerOrgAdminProcedures[procedure] &&
+		(viaIdentityLink || (enterprise.ManagedGateway() && tenantID == identity.OrganizationID))
+	if adminWriteUnsafe || !cliBearerRoleAllows(procedure, membership.Role) {
+		return ctx, i.errorWithCorrelation(
+			connect.CodePermissionDenied,
+			mferrors.CreateEverstackError(nil, "this action needs an organization owner or admin", ""),
+			correlationID,
+		)
+	}
 
 	ctx = contextkeys.WithUserID(ctx, membership.UserID)
 	ctx = contextkeys.WithTenantID(ctx, tenantID)
@@ -575,6 +751,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	if role := strings.TrimSpace(membership.Role); role != "" {
 		ctx = contextkeys.WithUserRole(ctx, role)
 	}
+	ctx = contextkeys.WithCLIOrganizationID(ctx, identity.OrganizationID)
 	return contextkeys.WithTenantAuthenticated(ctx), nil
 }
 
@@ -607,6 +784,7 @@ func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, toke
 
 // sessionAuth is the cached result of a session-cookie lookup.
 type sessionAuth struct {
+	instance  bool // selected tenant_config rather than a standalone org
 	valid     bool
 	userID    string
 	tenantID  string
@@ -634,6 +812,9 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		// Validate API key — also installs session-derived tenant context.
 		newCtx, err := i.validateAPIKey(ctx, req.Header(), proc, correlationID)
 		if err != nil {
+			return nil, err
+		}
+		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
 			return nil, err
 		}
 		ctx = newCtx
@@ -676,6 +857,9 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 		if err != nil {
 			return err
 		}
+		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+			return err
+		}
 		return next(newCtx, conn)
 	}
 }
@@ -703,6 +887,9 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 		if err != nil {
 			return err
 		}
+		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+			return err
+		}
 
 		return next(newCtx, conn)
 	}
@@ -711,7 +898,21 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 // lookupSession validates a session token against the sessions table and
 // resolves the user's primary organisation id. Mirrors the HTTP middleware's
 // resolveSession; see that comment for the org-selection rationale.
-func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token string) sessionAuth {
+func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token string) (authResult sessionAuth) {
+	defer func() {
+		if !authResult.valid {
+			return
+		}
+		target := entryaccess.Target{}
+		if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+			target = entryaccess.Target{OrganizationID: scope.OrganizationID, InstanceID: scope.InstanceID}
+		} else if authResult.instance {
+			target.InstanceID = authResult.tenantID
+		}
+		if !entryaccess.AllowedLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "connect_cookie") {
+			authResult = sessionAuth{}
+		}
+	}()
 	// A hostname-selected instance changes the answer, so it is part of the
 	// cache key: the same cookie on tenant B's host must not reuse tenant A.
 	hostScope, hasHostScope := contextkeys.RequestInstanceScopeFromContext(ctx)
@@ -753,6 +954,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 	}
 
 	var tenantID, role string
+	resolvedInstance := false
 	if hasHostScope {
 		// The Host selected an instance: the session is valid for THAT
 		// instance only if the user is a member of its organization. Never
@@ -777,6 +979,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 	// No hostname-selected instance. Prefer instance_id from tenant_config
 	// (cloud multi-instance mode), deterministically ordered; fall back to
 	// organization_id for self-hosted (single-instance) deployments.
+	resolvedInstance = true
 	if err := i.sessionDB.QueryRowContext(queryCtx,
 		`SELECT tc.instance_id::text, COALESCE(om.role, '')
 		 FROM everstack.tenant_config tc
@@ -787,6 +990,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 	).Scan(&tenantID, &role); err != nil {
 		// Reset so a partial scan from the failed first query cannot leak a stale
 		// tenant/role into the fallback result.
+		resolvedInstance = false
 		tenantID, role = "", ""
 		if err := i.sessionDB.QueryRowContext(queryCtx,
 			`SELECT organization_id::text, COALESCE(role, '') FROM everstack.organization_members
@@ -798,7 +1002,9 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 		}
 	}
 
+	// The first lookup returns an instance; the fallback returns an org.
 	auth := sessionAuth{
+		instance:  resolvedInstance,
 		valid:     true,
 		userID:    userID,
 		tenantID:  tenantID,
@@ -878,4 +1084,10 @@ func admitInference(ctx context.Context, key, tenant string, surfaces []string, 
 		return ctx, err
 	}
 	return ctx, nil
+}
+
+// SetEntryAuthorizationDB separates Controls policy reads from local sessions.
+func (i *APIKeyConnectInterceptor) SetEntryAuthorizationDB(db *sqlx.DB) {
+	i.entryDB = db
+	i.entryDBSet = true
 }

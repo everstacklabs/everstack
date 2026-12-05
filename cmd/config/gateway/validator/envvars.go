@@ -144,6 +144,12 @@ var EnvVarRegistry = []EnvVar{
 		},
 	},
 	{
+		ConfigKey:    "server.config.shutdown_drain_timeout",
+		EnvName:      "EVS_SERVER_SHUTDOWN_DRAIN_TIMEOUT",
+		Description:  "How long in-flight HTTP requests may finish after SIGTERM (Go duration, > 0, max 10m)",
+		DefaultValue: "10s",
+	},
+	{
 		ConfigKey:    "server.config.external_domain",
 		EnvName:      "EVS_SERVER_EXTERNAL_DOMAIN",
 		Description:  "External domain for the server (e.g., api.example.com)",
@@ -154,6 +160,12 @@ var EnvVarRegistry = []EnvVar{
 		EnvName:      "EVS_SERVER_EXTERNAL_SECURE",
 		Description:  "Whether external connections use HTTPS",
 		DefaultValue: "false",
+	},
+	{
+		ConfigKey:    "server.config.console_url",
+		EnvName:      "EVS_SERVER_CONSOLE_URL",
+		Description:  "Public console URL for links in messages that leave the gateway, such as GitHub issues (e.g., https://everstack.example.com); localhost values are ignored",
+		DefaultValue: "",
 	},
 
 	// ==========================================================================

@@ -3,16 +3,28 @@ package build
 import (
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
 
 var (
-	version  = ""
-	commit   = ""
-	date     = ""
-	dateTime time.Time
+	version        = ""
+	commit         = ""
+	date           = ""
+	dateTime       time.Time
+	linkedVersion  string
+	releaseVersion = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 )
+
+func init() {
+	linkedVersion = version
+}
+
+// ReleaseVersion reports the version embedded by release build ldflags.
+func ReleaseVersion() (string, bool) {
+	return linkedVersion, releaseVersion.MatchString(linkedVersion)
+}
 
 func Version() string {
 	if version != "" {
@@ -73,12 +85,17 @@ func Date() time.Time {
 
 // --- git helpers used for development builds (when ldflags are not provided) ---
 
+// Only release tags (v1.2.3) count. The repository also carries deploy tags
+// such as prod/20261111T193253Z, which are not versions.
 func gitDescribeExact() string {
-	return execGit("describe", "--tags", "--exact-match")
+	return execGit("describe", "--tags", "--exact-match", "--match", "v[0-9]*")
 }
 
+// gitLatestTag describes HEAD relative to the newest release tag, for example
+// v0.1.45-12-gabc1234. The distance suffix matters: a build from a later
+// commit must not report itself as the release it started from.
 func gitLatestTag() string {
-	return execGit("describe", "--tags", "--abbrev=0")
+	return execGit("describe", "--tags", "--match", "v[0-9]*")
 }
 
 func gitCommitShort() string {

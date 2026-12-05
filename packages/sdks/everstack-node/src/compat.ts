@@ -1,3 +1,5 @@
+import { resolveBaseUrl } from "./env.js";
+
 /**
  * OpenAI SDK Compatibility Layer
  *
@@ -6,15 +8,13 @@
  * @example
  * ```typescript
  * import OpenAI from 'openai';
- * import { createHeaders, EVERSTACK_GATEWAY_URL } from '@everstack/everstack';
+ * import { createOpenAIConfig } from '@everstack/node';
  *
- * const openai = new OpenAI({
- *   baseURL: EVERSTACK_GATEWAY_URL,
- *   defaultHeaders: createHeaders({
- *     apiKey: 'pk_...',
- *     provider: '@openai',
- *   }),
- * });
+ * // Reads EVERSTACK_BASE_URL unless baseURL is given.
+ * const openai = new OpenAI(createOpenAIConfig({
+ *   apiKey: 'pk_...',
+ *   baseURL: 'https://<instance>.<region>.everstack.ai',
+ * }));
  *
  * const response = await openai.chat.completions.create({
  *   model: 'gpt-4o',
@@ -24,7 +24,8 @@
  */
 
 /**
- * Default Everstack gateway URL
+ * @deprecated Admin-only host, not reachable for customers. Use your own
+ * instance URL (`https://<instance>.<region>.everstack.ai`) or self-hosted host.
  */
 export const EVERSTACK_GATEWAY_URL = "https://gateway.everstack.ai";
 
@@ -51,10 +52,10 @@ export interface HeaderOptions {
  * ```typescript
  * // With OpenAI SDK
  * import OpenAI from 'openai';
- * import { createHeaders, EVERSTACK_GATEWAY_URL } from '@everstack/everstack';
+ * import { createHeaders } from '@everstack/node';
  *
  * const openai = new OpenAI({
- *   baseURL: EVERSTACK_GATEWAY_URL,
+ *   baseURL: 'https://<instance>.<region>.everstack.ai/openai/v1',
  *   defaultHeaders: createHeaders({ apiKey: 'pk_...' }),
  * });
  * ```
@@ -62,7 +63,7 @@ export interface HeaderOptions {
  * @example
  * ```typescript
  * // With fetch
- * const response = await fetch(`${EVERSTACK_GATEWAY_URL}/v1/chat/completions`, {
+ * const response = await fetch(`${baseUrl}/openai/v1/chat/completions`, {
  *   method: 'POST',
  *   headers: {
  *     'Content-Type': 'application/json',
@@ -99,7 +100,7 @@ export function createHeaders(options: HeaderOptions): Record<string, string> {
  * @example
  * ```typescript
  * import OpenAI from 'openai';
- * import { createOpenAIConfig } from '@everstack/everstack';
+ * import { createOpenAIConfig } from '@everstack/node';
  *
  * const openai = new OpenAI(createOpenAIConfig({
  *   apiKey: 'pk_...',
@@ -109,7 +110,9 @@ export function createHeaders(options: HeaderOptions): Record<string, string> {
  */
 export function createOpenAIConfig(options: HeaderOptions & { baseURL?: string }) {
     return {
-        baseURL: options.baseURL ?? EVERSTACK_GATEWAY_URL,
+        // The OpenAI SDK appends /chat/completions etc. to this, so it must be
+        // the OpenAI-compatible surface, not the gateway root.
+        baseURL: `${resolveBaseUrl(options.baseURL)}/openai/v1`,
         apiKey: "everstack", // OpenAI SDK requires an API key, but we use headers
         defaultHeaders: createHeaders(options),
     };

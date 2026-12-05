@@ -17,6 +17,8 @@ func TestToolCapabilityForName(t *testing.T) {
 		{name: "mcp prefix", tool: "mcp__github__create_issue", want: ToolCapabilityMCP},
 		{name: "human", tool: "ask_user", want: ToolCapabilityHumanInteraction},
 		{name: "platform mutation", tool: "platform_delete_agent", want: ToolCapabilityPlatformMutation},
+		{name: "workflow read", tool: "get_workflow", want: ToolCapabilityWorkflow},
+		{name: "workflow mutation", tool: "schedule_workflow", want: ToolCapabilityWorkflow},
 		{name: "unknown sandbox", tool: "sandbox_future_tool", want: ToolCapabilitySandboxRuntime},
 		{name: "unknown", tool: "custom_tool", want: ToolCapabilityUnknown},
 	} {

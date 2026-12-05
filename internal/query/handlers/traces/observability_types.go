@@ -17,12 +17,25 @@ type MetricsDashboardResult struct {
 	// Agent loop counters split from gateway request counts.
 	TotalAgentTurns uint64  `json:"total_agent_turns"`
 	AvgAgentTurnMs  float64 `json:"avg_agent_turn_ms"`
-	// Latency percentiles in ms across span durations in window.
+	// Request latency percentiles in ms (end-to-end duration of each trace).
 	P50LatencyMs float64 `json:"p50_latency_ms"`
 	P95LatencyMs float64 `json:"p95_latency_ms"`
 	P99LatencyMs float64 `json:"p99_latency_ms"`
 	TtftP50Ms    float64 `json:"ttft_p50_ms"`
 	TtftP95Ms    float64 `json:"ttft_p95_ms"`
+	// LLM-call population: one sample per generation span.
+	TotalLLMCalls      uint64  `json:"total_llm_calls"`
+	TotalLLMErrors     uint64  `json:"total_llm_errors"`
+	LLMErrorRate       float64 `json:"llm_error_rate"`
+	LLMP50LatencyMs    float64 `json:"llm_p50_latency_ms"`
+	LLMP95LatencyMs    float64 `json:"llm_p95_latency_ms"`
+	TtftSamples        uint64  `json:"ttft_samples"`
+	OutputTokensPerSec float64 `json:"output_tokens_per_sec"`
+	// Token detail and audience, per request.
+	TotalCachedTokens    int64  `json:"total_cached_tokens"`
+	TotalReasoningTokens int64  `json:"total_reasoning_tokens"`
+	ActiveUsers          uint64 `json:"active_users"`
+	ActiveSessions       uint64 `json:"active_sessions"`
 }
 
 // MetricsDashboardCompareResult wraps current and previous windows for compare.
@@ -44,10 +57,16 @@ type MetricsTimeSeriesResult struct {
 	Buckets    []TimeSeriesBucketResult `json:"buckets"`
 }
 
-// MetricsTimeSeriesCompareResult wraps current and previous windows for compare.
+// MetricsTimeSeriesCompareResult is the time-series answer: the requested
+// window, the previous one when Compared, and how the buckets were built.
 type MetricsTimeSeriesCompareResult struct {
 	Current  []MetricsTimeSeriesResult `json:"current"`
 	Previous []MetricsTimeSeriesResult `json:"previous"`
+	// Granularity is the bucket size actually used, after coarsening.
+	Granularity string `json:"granularity"`
+	// ZeroFilled reports that every bucket in the window is present.
+	ZeroFilled bool `json:"zero_filled"`
+	Compared   bool `json:"compared"`
 }
 
 // MetricsBreakdownRowResult represents one Top-N grouped metric row.
@@ -56,8 +75,8 @@ type MetricsBreakdownRowResult struct {
 	Value         float64 `json:"value"`
 	RequestCount  uint64  `json:"request_count"`
 	PreviousValue float64 `json:"previous_value"`
-	// Provider is the dominant provider for the row, populated only for
-	// group_by = "model". Empty for other dimensions.
+	// Provider is the dominant provider for the row, populated for
+	// group_by = "model" and "provider_api_key_id". Empty otherwise.
 	Provider string `json:"provider"`
 }
 
@@ -67,7 +86,7 @@ type MetricsBreakdownResult struct {
 	TotalGroups uint64                      `json:"total_groups"`
 }
 
-// SessionReadModel represents a row from the trace_sessions table
+// SessionReadModel represents a live aggregation of request samples by session
 type SessionReadModel struct {
 	TenantID          string    `json:"tenant_id"`
 	SessionID         string    `json:"session_id"`
@@ -83,13 +102,13 @@ type SessionReadModel struct {
 	Models            []string  `json:"models"`
 	Tags              []string  `json:"tags"`
 	Environment       string    `json:"environment"`
-	// Kinds is the set of execution kinds present in the session (e.g.
-	// ["agent"], ["workflow", "llm"], ["sandbox"]), derived from each trace's
-	// root span so the Sessions view can show what a session actually is.
+	// Kinds is the set of Metrics execution kinds present in the session
+	// (for example, agent, workflow, gateway, sandbox, llm or other),
+	// classified from each request sample's spans.
 	Kinds []string `json:"kinds"`
 }
 
-// UserReadModel represents a row from the trace_users table
+// UserReadModel represents a live aggregation of request samples by user
 type UserReadModel struct {
 	TenantID     string    `json:"tenant_id"`
 	UserID       string    `json:"user_id"`
@@ -117,15 +136,23 @@ type UserListResult struct {
 
 // OutcomeDashboardResult contains aggregated outcome KPIs from auto-scoring
 type OutcomeDashboardResult struct {
-	TaskCompletionRate   float64               `json:"task_completion_rate"`
-	ToolSuccessRate      float64               `json:"tool_success_rate"`
-	PolicyComplianceRate float64               `json:"policy_compliance_rate"`
-	LoopHealthRate       float64               `json:"loop_health_rate"`
-	IterationEfficiency  float64               `json:"iteration_efficiency"`
-	SandboxSuccessRate   float64               `json:"sandbox_success_rate"`
-	TotalEvaluations     uint64                `json:"total_evaluations"`
-	UniqueSessions       uint64                `json:"unique_sessions"`
-	Scores               []OutcomeScoreSummary `json:"scores"`
+	TaskCompletionRate   float64 `json:"task_completion_rate"`
+	ToolSuccessRate      float64 `json:"tool_success_rate"`
+	PolicyComplianceRate float64 `json:"policy_compliance_rate"`
+	LoopHealthRate       float64 `json:"loop_health_rate"`
+	IterationEfficiency  float64 `json:"iteration_efficiency"`
+	SandboxSuccessRate   float64 `json:"sandbox_success_rate"`
+	TotalEvaluations     uint64  `json:"total_evaluations"`
+	UniqueSessions       uint64  `json:"unique_sessions"`
+	// Samples behind each rate above. A rate with no samples has no value
+	// (it reads 0, or 1 for loop health, which is 1 - looping rate).
+	TaskCompletionSamples      uint64                `json:"task_completion_samples"`
+	ToolSuccessSamples         uint64                `json:"tool_success_samples"`
+	PolicyComplianceSamples    uint64                `json:"policy_compliance_samples"`
+	LoopHealthSamples          uint64                `json:"loop_health_samples"`
+	IterationEfficiencySamples uint64                `json:"iteration_efficiency_samples"`
+	SandboxSuccessSamples      uint64                `json:"sandbox_success_samples"`
+	Scores                     []OutcomeScoreSummary `json:"scores"`
 	// VerdictRates holds the overall fix_attempt_verdict win/fail/draw/no_change
 	// distribution over the same filter window.
 	VerdictRates VerdictRates `json:"verdict_rates"`

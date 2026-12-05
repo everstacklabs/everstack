@@ -39,6 +39,26 @@ func requireTenantID(ctx context.Context) (string, error) {
 	return "", connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 }
 
+// errChannelNotFound answers both an unknown id and an id that is not a UUID,
+// so a caller cannot tell the two apart.
+func errChannelNotFound() error {
+	return connect.NewError(connect.CodeNotFound, errors.New("channel not found"))
+}
+
+// validChannelID reports whether id can name a channel. Channel ids are UUIDs;
+// anything else would reach Postgres and fail with a uuid syntax error.
+func validChannelID(id string) bool {
+	_, err := uuid.Parse(id)
+	return err == nil
+}
+
+// storeError logs a channel store failure and returns a generic internal
+// error: the raw error carries SQL text that must not reach API callers.
+func storeError(err error) error {
+	logger.WithError(err).Error("channels: store call failed")
+	return connect.NewError(connect.CodeInternal, errors.New("channel store error"))
+}
+
 // Server implements the ChannelsService gRPC server.
 type Server struct {
 	ctx     context.Context
@@ -65,8 +85,13 @@ func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 func (s *Server) AppName() string      { return channelsconnect.ChannelsServiceName }
 func (s *Server) MethodPrefix() string { return channelsconnect.ChannelsServiceName }
 
-func (s *Server) RegisterGateway(_ context.Context, _ *gwruntime.ServeMux, _ string, _ []grpc.DialOption) error {
-	return nil
+// RegisterGateway mounts the ChannelsService REST routes (its google.api.http
+// options) on the JSON gateway mux, for API-key callers such as the SDKs.
+// They forward to the Connect handler, so its tenant checks apply unchanged;
+// like every REST route, a browser session is not forwarded and stays on
+// Connect.
+func (s *Server) RegisterGateway(ctx context.Context, mux *gwruntime.ServeMux, endpoint string, opts []grpc.DialOption) error {
+	return channelspb.RegisterChannelsServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
 }
 
 // ─── RPC Implementations ────────────────────────────────────────────
@@ -164,9 +189,12 @@ func (s *Server) GetChannel(ctx context.Context, req *connect.Request[channelspb
 	if err != nil {
 		return nil, err
 	}
+	if !validChannelID(req.Msg.Id) {
+		return nil, errChannelNotFound()
+	}
 	record, err := s.store.GetChannelConfig(ctx, req.Msg.Id, tenantID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 	if record == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("channel not found"))
@@ -180,9 +208,12 @@ func (s *Server) UpdateChannel(ctx context.Context, req *connect.Request[channel
 		return nil, err
 	}
 	msg := req.Msg
+	if !validChannelID(msg.Id) {
+		return nil, errChannelNotFound()
+	}
 	existing, err := s.store.GetChannelConfig(ctx, msg.Id, tenantID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 	if existing == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("channel not found"))
@@ -237,7 +268,7 @@ func (s *Server) UpdateChannel(ctx context.Context, req *connect.Request[channel
 	}
 
 	if err := s.store.UpdateChannelConfig(ctx, existing); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 
 	if err := s.manager.ReloadConfig(ctx, msg.Id, tenantID); err != nil {
@@ -252,8 +283,11 @@ func (s *Server) DeleteChannel(ctx context.Context, req *connect.Request[channel
 	if err != nil {
 		return nil, err
 	}
+	if !validChannelID(req.Msg.Id) {
+		return nil, errChannelNotFound()
+	}
 	if err := s.store.DeleteChannelConfig(ctx, req.Msg.Id, tenantID); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 	_ = s.manager.ReloadConfig(ctx, req.Msg.Id, tenantID)
 	return connect.NewResponse(&channelspb.DeleteChannelResponse{}), nil
@@ -281,7 +315,7 @@ func (s *Server) ListChannels(ctx context.Context, req *connect.Request[channels
 
 	records, total, err := s.store.ListChannelConfigs(ctx, tenantID, platform, agentID, enabled, msg.Limit, msg.Offset)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 
 	protos := make([]*channelspb.ChannelConfig, 0, len(records))
@@ -299,9 +333,12 @@ func (s *Server) TestChannel(ctx context.Context, req *connect.Request[channelsp
 	// Verify the caller owns the channel before exposing its connector
 	// status. Without this check, anyone could probe arbitrary channel
 	// IDs across tenants — the manager's status map is process-global.
+	if !validChannelID(req.Msg.Id) {
+		return nil, errChannelNotFound()
+	}
 	record, err := s.store.GetChannelConfig(ctx, req.Msg.Id, tenantID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 	if record == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("channel not found"))
@@ -325,7 +362,7 @@ func (s *Server) ListChannelStatuses(ctx context.Context, _ *connect.Request[cha
 	// connector in the cluster.
 	records, _, err := s.store.ListChannelConfigs(ctx, tenantID, nil, nil, nil, 0, 0)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 	owned := make(map[string]struct{}, len(records))
 	for _, r := range records {
@@ -353,16 +390,19 @@ func (s *Server) ListChannelSessions(ctx context.Context, req *connect.Request[c
 	// The session mappings table is keyed by channel_config_id and has
 	// no tenant column; ownership is established via the parent channel.
 	// Verify the caller owns the channel before exposing its sessions.
+	if !validChannelID(req.Msg.ChannelId) {
+		return nil, errChannelNotFound()
+	}
 	owner, err := s.store.GetChannelConfig(ctx, req.Msg.ChannelId, tenantID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 	if owner == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("channel not found"))
 	}
 	mappings, total, err := s.store.ListSessionMappings(ctx, req.Msg.ChannelId, req.Msg.Limit, req.Msg.Offset)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 	sessions := make([]*channelspb.ChannelSessionMapping, 0, len(mappings))
 	for _, m := range mappings {
@@ -390,9 +430,12 @@ func (s *Server) ListPlatformChannels(ctx context.Context, req *connect.Request[
 	// Verify ownership using the context tenant id only — never the
 	// request body's tenant_id (that field is now ignored on every
 	// channels handler; left in the proto for backwards-compat).
+	if !validChannelID(msg.ChannelConfigId) {
+		return nil, errChannelNotFound()
+	}
 	record, err := s.store.GetChannelConfig(ctx, msg.ChannelConfigId, tenantID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, storeError(err)
 	}
 	if record == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("channel config not found"))

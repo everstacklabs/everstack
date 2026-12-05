@@ -22,14 +22,7 @@ type ProxyExecutor struct {
 // NewProxyExecutor creates a new proxy executor.
 func NewProxyExecutor() *ProxyExecutor {
 	return &ProxyExecutor{
-		client: &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				MaxIdleConns:        100,
-				MaxIdleConnsPerHost: 10,
-				IdleConnTimeout:     90 * time.Second,
-			},
-		},
+		client: newFunctionEgressClient(30 * time.Second),
 	}
 }
 
@@ -103,6 +96,8 @@ func (p *ProxyExecutor) Execute(ctx context.Context, execCtx *ExecutionContext, 
 		timeout = time.Duration(config.TimeoutMs) * time.Millisecond
 	}
 
+	// Same guarded transport as the constructor client, so egress rules and
+	// pooled connections carry over; only the timeout differs.
 	client := &http.Client{
 		Timeout:   timeout,
 		Transport: p.client.Transport,
@@ -134,7 +129,7 @@ func (p *ProxyExecutor) Execute(ctx context.Context, execCtx *ExecutionContext, 
 	defer resp.Body.Close()
 
 	// Read response body
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
+	body, err := readFunctionResponse(resp.Body)
 	if err != nil {
 		return &ToolResult{
 			Success: false,

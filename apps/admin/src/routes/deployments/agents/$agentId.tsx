@@ -19,7 +19,6 @@ import {
 } from '@/server/agents'
 import { ChatSessionSwitcher } from '@/components/deployments/agents/chat-session-switcher'
 import { Loader } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getSandboxInstance } from '@/server/sandbox'
@@ -39,8 +38,6 @@ import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 export const Route = createFileRoute('/deployments/agents/$agentId')({
   component: AgentDetailLayout,
 })
-
-const { Tabs, TabsList, TabsTrigger } = ui
 
 const STATUS_STYLES: Record<number, { label: string; className: string }> = {
   [SessionStatus.CREATED]: {
@@ -232,7 +229,9 @@ function SandboxHealthIndicator({
       <div className="mx-4 mt-2">
         <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
           <span className="h-3.5 w-3.5 rounded-full border-[1.5px] border-brand-secondary-400 border-t-transparent animate-spin shrink-0" />
-          <span className="text-xs text-white/50 light:text-black/50">{health.message}</span>
+          <span className="text-xs text-white/50 light:text-black/50">
+            {health.message}
+          </span>
         </div>
       </div>
     )
@@ -244,7 +243,9 @@ function SandboxHealthIndicator({
       <div className="mx-4 mt-2">
         <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
           <Moon className="w-3.5 h-3.5 text-white/30 light:text-black/30 shrink-0" />
-          <span className="text-xs text-white/50 light:text-black/50">{health.message}</span>
+          <span className="text-xs text-white/50 light:text-black/50">
+            {health.message}
+          </span>
         </div>
       </div>
     )
@@ -281,7 +282,6 @@ function SandboxHealthIndicator({
 
 function AgentDetailLayout() {
   const { agentId } = Route.useParams()
-  const navigate = Route.useNavigate()
   const { data: agent, isLoading, error } = useAgent(agentId)
   const matchRoute = useMatchRoute()
   const queryClient = useQueryClient()
@@ -370,58 +370,6 @@ function AgentDetailLayout() {
     !isProvisioning &&
     sandboxHealth.status !== 'healthy' &&
     sandboxHealth.status !== 'loading'
-
-  const tabs: {
-    value:
-      | 'chat'
-      | 'overview'
-      | 'settings'
-      | 'memory'
-      | 'automations'
-      | 'api'
-      | 'a2a'
-    to:
-      | '/deployments/agents/$agentId/chat'
-      | '/deployments/agents/$agentId/overview'
-      | '/deployments/agents/$agentId/settings'
-      | '/deployments/agents/$agentId/memory'
-      | '/deployments/agents/$agentId/automations'
-      | '/deployments/agents/$agentId/api'
-      | '/deployments/agents/$agentId/a2a'
-    label: string
-  }[] = [
-    { value: 'chat', to: '/deployments/agents/$agentId/chat', label: 'Chat' },
-    {
-      value: 'overview',
-      to: '/deployments/agents/$agentId/overview',
-      label: 'Overview',
-    },
-    ...(isPersistent
-      ? [
-          {
-            value: 'settings' as const,
-            to: '/deployments/agents/$agentId/settings' as const,
-            label: 'Settings',
-          },
-        ]
-      : []),
-    {
-      value: 'memory',
-      to: '/deployments/agents/$agentId/memory',
-      label: 'Memory',
-    },
-    {
-      value: 'automations',
-      to: '/deployments/agents/$agentId/automations',
-      label: 'Automations',
-    },
-    { value: 'api', to: '/deployments/agents/$agentId/api', label: 'API' },
-    { value: 'a2a', to: '/deployments/agents/$agentId/a2a', label: 'A2A' },
-  ]
-
-  const currentTab: (typeof tabs)[number]['value'] =
-    tabs.find((tab) => !!matchRoute({ to: tab.to, params: { agentId } }))
-      ?.value ?? 'chat'
 
 }
 

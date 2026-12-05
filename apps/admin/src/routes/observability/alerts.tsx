@@ -1,5 +1,6 @@
+import { showAlertPlanError } from '@/lib/alert-plan-error'
 import { useState, useMemo } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
@@ -34,6 +35,9 @@ import {
 import type { AlertRule, AlertEvent, NotificationTarget } from '@/server/alerts'
 import { AlertRuleSheet, NotificationTargetSheet } from '@/components/layout/topbar/routes/observability/alerts'
 import { useChannels } from '@/hooks/deployments/use-channels'
+import { IssueAlertsCard } from '@/components/observability/issues/issue-alerts-card'
+import { isIssueRule, issueEventCount, issueEventHeadline, issuePath, sortIssueRules } from '@/components/observability/issues/issue-alerts'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const PLATFORM_ICONS: Record<number, { icon: string; label: string }> = {
     1: { icon: 'simple-icons:discord', label: 'Discord' },
@@ -98,6 +102,7 @@ function categoryBadge(category: number) {
         cost: 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600',
         provider: 'bg-amber-500/15 text-amber-300 light:text-amber-700',
         custom: 'bg-brand-main-700/50 text-brand-main-200',
+        issues: 'bg-rose-500/15 text-rose-300 light:text-rose-600',
     }
     return colors[label] ?? 'bg-brand-main-700/50 text-brand-main-200'
 }
@@ -108,6 +113,7 @@ function categoryLabel(c: number): string {
         case AlertCategory.COST: return 'cost'
         case AlertCategory.PROVIDER: return 'provider'
         case AlertCategory.CUSTOM: return 'custom'
+        case AlertCategory.ISSUES: return 'issues'
         default: return 'unknown'
     }
 }
@@ -165,7 +171,7 @@ function AlertsPage() {
             <FeatureGateBanner
                 featureName="Alerts"
                 description="Alert evaluation and routing for production monitoring."
-                requiredTier="Pro"
+                requiredTier="Build"
                 upgradeUrl={gate.upgradeUrl}
                 isCE={gate.isCE}
             />
@@ -187,7 +193,7 @@ function AlertsPageContent() {
                 onValueChange={(value) => navigate({ search: { tab: value as 'rules' | 'history' | 'targets' } })}
                 className="flex-1 flex flex-col overflow-hidden"
             >
-                <div className="px-3 pt-2">
+                <PageToolbar>
                     <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
                         <TabsTrigger className={TAB_TRIGGER_CLASS} value="rules">
                             Rules
@@ -207,7 +213,7 @@ function AlertsPageContent() {
                         </TabsTrigger>
                         <TabsTrigger className={TAB_TRIGGER_CLASS} value="targets">Targets</TabsTrigger>
                     </TabsList>
-                </div>
+                </PageToolbar>
 
                 <div className="flex-1 overflow-hidden">
                     <TabsContent value="rules" className="h-full overflow-hidden flex flex-col">
@@ -242,11 +248,13 @@ function RulesTab() {
         events?.filter(e => e.status === 1 || e.status === 2).map(e => e.alertRuleId) ?? []
     ), [events])
 
+    // Issue rules have their own card; the table lists the metric rules.
+    const issueRules = useMemo(() => sortIssueRules(rules ?? []), [rules])
+    const metricRules = useMemo(() => (rules ?? []).filter(r => !isIssueRule(r)), [rules])
     const filteredRules = useMemo(() => {
-        if (!rules) return []
-        if (categoryFilter === 'all') return rules
-        return rules.filter(r => categoryLabel(r.category) === categoryFilter)
-    }, [rules, categoryFilter])
+        if (categoryFilter === 'all') return metricRules
+        return metricRules.filter(r => categoryLabel(r.category) === categoryFilter)
+    }, [metricRules, categoryFilter])
 
     if (isLoading) {
         return (
@@ -284,7 +292,8 @@ function RulesTab() {
             await updateRule.mutateAsync({ id: rule.id, enabled: !rule.enabled })
             toast.success(`Alert rule ${rule.enabled ? 'disabled' : 'enabled'} successfully`)
             refetch()
-        } catch {
+        } catch (error) {
+            if (showAlertPlanError(error, 'rule')) return
             toast.error('Failed to update alert rule')
         }
     }
@@ -424,12 +433,14 @@ function RulesTab() {
                 </div>
             </div>
 
+            <IssueAlertsCard rules={issueRules} />
+
             <ResponsiveTable
                 columns={columns}
                 data={filteredRules}
                 enableResizing={true}
                 minTableWidth="100%"
-                emptyMessage={!rules?.length ? (
+                emptyMessage={!metricRules.length ? (
                     <div className="flex flex-col items-center justify-center">
                         <div className="relative mb-6">
                             <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
@@ -437,9 +448,9 @@ function RulesTab() {
                                 <Iconify.Icon icon="solar:bell-linear" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No alert rules found</h3>
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No metric alert rules yet</h3>
                         <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Click "Seed Built-in Rules" to get started with pre-configured alert rules.
+                            Click "Seed Built-in Rules" for pre-configured error rate, latency and cost alerts, or create your own.
                         </p>
                     </div>
                 ) : 'No rules match this category.'}
@@ -580,6 +591,13 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
 }) {
     const status = statusStr(event.status)
     const severity = severityLabel(event.severity)
+    // Issue alerts are one-shot notifications, stored resolved: they read
+    // as sent, with the issue they are about.
+    const summary = event.subject.startsWith('issue_summary:')
+    const issueHeadline = summary ? 'Burst summary' : event.issueFingerprint ? issueEventHeadline(event.subject) : ''
+    if (issueHeadline) {
+        return <IssueEventRow event={event} headline={issueHeadline} severity={severity} />
+    }
 
     return (
         <div className="group flex items-start gap-3 px-4 py-2.5 hover:bg-brand-main-800/20 transition-colors">
@@ -677,6 +695,60 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
                 {status === 'resolved' && (
                     <span className="text-[10px] text-white/25 light:text-black/25 pr-1">resolved</span>
                 )}
+            </div>
+        </div>
+    )
+}
+
+function IssueEventRow({ event, headline, severity }: { event: AlertEvent; headline: string; severity: string }) {
+    const sent = event.notificationCount > 0
+    return (
+        <div className="group flex items-start gap-3 px-4 py-2.5 hover:bg-brand-main-800/20 transition-colors">
+            <div className="shrink-0 flex flex-col items-center gap-1 pt-0.5 w-[130px]">
+                <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${sent ? 'bg-info-solid/70' : 'bg-white/20 light:bg-black/20'}`} />
+                    <span className="text-[11px] text-white/40 light:text-black/40 font-mono tabular-nums">
+                        {formatTimestamp(event.firedAt)}
+                    </span>
+                </div>
+            </div>
+            <div className="flex-1 min-w-0 flex flex-col gap-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                    <span className={SEVERITY_ICON_COLOR[severity] ?? 'text-white/50 light:text-black/50'}>
+                        <BellRing size={13} />
+                    </span>
+                    <span className="text-sm font-medium text-white light:text-brand-main-50 truncate">
+                        {event.alertRuleName || headline}
+                    </span>
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-info-surface text-info">
+                        {sent ? 'sent' : 'not sent'}
+                    </span>
+                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${severityBadge(event.severity)}`}>
+                        {severity}
+                    </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] text-white/45 light:text-black/45">
+                    {headline.toLowerCase() !== (event.alertRuleName || headline).toLowerCase() && (
+                        <>
+                            <span>{headline}</span>
+                            <span className="text-white/25 light:text-black/25">·</span>
+                        </>
+                    )}
+                    <span className="font-mono text-white/60 light:text-black/60">{event.issueFingerprint ? issueEventCount(event.metricValue) : `${event.metricValue} more ${event.metricValue === 1 ? 'issue' : 'issues'}`}</span>
+                    {event.issueFingerprint && <>
+                        <span className="text-white/25 light:text-black/25">·</span>
+                        <span>issue <span className="font-mono text-white/60 light:text-black/60">{event.issueFingerprint.slice(0, 8)}</span></span>
+                    </>}
+                </div>
+            </div>
+            <div className="shrink-0 flex items-center">
+                {event.issueFingerprint && <Link
+                    to={issuePath(event.issueFingerprint)}
+                    className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-white/60 hover:bg-brand-main-800 hover:text-white light:text-black/60 light:hover:text-black"
+                >
+                    Open issue
+                    <ArrowRight size={11} />
+                </Link>}
             </div>
         </div>
     )

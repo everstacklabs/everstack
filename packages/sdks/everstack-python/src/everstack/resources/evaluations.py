@@ -2,9 +2,34 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, cast
+from urllib.parse import quote
 
-from .._transport import Transport, AsyncTransport
+from .._transport import AsyncTransport, Transport
+
+
+def _sampling_rule_body(
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    filter_predicate: dict[str, Any] | None = None,
+    sample_rate: float | None = None,
+    scorer_config_ids: list[str] | None = None,
+    lookback_seconds: int | None = None,
+    interval_seconds: int | None = None,
+    enabled: bool | None = None,
+) -> dict[str, Any]:
+    body = {
+        "name": name,
+        "description": description,
+        "filter_predicate": filter_predicate,
+        "sample_rate": sample_rate,
+        "scorer_config_ids": scorer_config_ids,
+        "lookback_seconds": lookback_seconds,
+        "interval_seconds": interval_seconds,
+        "enabled": enabled,
+    }
+    return {key: value for key, value in body.items() if value is not None}
 
 
 class _Runs:
@@ -66,16 +91,129 @@ class _Schedules:
         return self._t.request("DELETE", f"/v1/eval-schedules/{schedule_id}")
 
 
+class _SamplingRules:
+    def __init__(self, transport: Transport) -> None:
+        self._t = transport
+
+    def create(
+        self,
+        *,
+        name: str,
+        description: str | None = None,
+        filter_predicate: dict[str, Any] | None = None,
+        sample_rate: float | None = None,
+        scorer_config_ids: list[str] | None = None,
+        lookback_seconds: int | None = None,
+        interval_seconds: int | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        body = _sampling_rule_body(
+            name=name,
+            description=description,
+            filter_predicate=filter_predicate,
+            sample_rate=sample_rate,
+            scorer_config_ids=scorer_config_ids,
+            lookback_seconds=lookback_seconds,
+            interval_seconds=interval_seconds,
+            enabled=enabled,
+        )
+        response = cast(
+            dict[str, Any],
+            self._t.request("POST", "/v1/sampling-eval-rules", json_body=body),
+        )
+        return cast(dict[str, Any], response["rule"])
+
+    def get(self, rule_id: str) -> dict[str, Any]:
+        response = cast(
+            dict[str, Any],
+            self._t.request(
+                "GET", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"
+            ),
+        )
+        return cast(dict[str, Any], response["rule"])
+
+    def update(
+        self,
+        rule_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        filter_predicate: dict[str, Any] | None = None,
+        sample_rate: float | None = None,
+        scorer_config_ids: list[str] | None = None,
+        lookback_seconds: int | None = None,
+        interval_seconds: int | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        body = _sampling_rule_body(
+            name=name,
+            description=description,
+            filter_predicate=filter_predicate,
+            sample_rate=sample_rate,
+            scorer_config_ids=scorer_config_ids,
+            lookback_seconds=lookback_seconds,
+            interval_seconds=interval_seconds,
+            enabled=enabled,
+        )
+        response = cast(
+            dict[str, Any],
+            self._t.request(
+                "PATCH",
+                f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}",
+                json_body=body,
+            ),
+        )
+        return cast(dict[str, Any], response["rule"])
+
+    def delete(self, rule_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "DELETE", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"
+            ),
+        )
+
+    def list(
+        self,
+        *,
+        enabled_only: bool | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> dict[str, Any]:
+        body = {
+            "enabled_only": enabled_only,
+            "limit": limit,
+            "offset": offset,
+        }
+        body = {key: value for key, value in body.items() if value is not None}
+        return cast(
+            dict[str, Any],
+            self._t.request("POST", "/v1/sampling-eval-rules/list", json_body=body),
+        )
+
+    def run_now(self, rule_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "POST",
+                f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}/run",
+                json_body={},
+            ),
+        )
+
+
 class Evaluations:
     """Sync evaluations resource."""
 
     runs: _Runs
     schedules: _Schedules
+    sampling_rules: _SamplingRules
 
     def __init__(self, transport: Transport) -> None:
         self._t = transport
         self.runs = _Runs(transport)
         self.schedules = _Schedules(transport)
+        self.sampling_rules = _SamplingRules(transport)
 
     def score(
         self,
@@ -99,12 +237,142 @@ class Evaluations:
         body = {k: v for k, v in body.items() if v is not None}
         return self._t.request("POST", "/v1/score-output", json_body=body)
 
+    def generate_scorer(
+        self,
+        *,
+        intent: str,
+        data_type: str | None = None,
+        examples: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        body = {"intent": intent, "data_type": data_type, "examples": examples}
+        body = {key: value for key, value in body.items() if value is not None}
+        return cast(
+            dict[str, Any],
+            self._t.request("POST", "/v1/scorers/generate", json_body=body),
+        )
+
+
+class _AsyncSamplingRules:
+    def __init__(self, transport: AsyncTransport) -> None:
+        self._t = transport
+
+    async def create(
+        self,
+        *,
+        name: str,
+        description: str | None = None,
+        filter_predicate: dict[str, Any] | None = None,
+        sample_rate: float | None = None,
+        scorer_config_ids: list[str] | None = None,
+        lookback_seconds: int | None = None,
+        interval_seconds: int | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        body = _sampling_rule_body(
+            name=name,
+            description=description,
+            filter_predicate=filter_predicate,
+            sample_rate=sample_rate,
+            scorer_config_ids=scorer_config_ids,
+            lookback_seconds=lookback_seconds,
+            interval_seconds=interval_seconds,
+            enabled=enabled,
+        )
+        response = cast(
+            dict[str, Any],
+            await self._t.request("POST", "/v1/sampling-eval-rules", json_body=body),
+        )
+        return cast(dict[str, Any], response["rule"])
+
+    async def get(self, rule_id: str) -> dict[str, Any]:
+        response = cast(
+            dict[str, Any],
+            await self._t.request(
+                "GET", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"
+            ),
+        )
+        return cast(dict[str, Any], response["rule"])
+
+    async def update(
+        self,
+        rule_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        filter_predicate: dict[str, Any] | None = None,
+        sample_rate: float | None = None,
+        scorer_config_ids: list[str] | None = None,
+        lookback_seconds: int | None = None,
+        interval_seconds: int | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        body = _sampling_rule_body(
+            name=name,
+            description=description,
+            filter_predicate=filter_predicate,
+            sample_rate=sample_rate,
+            scorer_config_ids=scorer_config_ids,
+            lookback_seconds=lookback_seconds,
+            interval_seconds=interval_seconds,
+            enabled=enabled,
+        )
+        response = cast(
+            dict[str, Any],
+            await self._t.request(
+                "PATCH",
+                f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}",
+                json_body=body,
+            ),
+        )
+        return cast(dict[str, Any], response["rule"])
+
+    async def delete(self, rule_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            await self._t.request(
+                "DELETE", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"
+            ),
+        )
+
+    async def list(
+        self,
+        *,
+        enabled_only: bool | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> dict[str, Any]:
+        body = {
+            "enabled_only": enabled_only,
+            "limit": limit,
+            "offset": offset,
+        }
+        body = {key: value for key, value in body.items() if value is not None}
+        return cast(
+            dict[str, Any],
+            await self._t.request(
+                "POST", "/v1/sampling-eval-rules/list", json_body=body
+            ),
+        )
+
+    async def run_now(self, rule_id: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            await self._t.request(
+                "POST",
+                f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}/run",
+                json_body={},
+            ),
+        )
+
 
 class AsyncEvaluations:
     """Async evaluations resource."""
 
+    sampling_rules: _AsyncSamplingRules
+
     def __init__(self, transport: AsyncTransport) -> None:
         self._t = transport
+        self.sampling_rules = _AsyncSamplingRules(transport)
 
     async def create_run(self, **kwargs: Any) -> Dict[str, Any]:
         return await self._t.request("POST", "/v1/eval-runs", json_body=kwargs)
@@ -120,3 +388,17 @@ class AsyncEvaluations:
 
     async def get_run_summary(self, run_id: str) -> Dict[str, Any]:
         return await self._t.request("GET", f"/v1/eval-runs/{run_id}/summary")
+
+    async def generate_scorer(
+        self,
+        *,
+        intent: str,
+        data_type: str | None = None,
+        examples: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        body = {"intent": intent, "data_type": data_type, "examples": examples}
+        body = {key: value for key, value in body.items() if value is not None}
+        return cast(
+            dict[str, Any],
+            await self._t.request("POST", "/v1/scorers/generate", json_body=body),
+        )

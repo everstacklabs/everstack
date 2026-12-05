@@ -2,8 +2,13 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrCollectionExists is returned by CreateCollection when the tenant already
+// has a collection with that name.
+var ErrCollectionExists = errors.New("collection already exists")
 
 // VectorStore is the pluggable abstraction for vector-backed memory stores.
 type VectorStore interface {

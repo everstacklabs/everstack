@@ -495,9 +495,12 @@ func TestResponsesFallbackStreamsDeltasBeforeUpstreamCompletes(t *testing.T) {
 			break
 		}
 	}
+	// The provider signals that it is holding just after it hands over the
+	// chunk, so the delta can reach this goroutine first. Wait for the signal
+	// rather than sampling it.
 	select {
 	case <-p.held:
-	default:
+	case <-time.After(10 * time.Second):
 		t.Fatal("first delta arrived but the provider is not holding")
 	}
 	select {

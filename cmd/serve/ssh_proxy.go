@@ -14,8 +14,12 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
+	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 )
 
@@ -45,12 +49,29 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 		return err
 	}
 	defer closeDB()
+	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
+	enterprise.SetManagedGateway(isManagedGateway(sharedMode))
+	entryaccess.LogMode()
+	policyDB := db
+	if sharedMode {
+		policyDB = embeddedDefaults.SharedDB.RW
+	}
+	if dsn := strings.TrimSpace(os.Getenv("EVS_PLATFORM_DSN")); dsn != "" {
+		platform, err := database.Open(ctx, database.Config{Type: database.TypePostgres, DSN: dsn})
+		if err != nil {
+			return fmt.Errorf("ssh-proxy: policy database unavailable: %w", err)
+		}
+		defer platform.Close(context.Background())
+		policyDB = platform.RW
+	}
+	policyStore := retentionsettings.NewStore(policyDB, db, isManagedGateway(sharedMode))
+	retention.SetResolver(policyStore.Resolve, policyStore.AnyEnabled)
+	logger.InstallRetentionLogging()
 
 	var sandboxCfg *validator.SandboxFeaturesConfig
 	if config != nil && config.Features != nil {
 		sandboxCfg = &config.Features.Sandbox
 	}
-	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
 	sandboxMgr := initSandboxManager(sandboxCfg, sharedMode)
 	if sandboxMgr == nil {
 		return fmt.Errorf("ssh-proxy: sandbox manager is not available")
@@ -66,11 +87,19 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 		return fmt.Errorf("ssh-proxy: load host key: %w", err)
 	}
 
+	// A pure standalone proxy has no platform entry policy. Shared/managed
+	// proxies must retain nil on platform failure, never substitute local data.
+	entryDB := policyDB
+	if !isManagedGateway(sharedMode) {
+		entryDB = nil
+	}
+
 	proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
-		ListenAddr:     sshCfg.ListenAddr,
-		HostKeySigner:  hostKeySigner,
-		KeyStore:       sshpkg.NewKeyStore(db),
-		SandboxManager: sandboxMgr,
+		ListenAddr:      sshCfg.ListenAddr,
+		HostKeySigner:   hostKeySigner,
+		KeyStore:        sshpkg.NewKeyStore(db),
+		AuthorizationDB: entryDB,
+		SandboxManager:  sandboxMgr,
 	})
 	if err := proxy.Start(); err != nil {
 		return err

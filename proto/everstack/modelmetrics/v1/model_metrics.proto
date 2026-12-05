@@ -33,6 +33,18 @@ message PublicMetricValues {
   optional double avg_ttft_ms = 13;
   optional double avg_throughput_tps = 14;
   double success_rate = 15;
+  // Failures split by whose fault they were. provider_errors: 5xx, overload,
+  // a cut stream, an upstream timeout. caller_errors: bad key, bad request,
+  // the caller's own rate limit, a client that left. unclassified_errors: no
+  // evidence either way. They add up to errors.
+  uint64 provider_errors = 16;
+  uint64 caller_errors = 17;
+  uint64 unclassified_errors = 18;
+  // successes / (successes + provider_errors): the share of requests the
+  // provider could be judged on that it served. Unset when nothing was
+  // judged, which is not the same as down. Only calls to a provider's
+  // official API count toward any public metric.
+  optional double uptime = 19;
 }
 
 message PublicMetricPoint {
@@ -85,6 +97,12 @@ message GetPublicModelMetricsReportRequest {
       "month"
     ]
   }];
+  // Optional, and only with kind "model": the serving provider to narrow the
+  // model's report to. Empty means every provider that serves the model.
+  string provider = 5 [(validate.rules).string = {
+    max_bytes: 256
+    pattern: "^[^\\x00-\\x1F\\x7F]*$"
+  }];
 }
 
 message GetPublicModelMetricsReportResponse {
@@ -102,6 +120,8 @@ message GetPublicModelMetricsReportResponse {
   PublicMetricValues summary = 11;
   repeated PublicMetricPoint points = 12;
   PublicMetricsCoverage coverage = 13;
+  // The serving provider the report was narrowed to, when one was asked for.
+  string provider = 14;
 }
 
 message ComparePublicModelMetricsRequest {

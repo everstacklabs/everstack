@@ -605,6 +605,21 @@ func (s *Server) CreateAgentLink(ctx context.Context, req *connect.Request[agent
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.requireOwnedAgent(ctx, req.Msg.GetSourceAgentId(), tenantID); err != nil {
+		return nil, err
+	}
+	switch strings.ToLower(strings.TrimSpace(req.Msg.GetTargetType())) {
+	case "agent":
+		if _, err := s.requireOwnedAgent(ctx, req.Msg.GetTargetId(), tenantID); err != nil {
+			return nil, err
+		}
+	case "trooper":
+		if err := s.requireOwnedTrooper(ctx, req.Msg.GetTargetId()); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("target_type must be agent or trooper"))
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	var config map[string]interface{}
@@ -653,6 +668,9 @@ func (s *Server) ListAgentLinks(ctx context.Context, req *connect.Request[agents
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.requireOwnedAgent(ctx, req.Msg.GetAgentId(), tenantID); err != nil {
+		return nil, err
+	}
 
 	q := agentsquery.NewListAgentLinksQuery(tenantID, req.Msg.GetAgentId())
 	res, err := sys.QueryBus.Execute(ctx, q)
@@ -696,6 +714,9 @@ func (s *Server) DeleteAgentLink(ctx context.Context, req *connect.Request[agent
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnedAgentLink(ctx, req.Msg.GetLinkId(), tenantID); err != nil {
+		return nil, err
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := agentscmd.NewDeleteAgentLinkCommand(req.Msg.GetLinkId(), tenantID, userID, "")
@@ -723,6 +744,12 @@ func (s *Server) BindAgentChannel(ctx context.Context, req *connect.Request[agen
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	if _, err := s.requireOwnedAgent(ctx, req.Msg.GetAgentId(), tenantID); err != nil {
+		return nil, err
+	}
+	if err := s.requireOwnedChannelConfig(ctx, req.Msg.GetChannelConfigId(), tenantID); err != nil {
 		return nil, err
 	}
 	userID := contextkeys.GetUserID(ctx)
@@ -776,6 +803,12 @@ func (s *Server) UnbindAgentChannel(ctx context.Context, req *connect.Request[ag
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.requireOwnedAgent(ctx, req.Msg.GetAgentId(), tenantID); err != nil {
+		return nil, err
+	}
+	if err := s.requireOwnedChannelConfig(ctx, req.Msg.GetChannelConfigId(), tenantID); err != nil {
+		return nil, err
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := agentscmd.NewUnbindAgentChannelCommand(
@@ -805,6 +838,9 @@ func (s *Server) ListAgentChannelBindings(ctx context.Context, req *connect.Requ
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	if _, err := s.requireOwnedAgent(ctx, req.Msg.GetAgentId(), tenantID); err != nil {
 		return nil, err
 	}
 
@@ -839,6 +875,43 @@ func (s *Server) ListAgentChannelBindings(ctx context.Context, req *connect.Requ
 		Bindings: protos,
 		Total:    int32(len(protos)),
 	}), nil
+}
+
+func (s *Server) requireOwnedAgentLink(ctx context.Context, linkID, tenantID string) error {
+	if linkID == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("link_id is required"))
+	}
+	if s.db == nil {
+		return connect.NewError(connect.CodeInternal, errors.New("database not available"))
+	}
+	var owned bool
+	if err := s.db.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM agent_links WHERE id = $1 AND tenant_id = $2)`, linkID, tenantID); err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	if !owned {
+		return connect.NewError(connect.CodeNotFound, errors.New("agent link not found"))
+	}
+	return nil
+}
+
+func (s *Server) requireOwnedChannelConfig(ctx context.Context, channelConfigID, tenantID string) error {
+	if channelConfigID == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("channel_config_id is required"))
+	}
+	if s.requireChannelConfig != nil {
+		return s.requireChannelConfig(ctx, channelConfigID, tenantID)
+	}
+	if s.db == nil {
+		return connect.NewError(connect.CodeInternal, errors.New("database not available"))
+	}
+	var owned bool
+	if err := s.db.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM channel_configs WHERE id = $1 AND tenant_id = $2)`, channelConfigID, tenantID); err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	if !owned {
+		return connect.NewError(connect.CodeNotFound, errors.New("channel config not found"))
+	}
+	return nil
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────

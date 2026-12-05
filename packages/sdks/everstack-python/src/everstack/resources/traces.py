@@ -39,11 +39,12 @@ from __future__ import annotations
 
 import json
 import time
+import traceback
 import uuid
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import wraps
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from typing import Any, Callable, Dict, List, Optional, TypeVar, cast
 
 from .._transport import Transport, AsyncTransport
 
@@ -52,6 +53,14 @@ _current_observation_id: ContextVar[Optional[str]] = ContextVar(
     "everstack_current_trace_observation_id",
     default=None,
 )
+
+
+def _without_tenant_fields(values: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in values.items()
+        if key not in {"tenant_id", "tenantId"}
+    }
 
 
 class TraceSpan:
@@ -373,6 +382,20 @@ class Traces:
         }
         body.update({k: v for k, v in optional_values.items() if v is not None})
         return self._t.request("POST", "/v1/traces/observations/custom", json_body=body)
+
+    def create_custom_observations(
+        self, observations: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._t.request(
+                "POST",
+                "/v1/traces/observations/custom/batch",
+                json_body={
+                    "observations": [_without_tenant_fields(item) for item in observations]
+                },
+            ),
+        )
 
     def span(self, *, trace_id: str, name: str, **kwargs: Any) -> "_TraceSpanContext":
         return _TraceSpanContext(self, trace_id=trace_id, name=name, **kwargs)
@@ -736,6 +759,20 @@ class AsyncTraces:
         body.update({k: v for k, v in optional_values.items() if v is not None})
         return await self._t.request("POST", "/v1/traces/observations/custom", json_body=body)
 
+    async def create_custom_observations(
+        self, observations: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            await self._t.request(
+                "POST",
+                "/v1/traces/observations/custom/batch",
+                json_body={
+                    "observations": [_without_tenant_fields(item) for item in observations]
+                },
+            ),
+        )
+
     def span(self, *, trace_id: str, name: str, **kwargs: Any) -> "_AsyncTraceSpanContext":
         return _AsyncTraceSpanContext(self, trace_id=trace_id, name=name, **kwargs)
 
@@ -852,6 +889,7 @@ class _TraceSpanContext:
         if exc is not None:
             opts["level"] = "ERROR"
             opts["status_message"] = str(exc)
+            opts["metadata"] = _with_stacktrace(opts.get("metadata"), exc)
         opts.setdefault("level", "DEFAULT")
         self._traces.create_custom_observation(
             observation_id=self._span.id,
@@ -908,6 +946,7 @@ class _AsyncTraceSpanContext:
         if exc is not None:
             opts["level"] = "ERROR"
             opts["status_message"] = str(exc)
+            opts["metadata"] = _with_stacktrace(opts.get("metadata"), exc)
         opts.setdefault("level", "DEFAULT")
         await self._traces.create_custom_observation(
             observation_id=self._span.id,
@@ -927,16 +966,69 @@ def _issue_metadata(
     """Build the observation metadata that the Issues backend reads as span
     attributes: ``llm.provider``, ``error.type`` and ``http.status_code`` drive
     the issue's provider/model/category facets; ``context`` adds free-form tags.
+    For an exception, ``exception.type`` and ``exception.stacktrace`` (the
+    formatted traceback, at most 16 KB) fill the issue's stack trace.
     """
     md: Dict[str, str] = {}
     if provider:
         md["llm.provider"] = provider
     if error is not None:
         md["error.type"] = type(error).__name__
+        md["exception.type"] = type(error).__name__
+        stacktrace = _format_stacktrace(error)
+        if stacktrace:
+            md["exception.stacktrace"] = stacktrace
     if status_code is not None:
         md["http.status_code"] = str(status_code)
     if context:
         md.update({str(k): str(v) for k, v in context.items()})
+    return md or None
+
+
+# The longest stack trace sent, in UTF-8 bytes.
+_MAX_STACKTRACE_BYTES = 16 * 1024
+_TRUNCATED_MARKER = "... (truncated)\n"
+# How far past the cut to look for a line start.
+_LINE_SNAP = 1024
+
+
+def _format_stacktrace(error: BaseException) -> str:
+    """The formatted traceback of ``error``, at most 16 KB.
+
+    An over-long traceback keeps its end, where the failing frame and the
+    exception line are, starting at a line boundary. Never raises: a
+    traceback that cannot be formatted is left out.
+    """
+    try:
+        text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+    except Exception:  # noqa: BLE001 - reporting must not fail on formatting
+        return ""
+    return _truncate_tail(text.rstrip("\n"), _MAX_STACKTRACE_BYTES)
+
+
+def _truncate_tail(text: str, limit: int) -> str:
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return text
+    tail = data[-(limit - len(_TRUNCATED_MARKER.encode("utf-8"))):].decode("utf-8", errors="ignore")
+    # Start at a line when one begins near the cut; a single huge line (a
+    # long message) is cut mid-line rather than dropped whole.
+    newline = tail.find("\n", 0, _LINE_SNAP)
+    if 0 <= newline < len(tail) - 1:
+        tail = tail[newline + 1:]
+    return _TRUNCATED_MARKER + tail
+
+
+def _with_stacktrace(metadata: Optional[Dict[str, Any]], error: BaseException) -> Optional[Dict[str, Any]]:
+    """A copy of a span's metadata with the exception's stack trace added.
+
+    The caller's dict is never changed, and a stack trace the caller set
+    explicitly wins.
+    """
+    md: Dict[str, Any] = dict(metadata or {})
+    stacktrace = _format_stacktrace(error)
+    if stacktrace:
+        md.setdefault("exception.stacktrace", stacktrace)
     return md or None
 
 

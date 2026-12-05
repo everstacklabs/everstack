@@ -17,6 +17,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 )
 
+// Sink is what the middleware settles and counts through. Cloud uses Meter;
+// self-hosted gateways use LocalKeyMeter. Tests can provide a fake.
 type Sink interface {
 	Active() bool
 	Markup() float64
@@ -50,11 +52,20 @@ type spendBudget interface {
 	ReleaseSpend(p billingmeter.PendingSpend)
 }
 
+type enforcingSpendBudget interface {
+	spendBudget
+	AcquireSpend(context.Context, billingmeter.SpendAttempt) (billingmeter.PendingSpend, error)
+}
+
 // Config is what a provider factory knows about billing at construction.
 type Config struct {
 	// Meter is the wallet sink. Nil or inactive means the provider is not
 	// wrapped.
-	Meter      Sink
+	Meter Sink
+	// Provenance is billingmeter.ProvenancePlatform, ProvenanceBYOK or
+	// ProvenanceTrial. Only platform debits a wallet; trial uses the model
+	// trial gate. BYOK is estimated and attributed without a wallet debit.
+	// Empty disables metering.
 	Provenance string
 	// KeyID is the served provider_api_keys row, for attribution.
 	KeyID string
@@ -116,6 +127,10 @@ type responsesMiddleware struct {
 	responses gw.ResponsesProvider
 }
 
+// byokMiddleware counts a BYOK provider's attempts and is otherwise
+// transparent: it implements Unwrapper so capability discovery (audio, image,
+// rerank, moderation, voice enrolment) stays discoverable. ResolveCapability
+// keeps those calls behind the per-key spend gate when a budget is enabled.
 type byokMiddleware struct {
 	*Middleware
 }
@@ -184,7 +199,21 @@ func (m *Middleware) preDispatch(ctx context.Context, modality, model string, es
 	case ok:
 		a.org = org
 	}
-	m.shadowSpend(ctx, a, est)
+	// Spend limits v2: every attempt, platform and BYOK. Real meters
+	// enforce per-key budgets; shadow-only sinks retain their old contract.
+	if budget, ok := m.cfg.Meter.(enforcingSpendBudget); ok {
+		estimate := a.estimateMicros
+		if !m.debit && est != nil {
+		}
+		a.spendEstimate = estimate
+		if err != nil {
+			m.done(a)
+			return nil, err
+		}
+		a.held = true
+	} else {
+		m.shadowSpend(ctx, a, est)
+	}
 	return a, nil
 }
 
@@ -246,17 +275,34 @@ func endOf(ctx context.Context, err error) attemptEnd {
 	return attemptEnd{succeeded: err == nil, clientGone: err != nil && errors.Is(ctx.Err(), context.Canceled)}
 }
 
+// failed records an attempt that ended in error having generated nothing
+// billable. Cloud records tagged attempts (an attempt kind or a race leg).
+// Durable local accounting also records untagged completed failures so their
+// reservations are not stranded. An already-dead request leaves no record.
 func (m *Middleware) failed(ctx context.Context, a *attempt, end attemptEnd) {
 	if a == nil || a.deadAtDispatch {
 		return
 	}
 	_, _, isLeg := billingmeter.RaceLegFrom(ctx)
+	all, _ := m.cfg.Meter.(interface{ RecordFailedAttempts() bool })
+	if !isLeg && billingmeter.AttemptKindFrom(ctx) == billingmeter.KindUnset && (all == nil || !all.RecordFailedAttempts()) {
+		return
+	}
 }
+
+// PreDispatchError identifies a chat attempt refused before reaching the
+// provider. Callers can distinguish retryable admission failures from spent calls.
+// Unwrap preserves Connect codes/details and errors.Is/As for existing callers.
+type PreDispatchError struct{ Err error }
+
+func (e *PreDispatchError) Error() string { return e.Err.Error() }
+func (e *PreDispatchError) Unwrap() error { return e.Err }
 
 // Chat meters one unary chat attempt.
 func (m *Middleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	a, err := m.preDispatch(ctx, billingmeter.MetricChat, req.Model, func() estimateInput { return chatEstimate(req) })
 	if err != nil {
+		return gw.ChatCompletionResponse{}, &PreDispatchError{Err: err}
 	}
 	defer m.done(a)
 	resp, err := m.inner.Chat(ctx, req)

@@ -9,11 +9,32 @@ package v1
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 )
+
+// otlpTestClient sends the OTLP test span. The endpoint is tenant-supplied,
+// so it is the provider egress client: on a gateway that serves more than one
+// tenant it only dials public addresses and ignores environment proxies.
+// Redirects are not followed: a test POST has no use for one, and following
+// it would let the tenant's server steer the gateway to another address.
+var otlpTestClient = func() *http.Client {
+	client := httpclient.NewEgressClient(10 * time.Second)
+	client.CheckRedirect = httpclient.RefuseRedirects
+	return client
+}()
+
+// maxOTLPTestDrainBytes bounds how much of the test reply is read (and
+// discarded); only the status code is reported.
+const maxOTLPTestDrainBytes = 64 << 10
 
 // OTLPConfig is a tenant's OTLP export configuration.
 type OTLPConfig struct {
@@ -108,8 +129,15 @@ func (s *Server) HandleUpsertOTLPConfig(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	tenantID, _ := s.resolveTenantID(r.Context(), body.TenantID)
+	body.Endpoint = strings.TrimSpace(body.Endpoint)
 	if body.Endpoint == "" {
 		writeJSONError(w, http.StatusBadRequest, "endpoint is required")
+		return
+	}
+	// "/v1/traces" is appended to the endpoint when it is used, so a query
+	// string or fragment is refused rather than left to swallow that path.
+	if err := httpclient.ValidateEgressBaseURL(body.Endpoint); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "endpoint: "+err.Error())
 		return
 	}
 	repo := &otlpRepo{db: s.db}
@@ -147,34 +175,56 @@ func (s *Server) HandleTestOTLPConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Configs saved before save-time validation existed are checked here
+	// too. Failures before a response arrives are reported to the tenant
+	// without address or host detail on a managed gateway. Logs omit raw
+	// transport errors, which can include credentials in the URL.
+	fail := func(err error) {
+		logger.WithFields("tenant_id", tenantID, "blocked", httpclient.EgressBlocked(err)).
+			Warn("otlp: test export failed")
+		writeJSONError(w, http.StatusBadGateway, "OTLP test failed: "+httpclient.TenantEgressError(err).Error())
+	}
+	if err := httpclient.ValidateEgressBaseURL(cfg.Endpoint); err != nil {
+		fail(err)
+		return
+	}
+
 	// Send a minimal OTLP JSON test payload.
 	testPayload := buildTestOTLPPayload(tenantID)
 	body, _ := json.Marshal(testPayload)
 
 	req, err := http.NewRequestWithContext(r.Context(), "POST", cfg.Endpoint+"/v1/traces", bytes.NewReader(body))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to build request: "+err.Error())
+		fail(fmt.Errorf("build request: %w", err))
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// Tenant headers cannot redirect the request: the dialled address comes
+	// from the URL (net/http ignores a Host entry in Header).
 	for k, v := range cfg.Headers {
 		req.Header.Set(k, v)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := otlpTestClient.Do(req)
 	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, "OTLP test failed: "+err.Error())
+		fail(err)
 		return
 	}
 	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxOTLPTestDrainBytes))
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	result := map[string]interface{}{
 		"success":     resp.StatusCode >= 200 && resp.StatusCode < 300,
 		"status_code": resp.StatusCode,
 		"endpoint":    cfg.Endpoint,
-	})
+	}
+	if httpclient.IsRedirectStatus(resp.StatusCode) {
+		logger.WithFields("tenant_id", tenantID, "status", resp.StatusCode).
+			Warn("otlp: test endpoint answered with a redirect, not followed")
+		result["error"] = "endpoint answered with a redirect; redirects are not followed"
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 func buildTestOTLPPayload(tenantID string) map[string]interface{} {

@@ -126,6 +126,7 @@ export interface OpenAIAgentsOptions {
   orgId?: string;
   headers?: Record<string, string>;
   timeout?: number;
+  fetch?: typeof globalThis.fetch;
 }
 
 type Request = <T>(method: string, path: string, body?: unknown) => Promise<T>;
@@ -296,7 +297,7 @@ export class OpenAIAgents {
           typeof options.accessToken === "function"
             ? await options.accessToken()
             : options.accessToken;
-        const response = await fetch(
+        const response = await (options.fetch ?? globalThis.fetch)(
           `${options.baseUrl.replace(/\/$/, "")}/v1/openai-agents${path}`,
           {
             method,

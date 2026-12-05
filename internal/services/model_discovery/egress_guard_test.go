@@ -7,20 +7,33 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 )
 
-// The discovery RPC takes a base URL straight from the request, so it needs
-// the same guard as the provider path.
-func TestOllamaDiscoveryCannotReachInternalAddress(t *testing.T) {
+func TestOllamaDiscoverySSRFGuardFollowsGatewayMode(t *testing.T) {
 	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models":[]}`))
+	}))
 	defer srv.Close()
-	defer httpclient.SetPublicEndpointsForTest(true)()
+	previous := enterprise.ManagedGateway()
+	t.Cleanup(func() { enterprise.SetManagedGateway(previous) })
 
-	_, _ = NewService().ListOllamaModels(context.Background(), srv.URL, "", "")
-
+	enterprise.SetManagedGateway(true)
+	if _, err := NewService().ListOllamaModels(context.Background(), srv.URL, "", ""); err == nil {
+		t.Fatal("managed discovery reached a loopback URL")
+	}
 	if n := hits.Load(); n != 0 {
-		t.Fatalf("internal server received %d requests", n)
+		t.Fatalf("managed discovery sent %d requests to loopback", n)
+	}
+
+	enterprise.SetManagedGateway(false)
+	if _, err := NewService().ListOllamaModels(context.Background(), srv.URL, "", ""); err != nil {
+		t.Fatalf("self-hosted discovery could not reach local Ollama: %v", err)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Fatalf("self-hosted discovery sent %d requests, want 1", n)
 	}
 }

@@ -409,7 +409,7 @@ func (e *Engine) GetSemanticCachedResponseWithContext(ctx context.Context, req c
 
 	// 1. Try MinHash cache (lexical similarity, ~1-2ms)
 	if e.semanticCache != nil {
-		if resp, found := e.semanticCache.Get(partition, query); found {
+		if resp, found := e.semanticCache.GetWithContext(ctx, partition, query); found {
 			metrics.RecordSemanticCacheHit()
 			return resp, true
 		}
@@ -458,7 +458,7 @@ func (e *Engine) CacheSemanticResponseWithContext(ctx context.Context, req cache
 
 	// Store in MinHash cache (fast lexical matching)
 	if e.semanticCache != nil {
-		e.semanticCache.Put(partition, query, resp)
+		e.semanticCache.PutWithContext(ctx, partition, query, resp)
 	}
 
 	// Store in ONNX cache (deep semantic matching)

@@ -2,6 +2,7 @@
  * Memory resource — REST/fetch based (no proto types in @everstack/proto yet)
  */
 
+import { restFetch, type RestFetchOptions } from "../env.js";
 import {
     APIError,
     AuthenticationError,
@@ -11,6 +12,7 @@ import {
     InternalServerError,
     PermissionDeniedError,
     ConnectionError,
+    TimeoutError,
 } from "../errors.js";
 import type {
     AddDocumentsParams,
@@ -24,7 +26,7 @@ import type {
     QueryResponse,
 } from "../types/memory.js";
 
-interface MemoryOptions {
+interface MemoryOptions extends RestFetchOptions {
     baseUrl: string;
     apiKey: string;
     tenantId?: string;
@@ -169,12 +171,13 @@ export class Memory {
 
         let response: Response;
         try {
-            response = await fetch(url, {
+            response = await restFetch(this._options, url, {
                 method,
                 headers,
                 body: body !== undefined ? JSON.stringify(body) : undefined,
             });
         } catch (err) {
+            if (err instanceof TimeoutError) throw err;
             throw new ConnectionError(
                 err instanceof Error ? err.message : "Failed to connect to Everstack gateway"
             );

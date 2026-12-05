@@ -58,8 +58,9 @@ func tenantField(ctx context.Context) []interface{} {
 	return nil
 }
 
-// withTenant returns a logger entry with tenant_id field set from context.
+// withTenant attaches request context and the legacy tenant field.
 func withTenant(ctx context.Context, entry *logger.Entry) *logger.Entry {
+	entry = entry.WithContext(ctx)
 	if f := tenantField(ctx); f != nil {
 		return entry.SetFields(f...)
 	}

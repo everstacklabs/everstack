@@ -2,10 +2,12 @@ package attributes
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
@@ -20,8 +22,27 @@ type InstrumentedTransport struct {
 }
 
 // NewInstrumentedTransport creates a new HTTP transport wrapper that automatically
-// instruments requests with span attributes
+// instruments requests with span attributes.
+//
+// Wrapping is idempotent: when base is already an InstrumentedTransport the
+// result wraps that transport's own base, so the chain is always one layer
+// deep and the newest providerName (the provider whose client this is) is the
+// one used for rate-limit header parsing. Provider constructors re-wrap the
+// client they are handed on every construction, and tenant bundles are rebuilt
+// every 15 seconds in shared mode; stacking a layer per construction made
+// every request walk a chain that grew with uptime.
 func NewInstrumentedTransport(base http.RoundTripper, providerName string) *InstrumentedTransport {
+	for {
+		inner, ok := base.(*InstrumentedTransport)
+		if !ok {
+			break
+		}
+		if inner == nil {
+			base = nil
+			break
+		}
+		base = inner.base
+	}
 	if base == nil {
 		base = http.DefaultTransport
 	}
@@ -31,12 +52,17 @@ func NewInstrumentedTransport(base http.RoundTripper, providerName string) *Inst
 	}
 }
 
+// Base returns the wrapped transport.
+func (t *InstrumentedTransport) Base() http.RoundTripper { return t.base }
+
 // RoundTrip implements http.RoundTripper and automatically adds HTTP metadata to the span
 func (t *InstrumentedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	span := trace.SpanFromContext(req.Context())
 	if !span.IsRecording() {
 		// No active span, just pass through
-		return t.base.RoundTrip(req)
+		resp, err := t.base.RoundTrip(req)
+		recordUpstreamStatus(req, resp)
+		return resp, err
 	}
 
 	// Capture request metadata
@@ -69,6 +95,7 @@ func (t *InstrumentedTransport) RoundTrip(req *http.Request) (*http.Response, er
 	}
 
 	SetHTTPResponse(span, resp.StatusCode, responseBodySize, latencyMs)
+	recordUpstreamStatus(req, resp)
 
 	// Parse and set rate limit information from response headers
 	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, t.providerName, "")
@@ -168,3 +195,43 @@ func SanitizeAuthHeader(header string) string {
 	return "[REDACTED]"
 }
 
+type upstreamStatusKey struct{}
+
+// UpstreamStatus holds the HTTP status of the last upstream response sent
+// under a context. Several adapters wrap a failed response body into a plain
+// error and drop the status; the provider span still needs it to tell a
+// provider outage (5xx) from a caller mistake (4xx).
+type UpstreamStatus struct{ code atomic.Int32 }
+
+// WithUpstreamStatus returns a context whose upstream responses (through an
+// InstrumentedTransport) are recorded in the returned holder.
+func WithUpstreamStatus(ctx context.Context) (context.Context, *UpstreamStatus) {
+	holder := &UpstreamStatus{}
+	return context.WithValue(ctx, upstreamStatusKey{}, holder), holder
+}
+
+// Code is the last recorded status, or 0 when no response arrived.
+func (s *UpstreamStatus) Code() int {
+	if s == nil {
+		return 0
+	}
+	return int(s.code.Load())
+}
+
+func recordUpstreamStatus(req *http.Request, resp *http.Response) {
+	if resp == nil {
+		return
+	}
+	if holder, ok := req.Context().Value(upstreamStatusKey{}).(*UpstreamStatus); ok && holder != nil {
+		holder.code.Store(int32(resp.StatusCode))
+	}
+}
+
+// UpstreamStatusFrom is the status recorded under ctx, or 0.
+func UpstreamStatusFrom(ctx context.Context) int {
+	if ctx == nil {
+		return 0
+	}
+	holder, _ := ctx.Value(upstreamStatusKey{}).(*UpstreamStatus)
+	return holder.Code()
+}

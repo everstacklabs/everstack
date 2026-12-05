@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
+	pkgdb "github.com/everstacklabs/everstack/pkg/database"
+	"github.com/google/uuid"
 )
 
 // Recorder handles recording scores to ClickHouse
@@ -24,6 +27,9 @@ func NewRecorder(db *sql.DB) *Recorder {
 
 // Record saves a score to the database
 func (r *Recorder) Record(ctx context.Context, score *Score) error {
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	if err := score.Validate(); err != nil {
 		return fmt.Errorf("invalid score: %w", err)
 	}
@@ -31,6 +37,12 @@ func (r *Recorder) Record(ctx context.Context, score *Score) error {
 	// Generate ID if not set
 	if score.ID == "" {
 		score.ID = uuid.New().String()
+	}
+	if score.TenantID == "" {
+		score.TenantID = pkgdb.TenantSchemaFromContext(ctx)
+	}
+	if score.TenantID == "" {
+		return ErrNoTenant
 	}
 
 	// Ensure timestamps are set
@@ -59,8 +71,8 @@ func (r *Recorder) Record(ctx context.Context, score *Score) error {
 			ScoreId, TraceId, ObservationId, Timestamp, CreatedAt, UpdatedAt,
 			Name, Source, DataType,
 			NumericValue, StringValue, BooleanValue,
-			Comment, AuthorUserId, ConfigId, QueueId, Metadata, Environment
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			Comment, AuthorUserId, ConfigId, QueueId, Metadata, Environment, TenantId
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 
 	_, err := r.db.ExecContext(ctx, query,
@@ -82,6 +94,7 @@ func (r *Recorder) Record(ctx context.Context, score *Score) error {
 		score.QueueID,
 		metadataJSON,
 		score.Environment,
+		score.TenantID,
 	)
 
 	if err != nil {
@@ -105,6 +118,9 @@ func (r *Recorder) Record(ctx context.Context, score *Score) error {
 
 // RecordBatch records multiple scores in a single transaction
 func (r *Recorder) RecordBatch(ctx context.Context, scores []*Score) error {
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	if len(scores) == 0 {
 		return nil
 	}
@@ -120,8 +136,8 @@ func (r *Recorder) RecordBatch(ctx context.Context, scores []*Score) error {
 			ScoreId, TraceId, ObservationId, Timestamp, CreatedAt, UpdatedAt,
 			Name, Source, DataType,
 			NumericValue, StringValue, BooleanValue,
-			Comment, AuthorUserId, ConfigId, QueueId, Metadata, Environment
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			Comment, AuthorUserId, ConfigId, QueueId, Metadata, Environment, TenantId
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to prepare statement: %w", err)
@@ -135,6 +151,16 @@ func (r *Recorder) RecordBatch(ctx context.Context, scores []*Score) error {
 
 		if score.ID == "" {
 			score.ID = uuid.New().String()
+		}
+		if score.TenantID == "" {
+			score.TenantID = pkgdb.TenantSchemaFromContext(ctx)
+		}
+		if score.TenantID == "" {
+			// An ownerless score would be invisible to its tenant and, under
+			// the legacy rules, readable by whoever can claim the trace id.
+			// Skip it rather than fail the rest of the batch.
+			logger.WithFields("trace_id", score.TraceID, "name", score.Name).Warn("dropping score without a tenant")
+			continue
 		}
 
 		now := time.Now()
@@ -174,6 +200,7 @@ func (r *Recorder) RecordBatch(ctx context.Context, scores []*Score) error {
 			score.QueueID,
 			metadataJSON,
 			score.Environment,
+			score.TenantID,
 		)
 
 		if err != nil {
@@ -189,52 +216,69 @@ func (r *Recorder) RecordBatch(ctx context.Context, scores []*Score) error {
 	return nil
 }
 
-// GetScoresByTrace retrieves all scores for a specific trace
+// GetScoresByTrace retrieves the scores the caller's tenant may see for a
+// trace: those it owns, plus rows written before scores carried an owner,
+// but only when the trace's own spans belong to the tenant. A trace id alone
+// is not proof of ownership. Without a tenant in context it returns nothing.
 func (r *Recorder) GetScoresByTrace(ctx context.Context, traceID string) ([]*Score, error) {
-	query := `
-		SELECT 
-			ScoreId, TraceId, ObservationId, Timestamp, CreatedAt, UpdatedAt,
-			Name, Source, DataType,
-			NumericValue, StringValue, BooleanValue,
-			Comment, AuthorUserId, ConfigId, QueueId, Metadata, Environment
-		FROM otel_trace_scores
-		WHERE TraceId = ?
-		ORDER BY Timestamp DESC
-	`
-
-	rows, err := r.db.QueryContext(ctx, query, traceID)
+	byTrace, err := r.GetScoresByTraces(ctx, []string{traceID})
 	if err != nil {
-		return nil, fmt.Errorf("failed to query scores: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	var scores []*Score
-	for rows.Next() {
-		score, err := scanScore(rows)
-		if err != nil {
-			logger.WithFields("trace_id", traceID, "error", err.Error()).Warn("failed to scan score")
-			continue
-		}
-		scores = append(scores, score)
-	}
-
-	return scores, rows.Err()
+	return byTrace[traceID], nil
 }
 
-// GetScoresByTraces retrieves scores for several traces at once, keyed by
-// TraceId. Used to resolve score-sourced custom columns for a page of traces in
-// one query instead of one per trace.
+// spanTenantClause matches a span to a tenant the way trace reads do
+// (internal/query/handlers/traces/tenant_filter.go): span attribute first,
+// resource attribute only for spans without one.
+const spanTenantClause = "(SpanAttributes['tenant.id'] = ? OR (SpanAttributes['tenant.id'] = '' AND ResourceAttributes['tenant.id'] = ?))"
+
+// scoreVisibility returns the WHERE fragment and args that limit a read of
+// the given traces' scores to what tenantID may see:
+//
+//   - rows it owns (TenantId), which is every row written since the column
+//     existed;
+//   - legacy autoscorer rows, which named their tenant in Environment and
+//     carry no score config;
+//   - any other legacy row only when the trace belongs to this tenant alone.
+//     Trace ids come from the client (OTLP keeps the caller's TraceId), so
+//     "one of my spans has this trace id" proves nothing: another tenant can
+//     post a span with a trace id it learned. Requiring that no span of the
+//     trace belongs to anyone else means such a span can at most hide the
+//     victim's legacy scores, never reveal or delete them.
+//
+// Legacy sampling-runner rows (a score config plus the customer's deployment
+// environment in Environment) only pass the third rule.
+func scoreVisibility(tenantID, inList string, ids []interface{}) (string, []interface{}) {
+	clause := fmt.Sprintf(`(TenantId = ?
+		OR (TenantId = '' AND ConfigId = '' AND Environment != '' AND Environment = ?)
+		OR (TenantId = '' AND NOT (ConfigId = '' AND Environment != '')
+			AND TraceId IN (SELECT TraceId FROM otel_traces WHERE TraceId IN (%s) AND %s)
+			AND TraceId NOT IN (SELECT TraceId FROM otel_traces WHERE TraceId IN (%s) AND NOT %s)))`,
+		inList, spanTenantClause, inList, spanTenantClause)
+	args := []interface{}{tenantID, tenantID}
+	args = append(args, ids...)
+	args = append(args, tenantID, tenantID)
+	args = append(args, ids...)
+	args = append(args, tenantID, tenantID)
+	return clause, args
+}
+
 func (r *Recorder) GetScoresByTraces(ctx context.Context, traceIDs []string) (map[string][]*Score, error) {
 	out := map[string][]*Score{}
-	if len(traceIDs) == 0 {
+	tenantID := pkgdb.TenantSchemaFromContext(ctx)
+	if len(traceIDs) == 0 || tenantID == "" {
 		return out, nil
 	}
 	placeholders := make([]string, len(traceIDs))
-	args := make([]interface{}, len(traceIDs))
+	ids := make([]interface{}, len(traceIDs))
 	for i, id := range traceIDs {
 		placeholders[i] = "?"
-		args[i] = id
+		ids[i] = id
 	}
+	inList := strings.Join(placeholders, ", ")
+	visible, visibleArgs := scoreVisibility(tenantID, inList, ids)
+	args := append(append([]interface{}{}, ids...), visibleArgs...)
 	query := fmt.Sprintf(`
 		SELECT
 			ScoreId, TraceId, ObservationId, Timestamp, CreatedAt, UpdatedAt,
@@ -242,9 +286,9 @@ func (r *Recorder) GetScoresByTraces(ctx context.Context, traceIDs []string) (ma
 			NumericValue, StringValue, BooleanValue,
 			Comment, AuthorUserId, ConfigId, QueueId, Metadata, Environment
 		FROM otel_trace_scores
-		WHERE TraceId IN (%s)
+		WHERE TraceId IN (%s) AND %s
 		ORDER BY Timestamp DESC
-	`, strings.Join(placeholders, ", "))
+	`, inList, visible)
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -263,7 +307,16 @@ func (r *Recorder) GetScoresByTraces(ctx context.Context, traceIDs []string) (ma
 	return out, rows.Err()
 }
 
-// Delete removes a score by ID and TraceID
+// ErrNoTenant is returned when a score would be written without an owner.
+var ErrNoTenant = errors.New("score has no tenant")
+
+// ErrScoreNotFound is returned when a score does not exist or belongs to
+// another tenant; the two are deliberately indistinguishable.
+var ErrScoreNotFound = errors.New("score not found")
+
+// Delete removes a score by ID and TraceID, only when the caller's tenant may
+// see it (the GetScoresByTraces rule). Score and trace ids are not secrets:
+// without this check any tenant could delete another tenant's scores.
 func (r *Recorder) Delete(ctx context.Context, scoreID, traceID string) error {
 	if scoreID == "" {
 		return fmt.Errorf("score_id is required")
@@ -271,10 +324,24 @@ func (r *Recorder) Delete(ctx context.Context, scoreID, traceID string) error {
 	if traceID == "" {
 		return fmt.Errorf("trace_id is required")
 	}
+	visible, err := r.GetScoresByTraces(ctx, []string{traceID})
+	if err != nil {
+		return err
+	}
+	owned := false
+	for _, sc := range visible[traceID] {
+		if sc.ID == scoreID {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return ErrScoreNotFound
+	}
 
 	query := `ALTER TABLE otel_trace_scores DELETE WHERE ScoreId = ? AND TraceId = ?`
 
-	_, err := r.db.ExecContext(ctx, query, scoreID, traceID)
+	_, err = r.db.ExecContext(ctx, query, scoreID, traceID)
 	if err != nil {
 		logger.WithFields(
 			"score_id", scoreID,
@@ -360,4 +427,3 @@ func boolToUint8(b *bool) *uint8 {
 	}
 	return &val
 }
-

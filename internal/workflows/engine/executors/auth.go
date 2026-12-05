@@ -201,7 +201,8 @@ func (e *AuthExecutor) executeWebhook(ctx context.Context, node *engine.GraphNod
 		}
 	}
 
-	resp, err := http.DefaultClient.Do(httpReq)
+	// Guarded like httpRequest nodes: webhookUrl is tenant-supplied.
+	resp, err := httpNodeClient.Do(httpReq)
 	if err != nil {
 		return engine.NodeResult{Error: fmt.Errorf("auth webhook: request failed: %w", err)}
 	}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .._transport import Transport, AsyncTransport
+from .._transport import AsyncTransport, Transport
 from .._types import ModelsListResponse
 
 
@@ -14,7 +14,7 @@ class Models:
 
     def list(self) -> ModelsListResponse:
         """List available models."""
-        data = self._transport.request("GET", "/v1/gateway/models")
+        data = self._transport.request("GET", "/openai/v1/models")
         return ModelsListResponse.model_validate(data)
 
 
@@ -26,5 +26,5 @@ class AsyncModels:
 
     async def list(self) -> ModelsListResponse:
         """List available models (async)."""
-        data = await self._transport.request("GET", "/v1/gateway/models")
+        data = await self._transport.request("GET", "/openai/v1/models")
         return ModelsListResponse.model_validate(data)

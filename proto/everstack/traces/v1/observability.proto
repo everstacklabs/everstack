@@ -10,7 +10,17 @@ option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/trace
 // Metrics Dashboard
 // ============================================================================
 
-// MetricsDashboard contains top-level KPIs for the observability dashboard
+// MetricsDashboard contains top-level KPIs for the observability dashboard.
+//
+// Two populations are reported and never mixed:
+//   - Requests: one per trace (a gateway API call, an agent run, a workflow
+//     run, or a trace ingested from an SDK). Fields 1-17 and the usage fields
+//     describe requests, using the same per-trace rules as the Traces list, so
+//     the two pages reconcile. A request counts as an error when any span in
+//     it failed, which is the rule the Traces list uses for its status.
+//   - LLM calls: one per generation span (a single upstream model call). A
+//     request can make zero, one or many. The llm_* fields, TTFT and output
+//     throughput describe LLM calls.
 message MetricsDashboard {
   int64 total_requests = 1;
   double avg_latency_ms = 2;
@@ -21,21 +31,40 @@ message MetricsDashboard {
   int64 total_output_tokens = 7;
   int32 unique_models = 8;
   int32 unique_providers = 9;
-  // Agent-loop metrics, separated from gateway request_count /
-  // avg_latency_ms so a 30s tool loop doesn't skew the user-facing
-  // chat-completion latency. See migration metrics_split_kinds.
+  // Agent loop turns inside the counted requests. Request latency covers
+  // every kind of request, agent and workflow runs included; filter by kind
+  // (MetricsFilter.kinds) or read the llm_* fields for model-call latency
+  // that a long tool loop cannot skew.
   int64 total_agent_turns = 10;
   double avg_agent_turn_ms = 11;
-  // Latency percentiles in ms, computed across span durations in window.
+  // Request latency percentiles in ms (end-to-end duration of each trace).
   double p50_latency_ms = 12;
   double p95_latency_ms = 13;
   double p99_latency_ms = 14;
   int64 total_errors = 15;
-  // Streaming TTFT percentiles in ms, computed from root/provider spans that
-  // carry llm.stream.time_to_first_token_ms. Zero when no streaming traffic
-  // matched the window.
+  // Streaming TTFT percentiles in ms across LLM calls that reported a time to
+  // first token. Zero when ttft_samples is 0; read ttft_samples to tell "no
+  // streaming traffic" apart from a genuine 0 ms.
   double ttft_p50_ms = 16;
   double ttft_p95_ms = 17;
+  // LLM-call population (generation spans).
+  int64 total_llm_calls = 18;
+  int64 total_llm_errors = 19;
+  double llm_error_rate = 20; // 0.0-1.0
+  double llm_p50_latency_ms = 21;
+  double llm_p95_latency_ms = 22;
+  // Number of LLM calls that reported a time to first token.
+  int64 ttft_samples = 23;
+  // Output tokens per second of model time, over LLM calls that reported
+  // output tokens. Zero when none did.
+  double output_tokens_per_sec = 24;
+  // Token detail, per request. Cached tokens are prompt tokens served from the
+  // provider's cache; reasoning tokens are a subset of output tokens.
+  int64 total_cached_tokens = 25;
+  int64 total_reasoning_tokens = 26;
+  // Distinct end users and sessions seen on requests in the window.
+  int64 active_users = 27;
+  int64 active_sessions = 28;
 }
 
 // MetricsDeltas contains previous-period percentage deltas. Values are
@@ -50,6 +79,14 @@ message MetricsDeltas {
   double p95_latency = 7;
   double ttft_p50 = 8;
   double ttft_p95 = 9;
+  double p50_latency = 10;
+  double p99_latency = 11;
+  double llm_calls = 12;
+  double llm_error_rate = 13;
+  double llm_p95_latency = 14;
+  double output_tokens_per_sec = 15;
+  double active_users = 16;
+  double agent_turns = 17;
 }
 
 // MetricsFilter defines time range and dimension filters for metrics queries
@@ -59,6 +96,10 @@ message MetricsFilter {
   repeated string models = 3;
   repeated string providers = 4;
   repeated string environments = 5;
+  // Restrict to requests of these kinds: "gateway", "agent", "workflow",
+  // "sandbox", "llm", "other". LLM-call metrics are restricted to the calls
+  // made inside such requests. Empty means every kind.
+  repeated string kinds = 6;
 }
 
 // ============================================================================
@@ -75,7 +116,10 @@ message TimeSeriesBucket {
 // MetricsTimeSeries contains time-bucketed metric data
 message MetricsTimeSeries {
   repeated TimeSeriesBucket buckets = 1;
-  string metric_name = 2; // e.g., "request_count", "avg_latency_ms", "total_cost"
+  // The requested metric when the query is not grouped; the group's value
+  // (model name, provider, ...) when it is. The series that collects the
+  // groups beyond the request's limit is named "other".
+  string metric_name = 2;
 }
 
 // ============================================================================
@@ -141,14 +185,35 @@ message GetMetricsDashboardResponse {
 
 message GetMetricsTimeSeriesRequest {
   MetricsFilter filter = 1;
-  // Supported values: "request_count", "error_count", "avg_latency_ms",
-  // "total_cost", "error_rate", "total_tokens", "tokens", "input_tokens",
-  // "output_tokens", "agent_turn_count", "avg_agent_turn_ms", "ttft_p50",
-  // "ttft_p95".
+  // Request metrics (one sample per trace):
+  //   "request_count", "error_count", "error_rate", "avg_latency_ms",
+  //   "p50_latency_ms", "p95_latency_ms", "p99_latency_ms", "total_cost",
+  //   "cost_per_request", "total_tokens" (alias "tokens"), "input_tokens",
+  //   "output_tokens", "cached_tokens", "reasoning_tokens",
+  //   "tokens_per_request", "active_users", "active_sessions",
+  //   "agent_turn_count", "avg_agent_turn_ms".
+  // LLM-call metrics (one sample per generation span):
+  //   "llm_call_count", "llm_error_count", "llm_error_rate",
+  //   "llm_avg_latency_ms", "llm_p50_latency_ms", "llm_p95_latency_ms",
+  //   "ttft_p50", "ttft_p95", "output_tokens_per_sec".
   string metric = 2;
-  string group_by = 3; // "model", "provider", "" (no grouping)
-  string granularity = 4; // "hour", "6hour", "day"; minute falls back to hourly
+  // "" for a single series, or a dimension. Request metrics group by "model",
+  // "provider", "environment", "trace_name", "kind", "user", "session" or
+  // "provider_api_key_id". LLM-call metrics group by "model", "provider",
+  // "environment", "provider_api_key_id", "error_type" or "status_code".
+  string group_by = 3;
+  // "minute", "5minute", "15minute", "hour", "6hour" or "day". Buckets are
+  // aligned to UTC and a bucket's timestamp is its start. A granularity that
+  // would produce too many buckets for the window is coarsened; the response
+  // reports the one that was used.
+  string granularity = 4;
   bool compare = 5;
+  // With group_by: how many groups to return as their own series, ranked by
+  // volume over the window. Default 8, max 25. For metrics that add up
+  // (counts, tokens, cost) the remaining groups are returned as one series
+  // named "other"; for every other metric they are dropped. Samples with no
+  // value for the dimension are left out of grouped results.
+  int32 limit = 6;
 }
 
 message GetMetricsTimeSeriesResponse {
@@ -156,17 +221,23 @@ message GetMetricsTimeSeriesResponse {
   // Previous-period data. Buckets keep their original timestamps; clients may
   // shift them for visual overlay while retaining true times in tooltips.
   repeated MetricsTimeSeries previous_series = 2;
+  // The granularity the buckets were computed at (see the request field).
+  string granularity = 3;
+  // True for count-like metrics, whose series carry every bucket in the
+  // window (empty ones as 0). Rates, averages and percentiles are not filled:
+  // there a missing bucket means "no samples", not zero.
+  bool zero_filled = 4;
 }
 
 // --- Metrics Breakdown ---
 
 message GetMetricsBreakdownRequest {
   MetricsFilter filter = 1;
-  string metric = 2;   // "requests" | "errors" | "cost" | "tokens"
-  // "model" | "provider" | "environment" | "trace_name".
-  // Future extension point: "prompt_name". For "trace_name", model/provider
-  // filters are ignored in v1 because root spans do not always carry those
-  // dimensions; use trace search for deeper slicing.
+  // Any metric accepted by GetMetricsTimeSeries, or one of the short names
+  // "requests", "errors", "cost", "tokens".
+  string metric = 2;
+  // Any dimension the metric supports; see GetMetricsTimeSeriesRequest.
+  // Filters apply to every dimension.
   string group_by = 3;
   int32 limit = 4;     // default 5, max 50
   bool compare = 5;    // populate previous_value from preceding window
@@ -177,14 +248,54 @@ message BreakdownRow {
   double value = 2;
   int64 request_count = 3;
   double previous_value = 4;
-  // Dominant provider for the row, set only for group_by = "model" (the
-  // provider that served the most requests for this model). Empty otherwise.
+  // Dominant provider for the row, set for group_by = "model" and
+  // "provider_api_key_id". Empty otherwise.
   string provider = 5;
 }
 
 message GetMetricsBreakdownResponse {
   repeated BreakdownRow rows = 1;
   int64 total_groups = 2;
+}
+
+// --- Metrics Table ---
+
+// GetMetricsTableRequest asks for several metrics side by side for the top
+// groups of one dimension, for example a model leaderboard.
+message GetMetricsTableRequest {
+  MetricsFilter filter = 1;
+  // A dimension every requested metric can be split by (see
+  // GetMetricsTimeSeriesRequest.group_by).
+  string group_by = 2;
+  // 1 to 10 distinct metric names accepted by GetMetricsTimeSeries.
+  repeated string metrics = 3;
+  // The metric groups are ranked by; one of metrics. Defaults to the first.
+  string sort_by = 4;
+  // Rank smallest first (for example the fastest models).
+  bool ascending = 5;
+  // Groups to return. Default 10, max 50.
+  int32 limit = 6;
+  // Also return each row's values from the previous, equally long window.
+  bool compare = 7;
+}
+
+message MetricsTableRow {
+  string key = 1;
+  // Metric name to value. A metric the group has no samples for is absent
+  // (an empty cell), which is different from a computed 0.
+  map<string, double> values = 2;
+  // Same, for the previous window, when compare was set.
+  map<string, double> previous_values = 3;
+  // Dominant provider, for group_by "model" and "provider_api_key_id".
+  string provider = 4;
+}
+
+message GetMetricsTableResponse {
+  // The requested metrics, in request order: the table's columns.
+  repeated string metrics = 1;
+  repeated MetricsTableRow rows = 2;
+  // Distinct groups in the window, before the limit.
+  int64 total_groups = 3;
 }
 
 // --- Sessions ---
@@ -246,8 +357,16 @@ message OutcomeDashboard {
   double loop_health_rate = 4;         // 1 - rate_true(loop_health.looping)
   double iteration_efficiency = 5;     // avg(task_completion.efficiency)
   double sandbox_success_rate = 6;     // avg(sandbox_hygiene.exit_code_rate)
-  int64  total_evaluations = 7;        // total score records in window
+  int64  total_evaluations = 7;        // distinct scored traces in window
   int64  unique_sessions = 8;          // distinct session count
+  // Samples behind each rate above. A rate with 0 samples has no value: it
+  // reads 0 (1 for loop health), which the console must show as no data.
+  int64  task_completion_samples = 9;
+  int64  tool_success_samples = 10;
+  int64  policy_compliance_samples = 11;
+  int64  loop_health_samples = 12;
+  int64  iteration_efficiency_samples = 13;
+  int64  sandbox_success_samples = 14;
 }
 
 // OutcomeScoreSummary provides stats for a single score name.
@@ -323,3 +442,113 @@ message GetOutcomeTimeSeriesRequest {
 message GetOutcomeTimeSeriesResponse {
   repeated MetricsTimeSeries series = 1;
 }
+
+// ============================================================================
+// Custom dashboards
+// ============================================================================
+
+// DashboardWidget is one tile on a custom dashboard. It is the same spec the
+// console's built-in Metrics tabs are made of. Metric and dimension names are
+// those GetMetricsTimeSeries accepts.
+message DashboardWidget {
+  // Unique within the dashboard; letters, digits, ".", "_" and "-".
+  string id = 1;
+  string title = 2;
+  // "kpi", "timeseries", "grouped", "topn", "stat" or "table".
+  string viz = 3;
+  // "full", "half", "third" or "quarter".
+  string size = 4;
+  // kpi, grouped and topn: exactly one metric. timeseries: one to four.
+  // table: one to ten columns, each valid for group_by.
+  repeated string metrics = 5;
+  // grouped, topn and table: the dimension to split by.
+  string group_by = 6;
+  // grouped, topn and table: how many groups to show; 0 for the default.
+  int32 limit = 7;
+  // timeseries: overlay the previous period when compare is on.
+  bool compare = 8;
+  // kpi: draw the headline larger.
+  bool large = 9;
+  // kpi: "" or "errors" (a click opens the bucket's errored traces).
+  // table: "", "filter" (a row filters the page) or "traces" (a row opens its
+  // traces).
+  string drill = 10;
+  // stat: the tiles to show, one to twelve.
+  repeated string stats = 11;
+  // table: the metric rows are first ranked by; one of metrics. Empty means
+  // the first metric.
+  string sort_by = 12;
+}
+
+message CustomDashboard {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  repeated DashboardWidget widgets = 4;
+  // Visible to everyone in the workspace when true. Only the creator can
+  // change a dashboard; a workspace admin can also unshare or delete a shared
+  // one, so a departed member's dashboards can be cleaned up.
+  bool shared = 5;
+  string created_by = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  // Whether the caller may change or delete this dashboard.
+  bool can_edit = 9;
+  // Version of the widget format; 1.
+  int32 layout_version = 10;
+  // Whether the caller may delete this dashboard (and, when it is shared,
+  // unshare it): the creator, or a workspace admin for a shared dashboard.
+  bool can_delete = 11;
+}
+
+message ListCustomDashboardsRequest {}
+
+message ListCustomDashboardsResponse {
+  repeated CustomDashboard dashboards = 1;
+  // Whether the caller's plan lets it create and change dashboards. The
+  // console shows or hides the editor from this, not from its own guess.
+  bool can_create = 2;
+}
+
+message GetCustomDashboardRequest {
+  string id = 1;
+}
+
+message GetCustomDashboardResponse {
+  CustomDashboard dashboard = 1;
+}
+
+message CreateCustomDashboardRequest {
+  string name = 1;
+  string description = 2;
+  repeated DashboardWidget widgets = 3;
+  bool shared = 4;
+}
+
+message CreateCustomDashboardResponse {
+  CustomDashboard dashboard = 1;
+}
+
+// DashboardWidgetList wraps the widget list so an update can tell "leave the
+// widgets alone" (unset) from "remove every widget" (set and empty).
+message DashboardWidgetList {
+  repeated DashboardWidget widgets = 1;
+}
+
+message UpdateCustomDashboardRequest {
+  string id = 1;
+  optional string name = 2;
+  optional string description = 3;
+  DashboardWidgetList widgets = 4;
+  optional bool shared = 5;
+}
+
+message UpdateCustomDashboardResponse {
+  CustomDashboard dashboard = 1;
+}
+
+message DeleteCustomDashboardRequest {
+  string id = 1;
+}
+
+message DeleteCustomDashboardResponse {}

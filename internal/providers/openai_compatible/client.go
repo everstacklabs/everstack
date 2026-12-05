@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -60,7 +59,7 @@ func (p *Provider) Name() string {
 // Wire types for OpenAI-compatible API
 type openaiMessage struct {
 	Role       string        `json:"role"`
-	Content    string        `json:"content"`
+	Content    any           `json:"content"`
 	ToolCalls  []gw.ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string        `json:"tool_call_id,omitempty"`
 }
@@ -98,9 +97,12 @@ type openaiChatResp struct {
 
 // wireUsage is the usage block of an OpenAI-compatible response.
 type wireUsage struct {
-	PromptTokens            int `json:"prompt_tokens"`
-	CompletionTokens        int `json:"completion_tokens"`
-	TotalTokens             int `json:"total_tokens"`
+	PromptTokens        int `json:"prompt_tokens"`
+	CompletionTokens    int `json:"completion_tokens"`
+	TotalTokens         int `json:"total_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details,omitempty"`
 	CompletionTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details,omitempty"`
@@ -124,6 +126,9 @@ func (w wireUsage) toUsage() gw.Usage {
 		CompletionTokens: w.CompletionTokens,
 		TotalTokens:      w.TotalTokens,
 	}
+	if w.PromptTokensDetails != nil {
+		u.PromptDetails = CachedPromptDetails(w.PromptTokensDetails.CachedTokens)
+	}
 	if w.CompletionTokensDetails == nil || w.CompletionTokensDetails.ReasoningTokens <= 0 {
 		return u
 	}
@@ -143,23 +148,22 @@ func optionalTopP(sampling gw.SamplingParams) *float64 {
 	return &value
 }
 
-// Chat sends a chat completion request (OpenAI-compatible format)
-func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	messages := make([]openaiMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
+func convertMessages(msgs []gw.Message) []openaiMessage {
+	messages := make([]openaiMessage, 0, len(msgs))
+	for _, m := range msgs {
 		messages = append(messages, openaiMessage{
-			Role:      string(m.Role),
-			Content:   textContent,
-			ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID,
+			Role:       string(m.Role),
+			Content:    WireContent(m.Content),
+			ToolCalls:  m.ToolCalls,
+			ToolCallID: m.ToolCallID,
 		})
 	}
+	return messages
+}
+
+// Chat sends a chat completion request (OpenAI-compatible format)
+func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	messages := convertMessages(req.Messages)
 
 	openaiReq := openaiChatReq{
 		Model:    req.Model,
@@ -170,9 +174,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		temperature := req.Sampling.Temperature
 		openaiReq.Temperature = &temperature
 	}
-	if req.Sampling.MaxTokens > 0 {
-		openaiReq.MaxTokens = req.Sampling.MaxTokens
-	}
+	openaiReq.MaxTokens = MaxOutputTokens(req.Sampling)
 	openaiReq.Tools = req.Tools
 	openaiReq.ToolChoice = req.ToolChoice
 	openaiReq.ParallelToolCalls = req.ParallelToolCalls
@@ -228,8 +230,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
 	if resp.StatusCode >= 400 {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, fmt.Errorf("%s error: %s", p.name, string(bodyBytes))
+		return gw.ChatCompletionResponse{}, UpstreamError(p.name, resp)
 	}
 
 	var openaiResp openaiChatResp
@@ -249,11 +250,9 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	if len(openaiResp.Choices) > 0 {
 		choice.Message.ToolCalls = openaiResp.Choices[0].Message.ToolCalls
-		if len(choice.Message.ToolCalls) > 0 {
-			choice.FinishReason = openaiResp.Choices[0].FinishReason
-			if choice.FinishReason == "" || choice.FinishReason == "stop" {
-				choice.FinishReason = "tool_calls"
-			}
+		choice.FinishReason = openaiResp.Choices[0].FinishReason
+		if len(choice.Message.ToolCalls) > 0 && (choice.FinishReason == "" || choice.FinishReason == "stop") {
+			choice.FinishReason = "tool_calls"
 		}
 	}
 	usage := openaiResp.Usage.toUsage()
@@ -278,21 +277,7 @@ type openaiStreamResp struct {
 
 // ChatStream implements streaming for OpenAI-compatible providers (OpenRouter, HuggingFace, etc.).
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	messages := make([]openaiMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
-		messages = append(messages, openaiMessage{
-			Role:      string(m.Role),
-			Content:   textContent,
-			ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID,
-		})
-	}
+	messages := convertMessages(req.Messages)
 
 	type streamOptions struct {
 		IncludeUsage bool `json:"include_usage"`
@@ -316,9 +301,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		temperature := req.Sampling.Temperature
 		oReq.Temperature = &temperature
 	}
-	if req.Sampling.MaxTokens > 0 {
-		oReq.MaxTokens = req.Sampling.MaxTokens
-	}
+	oReq.MaxTokens = MaxOutputTokens(req.Sampling)
 	oReq.Tools = req.Tools
 	oReq.ToolChoice = req.ToolChoice
 	oReq.ParallelToolCalls = req.ParallelToolCalls
@@ -340,7 +323,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if !strings.Contains(strings.ToLower(string(bodyBytes)), "stream_options") {
-			return fmt.Errorf("%s stream error: %s", p.name, string(bodyBytes))
+			return gw.NewUpstreamError(p.name, resp.StatusCode, bodyBytes)
 		}
 		oReq.StreamOptions = nil
 		resp, err = p.sendStream(ctx, oReq, req.Model)
@@ -354,10 +337,10 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	ratelimit.GlobalMonitor.Update(rateLimitInfo)
 
 	if resp.StatusCode >= 400 {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("%s stream error: %s", p.name, string(bodyBytes))
+		return UpstreamError(p.name, resp)
 	}
 
+	sawFinish := false
 	reader := bufio.NewReader(resp.Body)
 	for {
 		line, err := reader.ReadString('\n')
@@ -388,6 +371,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				chunk.Usage = &usage
 			}
 			for _, ch := range partial.Choices {
+				if ch.FinishReason != "" {
+					sawFinish = true
+				}
 				if ch.Delta.Content != "" || len(ch.Delta.ToolCalls) > 0 || ch.FinishReason != "" {
 					delta := gw.ChoiceDelta{
 						Index:        ch.Index,
@@ -404,10 +390,19 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		}
 		if err != nil {
 			if err == io.EOF {
+				if !sawFinish {
+					// Cut off before any finish_reason: an aborted stream,
+					// not a completed one. Servers that omit [DONE] but did
+					// send a finish_reason still end cleanly.
+					return ErrStreamTruncated(p.name)
+				}
 				return nil
 			}
 			return err
 		}
+	}
+	if !sawFinish {
+		return ErrStreamTruncated(p.name)
 	}
 	return nil
 }
@@ -443,6 +438,10 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode >= 300 {
+		return gw.EmbeddingsResponse{}, UpstreamError(p.name, resp)
+	}
+
 	var openaiResp struct {
 		Data []struct {
 			Embedding []float64 `json:"embedding"`
@@ -453,11 +452,15 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 		return gw.EmbeddingsResponse{}, err
 	}
 
+	var first []float64
 	if len(openaiResp.Data) > 0 {
-		return gw.EmbeddingsResponse{Embedding: openaiResp.Data[0].Embedding}, nil
+		first = openaiResp.Data[0].Embedding
 	}
-
-	return gw.EmbeddingsResponse{Embedding: []float64{}}, nil
+	vec, err := NonEmptyEmbedding(p.name, first)
+	if err != nil {
+		return gw.EmbeddingsResponse{}, err
+	}
+	return gw.EmbeddingsResponse{Embedding: vec}, nil
 }
 
 // SupportsModel checks if a model is supported

@@ -126,3 +126,7 @@ maintainer documents an exception.
 
 ## Licensing
 
+Contributions to the public repository are accepted under the
+[Apache License 2.0](./LICENSE), the licence of the Community Edition. See
+[LICENSING.md](./LICENSING.md). You must have the right to submit the code and
+other material in your contribution.

@@ -8,15 +8,82 @@ import (
 
 // EvaluationsResource provides evaluation operations.
 type EvaluationsResource struct {
-	Runs      *EvalRunsResource
-	Schedules *EvalSchedulesResource
+	Runs          *EvalRunsResource
+	Schedules     *EvalSchedulesResource
+	SamplingRules *EvalSamplingRulesResource
+
+	t *Transport
 }
 
 func newEvaluationsResource(t *Transport) *EvaluationsResource {
 	return &EvaluationsResource{
-		Runs:      &EvalRunsResource{t: t},
-		Schedules: &EvalSchedulesResource{t: t},
+		Runs:          &EvalRunsResource{t: t},
+		Schedules:     &EvalSchedulesResource{t: t},
+		SamplingRules: &EvalSamplingRulesResource{t: t},
+		t:             t,
 	}
+}
+
+// GenerateScorer generates a scorer definition from a natural-language intent.
+func (r *EvaluationsResource) GenerateScorer(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var resp map[string]any
+	return resp, r.t.Request(ctx, "POST", "/v1/scorers/generate", body, nil, &resp)
+}
+
+// EvalSamplingRulesResource provides sampling evaluation rule operations.
+type EvalSamplingRulesResource struct {
+	t *Transport
+}
+
+// Create creates a sampling evaluation rule.
+func (r *EvalSamplingRulesResource) Create(ctx context.Context, body map[string]any) (map[string]any, error) {
+	return r.ruleRequest(ctx, "POST", "/v1/sampling-eval-rules", body)
+}
+
+// Get retrieves a sampling evaluation rule by ID.
+func (r *EvalSamplingRulesResource) Get(ctx context.Context, ruleID string) (map[string]any, error) {
+	return r.ruleRequest(ctx, "GET", fmt.Sprintf("/v1/sampling-eval-rules/%s", url.PathEscape(ruleID)), nil)
+}
+
+// Update updates a sampling evaluation rule.
+func (r *EvalSamplingRulesResource) Update(ctx context.Context, ruleID string, body map[string]any) (map[string]any, error) {
+	return r.ruleRequest(ctx, "PATCH", fmt.Sprintf("/v1/sampling-eval-rules/%s", url.PathEscape(ruleID)), body)
+}
+
+// Delete deletes a sampling evaluation rule.
+func (r *EvalSamplingRulesResource) Delete(ctx context.Context, ruleID string) error {
+	return r.t.Request(ctx, "DELETE", fmt.Sprintf("/v1/sampling-eval-rules/%s", url.PathEscape(ruleID)), nil, nil, nil)
+}
+
+// List lists sampling evaluation rules.
+func (r *EvalSamplingRulesResource) List(ctx context.Context, body map[string]any) (map[string]any, error) {
+	if body == nil {
+		body = map[string]any{}
+	}
+	var resp map[string]any
+	return resp, r.t.Request(ctx, "POST", "/v1/sampling-eval-rules/list", body, nil, &resp)
+}
+
+// RunNow runs a sampling evaluation rule immediately.
+func (r *EvalSamplingRulesResource) RunNow(ctx context.Context, ruleID string) (map[string]any, error) {
+	var resp map[string]any
+	return resp, r.t.Request(ctx, "POST", fmt.Sprintf("/v1/sampling-eval-rules/%s/run", url.PathEscape(ruleID)), map[string]any{}, nil, &resp)
+}
+
+func (r *EvalSamplingRulesResource) ruleRequest(ctx context.Context, method, path string, body map[string]any) (map[string]any, error) {
+	var requestBody any = body
+	if body == nil {
+		requestBody = nil
+	}
+	var resp map[string]any
+	if err := r.t.Request(ctx, method, path, requestBody, nil, &resp); err != nil {
+		return nil, err
+	}
+	rule, ok := resp["rule"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("everstack: response missing rule object")
+	}
+	return rule, nil
 }
 
 // --- Runs ---

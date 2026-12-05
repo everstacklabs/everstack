@@ -649,6 +649,11 @@ func TestExecuteTerminateDeletesStoredWorkspace(t *testing.T) {
 // code as the reconciler; keep them in lockstep.
 func TestLostWorkspaceScriptMatchesRestoreFailedOutcome(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "db", "sandbox-mark-lost-workspaces.sql"))
+	if errors.Is(err, os.ErrNotExist) {
+		// scripts/db holds operations scripts that are not part of the
+		// published tree.
+		t.Skip("operations script not present in this tree")
+	}
 	if err != nil {
 		t.Fatalf("read script: %v", err)
 	}
@@ -975,4 +980,63 @@ func cand(state string) cleanupCandidate {
 // guardArgs prefixes the guarded-update condition arguments.
 func guardArgs(rest ...driver.Value) []driver.Value {
 	return append([]driver.Value{"sbx-1", sqlmock.AnyArg(), candUpdatedAt, sqlmock.AnyArg()}, rest...)
+}
+
+type assignedWorkspaceRunner struct {
+	*workspaceFakeBackend
+	receipt  *Instance
+	attempts int
+}
+
+func (*assignedWorkspaceRunner) SelectReviveRunner(context.Context) (string, error) {
+	return "runner", nil
+}
+func (b *assignedWorkspaceRunner) CheckAssignedRevive(context.Context, string, InstanceConfig) (*Instance, string, error) {
+	return b.receipt, "permit", nil
+}
+func (b *assignedWorkspaceRunner) ReviveAssigned(_ context.Context, id string, cfg InstanceConfig, token, path string) (*Instance, error) {
+	b.attempts++
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "workspace" || token != "permit" || cfg.AllocationID != "run" || cfg.CreateRunner != "runner" {
+		return nil, fmt.Errorf("bad restore request: %v", err)
+	}
+	b.receipt = &Instance{ID: id, RunnerNode: "runner", Config: cfg, BillingStartedAt: time.Now().UTC()}
+	return nil, errors.New("lost reply")
+}
+
+func TestAssignedReviveRecoversReceiptAfterSourceDisappears(t *testing.T) {
+	b := &assignedWorkspaceRunner{workspaceFakeBackend: &workspaceFakeBackend{log: &callLog{}}}
+	cfg := InstanceConfig{TenantID: "tenant-a", SessionID: "sess-1", MachineClass: LinuxCPUClass}
+	manager := func() *SandboxManager {
+		m := newWorkspaceTestManager(t, b)
+		mock := withSQL(t, m, "", "")
+		raw, _ := json.Marshal(cfg)
+		mock.ExpectQuery("SELECT config, image").WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow(raw, "img"))
+		mock.ExpectQuery("SELECT EXISTS").WithArgs("sbx-1", "run", "runner").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+		m.SetTenantTierResolver(func(string) string { return "enterprise" })
+		return m
+	}
+	path := writeSrc(t, "workspace")
+	ctx := context.Background()
+	inst, err := manager().ExecuteAssignedRevive(ctx, "sbx-1", path, "", "runner", "run")
+	if inst != nil || !errors.Is(err, ErrCreateOutcomeUnknown) || b.receipt == nil {
+		t.Fatalf("lost reply: %+v %v", inst, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	inst, err = manager().ExecuteAssignedRevive(ctx, "sbx-1", path, "", "runner", "run")
+	if err != nil || inst == nil || !inst.BillingStartedAt.Equal(b.receipt.BillingStartedAt) || b.attempts != 1 || b.destroyed != 0 {
+		t.Fatalf("ready replay: %+v %v", inst, err)
+	}
+	b.receipt.BillingStartedAt = time.Time{}
+	_, err = manager().ExecuteAssignedRevive(ctx, "sbx-1", path, "", "runner", "run")
+	if !errors.Is(err, ErrCreateOutcomeUnknown) || errors.Is(err, ErrWorkspaceRestoreFailed) || b.destroyed != 0 {
+		t.Fatalf("unfinished VM lost its reservation: %v", err)
+	}
+	b.receipt = nil
+	_, err = manager().ExecuteAssignedRevive(ctx, "sbx-1", path, "", "runner", "run")
+	if !errors.Is(err, ErrWorkspaceRestoreFailed) || b.attempts != 1 {
+		t.Fatalf("missing archive before allocation: %v", err)
+	}
 }

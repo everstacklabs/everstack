@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 # ---------------------------------------------------------------------------
@@ -59,6 +59,7 @@ class ChatCompletionResponse(BaseModel):
 class DeltaMessage(BaseModel):
     role: Optional[str] = None
     content: Optional[str] = None
+    tool_calls: Optional[list[dict[str, Any]]] = None
 
 
 class ChunkChoice(BaseModel):
@@ -259,11 +260,24 @@ class RerankResponse(BaseModel):
 # Responses API types
 # ---------------------------------------------------------------------------
 
+# Proto enum values the native /v1 surface emits for roles (gateway chat.proto).
+_PROTO_ROLES = {1: "system", 2: "user", 3: "assistant", 4: "function", 5: "tool"}
+
+
 class ResponseOutputItem(BaseModel):
     id: str = ""
     type: str = ""
     status: str = ""
     role: Optional[str] = None
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _role_name(cls, value: Any) -> Any:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return _PROTO_ROLES.get(value, str(value))
+        if isinstance(value, str) and value.startswith("ROLE_"):
+            return value[len("ROLE_"):].lower()
+        return value
     content: Optional[List[Dict[str, Any]]] = None
     call_id: Optional[str] = None
     name: Optional[str] = None

@@ -15,7 +15,7 @@ import (
 func New(server chan<- *Server, embeddedDefaults *EmbeddedDefaults) *cobra.Command {
 	serve := &cobra.Command{
 		Use:   "serve",
-		Short: "Serves Everstack server instance",
+		Short: "Run the Everstack server",
 		Long: `Serves the Everstack server instance. ` + "\n\n" +
 			`Requirements: ` + "\n" +
 			`- postgresql database is running. ` + "\n" +

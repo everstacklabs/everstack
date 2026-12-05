@@ -1,391 +1,363 @@
 "use client"
 
-import { useState, useMemo, useEffect } from "react"
-import { Calendar } from "./calendar"
-import { Input } from "./input"
-import { Label } from "./label"
+/**
+ * Pick a date and time range: two months side by side (Monday first), then
+ * 24-hour times for each end, then Apply. Days after today are disabled, and
+ * an end time in the future is clamped to now when applied.
+ *
+ * `presets` optionally adds a column of quick ranges on the left; picking one
+ * is the caller's business (it usually applies at once and closes).
+ */
+import { useMemo, useState } from "react"
+import { Check, ChevronLeft, ChevronRight } from "lucide-react"
+import { cn } from "../../lib/utils.js"
 import { Button } from "./button"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select"
-import type { DateRange } from "react-day-picker"
-import { z } from "zod"
 
-// Validation schemas
-const timeObjectSchema = z.object({
-    hour: z.number().min(0).max(12),
-    minute: z.number().min(0).max(59),
-    second: z.number().min(0).max(59),
-    period: z.enum(['AM', 'PM'])
-})
+export type DateTimePickerPreset = {
+    label: string
+    active?: boolean
+    onSelect: () => void
+}
 
-// Function to validate that a date + time combination is not in the future
-const validateDateTimeNotInFuture = (date: Date, timeObj: { hour: number; minute: number; second: number; period: 'AM' | 'PM' }): boolean => {
-    // Convert 12-hour time to 24-hour
-    let hour24 = timeObj.hour
-    if (timeObj.period === 'PM' && hour24 !== 12) {
-        hour24 += 12
-    } else if (timeObj.period === 'AM' && hour24 === 12) {
-        hour24 = 0
-    }
+const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
 
-    // Create the full datetime
-    const fullDateTime = new Date(date)
-    fullDateTime.setHours(hour24, timeObj.minute, timeObj.second, 0)
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+const sameDay = (a: Date, b: Date) => startOfDay(a).getTime() === startOfDay(b).getTime()
+const addMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, 1)
+const pad = (n: number) => String(n).padStart(2, "0")
+const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`
 
-    // Check if it's in the past
-    return fullDateTime <= new Date()
+/** "09:30" -> minutes after midnight, or null when it is not a time. */
+function parseTime(v: string): number | null {
+    const m = /^\s*(\d{1,2})(?::?(\d{2}))?\s*$/.exec(v)
+    if (!m) return null
+    const h = Number(m[1])
+    const min = Number(m[2] ?? 0)
+    if (h > 23 || min > 59) return null
+    return h * 60 + min
+}
+
+// Built from parts, so a DST gap at midnight cannot shift the hour.
+const at = (day: Date, minutes: number) =>
+    new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(minutes / 60), minutes % 60)
+
+/** The original instant when the user left this end as it was (keeps seconds). */
+const keep = (d: Date, original: Date | undefined) =>
+    original && sameDay(d, original) && hhmm(d) === hhmm(original) ? original : d
+
+function gmtOffset() {
+    const off = -new Date().getTimezoneOffset()
+    const sign = off >= 0 ? "+" : "-"
+    const h = Math.floor(Math.abs(off) / 60)
+    const m = Math.abs(off) % 60
+    return `GMT${sign}${h}${m ? `:${pad(m)}` : ""}`
+}
+
+function duration(ms: number) {
+    const mins = Math.round(ms / 60_000)
+    const d = Math.floor(mins / 1440)
+    const h = Math.floor((mins % 1440) / 60)
+    const m = mins % 60
+    return [d && `${d} ${d === 1 ? "day" : "days"}`, h && `${h} h`, m && `${m} m`].filter(Boolean).join(" ") || "0 m"
+}
+
+const monthTitle = (d: Date) => d.toLocaleDateString(undefined, { month: "long", year: "numeric" })
+const shortDate = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+
+function Month({
+    month,
+    start,
+    end,
+    hover,
+    today,
+    onPick,
+    onHover,
+    onPrev,
+    onNext,
+}: {
+    month: Date
+    start: Date | null
+    end: Date | null
+    hover: Date | null
+    today: Date
+    onPick: (d: Date) => void
+    onHover: (d: Date | null) => void
+    onPrev?: () => void
+    onNext?: () => void
+}) {
+    const lead = (month.getDay() + 6) % 7
+    const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
+    // While choosing the end, preview the span up to the hovered day.
+    const lo = start
+    const hi = end ?? (start && hover && hover > start ? hover : null)
+
+    return (
+        <div className="w-[252px]">
+            <div className="mb-2 flex h-7 items-center justify-between">
+                <button
+                    type="button"
+                    aria-label="Previous month"
+                    onClick={onPrev}
+                    className={cn(
+                        "grid size-7 place-items-center rounded-md text-brand-main-400 hover:bg-[var(--es-hover)] hover:text-brand-main-50",
+                        !onPrev && "invisible",
+                    )}
+                >
+                    <ChevronLeft className="size-4" />
+                </button>
+                <span className="text-sm font-medium text-brand-main-50">{monthTitle(month)}</span>
+                <button
+                    type="button"
+                    aria-label="Next month"
+                    onClick={onNext}
+                    disabled={!onNext}
+                    className={cn(
+                        "grid size-7 place-items-center rounded-md text-brand-main-400 hover:bg-[var(--es-hover)] hover:text-brand-main-50 disabled:opacity-30 disabled:hover:bg-transparent",
+                        onNext === undefined && "invisible",
+                    )}
+                >
+                    <ChevronRight className="size-4" />
+                </button>
+            </div>
+            <div className="grid grid-cols-7" role="group" aria-label={monthTitle(month)} onMouseLeave={() => onHover(null)}>
+                {WEEKDAYS.map((w) => (
+                    <span key={w} className="grid h-7 place-items-center text-[11.5px] text-brand-main-450">
+                        {w}
+                    </span>
+                ))}
+                {Array.from({ length: lead }, (_, i) => (
+                    <span key={`l${i}`} />
+                ))}
+                {Array.from({ length: days }, (_, i) => {
+                    const day = new Date(month.getFullYear(), month.getMonth(), i + 1)
+                    const future = day > today
+                    const isStart = !!lo && sameDay(day, lo)
+                    const isEnd = !!hi && sameDay(day, hi)
+                    const inside = !!lo && !!hi && day > lo && day < startOfDay(hi)
+                    const edge = isStart || isEnd
+                    const col = (lead + i) % 7
+                    return (
+                        <button
+                            key={i}
+                            type="button"
+                            disabled={future}
+                            aria-pressed={edge}
+                            aria-label={day.toDateString()}
+                            onClick={() => onPick(day)}
+                            onMouseEnter={() => onHover(day)}
+                            className={cn(
+                                "relative grid h-[34px] place-items-center text-[13px] tabular-nums outline-none",
+                                future ? "cursor-default text-brand-main-450/50" : "text-brand-main-200",
+                                inside && "bg-brand-secondary-600/30 text-brand-main-50",
+                                inside && col === 0 && "rounded-l-lg",
+                                inside && col === 6 && "rounded-r-lg",
+                                isStart && hi && !isEnd && "bg-[linear-gradient(90deg,transparent_50%,color-mix(in_srgb,var(--color-brand-secondary-600)_30%,transparent)_50%)]",
+                                isEnd && lo && !isStart && "bg-[linear-gradient(90deg,color-mix(in_srgb,var(--color-brand-secondary-600)_30%,transparent)_50%,transparent_50%)]",
+                            )}
+                        >
+                            <span
+                                className={cn(
+                                    "relative z-[1] m-px grid size-[calc(100%-2px)] place-items-center rounded-lg transition-colors",
+                                    edge
+                                        ? "bg-brand-secondary-600 font-medium text-white"
+                                        : !future && "hover:bg-[var(--es-hover)] hover:text-brand-main-50",
+                                )}
+                            >
+                                {i + 1}
+                            </span>
+                            {sameDay(day, today) && (
+                                <span
+                                    aria-hidden
+                                    className={cn(
+                                        "absolute bottom-[5px] left-1/2 z-[1] size-[3px] -translate-x-1/2 rounded-full",
+                                        edge ? "bg-white" : "bg-current",
+                                    )}
+                                />
+                            )}
+                        </button>
+                    )
+                })}
+            </div>
+        </div>
+    )
+}
+
+function TimeField({
+    label,
+    day,
+    value,
+    onChange,
+    invalid,
+}: {
+    label: string
+    day: Date | null
+    value: string
+    onChange: (v: string) => void
+    invalid: boolean
+}) {
+    return (
+        <label
+            className={cn(
+                "inline-flex h-[30px] items-center gap-2 rounded-md bg-[var(--es-control-bg)] px-2.5 text-[13px] tabular-nums shadow-[0_0_0_0.5px_var(--es-edge-strong)] focus-within:shadow-[0_0_0_1px_var(--color-brand-secondary-500),0_0_0_4px_color-mix(in_srgb,var(--color-brand-secondary-500)_14%,transparent)]",
+                invalid && "shadow-[0_0_0_1px_var(--color-danger-solid)]",
+            )}
+        >
+            <span className="text-brand-main-400">{day ? shortDate(day) : "—"}</span>
+            <input
+                aria-label={`${label} time`}
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                inputMode="numeric"
+                placeholder="HH:MM"
+                className="w-[44px] bg-transparent text-brand-main-50 outline-none placeholder:text-brand-main-450"
+            />
+        </label>
+    )
 }
 
 export function DateTimePicker({
     dateRange,
     onDateRangeChange,
     onOpenChange,
+    presets,
 }: {
     dateRange: { start: Date | undefined; end: Date | undefined } | null
     onDateRangeChange: (range: { start: Date; end: Date }) => void
     onOpenChange: (open: boolean) => void
+    presets?: DateTimePickerPreset[]
 }) {
-    // Compute initial values from props using useMemo
-    const initialSelectedRange = useMemo<DateRange | undefined>(() =>
-        dateRange?.start && dateRange?.end
-            ? { from: dateRange.start, to: dateRange.end }
-            : undefined,
-        [dateRange?.start, dateRange?.end]
-    )
+    const today = useMemo(() => startOfDay(new Date()), [])
+    const [start, setStart] = useState<Date | null>(dateRange?.start ? startOfDay(dateRange.start) : null)
+    const [end, setEnd] = useState<Date | null>(dateRange?.end ? startOfDay(dateRange.end) : null)
+    const [hover, setHover] = useState<Date | null>(null)
+    const [startTime, setStartTime] = useState(dateRange?.start ? hhmm(dateRange.start) : "00:00")
+    const [endTime, setEndTime] = useState(dateRange?.end ? hhmm(dateRange.end) : hhmm(new Date()))
+    // The right-hand month: the range's end month, or this month.
+    const [right, setRight] = useState(() => {
+        const anchor = dateRange?.end ?? new Date()
+        return new Date(anchor.getFullYear(), anchor.getMonth(), 1)
+    })
+    const left = addMonths(right, -1)
+    const atLatest = right.getFullYear() === today.getFullYear() && right.getMonth() === today.getMonth()
 
-    // Convert 24-hour to 12-hour format with AM/PM
-    const convertTo12Hour = useMemo(() => (date: Date | undefined) => {
-        if (!date) return { hour: 12, minute: 0, second: 0, period: 'AM' as const }
-        const hour24 = date.getHours()
-        const hour12 = hour24 % 12 || 12
-        const period = hour24 >= 12 ? 'PM' : 'AM'
-        return {
-            hour: hour12,
-            minute: date.getMinutes(),
-            second: date.getSeconds(),
-            period: period as 'AM' | 'PM'
-        }
-    }, [])
-
-    const initialStartTime = useMemo(() => convertTo12Hour(dateRange?.start), [dateRange?.start, convertTo12Hour])
-    const initialEndTime = useMemo(() => convertTo12Hour(dateRange?.end), [dateRange?.end, convertTo12Hour])
-
-    // Interactive state for user selections (initialized with computed values)
-    const [selectedRange, setSelectedRange] = useState<DateRange | undefined>(initialSelectedRange)
-    const [startTime, setStartTime] = useState(initialStartTime)
-    const [endTime, setEndTime] = useState(initialEndTime)
-
-    // Validation errors state
-    const [validationErrors, setValidationErrors] = useState<{
-        startTime?: string
-        endTime?: string
-        dateRange?: string
-    }>({})
-
-    // Sync state when initial values change (when props change)
-    useEffect(() => {
-        setSelectedRange(initialSelectedRange)
-        setStartTime(initialStartTime)
-        setEndTime(initialEndTime)
-    }, [initialSelectedRange, initialStartTime, initialEndTime])
-
-    // Clear validation errors when selectedRange changes
-    useEffect(() => {
-        setValidationErrors({})
-    }, [selectedRange])
-
-    // Convert 12-hour format back to 24-hour
-    const convertTo24Hour = useMemo(() => (timeObj: typeof startTime) => {
-        let hour24 = timeObj.hour
-        if (timeObj.period === 'PM' && hour24 !== 12) {
-            hour24 += 12
-        } else if (timeObj.period === 'AM' && hour24 === 12) {
-            hour24 = 0
-        }
-        return { hour: hour24, minute: timeObj.minute, second: timeObj.second }
-    }, [])
-
-    // Validation functions
-    const validateTimeObject = (timeObj: typeof startTime): string | null => {
-        try {
-            timeObjectSchema.parse(timeObj)
-            return null
-        } catch {
-            return "Invalid time format"
-        }
-    }
-
-    const validateDateTimeNotFuture = (date: Date | undefined, timeObj: typeof startTime, field: 'start' | 'end'): string | null => {
-        if (!date) return null
-        const isValid = validateDateTimeNotInFuture(date, timeObj)
-        return isValid ? null : `${field === 'start' ? 'Start' : 'End'} date and time cannot be in the future`
-    }
-
-    // Helpers for numeric 2-digit input handling similar to common date pickers
-    const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
-
-    const handleNumericKeyDown = (
-        e: React.KeyboardEvent<HTMLInputElement>,
-        current: number,
-        min: number,
-        max: number,
-        defaultWhenEmpty: number,
-        apply: (next: number) => void,
-    ) => {
-        const key = e.key
-
-        // Allow navigation keys
-        const allowed = [
-            'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Shift', 'Meta', 'Control'
-        ]
-        if (allowed.includes(key)) return
-
-        // Backspace behavior -> set to default (00 or 01)
-        if (key === 'Backspace') {
-            e.preventDefault()
-            apply(defaultWhenEmpty)
+    const pick = (day: Date) => {
+        if (!start || end) {
+            setStart(day)
+            setEnd(null)
             return
         }
-
-        // Only accept digits
-        if (!/^\d$/.test(key)) {
-            e.preventDefault()
-            return
-        }
-
-        e.preventDefault()
-        const digit = parseInt(key, 10)
-        const input = e.target as HTMLInputElement
-        const selStart = input.selectionStart ?? 0
-        const selEnd = input.selectionEnd ?? 0
-        const currentValue = input.value
-        const selectionLength = selEnd - selStart
-
-        let next: number
-        // Check if entire value is selected (replacing)
-        if (selectionLength === currentValue.length) {
-            // Replacing full value with a single digit
-            next = digit
-        } else if (selectionLength > 0) {
-            // Has partial selection, replace selection with digit
-            next = digit
+        if (day < start) {
+            setEnd(start)
+            setStart(day)
         } else {
-            // No selection - check if we should append or replace
-            const currentStr = currentValue.replace(/^0+/, '') || '0' // remove leading zeros, but keep '0' if empty
-
-            // Only append if:
-            // 1. We have exactly 1 significant digit (e.g., "01" -> "1", "03" -> "3")
-            // 2. The result of appending would be valid (within min-max range)
-            if (currentStr.length === 1) {
-                const appended = parseInt(currentStr + digit, 10)
-                // Check if appending would create a valid value
-                if (appended >= min && appended <= max) {
-                    // Append: "1" + "2" = "12"
-                    next = appended
-                } else {
-                    // Would exceed range, replace instead: "5" + "9" in hour field = "09" not "59"
-                    next = digit
-                }
-            } else {
-                // Already 2 digits or 0, replace with new single digit
-                next = digit
-            }
+            setEnd(day)
         }
-
-        next = clamp(next, min, max)
-        apply(next)
+        // Ending today defaults to now rather than an hour that hasn't come.
+        if (sameDay(day, today) && day >= start) setEndTime(hhmm(new Date()))
     }
 
-    // Helper to create time input props
-    const createTimeInputProps = (
-        field: 'hour' | 'minute' | 'second',
-        timeType: 'start' | 'end',
-        value: number,
-        min: number,
-        max: number,
-        defaultValue: number
-    ) => {
-        const time = timeType === 'start' ? startTime : endTime
-        const setTime = timeType === 'start' ? setStartTime : setEndTime
-        const dateField = timeType === 'start' ? selectedRange?.from : selectedRange?.to
-        const errorKey = timeType === 'start' ? 'startTime' : 'endTime'
+    const sMin = parseTime(startTime)
+    const eMin = parseTime(endTime)
+    const from = start && sMin !== null ? at(start, sMin) : null
+    const rawTo = end && eMin !== null ? at(end, eMin) : start && !end && eMin !== null ? at(start, eMin) : null
+    const now = new Date()
+    const to = rawTo && rawTo > now ? now : rawTo
+    const ordered = !!from && !!to && to.getTime() > from.getTime()
+    const valid = ordered && sMin !== null && eMin !== null
 
-        return {
-            type: "text" as const,
-            inputMode: "numeric" as const,
-            placeholder: field === 'hour' ? 'HH' : field === 'minute' ? 'MM' : 'SS',
-            maxLength: 2,
-            value: value.toString().padStart(2, '0'),
-            onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) =>
-                handleNumericKeyDown(
-                    e,
-                    value,
-                    min,
-                    max,
-                    defaultValue,
-                    (next) => {
-                        const newTime = { ...time, [field]: next }
-                        setTime(newTime)
-                        const timeError = validateTimeObject(newTime)
-                        const futureError = dateField ? validateDateTimeNotFuture(dateField, newTime, timeType) : null
-                        setValidationErrors(prev => ({ ...prev, [errorKey]: timeError || futureError || undefined }))
-                    }
-                ),
-            onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
-                const raw = e.target.value
-                if (raw.length > 2) return
-                if (raw === '') {
-                    const newTime = { ...time, [field]: defaultValue }
-                    setTime(newTime)
-                    const timeError = validateTimeObject(newTime)
-                    const futureError = dateField ? validateDateTimeNotFuture(dateField, newTime, timeType) : null
-                    setValidationErrors(prev => ({ ...prev, [errorKey]: timeError || futureError || undefined }))
-                    return
-                }
-                const parsed = parseInt(raw, 10)
-                if (Number.isNaN(parsed)) return
-                const clamped = Math.min(Math.max(parsed, min), max)
-                const newTime = { ...time, [field]: clamped }
-                setTime(newTime)
-                const timeError = validateTimeObject(newTime)
-                const futureError = dateField ? validateDateTimeNotFuture(dateField, newTime, timeType) : null
-                setValidationErrors(prev => ({ ...prev, [errorKey]: timeError || futureError || undefined }))
-            },
-            onFocus: (e: React.FocusEvent<HTMLInputElement>) => {
-                e.stopPropagation();
-                // Delay select to allow input to fully focus first
-                requestAnimationFrame(() => {
-                    e.target.select()
-                })
-            },
-            onClick: (e: React.MouseEvent<HTMLInputElement>) => e.stopPropagation(),
-            className: `text-center ${validationErrors[errorKey] ? 'border-danger-solid' : ''} w-auto max-w-12`
-        }
-    }
-
-    // Helper to create period select (AM/PM)
-    const CreatePeriodSelect = ({ timeType }: { timeType: 'start' | 'end' }) => {
-        const time = timeType === 'start' ? startTime : endTime
-        const setTime = timeType === 'start' ? setStartTime : setEndTime
-        const dateField = timeType === 'start' ? selectedRange?.from : selectedRange?.to
-        const errorKey = timeType === 'start' ? 'startTime' : 'endTime'
-
-        return (
-            <Select
-                value={time.period}
-                onValueChange={(value: 'AM' | 'PM') => {
-                    const newTime = { ...time, period: value }
-                    setTime(newTime)
-                    // Validate future date
-                    const futureError = dateField ? validateDateTimeNotFuture(dateField, newTime, timeType) : null
-                    setValidationErrors(prev => ({
-                        ...prev,
-                        [errorKey]: futureError || undefined
-                    }))
-                }}
-            >
-                <SelectTrigger className="w-auto border-brand-main-500">
-                    <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                    <SelectItem value="AM">AM</SelectItem>
-                    <SelectItem value="PM">PM</SelectItem>
-                </SelectContent>
-            </Select>
-        )
-    }
-
-    const handleApply = () => {
-        if (!selectedRange?.from || !selectedRange?.to) return
-
-        // Check for validation errors
-        const startTimeError = validateDateTimeNotFuture(selectedRange.from, startTime, 'start')
-        const endTimeError = validateDateTimeNotFuture(selectedRange.to, endTime, 'end')
-
-        if (startTimeError || endTimeError) {
-            setValidationErrors({
-                startTime: startTimeError || undefined,
-                endTime: endTimeError || undefined,
-                dateRange: undefined
-            })
-            return
-        }
-
-        // Convert 12-hour times to 24-hour and merge with dates
-        const start24 = convertTo24Hour(startTime)
-        const end24 = convertTo24Hour(endTime)
-
-        const startDate = new Date(selectedRange.from)
-        startDate.setHours(start24.hour, start24.minute, start24.second, 0)
-
-        const endDate = new Date(selectedRange.to)
-        endDate.setHours(end24.hour, end24.minute, end24.second, 0)
-
-        onDateRangeChange({ start: startDate, end: endDate })
+    const apply = () => {
+        if (!valid || !from || !rawTo) return
+        const now = new Date()
+        const end = keep(rawTo > now ? now : rawTo, dateRange?.end)
+        onDateRangeChange({ start: keep(from, dateRange?.start), end })
         onOpenChange(false)
     }
 
-    return (
-        <div
-            className="flex flex-col gap-4"
-            onClick={(e) => e.stopPropagation()}
-            onMouseDown={(e) => e.stopPropagation()}
-        >
-            <div className="px-4">
-                <Calendar
-                    mode="range"
-                    selected={selectedRange}
-                    captionLayout="label"
-                    onSelect={setSelectedRange}
-                    numberOfMonths={1}
-                    showOutsideDays={true}
-                    fixedWeeks
-                    disabled={(date) => date > new Date()}
-                />
-            </div>
-            <div className="border-t border-brand-main-600 px-4 pt-4">
-                <div className="flex flex-col gap-3">
-                    {/* Start Time */}
-                    <div className="flex flex-col gap-2">
-                        <Label className="text-xs font-semibold">Start Time</Label>
-                        <div className="flex items-center gap-2">
-                            <Input {...createTimeInputProps('hour', 'start', startTime.hour, 0, 12, 0)} />
-                            <span className="text-sm">:</span>
-                            <Input {...createTimeInputProps('minute', 'start', startTime.minute, 0, 59, 0)} />
-                            <span className="text-sm">:</span>
-                            <Input {...createTimeInputProps('second', 'start', startTime.second, 0, 59, 0)} />
-                            <CreatePeriodSelect timeType="start" />
-                        </div>
-                        {validationErrors.startTime && (
-                            <p className="text-xs text-danger mt-1">{validationErrors.startTime}</p>
-                        )}
-                    </div>
+    const note = !start
+        ? "Pick a start day, then an end day"
+        : sMin === null || eMin === null
+          ? "Times are 24-hour, like 09:30"
+          : !ordered
+            ? "The end must be after the start"
+            : `${duration(to!.getTime() - from!.getTime())}${rawTo && rawTo > now ? " · ends now" : ""}`
 
-                    {/* End Time */}
-                    <div className="flex flex-col gap-2">
-                        <Label className="text-xs font-semibold">End Time</Label>
-                        <div className="flex items-center gap-2">
-                            <Input {...createTimeInputProps('hour', 'end', endTime.hour, 0, 12, 1)} />
-                            <span className="text-sm">:</span>
-                            <Input {...createTimeInputProps('minute', 'end', endTime.minute, 0, 59, 0)} />
-                            <span className="text-sm">:</span>
-                            <Input {...createTimeInputProps('second', 'end', endTime.second, 0, 59, 0)} />
-                            <CreatePeriodSelect timeType="end" />
-                        </div>
-                        {validationErrors.endTime && (
-                            <p className="text-xs text-danger mt-1">{validationErrors.endTime}</p>
-                        )}
-                    </div>
-                </div>
-            </div>
-            <div className="px-4 pb-4">
-                <Button
-                    onClick={handleApply}
-                    disabled={!selectedRange?.from || !selectedRange?.to}
-                    className="w-full"
+    return (
+        <div className="flex max-w-[calc(100vw-2rem)] flex-row overflow-x-auto">
+            {presets && presets.length > 0 && (
+                <div
+                    role="group"
+                    aria-label="Quick ranges"
+                    className="flex w-[184px] shrink-0 flex-col gap-px border-r border-[var(--es-edge)] p-2"
                 >
-                    Apply Range
-                </Button>
+                    {presets.map((p) => (
+                        <button
+                            key={p.label}
+                            type="button"
+                            aria-pressed={!!p.active}
+                            onClick={p.onSelect}
+                            className={cn(
+                                "flex h-8 items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13.5px] transition-colors",
+                                p.active
+                                    ? "bg-[var(--es-press)] text-brand-main-50"
+                                    : "text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50",
+                            )}
+                        >
+                            {p.label}
+                            {p.active && <Check className="size-3.5" />}
+                        </button>
+                    ))}
+                </div>
+            )}
+            <div className="flex min-w-0 flex-col">
+                <div className="flex flex-row gap-7 px-5 pt-4 pb-1.5">
+                    <Month
+                        month={left}
+                        start={start}
+                        end={end}
+                        hover={hover}
+                        today={today}
+                        onPick={pick}
+                        onHover={setHover}
+                        onPrev={() => setRight(addMonths(right, -1))}
+                    />
+                    <Month
+                        month={right}
+                        start={start}
+                        end={end}
+                        hover={hover}
+                        today={today}
+                        onPick={pick}
+                        onHover={setHover}
+                        onNext={atLatest ? undefined : () => setRight(addMonths(right, 1))}
+                    />
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5 px-5 pt-2.5 pb-3.5 text-[12.5px] text-brand-main-400">
+                    <span>From</span>
+                    <TimeField label="Start" day={start} value={startTime} onChange={setStartTime} invalid={sMin === null} />
+                    <span aria-hidden className="text-brand-main-450">→</span>
+                    <span>to</span>
+                    <TimeField
+                        label="End"
+                        day={end ?? start}
+                        value={endTime}
+                        onChange={setEndTime}
+                        invalid={eMin === null || (!!from && !!to && !ordered)}
+                    />
+                </div>
+                <div className="flex items-center gap-2 border-t border-[var(--es-edge)] py-2.5 pr-3 pl-5 text-[12.5px] text-brand-main-450">
+                    <span className="min-w-0 truncate">
+                        Local time, {gmtOffset()} · {note}
+                    </span>
+                    <span className="flex-1" />
+                    <Button type="button" variant="transparent" size="sm" onClick={() => onOpenChange(false)}>
+                        Cancel
+                    </Button>
+                    <Button type="button" size="sm" onClick={apply} disabled={!valid}>
+                        Apply
+                    </Button>
+                </div>
             </div>
         </div>
     )
 }
+

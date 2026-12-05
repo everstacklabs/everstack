@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/jmoiron/sqlx"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -62,6 +63,12 @@ func (e Entitlements) Limit(t UsageType) (limit int64, ok bool) {
 // points that need it (entitlement resolution, licence middleware) run on
 // contexts that may not descend from the one the startup flag was set on.
 var managedGateway atomic.Bool
+
+// SetManagedGateway marks this process as a managed (multi-tenant) gateway.
+func SetManagedGateway(v bool) {
+	managedGateway.Store(v)
+	entryaccess.SetManagedGateway(v)
+}
 
 // ManagedGateway reports whether this process serves other people's tenants.
 func ManagedGateway() bool { return managedGateway.Load() }

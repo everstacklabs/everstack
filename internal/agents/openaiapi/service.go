@@ -18,6 +18,7 @@ import (
 	upstreampkg "github.com/everstacklabs/everstack/internal/agents/openaiapi/upstream"
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/google/uuid"
 )
 
@@ -323,18 +324,18 @@ func (s *Service) CreateConnection(ctx context.Context, o Ownership, r CreateCon
 		}
 		allowed = append([]string(nil), r.AllowedModels...)
 	}
-	secret, err := s.encryptSecret(ConnectionSecret{APIKey: r.APIKey})
+	c := Connection{ID: uuid.NewString(), Name: strings.TrimSpace(r.Name), Provider: Provider, ProjectID: strings.TrimSpace(r.ProjectID), OpenAIOrganization: strings.TrimSpace(r.OrganizationID), OpenAIPrincipal: strings.TrimSpace(r.PrincipalID), AllowedModels: allowed}
+	secret, err := s.encryptSecret(o, c.ID, "credential_ref", ConnectionSecret{APIKey: r.APIKey})
 	if err != nil {
 		return nil, err
 	}
 	executor := ""
 	if r.ExecutorKey != "" {
-		executor, err = s.encryptSecret(ConnectionSecret{ExecutorKey: r.ExecutorKey})
+		executor, err = s.encryptSecret(o, c.ID, "executor_credential_ref", ConnectionSecret{ExecutorKey: r.ExecutorKey})
 		if err != nil {
 			return nil, err
 		}
 	}
-	c := Connection{ID: uuid.NewString(), Name: strings.TrimSpace(r.Name), Provider: Provider, ProjectID: strings.TrimSpace(r.ProjectID), OpenAIOrganization: strings.TrimSpace(r.OrganizationID), OpenAIPrincipal: strings.TrimSpace(r.PrincipalID), AllowedModels: allowed}
 	created, err := s.store.CreateConnection(ctx, o, c, secret, executor)
 	if err != nil {
 		return nil, err
@@ -370,6 +371,16 @@ func (s *Service) UpdateConnection(ctx context.Context, o Ownership, id string, 
 	if err := authorize(o, "connection:write"); err != nil {
 		return nil, err
 	}
+	for attempt := 0; attempt < 3; attempt++ {
+		updated, err := s.updateConnection(ctx, o, id, r)
+		if !errors.Is(err, ErrConnectionChanged) {
+			return updated, err
+		}
+	}
+	return nil, ErrConnectionChanged
+}
+
+func (s *Service) updateConnection(ctx context.Context, o Ownership, id string, r UpdateConnectionRequest) (*Connection, error) {
 	c, err := s.store.GetConnection(ctx, o, id)
 	if err != nil {
 		return nil, err
@@ -402,7 +413,7 @@ func (s *Service) UpdateConnection(ctx context.Context, o Ownership, id string, 
 		if strings.TrimSpace(*r.APIKey) == "" {
 			return nil, ErrInvalid
 		}
-		app, err = s.encryptSecret(ConnectionSecret{APIKey: *r.APIKey})
+		app, err = s.encryptSecret(o, c.ID, "credential_ref", ConnectionSecret{APIKey: *r.APIKey})
 		if err != nil {
 			return nil, err
 		}
@@ -411,18 +422,18 @@ func (s *Service) UpdateConnection(ctx context.Context, o Ownership, id string, 
 		if *r.ExecutorKey == "" {
 			executorRef = ""
 		} else {
-			executorRef, err = s.encryptSecret(ConnectionSecret{ExecutorKey: *r.ExecutorKey})
+			executorRef, err = s.encryptSecret(o, c.ID, "executor_credential_ref", ConnectionSecret{ExecutorKey: *r.ExecutorKey})
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
-	appCheck, appCheckErr := s.decryptSecret(app)
+	appCheck, appCheckErr := s.decryptSecret(o, c.ID, "credential_ref", app)
 	if appCheckErr != nil {
 		return nil, appCheckErr
 	}
 	if executorRef != "" {
-		executorCheck, executorCheckErr := s.decryptSecret(executorRef)
+		executorCheck, executorCheckErr := s.decryptSecret(o, c.ID, "executor_credential_ref", executorRef)
 		if executorCheckErr != nil {
 			return nil, executorCheckErr
 		}
@@ -430,7 +441,14 @@ func (s *Service) UpdateConnection(ctx context.Context, o Ownership, id string, 
 			return nil, fmt.Errorf("executor credential must differ from application credential: %w", ErrInvalid)
 		}
 	}
-	updated, err := s.store.UpdateConnection(ctx, o, *c, app, executorRef)
+	var appUpdate, executorUpdate *string
+	if r.APIKey != nil {
+		appUpdate = &app
+	}
+	if r.ExecutorKey != nil {
+		executorUpdate = &executorRef
+	}
+	updated, err := s.store.UpdateConnection(ctx, o, *c, appUpdate, executorUpdate)
 	if err != nil {
 		return nil, err
 	}
@@ -556,7 +574,7 @@ func (s *Service) CreateSession(ctx context.Context, o Ownership, r CreateSessio
 			_ = s.store.UpdateSessionState(ctx, o, intent.ID, "failed", "failed", "executor credential is not configured")
 			return nil, ErrUnavailable
 		}
-		executorSecret, decryptErr := s.decryptSecret(c.executorRef)
+		executorSecret, decryptErr := s.decryptSecret(o, c.ID, "executor_credential_ref", c.executorRef)
 		if decryptErr != nil {
 			return nil, decryptErr
 		}
@@ -674,23 +692,37 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	if err != nil {
 		return nil, err
 	}
-	owned, newlyOwned, ownershipErr := s.acquireSessionOwnership(ctx, o, id)
+	// Reject unusable credentials before acquiring a renewing lease, so a
+	// corrected connection can be reconciled immediately on the next read.
+	needsEnvironment := x.Environment.Type == "self_hosted" && x.SandboxID != "" && s.environments != nil
+	var executorSecret ConnectionSecret
+	validateCredentials := func() error {
+		if !needsEnvironment {
+			return nil
+		}
+		c, applicationSecret, credentialErr := s.connectionSecret(ctx, o, x.ConnectionID)
+		if credentialErr != nil || c.executorRef == "" {
+			if credentialErr == nil {
+				credentialErr = ErrUnavailable
+			}
+			return credentialErr
+		}
+		var decryptErr error
+		executorSecret, decryptErr = s.decryptSecret(o, c.ID, "executor_credential_ref", c.executorRef)
+		if decryptErr != nil {
+			return decryptErr
+		}
+		if strings.TrimSpace(executorSecret.ExecutorKey) == strings.TrimSpace(applicationSecret.APIKey) {
+			return fmt.Errorf("executor credential must differ from application credential: %w", ErrInvalid)
+		}
+		return nil
+	}
+	owned, newlyOwned, ownershipErr := s.acquireSessionOwnershipWithValidation(ctx, o, id, validateCredentials)
 	if ownershipErr != nil {
 		return nil, ownershipErr
 	}
 	if owned {
-		if newlyOwned && x.Environment.Type == "self_hosted" && x.SandboxID != "" && s.environments != nil {
-			c, _, credentialErr := s.connectionSecret(ctx, o, x.ConnectionID)
-			if credentialErr != nil || c.executorRef == "" {
-				if credentialErr == nil {
-					credentialErr = ErrUnavailable
-				}
-				return nil, credentialErr
-			}
-			executorSecret, decryptErr := s.decryptSecret(c.executorRef)
-			if decryptErr != nil {
-				return nil, decryptErr
-			}
+		if newlyOwned && needsEnvironment {
 			if _, reconcileErr := s.environments.Reconcile(ownedContext(ctx, o), EnvironmentReconcileRequest{Ownership: o, LocalSessionID: id, UpstreamEnvironmentID: x.UpstreamEnvironmentID, SandboxID: x.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: x.Readiness, Lifetime: s.sessionOwnershipContext(id), FenceStartupTimeout: s.environmentTimeoutFence(o, id)}); reconcileErr != nil {
 				return nil, reconcileErr
 			}
@@ -930,7 +962,7 @@ func (s *Service) connectionSecret(ctx context.Context, o Ownership, id string) 
 	if err != nil {
 		return nil, ConnectionSecret{}, err
 	}
-	secret, err := s.decryptSecret(c.credentialRef)
+	secret, err := s.decryptSecret(o, c.ID, "credential_ref", c.credentialRef)
 	secret.ProjectID = c.ProjectID
 	secret.OrganizationID = c.OpenAIOrganization
 	return c, secret, err
@@ -943,12 +975,12 @@ func (s *Service) sessionSecret(ctx context.Context, o Ownership, id string) (*S
 	_, secret, err := s.connectionSecret(ctx, o, x.ConnectionID)
 	return x, secret, err
 }
-func (s *Service) encryptSecret(v ConnectionSecret) (string, error) {
+func (s *Service) encryptSecret(o Ownership, id, field string, v ConnectionSecret) (string, error) {
 	b, _ := json.Marshal(v)
-	return s.cipher.Encrypt(string(b))
+	return s.cipher.EncryptFor(encryption.Reference(o.OrganizationID, o.InstanceID), encryption.Reference("openai_agent_connections", id, field), string(b))
 }
-func (s *Service) decryptSecret(v string) (ConnectionSecret, error) {
-	plain, err := s.cipher.Decrypt(v)
+func (s *Service) decryptSecret(o Ownership, id, field, v string) (ConnectionSecret, error) {
+	plain, err := s.cipher.DecryptFor(encryption.Reference(o.OrganizationID, o.InstanceID), encryption.Reference("openai_agent_connections", id, field), v)
 	if err != nil {
 		return ConnectionSecret{}, err
 	}
@@ -1027,7 +1059,7 @@ func (s *Service) StartRecovery(ctx context.Context) error {
 				_ = s.store.UpdateSessionState(ctx, r.Ownership, r.Session.ID, "recovery_pending", "failed", sanitizeError(credentialErr.Error()))
 				continue
 			}
-			executorSecret, decryptErr := s.decryptSecret(c.executorRef)
+			executorSecret, decryptErr := s.decryptSecret(r.Ownership, c.ID, "executor_credential_ref", c.executorRef)
 			if decryptErr != nil {
 				_ = s.store.UpdateSessionState(ctx, r.Ownership, r.Session.ID, "recovery_pending", "failed", sanitizeError(decryptErr.Error()))
 				continue

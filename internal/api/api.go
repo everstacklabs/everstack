@@ -14,9 +14,6 @@ import (
 
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
-	"github.com/gorilla/mux"
-	"github.com/jmoiron/sqlx"
-
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
@@ -29,6 +26,7 @@ import (
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	"github.com/everstacklabs/everstack/internal/enterprise"
@@ -37,8 +35,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/gorilla/mux"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/jmoiron/sqlx"
 	"google.golang.org/grpc"
 )
 
@@ -162,6 +163,12 @@ func NewAPI(
 		// For self-hosted: use DB-backed session validation so session cookies work behind reverse proxies
 		if db, ok := ctx.Value(contextkeys.PrimaryDB).(*sqlx.DB); ok && db != nil {
 			interceptor := httpmw.NewAPIKeyInterceptorWithSessionDB(false, db)
+			// The explicitly opened platform pool owns Controls; PrimaryDB owns
+			// gateway-local sessions and must not authorize cloud Controls.
+			platformDB, configured := entryaccess.AuthorizationDBFromContext(ctx)
+			if configured || enterprise.ManagedGateway() {
+				interceptor.SetEntryAuthorizationDB(platformDB)
+			}
 			handler = interceptor.WithAPIKeyValidation(handler)
 		} else {
 			handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key
@@ -359,6 +366,7 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 	} else {
 		interceptors = append(interceptors,
 			middleware.NewAPIKeyInterceptor(false), // require API key; adds correlation id and headers per Connect docs
+			retention.Interceptor{},
 			middleware.CallDurationHandler(),
 			middleware.ActivityInterceptor(),
 			middleware.LLMActivityInterceptor(),
@@ -518,13 +526,14 @@ func (a *API) healthHandler() http.Handler {
 	handler.HandleFunc("/health/dependencies", a.handleDependencyHealth)
 	// handler.Handle("/metrics", metricsExporter())
 
-	// Add rate limit monitoring endpoints
-	handler.HandleFunc("/ratelimit/status", handlers.RateLimitStatusHandler)
-	handler.HandleFunc("/ratelimit/subscribe", handlers.RateLimitSubscribeHandler)
-
-	// Add provider health endpoints
-	handler.HandleFunc("/health/providers", handlers.ProviderHealthHandler)
-	handler.HandleFunc("/health/providers/", handlers.ProviderHealthByNameHandler)
+	// Rate limit and provider health state is process-wide: on a shared
+	// gateway it mixes every tenant's key ids, quotas and raw upstream error
+	// text. These are operator views, so they need a signed-in organization
+	// owner or admin. The liveness and readiness endpoints above stay open.
+	handler.HandleFunc("/ratelimit/status", requireOrgAdmin(handlers.RateLimitStatusHandler))
+	handler.HandleFunc("/ratelimit/subscribe", requireOrgAdmin(handlers.RateLimitSubscribeHandler))
+	handler.HandleFunc("/health/providers", requireOrgAdmin(handlers.ProviderHealthHandler))
+	handler.HandleFunc("/health/providers/", requireOrgAdmin(handlers.ProviderHealthByNameHandler))
 
 	return handler
 }
@@ -623,7 +632,11 @@ func jsonCompatForConnectPaths(next http.Handler, gw http.Handler) http.Handler 
 			switch r.URL.Path {
 			case gatewayconnect.GatewayServiceChatCompletionProcedure:
 				mapped = "/v1/chat/completions"
-				r = transformChatCompletionRequest(r)
+				var reject string
+				if r, reject = transformChatCompletionRequestChecked(r); reject != "" {
+					writeInvalidArgument(w, reject)
+					return
+				}
 			case gatewayconnect.GatewayServiceEmbeddingsProcedure:
 				mapped = "/v1/embeddings"
 				r = transformEmbeddingsRequest(r)
@@ -647,7 +660,11 @@ func withOpenAICompatTransform(next http.Handler) http.Handler {
 		if r.Method == http.MethodPost && strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
 			switch r.URL.Path {
 			case "/v1/chat/completions":
-				r = transformChatCompletionRequest(r)
+				var reject string
+				if r, reject = transformChatCompletionRequestChecked(r); reject != "" {
+					writeInvalidArgument(w, reject)
+					return
+				}
 			case "/v1/embeddings":
 				r = transformEmbeddingsRequest(r)
 			case "/v1/responses":
@@ -786,6 +803,15 @@ func isV1OpenAIPath(r *http.Request) bool {
 		p == "/v1/embeddings" && r.Method == http.MethodPost,
 		p == "/v1/models" && r.Method == http.MethodGet,
 		p == "/v1/responses", strings.HasPrefix(p, "/v1/responses/"):
+		return true
+	case r.Method == http.MethodPost && (p == "/v1/images/generations" ||
+		p == "/v1/moderations" ||
+		p == "/v1/rerank"):
+		// JSON-bodied inference routes. Their answers pass through
+		// serveOpenAICompat unreshaped (errors still become the OpenAI
+		// envelope). Image edits and variations (multipart in OpenAI) and the
+		// audio routes (multipart uploads, binary speech) are not listed: the
+		// native routes cannot serve an OpenAI SDK's request or response.
 		return true
 	}
 	return false
@@ -1252,8 +1278,36 @@ func parseCreatedUnix(raw json.RawMessage) int64 {
 // to the proto format expected by grpc-gateway. The main transformation is converting
 // messages.content from a simple string to an array of ContentPart objects.
 func transformChatCompletionRequest(r *http.Request) *http.Request {
+	r, _ = transformChatCompletionRequestChecked(r)
+	return r
+}
+
+// writeInvalidArgument answers in the grpc-gateway error shape (gRPC code 3,
+// HTTP 400), which serveOpenAICompat reshapes into the OpenAI error envelope.
+func writeInvalidArgument(w http.ResponseWriter, message string) {
+	body, _ := json.Marshal(map[string]interface{}{"code": 3, "message": message, "details": []interface{}{}})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = w.Write(body)
+}
+
+// chatRequestRejection reports why a decoded OpenAI chat request cannot be
+// served faithfully, or "" when it can. The gateway returns exactly one
+// choice per request (no adapter forwards n), so n > 1 is refused instead of
+// silently answering with a single choice.
+func chatRequestRejection(reqData map[string]interface{}) string {
+	if n, ok := reqData["n"].(float64); ok && n > 1 {
+		return "n > 1 is not supported: the gateway returns one choice per request; send separate requests instead"
+	}
+	return ""
+}
+
+// transformChatCompletionRequestChecked is transformChatCompletionRequest
+// plus a rejection message ("" when the request is acceptable). On a
+// rejection the request body is restored unchanged.
+func transformChatCompletionRequestChecked(r *http.Request) (*http.Request, string) {
 	if r.Body == nil {
-		return r
+		return r, ""
 	}
 
 	// Read the body
@@ -1262,7 +1316,7 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 	if err != nil {
 		// Restore original body and return
 		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		return r
+		return r, ""
 	}
 
 	// Parse JSON
@@ -1270,10 +1324,20 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 	if err := json.Unmarshal(bodyBytes, &reqData); err != nil {
 		// Not valid JSON, restore and return
 		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		return r
+		return r, ""
+	}
+	if reject := chatRequestRejection(reqData); reject != "" {
+		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		return r, reject
 	}
 
 	modified := false
+	// n of 1 is the only count the gateway serves, and newer OpenAI models
+	// reject an explicit n even when it is 1, so it is dropped here.
+	if _, ok := reqData["n"]; ok {
+		delete(reqData, "n")
+		modified = true
+	}
 
 	// Transform messages: convert string content to array of ContentPart objects
 	if messages, ok := reqData["messages"].([]interface{}); ok {
@@ -1322,6 +1386,9 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 					if partMap, ok := part.(map[string]interface{}); ok {
 						if image, ok := partMap["image_url"].(map[string]interface{}); ok {
 							partMap["image_url"] = image["url"]
+							if detail, ok := image["detail"].(string); ok && detail != "" {
+								partMap["image_detail"] = detail
+							}
 							modified = true
 						}
 						// If it's a simple text part with just "text" key, normalize it
@@ -1383,6 +1450,12 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 		"reasoning_effort",
 		"reasoning_budget_tokens",
 		"reasoning_enabled",
+		"top_k",
+		"seed",
+		"verbosity",
+		"logprobs",
+		"top_logprobs",
+		"logit_bias",
 	} {
 		value, exists := reqData[key]
 		if !exists {
@@ -1425,7 +1498,7 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 	// Restore body with possibly modified content
 	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 	r.ContentLength = int64(len(bodyBytes))
-	return r
+	return r, ""
 }
 
 // mapRoleToProtoEnum converts OpenAI role strings to proto enum format
@@ -1439,7 +1512,8 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 //   - an OpenAI role name (user, assistant, system, developer; developer is a
 //     system message): its proto enum name;
 //   - content as a string: one text part;
-//   - input_text and output_text parts: text parts.
+//   - input_text and output_text parts: text parts;
+//   - a function tool with its name on the tool itself: the nested form.
 //
 // Anything already in proto shape, and every other input item, is left as
 // it is. instructions is a plain string field and needs nothing.
@@ -1477,6 +1551,13 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 			}
 		}
 	}
+	if tools, ok := reqData["tools"].([]interface{}); ok {
+		for _, raw := range tools {
+			if tool, ok := raw.(map[string]interface{}); ok && normalizeResponsesTool(tool) {
+				modified = true
+			}
+		}
+	}
 	if !modified {
 		return restore(bodyBytes)
 	}
@@ -1485,6 +1566,34 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 		return restore(bodyBytes)
 	}
 	return restore(out)
+}
+
+// normalizeResponsesTool rewrites one OpenAI Responses function tool in
+// place into the proto shape and reports whether it changed anything. The
+// Responses API puts name, description, parameters and strict on the tool
+// itself; the proto (like Chat Completions) nests them under "function". A
+// tool that already has a function block, or is not a function, is left alone.
+func normalizeResponsesTool(tool map[string]interface{}) bool {
+	if typ, _ := tool["type"].(string); typ != "function" {
+		return false
+	}
+	if _, nested := tool["function"]; nested {
+		return false
+	}
+	if _, named := tool["name"].(string); !named {
+		return false
+	}
+	fn := map[string]interface{}{}
+	for _, key := range []string{"name", "description", "parameters", "strict"} {
+		if v, ok := tool[key]; ok {
+			if v != nil {
+				fn[key] = v
+			}
+			delete(tool, key)
+		}
+	}
+	tool["function"] = fn
+	return true
 }
 
 // normalizeResponsesInputItem rewrites one OpenAI input message in place
@@ -1536,7 +1645,10 @@ func normalizeResponsesInputItem(item map[string]interface{}) bool {
 
 func mapRoleToProtoEnum(role string) string {
 	switch strings.ToLower(role) {
-	case "system":
+	case "system", "developer":
+		// developer is OpenAI's successor to system ("with o1 models and
+		// newer, developer messages replace the previous system messages"),
+		// so it carries system-level priority to every provider.
 		return "ROLE_SYSTEM"
 	case "user":
 		return "ROLE_USER"
@@ -1701,3 +1813,16 @@ func writeSpendLimitError(w http.ResponseWriter, reason string) {
 // 	}
 // 	return exporter
 // }
+
+// requireOrgAdmin admits only a verified organization owner or admin.
+func requireOrgAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !contextkeys.IsVerifiedOrgAdmin(r.Context()) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"authentication required"}`))
+			return
+		}
+		next(w, r)
+	}
+}

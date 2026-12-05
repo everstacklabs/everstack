@@ -2,7 +2,7 @@
 
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { capitalize } from '@everstack/utils/functions/capitalize'
-import { getProviderName } from './extract-provider-name'
+import { getProviderName, getSpanModelName, providerDisplayName } from './extract-provider-name'
 import {
   getAttr,
   categoryFromObservationType,
@@ -81,6 +81,14 @@ const mappings: Record<string, string> = {
   'provider.perplexity.chat': 'Perplexity API Call',
   'provider.cerebras.chat': 'Cerebras API Call',
   'provider.nvidia-nim.chat': 'NVIDIA NIM API Call',
+  'provider.deepinfra.chat': 'DeepInfra API Call',
+  'provider.novita.chat': 'Novita AI API Call',
+  'provider.nebius.chat': 'Nebius API Call',
+  'provider.baseten.chat': 'Baseten API Call',
+  'provider.sambanova.chat': 'SambaNova API Call',
+  'provider.chutes.chat': 'Chutes API Call',
+  'provider.meta.chat': 'Meta API Call',
+  'provider.tencent.chat': 'Tencent TokenHub API Call',
 
   // Function execution
   'function.execution': 'Function Execution',
@@ -134,7 +142,7 @@ export function getSpanDisplayName(spanName: string): string {
   // Pattern matching for provider calls
   if (spanName.startsWith('provider.')) {
     const provider = spanName.split('.')[1]
-    return `${capitalize(provider)} API Call`
+    return `${providerDisplayName(provider)} API Call`
   }
 
   // Pattern matching for gateway operations
@@ -217,8 +225,7 @@ export function getSpanDisplayConfig(span: Span): SpanDisplayConfig {
 
   // Provider API calls (GENERATION/LLM type or provider.* spans)
   if (obsType === 'GENERATION' || obsType === 'LLM' || spanName.startsWith('provider.')) {
-    const model =
-      getAttr(span, 'llm.response.model') || getAttr(span, 'llm.request.model')
+    const model = getSpanModelName(span)
     let title = getSpanDisplayName(spanName)
     if (stepNumber) {
       title = `${title} (Step ${stepNumber})`

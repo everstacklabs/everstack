@@ -7,12 +7,12 @@ from everstack import Everstack, AsyncEverstack
 
 class TestClientInit:
     def test_creates_with_api_key(self):
-        client = Everstack(api_key="pk_test")
+        client = Everstack(api_key="pk_test", base_url="http://test")
         assert client._api_key == "pk_test"
         client.close()
 
     def test_default_resources_exist(self):
-        client = Everstack(api_key="pk_test")
+        client = Everstack(api_key="pk_test", base_url="http://test")
         assert client.chat is not None
         assert client.embeddings is not None
         assert client.models is not None
@@ -28,7 +28,7 @@ class TestClientInit:
         client.close()
 
     def test_context_manager(self):
-        with Everstack(api_key="pk_test") as client:
+        with Everstack(api_key="pk_test", base_url="http://test") as client:
             assert client._api_key == "pk_test"
 
     def test_custom_base_url(self):
@@ -39,11 +39,11 @@ class TestClientInit:
 
 class TestAsyncClientInit:
     def test_creates_with_api_key(self):
-        client = AsyncEverstack(api_key="pk_test")
+        client = AsyncEverstack(api_key="pk_test", base_url="http://test")
         assert client._api_key == "pk_test"
 
     def test_default_resources_exist(self):
-        client = AsyncEverstack(api_key="pk_test")
+        client = AsyncEverstack(api_key="pk_test", base_url="http://test")
         assert client.chat is not None
         assert client.embeddings is not None
         assert client.models is not None

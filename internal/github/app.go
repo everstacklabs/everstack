@@ -25,6 +25,10 @@ type App struct {
 	privateKey    *rsa.PrivateKey
 	webhookSecret string
 	httpClient    *http.Client
+	// apiBase is the REST API root, https://api.github.com unless
+	// EVS_GITHUB_API_URL overrides it (a fake GitHub in tests and
+	// previews).
+	apiBase string
 
 	// Installation token cache: installationID → cached token
 	tokenMu    sync.RWMutex
@@ -89,8 +93,12 @@ func NewApp(appID int64, privateKeyPEM, webhookSecret string) (*App, error) {
 			Transport: telemetry.NewIntegrationRoundTripper(nil, "github"),
 		},
 		tokenCache: make(map[int64]*cachedToken),
+		apiBase:    apiBaseFromEnv(),
 	}, nil
 }
+
+// AppID is the GitHub App id this client authenticates as.
+func (a *App) AppID() int64 { return a.appID }
 
 // WebhookSecret returns the configured webhook secret for HMAC verification.
 func (a *App) WebhookSecret() string {
@@ -129,7 +137,7 @@ func (a *App) GetInstallationToken(ctx context.Context, installationID int64) (s
 		return "", fmt.Errorf("github: failed to generate JWT: %w", err)
 	}
 
-	url := fmt.Sprintf("https://api.github.com/app/installations/%d/access_tokens", installationID)
+	url := fmt.Sprintf("%s/app/installations/%d/access_tokens", a.apiBase, installationID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("github: failed to create token request: %w", err)
@@ -193,7 +201,7 @@ func (a *App) ListRepositories(ctx context.Context, installationID int64, page, 
 		page = 1
 	}
 
-	url := fmt.Sprintf("https://api.github.com/installation/repositories?page=%d&per_page=%d", page, perPage)
+	url := fmt.Sprintf("%s/installation/repositories?page=%d&per_page=%d", a.apiBase, page, perPage)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -250,7 +258,7 @@ func (a *App) ListBranches(ctx context.Context, installationID int64, owner, rep
 		page = 1
 	}
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/branches?page=%d&per_page=%d", owner, repo, page, perPage)
+	url := fmt.Sprintf("%s/repos/%s/%s/branches?page=%d&per_page=%d", a.apiBase, owner, repo, page, perPage)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -286,7 +294,7 @@ func (a *App) GetRepository(ctx context.Context, installationID int64, owner, re
 		return nil, err
 	}
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s", owner, repo)
+	url := fmt.Sprintf("%s/repos/%s/%s", a.apiBase, owner, repo)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -325,7 +333,7 @@ func (a *App) GetBranch(ctx context.Context, installationID int64, owner, repo, 
 		return nil, err
 	}
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/branches/%s", owner, repo, branch)
+	url := fmt.Sprintf("%s/repos/%s/%s/branches/%s", a.apiBase, owner, repo, branch)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -374,7 +382,7 @@ func (a *App) ListTree(ctx context.Context, installationID int64, owner, repo, r
 		return nil, err
 	}
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1", owner, repo, ref)
+	url := fmt.Sprintf("%s/repos/%s/%s/git/trees/%s?recursive=1", a.apiBase, owner, repo, ref)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -415,7 +423,7 @@ func (a *App) GetFileContent(ctx context.Context, installationID int64, owner, r
 		return "", err
 	}
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s?ref=%s", owner, repo, path, ref)
+	url := fmt.Sprintf("%s/repos/%s/%s/contents/%s?ref=%s", a.apiBase, owner, repo, path, ref)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

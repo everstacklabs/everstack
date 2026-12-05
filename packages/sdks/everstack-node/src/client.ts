@@ -6,7 +6,7 @@
  *
  * @example
  * ```typescript
- * import Everstack from '@everstack/everstack';
+ * import Everstack from '@everstack/node';
  *
  * // Option 1: Synchronous constructor (uses full catalog types)
  * const client = new Everstack({ apiKey: 'pk_...' });
@@ -30,7 +30,6 @@ import {
   EvalService,
 } from "@everstack/proto/everstack/datasets/v1/datasets_service_pb.js";
 import { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
-import { ScoreService } from "@everstack/proto/everstack/scores/v1/service_pb.js";
 import { ObservabilityService } from "@everstack/proto/everstack/traces/v1/observability_service_pb.js";
 import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
 
@@ -54,20 +53,31 @@ import { Scores } from "./resources/scores.js";
 import { Traces, type CaptureOptions } from "./resources/traces.js";
 import { createTransport, type RuntimeKind, type TransportOptions } from "./transport.js";
 import type { AllModels } from "./generated/models.js";
-import { EVERSTACK_GATEWAY_URL } from "./compat.js";
+import { resolveApiKey, resolveBaseUrl } from "./env.js";
 
 /**
  * Options for creating a Everstack client
  */
 export interface EverstackOptions {
-  /** Everstack API key. OpenAI Agents may instead use accessToken. */
+  /**
+   * Everstack API key. Defaults to the EVERSTACK_API_KEY environment variable.
+   * OpenAI Agents may instead use accessToken.
+   */
   apiKey?: string;
 
   /** User bearer token for OpenAI Agents mutations; may refresh before each request. */
   accessToken?: string | (() => Promise<string>);
 
-  /** Base URL of the Everstack gateway */
+  /**
+   * Base URL of your Everstack gateway, e.g. `https://<instance>.<region>.everstack.ai`
+   * or your self-hosted host. Defaults to the EVERSTACK_BASE_URL (or
+   * EVERSTACK_GATEWAY_URL) environment variable; the constructor throws when
+   * neither is set. A trailing `/v1` or `/openai/v1` is accepted and ignored.
+   */
   baseUrl?: string;
+
+  /** Alias of `baseUrl`, spelled the way the OpenAI SDK spells it. */
+  baseURL?: string;
 
   /** Default provider for routing (e.g., "@openai") */
   provider?: string;
@@ -256,11 +266,12 @@ export class Everstack<TModels extends string = AllModels> {
    * });
    * ```
    */
-  constructor(options: EverstackOptions) {
+  constructor(options: EverstackOptions = {}) {
+    const { baseURL, ...rest } = options;
     this._options = {
-      ...options,
-      apiKey: options.apiKey ?? "",
-      baseUrl: options.baseUrl ?? EVERSTACK_GATEWAY_URL,
+      ...rest,
+      apiKey: resolveApiKey(options.apiKey),
+      baseUrl: resolveBaseUrl(options.baseUrl ?? baseURL),
     };
 
     const transportOptions: TransportOptions = {
@@ -284,7 +295,6 @@ export class Everstack<TModels extends string = AllModels> {
     const datasetsClient = createClient(DatasetService, transport);
     const evaluationsClient = createClient(EvalService, transport);
     const observabilityClient = createClient(ObservabilityService, transport);
-    const scoresClient = createClient(ScoreService, transport);
     const tracesClient = createClient(TracesService, transport);
 
     // Initialize resources
@@ -296,6 +306,8 @@ export class Everstack<TModels extends string = AllModels> {
       apiKey: this._options.apiKey,
       tenantId: this._options.orgId,
       headers: this._options.headers,
+      fetch: this._options.fetch,
+      timeout: this._options.timeout,
     });
     this.identity = new Identity(identityClient);
     this.openaiAgents = new OpenAIAgents(this._options);
@@ -307,6 +319,8 @@ export class Everstack<TModels extends string = AllModels> {
       apiKey: this._options.apiKey,
       tenantId: this._options.orgId,
       headers: this._options.headers,
+      fetch: this._options.fetch,
+      timeout: this._options.timeout,
     });
     this.audio = new Audio(this._client);
     this.images = new Images(this._client);
@@ -314,12 +328,14 @@ export class Everstack<TModels extends string = AllModels> {
     this.rerank = new Rerank(this._client);
  this.decisions = new Decisions(this._client);
     this.responses = new Responses(this._client);
-    this.scores = new Scores(scoresClient);
+    this.scores = new Scores(tracesClient);
     this.observability = new Observability(observabilityClient);
     this.traces = new Traces(tracesClient, {
       baseUrl: this._options.baseUrl,
       apiKey: this._options.apiKey,
       headers: this._options.headers,
+      fetch: this._options.fetch,
+      timeout: this._options.timeout,
     });
   }
 
@@ -376,7 +392,7 @@ export class Everstack<TModels extends string = AllModels> {
    * ```
    */
   static async init<TModels extends string = string>(
-    options: EverstackOptions,
+    options: EverstackOptions = {},
   ): Promise<Everstack<TModels>> {
     const client = new Everstack<TModels>(options);
 
@@ -409,7 +425,7 @@ export class Everstack<TModels extends string = AllModels> {
  *
  * @example
  * ```typescript
- * import Everstack from '@everstack/everstack';
+ * import Everstack from '@everstack/node';
  * ```
  */
 export default Everstack;

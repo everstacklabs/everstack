@@ -25,6 +25,9 @@ message ContentPart {
     string function_call = 6;
   }
   string provider_json = 7;
+  // OpenAI image_url.detail ("auto", "low", "high", ...) for an image_url
+  // part. Empty means the provider default.
+  string image_detail = 8;
 }
 
 // Tool call function details
@@ -45,6 +48,8 @@ message ToolFunctionDef {
   string name = 1;
   string description = 2;
   google.protobuf.Struct parameters = 3; // JSON Schema
+  // OpenAI function.strict: enforce exact schema adherence for tool calls.
+  optional bool strict = 4;
 }
 
 message Tool {
@@ -85,6 +90,12 @@ message SamplingParams {
   optional int32 top_k = 11;
   optional int64 seed = 12;
   optional string verbosity = 13;
+  // Return log probabilities of the output tokens (OpenAI logprobs).
+  optional bool logprobs = 14;
+  // Number of most likely tokens to return per position (0-20); requires logprobs.
+  optional int32 top_logprobs = 15;
+  // Token ID (as a string) to bias in [-100, 100] (OpenAI logit_bias).
+  map<string, double> logit_bias = 16;
 }
 
 message Usage {
@@ -154,6 +165,10 @@ message ChatCompletionRequest {
 
   // Whether to run parallel tool calls (default: true)
   optional bool parallel_tool_calls = 9;
+
+  // Processing tier requested from the provider (OpenAI service_tier:
+  // "auto", "default", "flex", "priority", ...).
+  optional string service_tier = 10;
 }
 
 message FallbackInfo {

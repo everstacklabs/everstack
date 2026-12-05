@@ -34,6 +34,7 @@ export interface Plan {
   description?: string;
   trial_duration_days?: number;
   pricing: {
+    display?: string;
     monthly: string;
     yearly: string;
     discounted?: string;
@@ -154,6 +155,7 @@ export function getFeatureDescription(feature: PlanFeature): string {
     browser_headed: "Live browser viewport",
     memory_external: "External vector memory",
     advanced_analytics: "Advanced analytics",
+    custom_dashboards: "Custom dashboards",
     custom_integrations: "Custom integrations",
     sso: "SSO & SAML",
     audit_logs: "Audit logs",
@@ -182,6 +184,13 @@ const LIMIT_LABELS: Record<string, { label: string; tooltip: string }> = {
     label: "Storage",
     tooltip:
       "Object storage for datasets, artifacts, uploads, and evaluation results",
+  },
+  HOSTING_STORAGE_BYTES: {
+    label: "Hosting storage",
+  },
+  HOSTED_SITES: {
+    label: "Hosted sites",
+    tooltip: "Sites you can host at the same time",
   },
   DATASET_ITEMS: {
     label: "Dataset items",
@@ -297,6 +306,11 @@ export function formatUsageLimit(limit: PlanUsageLimit): string {
   }
   if (limit.value === -1) {
     return `Unlimited ${label.toLowerCase()}`;
+  }
+  // suffix, so a new *_BYTES or *_MB limit formats without a change here.
+  if (limit.type.endsWith("_BYTES")) {
+  }
+  if (limit.type.endsWith("_MB")) {
   }
   if (limit.type === "BROWSER_SESSION_MAX_SECONDS") {
     const hours = limit.value / 3600;

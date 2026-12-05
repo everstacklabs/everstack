@@ -115,14 +115,14 @@ func TestMetricSelectExpr(t *testing.T) {
 }
 
 func TestIsEventDrivenMetric(t *testing.T) {
-	eventDriven := []string{"eval.regression", "eval.anything"}
+	eventDriven := []string{"eval.regression", "eval.anything", "issue.new", "issue.regressed", "issue.spike"}
 	for _, m := range eventDriven {
 		if !isEventDrivenMetric(m) {
 			t.Errorf("expected %q to be event-driven", m)
 		}
 	}
 
-	polled := []string{"error_rate", "score.avg.task_completion.efficiency", "p95_latency_ms", "evaluation"}
+	polled := []string{"error_rate", "score.avg.task_completion.efficiency", "p95_latency_ms", "evaluation", "issues"}
 	for _, m := range polled {
 		if isEventDrivenMetric(m) {
 			t.Errorf("expected %q to be polled, not event-driven", m)
@@ -159,8 +159,8 @@ func TestIsBreached(t *testing.T) {
 func TestAllBuiltinRules(t *testing.T) {
 	rules := AllBuiltinRules()
 
-	// Should include gateway, outcome, and regression rules
-	want := len(builtinGatewayAlerts) + len(builtinOutcomeAlerts) + len(builtinRegressionAlerts)
+	// Should include gateway, outcome, regression and issue rules
+	want := len(builtinGatewayAlerts) + len(builtinOutcomeAlerts) + len(builtinRegressionAlerts) + len(builtinIssueAlerts)
 	if len(rules) != want {
 		t.Errorf("AllBuiltinRules() returned %d rules, want %d",
 			len(rules), want)

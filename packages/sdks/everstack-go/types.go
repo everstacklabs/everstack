@@ -1,5 +1,11 @@
 package everstack
 
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+)
+
 // ---------------------------------------------------------------------------
 // Chat types
 // ---------------------------------------------------------------------------
@@ -97,8 +103,19 @@ type ChatCompletionResponse struct {
 
 // DeltaMessage is the incremental message in a streaming chunk.
 type DeltaMessage struct {
-	Role    *string `json:"role,omitempty"`
-	Content *string `json:"content,omitempty"`
+	Role      *string         `json:"role,omitempty"`
+	Content   *string         `json:"content,omitempty"`
+	ToolCalls []ToolCallDelta `json:"tool_calls,omitempty"`
+}
+
+// ToolCallDelta is a piece of a tool call in a streaming chunk. Index says
+// which call the piece belongs to; ID, Type and the function name arrive on
+// the first piece and Function.Arguments accumulates across pieces.
+type ToolCallDelta struct {
+	Index    int              `json:"index"`
+	ID       string           `json:"id,omitempty"`
+	Type     string           `json:"type,omitempty"`
+	Function ToolCallFunction `json:"function"`
 }
 
 // ChunkChoice is a single choice in a streaming chunk.
@@ -184,17 +201,17 @@ type SpeechParams struct {
 
 // SpeechResponse is the response from a speech request.
 type SpeechResponse struct {
-	Audio            []byte  `json:"audio"`
-	Format           string  `json:"format"`
-	ContentType      string  `json:"content_type"`
-	DurationSeconds  float64 `json:"duration_seconds"`
-	InputCharacters  int     `json:"input_characters"`
+	Audio           []byte  `json:"audio"`
+	Format          string  `json:"format"`
+	ContentType     string  `json:"content_type"`
+	DurationSeconds float64 `json:"duration_seconds"`
+	InputCharacters int     `json:"input_characters"`
 }
 
 // TranscriptionParams are the parameters for audio transcription.
 type TranscriptionParams struct {
 	Model          string   `json:"model"`
-	File           string   `json:"file"`            // base64-encoded audio
+	File           string   `json:"file"` // base64-encoded audio
 	Language       string   `json:"language,omitempty"`
 	Prompt         string   `json:"prompt,omitempty"`
 	ResponseFormat string   `json:"response_format,omitempty"`
@@ -403,21 +420,21 @@ type RerankResponse struct {
 
 // ResponseCreateParams are the parameters for creating a response.
 type ResponseCreateParams struct {
-	Model             string         `json:"model"`
-	Input             []any          `json:"input"`
-	Instructions      string         `json:"instructions,omitempty"`
-	Tools             []any          `json:"tools,omitempty"`
-	BuiltinTools      []any          `json:"builtin_tools,omitempty"`
-	ToolChoice        any            `json:"tool_choice,omitempty"`
-	ParallelToolCalls *bool          `json:"parallel_tool_calls,omitempty"`
-	Reasoning         map[string]any `json:"reasoning,omitempty"`
-	MaxOutputTokens   *int           `json:"max_output_tokens,omitempty"`
-	Temperature       *float64       `json:"temperature,omitempty"`
-	TopP              *float64       `json:"top_p,omitempty"`
-	Store             *bool          `json:"store,omitempty"`
-	PreviousResponseID string       `json:"previous_response_id,omitempty"`
-	Stream            bool           `json:"stream,omitempty"`
-	Metadata          map[string]string `json:"metadata,omitempty"`
+	Model              string            `json:"model"`
+	Input              []any             `json:"input"`
+	Instructions       string            `json:"instructions,omitempty"`
+	Tools              []any             `json:"tools,omitempty"`
+	BuiltinTools       []any             `json:"builtin_tools,omitempty"`
+	ToolChoice         any               `json:"tool_choice,omitempty"`
+	ParallelToolCalls  *bool             `json:"parallel_tool_calls,omitempty"`
+	Reasoning          map[string]any    `json:"reasoning,omitempty"`
+	MaxOutputTokens    *int              `json:"max_output_tokens,omitempty"`
+	Temperature        *float64          `json:"temperature,omitempty"`
+	TopP               *float64          `json:"top_p,omitempty"`
+	Store              *bool             `json:"store,omitempty"`
+	PreviousResponseID string            `json:"previous_response_id,omitempty"`
+	Stream             bool              `json:"stream,omitempty"`
+	Metadata           map[string]string `json:"metadata,omitempty"`
 }
 
 // ResponseListParams are the parameters for listing responses.
@@ -440,6 +457,45 @@ type ResponseOutputItem struct {
 	Name      string `json:"name,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 	Output    string `json:"output,omitempty"`
+}
+
+// protoRoles maps the role enum values the native /v1 surface emits
+// (gateway chat.proto) to their OpenAI names.
+var protoRoles = map[int64]string{1: "system", 2: "user", 3: "assistant", 4: "function", 5: "tool"}
+
+// UnmarshalJSON accepts the role as an OpenAI name, a proto enum name
+// ("ROLE_ASSISTANT") or a proto enum number (3), and stores the OpenAI name.
+func (o *ResponseOutputItem) UnmarshalJSON(data []byte) error {
+	type outputItem ResponseOutputItem
+	wire := struct {
+		*outputItem
+		Role json.RawMessage `json:"role"`
+	}{outputItem: (*outputItem)(o)}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	o.Role = ""
+	if len(wire.Role) == 0 || string(wire.Role) == "null" {
+		return nil
+	}
+	var name string
+	if err := json.Unmarshal(wire.Role, &name); err == nil {
+		if strings.HasPrefix(name, "ROLE_") {
+			name = strings.ToLower(strings.TrimPrefix(name, "ROLE_"))
+		}
+		o.Role = name
+		return nil
+	}
+	var num int64
+	if err := json.Unmarshal(wire.Role, &num); err != nil {
+		return err
+	}
+	if mapped, ok := protoRoles[num]; ok {
+		o.Role = mapped
+	} else {
+		o.Role = strconv.FormatInt(num, 10)
+	}
+	return nil
 }
 
 // ResponseUsage contains response token usage.

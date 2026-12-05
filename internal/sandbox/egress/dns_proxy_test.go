@@ -180,11 +180,11 @@ func TestIsClusterInternalName(t *testing.T) {
 		"254.169.in-addr.arpa":                              true, // zone inside 169.254/16
 		"42.10.in-addr.arpa":                                true, // zone inside 10/8
 		"10.in-addr.arpa":                                   true,
-		"255.255.127.100.in-addr.arpa":                        true, // CGNAT / tailscale
+		"1.0.64.100.in-addr.arpa":                           true, // CGNAT
 		"1.16.172.in-addr.arpa":                             true,
 		"a.b.c.d.ip6.arpa":                                  true,
 		"ip6.arpa":                                          true,
-		"10.2.0.192.in-addr.arpa":                         false, // public
+		"10.2.0.192.in-addr.arpa":                           false, // RFC 5737 public documentation address
 		"in-addr.arpa":                                      false,
 		"172.in-addr.arpa":                                  false, // 172/8 is wider than 172.16/12
 		"100.in-addr.arpa":                                  false, // wider than 100.64/10

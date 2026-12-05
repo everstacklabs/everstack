@@ -6,6 +6,7 @@ type EmailType string
 const (
 	EmailTypeInvitation       EmailType = "invitation"
 	EmailTypeWelcome          EmailType = "welcome"
+	EmailTypeFounderNote      EmailType = "founder_note"
 	EmailTypePaymentSuccess   EmailType = "payment_success"
 	EmailTypePaymentFailed    EmailType = "payment_failed"
 	EmailTypeUsageWarning     EmailType = "usage_warning"
@@ -29,6 +30,7 @@ const (
 	// Spend limits (docs/design/spend-limits-v2.md 4.5): estimated spend
 	// reached 80% or 100% of an organization or API key limit.
 	EmailTypeSpendLimit        EmailType = "spend_limit"
+	EmailTypeAlert             EmailType = "alert"
 	EmailTypeMagicLink         EmailType = "magic_link"
 	EmailTypePasswordReset     EmailType = "password_reset"
 	EmailTypeEmailVerification EmailType = "email_verification"

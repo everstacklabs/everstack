@@ -9,8 +9,8 @@ package traces
 //
 // Why the empty-string guard on SpanAttributes is mandatory:
 // in shared/cloud gateway mode one process serves many tenants but the
-// resource carries the gateway's home tenant. Without `SpanAttributes
-// ['tenant.id'] = ''` constraining the OR, a span deliberately stamped
+// resource carries the gateway's home tenant. Without the empty span-tenant
+// guard constraining the OR, a span deliberately stamped
 // for tenant A would also match a query for tenant B whose resource
 // happens to be B — i.e. cross-tenant leak. The guard scopes the
 // resource fallback to spans that have no per-span tenant at all.
@@ -21,6 +21,15 @@ package traces
 // predicate and remove this helper. Grep `tenantBridgeFilter` to find
 // all callers in one shot.
 func tenantBridgeFilter(tenantID string) (clause string, args []interface{}) {
+	if tenantID == "" {
+		return "0", nil
+	}
 	return "(SpanAttributes['tenant.id'] = ? OR (SpanAttributes['tenant.id'] = '' AND ResourceAttributes['tenant.id'] = ?))",
 		[]interface{}{tenantID, tenantID}
+}
+
+// TenantBridgeFilter exposes the same guarded tenant predicate to enhanced
+// trace handlers. It never admits an empty tenant from the caller.
+func TenantBridgeFilter(tenantID string) (string, []interface{}) {
+	return tenantBridgeFilter(tenantID)
 }

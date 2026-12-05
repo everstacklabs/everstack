@@ -62,6 +62,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"github.com/prometheus/client_golang/prometheus"
@@ -251,13 +252,18 @@ func runPreflight(
 	gate *readyGate,
 ) {
 	backoff := preflightInitialBackoff
+	var backend *firecracker.FirecrackerBackend
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		results, err := firecracker.Preflight(cfg)
 		if err == nil {
-			break
+			backend, err = firecracker.NewRecovered(ctx, cfg)
+			if err == nil {
+				break
+			}
+			log.Printf("firecracker-agent: backend initialization failed: %v", err)
 		}
 		for _, r := range results {
 			if !r.OK {
@@ -278,37 +284,22 @@ func runPreflight(
 		}
 	}
 
-	backend, err := firecracker.New(cfg)
-	if err != nil {
-		// Should be impossible — Preflight already ran the same
-		// validators. Still: don't crash the agent. Stay NOT_SERVING
-		// and let the re-check loop try again on the next tick.
-		log.Printf("firecracker-agent: preflight passed but backend init failed: %v", err)
-		return
-	}
-
-	// Re-attach to any firecracker processes left running from the
-	// previous instance of this agent. Pod restart used to wipe every
-	// active sandbox because b.vms is in-memory and the user-visible
-	// shells / Exec / Logs RPCs all key off it. With hostPID=true the
-	// VMs survive the restart; Recover reads <workdir>/<id>/state.json
-	// for each one and rebuilds b.vms before the gRPC server starts
-	// taking requests. Best-effort: failures get logged, the agent
-	// still serves; worst case is the same VM-loss behaviour as
-	// before this fix.
-	recoverCtx, recoverCancel := context.WithTimeout(ctx, 30*time.Second)
-	if err := backend.Recover(recoverCtx); err != nil {
-		log.Printf("firecracker-agent: recovery scan failed: %v", err)
-	}
-	recoverCancel()
-
 	// Reap function-environment VMs that Recover re-attached to. They are
 	// ephemeral and their in-memory registry starts empty on restart, so
 	// a survivor would be tracked (reaper-safe) yet unmanaged and leak
 	// against the node VM cap. Runs before serving so a fresh invocation
 	// cold-starts a clean env.
 	sweepCtx, sweepCancel := context.WithTimeout(ctx, 60*time.Second)
-	SweepRecoveredFunctionEnvs(sweepCtx, backend)
+	sweepManager := envmanager.New(backend, envmanager.Options{
+		Image:        "base",
+		IDPrefix:     envmanager.DefaultIDPrefix,
+		IdleLifetime: 10 * time.Minute,
+		GuestWorkDir: "/tmp/function",
+	})
+	if err := sweepManager.Sweep(sweepCtx, 0); err != nil {
+		log.Printf("firecracker-agent: function env startup sweep failed: %v", err)
+	}
+	sweepManager.Stop()
 	sweepCancel()
 
 	agentServer.SetBackend(backend)
@@ -317,34 +308,34 @@ func runPreflight(
 	// by the same tracked-VM path sandboxes use. Reuses the node's
 	// Firecracker guest workdir and DNS config; envs idle-reap after the
 	// lifetime window. Stopped on ctx.Done alongside the reapers below.
-	funcEnvs := NewFunctionEnvManager(backend, defaultGuestWorkDir, nil, 0)
+	funcEnvs := envmanager.New(backend, envmanager.Options{
+		Image:        "base",
+		IDPrefix:     envmanager.DefaultIDPrefix,
+		IdleLifetime: 10 * time.Minute,
+		GuestWorkDir: "/tmp/function",
+	})
 	agentServer.SetFunctionEnvManager(funcEnvs)
 	go func() {
 		<-ctx.Done()
 		funcEnvs.Stop()
 	}()
 
-	// Replaces the cluster-side firecracker-vm-cleanup CronJob's
-	// blind kill with an agent-owned reaper that knows which VMs
-	// are ours. The cron's pkill-by-name + age-only logic was
-	// happy to terminate a healthy long-running sandbox; this
-	// only kills firecracker children of THIS pid that aren't in
-	// the backend's tracked set.
+	// The agent-owned orphan reaper removes only Firecracker children of this
+	// process that are absent from the backend's tracked set. Ownership-aware
+	// filtering preserves tracked long-running VMs.
 	reaper := firecracker.StartOrphanReaper(backend, firecracker.DefaultOrphanReaperConfig())
 	go func() {
 		<-ctx.Done()
 		reaper.Stop()
 	}()
 
-	// Workdir reconciler — periodically sweeps /var/lib/everstack/vms
+	// Workdir reconciler periodically sweeps /var/lib/everstack/vms
 	// and reaps directories whose VMs are no longer tracked by the
 	// backend. Complements OrphanReaper, which handles orphan
 	// processes; this handles the corresponding orphan filesystem
 	// state (rootfs overlays, leftover vsock sockets, dangling TAP +
-	// iptables rules). Without it, a half-failed Create leaves
-	// hundreds of MB per orphan and the host eventually hits disk
-	// pressure — which is the trigger for the vsock-timeout cascade
-	// we lived through on 2026-05-20.
+	// iptables rules). A partial Create can leave hundreds of MB per
+	// orphan and eventually push the host into disk pressure.
 	workdirReconciler := firecracker.StartWorkdirReconciler(backend, firecracker.DefaultWorkdirReconcilerConfig())
 	go func() {
 		<-ctx.Done()
@@ -352,7 +343,7 @@ func runPreflight(
 	}()
 
 	// Rootfs GC: removes stale images and backups from FC_ROOTFS_DIR,
-	// which nothing else ever cleans (the 2026-10-13 vmstore incident).
+	// which no other component cleans.
 	// Starts after Recover so tracked VMs' images are known, sweeps once
 	// now and then hourly. Dry run unless FC_ROOTFS_GC_ENFORCE=true.
 	rootfsGC := firecracker.NewRootfsGC(backend, agentServer.RootfsReferences(), rootfsGCConfigFromEnv())

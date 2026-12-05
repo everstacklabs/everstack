@@ -1,6 +1,9 @@
 package validator
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 // FeaturesConfig mirrors the `features` section of gateway.yaml for flagging
 // optional capabilities at runtime.
@@ -71,25 +74,33 @@ type EdgeFeaturesConfig struct {
 // IsolatedFunctionsFeaturesConfig configures isolated function execution.
 type IsolatedFunctionsFeaturesConfig struct {
 	// Backend selects the isolated-function execution backend.
-	// Options: "docker" (default), "none". "firecracker" is reserved but not implemented yet.
+	// Options: "sandbox" (default), "firecracker-agent" / "fcagent", and
+	// "none" / "disabled" / "off". The legacy "docker" and "firecracker"
+	// values are accepted but run functions on the sandbox backend.
 	Backend string `mapstructure:"backend"`
 
-	// DockerHost is the Docker daemon socket (default: auto-detect)
-	// Can also be set via DOCKER_HOST environment variable.
-	// Examples: "unix:///var/run/docker.sock", "tcp://localhost:2375"
+	// Image overrides the configured sandbox default image for function environments.
+	Image string `mapstructure:"image"`
+
+	// MaxEnvironments caps function environments across all tenants.
+	MaxEnvironments int `mapstructure:"max_environments"`
+
+	// MaxEnvironmentsPerTenant caps function environments for one tenant.
+	MaxEnvironmentsPerTenant int `mapstructure:"max_environments_per_tenant"`
+
+	// MaxConcurrentPerTenant caps active function calls for one tenant.
+	MaxConcurrentPerTenant int `mapstructure:"max_concurrent_per_tenant"`
+
+	// DockerHost is deprecated and ignored. It remains parseable for existing configs.
 	DockerHost string `mapstructure:"docker_host"`
 
-	// DockerAutoDetect enables automatic detection of Docker socket locations.
-	// When true (default), tries common socket paths for Docker Desktop, OrbStack, Colima, etc.
-	// Set to false to only use DockerHost or DOCKER_HOST env var.
+	// DockerAutoDetect is deprecated and ignored.
 	DockerAutoDetect *bool `mapstructure:"docker_auto_detect"`
 
-	// DockerFallbackHosts is a list of additional Docker hosts to try if auto-detection fails.
-	// Useful for custom setups or TCP connections.
-	// Example: ["tcp://host.docker.internal:2375", "unix:///custom/docker.sock"]
+	// DockerFallbackHosts is deprecated and ignored.
 	DockerFallbackHosts []string `mapstructure:"docker_fallback_hosts"`
 
-	// ImagePrefix is the Docker image prefix for runtime images (default: ghcr.io/everstacklabs/runtime)
+	// ImagePrefix is deprecated and ignored.
 	ImagePrefix string `mapstructure:"image_prefix"`
 
 	// DefaultTimeoutMs is the default execution timeout in milliseconds (default: 30000)
@@ -98,52 +109,57 @@ type IsolatedFunctionsFeaturesConfig struct {
 	// DefaultMemoryMb is the default memory limit in MB (default: 512)
 	DefaultMemoryMb int `mapstructure:"default_memory_mb"`
 
-	// Pool configures warm container pooling for improved performance.
+	// Pool is deprecated and ignored.
 	Pool ContainerPoolFeaturesConfig `mapstructure:"pool"`
 }
 
-// ContainerPoolFeaturesConfig configures warm container pooling.
+// ContainerPoolFeaturesConfig retains deprecated Docker pool keys so old configs parse.
 type ContainerPoolFeaturesConfig struct {
-	// Enabled enables warm container pooling (default: false for backward compatibility)
-	// When enabled, containers are reused for multiple function executions.
-	Enabled bool `mapstructure:"enabled"`
-
-	// MinContainersPerRuntime is the minimum warm containers per runtime (default: 1)
-	// Containers are pre-warmed at startup and maintained at this level.
-	MinContainersPerRuntime int `mapstructure:"min_per_runtime"`
-
-	// MaxContainersPerRuntime is the maximum containers per runtime (default: 10)
-	// Limits resource usage under high load.
-	MaxContainersPerRuntime int `mapstructure:"max_per_runtime"`
-
-	// IdleTimeoutSeconds is how long a container can be idle before removal (default: 300)
-	// Set to 0 to disable idle timeout (containers only removed on max uses).
-	IdleTimeoutSeconds int `mapstructure:"idle_timeout_seconds"`
-
-	// MaxUses is how many times a container can be reused before recycling (default: 100)
-	// Set to 0 for unlimited reuse (containers only removed on idle timeout).
-	MaxUses int `mapstructure:"max_uses"`
-
-	// WarmupOnStart pre-creates minimum containers at startup (default: false)
-	// When true, reduces cold start latency for first requests at the cost of
-	// creating MinContainersPerRuntime * len(runtimes) Docker containers on startup.
-	WarmupOnStart *bool `mapstructure:"warmup_on_start"`
+	// All fields are deprecated and ignored.
+	Enabled                 *bool `mapstructure:"enabled"`
+	MinContainersPerRuntime *int  `mapstructure:"min_per_runtime"`
+	MaxContainersPerRuntime *int  `mapstructure:"max_per_runtime"`
+	IdleTimeoutSeconds      *int  `mapstructure:"idle_timeout_seconds"`
+	MaxUses                 *int  `mapstructure:"max_uses"`
+	WarmupOnStart           *bool `mapstructure:"warmup_on_start"`
 }
 
-// IsWarmupOnStartEnabled returns whether warmup on start is enabled (default: false)
-func (c *ContainerPoolFeaturesConfig) IsWarmupOnStartEnabled() bool {
-	if c.WarmupOnStart == nil {
-		return false
+// DeprecatedDockerKeys returns configured legacy Docker keys that are ignored.
+func (c IsolatedFunctionsFeaturesConfig) DeprecatedDockerKeys() []string {
+	keys := make([]string, 0, 10)
+	if c.DockerHost != "" {
+		keys = append(keys, "docker_host")
 	}
-	return *c.WarmupOnStart
-}
-
-// IsDockerAutoDetectEnabled returns whether Docker auto-detection is enabled (default: true)
-func (c *IsolatedFunctionsFeaturesConfig) IsDockerAutoDetectEnabled() bool {
-	if c.DockerAutoDetect == nil {
-		return true // Default to enabled
+	if c.DockerAutoDetect != nil {
+		keys = append(keys, "docker_auto_detect")
 	}
-	return *c.DockerAutoDetect
+	if len(c.DockerFallbackHosts) > 0 {
+		keys = append(keys, "docker_fallback_hosts")
+	}
+	if c.ImagePrefix != "" {
+		keys = append(keys, "image_prefix")
+	}
+	pool := c.Pool
+	if pool.Enabled != nil {
+		keys = append(keys, "pool.enabled")
+	}
+	if pool.MinContainersPerRuntime != nil {
+		keys = append(keys, "pool.min_per_runtime")
+	}
+	if pool.MaxContainersPerRuntime != nil {
+		keys = append(keys, "pool.max_per_runtime")
+	}
+	if pool.IdleTimeoutSeconds != nil {
+		keys = append(keys, "pool.idle_timeout_seconds")
+	}
+	if pool.MaxUses != nil {
+		keys = append(keys, "pool.max_uses")
+	}
+	if pool.WarmupOnStart != nil {
+		keys = append(keys, "pool.warmup_on_start")
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // AuthConfig configures authentication for the admin dashboard.

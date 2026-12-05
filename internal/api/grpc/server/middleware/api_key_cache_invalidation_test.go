@@ -48,7 +48,7 @@ func TestRestrictedConnectCacheTTLAndInvalidation(t *testing.T) {
 			}
 			cached, _ := i.cache.Load("digest")
 			entry := cached.(cacheEntry)
-			bound := cacheExpiration
+			bound := apikey.RestrictedCacheTTL
 			if surfaces != nil {
 				bound = 30 * time.Second
 			}

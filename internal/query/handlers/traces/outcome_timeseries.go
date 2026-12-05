@@ -3,6 +3,7 @@ package traces
 import (
 	"context"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -67,8 +68,9 @@ func (h *OutcomeTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	}
 
 	// WHERE clause — tenant_id is mandatory (early-return above)
-	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "Source = 'EVAL'", "Name = ?", "Environment = ?"}
-	args := []interface{}{tsq.StartTime, tsq.EndTime, tsq.ScoreName, tenantID}
+	tenantClause, tenantArgs := scores.TenantFilter("", tenantID)
+	whereConditions := []string{"Timestamp >= ?", "Timestamp < ?", "Source = 'EVAL'", "Name = ?", tenantClause}
+	args := append([]interface{}{tsq.StartTime, tsq.EndTime, tsq.ScoreName}, tenantArgs...)
 
 	if tsq.AgentID != "" {
 		whereConditions = append(whereConditions, "ObservationId = ?")

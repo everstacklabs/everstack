@@ -467,15 +467,55 @@ describe('InlineFirstRequest', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('says why when free requests are paused or switched off', () => {
+  it('says why when free requests are paused after some were used', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({
+      model: null,
+      trial: { ...TRIAL, state: 'paused', used: 2, remaining: 18, resumesAt: null },
+    })
+    expect(
+      screen.getByText(
+        'Free requests are paused. Add your own OpenAI or Anthropic key to keep going now.',
+      ),
+    ).toBeTruthy()
+  })
+
+  it('says when free requests come back after the day ceiling, even before a first use', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({
+      model: null,
+      trial: { ...TRIAL, state: 'paused', resumesAt: new Date() },
+    })
+    expect(
+      screen.getByText(
+        'Free requests are paused until 00:00 UTC. Add your own OpenAI or Anthropic key to keep going now.',
+      ),
+    ).toBeTruthy()
+  })
+
+  // Switched off and never used: a new user was never offered free
+  // requests, so the card does not mention them.
+  it('shows the plain first step when free requests are switched off and none were used', () => {
     vi.stubGlobal('fetch', vi.fn())
     renderRunner({
       model: null,
       trial: { ...TRIAL, state: 'paused', resumesAt: null },
     })
     expect(
+      screen.getByText('Add an OpenAI or Anthropic key to send your first request.'),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Free requests/)).toBeNull()
+  })
+
+  it('still tells an organization that is not eligible', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({
+      model: null,
+      trial: { ...TRIAL, state: 'not_eligible', eligible: false, remaining: 0 },
+    })
+    expect(
       screen.getByText(
-        'Free requests are paused. Add your own OpenAI or Anthropic key to keep going now.',
+        'Free requests are not available for this organization. Add your own OpenAI or Anthropic key to keep going.',
       ),
     ).toBeTruthy()
   })

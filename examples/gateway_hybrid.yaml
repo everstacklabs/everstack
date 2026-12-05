@@ -2,7 +2,7 @@ server:
   config:
     port: 8089 # EVS_SERVER_PORT
     external_port: 8089 # EVS_SERVER_EXTERNAL_PORT
-    external_domain: 100.64.0.1 # EVS_SERVER_EXTERNAL_DOMAIN
+    external_domain: localhost # EVS_SERVER_EXTERNAL_DOMAIN
   log:
     level: trace # EVS_LOG_LEVEL
     include_levels: ["info", "trace", "warn", "error", "fatal", "panic"]
@@ -68,7 +68,7 @@ server:
     otel:
       enabled: true
       mode: embedded # Use embedded mode with local collector sidecar
-      collector_url: "100.64.0.1:4317" # OTEL collector endpoint
+      collector_url: "localhost:4317" # OTEL collector endpoint
       service_name: "everstack-gateway"
       tenant_type: "self_hosted"
       instance_owner: "user"
@@ -104,7 +104,7 @@ server:
   # General telemetry configuration (metrics, logs, etc.)
   #   telemetry:
   #     # The endpoint to send telemetry data to (e.g., Prometheus, DataDog, etc.)
-  #     endpoint: "http://100.64.0.1:4317" # EVS_TELEMETRY_ENDPOINT
+  #     endpoint: "http://localhost:4317" # EVS_TELEMETRY_ENDPOINT
   #     # Examples:
   #     # - "http://localhost:9090/api/v1/write" (Prometheus remote write)
   #     # - "https://api.datadoghq.com/api/v1/series" (DataDog)
@@ -118,7 +118,7 @@ server:
   #       enabled: true # EVS_TELEMETRY_OTEL_ENABLED
   #       mode: "external" # EVS_TELEMETRY_OTEL_MODE (embedded or external)
   #       # For external mode (cloud deployments):
-  #       collector_url: "100.64.0.1:4317" # EVS_TELEMETRY_OTEL_COLLECTOR_URL
+  #       collector_url: "localhost:4317" # EVS_TELEMETRY_OTEL_COLLECTOR_URL
   #       service_name: "everstack-gateway" # EVS_TELEMETRY_OTEL_SERVICE_NAME
   #       # tenant_id is dynamically fetched from license context (not configured)
   #       tenant_type: "self_hosted" # EVS_TELEMETRY_OTEL_TENANT_TYPE (self_hosted or cloud)
@@ -150,7 +150,7 @@ server:
       - "http://localhost:4321"
       - "http://localhost:5173"
       - "http://localhost:8089"
-      - "http://100.64.0.1:8089"
+      - "http://localhost:8089"
     allowed_methods:
       - "GET"
       - "POST"
@@ -267,6 +267,7 @@ database:
     cache_size: 1000 # EVS_DATABASE_MEMORY_CACHE_SIZE
     busy_timeout: 5000 # EVS_DATABASE_MEMORY_BUSY_TIMEOUT (ms)
   postgres:
+    dsn: "postgres://postgres:postgres@localhost:5432/everstack" # EVS_DATABASE_POSTGRES_DSN
     max_open_conns: 200 # EVS_DATABASE_POSTGRES_MAX_OPEN_CONNS
     max_idle_conns: 200 # EVS_DATABASE_POSTGRES_MAX_IDLE_CONNS
     conn_max_lifetime: 5m # EVS_DATABASE_POSTGRES_CONN_MAX_LIFETIME
@@ -281,6 +282,7 @@ database:
     ssl_max_version: "" # EVS_DATABASE_POSTGRES_SSL_MAX_VERSION
     ssl_prefer_server_cipher_suites: false # EVS_DATABASE_POSTGRES_SSL_PREFER_SERVER_CIPHER_SUITES
   clickhouse:
+    dsn: "clickhouse://clickhouse:clickhouse@localhost:9000/everstack" # EVS_DATABASE_CLICKHOUSE_DSN
     max_open_conns: 100 # EVS_DATABASE_CLICKHOUSE_MAX_OPEN_CONNS (higher for analytics)
     max_idle_conns: 50 # EVS_DATABASE_CLICKHOUSE_MAX_IDLE_CONNS
     conn_max_lifetime: 10m # EVS_DATABASE_CLICKHOUSE_CONN_MAX_LIFETIME

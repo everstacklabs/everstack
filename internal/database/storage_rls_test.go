@@ -88,6 +88,7 @@ func TestPGStorageRLSIsolatesEveryStorageTable(t *testing.T) {
 		`CREATE SCHEMA ` + schema,
 		`SET LOCAL search_path = ` + schema + `, everstack, public`,
 		readMigration(storageSchemaMigration),
+		readMigration("migrations/sql/postgres/tenant_volume_buckets_20260530173710/up.sql"),
 		readMigration(baseRLSPolicyMigration),
 		readMigration(storageRLSPolicyMigration),
 		readMigration(storageCredentialMigration),

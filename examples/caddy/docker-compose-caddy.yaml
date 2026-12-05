@@ -10,8 +10,8 @@ services:
     image: "caddy:latest"
     volumes:
       - "./external-tls.Caddyfile:/etc/caddy/Caddyfile:ro"
-      - "./certs/100.64.0.1.sslip.io.pem:/etc/certs/100.64.0.1.sslip.io.pem:ro"
-      - "./certs/100.64.0.1.sslip.io-key.pem:/etc/certs/100.64.0.1.sslip.io-key.pem:ro"
+      - "./certs/cert.pem:/etc/certs/cert.pem:ro"
+      - "./certs/key.pem:/etc/certs/key.pem:ro"
     ports:
       - "443:443"
 

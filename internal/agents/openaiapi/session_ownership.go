@@ -32,6 +32,12 @@ type sessionOwnership struct {
 }
 
 func (s *Service) acquireSessionOwnership(ctx context.Context, o Ownership, id string) (owned, newlyOwned bool, err error) {
+	return s.acquireSessionOwnershipWithValidation(ctx, o, id, nil)
+}
+
+// validate runs only for a prospective new owner, before a durable lease is
+// acquired. Rejection cannot strand a renewing lease or block a corrected retry.
+func (s *Service) acquireSessionOwnershipWithValidation(ctx context.Context, o Ownership, id string, validate func() error) (owned, newlyOwned bool, err error) {
 	ls, ok := s.store.(SessionLeaseStore)
 	if !ok {
 		return true, false, nil
@@ -44,6 +50,11 @@ func (s *Service) acquireSessionOwnership(ctx context.Context, o Ownership, id s
 			return false, false, ErrNotFound
 		}
 		return true, false, nil
+	}
+	if validate != nil {
+		if err := validate(); err != nil {
+			return false, false, err
+		}
 	}
 	callStarted := time.Now()
 	acquired, err := ls.AcquireSessionLease(ctx, o, id, s.holderID, s.leaseDuration)

@@ -2,14 +2,13 @@ package tracing
 
 import (
 	"context"
-	"sort"
-	"strings"
 	"time"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/modelidentity"
 	"github.com/everstacklabs/everstack/internal/providers/health"
+	"github.com/everstacklabs/everstack/internal/providers/modelparams"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -31,6 +30,16 @@ type TracingMiddleware struct {
 	selectedKeyID     string
 	selectedKeyName   string
 	selectedKeySource string
+	// endpoint is EndpointOfficial or EndpointCustom, set by the factory
+	// from the configured base URL. Empty means the factory did not say.
+	endpoint string
+}
+
+// SetEndpoint records whether this provider calls its own official API or a
+// base URL the tenant configured (see providers/endpoint). Public model
+// metrics count only official calls.
+func (m *TracingMiddleware) SetEndpoint(endpoint string) {
+	m.endpoint = endpoint
 }
 
 // SetCostCalculator sets the cost calculator for the middleware
@@ -81,6 +90,15 @@ func (m *TracingMiddleware) Unwrap() gw.Provider {
 	return m.provider
 }
 
+// ServedKeyID is the id of the upstream provider API key this provider
+// instance was built on ("" on the legacy single-key path). A provider's key
+// is chosen once, at construction, so this is the key every call through
+// this instance uses; key rotation reads it to mark the key that actually
+// produced an authentication error.
+func (m *TracingMiddleware) ServedKeyID() string {
+	return m.selectedKeyID
+}
+
 // SupportsModel delegates to the wrapped provider
 func (m *TracingMiddleware) SupportsModel(model string) bool {
 	return m.provider.SupportsModel(model)
@@ -88,6 +106,11 @@ func (m *TracingMiddleware) SupportsModel(model string) bool {
 
 // Chat wraps the provider's Chat method with tracing
 func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	// Drop controls the catalog says this model rejects before anything
+	// (span attributes included) sees the request, so traces record what
+	// was actually sent upstream.
+	modelparams.DropUnsupported(m.catalogCache, m.provider.Name(), &req)
+
 	// Check if provider tracing is enabled
 	config := telemetry.GetGlobalTracingConfig()
 	if config == nil || !config.TraceProviderCalls {
@@ -102,6 +125,10 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	// Start child span for provider call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	if feature := contextkeys.Feature(ctx); feature != "" {
+		span.SetAttributes(attribute.String("everstack.feature", feature))
+	}
+	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	// Propagate tenant.id to provider span for metrics aggregation
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
@@ -159,6 +186,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			attribute.String("error", err.Error()))
 
 		telemetry.RecordError(span, err)
+		recordErrorOrigin(ctx, span, err, time.Since(start), false)
 		telemetry.SetObservationLevel(span, telemetry.ObservationLevelError)
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -260,6 +288,8 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 // ChatStream wraps the provider's ChatStream method with tracing
 func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	modelparams.DropUnsupported(m.catalogCache, m.provider.Name(), &req)
+
 	withKeySource := func(chunk gw.ChatResponseChunk) error {
 		if chunk.Usage != nil && m.selectedKeySource != "" {
 			chunk.Usage.KeySource = m.selectedKeySource
@@ -277,6 +307,7 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	// Start child span for provider stream call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	// Propagate tenant.id to provider span for metrics aggregation
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
@@ -324,10 +355,11 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	var chunkLatencies []int64
 	var streamUsage *gw.Usage // Capture usage from final chunk
 	var streamModel string
-	// Accumulate streamed assistant content per choice index so the full response
-	// payload can be attached to the span after the stream completes.
-	assembled := map[int]*strings.Builder{}
-	finishReasons := map[int]string{}
+	// Rebuild the streamed assistant response (text and tool calls, per
+	// choice) so the full payload can be attached after the stream completes.
+	assembled := newStreamResponse()
+
+	callbackFailed := false
 
 	// Wrap callback to track chunks
 	wrappedCallback := func(chunk gw.ChatResponseChunk) error {
@@ -349,24 +381,9 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			streamModel = chunk.Model
 		}
 
-		// Track content length and accumulate the assistant text per choice so
-		// the full response payload can be reconstructed after the stream.
-		for _, choice := range chunk.Choices {
-			b := assembled[choice.Index]
-			if b == nil {
-				b = &strings.Builder{}
-				assembled[choice.Index] = b
-			}
-			for _, part := range choice.Delta.Content {
-				if part.Text != nil {
-					totalContentLength += len(*part.Text)
-					b.WriteString(*part.Text)
-				}
-			}
-			if choice.FinishReason != "" {
-				finishReasons[choice.Index] = choice.FinishReason
-			}
-		}
+		// Track content length and accumulate the assistant response per
+		// choice so the full payload can be reconstructed after the stream.
+		totalContentLength += assembled.add(chunk)
 
 		// Capture usage from final chunk (most providers send usage in the last chunk)
 		if chunk.Usage != nil {
@@ -387,7 +404,13 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			chunkSpan.End()
 		}
 
-		return withKeySource(chunk)
+		if cbErr := withKeySource(chunk); cbErr != nil {
+			// The client side refused the chunk (it went away, or its
+			// writer failed). Whatever the adapter returns next is ours.
+			callbackFailed = true
+			return cbErr
+		}
+		return nil
 	}
 
 	// Add stream start event
@@ -464,29 +487,14 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 
 	if err != nil {
 		telemetry.RecordError(span, err)
+		recordErrorOrigin(ctx, span, err, time.Since(start), callbackFailed)
 		return err
 	}
 
 	// Attach the assembled response payload so the streaming span carries the
-	// full output (llm.response.choices), matching the non-streaming path.
-	if len(assembled) > 0 {
-		indices := make([]int, 0, len(assembled))
-		for idx := range assembled {
-			indices = append(indices, idx)
-		}
-		sort.Ints(indices)
-		choices := make([]gw.Choice, 0, len(indices))
-		for _, idx := range indices {
-			text := assembled[idx].String()
-			choices = append(choices, gw.Choice{
-				Index: idx,
-				Message: gw.Message{
-					Role:    gw.RoleAssistant,
-					Content: []gw.ContentPart{{Type: "text", Text: &text}},
-				},
-				FinishReason: finishReasons[idx],
-			})
-		}
+	// full output (llm.response.choices), tool calls included, matching the
+	// non-streaming path's SetLLMResponsePayload(resp.Choices).
+	if choices := assembled.result(); len(choices) > 0 {
 		attrs.SetLLMResponsePayload(span, choices)
 	}
 
@@ -512,6 +520,7 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	// Start child span for provider embedding call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+	ctx, _ = attrs.WithUpstreamStatus(ctx)
 
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
 		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
@@ -564,6 +573,7 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 			attribute.String("error", err.Error()))
 
 		telemetry.RecordError(span, err)
+		recordErrorOrigin(ctx, span, err, time.Since(start), false)
 		return gw.EmbeddingsResponse{}, err
 	}
 
@@ -624,10 +634,7 @@ func (m *TracingMiddleware) setModelMetricsIdentity(span trace.Span, ctx context
 
 	var publisher, canonicalModelID string
 	if m.catalogCache != nil {
-		if definition, ok := m.catalogCache.GetModel(m.provider.Name(), model); ok {
-			publisher = definition.Publisher
-			canonicalModelID = definition.CanonicalModelID
-		} else if definition, ok := m.catalogCache.GetModelByPrefix(m.provider.Name(), model); ok {
+		if definition, ok := m.catalogCache.ResolveModel(m.provider.Name(), model); ok {
 			publisher = definition.Publisher
 			canonicalModelID = definition.CanonicalModelID
 		}
@@ -638,6 +645,9 @@ func (m *TracingMiddleware) setModelMetricsIdentity(span trace.Span, ctx context
 		publisher,
 		canonicalModelID,
 	)
+	if m.endpoint != "" {
+		span.SetAttributes(attribute.String(AttrEndpoint, m.endpoint))
+	}
 	span.SetAttributes(
 		attribute.String(attrs.TrafficKind, trafficKind),
 		attribute.String(attrs.ModelPublisher, identity.Publisher),

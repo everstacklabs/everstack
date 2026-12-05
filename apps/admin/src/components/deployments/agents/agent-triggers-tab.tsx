@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAgent } from '@/hooks/deployments/use-agents'
+import { useWorkflows } from '@/hooks/deployments/use-workflows'
+import { Link } from '@tanstack/react-router'
 import {
   useAgentTriggers,
   useDeleteTrigger,
@@ -81,6 +83,11 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
   const { data: agent } = useAgent(agentId)
   const { data: triggers = [], isLoading: triggersLoading } =
     useAgentTriggers(agentId)
+  const { data: workflows = [] } = useWorkflows()
+  const workflowNameById = useMemo(
+    () => new Map(workflows.map((w) => [w.id, w.name])),
+    [workflows],
+  )
   const trooperSessionId = getPersistentAutomationSessionId(
     agentId,
     agent?.lifecycleMode,
@@ -645,6 +652,25 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                           {t.triggerType === 'event' && t.eventType && (
                             <span>{t.eventType}</span>
                           )}
+                          <span className="flex min-w-0 items-center gap-1">
+                              <span className="text-white/25 light:text-black/25">
+                                Target
+                              </span>
+                              {t.workflowId ? (
+                                <Link
+                                  to="/deployments/studio/$workflowId"
+                                  params={{ workflowId: t.workflowId }}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="truncate text-brand-secondary-300 hover:text-brand-secondary-200"
+                                >
+                                  Workflow:{' '}
+                                  {workflowNameById.get(t.workflowId) ||
+                                    t.workflowId}
+                                </Link>
+                              ) : (
+                                <span>Agent</span>
+                              )}
+                            </span>
                         </div>
                       </div>
                     </div>

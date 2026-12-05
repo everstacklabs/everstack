@@ -29,7 +29,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react'
-import { TOOL_CATALOG } from '@/components/deployments/agents/tool-catalog'
+import { TOOL_CATALOG, WORKFLOW_RUNTIME_TOOLS } from '@/components/deployments/agents/tool-catalog'
 
 export const Route = createFileRoute('/deployments/agents/$agentId/overview')({
   component: OverviewRoute,
@@ -195,7 +195,7 @@ function getPredictedRuntimeTools(agent: AgentDefinition | undefined) {
   const fork = asRecord(config?.fork)
   const skills = Array.isArray(config?.skills) ? config.skills : []
 
-  tools.add('create_workflow')
+  for (const tool of WORKFLOW_RUNTIME_TOOLS) tools.add(tool)
   tools.add('ask_user')
 
   if (sandbox?.enabled === true) {

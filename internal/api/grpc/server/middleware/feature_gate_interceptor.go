@@ -65,6 +65,33 @@ func (i *FeatureGateInterceptor) WrapStreamingHandler(next connect.StreamingHand
 	}
 }
 
+// Check applies the gate to one call from inside a handler, for services
+// that gate some requests but not others. The denial is the one the
+// interceptor returns, so the console recognises it the same way.
+func (i *FeatureGateInterceptor) Check(ctx context.Context, procedure string) error {
+	return i.checkFeatureAccess(ctx, procedure)
+}
+
+// CheckWithPlan is Check that also holds on managed (Cloud) gateways, where
+// the interceptor's license path does not apply: there the tenant's
+// organization plan decides (enterprise.ManagedFeature). Self-hosted and dev
+// gateways fall through to Check. A plan that could not be read answers
+// Unavailable, never an upgrade prompt.
+func (i *FeatureGateInterceptor) CheckWithPlan(ctx context.Context, procedure string) error {
+	enabled, applies, err := enterprise.ManagedFeature(ctx, i.featureKey)
+	if !applies {
+		return i.checkFeatureAccess(ctx, procedure)
+	}
+	if err != nil {
+		logger.WithError(err).Warn("feature_gate: plan lookup failed")
+		return connect.NewError(connect.CodeUnavailable, errMsg("could not check your plan; try again"))
+	}
+	if !enabled {
+		return featureDeniedError(fmt.Sprintf("%s requires a higher plan.", i.featureName))
+	}
+	return nil
+}
+
 func (i *FeatureGateInterceptor) checkFeatureAccess(ctx context.Context, procedure string) error {
 	// Dev build (-tags dev): everything unlocked
 	if i.edition == "dev" || enterprise.IsDev() {

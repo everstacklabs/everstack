@@ -1,31 +1,145 @@
 ---
 title: API Keys
-description: Key creation, rotation, types, and access controls.
+description: Create API keys, restrict permissions, monitor usage, and control inference spend.
 icon: Key
 ---
 
 ## Overview
 
-API keys authenticate programmatic and external access to the Everstack API. They are required when making requests from outside the admin dashboard — for example, from scripts, CI/CD pipelines, reverse-proxied deployments, or third-party integrations.
+API keys authenticate programmatic access to Everstack from scripts, SDKs, and
+external services. A signed-in dashboard uses session authentication. A request
+coming from the same origin does not bypass authentication.
 
-### When You Need an API Key
-
-- **Programmatic access**: calling the API from scripts, SDKs, or external services
-- **Reverse proxy setups**: when the admin UI is served through nginx, Caddy, or another proxy
-- **Cross-origin requests**: when the client origin differs from the Everstack server origin
-
-### When You Don't Need an API Key
-
-- **Same-origin access**: when the admin dashboard is served directly by the Everstack instance (e.g., accessing `http://localhost:8080` where Everstack is running), the same-origin bypass automatically authenticates requests
-- **Session-based auth**: when logged in via the built-in authentication system, session cookies authenticate requests — even behind a reverse proxy
+Use a separate key for each application so you can restrict its permissions,
+monitor its activity, and revoke access independently.
 
 ## Creating an API Key
 
-1. Open the Everstack dashboard
-2. Navigate to **Settings > Vault > API Keys**
-3. Click **Create API Key**
-4. Give the key a descriptive name (e.g., "CI/CD Pipeline" or "Production Integration")
-5. Copy the key immediately — it will only be shown once
+1. Open **Vault > API Keys** in your workspace.
+2. Choose **Create API key** and give it a descriptive name.
+3. Choose a user or service account key, an expiration, and its permission
+   profile.
+4. Copy the secret immediately. It is shown only once.
+
+### Expiration
+
+Each key can expire after **7 days**, **30 days**, **90 days**, **1 year**, or
+on a **custom** date (the end of that day in your time zone). The default is
+**Never**. The expiry is fixed when the key is created and cannot be extended.
+To keep access going, create a replacement key before the old one expires.
+
+Once a key expires, every request with it is refused with `401`, as if it had
+been revoked. Expired keys stay in the list, marked **Expired**, so you can
+see which integration stopped working. Revoke them when you no longer need the
+record. Keys that expire within a week are highlighted.
+
+Set an expiry for keys handed to CI pipelines, contractors, demos, and other
+short-lived jobs.
+
+### Permission profiles
+
+- **All** preserves existing key access, subject to tenant and resource
+  authorization.
+- **Read only** allows supported read operations. It cannot run inference or
+  mutate resources.
+- **Restricted** grants only the access you choose, resource by resource.
+
+Below the profiles, every resource (Inference, Agents, Sandboxes, Memory,
+Storage, Observability, and so on) has its own **None**, **Read**, or **Write**
+setting. The matrix always shows the access the selected profile grants.
+Changing any row switches the key to **Restricted**, starting from that access.
+**Write** grants both read and write for resources that support both, because
+the gateway never infers read from write. Model catalog and API key metadata
+are read-only. Inference, telemetry ingestion, and agent-to-agent calls are
+write-only.
+
+For a chat-only application, select **Restricted**, set **Inference** to
+**Write**, and optionally set **Model catalog** to **Read**. Restricted keys
+cannot create, edit, or revoke platform API keys. Some administrative
+operations are available only to All keys or authenticated dashboard users.
+
+Owners and admins can change a key's name and permissions from **Details**.
+Policy changes can take up to 30 seconds to reach another gateway replica.
+
+### Monitoring
+
+The key list shows its permission profile, expiry, last use, and this month's
+API call count. **Details** shows today's and this month's calls, inference attempts,
+input and output tokens, and spending. API call and Cloud spend counters
+update asynchronously. Retries and fallback attempts can produce more provider
+attempts than API calls.
+
+### Cloud spend limits
+
+In a key's **Details**, set a daily or monthly USD limit. Both reset at midnight
+UTC, with the monthly window resetting on the first day of the next month.
+Creating or raising a limit requires the Build plan or above.
+
+Limits block new metered inference once the budget is exhausted. The key stays
+valid for permitted reads, and usage remains visible. Raise or remove the limit,
+or wait for the next window, to resume inference. Changes take effect after the
+spend cache refresh.
+
+Spending combines Everstack credit charged with estimated catalog cost on your
+own provider keys (BYOK). The page shows both amounts. BYOK estimates may differ
+from your provider's invoice.
+
+Limits cover priced chat, Responses, and embeddings. Models without a known
+price and currently unmetered operations (audio, images, moderation, reranking,
+and voice enrollment) are unavailable to keys with an enabled blocking limit.
+Compute, storage, and scheduled work without an inherited API key use
+organization billing controls.
+
+Already running requests and delays in metering across replicas can increase
+the final total beyond the limit. This is a cutoff for new inference, not a
+guaranteed maximum invoice amount. Usage can temporarily be unavailable while
+limits continue to apply.
+
+### Self-hosted spend limits
+
+Upgraded self-hosted gateways offer daily and monthly USD budgets in the same
+key details view. Limits use estimated catalog costs on your own provider keys,
+with no Cloud billing service or subscription requirement. They cover the same
+priced inference operations as Cloud limits. Compute and storage are outside
+this budget.
+
+Pending estimates count toward the budget before a provider request starts.
+The dashboard shows them separately from recorded spend. Once the budget is
+exhausted, new inference is blocked while permitted reads and usage remain
+available. Changing one window preserves the other window and all consumption.
+Changes apply to the next admission; UTC resets match the Cloud windows.
+
+Reservations persist in the gateway database across restarts and are shared by
+replicas. If a process stops or final usage cannot be saved, its pending estimate
+remains until the corresponding window resets. Final cost can exceed estimates,
+so this is an admission cutoff rather than a guaranteed provider invoice cap.
+If the spend store is unavailable, API-key inference is refused until it recovers.
+
+Upgrade every replica before setting local budgets. Older gateway binaries do
+not enforce them.
+
+### CLI
+
+```bash
+# Create a key for inference and model discovery.
+evs keys create "Production app" --permissions restricted \
+  --scope inference.write --scope models.read
+
+# Give a CI key 30 days. --expires also takes 7d, 90d, 1y, 12h, a date
+# (2027-01-31, valid to the end of that day) or an RFC 3339 time.
+evs keys create "CI deploy" --expires 30d
+
+# Restrict an existing key to supported reads.
+evs keys update KEY_ID --permissions read-only
+
+# Rename without changing permissions.
+evs keys update KEY_ID --name "Reporting"
+```
+
+`evs keys list` and `evs keys get` show each key's expiry and mark expired
+keys. Key secrets are returned only on creation. Spend limits are managed in the
+dashboard. Cloud uses the billing API; self-hosted gateways expose partial
+`local_spend_limits` updates through `ApiKeyService.UpdateApiKey`.
 
 ## Using API Keys
 
@@ -104,8 +218,9 @@ Caddy forwards all headers (including `x-evs-api-key` and cookies) by default.
 
 ## Security Best Practices
 
-- **Rotate keys regularly**: revoke old keys and create new ones on a schedule
+- **Rotate keys regularly**: give keys an expiry, and create replacements on a schedule
+- **Expire temporary access**: keys for CI, contractors, and demos should expire on their own
 - **Use descriptive names**: name keys after their purpose so you know which to revoke
 - **Revoke unused keys**: delete API keys that are no longer in use from the dashboard
 - **Don't commit keys to source control**: use environment variables or secret management tools
-- **One key per integration**: avoid sharing a single key across multiple services — use separate keys for easier auditing and revocation
+- **One key per integration**: avoid sharing a single key across multiple services. Use separate keys for easier auditing and revocation

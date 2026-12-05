@@ -55,6 +55,17 @@ func SetPublicEndpointsForTest(required bool) (restore func()) {
 	}
 }
 
+// SetGuardDialConfigForTest swaps the resolver and dialer the guarded dialer
+// uses (only Resolver and Dial in cfg apply) and returns a restore func, so
+// packages that build on NewEgressClient can test public hostnames, hostnames
+// resolving to private addresses and redirects without a network.
+// Tests only; it never relaxes the address checks.
+func SetGuardDialConfigForTest(cfg outboundguard.Config) (restore func()) {
+	prev := guardDialConfig
+	guardDialConfig = cfg
+	return func() { guardDialConfig = prev }
+}
+
 // egressDial dials through the outbound guard when public endpoints are
 // required, and through the plain dialer otherwise. Redirects are covered too,
 // since each hop dials through the same transport.
