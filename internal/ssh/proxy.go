@@ -30,6 +30,9 @@ type ProxyConfig struct {
 	AuthorizationDB       *sqlx.DB // nil on standalone self-hosted
 	MaxSessionsPerSandbox int
 	ConnRatePerIP         int // connections per minute per IP
+	// Traffic counts authenticated connections on the sandbox's Network
+	// page. Nil disables counting.
+	Traffic *sandbox.TrafficRecorder
 }
 
 // Proxy is a Go SSH server that routes connections to sandbox shells.
@@ -454,6 +457,7 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 	// Use the resolved sandbox ID from auth (handles name-based login)
 	sandboxID := serverConn.Permissions.Extensions["sandbox_id"]
 	logger.WithFields("sandbox_id", sandboxID, "user", serverConn.User(), "remote", remoteAddr).Info("ssh proxy: authenticated")
+	p.config.Traffic.RecordSSH(serverConn.Permissions.Extensions["sandbox_tenant_id"], sandboxID)
 
 	for newChannel := range chans {
 		if newChannel.ChannelType() != "session" {
@@ -666,6 +670,9 @@ func (p *Proxy) authorizePublicKeySandbox(
 			"user_id":    sshKey.UserID,
 			"tenant_id":  tenantID,
 			"sandbox_id": sandboxID,
+			// The tenant the sandbox row is stored under, which is what
+			// its traffic is read back by.
+			"sandbox_tenant_id": inst.Config.TenantID,
 		},
 	}, nil
 }
@@ -809,13 +816,14 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 
 	return &ssh.Permissions{
 		Extensions: map[string]string{
-			"auth_method":     "ssh_token",
-			"token_id":        token.ID,
-			"user_id":         token.CreatedBy,
-			"organization_id": token.OrganizationID,
-			"tenant_id":       token.TenantID,
-			"instance_id":     token.InstanceID,
-			"sandbox_id":      token.SandboxID,
+			"auth_method":       "ssh_token",
+			"token_id":          token.ID,
+			"user_id":           token.CreatedBy,
+			"organization_id":   token.OrganizationID,
+			"tenant_id":         token.TenantID,
+			"instance_id":       token.InstanceID,
+			"sandbox_id":        token.SandboxID,
+			"sandbox_tenant_id": inst.Config.TenantID,
 		},
 	}, nil
 }
