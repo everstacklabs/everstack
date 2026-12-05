@@ -2479,7 +2479,7 @@ func (s *Server) CreateScore(
 		TraceID:  traceID,
 		Name:     req.Msg.GetName(),
 		Source:   scores.ScoreSource(req.Msg.GetSource()),
-		DataType: scores.ScoreDataType(req.Msg.GetDataType()),
+		DataType: scores.ScoreDataType(strings.ToUpper(strings.TrimSpace(req.Msg.GetDataType()))),
 	}
 
 	if req.Msg.ObservationId != nil {
@@ -2504,13 +2504,19 @@ func (s *Server) CreateScore(
 		score.Comment = *req.Msg.Comment
 	}
 
+	// Caller mistakes (unknown data_type, missing value for it) are a 400;
+	// the recorder repeats this check, but its error would surface as a 500.
+	if err := score.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := scores.ValidateFixAttemptVerdict(score); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
 	if err := s.scoreRecorder.Record(ctx, score); err != nil {
 		logger.WithFields("trace_id", traceID, "error", err.Error()).Error("failed to create score")
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create score: %w", err))
+		// The recorder error carries ClickHouse detail; it stays in the log above.
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to create score"))
 	}
 
 	return connect.NewResponse(&tracespb.CreateScoreResponse{

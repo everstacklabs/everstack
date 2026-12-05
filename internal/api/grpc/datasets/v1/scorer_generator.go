@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
+	eval_runner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 )
 
@@ -148,11 +149,12 @@ func buildScorerMetaPrompt(intent, dataType string, examples []*datasetspb.Gener
 	return b.String()
 }
 
+// scorerGenGatewayURL is the gateway's own base URL. It used to default to
+// port 8080, which nothing listens on (the gateway serves 8089), so scorer
+// generation failed unless MF_EVAL_RUNNER_GATEWAY_URL was set. It now shares
+// the eval runner's resolution.
 func scorerGenGatewayURL() string {
-	if v := os.Getenv("MF_EVAL_RUNNER_GATEWAY_URL"); v != "" {
-		return v
-	}
-	return "http://127.0.0.1:8080"
+	return eval_runner.GatewayURL()
 }
 
 func defaultScorerModel() string {

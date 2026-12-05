@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -92,6 +93,9 @@ func (s *PgVectorStore) CreateCollection(ctx context.Context, tenantID string, o
 		opts.EmbeddingDimension, string(opts.DistanceMetric), metadataJSON, now, now,
 	)
 	if err != nil {
+		if isUniqueViolation(err) {
+			return nil, fmt.Errorf("%w: %q", ErrCollectionExists, opts.Name)
+		}
 		return nil, fmt.Errorf("failed to create collection: %w", err)
 	}
 
@@ -367,4 +371,12 @@ func formatPgVector(v []float32) string {
 		parts[i] = fmt.Sprintf("%f", f)
 	}
 	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// isUniqueViolation reports a Postgres unique_violation (SQLSTATE 23505) from
+// either driver in use (pgx's PgError and lib/pq's Error both expose
+// SQLState).
+func isUniqueViolation(err error) bool {
+	var state interface{ SQLState() string }
+	return errors.As(err, &state) && state.SQLState() == "23505"
 }

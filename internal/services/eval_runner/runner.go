@@ -869,6 +869,11 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 	return output, usage, latencyMs, nil
 }
 
+// GatewayURL is the base URL eval code uses to call this gateway's own
+// OpenAI-compatible API. Callers outside the runner (scorer generation) use
+// it too, so every self-call honours the same override and default port.
+func GatewayURL() string { return evalRunnerGatewayURL() }
+
 func evalRunnerGatewayURL() string {
 	if v := os.Getenv("MF_EVAL_RUNNER_GATEWAY_URL"); v != "" {
 		return v

@@ -14,7 +14,20 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-var errBackendNotConfigured = errors.New("memory backend not configured — set features.enable_memory: true in your gateway config with a valid memory backend and embedding model")
+var errBackendNotConfigured = errors.New("memory backend not configured: set features.enable_memory: true in your gateway config with a valid memory backend and embedding model")
+
+// createCollection refuses a name the tenant already uses with
+// memory.ErrCollectionExists before asking the store to create it. Only
+// pgvector reports a duplicate as a typed error (a unique violation); Qdrant,
+// Pinecone and Weaviate each fail in their own client's format, so checking
+// first gives every backend the same 409 / AlreadyExists answer. Two creates
+// racing past the check still fall back to the store's own error.
+func (s *Server) createCollection(ctx context.Context, tenantID string, opts memory.CollectionOptions) (*memory.Collection, error) {
+	if existing, err := s.store.GetCollection(ctx, tenantID, opts.Name); err == nil && existing != nil {
+		return nil, fmt.Errorf("%w: %q", memory.ErrCollectionExists, opts.Name)
+	}
+	return s.store.CreateCollection(ctx, tenantID, opts)
+}
 
 func (s *Server) requireBackend() error {
 	if s.store == nil || s.embedder == nil {
@@ -62,7 +75,7 @@ func (s *Server) CreateCollection(ctx context.Context, req *connect.Request[memo
 		metric = memory.DistanceCosine
 	}
 
-	coll, err := s.store.CreateCollection(ctx, tenantID, memory.CollectionOptions{
+	coll, err := s.createCollection(ctx, tenantID, memory.CollectionOptions{
 		Name:               req.Msg.GetName(),
 		Description:        req.Msg.GetDescription(),
 		EmbeddingModel:     model,
@@ -72,7 +85,11 @@ func (s *Server) CreateCollection(ctx context.Context, req *connect.Request[memo
 	})
 	if err != nil {
 		s.logRequest(tenantID, "", req.Msg.GetName(), "create_collection", "admin", start, nil, nil, err.Error())
-		return nil, connect.NewError(connect.CodeInternal, err)
+		if errors.Is(err, memory.ErrCollectionExists) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("collection %q already exists", req.Msg.GetName()))
+		}
+		logger.WithFields("error", err.Error()).Error("memory: failed to create collection")
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to create collection"))
 	}
 
 	s.logRequest(tenantID, coll.ID, coll.Name, "create_collection", "admin", start, nil, nil, "")
