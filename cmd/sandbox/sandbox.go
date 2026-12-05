@@ -6,15 +6,13 @@ import (
 	"text/tabwriter"
 	"time"
 
-	cliclient "github.com/everstacklabs/everstack/internal/cli/client"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/everstacklabs/everstack/internal/cli/output"
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	"github.com/spf13/cobra"
 )
 
 var (
-	apiURL         string
-	apiKey         string
-	tenantID       string
 	requestTimeout time.Duration
 	outputJSON     bool
 )
@@ -27,18 +25,17 @@ func New() *cobra.Command {
 		Long:  "Manage sandbox instances, command execution, networking, and SSH access from the Everstack CLI.",
 	}
 
-	cmd.PersistentFlags().StringVar(&apiURL, "api-url", "", "API server base URL (env: EVS_API_URL; default: active context)")
-	cmd.PersistentFlags().StringVar(&apiKey, "api-key", "", "API key override (env: EVS_API_KEY; default: active login)")
-	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", "", "tenant ID override (env: EVS_TENANT_ID)")
 	cmd.PersistentFlags().DurationVar(&requestTimeout, "timeout", 30*time.Second, "request timeout")
 	cmd.PersistentFlags().BoolVar(&outputJSON, "json", false, "output JSON")
 
+	cmd.AddCommand(newMachinesCmd())
 	cmd.AddCommand(newCreateCmd())
+	cmd.AddCommand(newForkCmd())
+	cmd.AddCommand(newCheckpointsCmd())
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newGetCmd())
 	cmd.AddCommand(newOverviewCmd())
 	cmd.AddCommand(newExecCmd())
-	cmd.AddCommand(newShellCmd())
 	cmd.AddCommand(newLogsCmd())
 	cmd.AddCommand(newStatsCmd())
 	cmd.AddCommand(newEventsCmd())
@@ -55,37 +52,40 @@ func New() *cobra.Command {
 	return cmd
 }
 
-func newClient() *Client {
-	resolved, err := resolveSession()
+func newClient(cmd *cobra.Command) *Client {
+	factory, resolved, err := cmdutil.NewFactory(cmd, cliruntime.Overrides{}, requestTimeout)
 	client := NewClient(resolved.APIURL, resolved.APIKey, resolved.TenantID, requestTimeout)
 	client.initErr = err
+	client.ctx = cmd.Context()
 	if err == nil {
-		factory := cliclient.New(cliclient.Options{
-			APIURL:            resolved.APIURL,
-			AccessToken:       resolved.AccessToken,
-			AccessTokenSource: resolved.AccessTokenSource,
-			APIKey:            resolved.APIKey,
-			OrgID:             resolved.OrgID,
-			TenantID:          resolved.TenantID,
-			Timeout:           requestTimeout,
-		})
 		client.httpClient = factory.HTTPClient()
+		client.rpc = factory.Sandbox()
 	}
 	return client
 }
 
-func resolveSession() (cliruntime.Session, error) {
-	return cliruntime.Resolve(cliruntime.Overrides{
-		APIURL:   apiURL,
-		APIKey:   apiKey,
-		TenantID: tenantID,
-	})
+func resolveSession(cmd *cobra.Command) (cliruntime.Session, error) {
+	return cmdutil.Resolve(cmd, cliruntime.Overrides{})
 }
 
-func writeJSON(cmd *cobra.Command, v interface{}) error {
-	enc := json.NewEncoder(cmd.OutOrStdout())
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+func writeStreamStructured(cmd *cobra.Command, data string) (bool, error) {
+	printer, err := cmdutil.Printer(cmd)
+	if err != nil {
+		return true, err
+	}
+	switch printer.Format {
+	case output.FormatJSON:
+		fmt.Fprintln(cmd.OutOrStdout(), data)
+		return true, nil
+	case output.FormatYAML:
+		var value interface{}
+		if err := json.Unmarshal([]byte(data), &value); err != nil {
+			return true, err
+		}
+		return true, printer.YAML(value)
+	default:
+		return false, nil
+	}
 }
 
 func printKV(cmd *cobra.Command, rows map[string]string) {
@@ -96,8 +96,8 @@ func printKV(cmd *cobra.Command, rows map[string]string) {
 	_ = w.Flush()
 }
 
-func requireScaffoldScope() error {
-	resolved, err := resolveSession()
+func requireScaffoldScope(cmd *cobra.Command) error {
+	resolved, err := resolveSession(cmd)
 	if err != nil {
 		return err
 	}

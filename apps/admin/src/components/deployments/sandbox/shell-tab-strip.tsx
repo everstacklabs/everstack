@@ -1,4 +1,5 @@
-import { useCallback } from 'react'
+import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
+import { useCallback, useRef } from 'react'
 import {
     useSandboxShellSessions,
     useKillShellSession,
@@ -41,6 +42,7 @@ export function ShellTabStrip({
 }: ShellTabStripProps) {
     const { data: sessions = [], isLoading, error } = useSandboxShellSessions(sandboxId)
     const killMutation = useKillShellSession(sandboxId)
+    const stripRef = useRef<HTMLDivElement>(null)
     const isSandboxGone = (error as Error | null)?.message === SANDBOX_GONE_ERROR
 
     const handleKill = useCallback(
@@ -88,7 +90,13 @@ export function ShellTabStrip({
     }
 
     return (
-        <div className="flex items-center gap-1 px-2 py-1 bg-brand-main-900/60 border-b border-brand-main-700 overflow-x-auto">
+        <div ref={stripRef} className="relative flex items-center gap-1 px-2 py-1 bg-brand-main-900/60 border-b border-brand-main-700 overflow-x-auto">
+            <SlidingMark
+                rowRef={stripRef}
+                watch={activeShellSessionId}
+                variant="pill"
+                className="rounded border border-brand-secondary-500/40 bg-brand-secondary-500/15"
+            />
             {sessions.length === 0 ? (
                 <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30 px-2">
                     No sessions
@@ -129,10 +137,11 @@ function TabButton({ index, row, isActive, onSelect, onKill, disabled }: TabButt
 
     return (
         <div
-            className={`flex items-center gap-1.5 pl-2.5 pr-1 py-1 text-xs rounded border ${
+            data-tab-on={isActive || undefined}
+            className={`relative flex items-center gap-1.5 pl-2.5 pr-1 py-1 text-xs rounded border border-transparent ${
                 isActive
-                    ? 'bg-brand-secondary-500/15 border-brand-secondary-500/40 text-white light:text-brand-main-50'
-                    : 'bg-brand-main-800/50 border-transparent text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80 hover:bg-brand-main-700/50'
+                    ? 'text-white light:text-brand-main-50'
+                    : 'text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80 hover:bg-brand-main-700/50'
             } shrink-0 cursor-pointer transition-colors light:text-brand-main-50`}
             onClick={onSelect}
             title={`${label} · ${row.id}`}

@@ -70,7 +70,6 @@ export function CreateFunctionDialog({
   const [runtime, setRuntime] = useState('nodejs20')
   const [code, setCode] = useState('')
   const [packages, setPackages] = useState('')
-  const [dockerHost, setDockerHost] = useState('')
 
   // Parameters (JSON Schema)
   const [parametersJson, setParametersJson] = useState('')
@@ -149,7 +148,6 @@ export function CreateFunctionDialog({
                   .split(/[,\n]/)
                   .map((s) => s.trim())
                   .filter(Boolean),
-                dockerHost: dockerHost.trim() || undefined,
               }
             : undefined,
         timeoutMs: parseInt(timeoutMs) || undefined,
@@ -184,7 +182,6 @@ export function CreateFunctionDialog({
     setRuntime('nodejs20')
     setCode('')
     setPackages('')
-    setDockerHost('')
     setTimeoutMs('30000')
     setMemoryMb('128')
     setMaxRetries('3')
@@ -287,7 +284,7 @@ export function CreateFunctionDialog({
                         </span>
                         {isDisabled && (
                           <span className="text-xs text-warning/80 bg-warning-surface px-2 py-0.5 rounded border border-warning-border">
-                            Docker unavailable
+                            Sandbox unavailable
                           </span>
                         )}
                       </div>
@@ -296,7 +293,7 @@ export function CreateFunctionDialog({
                       </p>
                       {isDisabled && (
                         <p className="text-xs text-warning/60 mt-1">
-                          Start Docker to use isolated functions.
+                          Configure a sandbox backend to use isolated functions.
                         </p>
                       )}
                     </button>
@@ -545,20 +542,6 @@ export function CreateFunctionDialog({
                     </p>
                   </div>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="dockerHost">Docker Host</Label>
-                    <Input
-                      id="dockerHost"
-                      placeholder="Leave empty for default (local Docker)"
-                      value={dockerHost}
-                      onChange={(e) => setDockerHost(e.target.value)}
-                      className="bg-brand-main-800 border-brand-main-600"
-                    />
-                    <p className="text-xs text-white/40 light:text-black/40">
-                      Optional: specify a remote Docker host (e.g.,
-                      tcp://remote:2375)
-                    </p>
-                  </div>
                 </>
               )}
             </div>

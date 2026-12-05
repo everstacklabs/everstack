@@ -1,5 +1,7 @@
-# Copied from the first-party entry; Azure lists the same model at the same list price on models.dev (2026-11-26).
-# Not checked against Azure's own pricing page, which renders prices client-side.
+# Verified 2026-12-02 against the Azure Retail Prices API (https://prices.azure.com/api/retail/prices),
+#   serviceName "Foundry Models", productName "Azure OpenAI GPT6", skuName "6.2-astra ... Std Gl" (Global Standard).
+#   Short- and long-context meters match these rates and the long_context multipliers.
+#   Data Zone Standard deployments cost 1.1x (US) or 1.2x (EU); this entry prices Global Standard.
 name: "gpt-6.2-astra"
 display_name: "GPT-6.2 Astra (Azure)"
 family: "gpt-6"
@@ -32,7 +34,7 @@ modalities:
   output:
     - "text"
 knowledge_cutoff: "2026-05-18"
-notes: "OpenAI's model for demanding reasoning and coding. Tool calling requires the Responses API. Reasoning effort none is rejected; OpenAI does not publish the full effort list for GPT-6.2, so only low, medium and high are listed; omit temperature, top_p, logprobs and top_logprobs; Flex processing is not supported. Cache write price is the 30-minute retention rate. Prompts over 272K input tokens bill the whole request at 2x input and cache rates and 1.5x output. On Azure this model is served by the v1 Responses API; the deployment must be named after the model id."
+notes: "OpenAI's model for demanding reasoning and coding. Tool calling requires the Responses API. Reasoning effort none is rejected; OpenAI does not publish the full effort list for GPT-6.2, so only low, medium and high are listed; omit temperature, top_p, logprobs and top_logprobs; Flex processing is not supported. Cache write price is the 30-minute retention rate. Prompts over 272K input tokens bill the whole request at 2x input and cache rates and 1.5x output. On Azure this model is served by the v1 Responses API; the deployment must be named after the model id. Prices are Global Standard; Data Zone Standard deployments cost 10 percent more in the US and 20 percent more in the EU."
 unsupported_parameters:
   - "temperature"
   - "top_p"

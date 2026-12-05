@@ -12,7 +12,7 @@ const testVertexRoot = "https://us-central1-aiplatform.googleapis.com/v1/project
 func generationConfigFor(t *testing.T, model string, sampling gw.SamplingParams) map[string]interface{} {
 	t.Helper()
 	p := &Provider{cfg: Config{BaseURL: testVertexRoot}}
-	body, _, err := p.buildRequest(gw.ChatCompletionRequest{Model: model, Sampling: sampling}, false)
+	body, _, err := p.buildGeminiRequest(gw.ChatCompletionRequest{Model: model, Sampling: sampling}, false)
 	if err != nil {
 		t.Fatalf("buildRequest(%s) error = %v", model, err)
 	}
@@ -57,20 +57,6 @@ func TestBuildRequestSendsGeminiThinkingConfig(t *testing.T) {
 
 	if config := generationConfigFor(t, "gemini-3-pro", gw.SamplingParams{}); config["thinkingConfig"] != nil {
 		t.Fatalf("thinkingConfig sent with no reasoning controls: %v", config)
-	}
-}
-
-func TestBuildRequestLeavesNonGeminiPublishersUnchanged(t *testing.T) {
-	budget := 2048
-	sampling := gw.SamplingParams{ReasoningEffort: "high", ReasoningBudget: &budget, Temperature: 0.5}
-	for _, model := range []string{"claude-3-7-sonnet@20250219", "llama-3.3-70b", "mistral-large"} {
-		config := generationConfigFor(t, model, sampling)
-		if _, present := config["thinkingConfig"]; present {
-			t.Fatalf("%s: thinkingConfig = %v, want none for a non-Gemini publisher", model, config["thinkingConfig"])
-		}
-		if config["temperature"] != 0.5 {
-			t.Fatalf("%s: generationConfig = %v, want temperature kept", model, config)
-		}
 	}
 }
 

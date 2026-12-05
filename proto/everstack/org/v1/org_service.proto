@@ -3,6 +3,7 @@ syntax = "proto3";
 package everstack.org.v1;
 
 import "everstack/org/v1/org.proto";
+import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1;org";
 
@@ -26,7 +27,16 @@ service OrganizationService {
   // Organization authentication settings are managed by owners and admins.
   rpc GetOrganizationIdentitySettings(GetOrganizationIdentitySettingsRequest) returns (GetOrganizationIdentitySettingsResponse);
   rpc UpdateOrganizationIdentityPolicy(UpdateOrganizationIdentityPolicyRequest) returns (UpdateOrganizationIdentityPolicyResponse);
+
+  // Data policy of the organization. Owner-only writes, from a dashboard
+  // session. Instances inherit the organization policy.
+  rpc GetOrganizationDataPolicy(GetOrganizationDataPolicyRequest) returns (GetOrganizationDataPolicyResponse);
+  rpc UpdateOrganizationDataPolicy(UpdateOrganizationDataPolicyRequest) returns (UpdateOrganizationDataPolicyResponse);
   
+  rpc SaveOrganizationIdentityConnection(SaveOrganizationIdentityConnectionRequest) returns (SaveOrganizationIdentityConnectionResponse);
+  rpc VerifyOrganizationIdentityConnection(VerifyOrganizationIdentityConnectionRequest) returns (VerifyOrganizationIdentityConnectionResponse);
+  rpc DeleteOrganizationIdentityConnection(DeleteOrganizationIdentityConnectionRequest) returns (DeleteOrganizationIdentityConnectionResponse);
+
   // UpdateOrganization updates an organization's settings
   rpc UpdateOrganization(UpdateOrganizationRequest) returns (UpdateOrganizationResponse);
   
@@ -80,4 +90,177 @@ service OrganizationService {
 
   // ListAvailableWorkspaceMembers lists org members not yet added to this workspace
   rpc ListAvailableWorkspaceMembers(ListAvailableWorkspaceMembersRequest) returns (ListAvailableWorkspaceMembersResponse);
+  // ========== Cloud Organization Controls ==========
+
+  // Lists built-in and custom roles for any member.
+  rpc ListRoles(ListRolesRequest) returns (ListRolesResponse);
+
+  // Creates a custom role on a paid plan, for owners and admins.
+  rpc CreateRole(CreateRoleRequest) returns (CreateRoleResponse);
+
+  // Replaces a custom role on a paid plan, for owners and admins.
+  rpc UpdateRole(UpdateRoleRequest) returns (UpdateRoleResponse);
+
+  // Deletes an unbound custom role, for owners and admins.
+  rpc DeleteRole(DeleteRoleRequest) returns (DeleteRoleResponse);
+
+  // Lists bindings and exclusions, for owners and admins.
+  rpc ListAccess(ListAccessRequest) returns (ListAccessResponse);
+
+  // Grants member, viewer or a custom role, for owners and admins.
+  rpc GrantAccess(GrantAccessRequest) returns (GrantAccessResponse);
+
+  // Revokes a non-default binding, for owners and admins.
+  rpc RevokeAccess(RevokeAccessRequest) returns (RevokeAccessResponse);
+
+  // Changes the organization default, for owners and admins.
+  rpc SetDefaultAccess(SetDefaultAccessRequest) returns (SetDefaultAccessResponse);
+
+  // Excludes a member or viewer from all-members grants.
+  rpc ExcludeFromDefault(ExcludeFromDefaultRequest) returns (ExcludeFromDefaultResponse);
+
+  // Removes an exclusion for a member or viewer.
+  rpc RemoveExclusion(RemoveExclusionRequest) returns (RemoveExclusionResponse);
+
+  // Returns the session user's effective access per workspace.
+  rpc GetMyAccess(GetMyAccessRequest) returns (GetMyAccessResponse);
+
+  // Lists access audit events newest first, for owners and admins.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse);
+
+}
+
+// Role is a fixed built-in or an organization-owned custom role.
+message Role {
+  string id = 1; // Built-in ids use "builtin:<key>".
+  string name = 2;
+  string description = 3;
+  repeated string permissions = 4;
+  bool builtin = 5;
+  string builtin_key = 6;
+}
+
+message AccessBinding {
+  string id = 1;
+  string user_id = 2; // Empty means all members.
+  string user_name = 3;
+  string user_email = 4;
+  string role_id = 5;
+  string builtin_role = 6;
+  string role_name = 7;
+  string workspace_id = 8; // Empty means all workspaces, including future ones.
+  string workspace_name = 9;
+  bool is_default = 10;
+  google.protobuf.Timestamp created_at = 11;
+  string created_by = 12;
+}
+
+message AccessExclusion {
+  string id = 1;
+  string user_id = 2;
+  string user_name = 3;
+  string user_email = 4;
+  string workspace_id = 5; // Empty means every workspace.
+  string workspace_name = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message ListRolesRequest { string organization_id = 1; }
+message ListRolesResponse { repeated Role roles = 1; }
+message CreateRoleRequest {
+  string organization_id = 1;
+  string name = 2;
+  string description = 3;
+  repeated string permissions = 4;
+}
+message CreateRoleResponse { Role role = 1; }
+// UpdateRole replaces all editable fields of a custom role.
+message UpdateRoleRequest {
+  string organization_id = 1;
+  string role_id = 2;
+  string name = 3;
+  string description = 4;
+  repeated string permissions = 5;
+}
+message UpdateRoleResponse { Role role = 1; }
+message DeleteRoleRequest {
+  string organization_id = 1;
+  string role_id = 2;
+}
+message DeleteRoleResponse { bool success = 1; }
+message ListAccessRequest {
+  string organization_id = 1;
+  int32 page_size = 2; // Default 100, maximum 500.
+  string page_token = 3; // Opaque cursor over (created_at, id).
+}
+// One cursor pages bindings and exclusions together, newest first.
+message ListAccessResponse {
+  repeated AccessBinding bindings = 1;
+  repeated AccessExclusion exclusions = 2;
+  string next_page_token = 3;
+}
+message GrantAccessRequest {
+  string organization_id = 1;
+  oneof subject {
+    string user_id = 2;
+    bool all_members = 3; // Must be true when selected.
+  }
+  oneof role {
+    string role_id = 4;
+    string builtin_role = 5; // Only member or viewer.
+  }
+  repeated string workspace_ids = 6;
+  bool all_workspaces = 7; // Mutually exclusive with workspace_ids.
+}
+message GrantAccessResponse { repeated AccessBinding bindings = 1; }
+message RevokeAccessRequest {
+  string organization_id = 1;
+  string binding_id = 2;
+}
+message RevokeAccessResponse { bool success = 1; }
+message SetDefaultAccessRequest {
+  string organization_id = 1;
+  oneof role {
+    string role_id = 2;
+    string builtin_role = 3; // org_role, member, viewer or none.
+  }
+}
+message SetDefaultAccessResponse { AccessBinding binding = 1; }
+message ExcludeFromDefaultRequest {
+  string organization_id = 1;
+  string user_id = 2;
+  string workspace_id = 3; // Empty means every workspace.
+}
+message ExcludeFromDefaultResponse { AccessExclusion exclusion = 1; }
+message RemoveExclusionRequest {
+  string organization_id = 1;
+  string user_id = 2;
+  string workspace_id = 3; // Empty means every workspace.
+}
+message RemoveExclusionResponse { bool success = 1; }
+message GetMyAccessRequest { string organization_id = 1; }
+message WorkspaceAccess {
+  string workspace_id = 1;
+  string workspace_name = 2;
+  repeated string permissions = 3;
+  bool entered = 4; // True exactly when permissions is non-empty.
+}
+message GetMyAccessResponse { repeated WorkspaceAccess workspaces = 1; }
+message AuditEvent {
+  string id = 1;
+  string actor_user_id = 2;
+  string action = 3;
+  string target_type = 4;
+  string target_id = 5;
+  string detail_json = 6; // Before and after, never secrets.
+  google.protobuf.Timestamp created_at = 7;
+}
+message ListAuditEventsRequest {
+  string organization_id = 1;
+  int32 page_size = 2; // Default 100, maximum 500.
+  string page_token = 3; // Opaque cursor over (created_at, id).
+}
+message ListAuditEventsResponse {
+  repeated AuditEvent events = 1;
+  string next_page_token = 2;
 }

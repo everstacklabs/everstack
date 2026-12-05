@@ -2,6 +2,7 @@ package v1
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -85,7 +86,7 @@ func (s *Server) handleCreateCollection(w http.ResponseWriter, r *http.Request, 
 		metric = memory.DistanceCosine
 	}
 
-	coll, err := s.store.CreateCollection(r.Context(), tenantID, memory.CollectionOptions{
+	coll, err := s.createCollection(r.Context(), tenantID, memory.CollectionOptions{
 		Name:               body.Name,
 		Description:        body.Description,
 		EmbeddingModel:     model,
@@ -94,9 +95,14 @@ func (s *Server) handleCreateCollection(w http.ResponseWriter, r *http.Request, 
 		Metadata:           body.Metadata,
 	})
 	if err != nil {
-		logger.WithFields("error", err.Error()).Error("memory: failed to create collection")
 		s.logRequest(tenantID, "", body.Name, "create_collection", "api", start, nil, nil, err.Error())
-		writeError(w, http.StatusInternalServerError, err.Error())
+		if errors.Is(err, memory.ErrCollectionExists) {
+			writeError(w, http.StatusConflict, fmt.Sprintf("collection %q already exists", body.Name))
+			return
+		}
+		logger.WithFields("error", err.Error()).Error("memory: failed to create collection")
+		// The store error can carry driver and SQL detail; keep it in the log.
+		writeError(w, http.StatusInternalServerError, "failed to create collection")
 		return
 	}
 

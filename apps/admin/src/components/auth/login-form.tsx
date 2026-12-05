@@ -1,3 +1,4 @@
+import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
 import { useState } from 'react'
 import { replayMask } from '@/lib/replay-privacy'
 import { useLogin, useRequestMagicLink } from '@/hooks/auth'
@@ -6,7 +7,7 @@ import { Icon } from '@iconify/react'
 import { Link } from '@tanstack/react-router'
 import { EverstackLogo } from '@/components/brand/everstack-logo'
 
-const { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, Input, Label, Tabs, TabsContent, TabsList, TabsTrigger } = ui
+const { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, Input, Label, Tabs, TabsContent, TabsTrigger } = ui
 
 export interface LoginFormProps {
     onSuccess?: () => void
@@ -68,14 +69,14 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
                 )}
 
                 <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'password' | 'magic-link')}>
-                    <TabsList className="grid w-full grid-cols-2 bg-zinc-900 light:bg-zinc-100 text-white light:text-brand-main-50">
-                        <TabsTrigger value="password" className="data-[state=active]:bg-zinc-800 light:data-[state=active]:bg-white text-white light:text-brand-main-50">
+                    <SlidingTabsList className="grid w-full grid-cols-2">
+                        <TabsTrigger value="password">
                             Password
                         </TabsTrigger>
-                        <TabsTrigger value="magic-link" className="data-[state=active]:bg-zinc-800 light:data-[state=active]:bg-white text-white light:text-brand-main-50">
+                        <TabsTrigger value="magic-link">
                             Magic Link
                         </TabsTrigger>
-                    </TabsList>
+                    </SlidingTabsList>
 
                     <TabsContent value="password" className="space-y-4 mt-4">
                         <form onSubmit={handlePasswordLogin} className="space-y-4">

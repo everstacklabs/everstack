@@ -33,21 +33,20 @@ const client = new Everstack({
 
 The client accepts these options:
 
-- `apiKey` (required) -- your Everstack API key
-- `baseUrl` -- gateway URL (defaults to `https://{instance}.{region}.everstack.ai`)
+- `apiKey` -- your Everstack API key (defaults to `EVERSTACK_API_KEY`)
+- `baseUrl` -- your gateway URL, e.g. `https://{instance}.{region}.everstack.ai` or your self-hosted host (defaults to `EVERSTACK_BASE_URL`; the constructor throws if none is configured). `baseURL` is accepted as an alias
 - `provider` -- default provider for routing (e.g., `"@openai"`)
 - `orgId` -- organization ID for multi-tenant setups
 - `userId` -- user ID for tracking and attribution
 - `headers` -- additional default headers
 - `timeout` -- request timeout in milliseconds
-- `maxRetries` -- maximum retry attempts
+- `fetch` -- custom fetch implementation
 
 You can also use the async factory method to validate the connection on initialization:
 
 ```typescript
-const client = await Everstack.init({
-  apiKey: process.env.EVERSTACK_API_KEY!,
-});
+// Reads EVERSTACK_API_KEY and EVERSTACK_BASE_URL
+const client = await Everstack.init();
 ```
 
 ## Gateway APIs
@@ -343,7 +342,7 @@ You can use the official OpenAI SDK with the Everstack gateway for basic chat, e
 
 ```typescript
 import OpenAI from "openai";
-import { createOpenAIConfig } from "@everstack/node/compat";
+import { createOpenAIConfig } from "@everstack/node";
 
 const openai = new OpenAI(
   createOpenAIConfig({

@@ -1,7 +1,6 @@
 export * from './logs';
 export * from './traces';
 export * from './issues';
-export * from './issue-detail';
 export * from './metrics';
 export * from './outcomes';
 export * from './alerts';

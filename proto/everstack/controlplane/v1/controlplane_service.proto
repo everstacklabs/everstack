@@ -8,6 +8,11 @@ option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/contr
 
 // ControlPlaneService manages the lifecycle of gateway instances.
 service ControlPlaneService {
+  // Staff service credential only. Customer sessions and API keys are denied.
+  rpc PreviewTelemetryBackfill(PreviewTelemetryBackfillRequest) returns (TelemetryBackfillResponse);
+  rpc RunTelemetryBackfill(RunTelemetryBackfillRequest) returns (TelemetryBackfillResponse);
+  rpc UndoTelemetryBackfill(UndoTelemetryBackfillRequest) returns (TelemetryBackfillResponse);
+
   // ProvisionInstance triggers async provisioning of a new gateway instance.
   rpc ProvisionInstance(ProvisionInstanceRequest) returns (ProvisionInstanceResponse);
 
@@ -67,4 +72,23 @@ service ControlPlaneService {
   // member may read it. The instance set is resolved server-side from the
   // organization; the request carries no instance or tenant identifiers.
   rpc GetOrgActivity(GetOrgActivityRequest) returns (GetOrgActivityResponse);
+}
+
+message PreviewTelemetryBackfillRequest {}
+message RunTelemetryBackfillRequest { string run_id = 1; }
+message UndoTelemetryBackfillRequest { string run_id = 1; }
+message TelemetryBackfillTenantCounts {
+  string tenant_id = 1;
+  uint64 eligible = 2;
+  uint64 no_run_span = 3;
+  uint64 collision = 4;
+  uint64 postgres_veto = 5;
+  uint64 multi_trace = 6;
+  uint64 changed = 7;
+  uint64 invalid_id = 8;
+}
+message TelemetryBackfillResponse {
+  string run_id = 1;
+  repeated TelemetryBackfillTenantCounts tenants = 2;
+  string status = 3;
 }

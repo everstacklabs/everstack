@@ -1,5 +1,8 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAgent } from '@/hooks/deployments/use-agents'
+import { useWorkflows } from '@/hooks/deployments/use-workflows'
+import { Link } from '@tanstack/react-router'
 import {
   useAgentTriggers,
   useDeleteTrigger,
@@ -24,10 +27,9 @@ import { Loader2, Pause, Play, PlayCircle, Trash2 } from 'lucide-react'
 import type { AgentTrigger } from '@/server/agent-triggers'
 import type { SandboxCron } from '@/server/sandbox'
 
-const { Button, Checkbox, Tabs, TabsList, TabsTrigger, Tooltip, TooltipProvider } = ui
+const { Button, Checkbox, Tabs, TabsTrigger, Tooltip, TooltipProvider } = ui
 
-const TAB_CLASS =
-  'relative flex items-center gap-1.5 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 text-xs light:hover:text-brand-main-50'
+const TAB_CLASS = 'relative flex items-center gap-1.5 transition-colors py-1 text-xs'
 
 const TRIGGER_TYPE_ICONS: Record<string, string> = {
   cron: 'heroicons:clock',
@@ -81,6 +83,11 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
   const { data: agent } = useAgent(agentId)
   const { data: triggers = [], isLoading: triggersLoading } =
     useAgentTriggers(agentId)
+  const { data: workflows = [] } = useWorkflows()
+  const workflowNameById = useMemo(
+    () => new Map(workflows.map((w) => [w.id, w.name])),
+    [workflows],
+  )
   const trooperSessionId = getPersistentAutomationSessionId(
     agentId,
     agent?.lifecycleMode,
@@ -530,7 +537,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
               )
             }
           >
-            <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
+            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
               <TabsTrigger value="all" className={TAB_CLASS}>
                 All
               </TabsTrigger>
@@ -548,7 +555,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                   </span>
                 )}
               </TabsTrigger>
-            </TabsList>
+            </SlidingTabsList>
           </Tabs>
         </div>
 
@@ -645,6 +652,25 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                           {t.triggerType === 'event' && t.eventType && (
                             <span>{t.eventType}</span>
                           )}
+                          <span className="flex min-w-0 items-center gap-1">
+                              <span className="text-white/25 light:text-black/25">
+                                Target
+                              </span>
+                              {t.workflowId ? (
+                                <Link
+                                  to="/deployments/studio/$workflowId"
+                                  params={{ workflowId: t.workflowId }}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="truncate text-brand-secondary-300 hover:text-brand-secondary-200"
+                                >
+                                  Workflow:{' '}
+                                  {workflowNameById.get(t.workflowId) ||
+                                    t.workflowId}
+                                </Link>
+                              ) : (
+                                <span>Agent</span>
+                              )}
+                            </span>
                         </div>
                       </div>
                     </div>

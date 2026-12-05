@@ -182,6 +182,7 @@
           },
           {
             "name": "category",
+            "description": " - ALERT_CATEGORY_ISSUES: Issue alerts: issue.new, issue.regressed and issue.spike.",
             "in": "query",
             "required": false,
             "type": "string",
@@ -190,7 +191,8 @@
               "ALERT_CATEGORY_PERFORMANCE",
               "ALERT_CATEGORY_COST",
               "ALERT_CATEGORY_PROVIDER",
-              "ALERT_CATEGORY_CUSTOM"
+              "ALERT_CATEGORY_CUSTOM",
+              "ALERT_CATEGORY_ISSUES"
             ],
             "default": "ALERT_CATEGORY_UNSPECIFIED"
           },
@@ -820,10 +822,11 @@
         "ALERT_CATEGORY_PERFORMANCE",
         "ALERT_CATEGORY_COST",
         "ALERT_CATEGORY_PROVIDER",
-        "ALERT_CATEGORY_CUSTOM"
+        "ALERT_CATEGORY_CUSTOM",
+        "ALERT_CATEGORY_ISSUES"
       ],
       "default": "ALERT_CATEGORY_UNSPECIFIED",
-      "description": "AlertCategory classifies what an alert monitors."
+      "description": "AlertCategory classifies what an alert monitors.\n\n - ALERT_CATEGORY_ISSUES: Issue alerts: issue.new, issue.regressed and issue.spike."
     },
     "v1AlertEvent": {
       "type": "object",
@@ -876,6 +879,14 @@
         "notificationCount": {
           "type": "integer",
           "format": "int32"
+        },
+        "subject": {
+          "type": "string",
+          "description": "What the event is about within its rule: empty for a metric rule;\n\"new:\u003cfingerprint\u003e\", \"regressed:\u003cfingerprint\u003e:\u003cresolved_at\u003e\" or\n\"spike:\u003cfingerprint\u003e:\u003chour\u003e\" for issue alerts; \"eval_run:\u003cid\u003e\" for an\neval regression."
+        },
+        "issueFingerprint": {
+          "type": "string",
+          "description": "The issue an issue alert is about, for linking to it; empty otherwise."
         }
       },
       "description": "AlertEvent records a single firing of an alert rule."

@@ -2,7 +2,7 @@ export type InterfaceDensity = 'comfortable' | 'compact'
 
 export const INTERFACE_DENSITY_STORAGE_KEY = 'everstack-density'
 export const INTERFACE_DENSITY_CHANGED_EVENT = 'everstack-density-change'
-export const DEFAULT_INTERFACE_DENSITY: InterfaceDensity = 'compact'
+export const DEFAULT_INTERFACE_DENSITY: InterfaceDensity = 'comfortable'
 
 export function isInterfaceDensity(value: unknown): value is InterfaceDensity {
   return value === 'comfortable' || value === 'compact'

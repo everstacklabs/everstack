@@ -17,7 +17,6 @@ import (
 
 // TTSExecutor handles text-to-speech nodes.
 type TTSExecutor struct {
-	Registry       *gw.Registry
 	VoiceCloneRepo voice_clone.Repository
 	StorageServer  *storagesvc.Server
 }
@@ -25,15 +24,20 @@ type TTSExecutor struct {
 func (e *TTSExecutor) NodeType() string { return "tts" }
 
 func (e *TTSExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec *engine.ExecutionContext) engine.NodeResult {
+	registry, _, err := ec.Gateway.ProvidersForContext(ctx)
+	if err != nil {
+		return engine.NodeResult{Error: err}
+	}
+
 	// Route to the configured provider (default: qwen).
 	providerName := node.GetConfigString("provider")
 	if providerName == "" {
 		providerName = "qwen"
 	}
-	provider, ok := e.Registry.GetAudioProvider(providerName)
+	provider, ok := registry.GetAudioProvider(providerName)
 	if !ok {
 		// Fall back to scanning all providers.
-		provider, providerName, ok = e.Registry.FindAudioProvider()
+		provider, providerName, ok = registry.FindAudioProvider()
 		if !ok {
 			return engine.NodeResult{Error: fmt.Errorf("tts: no audio provider available")}
 		}

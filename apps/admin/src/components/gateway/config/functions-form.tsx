@@ -181,16 +181,6 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <Field label="Docker Host" hint="Docker daemon socket or TCP address">
-                  <Input
-                    value={config.isolatedFunctions?.dockerHost ?? ''}
-                    onChange={(e) =>
-                      updateIsolatedFunctions({ dockerHost: e.target.value })
-                    }
-                    placeholder="unix:///var/run/docker.sock"
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
-                  />
-                </Field>
                 <SwitchField
                   label="Docker Auto Detect"
                   hint="Try common Docker socket paths"

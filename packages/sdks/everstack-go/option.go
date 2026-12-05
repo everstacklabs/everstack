@@ -13,7 +13,7 @@ type config struct {
 	userID     string
 	headers    map[string]string
 	httpClient *http.Client
-	timeout    int // seconds
+	timeout    time.Duration
 }
 
 // Option configures the Client.
@@ -39,9 +39,16 @@ func WithUserID(userID string) Option {
 	return func(c *config) { c.userID = userID }
 }
 
-// WithHeaders sets additional HTTP headers sent with every request.
+// WithHeaders merges additional HTTP headers sent with every request. Later options win per key.
 func WithHeaders(headers map[string]string) Option {
-	return func(c *config) { c.headers = headers }
+	return func(c *config) {
+		if c.headers == nil {
+			c.headers = make(map[string]string)
+		}
+		for key, value := range headers {
+			c.headers[http.CanonicalHeaderKey(key)] = value
+		}
+	}
 }
 
 // WithHTTPClient sets a custom *http.Client for all requests.
@@ -49,7 +56,8 @@ func WithHTTPClient(client *http.Client) Option {
 	return func(c *config) { c.httpClient = client }
 }
 
-// WithTimeout sets the request timeout.
+// WithTimeout bounds non-streaming requests and the wait for streaming response headers.
+// Zero disables the SDK timeout. A custom HTTP client may impose its own timeout.
 func WithTimeout(d time.Duration) Option {
-	return func(c *config) { c.timeout = int(d.Seconds()) }
+	return func(c *config) { c.timeout = d }
 }

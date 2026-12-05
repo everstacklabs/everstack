@@ -1,3 +1,4 @@
+import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { replayMask } from '@/lib/replay-privacy'
 import { useNavigate, useSearch } from '@tanstack/react-router'
@@ -50,7 +51,6 @@ import {
 
 const {
   Tabs,
-  TabsList,
   TabsTrigger,
   CodeBlock,
   CodeBlockBody,
@@ -1639,17 +1639,17 @@ function CodeHero({
     >
       <div className="flex items-center justify-between gap-2 border-b border-brand-main-800 px-2 py-1.5">
         <Tabs value={lang} onValueChange={(v) => setLang(v as SnippetLang)}>
-          <TabsList className="inline-flex h-auto gap-0.5 rounded bg-transparent p-0">
+          <SlidingTabsList className="inline-flex h-auto gap-0.5 rounded !bg-transparent p-0 !shadow-none">
             {SNIPPET_TABS.map((tab) => (
               <TabsTrigger
                 key={tab.value}
                 value={tab.value}
-                className="rounded px-2.5 py-1 text-xs text-brand-main-300 transition-colors hover:text-brand-main-100 data-[state=active]:bg-brand-secondary-500/15 data-[state=active]:text-brand-secondary-200 data-[state=active]:shadow-none"
+                className="relative rounded px-2.5 py-1 text-xs transition-colors"
               >
                 {tab.label}
               </TabsTrigger>
             ))}
-          </TabsList>
+          </SlidingTabsList>
         </Tabs>
         <CodeBlockCopyButton
           aria-label="Copy snippet"

@@ -42,6 +42,9 @@ const (
 	// ObservabilityServiceGetMetricsBreakdownProcedure is the fully-qualified name of the
 	// ObservabilityService's GetMetricsBreakdown RPC.
 	ObservabilityServiceGetMetricsBreakdownProcedure = "/everstack.traces.v1.ObservabilityService/GetMetricsBreakdown"
+	// ObservabilityServiceGetMetricsTableProcedure is the fully-qualified name of the
+	// ObservabilityService's GetMetricsTable RPC.
+	ObservabilityServiceGetMetricsTableProcedure = "/everstack.traces.v1.ObservabilityService/GetMetricsTable"
 	// ObservabilityServiceListTraceSessionsProcedure is the fully-qualified name of the
 	// ObservabilityService's ListTraceSessions RPC.
 	ObservabilityServiceListTraceSessionsProcedure = "/everstack.traces.v1.ObservabilityService/ListTraceSessions"
@@ -60,6 +63,21 @@ const (
 	// ObservabilityServiceGetOutcomeTimeSeriesProcedure is the fully-qualified name of the
 	// ObservabilityService's GetOutcomeTimeSeries RPC.
 	ObservabilityServiceGetOutcomeTimeSeriesProcedure = "/everstack.traces.v1.ObservabilityService/GetOutcomeTimeSeries"
+	// ObservabilityServiceListCustomDashboardsProcedure is the fully-qualified name of the
+	// ObservabilityService's ListCustomDashboards RPC.
+	ObservabilityServiceListCustomDashboardsProcedure = "/everstack.traces.v1.ObservabilityService/ListCustomDashboards"
+	// ObservabilityServiceGetCustomDashboardProcedure is the fully-qualified name of the
+	// ObservabilityService's GetCustomDashboard RPC.
+	ObservabilityServiceGetCustomDashboardProcedure = "/everstack.traces.v1.ObservabilityService/GetCustomDashboard"
+	// ObservabilityServiceCreateCustomDashboardProcedure is the fully-qualified name of the
+	// ObservabilityService's CreateCustomDashboard RPC.
+	ObservabilityServiceCreateCustomDashboardProcedure = "/everstack.traces.v1.ObservabilityService/CreateCustomDashboard"
+	// ObservabilityServiceUpdateCustomDashboardProcedure is the fully-qualified name of the
+	// ObservabilityService's UpdateCustomDashboard RPC.
+	ObservabilityServiceUpdateCustomDashboardProcedure = "/everstack.traces.v1.ObservabilityService/UpdateCustomDashboard"
+	// ObservabilityServiceDeleteCustomDashboardProcedure is the fully-qualified name of the
+	// ObservabilityService's DeleteCustomDashboard RPC.
+	ObservabilityServiceDeleteCustomDashboardProcedure = "/everstack.traces.v1.ObservabilityService/DeleteCustomDashboard"
 )
 
 // ObservabilityServiceClient is a client for the everstack.traces.v1.ObservabilityService service.
@@ -70,6 +88,9 @@ type ObservabilityServiceClient interface {
 	GetMetricsTimeSeries(context.Context, *connect.Request[v1.GetMetricsTimeSeriesRequest]) (*connect.Response[v1.GetMetricsTimeSeriesResponse], error)
 	// GetMetricsBreakdown returns Top-N grouped metrics for ranked panels.
 	GetMetricsBreakdown(context.Context, *connect.Request[v1.GetMetricsBreakdownRequest]) (*connect.Response[v1.GetMetricsBreakdownResponse], error)
+	// GetMetricsTable returns several metrics side by side for the top groups
+	// of one dimension (a model leaderboard, latency per request kind).
+	GetMetricsTable(context.Context, *connect.Request[v1.GetMetricsTableRequest]) (*connect.Response[v1.GetMetricsTableResponse], error)
 	// ListTraceSessions returns paginated session aggregations
 	ListTraceSessions(context.Context, *connect.Request[v1.ListTraceSessionsRequest]) (*connect.Response[v1.ListTraceSessionsResponse], error)
 	// GetTraceSession returns a single session by ID
@@ -82,6 +103,15 @@ type ObservabilityServiceClient interface {
 	GetOutcomeDashboard(context.Context, *connect.Request[v1.GetOutcomeDashboardRequest]) (*connect.Response[v1.GetOutcomeDashboardResponse], error)
 	// GetOutcomeTimeSeries returns time-bucketed score data for trend charts
 	GetOutcomeTimeSeries(context.Context, *connect.Request[v1.GetOutcomeTimeSeriesRequest]) (*connect.Response[v1.GetOutcomeTimeSeriesResponse], error)
+	// ListCustomDashboards returns the caller's own dashboards and those shared
+	// with the workspace, most recently updated first.
+	ListCustomDashboards(context.Context, *connect.Request[v1.ListCustomDashboardsRequest]) (*connect.Response[v1.ListCustomDashboardsResponse], error)
+	GetCustomDashboard(context.Context, *connect.Request[v1.GetCustomDashboardRequest]) (*connect.Response[v1.GetCustomDashboardResponse], error)
+	CreateCustomDashboard(context.Context, *connect.Request[v1.CreateCustomDashboardRequest]) (*connect.Response[v1.CreateCustomDashboardResponse], error)
+	// UpdateCustomDashboard changes the fields that are set; unset fields keep
+	// their value. widgets, when set, replaces the whole list.
+	UpdateCustomDashboard(context.Context, *connect.Request[v1.UpdateCustomDashboardRequest]) (*connect.Response[v1.UpdateCustomDashboardResponse], error)
+	DeleteCustomDashboard(context.Context, *connect.Request[v1.DeleteCustomDashboardRequest]) (*connect.Response[v1.DeleteCustomDashboardResponse], error)
 }
 
 // NewObservabilityServiceClient constructs a client for the
@@ -111,6 +141,12 @@ func NewObservabilityServiceClient(httpClient connect.HTTPClient, baseURL string
 			httpClient,
 			baseURL+ObservabilityServiceGetMetricsBreakdownProcedure,
 			connect.WithSchema(observabilityServiceMethods.ByName("GetMetricsBreakdown")),
+			connect.WithClientOptions(opts...),
+		),
+		getMetricsTable: connect.NewClient[v1.GetMetricsTableRequest, v1.GetMetricsTableResponse](
+			httpClient,
+			baseURL+ObservabilityServiceGetMetricsTableProcedure,
+			connect.WithSchema(observabilityServiceMethods.ByName("GetMetricsTable")),
 			connect.WithClientOptions(opts...),
 		),
 		listTraceSessions: connect.NewClient[v1.ListTraceSessionsRequest, v1.ListTraceSessionsResponse](
@@ -149,20 +185,56 @@ func NewObservabilityServiceClient(httpClient connect.HTTPClient, baseURL string
 			connect.WithSchema(observabilityServiceMethods.ByName("GetOutcomeTimeSeries")),
 			connect.WithClientOptions(opts...),
 		),
+		listCustomDashboards: connect.NewClient[v1.ListCustomDashboardsRequest, v1.ListCustomDashboardsResponse](
+			httpClient,
+			baseURL+ObservabilityServiceListCustomDashboardsProcedure,
+			connect.WithSchema(observabilityServiceMethods.ByName("ListCustomDashboards")),
+			connect.WithClientOptions(opts...),
+		),
+		getCustomDashboard: connect.NewClient[v1.GetCustomDashboardRequest, v1.GetCustomDashboardResponse](
+			httpClient,
+			baseURL+ObservabilityServiceGetCustomDashboardProcedure,
+			connect.WithSchema(observabilityServiceMethods.ByName("GetCustomDashboard")),
+			connect.WithClientOptions(opts...),
+		),
+		createCustomDashboard: connect.NewClient[v1.CreateCustomDashboardRequest, v1.CreateCustomDashboardResponse](
+			httpClient,
+			baseURL+ObservabilityServiceCreateCustomDashboardProcedure,
+			connect.WithSchema(observabilityServiceMethods.ByName("CreateCustomDashboard")),
+			connect.WithClientOptions(opts...),
+		),
+		updateCustomDashboard: connect.NewClient[v1.UpdateCustomDashboardRequest, v1.UpdateCustomDashboardResponse](
+			httpClient,
+			baseURL+ObservabilityServiceUpdateCustomDashboardProcedure,
+			connect.WithSchema(observabilityServiceMethods.ByName("UpdateCustomDashboard")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteCustomDashboard: connect.NewClient[v1.DeleteCustomDashboardRequest, v1.DeleteCustomDashboardResponse](
+			httpClient,
+			baseURL+ObservabilityServiceDeleteCustomDashboardProcedure,
+			connect.WithSchema(observabilityServiceMethods.ByName("DeleteCustomDashboard")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // observabilityServiceClient implements ObservabilityServiceClient.
 type observabilityServiceClient struct {
-	getMetricsDashboard  *connect.Client[v1.GetMetricsDashboardRequest, v1.GetMetricsDashboardResponse]
-	getMetricsTimeSeries *connect.Client[v1.GetMetricsTimeSeriesRequest, v1.GetMetricsTimeSeriesResponse]
-	getMetricsBreakdown  *connect.Client[v1.GetMetricsBreakdownRequest, v1.GetMetricsBreakdownResponse]
-	listTraceSessions    *connect.Client[v1.ListTraceSessionsRequest, v1.ListTraceSessionsResponse]
-	getTraceSession      *connect.Client[v1.GetTraceSessionRequest, v1.GetTraceSessionResponse]
-	listTraceUsers       *connect.Client[v1.ListTraceUsersRequest, v1.ListTraceUsersResponse]
-	getTraceUser         *connect.Client[v1.GetTraceUserRequest, v1.GetTraceUserResponse]
-	getOutcomeDashboard  *connect.Client[v1.GetOutcomeDashboardRequest, v1.GetOutcomeDashboardResponse]
-	getOutcomeTimeSeries *connect.Client[v1.GetOutcomeTimeSeriesRequest, v1.GetOutcomeTimeSeriesResponse]
+	getMetricsDashboard   *connect.Client[v1.GetMetricsDashboardRequest, v1.GetMetricsDashboardResponse]
+	getMetricsTimeSeries  *connect.Client[v1.GetMetricsTimeSeriesRequest, v1.GetMetricsTimeSeriesResponse]
+	getMetricsBreakdown   *connect.Client[v1.GetMetricsBreakdownRequest, v1.GetMetricsBreakdownResponse]
+	getMetricsTable       *connect.Client[v1.GetMetricsTableRequest, v1.GetMetricsTableResponse]
+	listTraceSessions     *connect.Client[v1.ListTraceSessionsRequest, v1.ListTraceSessionsResponse]
+	getTraceSession       *connect.Client[v1.GetTraceSessionRequest, v1.GetTraceSessionResponse]
+	listTraceUsers        *connect.Client[v1.ListTraceUsersRequest, v1.ListTraceUsersResponse]
+	getTraceUser          *connect.Client[v1.GetTraceUserRequest, v1.GetTraceUserResponse]
+	getOutcomeDashboard   *connect.Client[v1.GetOutcomeDashboardRequest, v1.GetOutcomeDashboardResponse]
+	getOutcomeTimeSeries  *connect.Client[v1.GetOutcomeTimeSeriesRequest, v1.GetOutcomeTimeSeriesResponse]
+	listCustomDashboards  *connect.Client[v1.ListCustomDashboardsRequest, v1.ListCustomDashboardsResponse]
+	getCustomDashboard    *connect.Client[v1.GetCustomDashboardRequest, v1.GetCustomDashboardResponse]
+	createCustomDashboard *connect.Client[v1.CreateCustomDashboardRequest, v1.CreateCustomDashboardResponse]
+	updateCustomDashboard *connect.Client[v1.UpdateCustomDashboardRequest, v1.UpdateCustomDashboardResponse]
+	deleteCustomDashboard *connect.Client[v1.DeleteCustomDashboardRequest, v1.DeleteCustomDashboardResponse]
 }
 
 // GetMetricsDashboard calls everstack.traces.v1.ObservabilityService.GetMetricsDashboard.
@@ -178,6 +250,11 @@ func (c *observabilityServiceClient) GetMetricsTimeSeries(ctx context.Context, r
 // GetMetricsBreakdown calls everstack.traces.v1.ObservabilityService.GetMetricsBreakdown.
 func (c *observabilityServiceClient) GetMetricsBreakdown(ctx context.Context, req *connect.Request[v1.GetMetricsBreakdownRequest]) (*connect.Response[v1.GetMetricsBreakdownResponse], error) {
 	return c.getMetricsBreakdown.CallUnary(ctx, req)
+}
+
+// GetMetricsTable calls everstack.traces.v1.ObservabilityService.GetMetricsTable.
+func (c *observabilityServiceClient) GetMetricsTable(ctx context.Context, req *connect.Request[v1.GetMetricsTableRequest]) (*connect.Response[v1.GetMetricsTableResponse], error) {
+	return c.getMetricsTable.CallUnary(ctx, req)
 }
 
 // ListTraceSessions calls everstack.traces.v1.ObservabilityService.ListTraceSessions.
@@ -210,6 +287,31 @@ func (c *observabilityServiceClient) GetOutcomeTimeSeries(ctx context.Context, r
 	return c.getOutcomeTimeSeries.CallUnary(ctx, req)
 }
 
+// ListCustomDashboards calls everstack.traces.v1.ObservabilityService.ListCustomDashboards.
+func (c *observabilityServiceClient) ListCustomDashboards(ctx context.Context, req *connect.Request[v1.ListCustomDashboardsRequest]) (*connect.Response[v1.ListCustomDashboardsResponse], error) {
+	return c.listCustomDashboards.CallUnary(ctx, req)
+}
+
+// GetCustomDashboard calls everstack.traces.v1.ObservabilityService.GetCustomDashboard.
+func (c *observabilityServiceClient) GetCustomDashboard(ctx context.Context, req *connect.Request[v1.GetCustomDashboardRequest]) (*connect.Response[v1.GetCustomDashboardResponse], error) {
+	return c.getCustomDashboard.CallUnary(ctx, req)
+}
+
+// CreateCustomDashboard calls everstack.traces.v1.ObservabilityService.CreateCustomDashboard.
+func (c *observabilityServiceClient) CreateCustomDashboard(ctx context.Context, req *connect.Request[v1.CreateCustomDashboardRequest]) (*connect.Response[v1.CreateCustomDashboardResponse], error) {
+	return c.createCustomDashboard.CallUnary(ctx, req)
+}
+
+// UpdateCustomDashboard calls everstack.traces.v1.ObservabilityService.UpdateCustomDashboard.
+func (c *observabilityServiceClient) UpdateCustomDashboard(ctx context.Context, req *connect.Request[v1.UpdateCustomDashboardRequest]) (*connect.Response[v1.UpdateCustomDashboardResponse], error) {
+	return c.updateCustomDashboard.CallUnary(ctx, req)
+}
+
+// DeleteCustomDashboard calls everstack.traces.v1.ObservabilityService.DeleteCustomDashboard.
+func (c *observabilityServiceClient) DeleteCustomDashboard(ctx context.Context, req *connect.Request[v1.DeleteCustomDashboardRequest]) (*connect.Response[v1.DeleteCustomDashboardResponse], error) {
+	return c.deleteCustomDashboard.CallUnary(ctx, req)
+}
+
 // ObservabilityServiceHandler is an implementation of the everstack.traces.v1.ObservabilityService
 // service.
 type ObservabilityServiceHandler interface {
@@ -219,6 +321,9 @@ type ObservabilityServiceHandler interface {
 	GetMetricsTimeSeries(context.Context, *connect.Request[v1.GetMetricsTimeSeriesRequest]) (*connect.Response[v1.GetMetricsTimeSeriesResponse], error)
 	// GetMetricsBreakdown returns Top-N grouped metrics for ranked panels.
 	GetMetricsBreakdown(context.Context, *connect.Request[v1.GetMetricsBreakdownRequest]) (*connect.Response[v1.GetMetricsBreakdownResponse], error)
+	// GetMetricsTable returns several metrics side by side for the top groups
+	// of one dimension (a model leaderboard, latency per request kind).
+	GetMetricsTable(context.Context, *connect.Request[v1.GetMetricsTableRequest]) (*connect.Response[v1.GetMetricsTableResponse], error)
 	// ListTraceSessions returns paginated session aggregations
 	ListTraceSessions(context.Context, *connect.Request[v1.ListTraceSessionsRequest]) (*connect.Response[v1.ListTraceSessionsResponse], error)
 	// GetTraceSession returns a single session by ID
@@ -231,6 +336,15 @@ type ObservabilityServiceHandler interface {
 	GetOutcomeDashboard(context.Context, *connect.Request[v1.GetOutcomeDashboardRequest]) (*connect.Response[v1.GetOutcomeDashboardResponse], error)
 	// GetOutcomeTimeSeries returns time-bucketed score data for trend charts
 	GetOutcomeTimeSeries(context.Context, *connect.Request[v1.GetOutcomeTimeSeriesRequest]) (*connect.Response[v1.GetOutcomeTimeSeriesResponse], error)
+	// ListCustomDashboards returns the caller's own dashboards and those shared
+	// with the workspace, most recently updated first.
+	ListCustomDashboards(context.Context, *connect.Request[v1.ListCustomDashboardsRequest]) (*connect.Response[v1.ListCustomDashboardsResponse], error)
+	GetCustomDashboard(context.Context, *connect.Request[v1.GetCustomDashboardRequest]) (*connect.Response[v1.GetCustomDashboardResponse], error)
+	CreateCustomDashboard(context.Context, *connect.Request[v1.CreateCustomDashboardRequest]) (*connect.Response[v1.CreateCustomDashboardResponse], error)
+	// UpdateCustomDashboard changes the fields that are set; unset fields keep
+	// their value. widgets, when set, replaces the whole list.
+	UpdateCustomDashboard(context.Context, *connect.Request[v1.UpdateCustomDashboardRequest]) (*connect.Response[v1.UpdateCustomDashboardResponse], error)
+	DeleteCustomDashboard(context.Context, *connect.Request[v1.DeleteCustomDashboardRequest]) (*connect.Response[v1.DeleteCustomDashboardResponse], error)
 }
 
 // NewObservabilityServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -256,6 +370,12 @@ func NewObservabilityServiceHandler(svc ObservabilityServiceHandler, opts ...con
 		ObservabilityServiceGetMetricsBreakdownProcedure,
 		svc.GetMetricsBreakdown,
 		connect.WithSchema(observabilityServiceMethods.ByName("GetMetricsBreakdown")),
+		connect.WithHandlerOptions(opts...),
+	)
+	observabilityServiceGetMetricsTableHandler := connect.NewUnaryHandler(
+		ObservabilityServiceGetMetricsTableProcedure,
+		svc.GetMetricsTable,
+		connect.WithSchema(observabilityServiceMethods.ByName("GetMetricsTable")),
 		connect.WithHandlerOptions(opts...),
 	)
 	observabilityServiceListTraceSessionsHandler := connect.NewUnaryHandler(
@@ -294,6 +414,36 @@ func NewObservabilityServiceHandler(svc ObservabilityServiceHandler, opts ...con
 		connect.WithSchema(observabilityServiceMethods.ByName("GetOutcomeTimeSeries")),
 		connect.WithHandlerOptions(opts...),
 	)
+	observabilityServiceListCustomDashboardsHandler := connect.NewUnaryHandler(
+		ObservabilityServiceListCustomDashboardsProcedure,
+		svc.ListCustomDashboards,
+		connect.WithSchema(observabilityServiceMethods.ByName("ListCustomDashboards")),
+		connect.WithHandlerOptions(opts...),
+	)
+	observabilityServiceGetCustomDashboardHandler := connect.NewUnaryHandler(
+		ObservabilityServiceGetCustomDashboardProcedure,
+		svc.GetCustomDashboard,
+		connect.WithSchema(observabilityServiceMethods.ByName("GetCustomDashboard")),
+		connect.WithHandlerOptions(opts...),
+	)
+	observabilityServiceCreateCustomDashboardHandler := connect.NewUnaryHandler(
+		ObservabilityServiceCreateCustomDashboardProcedure,
+		svc.CreateCustomDashboard,
+		connect.WithSchema(observabilityServiceMethods.ByName("CreateCustomDashboard")),
+		connect.WithHandlerOptions(opts...),
+	)
+	observabilityServiceUpdateCustomDashboardHandler := connect.NewUnaryHandler(
+		ObservabilityServiceUpdateCustomDashboardProcedure,
+		svc.UpdateCustomDashboard,
+		connect.WithSchema(observabilityServiceMethods.ByName("UpdateCustomDashboard")),
+		connect.WithHandlerOptions(opts...),
+	)
+	observabilityServiceDeleteCustomDashboardHandler := connect.NewUnaryHandler(
+		ObservabilityServiceDeleteCustomDashboardProcedure,
+		svc.DeleteCustomDashboard,
+		connect.WithSchema(observabilityServiceMethods.ByName("DeleteCustomDashboard")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/everstack.traces.v1.ObservabilityService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ObservabilityServiceGetMetricsDashboardProcedure:
@@ -302,6 +452,8 @@ func NewObservabilityServiceHandler(svc ObservabilityServiceHandler, opts ...con
 			observabilityServiceGetMetricsTimeSeriesHandler.ServeHTTP(w, r)
 		case ObservabilityServiceGetMetricsBreakdownProcedure:
 			observabilityServiceGetMetricsBreakdownHandler.ServeHTTP(w, r)
+		case ObservabilityServiceGetMetricsTableProcedure:
+			observabilityServiceGetMetricsTableHandler.ServeHTTP(w, r)
 		case ObservabilityServiceListTraceSessionsProcedure:
 			observabilityServiceListTraceSessionsHandler.ServeHTTP(w, r)
 		case ObservabilityServiceGetTraceSessionProcedure:
@@ -314,6 +466,16 @@ func NewObservabilityServiceHandler(svc ObservabilityServiceHandler, opts ...con
 			observabilityServiceGetOutcomeDashboardHandler.ServeHTTP(w, r)
 		case ObservabilityServiceGetOutcomeTimeSeriesProcedure:
 			observabilityServiceGetOutcomeTimeSeriesHandler.ServeHTTP(w, r)
+		case ObservabilityServiceListCustomDashboardsProcedure:
+			observabilityServiceListCustomDashboardsHandler.ServeHTTP(w, r)
+		case ObservabilityServiceGetCustomDashboardProcedure:
+			observabilityServiceGetCustomDashboardHandler.ServeHTTP(w, r)
+		case ObservabilityServiceCreateCustomDashboardProcedure:
+			observabilityServiceCreateCustomDashboardHandler.ServeHTTP(w, r)
+		case ObservabilityServiceUpdateCustomDashboardProcedure:
+			observabilityServiceUpdateCustomDashboardHandler.ServeHTTP(w, r)
+		case ObservabilityServiceDeleteCustomDashboardProcedure:
+			observabilityServiceDeleteCustomDashboardHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -333,6 +495,10 @@ func (UnimplementedObservabilityServiceHandler) GetMetricsTimeSeries(context.Con
 
 func (UnimplementedObservabilityServiceHandler) GetMetricsBreakdown(context.Context, *connect.Request[v1.GetMetricsBreakdownRequest]) (*connect.Response[v1.GetMetricsBreakdownResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.traces.v1.ObservabilityService.GetMetricsBreakdown is not implemented"))
+}
+
+func (UnimplementedObservabilityServiceHandler) GetMetricsTable(context.Context, *connect.Request[v1.GetMetricsTableRequest]) (*connect.Response[v1.GetMetricsTableResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.traces.v1.ObservabilityService.GetMetricsTable is not implemented"))
 }
 
 func (UnimplementedObservabilityServiceHandler) ListTraceSessions(context.Context, *connect.Request[v1.ListTraceSessionsRequest]) (*connect.Response[v1.ListTraceSessionsResponse], error) {
@@ -357,4 +523,24 @@ func (UnimplementedObservabilityServiceHandler) GetOutcomeDashboard(context.Cont
 
 func (UnimplementedObservabilityServiceHandler) GetOutcomeTimeSeries(context.Context, *connect.Request[v1.GetOutcomeTimeSeriesRequest]) (*connect.Response[v1.GetOutcomeTimeSeriesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.traces.v1.ObservabilityService.GetOutcomeTimeSeries is not implemented"))
+}
+
+func (UnimplementedObservabilityServiceHandler) ListCustomDashboards(context.Context, *connect.Request[v1.ListCustomDashboardsRequest]) (*connect.Response[v1.ListCustomDashboardsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.traces.v1.ObservabilityService.ListCustomDashboards is not implemented"))
+}
+
+func (UnimplementedObservabilityServiceHandler) GetCustomDashboard(context.Context, *connect.Request[v1.GetCustomDashboardRequest]) (*connect.Response[v1.GetCustomDashboardResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.traces.v1.ObservabilityService.GetCustomDashboard is not implemented"))
+}
+
+func (UnimplementedObservabilityServiceHandler) CreateCustomDashboard(context.Context, *connect.Request[v1.CreateCustomDashboardRequest]) (*connect.Response[v1.CreateCustomDashboardResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.traces.v1.ObservabilityService.CreateCustomDashboard is not implemented"))
+}
+
+func (UnimplementedObservabilityServiceHandler) UpdateCustomDashboard(context.Context, *connect.Request[v1.UpdateCustomDashboardRequest]) (*connect.Response[v1.UpdateCustomDashboardResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.traces.v1.ObservabilityService.UpdateCustomDashboard is not implemented"))
+}
+
+func (UnimplementedObservabilityServiceHandler) DeleteCustomDashboard(context.Context, *connect.Request[v1.DeleteCustomDashboardRequest]) (*connect.Response[v1.DeleteCustomDashboardResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.traces.v1.ObservabilityService.DeleteCustomDashboard is not implemented"))
 }

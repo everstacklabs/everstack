@@ -1,6 +1,5 @@
 import { useLocation, useSearch } from '@tanstack/react-router'
 import { useState, useCallback, useMemo } from 'react'
-import { CreateApiKeyDialog } from '@/components/keys'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
 import { AgentFormDialog } from '@/components/deployments/agents'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
@@ -18,11 +17,30 @@ import {
 import { routeActions } from './routes'
 import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
 import { cn } from '@everstack/utils/functions/cn'
+import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
 import { useFeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
 import { usePermissions } from '@/hooks/auth'
 
-export function TopbarActions() {
+/**
+ * The page's own actions (search, filters, create buttons) and its title.
+ * The shell draws them as a row under the product tabs; `hideTitle` drops
+ * the title when the tab already names the page. The route's dialogs stay
+ * mounted either way.
+ */
+export function TopbarActions({
+  hideTitle = false,
+  rowClassName,
+  toolbarRef,
+  toolbarClaimed = false,
+}: {
+  hideTitle?: boolean
+  rowClassName?: string
+  /** Mounts the PageToolbar slot at the left of the row. */
+  toolbarRef?: (node: HTMLElement | null) => void
+  /** A page has put its switcher in the slot: draw the row even without actions. */
+  toolbarClaimed?: boolean
+} = {}) {
   const { pathname } = useLocation()
   const search = useSearch({
     strict: false,
@@ -145,67 +163,57 @@ export function TopbarActions() {
     [setIsCreateDialogOpen],
   )
 
-  // Memoized render function for action groups
-  const renderActionGroups = useMemo(() => {
-    if (visibleGroups.length === 0) return null
+  const actionsOfType = (...types: TopbarAction['type'][]) =>
+    visibleGroups
+      .flatMap((group) => group?.actions ?? [])
+      .filter((action) => types.includes(action.type))
+  const title = !hideTitle ? visibleGroups[0]?.title : undefined
+  const searchActions = actionsOfType('search', 'filter')
+  const buttonActions = actionsOfType('button', 'custom')
 
-    return (
-      <div className={cn('flex items-center gap-4 pr-2 w-full')}>
-        {/* Title and Search/Filters section */}
-        <div className="flex items-center justify-between gap-4 flex-1">
-          {/* Page title */}
-          {visibleGroups[0]?.title && (
-            <div className="flex items-center ml-2 pt-0.5 text-lg font-semibold text-white light:text-brand-main-50">
-              {visibleGroups[0].title}
-            </div>
-          )}
-
-          {/* Search and Filter actions */}
-          <div className="flex items-center gap-3">
-            {visibleGroups
-              .flatMap(
-                (group) =>
-                  group &&
-                  group.actions &&
-                  group?.actions?.filter(
-                    (action) =>
-                      action.type === 'search' || action.type === 'filter',
-                  ),
-              )
-              .map((action) => action && renderAction(action))}
-          </div>
-        </div>
-
-        {/* Button actions */}
-        <div className="flex items-center gap-2">
-          {visibleGroups
-            .flatMap(
-              (group) =>
-                group &&
-                group.actions &&
-                group?.actions?.filter(
-                  (action) =>
-                    action.type === 'button' || action.type === 'custom',
-                ),
-            )
-            .map((action) => action && renderAction(action))}
-        </div>
-      </div>
-    )
-  }, [visibleGroups, renderAction])
+  const hasRow =
+    toolbarClaimed ||
+    visibleGroups.some((g) => (g.actions?.length ?? 0) > 0) ||
+    !!title
 
   return (
-    <div className={cn('flex items-center justify-end w-full')}>
-      {renderActionGroups}
-
-      {/* Global dialogs */}
-      {pathname === '/vault/api-keys' && (
-        <CreateApiKeyDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
+    <>
+      {hasRow && (
+        <div className={cn('flex w-full flex-wrap items-center gap-x-4 gap-y-2 max-md:gap-x-2', rowClassName)}>
+          <div className="flex min-w-0 flex-1 items-center gap-4 max-md:contents">
+            {title && (
+              <div className="flex shrink-0 items-center pt-0.5 text-lg font-semibold text-white light:text-brand-main-50">
+                {title}
+              </div>
+            )}
+            {/* The page's own switcher (see PageToolbar) lands here. On a
+                phone its tabs give up width first and scroll, so the controls
+                keep the line. A row with a search field needs that width, so
+                there the controls take a line of their own under the tabs. */}
+            {toolbarRef && (
+              <div
+                ref={toolbarRef}
+                // The slot sits outside <main>, which masks page content in
+                // session replay; it masks the same way.
+                {...(isReplayReadableRoute(pathname) ? {} : replayMask)}
+                className="flex min-w-0 max-w-full flex-1 shrink-0 items-center gap-2 overflow-x-auto scrollbar-hide empty:hidden max-md:flex-wrap max-md:gap-y-1 max-md:[&:not(:has(input))>[role=tablist]]:min-w-[45%] max-md:[&:not(:has(input))>[role=tablist]]:flex-1 max-md:[&:not(:has(input))>[role=tablist]]:basis-0"
+              />
+            )}
+            {searchActions.length > 0 && (
+              <div className="ml-auto flex shrink-0 items-center gap-3 max-md:order-last max-md:w-full max-md:[&_input]:w-full max-md:[&>*]:flex-1">
+                {searchActions.map(renderAction)}
+              </div>
+            )}
+          </div>
+          {buttonActions.length > 0 && (
+            <div className="flex shrink-0 items-center gap-2 max-md:ml-auto">
+              {buttonActions.map(renderAction)}
+            </div>
+          )}
+        </div>
       )}
 
+      {/* Global dialogs */}
       {pathname === '/vault/llm-providers' && <CatalogSyncSettings />}
 
       {pathname === '/deployments/functions' && (
@@ -260,6 +268,6 @@ export function TopbarActions() {
           onOpenChange={setIsCreateDialogOpen}
         />
       )}
-    </div>
+    </>
   )
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"strings"
 	"time"
 
@@ -122,6 +123,10 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		"api-keys",
 		pm.handleApiKeyRevoked,
 	); err != nil {
+		return err
+	}
+
+	if err := pm.bus.SubscribeCritical("api-key-updated-projection", "api.key.updated", "api-keys", pm.handleApiKeyUpdated); err != nil {
 		return err
 	}
 
@@ -632,11 +637,54 @@ func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Even
 			surfaces = append(surfaces, surface)
 		}
 	}
-	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked, surfaces)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11)
-		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=EXCLUDED.hash, type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, revoked=FALSE, revoked_at=NULL, surfaces=EXCLUDED.surfaces
-	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces))
+	hashVersion := int64(0)
+	if value, exists := payload["hash_version"]; exists {
+		n, ok := value.(float64)
+		if !ok || n < 0 || n > 9007199254740991 || n != float64(int64(n)) {
+			return fmt.Errorf("invalid API key hash version")
+		}
+		hashVersion = int64(n)
+	}
+	// Events written before expiry existed carry no expires_at: never expires.
+	var expiresAt any
+	if value, exists := payload["expires_at"]; exists && value != nil {
+		text, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("invalid API key expiry")
+		}
+		at, err := time.Parse(time.RFC3339Nano, text)
+		if err != nil {
+			return fmt.Errorf("invalid API key expiry: %w", err)
+		}
+		expiresAt = at
+	}
+	var policy struct {
+		Name      string
+		Surfaces  pq.StringArray
+		UpdatedAt time.Time `db:"updated_at"`
+	}
+	var policyAt any
+	err := pm.db.GetContext(ctx, &policy, `SELECT name,surfaces,updated_at FROM api_key_policy_updates WHERE key_id=$1 AND org_id=$2`, payload["id"], payload["org_id"])
+	if err == nil {
+		payload["name"] = policy.Name
+		payload["updated_at"] = policy.UpdatedAt.Format(time.RFC3339Nano)
+		surfaces = policy.Surfaces
+		payload["hash"] = apikey.StoredHash(strings.TrimPrefix(fmt.Sprint(payload["hash"]), apikey.StoredHashPrefix), surfaces)
+		policyAt = policy.UpdatedAt
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	_, err = pm.db.ExecContext(ctx, `
+        INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked, surfaces, hash_version, policy_updated_at, expires_at)
+		VALUES ($1,$2,COALESCE((SELECT hash FROM api_key_hash_upgrades WHERE key_id=$1 AND hash_version >= $12),$3),$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11,GREATEST($12,COALESCE((SELECT hash_version FROM api_key_hash_upgrades WHERE key_id=$1),0)),COALESCE($13::timestamptz,'-infinity'),$14::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=CASE WHEN EXCLUDED.hash_version > api_keys.hash_version THEN EXCLUDED.hash ELSE api_keys.hash END, hash_version=GREATEST(api_keys.hash_version,EXCLUDED.hash_version), type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, surfaces=EXCLUDED.surfaces, expires_at=EXCLUDED.expires_at WHERE api_keys.updated_at <= EXCLUDED.updated_at
+	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces), hashVersion, policyAt, expiresAt)
+	if err != nil || expiresAt == nil {
+		return err
+	}
+	// Expiry is fixed at creation, so a replay always restores it, even when
+	// the row's updated_at is newer and the upsert above changed nothing.
+	_, err = pm.db.ExecContext(ctx, `UPDATE api_keys SET expires_at=$2 WHERE id=$1 AND expires_at IS DISTINCT FROM $2`, payload["id"], expiresAt)
 	return err
 }
 
@@ -729,8 +777,9 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 	}
 
 	// Extract isolated config if present (Phase 2)
-	var runtime, code *string
+	var runtime, code, networkMode *string
 	var packages []string
+	var allowedHosts []string
 	if isolated, ok := payload["isolated"].(map[string]interface{}); ok {
 		if r, ok := isolated["runtime"].(string); ok {
 			runtime = &r
@@ -745,12 +794,15 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 				}
 			}
 		}
-	}
-
-	var dockerHost *string
-	if isolated, ok := payload["isolated"].(map[string]interface{}); ok {
-		if dh, ok := isolated["docker_host"].(string); ok && dh != "" {
-			dockerHost = &dh
+		if mode, ok := isolated["network_mode"].(string); ok {
+			networkMode = &mode
+		}
+		if hosts, ok := isolated["allowed_hosts"].([]interface{}); ok {
+			for _, host := range hosts {
+				if value, ok := host.(string); ok {
+					allowedHosts = append(allowedHosts, value)
+				}
+			}
 		}
 	}
 
@@ -767,29 +819,28 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 			id, tenant_id, name, description, mode, parameters,
 			webhook_url, webhook_method, webhook_headers, webhook_timeout_ms,
 			proxy_base_url, proxy_path, proxy_method, proxy_query_mapping, proxy_header_mapping, proxy_body_mapping, proxy_response_mapping,
-			runtime, code, packages,
-			timeout_ms, memory_mb, max_retries, enabled, created_at, updated_at, docker_host
+			runtime, code, packages, network_mode, allowed_hosts,
+			timeout_ms, memory_mb, max_retries, enabled, created_at, updated_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10,
 			$11, $12, $13, $14, $15, $16, $17,
-			$18, $19, $20,
-			$21, $22, $23, $24, $25::timestamptz, $26::timestamptz, $27
+			$18, $19, $20, $21, $22,
+			$23, $24, $25, $26, $27::timestamptz, $28::timestamptz
 		)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, mode=EXCLUDED.mode, parameters=EXCLUDED.parameters,
 			webhook_url=EXCLUDED.webhook_url, webhook_method=EXCLUDED.webhook_method, webhook_headers=EXCLUDED.webhook_headers, webhook_timeout_ms=EXCLUDED.webhook_timeout_ms,
 			proxy_base_url=EXCLUDED.proxy_base_url, proxy_path=EXCLUDED.proxy_path, proxy_method=EXCLUDED.proxy_method,
 			proxy_query_mapping=EXCLUDED.proxy_query_mapping, proxy_header_mapping=EXCLUDED.proxy_header_mapping, proxy_body_mapping=EXCLUDED.proxy_body_mapping, proxy_response_mapping=EXCLUDED.proxy_response_mapping,
-			runtime=EXCLUDED.runtime, code=EXCLUDED.code, packages=EXCLUDED.packages,
-			timeout_ms=EXCLUDED.timeout_ms, memory_mb=EXCLUDED.memory_mb, max_retries=EXCLUDED.max_retries, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at, docker_host=EXCLUDED.docker_host
+			runtime=EXCLUDED.runtime, code=EXCLUDED.code, packages=EXCLUDED.packages, network_mode=EXCLUDED.network_mode, allowed_hosts=EXCLUDED.allowed_hosts,
+			timeout_ms=EXCLUDED.timeout_ms, memory_mb=EXCLUDED.memory_mb, max_retries=EXCLUDED.max_retries, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["description"], payload["mode"], parametersJSON,
 		webhookURL, webhookMethod, webhookHeaders, webhookTimeoutMs,
 		proxyBaseURL, proxyPath, proxyMethod, proxyQueryMapping, proxyHeaderMapping, proxyBodyMapping, proxyResponseMapping,
-		runtime, code, packages,
+		runtime, code, packages, networkMode, allowedHosts,
 		payload["timeout_ms"], payload["memory_mb"], payload["max_retries"], payload["enabled"], payload["created_at"], payload["updated_at"],
-		dockerHost,
 	)
 	return err
 }
@@ -942,19 +993,33 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 			args = append(args, packages)
 			argIndex++
 		}
-	}
-
-	// Handle docker_host from isolated config
-	if isolated, ok := payload["isolated"].(map[string]interface{}); ok {
-		if dh, ok := isolated["docker_host"].(string); ok {
-			setClauses = append(setClauses, fmt.Sprintf("docker_host = $%d", argIndex))
-			args = append(args, dh)
+		if mode, ok := isolated["network_mode"].(string); ok {
+			setClauses = append(setClauses, fmt.Sprintf("network_mode = $%d", argIndex))
+			args = append(args, mode)
+			argIndex++
+		}
+		if hosts, ok := isolated["allowed_hosts"].([]interface{}); ok {
+			allowedHosts := make([]string, 0, len(hosts))
+			for _, host := range hosts {
+				if value, ok := host.(string); ok {
+					allowedHosts = append(allowedHosts, value)
+				}
+			}
+			setClauses = append(setClauses, fmt.Sprintf("allowed_hosts = $%d", argIndex))
+			args = append(args, allowedHosts)
 			argIndex++
 		}
 	}
 
-	query := fmt.Sprintf("UPDATE functions SET %s WHERE id = $1",
-		joinStrings(setClauses, ", "))
+	// Scope to the owning tenant, like the delete below. The id alone is not
+	// an ownership check.
+	tenantID, _ := payload["tenant_id"].(string)
+	if tenantID == "" {
+		return fmt.Errorf("function updated event has no tenant")
+	}
+	args = append(args, tenantID)
+	query := fmt.Sprintf("UPDATE functions SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), len(args))
 
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
@@ -997,6 +1062,7 @@ func (pm *ProjectionManager) handleWorkflowCreated(ctx context.Context, event Ev
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, nodes=EXCLUDED.nodes, edges=EXCLUDED.edges,
 			viewport=EXCLUDED.viewport, enabled=EXCLUDED.enabled, version=EXCLUDED.version, updated_at=EXCLUDED.updated_at
+		WHERE workflows.tenant_id = EXCLUDED.tenant_id
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["description"],
 		nodesJSON, edgesJSON, viewportJSON,
@@ -1054,8 +1120,15 @@ func (pm *ProjectionManager) handleWorkflowUpdated(ctx context.Context, event Ev
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE workflows SET %s WHERE id = $1",
-		joinStrings(setClauses, ", "))
+	// Scope to the owning tenant, like the delete below. The id alone is not
+	// an ownership check.
+	tenantID, _ := payload["tenant_id"].(string)
+	if tenantID == "" {
+		return fmt.Errorf("workflow updated event has no tenant")
+	}
+	args = append(args, tenantID)
+	query := fmt.Sprintf("UPDATE workflows SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), len(args))
 
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
@@ -3553,4 +3626,86 @@ func (pm *ProjectionManager) handlePromptVersionLabelsSet(ctx context.Context, e
 		payload["prompt_id"], payload["tenant_id"], payload["updated_at"],
 	)
 	return err
+}
+
+// handleApiKeyUpdated commits policy and stored hash form together. Changing
+// All to Restricted must never leave a bare hash readable by old gateways.
+func (pm *ProjectionManager) handleApiKeyUpdated(ctx context.Context, event Event) error {
+	var p struct {
+		KeyID            string                       `json:"key_id"`
+		OrgID            string                       `json:"org_id"`
+		Name             *string                      `json:"name"`
+		SetPermissions   bool                         `json:"set_permissions"`
+		Surfaces         []string                     `json:"surfaces"`
+		Timestamp        time.Time                    `json:"timestamp"`
+		LocalSpendLimits *billingmeter.LocalKeyLimits `json:"local_spend_limits,omitempty"`
+	}
+	if err := json.Unmarshal(event.Payload, &p); err != nil {
+		return err
+	}
+	if p.KeyID == "" || p.OrgID == "" || p.Timestamp.IsZero() {
+		return fmt.Errorf("invalid key update")
+	}
+	if err := apikey.ValidateCapabilities(p.Surfaces); err != nil {
+		return err
+	}
+	if pm.db == nil {
+		return nil
+	}
+	tx, err := pm.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// policy_updated_at makes replay of an older policy event harmless.
+	// A concurrent hash rotation does not advance the policy revision.
+	var row struct {
+		Tenant   string `db:"tenant"`
+		Name     string
+		Hash     string
+		Surfaces pq.StringArray
+	}
+	err = tx.GetContext(ctx, &row, `SELECT name,hash,surfaces,COALESCE(NULLIF(instance_id,''),org_id) AS tenant FROM api_keys WHERE id=$1 AND org_id=$2 AND NOT COALESCE(revoked,FALSE) FOR UPDATE`, p.KeyID, p.OrgID)
+	if err != nil {
+		return err
+	}
+	if apikey.IsBotKey(row.Surfaces) {
+		return fmt.Errorf("bot key policies cannot be edited here")
+	}
+	if !p.SetPermissions {
+		p.Surfaces = row.Surfaces
+	}
+	hash := apikey.StoredHash(strings.TrimPrefix(row.Hash, apikey.StoredHashPrefix), p.Surfaces)
+	result, err := tx.ExecContext(ctx, `UPDATE api_keys SET name=COALESCE($3,name),surfaces=$4,hash=$5,updated_at=GREATEST(updated_at,$6),policy_updated_at=$6 WHERE id=$1 AND org_id=$2 AND policy_updated_at <= $6`, p.KeyID, p.OrgID, p.Name, pq.Array(p.Surfaces), hash, p.Timestamp)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err = billingmeter.UpdateLocalKeyLimits(ctx, tx, row.Tenant, p.KeyID, p.LocalSpendLimits, p.Timestamp); err != nil {
+			return err
+		}
+		name := row.Name
+		if p.Name != nil {
+			name = *p.Name
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO api_key_policy_updates (key_id,org_id,name,surfaces,updated_at) VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (key_id) DO UPDATE SET name=EXCLUDED.name,surfaces=EXCLUDED.surfaces,updated_at=EXCLUDED.updated_at
+         WHERE api_key_policy_updates.org_id=EXCLUDED.org_id AND api_key_policy_updates.updated_at<=EXCLUDED.updated_at`, p.KeyID, p.OrgID, name, pq.Array(p.Surfaces), p.Timestamp); err != nil {
+			return err
+		}
+		// The rotation ledger is reapplied on projection rebuild. Keep its
+		// prefix in sync even though the cryptographic hash version is stable.
+		if _, err = tx.ExecContext(ctx, `UPDATE api_key_hash_upgrades SET hash=$2 WHERE key_id=$1`, p.KeyID, hash); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	apikey.InvalidateCaches("", p.KeyID)
+	return nil
 }

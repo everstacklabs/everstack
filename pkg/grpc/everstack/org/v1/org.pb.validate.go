@@ -1596,6 +1596,22 @@ func (m *OrganizationIdentityConnection) validate(all bool) error {
 
 	// no validation rules for Enabled
 
+	// no validation rules for Issuer
+
+	// no validation rules for ClientId
+
+	// no validation rules for ClientSecretConfigured
+
+	// no validation rules for CallbackUrl
+
+	// no validation rules for VerificationToken
+
+	// no validation rules for DomainsVerified
+
+	// no validation rules for UpdatedAt
+
+	// no validation rules for SessionVerified
+
 	if len(errors) > 0 {
 		return OrganizationIdentityConnectionMultiError(errors)
 	}
@@ -2202,6 +2218,552 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = UpdateOrganizationIdentityPolicyResponseValidationError{}
+
+// Validate checks the field values on GetOrganizationDataPolicyRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the first error encountered is returned, or nil if there are
+// no violations.
+func (m *GetOrganizationDataPolicyRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetOrganizationDataPolicyRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// GetOrganizationDataPolicyRequestMultiError, or nil if none found.
+func (m *GetOrganizationDataPolicyRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetOrganizationDataPolicyRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OrganizationId
+
+	if len(errors) > 0 {
+		return GetOrganizationDataPolicyRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetOrganizationDataPolicyRequestMultiError is an error wrapping multiple
+// validation errors returned by
+// GetOrganizationDataPolicyRequest.ValidateAll() if the designated
+// constraints aren't met.
+type GetOrganizationDataPolicyRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetOrganizationDataPolicyRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetOrganizationDataPolicyRequestMultiError) AllErrors() []error { return m }
+
+// GetOrganizationDataPolicyRequestValidationError is the validation error
+// returned by GetOrganizationDataPolicyRequest.Validate if the designated
+// constraints aren't met.
+type GetOrganizationDataPolicyRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetOrganizationDataPolicyRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetOrganizationDataPolicyRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetOrganizationDataPolicyRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetOrganizationDataPolicyRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetOrganizationDataPolicyRequestValidationError) ErrorName() string {
+	return "GetOrganizationDataPolicyRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetOrganizationDataPolicyRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetOrganizationDataPolicyRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetOrganizationDataPolicyRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetOrganizationDataPolicyRequestValidationError{}
+
+// Validate checks the field values on GetOrganizationDataPolicyResponse with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the first error encountered is returned, or nil if there are
+// no violations.
+func (m *GetOrganizationDataPolicyResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetOrganizationDataPolicyResponse
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the result is a list of violation errors wrapped in
+// GetOrganizationDataPolicyResponseMultiError, or nil if none found.
+func (m *GetOrganizationDataPolicyResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetOrganizationDataPolicyResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetPolicy()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, GetOrganizationDataPolicyResponseValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, GetOrganizationDataPolicyResponseValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPolicy()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return GetOrganizationDataPolicyResponseValidationError{
+				field:  "Policy",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for CanManage
+
+	if len(errors) > 0 {
+		return GetOrganizationDataPolicyResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetOrganizationDataPolicyResponseMultiError is an error wrapping multiple
+// validation errors returned by
+// GetOrganizationDataPolicyResponse.ValidateAll() if the designated
+// constraints aren't met.
+type GetOrganizationDataPolicyResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetOrganizationDataPolicyResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetOrganizationDataPolicyResponseMultiError) AllErrors() []error { return m }
+
+// GetOrganizationDataPolicyResponseValidationError is the validation error
+// returned by GetOrganizationDataPolicyResponse.Validate if the designated
+// constraints aren't met.
+type GetOrganizationDataPolicyResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetOrganizationDataPolicyResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetOrganizationDataPolicyResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetOrganizationDataPolicyResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetOrganizationDataPolicyResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetOrganizationDataPolicyResponseValidationError) ErrorName() string {
+	return "GetOrganizationDataPolicyResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetOrganizationDataPolicyResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetOrganizationDataPolicyResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetOrganizationDataPolicyResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetOrganizationDataPolicyResponseValidationError{}
+
+// Validate checks the field values on UpdateOrganizationDataPolicyRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the first error encountered is returned, or nil if there are
+// no violations.
+func (m *UpdateOrganizationDataPolicyRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on UpdateOrganizationDataPolicyRequest
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the result is a list of violation errors wrapped in
+// UpdateOrganizationDataPolicyRequestMultiError, or nil if none found.
+func (m *UpdateOrganizationDataPolicyRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *UpdateOrganizationDataPolicyRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OrganizationId
+
+	if all {
+		switch v := interface{}(m.GetPolicy()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UpdateOrganizationDataPolicyRequestValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UpdateOrganizationDataPolicyRequestValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPolicy()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UpdateOrganizationDataPolicyRequestValidationError{
+				field:  "Policy",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetUpdateMask()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UpdateOrganizationDataPolicyRequestValidationError{
+					field:  "UpdateMask",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UpdateOrganizationDataPolicyRequestValidationError{
+					field:  "UpdateMask",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetUpdateMask()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UpdateOrganizationDataPolicyRequestValidationError{
+				field:  "UpdateMask",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for ExpectedVersion
+
+	if len(errors) > 0 {
+		return UpdateOrganizationDataPolicyRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// UpdateOrganizationDataPolicyRequestMultiError is an error wrapping multiple
+// validation errors returned by
+// UpdateOrganizationDataPolicyRequest.ValidateAll() if the designated
+// constraints aren't met.
+type UpdateOrganizationDataPolicyRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m UpdateOrganizationDataPolicyRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m UpdateOrganizationDataPolicyRequestMultiError) AllErrors() []error { return m }
+
+// UpdateOrganizationDataPolicyRequestValidationError is the validation error
+// returned by UpdateOrganizationDataPolicyRequest.Validate if the designated
+// constraints aren't met.
+type UpdateOrganizationDataPolicyRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e UpdateOrganizationDataPolicyRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e UpdateOrganizationDataPolicyRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e UpdateOrganizationDataPolicyRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e UpdateOrganizationDataPolicyRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e UpdateOrganizationDataPolicyRequestValidationError) ErrorName() string {
+	return "UpdateOrganizationDataPolicyRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e UpdateOrganizationDataPolicyRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sUpdateOrganizationDataPolicyRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = UpdateOrganizationDataPolicyRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = UpdateOrganizationDataPolicyRequestValidationError{}
+
+// Validate checks the field values on UpdateOrganizationDataPolicyResponse
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the first error encountered is returned, or nil if
+// there are no violations.
+func (m *UpdateOrganizationDataPolicyResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on UpdateOrganizationDataPolicyResponse
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the result is a list of violation errors wrapped in
+// UpdateOrganizationDataPolicyResponseMultiError, or nil if none found.
+func (m *UpdateOrganizationDataPolicyResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *UpdateOrganizationDataPolicyResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetPolicy()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UpdateOrganizationDataPolicyResponseValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UpdateOrganizationDataPolicyResponseValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPolicy()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UpdateOrganizationDataPolicyResponseValidationError{
+				field:  "Policy",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for CanManage
+
+	if len(errors) > 0 {
+		return UpdateOrganizationDataPolicyResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// UpdateOrganizationDataPolicyResponseMultiError is an error wrapping multiple
+// validation errors returned by
+// UpdateOrganizationDataPolicyResponse.ValidateAll() if the designated
+// constraints aren't met.
+type UpdateOrganizationDataPolicyResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m UpdateOrganizationDataPolicyResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m UpdateOrganizationDataPolicyResponseMultiError) AllErrors() []error { return m }
+
+// UpdateOrganizationDataPolicyResponseValidationError is the validation error
+// returned by UpdateOrganizationDataPolicyResponse.Validate if the designated
+// constraints aren't met.
+type UpdateOrganizationDataPolicyResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e UpdateOrganizationDataPolicyResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e UpdateOrganizationDataPolicyResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e UpdateOrganizationDataPolicyResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e UpdateOrganizationDataPolicyResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e UpdateOrganizationDataPolicyResponseValidationError) ErrorName() string {
+	return "UpdateOrganizationDataPolicyResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e UpdateOrganizationDataPolicyResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sUpdateOrganizationDataPolicyResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = UpdateOrganizationDataPolicyResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = UpdateOrganizationDataPolicyResponseValidationError{}
 
 // Validate checks the field values on CheckOrganizationAccessRequest with the
 // rules defined in the proto definition for this message. If any rules are
@@ -6334,3 +6896,665 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = ListAvailableWorkspaceMembersResponseValidationError{}
+
+// Validate checks the field values on
+// SaveOrganizationIdentityConnectionRequest with the rules defined in the
+// proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *SaveOrganizationIdentityConnectionRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on
+// SaveOrganizationIdentityConnectionRequest with the rules defined in the
+// proto definition for this message. If any rules are violated, the result is
+// a list of violation errors wrapped in
+// SaveOrganizationIdentityConnectionRequestMultiError, or nil if none found.
+func (m *SaveOrganizationIdentityConnectionRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SaveOrganizationIdentityConnectionRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OrganizationId
+
+	// no validation rules for Id
+
+	// no validation rules for DisplayName
+
+	// no validation rules for Issuer
+
+	// no validation rules for ClientId
+
+	if m.ClientSecret != nil {
+		// no validation rules for ClientSecret
+	}
+
+	if len(errors) > 0 {
+		return SaveOrganizationIdentityConnectionRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// SaveOrganizationIdentityConnectionRequestMultiError is an error wrapping
+// multiple validation errors returned by
+// SaveOrganizationIdentityConnectionRequest.ValidateAll() if the designated
+// constraints aren't met.
+type SaveOrganizationIdentityConnectionRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SaveOrganizationIdentityConnectionRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SaveOrganizationIdentityConnectionRequestMultiError) AllErrors() []error { return m }
+
+// SaveOrganizationIdentityConnectionRequestValidationError is the validation
+// error returned by SaveOrganizationIdentityConnectionRequest.Validate if the
+// designated constraints aren't met.
+type SaveOrganizationIdentityConnectionRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SaveOrganizationIdentityConnectionRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SaveOrganizationIdentityConnectionRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SaveOrganizationIdentityConnectionRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SaveOrganizationIdentityConnectionRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SaveOrganizationIdentityConnectionRequestValidationError) ErrorName() string {
+	return "SaveOrganizationIdentityConnectionRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e SaveOrganizationIdentityConnectionRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSaveOrganizationIdentityConnectionRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SaveOrganizationIdentityConnectionRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SaveOrganizationIdentityConnectionRequestValidationError{}
+
+// Validate checks the field values on
+// SaveOrganizationIdentityConnectionResponse with the rules defined in the
+// proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *SaveOrganizationIdentityConnectionResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on
+// SaveOrganizationIdentityConnectionResponse with the rules defined in the
+// proto definition for this message. If any rules are violated, the result is
+// a list of violation errors wrapped in
+// SaveOrganizationIdentityConnectionResponseMultiError, or nil if none found.
+func (m *SaveOrganizationIdentityConnectionResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SaveOrganizationIdentityConnectionResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	if len(errors) > 0 {
+		return SaveOrganizationIdentityConnectionResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// SaveOrganizationIdentityConnectionResponseMultiError is an error wrapping
+// multiple validation errors returned by
+// SaveOrganizationIdentityConnectionResponse.ValidateAll() if the designated
+// constraints aren't met.
+type SaveOrganizationIdentityConnectionResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SaveOrganizationIdentityConnectionResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SaveOrganizationIdentityConnectionResponseMultiError) AllErrors() []error { return m }
+
+// SaveOrganizationIdentityConnectionResponseValidationError is the validation
+// error returned by SaveOrganizationIdentityConnectionResponse.Validate if
+// the designated constraints aren't met.
+type SaveOrganizationIdentityConnectionResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SaveOrganizationIdentityConnectionResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SaveOrganizationIdentityConnectionResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SaveOrganizationIdentityConnectionResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SaveOrganizationIdentityConnectionResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SaveOrganizationIdentityConnectionResponseValidationError) ErrorName() string {
+	return "SaveOrganizationIdentityConnectionResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e SaveOrganizationIdentityConnectionResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSaveOrganizationIdentityConnectionResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SaveOrganizationIdentityConnectionResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SaveOrganizationIdentityConnectionResponseValidationError{}
+
+// Validate checks the field values on
+// VerifyOrganizationIdentityConnectionRequest with the rules defined in the
+// proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *VerifyOrganizationIdentityConnectionRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on
+// VerifyOrganizationIdentityConnectionRequest with the rules defined in the
+// proto definition for this message. If any rules are violated, the result is
+// a list of violation errors wrapped in
+// VerifyOrganizationIdentityConnectionRequestMultiError, or nil if none found.
+func (m *VerifyOrganizationIdentityConnectionRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *VerifyOrganizationIdentityConnectionRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OrganizationId
+
+	// no validation rules for Id
+
+	if len(errors) > 0 {
+		return VerifyOrganizationIdentityConnectionRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// VerifyOrganizationIdentityConnectionRequestMultiError is an error wrapping
+// multiple validation errors returned by
+// VerifyOrganizationIdentityConnectionRequest.ValidateAll() if the designated
+// constraints aren't met.
+type VerifyOrganizationIdentityConnectionRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m VerifyOrganizationIdentityConnectionRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m VerifyOrganizationIdentityConnectionRequestMultiError) AllErrors() []error { return m }
+
+// VerifyOrganizationIdentityConnectionRequestValidationError is the validation
+// error returned by VerifyOrganizationIdentityConnectionRequest.Validate if
+// the designated constraints aren't met.
+type VerifyOrganizationIdentityConnectionRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e VerifyOrganizationIdentityConnectionRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e VerifyOrganizationIdentityConnectionRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e VerifyOrganizationIdentityConnectionRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e VerifyOrganizationIdentityConnectionRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e VerifyOrganizationIdentityConnectionRequestValidationError) ErrorName() string {
+	return "VerifyOrganizationIdentityConnectionRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e VerifyOrganizationIdentityConnectionRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sVerifyOrganizationIdentityConnectionRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = VerifyOrganizationIdentityConnectionRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = VerifyOrganizationIdentityConnectionRequestValidationError{}
+
+// Validate checks the field values on
+// VerifyOrganizationIdentityConnectionResponse with the rules defined in the
+// proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *VerifyOrganizationIdentityConnectionResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on
+// VerifyOrganizationIdentityConnectionResponse with the rules defined in the
+// proto definition for this message. If any rules are violated, the result is
+// a list of violation errors wrapped in
+// VerifyOrganizationIdentityConnectionResponseMultiError, or nil if none found.
+func (m *VerifyOrganizationIdentityConnectionResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *VerifyOrganizationIdentityConnectionResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return VerifyOrganizationIdentityConnectionResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// VerifyOrganizationIdentityConnectionResponseMultiError is an error wrapping
+// multiple validation errors returned by
+// VerifyOrganizationIdentityConnectionResponse.ValidateAll() if the
+// designated constraints aren't met.
+type VerifyOrganizationIdentityConnectionResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m VerifyOrganizationIdentityConnectionResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m VerifyOrganizationIdentityConnectionResponseMultiError) AllErrors() []error { return m }
+
+// VerifyOrganizationIdentityConnectionResponseValidationError is the
+// validation error returned by
+// VerifyOrganizationIdentityConnectionResponse.Validate if the designated
+// constraints aren't met.
+type VerifyOrganizationIdentityConnectionResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e VerifyOrganizationIdentityConnectionResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e VerifyOrganizationIdentityConnectionResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e VerifyOrganizationIdentityConnectionResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e VerifyOrganizationIdentityConnectionResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e VerifyOrganizationIdentityConnectionResponseValidationError) ErrorName() string {
+	return "VerifyOrganizationIdentityConnectionResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e VerifyOrganizationIdentityConnectionResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sVerifyOrganizationIdentityConnectionResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = VerifyOrganizationIdentityConnectionResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = VerifyOrganizationIdentityConnectionResponseValidationError{}
+
+// Validate checks the field values on
+// DeleteOrganizationIdentityConnectionRequest with the rules defined in the
+// proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *DeleteOrganizationIdentityConnectionRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on
+// DeleteOrganizationIdentityConnectionRequest with the rules defined in the
+// proto definition for this message. If any rules are violated, the result is
+// a list of violation errors wrapped in
+// DeleteOrganizationIdentityConnectionRequestMultiError, or nil if none found.
+func (m *DeleteOrganizationIdentityConnectionRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DeleteOrganizationIdentityConnectionRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OrganizationId
+
+	// no validation rules for Id
+
+	if len(errors) > 0 {
+		return DeleteOrganizationIdentityConnectionRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// DeleteOrganizationIdentityConnectionRequestMultiError is an error wrapping
+// multiple validation errors returned by
+// DeleteOrganizationIdentityConnectionRequest.ValidateAll() if the designated
+// constraints aren't met.
+type DeleteOrganizationIdentityConnectionRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DeleteOrganizationIdentityConnectionRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DeleteOrganizationIdentityConnectionRequestMultiError) AllErrors() []error { return m }
+
+// DeleteOrganizationIdentityConnectionRequestValidationError is the validation
+// error returned by DeleteOrganizationIdentityConnectionRequest.Validate if
+// the designated constraints aren't met.
+type DeleteOrganizationIdentityConnectionRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DeleteOrganizationIdentityConnectionRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DeleteOrganizationIdentityConnectionRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DeleteOrganizationIdentityConnectionRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DeleteOrganizationIdentityConnectionRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DeleteOrganizationIdentityConnectionRequestValidationError) ErrorName() string {
+	return "DeleteOrganizationIdentityConnectionRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DeleteOrganizationIdentityConnectionRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDeleteOrganizationIdentityConnectionRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DeleteOrganizationIdentityConnectionRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DeleteOrganizationIdentityConnectionRequestValidationError{}
+
+// Validate checks the field values on
+// DeleteOrganizationIdentityConnectionResponse with the rules defined in the
+// proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *DeleteOrganizationIdentityConnectionResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on
+// DeleteOrganizationIdentityConnectionResponse with the rules defined in the
+// proto definition for this message. If any rules are violated, the result is
+// a list of violation errors wrapped in
+// DeleteOrganizationIdentityConnectionResponseMultiError, or nil if none found.
+func (m *DeleteOrganizationIdentityConnectionResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DeleteOrganizationIdentityConnectionResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return DeleteOrganizationIdentityConnectionResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// DeleteOrganizationIdentityConnectionResponseMultiError is an error wrapping
+// multiple validation errors returned by
+// DeleteOrganizationIdentityConnectionResponse.ValidateAll() if the
+// designated constraints aren't met.
+type DeleteOrganizationIdentityConnectionResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DeleteOrganizationIdentityConnectionResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DeleteOrganizationIdentityConnectionResponseMultiError) AllErrors() []error { return m }
+
+// DeleteOrganizationIdentityConnectionResponseValidationError is the
+// validation error returned by
+// DeleteOrganizationIdentityConnectionResponse.Validate if the designated
+// constraints aren't met.
+type DeleteOrganizationIdentityConnectionResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DeleteOrganizationIdentityConnectionResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DeleteOrganizationIdentityConnectionResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DeleteOrganizationIdentityConnectionResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DeleteOrganizationIdentityConnectionResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DeleteOrganizationIdentityConnectionResponseValidationError) ErrorName() string {
+	return "DeleteOrganizationIdentityConnectionResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DeleteOrganizationIdentityConnectionResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDeleteOrganizationIdentityConnectionResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DeleteOrganizationIdentityConnectionResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DeleteOrganizationIdentityConnectionResponseValidationError{}

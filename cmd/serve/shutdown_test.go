@@ -67,9 +67,9 @@ func TestGatewayShutdownDrainsHTTPBeforeTelemetry(t *testing.T) {
 	var order []string
 	rec := func(n string) { mu.Lock(); order = append(order, n); mu.Unlock() }
 
-	oldOTEL, oldColl, oldAgents, oldProxy, oldEvents, oldAct := globalOTELShutdown, globalCollectorShutdown, globalAgentsShutdown, globalSandboxProxyShutdown, globalEventsShutdown, globalActivityRecorder
+	oldOTEL, oldColl, oldAgents, oldProxy, oldEvents, oldAct, oldFns := globalOTELShutdown, globalCollectorShutdown, globalAgentsShutdown, globalSandboxProxyShutdown, globalEventsShutdown, globalActivityRecorder, globalFunctionsShutdown
 	t.Cleanup(func() {
-		globalOTELShutdown, globalCollectorShutdown, globalAgentsShutdown, globalSandboxProxyShutdown, globalEventsShutdown, globalActivityRecorder = oldOTEL, oldColl, oldAgents, oldProxy, oldEvents, oldAct
+		globalOTELShutdown, globalCollectorShutdown, globalAgentsShutdown, globalSandboxProxyShutdown, globalEventsShutdown, globalActivityRecorder, globalFunctionsShutdown = oldOTEL, oldColl, oldAgents, oldProxy, oldEvents, oldAct, oldFns
 	})
 	globalActivityRecorder = nil
 	globalOTELShutdown = func() { rec("otel") }
@@ -77,6 +77,7 @@ func TestGatewayShutdownDrainsHTTPBeforeTelemetry(t *testing.T) {
 	globalAgentsShutdown = func(context.Context) error { rec("agents"); return nil }
 	globalSandboxProxyShutdown = func(context.Context) error { rec("proxy"); return nil }
 	globalEventsShutdown = func(context.Context) error { rec("events"); return nil }
+	globalFunctionsShutdown = func(context.Context) error { rec("functions"); return nil }
 
 	release := make(chan struct{})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,14 +121,41 @@ func TestGatewayShutdownDrainsHTTPBeforeTelemetry(t *testing.T) {
 			t.Fatalf("%s did not run before the HTTP drain finished: %v", earlier, order)
 		}
 	}
-	for _, later := range []string{"events", "otel", "collector"} {
+	for _, later := range []string{"functions", "events", "otel", "collector"} {
 		if pos[later] <= pos["handler-end"] {
 			t.Fatalf("%s ran before the in-flight request finished: %v", later, order)
 		}
 	}
+	// Function environments are removed only once the calls running in them
+	// have drained, and before the writers that record those calls flush.
+	if pos["functions"] >= pos["events"] {
+		t.Fatalf("want functions < events, got %v", order)
+	}
 	if pos["events"] >= pos["otel"] || pos["otel"] >= pos["collector"] {
 		t.Fatalf("want events < otel < collector, got %v", order)
 	}
+}
+
+// Settlement must not wait for function cleanup: one after the other they
+// can outlast the pod's termination grace period.
+func TestGatewayShutdownSettlesAlongsideFunctionCleanup(t *testing.T) {
+	oldFns := globalFunctionsShutdown
+	t.Cleanup(func() { globalFunctionsShutdown = oldFns })
+	globalFunctionsShutdown = func(context.Context) error { return nil }
+
+	for _, phase := range gatewayShutdownPhases(&http.Server{}, time.Second) {
+		names := map[string]bool{}
+		for _, s := range phase {
+			names[s.name] = true
+		}
+		if names["billing settlement"] || names["function environments"] {
+			if !names["billing settlement"] || !names["function environments"] {
+				t.Fatalf("billing settlement and function environments are in different phases: %v", names)
+			}
+			return
+		}
+	}
+	t.Fatal("no billing settlement phase")
 }
 
 func TestShutdownDrainTimeoutFromConfig(t *testing.T) {

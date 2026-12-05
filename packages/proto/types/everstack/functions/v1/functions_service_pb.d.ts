@@ -3,7 +3,7 @@
 /* eslint-disable */
 
 import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
-import type { CreateFunctionRequestSchema, CreateFunctionResponseSchema, DeleteFunctionRequestSchema, DeleteFunctionResponseSchema, GetFunctionByNameRequestSchema, GetFunctionByNameResponseSchema, GetFunctionRequestSchema, GetFunctionResponseSchema, GetIsolationStatusRequestSchema, GetIsolationStatusResponseSchema, ListFunctionsRequestSchema, ListFunctionsResponseSchema, UpdateFunctionRequestSchema, UpdateFunctionResponseSchema } from "./functions_pb.js";
+import type { CreateFunctionRequestSchema, CreateFunctionResponseSchema, DeleteFunctionRequestSchema, DeleteFunctionResponseSchema, FunctionExecutionSchema, GetFunctionByNameRequestSchema, GetFunctionByNameResponseSchema, GetFunctionExecutionRequestSchema, GetFunctionRequestSchema, GetFunctionResponseSchema, GetIsolationStatusRequestSchema, GetIsolationStatusResponseSchema, InvokeFunctionRequestSchema, InvokeFunctionResponseSchema, ListFunctionExecutionsRequestSchema, ListFunctionExecutionsResponseSchema, ListFunctionsRequestSchema, ListFunctionsResponseSchema, UpdateFunctionRequestSchema, UpdateFunctionResponseSchema } from "./functions_pb.js";
 
 /**
  * Describes the file everstack/functions/v1/functions_service.proto.
@@ -29,6 +29,30 @@ export declare const FunctionsService: GenService<{
     methodKind: "unary";
     input: typeof GetFunctionRequestSchema;
     output: typeof GetFunctionResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.functions.v1.FunctionsService.InvokeFunction
+   */
+  invokeFunction: {
+    methodKind: "unary";
+    input: typeof InvokeFunctionRequestSchema;
+    output: typeof InvokeFunctionResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.functions.v1.FunctionsService.ListFunctionExecutions
+   */
+  listFunctionExecutions: {
+    methodKind: "unary";
+    input: typeof ListFunctionExecutionsRequestSchema;
+    output: typeof ListFunctionExecutionsResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.functions.v1.FunctionsService.GetFunctionExecution
+   */
+  getFunctionExecution: {
+    methodKind: "unary";
+    input: typeof GetFunctionExecutionRequestSchema;
+    output: typeof FunctionExecutionSchema;
   },
   /**
    * @generated from rpc everstack.functions.v1.FunctionsService.GetFunctionByName

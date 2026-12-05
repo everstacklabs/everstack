@@ -5205,6 +5205,20 @@ export declare type CreateSandboxRequest = Message<"everstack.agents.v1.CreateSa
    * @generated from field: optional int32 auto_delete_interval = 42;
    */
   autoDeleteInterval?: number;
+
+  /**
+   * Optional class from ListSandboxMachines. Omission uses the configured backend.
+   *
+   * @generated from field: string machine_class = 43;
+   */
+  machineClass: string;
+
+  /**
+   * UUID for retrying a create on a reconciled gateway. Omit session_id when set.
+   *
+   * @generated from field: string request_id = 44;
+   */
+  requestId: string;
 };
 
 /**
@@ -5401,6 +5415,20 @@ export declare type CreateSandboxRequestJson = {
    * @generated from field: optional int32 auto_delete_interval = 42;
    */
   autoDeleteInterval?: number;
+
+  /**
+   * Optional class from ListSandboxMachines. Omission uses the configured backend.
+   *
+   * @generated from field: string machine_class = 43;
+   */
+  machineClass?: string;
+
+  /**
+   * UUID for retrying a create on a reconciled gateway. Omit session_id when set.
+   *
+   * @generated from field: string request_id = 44;
+   */
+  requestId?: string;
 };
 
 /**
@@ -6634,6 +6662,176 @@ export declare type SandboxTemplateJson = {
  * Use `create(SandboxTemplateSchema)` to create a new message.
  */
 export declare const SandboxTemplateSchema: GenMessage<SandboxTemplate, SandboxTemplateJson>;
+
+/**
+ * @generated from message everstack.agents.v1.ListSandboxMachinesRequest
+ */
+export declare type ListSandboxMachinesRequest = Message<"everstack.agents.v1.ListSandboxMachinesRequest"> & {
+};
+
+/**
+ * @generated from message everstack.agents.v1.ListSandboxMachinesRequest
+ */
+export declare type ListSandboxMachinesRequestJson = {
+};
+
+/**
+ * Describes the message everstack.agents.v1.ListSandboxMachinesRequest.
+ * Use `create(ListSandboxMachinesRequestSchema)` to create a new message.
+ */
+export declare const ListSandboxMachinesRequestSchema: GenMessage<ListSandboxMachinesRequest, ListSandboxMachinesRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.SandboxMachineSize
+ */
+export declare type SandboxMachineSize = Message<"everstack.agents.v1.SandboxMachineSize"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: double cpu_limit = 2;
+   */
+  cpuLimit: number;
+
+  /**
+   * @generated from field: int64 memory_mb = 3;
+   */
+  memoryMb: bigint;
+
+  /**
+   * @generated from field: int64 disk_mb = 4;
+   */
+  diskMb: bigint;
+};
+
+/**
+ * @generated from message everstack.agents.v1.SandboxMachineSize
+ */
+export declare type SandboxMachineSizeJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: double cpu_limit = 2;
+   */
+  cpuLimit?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: int64 memory_mb = 3;
+   */
+  memoryMb?: string;
+
+  /**
+   * @generated from field: int64 disk_mb = 4;
+   */
+  diskMb?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.SandboxMachineSize.
+ * Use `create(SandboxMachineSizeSchema)` to create a new message.
+ */
+export declare const SandboxMachineSizeSchema: GenMessage<SandboxMachineSize, SandboxMachineSizeJson>;
+
+/**
+ * @generated from message everstack.agents.v1.SandboxMachineClass
+ */
+export declare type SandboxMachineClass = Message<"everstack.agents.v1.SandboxMachineClass"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string guest_os = 2;
+   */
+  guestOs: string;
+
+  /**
+   * @generated from field: repeated everstack.agents.v1.SandboxMachineSize sizes = 3;
+   */
+  sizes: SandboxMachineSize[];
+
+  /**
+   * @generated from field: repeated string capabilities = 4;
+   */
+  capabilities: string[];
+
+  /**
+   * @generated from field: bool custom_sizes = 5;
+   */
+  customSizes: boolean;
+};
+
+/**
+ * @generated from message everstack.agents.v1.SandboxMachineClass
+ */
+export declare type SandboxMachineClassJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string guest_os = 2;
+   */
+  guestOs?: string;
+
+  /**
+   * @generated from field: repeated everstack.agents.v1.SandboxMachineSize sizes = 3;
+   */
+  sizes?: SandboxMachineSizeJson[];
+
+  /**
+   * @generated from field: repeated string capabilities = 4;
+   */
+  capabilities?: string[];
+
+  /**
+   * @generated from field: bool custom_sizes = 5;
+   */
+  customSizes?: boolean;
+};
+
+/**
+ * Describes the message everstack.agents.v1.SandboxMachineClass.
+ * Use `create(SandboxMachineClassSchema)` to create a new message.
+ */
+export declare const SandboxMachineClassSchema: GenMessage<SandboxMachineClass, SandboxMachineClassJson>;
+
+/**
+ * @generated from message everstack.agents.v1.ListSandboxMachinesResponse
+ */
+export declare type ListSandboxMachinesResponse = Message<"everstack.agents.v1.ListSandboxMachinesResponse"> & {
+  /**
+   * Supported classes on this gateway. This inventory does not reserve capacity.
+   *
+   * @generated from field: repeated everstack.agents.v1.SandboxMachineClass machines = 1;
+   */
+  machines: SandboxMachineClass[];
+};
+
+/**
+ * @generated from message everstack.agents.v1.ListSandboxMachinesResponse
+ */
+export declare type ListSandboxMachinesResponseJson = {
+  /**
+   * Supported classes on this gateway. This inventory does not reserve capacity.
+   *
+   * @generated from field: repeated everstack.agents.v1.SandboxMachineClass machines = 1;
+   */
+  machines?: SandboxMachineClassJson[];
+};
+
+/**
+ * Describes the message everstack.agents.v1.ListSandboxMachinesResponse.
+ * Use `create(ListSandboxMachinesResponseSchema)` to create a new message.
+ */
+export declare const ListSandboxMachinesResponseSchema: GenMessage<ListSandboxMachinesResponse, ListSandboxMachinesResponseJson>;
 
 /**
  * @generated from message everstack.agents.v1.ListSandboxTemplatesRequest
@@ -14755,6 +14953,11 @@ export declare type AgentTrigger = Message<"everstack.agents.v1.AgentTrigger"> &
    * @generated from field: google.protobuf.Struct event_filter = 21;
    */
   eventFilter?: JsonObject;
+
+  /**
+   * @generated from field: string workflow_id = 22;
+   */
+  workflowId: string;
 };
 
 /**
@@ -14867,6 +15070,11 @@ export declare type AgentTriggerJson = {
    * @generated from field: google.protobuf.Struct event_filter = 21;
    */
   eventFilter?: StructJson;
+
+  /**
+   * @generated from field: string workflow_id = 22;
+   */
+  workflowId?: string;
 };
 
 /**
@@ -15076,6 +15284,11 @@ export declare type CreateAgentTriggerRequest = Message<"everstack.agents.v1.Cre
    * @generated from field: int32 max_concurrent = 14;
    */
   maxConcurrent: number;
+
+  /**
+   * @generated from field: string workflow_id = 15;
+   */
+  workflowId: string;
 };
 
 /**
@@ -15153,6 +15366,11 @@ export declare type CreateAgentTriggerRequestJson = {
    * @generated from field: int32 max_concurrent = 14;
    */
   maxConcurrent?: number;
+
+  /**
+   * @generated from field: string workflow_id = 15;
+   */
+  workflowId?: string;
 };
 
 /**
@@ -15280,6 +15498,72 @@ export declare type ListAgentTriggersResponseJson = {
  * Use `create(ListAgentTriggersResponseSchema)` to create a new message.
  */
 export declare const ListAgentTriggersResponseSchema: GenMessage<ListAgentTriggersResponse, ListAgentTriggersResponseJson>;
+
+/**
+ * List Workflow Triggers
+ *
+ * @generated from message everstack.agents.v1.ListWorkflowTriggersRequest
+ */
+export declare type ListWorkflowTriggersRequest = Message<"everstack.agents.v1.ListWorkflowTriggersRequest"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: string workflow_id = 2;
+   */
+  workflowId: string;
+};
+
+/**
+ * List Workflow Triggers
+ *
+ * @generated from message everstack.agents.v1.ListWorkflowTriggersRequest
+ */
+export declare type ListWorkflowTriggersRequestJson = {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId?: string;
+
+  /**
+   * @generated from field: string workflow_id = 2;
+   */
+  workflowId?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.ListWorkflowTriggersRequest.
+ * Use `create(ListWorkflowTriggersRequestSchema)` to create a new message.
+ */
+export declare const ListWorkflowTriggersRequestSchema: GenMessage<ListWorkflowTriggersRequest, ListWorkflowTriggersRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.ListWorkflowTriggersResponse
+ */
+export declare type ListWorkflowTriggersResponse = Message<"everstack.agents.v1.ListWorkflowTriggersResponse"> & {
+  /**
+   * @generated from field: repeated everstack.agents.v1.AgentTrigger triggers = 1;
+   */
+  triggers: AgentTrigger[];
+};
+
+/**
+ * @generated from message everstack.agents.v1.ListWorkflowTriggersResponse
+ */
+export declare type ListWorkflowTriggersResponseJson = {
+  /**
+   * @generated from field: repeated everstack.agents.v1.AgentTrigger triggers = 1;
+   */
+  triggers?: AgentTriggerJson[];
+};
+
+/**
+ * Describes the message everstack.agents.v1.ListWorkflowTriggersResponse.
+ * Use `create(ListWorkflowTriggersResponseSchema)` to create a new message.
+ */
+export declare const ListWorkflowTriggersResponseSchema: GenMessage<ListWorkflowTriggersResponse, ListWorkflowTriggersResponseJson>;
 
 /**
  * Get Agent Trigger
@@ -15422,6 +15706,11 @@ export declare type UpdateAgentTriggerRequest = Message<"everstack.agents.v1.Upd
    * @generated from field: int32 max_concurrent = 14;
    */
   maxConcurrent: number;
+
+  /**
+   * @generated from field: string workflow_id = 15;
+   */
+  workflowId: string;
 };
 
 /**
@@ -15499,6 +15788,11 @@ export declare type UpdateAgentTriggerRequestJson = {
    * @generated from field: int32 max_concurrent = 14;
    */
   maxConcurrent?: number;
+
+  /**
+   * @generated from field: string workflow_id = 15;
+   */
+  workflowId?: string;
 };
 
 /**
@@ -19018,6 +19312,1022 @@ export declare type GetAgentRevisionResponseJson = {
  * Use `create(GetAgentRevisionResponseSchema)` to create a new message.
  */
 export declare const GetAgentRevisionResponseSchema: GenMessage<GetAgentRevisionResponse, GetAgentRevisionResponseJson>;
+
+/**
+ * Forks create new compute and retain all files on the root filesystem.
+ * Runtime forks remain unavailable until a runner passes qualification.
+ *
+ * @generated from message everstack.agents.v1.ForkSandboxRequest
+ */
+export declare type ForkSandboxRequest = Message<"everstack.agents.v1.ForkSandboxRequest"> & {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId: string;
+
+  /**
+   * @generated from field: string idempotency_key = 2;
+   */
+  idempotencyKey: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string;
+
+  /**
+   * omitted or filesystem; runtime currently unsupported
+   *
+   * @generated from field: string mode = 4;
+   */
+  mode: string;
+
+  /**
+   * @generated from field: bool require_reflink = 5;
+   */
+  requireReflink: boolean;
+};
+
+/**
+ * Forks create new compute and retain all files on the root filesystem.
+ * Runtime forks remain unavailable until a runner passes qualification.
+ *
+ * @generated from message everstack.agents.v1.ForkSandboxRequest
+ */
+export declare type ForkSandboxRequestJson = {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId?: string;
+
+  /**
+   * @generated from field: string idempotency_key = 2;
+   */
+  idempotencyKey?: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name?: string;
+
+  /**
+   * omitted or filesystem; runtime currently unsupported
+   *
+   * @generated from field: string mode = 4;
+   */
+  mode?: string;
+
+  /**
+   * @generated from field: bool require_reflink = 5;
+   */
+  requireReflink?: boolean;
+};
+
+/**
+ * Describes the message everstack.agents.v1.ForkSandboxRequest.
+ * Use `create(ForkSandboxRequestSchema)` to create a new message.
+ */
+export declare const ForkSandboxRequestSchema: GenMessage<ForkSandboxRequest, ForkSandboxRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.ForkSandboxResponse
+ */
+export declare type ForkSandboxResponse = Message<"everstack.agents.v1.ForkSandboxResponse"> & {
+  /**
+   * @generated from field: string operation_id = 1;
+   */
+  operationId: string;
+
+  /**
+   * @generated from field: string sandbox_id = 2;
+   */
+  sandboxId: string;
+
+  /**
+   * @generated from field: string state = 3;
+   */
+  state: string;
+};
+
+/**
+ * @generated from message everstack.agents.v1.ForkSandboxResponse
+ */
+export declare type ForkSandboxResponseJson = {
+  /**
+   * @generated from field: string operation_id = 1;
+   */
+  operationId?: string;
+
+  /**
+   * @generated from field: string sandbox_id = 2;
+   */
+  sandboxId?: string;
+
+  /**
+   * @generated from field: string state = 3;
+   */
+  state?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.ForkSandboxResponse.
+ * Use `create(ForkSandboxResponseSchema)` to create a new message.
+ */
+export declare const ForkSandboxResponseSchema: GenMessage<ForkSandboxResponse, ForkSandboxResponseJson>;
+
+/**
+ * Recovery points capture the full filesystem and cold boot fresh processes.
+ * They are separate from the legacy image-template snapshot API.
+ *
+ * @generated from message everstack.agents.v1.CaptureSandboxCheckpointRequest
+ */
+export declare type CaptureSandboxCheckpointRequest = Message<"everstack.agents.v1.CaptureSandboxCheckpointRequest"> & {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId: string;
+
+  /**
+   * @generated from field: string idempotency_key = 2;
+   */
+  idempotencyKey: string;
+
+  /**
+   * Zero selects the experimental tier default.
+   *
+   * @generated from field: int64 retention_seconds = 3;
+   */
+  retentionSeconds: bigint;
+};
+
+/**
+ * Recovery points capture the full filesystem and cold boot fresh processes.
+ * They are separate from the legacy image-template snapshot API.
+ *
+ * @generated from message everstack.agents.v1.CaptureSandboxCheckpointRequest
+ */
+export declare type CaptureSandboxCheckpointRequestJson = {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId?: string;
+
+  /**
+   * @generated from field: string idempotency_key = 2;
+   */
+  idempotencyKey?: string;
+
+  /**
+   * Zero selects the experimental tier default.
+   *
+   * @generated from field: int64 retention_seconds = 3;
+   */
+  retentionSeconds?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.CaptureSandboxCheckpointRequest.
+ * Use `create(CaptureSandboxCheckpointRequestSchema)` to create a new message.
+ */
+export declare const CaptureSandboxCheckpointRequestSchema: GenMessage<CaptureSandboxCheckpointRequest, CaptureSandboxCheckpointRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.GetSandboxRecoveryOperationRequest
+ */
+export declare type GetSandboxRecoveryOperationRequest = Message<"everstack.agents.v1.GetSandboxRecoveryOperationRequest"> & {
+  /**
+   * @generated from field: string operation_id = 1;
+   */
+  operationId: string;
+};
+
+/**
+ * @generated from message everstack.agents.v1.GetSandboxRecoveryOperationRequest
+ */
+export declare type GetSandboxRecoveryOperationRequestJson = {
+  /**
+   * @generated from field: string operation_id = 1;
+   */
+  operationId?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.GetSandboxRecoveryOperationRequest.
+ * Use `create(GetSandboxRecoveryOperationRequestSchema)` to create a new message.
+ */
+export declare const GetSandboxRecoveryOperationRequestSchema: GenMessage<GetSandboxRecoveryOperationRequest, GetSandboxRecoveryOperationRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.SandboxRecoveryOperation
+ */
+export declare type SandboxRecoveryOperation = Message<"everstack.agents.v1.SandboxRecoveryOperation"> & {
+  /**
+   * @generated from field: string operation_id = 1;
+   */
+  operationId: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string state = 3;
+   */
+  state: string;
+
+  /**
+   * @generated from field: string sandbox_id = 4;
+   */
+  sandboxId: string;
+
+  /**
+   * @generated from field: string checkpoint_id = 5;
+   */
+  checkpointId: string;
+
+  /**
+   * @generated from field: string error_code = 6;
+   */
+  errorCode: string;
+};
+
+/**
+ * @generated from message everstack.agents.v1.SandboxRecoveryOperation
+ */
+export declare type SandboxRecoveryOperationJson = {
+  /**
+   * @generated from field: string operation_id = 1;
+   */
+  operationId?: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind?: string;
+
+  /**
+   * @generated from field: string state = 3;
+   */
+  state?: string;
+
+  /**
+   * @generated from field: string sandbox_id = 4;
+   */
+  sandboxId?: string;
+
+  /**
+   * @generated from field: string checkpoint_id = 5;
+   */
+  checkpointId?: string;
+
+  /**
+   * @generated from field: string error_code = 6;
+   */
+  errorCode?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.SandboxRecoveryOperation.
+ * Use `create(SandboxRecoveryOperationSchema)` to create a new message.
+ */
+export declare const SandboxRecoveryOperationSchema: GenMessage<SandboxRecoveryOperation, SandboxRecoveryOperationJson>;
+
+/**
+ * @generated from message everstack.agents.v1.SandboxCheckpoint
+ */
+export declare type SandboxCheckpoint = Message<"everstack.agents.v1.SandboxCheckpoint"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string source_sandbox_id = 2;
+   */
+  sourceSandboxId: string;
+
+  /**
+   * @generated from field: string kind = 3;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: int64 logical_bytes = 4;
+   */
+  logicalBytes: bigint;
+
+  /**
+   * @generated from field: int64 stored_bytes = 5;
+   */
+  storedBytes: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 6;
+   */
+  createdAt?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 7;
+   */
+  expiresAt?: Timestamp;
+};
+
+/**
+ * @generated from message everstack.agents.v1.SandboxCheckpoint
+ */
+export declare type SandboxCheckpointJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string source_sandbox_id = 2;
+   */
+  sourceSandboxId?: string;
+
+  /**
+   * @generated from field: string kind = 3;
+   */
+  kind?: string;
+
+  /**
+   * @generated from field: int64 logical_bytes = 4;
+   */
+  logicalBytes?: string;
+
+  /**
+   * @generated from field: int64 stored_bytes = 5;
+   */
+  storedBytes?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 6;
+   */
+  createdAt?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 7;
+   */
+  expiresAt?: TimestampJson;
+};
+
+/**
+ * Describes the message everstack.agents.v1.SandboxCheckpoint.
+ * Use `create(SandboxCheckpointSchema)` to create a new message.
+ */
+export declare const SandboxCheckpointSchema: GenMessage<SandboxCheckpoint, SandboxCheckpointJson>;
+
+/**
+ * @generated from message everstack.agents.v1.ListSandboxCheckpointsRequest
+ */
+export declare type ListSandboxCheckpointsRequest = Message<"everstack.agents.v1.ListSandboxCheckpointsRequest"> & {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId: string;
+};
+
+/**
+ * @generated from message everstack.agents.v1.ListSandboxCheckpointsRequest
+ */
+export declare type ListSandboxCheckpointsRequestJson = {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.ListSandboxCheckpointsRequest.
+ * Use `create(ListSandboxCheckpointsRequestSchema)` to create a new message.
+ */
+export declare const ListSandboxCheckpointsRequestSchema: GenMessage<ListSandboxCheckpointsRequest, ListSandboxCheckpointsRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.ListSandboxCheckpointsResponse
+ */
+export declare type ListSandboxCheckpointsResponse = Message<"everstack.agents.v1.ListSandboxCheckpointsResponse"> & {
+  /**
+   * @generated from field: repeated everstack.agents.v1.SandboxCheckpoint checkpoints = 1;
+   */
+  checkpoints: SandboxCheckpoint[];
+};
+
+/**
+ * @generated from message everstack.agents.v1.ListSandboxCheckpointsResponse
+ */
+export declare type ListSandboxCheckpointsResponseJson = {
+  /**
+   * @generated from field: repeated everstack.agents.v1.SandboxCheckpoint checkpoints = 1;
+   */
+  checkpoints?: SandboxCheckpointJson[];
+};
+
+/**
+ * Describes the message everstack.agents.v1.ListSandboxCheckpointsResponse.
+ * Use `create(ListSandboxCheckpointsResponseSchema)` to create a new message.
+ */
+export declare const ListSandboxCheckpointsResponseSchema: GenMessage<ListSandboxCheckpointsResponse, ListSandboxCheckpointsResponseJson>;
+
+/**
+ * @generated from message everstack.agents.v1.DeleteSandboxCheckpointRequest
+ */
+export declare type DeleteSandboxCheckpointRequest = Message<"everstack.agents.v1.DeleteSandboxCheckpointRequest"> & {
+  /**
+   * @generated from field: string checkpoint_id = 1;
+   */
+  checkpointId: string;
+};
+
+/**
+ * @generated from message everstack.agents.v1.DeleteSandboxCheckpointRequest
+ */
+export declare type DeleteSandboxCheckpointRequestJson = {
+  /**
+   * @generated from field: string checkpoint_id = 1;
+   */
+  checkpointId?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.DeleteSandboxCheckpointRequest.
+ * Use `create(DeleteSandboxCheckpointRequestSchema)` to create a new message.
+ */
+export declare const DeleteSandboxCheckpointRequestSchema: GenMessage<DeleteSandboxCheckpointRequest, DeleteSandboxCheckpointRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.DeleteSandboxCheckpointResponse
+ */
+export declare type DeleteSandboxCheckpointResponse = Message<"everstack.agents.v1.DeleteSandboxCheckpointResponse"> & {
+};
+
+/**
+ * @generated from message everstack.agents.v1.DeleteSandboxCheckpointResponse
+ */
+export declare type DeleteSandboxCheckpointResponseJson = {
+};
+
+/**
+ * Describes the message everstack.agents.v1.DeleteSandboxCheckpointResponse.
+ * Use `create(DeleteSandboxCheckpointResponseSchema)` to create a new message.
+ */
+export declare const DeleteSandboxCheckpointResponseSchema: GenMessage<DeleteSandboxCheckpointResponse, DeleteSandboxCheckpointResponseJson>;
+
+/**
+ * @generated from message everstack.agents.v1.RestoreSandboxCheckpointRequest
+ */
+export declare type RestoreSandboxCheckpointRequest = Message<"everstack.agents.v1.RestoreSandboxCheckpointRequest"> & {
+  /**
+   * @generated from field: string checkpoint_id = 1;
+   */
+  checkpointId: string;
+
+  /**
+   * @generated from field: string idempotency_key = 2;
+   */
+  idempotencyKey: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string;
+};
+
+/**
+ * @generated from message everstack.agents.v1.RestoreSandboxCheckpointRequest
+ */
+export declare type RestoreSandboxCheckpointRequestJson = {
+  /**
+   * @generated from field: string checkpoint_id = 1;
+   */
+  checkpointId?: string;
+
+  /**
+   * @generated from field: string idempotency_key = 2;
+   */
+  idempotencyKey?: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.RestoreSandboxCheckpointRequest.
+ * Use `create(RestoreSandboxCheckpointRequestSchema)` to create a new message.
+ */
+export declare const RestoreSandboxCheckpointRequestSchema: GenMessage<RestoreSandboxCheckpointRequest, RestoreSandboxCheckpointRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.SandboxBackupPolicy
+ */
+export declare type SandboxBackupPolicy = Message<"everstack.agents.v1.SandboxBackupPolicy"> & {
+  /**
+   * @generated from field: bool enabled = 1;
+   */
+  enabled: boolean;
+
+  /**
+   * Zero means manual captures only.
+   *
+   * @generated from field: int64 interval_seconds = 2;
+   */
+  intervalSeconds: bigint;
+
+  /**
+   * @generated from field: int64 retention_seconds = 3;
+   */
+  retentionSeconds: bigint;
+
+  /**
+   * @generated from field: int32 max_recovery_points = 4;
+   */
+  maxRecoveryPoints: number;
+
+  /**
+   * @generated from field: int64 max_stored_bytes = 5;
+   */
+  maxStoredBytes: bigint;
+
+  /**
+   * @generated from field: int64 max_work_bytes = 6;
+   */
+  maxWorkBytes: bigint;
+
+  /**
+   * @generated from field: bool before_risky_action = 7;
+   */
+  beforeRiskyAction: boolean;
+
+  /**
+   * @generated from field: bool required = 8;
+   */
+  required: boolean;
+};
+
+/**
+ * @generated from message everstack.agents.v1.SandboxBackupPolicy
+ */
+export declare type SandboxBackupPolicyJson = {
+  /**
+   * @generated from field: bool enabled = 1;
+   */
+  enabled?: boolean;
+
+  /**
+   * Zero means manual captures only.
+   *
+   * @generated from field: int64 interval_seconds = 2;
+   */
+  intervalSeconds?: string;
+
+  /**
+   * @generated from field: int64 retention_seconds = 3;
+   */
+  retentionSeconds?: string;
+
+  /**
+   * @generated from field: int32 max_recovery_points = 4;
+   */
+  maxRecoveryPoints?: number;
+
+  /**
+   * @generated from field: int64 max_stored_bytes = 5;
+   */
+  maxStoredBytes?: string;
+
+  /**
+   * @generated from field: int64 max_work_bytes = 6;
+   */
+  maxWorkBytes?: string;
+
+  /**
+   * @generated from field: bool before_risky_action = 7;
+   */
+  beforeRiskyAction?: boolean;
+
+  /**
+   * @generated from field: bool required = 8;
+   */
+  required?: boolean;
+};
+
+/**
+ * Describes the message everstack.agents.v1.SandboxBackupPolicy.
+ * Use `create(SandboxBackupPolicySchema)` to create a new message.
+ */
+export declare const SandboxBackupPolicySchema: GenMessage<SandboxBackupPolicy, SandboxBackupPolicyJson>;
+
+/**
+ * @generated from message everstack.agents.v1.GetSandboxBackupSettingsRequest
+ */
+export declare type GetSandboxBackupSettingsRequest = Message<"everstack.agents.v1.GetSandboxBackupSettingsRequest"> & {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId: string;
+};
+
+/**
+ * @generated from message everstack.agents.v1.GetSandboxBackupSettingsRequest
+ */
+export declare type GetSandboxBackupSettingsRequestJson = {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId?: string;
+};
+
+/**
+ * Describes the message everstack.agents.v1.GetSandboxBackupSettingsRequest.
+ * Use `create(GetSandboxBackupSettingsRequestSchema)` to create a new message.
+ */
+export declare const GetSandboxBackupSettingsRequestSchema: GenMessage<GetSandboxBackupSettingsRequest, GetSandboxBackupSettingsRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.UpdateSandboxBackupPolicyRequest
+ */
+export declare type UpdateSandboxBackupPolicyRequest = Message<"everstack.agents.v1.UpdateSandboxBackupPolicyRequest"> & {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId: string;
+
+  /**
+   * @generated from field: everstack.agents.v1.SandboxBackupPolicy policy = 2;
+   */
+  policy?: SandboxBackupPolicy;
+};
+
+/**
+ * @generated from message everstack.agents.v1.UpdateSandboxBackupPolicyRequest
+ */
+export declare type UpdateSandboxBackupPolicyRequestJson = {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId?: string;
+
+  /**
+   * @generated from field: everstack.agents.v1.SandboxBackupPolicy policy = 2;
+   */
+  policy?: SandboxBackupPolicyJson;
+};
+
+/**
+ * Describes the message everstack.agents.v1.UpdateSandboxBackupPolicyRequest.
+ * Use `create(UpdateSandboxBackupPolicyRequestSchema)` to create a new message.
+ */
+export declare const UpdateSandboxBackupPolicyRequestSchema: GenMessage<UpdateSandboxBackupPolicyRequest, UpdateSandboxBackupPolicyRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.SandboxBackupSettings
+ */
+export declare type SandboxBackupSettings = Message<"everstack.agents.v1.SandboxBackupSettings"> & {
+  /**
+   * @generated from field: bool capture_enabled = 1;
+   */
+  captureEnabled: boolean;
+
+  /**
+   * @generated from field: bool filesystem_fork_enabled = 2;
+   */
+  filesystemForkEnabled: boolean;
+
+  /**
+   * @generated from field: bool runtime_fork_enabled = 3;
+   */
+  runtimeForkEnabled: boolean;
+
+  /**
+   * @generated from field: bool shadow_billing = 4;
+   */
+  shadowBilling: boolean;
+
+  /**
+   * @generated from field: string price_version = 5;
+   */
+  priceVersion: string;
+
+  /**
+   * @generated from field: string tier = 6;
+   */
+  tier: string;
+
+  /**
+   * @generated from field: everstack.agents.v1.SandboxBackupPolicy policy = 7;
+   */
+  policy?: SandboxBackupPolicy;
+
+  /**
+   * @generated from field: int64 included_retained_bytes = 8;
+   */
+  includedRetainedBytes: bigint;
+
+  /**
+   * @generated from field: int64 included_work_bytes = 9;
+   */
+  includedWorkBytes: bigint;
+
+  /**
+   * @generated from field: int64 max_retention_seconds = 10;
+   */
+  maxRetentionSeconds: bigint;
+
+  /**
+   * @generated from field: int32 max_recovery_points = 11;
+   */
+  maxRecoveryPoints: number;
+
+  /**
+   * @generated from field: int32 captures_per_day = 12;
+   */
+  capturesPerDay: number;
+
+  /**
+   * @generated from field: int32 max_concurrent_captures = 13;
+   */
+  maxConcurrentCaptures: number;
+
+  /**
+   * @generated from field: int64 minimum_interval_seconds = 14;
+   */
+  minimumIntervalSeconds: bigint;
+
+  /**
+   * @generated from field: string last_policy_error = 15;
+   */
+  lastPolicyError: string;
+
+  /**
+   * Internal budget, distinct from billable work.
+   *
+   * @generated from field: int64 monthly_scan_bytes = 16;
+   */
+  monthlyScanBytes: bigint;
+
+  /**
+   * Existing points remain restorable when new captures are disabled.
+   *
+   * @generated from field: bool restore_enabled = 17;
+   */
+  restoreEnabled: boolean;
+};
+
+/**
+ * @generated from message everstack.agents.v1.SandboxBackupSettings
+ */
+export declare type SandboxBackupSettingsJson = {
+  /**
+   * @generated from field: bool capture_enabled = 1;
+   */
+  captureEnabled?: boolean;
+
+  /**
+   * @generated from field: bool filesystem_fork_enabled = 2;
+   */
+  filesystemForkEnabled?: boolean;
+
+  /**
+   * @generated from field: bool runtime_fork_enabled = 3;
+   */
+  runtimeForkEnabled?: boolean;
+
+  /**
+   * @generated from field: bool shadow_billing = 4;
+   */
+  shadowBilling?: boolean;
+
+  /**
+   * @generated from field: string price_version = 5;
+   */
+  priceVersion?: string;
+
+  /**
+   * @generated from field: string tier = 6;
+   */
+  tier?: string;
+
+  /**
+   * @generated from field: everstack.agents.v1.SandboxBackupPolicy policy = 7;
+   */
+  policy?: SandboxBackupPolicyJson;
+
+  /**
+   * @generated from field: int64 included_retained_bytes = 8;
+   */
+  includedRetainedBytes?: string;
+
+  /**
+   * @generated from field: int64 included_work_bytes = 9;
+   */
+  includedWorkBytes?: string;
+
+  /**
+   * @generated from field: int64 max_retention_seconds = 10;
+   */
+  maxRetentionSeconds?: string;
+
+  /**
+   * @generated from field: int32 max_recovery_points = 11;
+   */
+  maxRecoveryPoints?: number;
+
+  /**
+   * @generated from field: int32 captures_per_day = 12;
+   */
+  capturesPerDay?: number;
+
+  /**
+   * @generated from field: int32 max_concurrent_captures = 13;
+   */
+  maxConcurrentCaptures?: number;
+
+  /**
+   * @generated from field: int64 minimum_interval_seconds = 14;
+   */
+  minimumIntervalSeconds?: string;
+
+  /**
+   * @generated from field: string last_policy_error = 15;
+   */
+  lastPolicyError?: string;
+
+  /**
+   * Internal budget, distinct from billable work.
+   *
+   * @generated from field: int64 monthly_scan_bytes = 16;
+   */
+  monthlyScanBytes?: string;
+
+  /**
+   * Existing points remain restorable when new captures are disabled.
+   *
+   * @generated from field: bool restore_enabled = 17;
+   */
+  restoreEnabled?: boolean;
+};
+
+/**
+ * Describes the message everstack.agents.v1.SandboxBackupSettings.
+ * Use `create(SandboxBackupSettingsSchema)` to create a new message.
+ */
+export declare const SandboxBackupSettingsSchema: GenMessage<SandboxBackupSettings, SandboxBackupSettingsJson>;
+
+/**
+ * @generated from message everstack.agents.v1.EstimateSandboxRecoveryCostRequest
+ */
+export declare type EstimateSandboxRecoveryCostRequest = Message<"everstack.agents.v1.EstimateSandboxRecoveryCostRequest"> & {
+};
+
+/**
+ * @generated from message everstack.agents.v1.EstimateSandboxRecoveryCostRequest
+ */
+export declare type EstimateSandboxRecoveryCostRequestJson = {
+};
+
+/**
+ * Describes the message everstack.agents.v1.EstimateSandboxRecoveryCostRequest.
+ * Use `create(EstimateSandboxRecoveryCostRequestSchema)` to create a new message.
+ */
+export declare const EstimateSandboxRecoveryCostRequestSchema: GenMessage<EstimateSandboxRecoveryCostRequest, EstimateSandboxRecoveryCostRequestJson>;
+
+/**
+ * @generated from message everstack.agents.v1.EstimateSandboxRecoveryCostResponse
+ */
+export declare type EstimateSandboxRecoveryCostResponse = Message<"everstack.agents.v1.EstimateSandboxRecoveryCostResponse"> & {
+  /**
+   * @generated from field: string price_version = 1;
+   */
+  priceVersion: string;
+
+  /**
+   * @generated from field: bool shadow = 2;
+   */
+  shadow: boolean;
+
+  /**
+   * @generated from field: string storage_usd = 3;
+   */
+  storageUsd: string;
+
+  /**
+   * @generated from field: string work_usd = 4;
+   */
+  workUsd: string;
+
+  /**
+   * @generated from field: string total_usd = 5;
+   */
+  totalUsd: string;
+
+  /**
+   * Always zero during qualification.
+   *
+   * @generated from field: string charge_usd = 6;
+   */
+  chargeUsd: string;
+
+  /**
+   * @generated from field: string retained_byte_seconds = 7;
+   */
+  retainedByteSeconds: string;
+
+  /**
+   * @generated from field: int64 materialized_bytes = 8;
+   */
+  materializedBytes: bigint;
+
+  /**
+   * @generated from field: int64 restored_bytes = 9;
+   */
+  restoredBytes: bigint;
+
+  /**
+   * Internal cost evidence, never customer work charges.
+   *
+   * @generated from field: int64 scanned_bytes = 10;
+   */
+  scannedBytes: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp period_start = 11;
+   */
+  periodStart?: Timestamp;
+};
+
+/**
+ * @generated from message everstack.agents.v1.EstimateSandboxRecoveryCostResponse
+ */
+export declare type EstimateSandboxRecoveryCostResponseJson = {
+  /**
+   * @generated from field: string price_version = 1;
+   */
+  priceVersion?: string;
+
+  /**
+   * @generated from field: bool shadow = 2;
+   */
+  shadow?: boolean;
+
+  /**
+   * @generated from field: string storage_usd = 3;
+   */
+  storageUsd?: string;
+
+  /**
+   * @generated from field: string work_usd = 4;
+   */
+  workUsd?: string;
+
+  /**
+   * @generated from field: string total_usd = 5;
+   */
+  totalUsd?: string;
+
+  /**
+   * Always zero during qualification.
+   *
+   * @generated from field: string charge_usd = 6;
+   */
+  chargeUsd?: string;
+
+  /**
+   * @generated from field: string retained_byte_seconds = 7;
+   */
+  retainedByteSeconds?: string;
+
+  /**
+   * @generated from field: int64 materialized_bytes = 8;
+   */
+  materializedBytes?: string;
+
+  /**
+   * @generated from field: int64 restored_bytes = 9;
+   */
+  restoredBytes?: string;
+
+  /**
+   * Internal cost evidence, never customer work charges.
+   *
+   * @generated from field: int64 scanned_bytes = 10;
+   */
+  scannedBytes?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp period_start = 11;
+   */
+  periodStart?: TimestampJson;
+};
+
+/**
+ * Describes the message everstack.agents.v1.EstimateSandboxRecoveryCostResponse.
+ * Use `create(EstimateSandboxRecoveryCostResponseSchema)` to create a new message.
+ */
+export declare const EstimateSandboxRecoveryCostResponseSchema: GenMessage<EstimateSandboxRecoveryCostResponse, EstimateSandboxRecoveryCostResponseJson>;
 
 /**
  * SessionStatus tracks the lifecycle of an agent session.

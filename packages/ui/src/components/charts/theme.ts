@@ -107,7 +107,7 @@ const AXES: Record<
     light: {
         grid: 'rgba(0,0,0,0.06)',
         axisLine: 'rgba(0,0,0,0.12)',
-        label: 'rgba(0,0,0,0.45)',
+        label: 'rgba(0,0,0,0.5)',
         crosshair: 'rgba(0,0,0,0.3)',
         title: 'rgba(0,0,0,0.85)',
         legend: 'rgba(0,0,0,0.65)',

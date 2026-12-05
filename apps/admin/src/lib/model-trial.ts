@@ -229,6 +229,19 @@ export function addKeyCopy(
   }
 }
 
+// True when free requests are switched off and this organization never used
+// one: paused with no time to resume at, and nothing used. Telling such a
+// user that free requests are "paused" names a thing they have not met, so
+// the playground shows the plain first step instead. A pause with a resume
+// time (the day's ceiling) and any state after a first use still explain
+// themselves. Not eligible is left alone: the server reports a revoked trial
+// that way with a zero count, and that organization should still be told.
+export function neverOffered(trial: ModelTrial): boolean {
+  return (
+    trial.state === 'paused' && trial.resumesAt === null && trial.used === 0
+  )
+}
+
 // The add-key card when there are no free requests to speak of (switched
 // off, or unavailable): a plain first step, not a refusal.
 export const FIRST_KEY_TITLE =

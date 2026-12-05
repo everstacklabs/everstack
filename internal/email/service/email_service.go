@@ -65,6 +65,7 @@ const (
 	EmailTypeAutoTopUpCharged          = types.EmailTypeAutoTopUpCharged
 	EmailTypeAutoTopUpFailed           = types.EmailTypeAutoTopUpFailed
 	EmailTypeSpendLimit                = types.EmailTypeSpendLimit
+	EmailTypeAlert                     = types.EmailTypeAlert
 	EmailTypeBillingContactChanged     = types.EmailTypeBillingContactChanged
 )
 

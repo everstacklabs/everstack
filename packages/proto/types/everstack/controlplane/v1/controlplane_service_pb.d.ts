@@ -2,7 +2,8 @@
 // @generated from file everstack/controlplane/v1/controlplane_service.proto (package everstack.controlplane.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
+import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv1";
+import type { Message } from "@bufbuild/protobuf";
 import type { DeleteInstanceRequestSchema, DeleteInstanceResponseSchema, GetInstanceLimitStatusRequestSchema, GetInstanceLimitStatusResponseSchema, GetInstanceLogsRequestSchema, GetInstanceLogsResponseSchema, GetInstanceRequestSchema, GetInstanceResponseSchema, GetOrgActivityRequestSchema, GetOrgActivityResponseSchema, ListInstancesRequestSchema, ListInstancesResponseSchema, ListRegionsRequestSchema, ListRegionsResponseSchema, PauseInstanceRequestSchema, PauseInstanceResponseSchema, ProvisionInstanceRequestSchema, ProvisionInstanceResponseSchema, PushConfigRequestSchema, PushConfigResponseSchema, RemoveCustomDomainRequestSchema, RemoveCustomDomainResponseSchema, RestartInstanceRequestSchema, RestartInstanceResponseSchema, ResumeInstanceRequestSchema, ResumeInstanceResponseSchema, SetCustomDomainRequestSchema, SetCustomDomainResponseSchema, SetInstanceExtraBillingRequestSchema, SetInstanceExtraBillingResponseSchema, StartInstanceRequestSchema, StartInstanceResponseSchema, StopInstanceRequestSchema, StopInstanceResponseSchema, VerifyCustomDomainRequestSchema, VerifyCustomDomainResponseSchema } from "./controlplane_pb.js";
 
 /**
@@ -11,11 +12,249 @@ import type { DeleteInstanceRequestSchema, DeleteInstanceResponseSchema, GetInst
 export declare const file_everstack_controlplane_v1_controlplane_service: GenFile;
 
 /**
+ * @generated from message everstack.controlplane.v1.PreviewTelemetryBackfillRequest
+ */
+export declare type PreviewTelemetryBackfillRequest = Message<"everstack.controlplane.v1.PreviewTelemetryBackfillRequest"> & {
+};
+
+/**
+ * @generated from message everstack.controlplane.v1.PreviewTelemetryBackfillRequest
+ */
+export declare type PreviewTelemetryBackfillRequestJson = {
+};
+
+/**
+ * Describes the message everstack.controlplane.v1.PreviewTelemetryBackfillRequest.
+ * Use `create(PreviewTelemetryBackfillRequestSchema)` to create a new message.
+ */
+export declare const PreviewTelemetryBackfillRequestSchema: GenMessage<PreviewTelemetryBackfillRequest, PreviewTelemetryBackfillRequestJson>;
+
+/**
+ * @generated from message everstack.controlplane.v1.RunTelemetryBackfillRequest
+ */
+export declare type RunTelemetryBackfillRequest = Message<"everstack.controlplane.v1.RunTelemetryBackfillRequest"> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+};
+
+/**
+ * @generated from message everstack.controlplane.v1.RunTelemetryBackfillRequest
+ */
+export declare type RunTelemetryBackfillRequestJson = {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId?: string;
+};
+
+/**
+ * Describes the message everstack.controlplane.v1.RunTelemetryBackfillRequest.
+ * Use `create(RunTelemetryBackfillRequestSchema)` to create a new message.
+ */
+export declare const RunTelemetryBackfillRequestSchema: GenMessage<RunTelemetryBackfillRequest, RunTelemetryBackfillRequestJson>;
+
+/**
+ * @generated from message everstack.controlplane.v1.UndoTelemetryBackfillRequest
+ */
+export declare type UndoTelemetryBackfillRequest = Message<"everstack.controlplane.v1.UndoTelemetryBackfillRequest"> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+};
+
+/**
+ * @generated from message everstack.controlplane.v1.UndoTelemetryBackfillRequest
+ */
+export declare type UndoTelemetryBackfillRequestJson = {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId?: string;
+};
+
+/**
+ * Describes the message everstack.controlplane.v1.UndoTelemetryBackfillRequest.
+ * Use `create(UndoTelemetryBackfillRequestSchema)` to create a new message.
+ */
+export declare const UndoTelemetryBackfillRequestSchema: GenMessage<UndoTelemetryBackfillRequest, UndoTelemetryBackfillRequestJson>;
+
+/**
+ * @generated from message everstack.controlplane.v1.TelemetryBackfillTenantCounts
+ */
+export declare type TelemetryBackfillTenantCounts = Message<"everstack.controlplane.v1.TelemetryBackfillTenantCounts"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: uint64 eligible = 2;
+   */
+  eligible: bigint;
+
+  /**
+   * @generated from field: uint64 no_run_span = 3;
+   */
+  noRunSpan: bigint;
+
+  /**
+   * @generated from field: uint64 collision = 4;
+   */
+  collision: bigint;
+
+  /**
+   * @generated from field: uint64 postgres_veto = 5;
+   */
+  postgresVeto: bigint;
+
+  /**
+   * @generated from field: uint64 multi_trace = 6;
+   */
+  multiTrace: bigint;
+
+  /**
+   * @generated from field: uint64 changed = 7;
+   */
+  changed: bigint;
+
+  /**
+   * @generated from field: uint64 invalid_id = 8;
+   */
+  invalidId: bigint;
+};
+
+/**
+ * @generated from message everstack.controlplane.v1.TelemetryBackfillTenantCounts
+ */
+export declare type TelemetryBackfillTenantCountsJson = {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId?: string;
+
+  /**
+   * @generated from field: uint64 eligible = 2;
+   */
+  eligible?: string;
+
+  /**
+   * @generated from field: uint64 no_run_span = 3;
+   */
+  noRunSpan?: string;
+
+  /**
+   * @generated from field: uint64 collision = 4;
+   */
+  collision?: string;
+
+  /**
+   * @generated from field: uint64 postgres_veto = 5;
+   */
+  postgresVeto?: string;
+
+  /**
+   * @generated from field: uint64 multi_trace = 6;
+   */
+  multiTrace?: string;
+
+  /**
+   * @generated from field: uint64 changed = 7;
+   */
+  changed?: string;
+
+  /**
+   * @generated from field: uint64 invalid_id = 8;
+   */
+  invalidId?: string;
+};
+
+/**
+ * Describes the message everstack.controlplane.v1.TelemetryBackfillTenantCounts.
+ * Use `create(TelemetryBackfillTenantCountsSchema)` to create a new message.
+ */
+export declare const TelemetryBackfillTenantCountsSchema: GenMessage<TelemetryBackfillTenantCounts, TelemetryBackfillTenantCountsJson>;
+
+/**
+ * @generated from message everstack.controlplane.v1.TelemetryBackfillResponse
+ */
+export declare type TelemetryBackfillResponse = Message<"everstack.controlplane.v1.TelemetryBackfillResponse"> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+
+  /**
+   * @generated from field: repeated everstack.controlplane.v1.TelemetryBackfillTenantCounts tenants = 2;
+   */
+  tenants: TelemetryBackfillTenantCounts[];
+
+  /**
+   * @generated from field: string status = 3;
+   */
+  status: string;
+};
+
+/**
+ * @generated from message everstack.controlplane.v1.TelemetryBackfillResponse
+ */
+export declare type TelemetryBackfillResponseJson = {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId?: string;
+
+  /**
+   * @generated from field: repeated everstack.controlplane.v1.TelemetryBackfillTenantCounts tenants = 2;
+   */
+  tenants?: TelemetryBackfillTenantCountsJson[];
+
+  /**
+   * @generated from field: string status = 3;
+   */
+  status?: string;
+};
+
+/**
+ * Describes the message everstack.controlplane.v1.TelemetryBackfillResponse.
+ * Use `create(TelemetryBackfillResponseSchema)` to create a new message.
+ */
+export declare const TelemetryBackfillResponseSchema: GenMessage<TelemetryBackfillResponse, TelemetryBackfillResponseJson>;
+
+/**
  * ControlPlaneService manages the lifecycle of gateway instances.
  *
  * @generated from service everstack.controlplane.v1.ControlPlaneService
  */
 export declare const ControlPlaneService: GenService<{
+  /**
+   * Staff service credential only. Customer sessions and API keys are denied.
+   *
+   * @generated from rpc everstack.controlplane.v1.ControlPlaneService.PreviewTelemetryBackfill
+   */
+  previewTelemetryBackfill: {
+    methodKind: "unary";
+    input: typeof PreviewTelemetryBackfillRequestSchema;
+    output: typeof TelemetryBackfillResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.controlplane.v1.ControlPlaneService.RunTelemetryBackfill
+   */
+  runTelemetryBackfill: {
+    methodKind: "unary";
+    input: typeof RunTelemetryBackfillRequestSchema;
+    output: typeof TelemetryBackfillResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.controlplane.v1.ControlPlaneService.UndoTelemetryBackfill
+   */
+  undoTelemetryBackfill: {
+    methodKind: "unary";
+    input: typeof UndoTelemetryBackfillRequestSchema;
+    output: typeof TelemetryBackfillResponseSchema;
+  },
   /**
    * ProvisionInstance triggers async provisioning of a new gateway instance.
    *

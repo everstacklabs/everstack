@@ -190,11 +190,37 @@ func AgentLifecycleFor(sandboxState string) string {
 func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 	switch row.LifecycleState {
 	case StatePending:
+
 		// Optimistic transition: just flip to creating. The next tick
 		// will call Create. We do this so the FE sees creating-state
 		// progress within one tick instead of waiting for Create's
 		// network latency on the first tick.
 		next := row
+		if row.Backend == "firecracker-agent" {
+			cfg, err := unmarshalConfig(row.Config)
+			if err != nil {
+				return row, err
+			}
+			if cfg.MachineClass == sandbox.LinuxCPUClass {
+				if row.DesiredState == DesireTerminated {
+					next := row
+					next.LifecycleState, next.Status = StateTerminated, StateTerminated
+					next.ReconcileAfter = parkUntil(365 * 24 * time.Hour)
+					return next, nil
+				}
+				planner, ok := ex.(interface {
+					SelectCreateRunner(context.Context) (string, error)
+				})
+				if !ok {
+					return row, fmt.Errorf("%w: runner selection unavailable", sandbox.ErrCreateOutcomeUnknown)
+				}
+				node, err := planner.SelectCreateRunner(ctx)
+				if err != nil {
+					return row, fmt.Errorf("%w: %w", sandbox.ErrCreateOutcomeUnknown, err)
+				}
+				next.CreateRunner = node
+			}
+		}
 		next.LifecycleState = StateCreating
 		next.Status = StateCreating
 		next.ReconcileAfter = time.Now() // claim immediately next tick
@@ -214,14 +240,30 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		if cfg.SessionID == "" {
 			cfg.SessionID = row.SessionID
 		}
+		if row.Backend == "firecracker-agent" && cfg.MachineClass == sandbox.LinuxCPUClass {
+			if row.CreateRunner == "" || row.Incarnation == "" {
+				return row, fmt.Errorf("%w: missing durable runner assignment", sandbox.ErrCreateOutcomeUnknown)
+			}
+			cfg.CreateRunner, cfg.AllocationID = row.CreateRunner, row.Incarnation
+		}
 		inst, err := ex.ExecuteCreate(ctx, row.ID, cfg)
 		if err != nil {
+			if cfg.CreateRunner != "" {
+				return row, fmt.Errorf("%w: %w", sandbox.ErrCreateOutcomeUnknown, err)
+			}
 			return row, fmt.Errorf("creating: ExecuteCreate: %w", err)
 		}
 		next := row
 		next.LifecycleState = StateRunning
 		next.Status = StateRunning
 		if inst != nil {
+			if inst.Config.OwnerRunID != "" {
+				next.Config, err = json.Marshal(inst.Config)
+				if err != nil {
+					return row, err
+				}
+			}
+
 			next.ContainerID = nullable(inst.ContainerID)
 			if !inst.BillingStartedAt.IsZero() {
 				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}
@@ -229,6 +271,9 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 			// fcagent's Create populates AgentTarget with the picked
 			// host:port; other backends leave it empty (no per-instance
 			// agent address) so we just skip the column write.
+			if inst.RunnerNode != "" && inst.RunnerNode != "unknown" {
+				next.CreateRunner = inst.RunnerNode
+			}
 			if inst.AgentTarget != "" {
 				next.AgentTarget = nullable(inst.AgentTarget)
 			}
@@ -371,11 +416,45 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		}
 
 	case StateReviving:
-		// ExecuteRevive recreates the VM AND restores /workspace from the
-		// local tarball, or from object storage when the row was
-		// archived. Config parsing lives in the executor (it loads the
-		// saved config from the DB row itself).
-		inst, err := ex.ExecuteRevive(ctx, row.ID, row.WorkspaceSnapshotRef.String, row.WorkspaceArchiveRef.String)
+		var inst *sandbox.Instance
+		cfg, err := unmarshalConfig(row.Config)
+		if err != nil {
+			return row, err
+		}
+		if row.Backend == "firecracker-agent" && cfg.MachineClass == sandbox.LinuxCPUClass {
+			fleet, ok := ex.(interface {
+				SelectReviveRunner(context.Context) (string, error)
+				ExecuteAssignedRevive(ctx context.Context, id, snapshotRef, archiveRef, runner, allocationID string) (*sandbox.Instance, error)
+			})
+			if !ok || row.WorkspaceRunID == "" {
+				return row, fmt.Errorf("%w: assigned revive unavailable", sandbox.ErrCreateOutcomeUnknown)
+			}
+			if row.ReviveRunner == "" {
+				if row.DesiredState == DesireTerminated {
+					next := row
+					next.LifecycleState, next.Status = StateTerminating, StateTerminating
+					next.ReconcileAfter = time.Now()
+					return next, nil
+				}
+				if row.DesiredState == DesireSleeping {
+					next := row
+					next.LifecycleState, next.Status = StateSleeping, "stopped"
+					next.ReconcileAfter = parkUntil(24 * time.Hour)
+					return next, nil
+				}
+				node, err := fleet.SelectReviveRunner(ctx)
+				if err != nil || node == "" {
+					return row, fmt.Errorf("%w: select revive runner: %v", sandbox.ErrCreateOutcomeUnknown, err)
+				}
+				next := row
+				next.ReviveRunner = node
+				next.ReconcileAfter = time.Now()
+				return next, nil
+			}
+			inst, err = fleet.ExecuteAssignedRevive(ctx, row.ID, row.WorkspaceSnapshotRef.String, row.WorkspaceArchiveRef.String, row.ReviveRunner, row.WorkspaceRunID)
+		} else {
+			inst, err = ex.ExecuteRevive(ctx, row.ID, row.WorkspaceSnapshotRef.String, row.WorkspaceArchiveRef.String)
+		}
 		if err != nil {
 			if we, ok := sandbox.AsWorkspaceError(err); ok && errors.Is(err, sandbox.ErrWorkspaceRestoreFailed) {
 				// Permanent: retrying cannot bring the data back, and
@@ -394,16 +473,36 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 			return row, fmt.Errorf("reviving: ExecuteRevive: %w", err)
 		}
 		next := row
+		if row.ReviveRunner != "" {
+			if inst == nil || inst.RunnerNode != row.ReviveRunner || inst.BillingStartedAt.IsZero() {
+				return row, fmt.Errorf("%w: missing assigned wake receipt", sandbox.ErrCreateOutcomeUnknown)
+			}
+			next.RevivedCPU, next.RevivedMemoryMB = inst.Config.CPULimit, inst.Config.MemoryMB
+		}
 		next.LifecycleState = StateRunning
 		next.Status = StateRunning
 		if inst != nil {
+			if inst.Config.TenantID != "" {
+				next.Config, err = json.Marshal(inst.Config)
+				if err != nil {
+					return row, err
+				}
+			}
 			next.ContainerID = nullable(inst.ContainerID)
 			if !inst.BillingStartedAt.IsZero() {
 				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}
 			}
+			if inst.RunnerNode != "" && inst.RunnerNode != "unknown" {
+				next.CreateRunner = inst.RunnerNode
+			}
 			if inst.AgentTarget != "" {
 				next.AgentTarget = nullable(inst.AgentTarget)
 			}
+		}
+		// Some older agents do not report a host name. Only the new
+		// endpoint then identifies the revived allocation.
+		if inst == nil || inst.RunnerNode == "" || inst.RunnerNode == "unknown" {
+			next.CreateRunner = ""
 		}
 		// The workspace is live inside the VM again; the consumed refs
 		// are cleared so the next stop records a fresh snapshot.

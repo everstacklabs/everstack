@@ -23,11 +23,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"net/http"
 	"strings"
 
 	"github.com/gorilla/mux"
+
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 const (
@@ -161,6 +163,11 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 	}
 	r = r.WithContext(contextkeys.ReadAgentHop(ctx, r.Header))
 	agentID := mux.Vars(r)["agentId"]
+	r = r.WithContext(contextkeys.WithTenantID(r.Context(), tenantID))
+	if retention.Enabled(r.Context()) {
+		http.Error(w, retention.ErrContentPersistence.Error(), http.StatusForbidden)
+		return
+	}
 	if !s.isPublished(r.Context(), tenantID, agentID) {
 		http.Error(w, "agent not found", http.StatusNotFound)
 		return
@@ -282,6 +289,11 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	}
 	r = r.WithContext(contextkeys.ReadAgentHop(ctx, r.Header))
 	agentID := mux.Vars(r)["agentId"]
+	r = r.WithContext(contextkeys.WithTenantID(r.Context(), tenantID))
+	if retention.Enabled(r.Context()) {
+		http.Error(w, retention.ErrContentPersistence.Error(), http.StatusForbidden)
+		return
+	}
 	if !s.isPublished(r.Context(), tenantID, agentID) {
 		http.Error(w, "agent not found", http.StatusNotFound)
 		return

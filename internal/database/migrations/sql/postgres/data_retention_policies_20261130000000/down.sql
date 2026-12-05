@@ -1,0 +1,2 @@
+-- Retain data retention policies and audit records during rollback.
+-- Older binaries must not serve a protected instance.

@@ -1,3 +1,4 @@
+import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
 import { useState, useEffect } from 'react'
 import { ui } from '@everstack/ui'
 import { ExecutionMode, type Function } from '@/server/functions'
@@ -27,7 +28,6 @@ const {
   Switch,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
 } = ui
 
@@ -78,7 +78,6 @@ export function EditFunctionDialog({
   const [runtime, setRuntime] = useState('nodejs20')
   const [code, setCode] = useState('')
   const [packages, setPackages] = useState('')
-  const [dockerHost, setDockerHost] = useState('')
 
   // Advanced settings
   const [timeoutMs, setTimeoutMs] = useState('30000')
@@ -129,7 +128,6 @@ export function EditFunctionDialog({
         setRuntime(functionData.isolated.runtime || 'nodejs20')
         setCode(functionData.isolated.code || '')
         setPackages((functionData.isolated.packages ?? []).join('\n'))
-        setDockerHost(functionData.isolated.dockerHost || '')
       }
     }
   }, [functionData])
@@ -199,7 +197,6 @@ export function EditFunctionDialog({
                   .split(/[,\n]/)
                   .map((s) => s.trim())
                   .filter(Boolean),
-                dockerHost: dockerHost.trim() || undefined,
               }
             : undefined,
         timeoutMs: parseInt(timeoutMs) || undefined,
@@ -266,11 +263,11 @@ export function EditFunctionDialog({
 
         <SheetBody className="flex-1 overflow-y-auto py-4 scrollbar-macos">
           <Tabs defaultValue="details" className="space-y-4">
-            <TabsList>
+            <SlidingTabsList>
               <TabsTrigger value="details">Details</TabsTrigger>
               <TabsTrigger value="config">Configuration</TabsTrigger>
               <TabsTrigger value="advanced">Advanced</TabsTrigger>
-            </TabsList>
+            </SlidingTabsList>
 
             <TabsContent value="details" className="mt-0 space-y-4">
               <div className="flex items-center justify-between rounded-lg border border-brand-main-600 bg-brand-main-800 p-3">
@@ -501,20 +498,6 @@ export function EditFunctionDialog({
                     </p>
                   </div>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="dockerHost">Docker Host</Label>
-                    <Input
-                      id="dockerHost"
-                      placeholder="Leave empty for default (local Docker)"
-                      value={dockerHost}
-                      onChange={(e) => setDockerHost(e.target.value)}
-                      className="bg-brand-main-800 border-brand-main-600"
-                    />
-                    <p className="text-xs text-white/40 light:text-black/40">
-                      Optional: specify a remote Docker host (e.g.,
-                      tcp://remote:2375)
-                    </p>
-                  </div>
                 </>
               )}
             </TabsContent>

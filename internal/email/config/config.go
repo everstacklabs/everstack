@@ -86,6 +86,7 @@ type SendersConfig struct {
 	Licenses Sender `mapstructure:"licenses" yaml:"licenses"` // license events (no email uses it today)
 	Security Sender `mapstructure:"security" yaml:"security"` // new login, API key created, etc.
 	Arnab    Sender `mapstructure:"arnab" yaml:"arnab"`       // personal onboarding/welcome
+	Alerts   Sender `mapstructure:"alerts" yaml:"alerts"`     // alert notifications to customer-chosen addresses
 }
 
 // SenderFor returns the configured sender for a given email type.
@@ -109,6 +110,13 @@ func (c *Config) SenderFor(t types.EmailType) Sender {
 		types.EmailTypeCreditLowBalance, types.EmailTypeInstanceOverLimit,
 		types.EmailTypeInstanceOverLimitReminder, types.EmailTypeInstancesPaused:
 		return c.Senders.Billing
+	case types.EmailTypeAlert:
+		// Alert mail goes to addresses a tenant typed in, so it never uses
+		// the identity that sends sign-in links.
+		if c.Senders.Alerts.Email != "" {
+			return c.Senders.Alerts
+		}
+		return c.Senders.Accounts
 	case types.EmailTypeMagicLink, types.EmailTypePasswordReset, types.EmailTypeEmailVerification:
 		// All identity-bearing transactional auth mails ship from the Accounts
 		// identity so users see a consistent sender across login, reset, and
@@ -137,6 +145,7 @@ func DefaultConfig() *Config {
 			Licenses: Sender{Name: "Everstack", Email: "licenses@everstack.ai", ReplyTo: "support@everstack.ai"},
 			Security: Sender{Name: "Everstack Security", Email: "security@everstack.ai", ReplyTo: "security@everstack.ai"},
 			Arnab:    Sender{Name: "Arnab from Everstack", Email: "arnab@everstack.ai", ReplyTo: "arnab@everstack.ai"},
+			Alerts:   Sender{Name: "Everstack Alerts", Email: "alerts@everstack.ai", ReplyTo: "support@everstack.ai"},
 		},
 		CloudURL: "https://app.everstack.ai",
 		DocsURL:  "https://docs.everstack.ai",

@@ -1,4 +1,4 @@
-# Verified 2026-11-24.
+# Verified 2026-12-02 (introductory pricing ended 2026-11-30, per the changelog entry of 2026-12-01).
 # Source: https://aistudio.google.com/docs/models/gemini-4-argon
 # Source: https://aistudio.google.com/docs/pricing
 # Source: https://aistudio.google.com/docs/changelog
@@ -8,9 +8,9 @@ family: "gemini-4"
 status: "stable"
 release_date: "2026-10-13"
 cost:
-  input_per_1k: 0.002
-  output_per_1k: 0.01
-  cache_read_per_1k: 0.0001
+  input_per_1k: 0.004
+  output_per_1k: 0.02
+  cache_read_per_1k: 0.0002
 limits:
   max_tokens: 1048576
   max_completion_tokens: 65536
@@ -30,7 +30,7 @@ modalities:
     - "pdf"
   output:
     - "text"
-notes: "Introductory standard token rates through 2026-11-30; input, output and cache-read rates double on 2026-12-01 (4.00/20.00/0.20 per 1M). Paid tier only. Implicit context caching only; explicit caching is unsupported. Default output limit 65,536 tokens; long decode allows more."
+notes: "Standard rates from 2026-12-01, when the introductory 2.00/10.00 pricing ended. Paid tier only. Implicit context caching only; explicit caching is unsupported. Default output limit 65,536 tokens; long decode allows more."
 parameters:
   -
     key: "max_output_tokens"

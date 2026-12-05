@@ -83,27 +83,40 @@ func (s *Server) MethodPrefix() string {
 	return memorypbconnect.MemoryServiceName
 }
 
+// withBackend answers 503 with the same "memory backend not configured"
+// message the Connect handlers return, instead of letting a REST handler
+// dereference a nil store or embedder when memory is disabled.
+func (s *Server) withBackend(h gwruntime.HandlerFunc) gwruntime.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+		if !s.Ready() {
+			writeError(w, http.StatusServiceUnavailable, errBackendNotConfigured.Error())
+			return
+		}
+		h(w, r, pathParams)
+	}
+}
+
 // RegisterGateway wires REST endpoints under /v1 via grpc-gateway.
 func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ string, _ []grpc.DialOption) error {
-	if err := mux.HandlePath("POST", "/v1/memory/collections", s.handleCreateCollection); err != nil {
+	if err := mux.HandlePath("POST", "/v1/memory/collections", s.withBackend(s.handleCreateCollection)); err != nil {
 		return err
 	}
-	if err := mux.HandlePath("GET", "/v1/memory/collections", s.handleListCollections); err != nil {
+	if err := mux.HandlePath("GET", "/v1/memory/collections", s.withBackend(s.handleListCollections)); err != nil {
 		return err
 	}
-	if err := mux.HandlePath("GET", "/v1/memory/collections/{name}", s.handleGetCollection); err != nil {
+	if err := mux.HandlePath("GET", "/v1/memory/collections/{name}", s.withBackend(s.handleGetCollection)); err != nil {
 		return err
 	}
-	if err := mux.HandlePath("DELETE", "/v1/memory/collections/{name}", s.handleDeleteCollection); err != nil {
+	if err := mux.HandlePath("DELETE", "/v1/memory/collections/{name}", s.withBackend(s.handleDeleteCollection)); err != nil {
 		return err
 	}
-	if err := mux.HandlePath("POST", "/v1/memory/collections/{name}/documents", s.handleAddDocuments); err != nil {
+	if err := mux.HandlePath("POST", "/v1/memory/collections/{name}/documents", s.withBackend(s.handleAddDocuments)); err != nil {
 		return err
 	}
-	if err := mux.HandlePath("DELETE", "/v1/memory/collections/{name}/documents/{document_id}", s.handleDeleteDocument); err != nil {
+	if err := mux.HandlePath("DELETE", "/v1/memory/collections/{name}/documents/{document_id}", s.withBackend(s.handleDeleteDocument)); err != nil {
 		return err
 	}
-	if err := mux.HandlePath("POST", "/v1/memory/collections/{name}/query", s.handleQueryCollection); err != nil {
+	if err := mux.HandlePath("POST", "/v1/memory/collections/{name}/query", s.withBackend(s.handleQueryCollection)); err != nil {
 		return err
 	}
 	if err := mux.HandlePath("POST", "/v1/memory/analytics", s.handleGetMemoryAnalytics); err != nil {

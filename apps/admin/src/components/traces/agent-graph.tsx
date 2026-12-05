@@ -1,3 +1,4 @@
+import { isSpanError } from '@/utils/span-status'
 import { useMemo } from 'react'
 import {
   ReactFlow,
@@ -123,7 +124,7 @@ function layout(spans: Span[]): { nodes: Node[]; edges: Edge[]; loopCount: numbe
       subtitle: cfg.subtitle,
       category: cfg.category,
       durationLabel: formatDuration(s.duration),
-      isError: (s.statusCode || '').toUpperCase().includes('ERROR'),
+      isError: isSpanError(s.statusCode),
       looping,
       selected: false,
     }
@@ -174,7 +175,7 @@ function spansToSteps(spans: Span[]): StepInput[] {
       kind,
       name,
       args: getAttr(s, 'tool.arguments') || getAttr(s, 'function.arguments') || undefined,
-      isError: (s.statusCode || '').toUpperCase().includes('ERROR'),
+      isError: isSpanError(s.statusCode),
     }
   })
 }

@@ -1,14 +1,13 @@
 import { useCallback, isValidElement } from 'react'
-import { ui } from '@everstack/ui'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { type ButtonAction as ButtonActionType } from '../types'
-
-const { Button } = ui
 
 interface ButtonActionProps {
     action: ButtonActionType
     onDialogOpen: (open: boolean) => void
 }
 
+/** A route's button in the page row; on a phone it folds to an icon (see PrimaryAction). */
 export function ButtonAction({ action, onDialogOpen }: ButtonActionProps) {
     const handleClick = useCallback(() => {
         action.onClick(onDialogOpen)()
@@ -22,13 +21,15 @@ export function ButtonAction({ action, onDialogOpen }: ButtonActionProps) {
             : (() => { const Icon = action.icon as any; return <Icon size={16} /> })()
 
     return (
-        <Button
+        <PrimaryAction
+            label={action.label}
             variant={action.variant}
             onClick={handleClick}
+            icon={iconElement ?? undefined}
             className={`flex items-center text-sm gap-1 ${action.className || ''}`}
         >
             {iconElement}
             {action.label}
-        </Button>
+        </PrimaryAction>
     )
 }

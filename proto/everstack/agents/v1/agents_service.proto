@@ -225,6 +225,34 @@ service AgentsService {
   }
 
   // Sandbox Management
+  rpc ForkSandbox(ForkSandboxRequest) returns (ForkSandboxResponse) {
+    option (google.api.http) = {post: "/v1/sandbox/{sandbox_id}/fork" body: "*"};
+  }
+  rpc CaptureSandboxCheckpoint(CaptureSandboxCheckpointRequest) returns (SandboxRecoveryOperation) {
+    option (google.api.http) = {post: "/v1/sandbox/{sandbox_id}/checkpoints" body: "*"};
+  }
+  rpc GetSandboxRecoveryOperation(GetSandboxRecoveryOperationRequest) returns (SandboxRecoveryOperation) {
+    option (google.api.http) = {get: "/v1/sandbox-recovery/operations/{operation_id}"};
+  }
+  rpc ListSandboxCheckpoints(ListSandboxCheckpointsRequest) returns (ListSandboxCheckpointsResponse) {
+    option (google.api.http) = {get: "/v1/sandbox-recovery/checkpoints"};
+  }
+  rpc DeleteSandboxCheckpoint(DeleteSandboxCheckpointRequest) returns (DeleteSandboxCheckpointResponse) {
+    option (google.api.http) = {delete: "/v1/sandbox-recovery/checkpoints/{checkpoint_id}"};
+  }
+  rpc RestoreSandboxCheckpoint(RestoreSandboxCheckpointRequest) returns (SandboxRecoveryOperation) {
+    option (google.api.http) = {post: "/v1/sandbox-recovery/checkpoints/{checkpoint_id}/restore" body: "*"};
+  }
+  rpc GetSandboxBackupSettings(GetSandboxBackupSettingsRequest) returns (SandboxBackupSettings) {
+    option (google.api.http) = {get: "/v1/sandbox/{sandbox_id}/backup-settings"};
+  }
+  rpc UpdateSandboxBackupPolicy(UpdateSandboxBackupPolicyRequest) returns (SandboxBackupSettings) {
+    option (google.api.http) = {put: "/v1/sandbox/{sandbox_id}/backup-policy" body: "*"};
+  }
+  rpc EstimateSandboxRecoveryCost(EstimateSandboxRecoveryCostRequest) returns (EstimateSandboxRecoveryCostResponse) {
+    option (google.api.http) = {get: "/v1/sandbox-recovery/estimate"};
+  }
+
   rpc CreateSandbox(CreateSandboxRequest) returns (CreateSandboxResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
@@ -303,6 +331,10 @@ service AgentsService {
       }
     };
     option (google.api.http) = {post: "/v1/sandbox/recreate" body: "*"};
+  }
+
+  rpc ListSandboxMachines(ListSandboxMachinesRequest) returns (ListSandboxMachinesResponse) {
+    option (google.api.http) = {get: "/v1/sandbox/catalog/machines"};
   }
 
   // Sandbox Templates (read-only catalog)
@@ -1002,6 +1034,16 @@ service AgentsService {
       }
     };
     option (google.api.http) = {get: "/v1/agents/{agent_id}/triggers"};
+  }
+
+  rpc ListWorkflowTriggers(ListWorkflowTriggersRequest) returns (ListWorkflowTriggersResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List triggers for a workflow"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/workflows/{workflow_id}/triggers"};
   }
 
   rpc GetAgentTrigger(GetAgentTriggerRequest) returns (GetAgentTriggerResponse) {

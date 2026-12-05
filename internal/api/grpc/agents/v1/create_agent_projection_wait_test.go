@@ -11,6 +11,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
@@ -83,23 +84,19 @@ func TestCreateAgentConfirmsReservedSlotAfterRequestCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rawDB.Close() })
-	mock.ExpectExec(`SELECT pg_advisory_lock`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+	// Dev builds deliberately use an unlimited no-op slot. Keep verifying
+	// cancellation recovery there without expecting quota SQL or a wait.
+	capped := !enterprise.IsDev()
 	countQuery := `SELECT COUNT\(\*\) FROM agent_definitions\s+WHERE tenant_id = ANY\(\$1::uuid\[\]\) AND deleted_at IS NULL`
-	mock.ExpectQuery(countQuery).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery(`SELECT EXISTS\s*\(\s*SELECT 1 FROM agent_definitions`).
-		WithArgs("tenant-a", "cancelled-agent").
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
-	mock.ExpectQuery(countQuery).
-		WithArgs(sqlmock.AnyArg()).
-		WillDelayFor(100 * time.Millisecond).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	mock.ExpectExec(`SELECT pg_advisory_unlock`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+	if capped {
+		mock.ExpectExec(`SELECT pg_advisory_lock`).WithArgs(sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectQuery(countQuery).WithArgs(sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	}
+	mock.ExpectQuery(`SELECT EXISTS\s*\(\s*SELECT 1 FROM agent_definitions`).WithArgs("tenant-a", "cancelled-agent").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	if capped {
+		mock.ExpectQuery(countQuery).WithArgs(sqlmock.AnyArg()).WillDelayFor(100 * time.Millisecond).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectExec(`SELECT pg_advisory_unlock`).WithArgs(sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+	}
 
 	ctx, cancel := context.WithCancel(verifiedTenantCtx("tenant-a"))
 	queries := &delayedAgentQueryBus{readyAt: 1}
@@ -116,7 +113,7 @@ func TestCreateAgentConfirmsReservedSlotAfterRequestCancellation(t *testing.T) {
 	if response.Msg.GetAgent() == nil {
 		t.Fatal("CreateAgent returned no agent")
 	}
-	if elapsed := time.Since(started); elapsed < 75*time.Millisecond {
+	if elapsed := time.Since(started); capped && elapsed < 75*time.Millisecond {
 		t.Fatalf("slot confirmation stopped after %s when the request was canceled", elapsed)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

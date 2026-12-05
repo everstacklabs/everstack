@@ -129,14 +129,11 @@ func (h *ManifestHandler) Start(w http.ResponseWriter, r *http.Request) {
 		"redirect_url":    callbackURL,
 		"setup_url":       setupURL,
 		"public":          isPublicApp,
-		"default_permissions": map[string]string{
-			"contents":      "read",
-			"metadata":      "read",
-			"pull_requests": "write",
-		},
-		"default_events": []string{
-			"push",
-		},
+		// issues: write lets the workspace create GitHub issues from
+		// Everstack issues; the issues and pull_request events are for
+		// keeping linked items in sync.
+		"default_permissions": manifestPermissions(),
+		"default_events":      manifestEvents(),
 	}
 
 	manifestBytes, err := json.Marshal(manifest)
@@ -280,6 +277,23 @@ func (h *ManifestHandler) exchangeManifestCode(ctx context.Context, code string)
 		return nil, fmt.Errorf("manifest conversion response is missing required credentials")
 	}
 	return &conv, nil
+}
+
+// manifestPermissions are the permissions a new App requests. Existing
+// Apps keep theirs: the manifest flow is never re-run for them, because it
+// replaces the tenant's App and breaks its installations.
+func manifestPermissions() map[string]string {
+	return map[string]string{
+		"contents":      "read",
+		"metadata":      "read",
+		"pull_requests": "write",
+		"issues":        "write",
+	}
+}
+
+// manifestEvents are the webhook events a new App subscribes to.
+func manifestEvents() []string {
+	return []string{"push", "issues", "pull_request"}
 }
 
 func randomHex(nBytes int) (string, error) {

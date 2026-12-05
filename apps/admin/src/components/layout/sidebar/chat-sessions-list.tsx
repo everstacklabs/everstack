@@ -1,22 +1,33 @@
-import { useState } from 'react'
-import { replayMask } from '@/lib/replay-privacy'
+/**
+ * The assistant's chats, in the sidebar while you are on /chat. Drawn with
+ * the sidebar's own pieces (Label, ROW): a quiet heading whose + starts a new
+ * chat, then one 32px row per chat with its age, which turns into a menu on
+ * hover.
+ */
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate, useSearch } from '@tanstack/react-router'
-import { Plus, Loader2, MoreHorizontal, ExternalLink, Link2, Trash2 } from 'lucide-react'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstack/ui'
 import { listSessions } from '@/server/agents'
 import { getOrCreatePlatformAgent } from '@/server/platform-agent'
 import { useSession } from '@/hooks/auth/use-auth'
+import { replayMask } from '@/lib/replay-privacy'
+import { shortAge } from '@/lib/short-age'
 import { cn } from '@/lib/utils'
-import { Button } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
+import { Label, ROW, ROW_IDLE, ROW_ON } from '../shell/sidebar'
+import { MENU_ITEM } from '../shell/console-shell'
 
-const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } = ui
+const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = ui
 
 const PLATFORM_SESSIONS_KEY = ['platform-sessions']
 
+/** The label's trailing control: the same 20px box as Your stack's +. */
+const LABEL_BUTTON =
+  '-my-1 grid size-5 place-items-center rounded text-brand-main-400 outline-none hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50'
+
 export function ChatSessionsList() {
   const navigate = useNavigate()
-  const search = useSearch({ strict: false }) as { session?: string, model?: string }
+  const search = useSearch({ strict: false }) as { session?: string; model?: string }
   const activeSessionId = search?.session
   const activeModel = search?.model
 
@@ -49,177 +60,116 @@ export function ChatSessionsList() {
 
   const sessions = sessionsResp?.sessions ?? []
 
-  const copyLink = (sessionId: string) => {
-    const url = `${window.location.origin}/chat?session=${sessionId}`
-    navigator.clipboard.writeText(url)
-  }
-
-  const openInNewTab = (sessionId: string) => {
-    window.open(`/chat?session=${sessionId}`, '_blank')
+  const newChat = () => {
+    try {
+      localStorage.removeItem('platform-chat:last-session')
+    } catch {
+      // Storage can be unavailable; the new chat still opens.
+    }
+    navigate({ to: '/chat', search: { model: undefined, session: undefined } })
   }
 
   return (
-    <div className="flex flex-col h-full px-3 py-2.5">
-      <div className="flex items-center justify-between mb-3">
-        <span className="text-xs font-medium text-white/50 light:text-black/50 uppercase tracking-wider">
-          Chat history
-        </span>
-        <Button
-          onClick={() => {
-            localStorage.removeItem('platform-chat:last-session')
-            navigate({
-              to: '/chat', search: {
-                model: undefined,
-                session: undefined
-              }
-            })
-          }}
-          variant="outline"
-          size="icon"
-          title="New chat"
-          className="h-4"
-        >
-          <Plus className="h-2.5 w-2.5" />
-        </Button>
-      </div>
+    <>
+      <Label
+        trailing={
+          <button
+            type="button"
+            onClick={newChat}
+            aria-label="New chat"
+            title="New chat"
+            className={LABEL_BUTTON}
+          >
+            <Iconify.Icon icon="lucide:plus" className="size-3.5" />
+          </button>
+        }
+      >
+        Chats
+      </Label>
 
-      <div className="flex-1 overflow-y-auto -mx-1.5 scrollbar-macos">
-        {isLoading && (
-          <div className="flex justify-center py-8">
-            <Loader2 className="size-4 text-brand-main-100 animate-spin" />
-          </div>
-        )}
+      <div className="flex flex-col gap-px">
+        {isLoading &&
+          [0, 1, 2].map((i) => (
+            <div key={i} className="flex h-8 items-center px-2">
+              <div className="h-3 w-3/4 animate-pulse rounded bg-[var(--es-skel)]" />
+            </div>
+          ))}
 
         {!isLoading && sessions.length === 0 && (
-          <p className="py-8 text-center text-xs text-white/25 light:text-black/25">
-            No chats found
-          </p>
+          <p className="px-2 py-1.5 text-xs text-brand-main-500">No chats yet</p>
         )}
 
         {sessions.map((session) => {
           const preview =
             session.summary ||
-            session.turns?.[0]?.userInput?.slice(0, 60) ||
+            session.turns?.[0]?.userInput?.slice(0, 80) ||
             'New conversation'
-          const isActive = activeSessionId === session.id
-
+          const on = activeSessionId === session.id
+          const age = shortAge(
+            session.updatedAt?.seconds ?? session.createdAt?.seconds,
+          )
           return (
-            <SessionItem
-              key={session.id}
-              sessionId={session.id}
-              preview={preview}
-              turnCount={session.turnCount}
-              isActive={isActive}
-              onSelect={() => navigate({ to: '/chat', search: { session: session.id, model: activeModel } })}
-              onOpenInNewTab={() => openInNewTab(session.id)}
-              onCopyLink={() => copyLink(session.id)}
-            />
+            <div key={session.id} className="group/chat relative">
+              <Link
+                to="/chat"
+                search={{ session: session.id, model: activeModel }}
+                aria-current={on ? 'page' : undefined}
+                className={cn(
+                  ROW,
+                  on
+                    ? ROW_ON
+                    : // Hovered by the group, so pointing at the menu keeps the row lit.
+                      cn(ROW_IDLE, 'group-hover/chat:bg-[var(--es-hover)] group-hover/chat:text-brand-main-50 group-has-[[data-state=open]]/chat:bg-[var(--es-hover)]'),
+                )}
+              >
+                <span {...replayMask} className="min-w-0 flex-1 truncate">
+                  {preview}
+                </span>
+                {/* Gives way to the menu on hover, focus, or while it is open. */}
+                <span className="min-w-6 shrink-0 whitespace-nowrap text-right text-xs font-normal tabular-nums text-brand-main-500 [@media(hover:hover)]:group-hover/chat:invisible group-has-[:focus-visible]/chat:invisible group-has-[[data-state=open]]/chat:invisible">
+                  {age}
+                </span>
+              </Link>
+              <ChatMenu sessionId={session.id} />
+            </div>
           )
         })}
       </div>
-    </div >
+    </>
   )
 }
 
-function SessionItem({
-  preview,
-  turnCount,
-  isActive,
-  onSelect,
-  onOpenInNewTab,
-  onCopyLink,
-}: {
-  sessionId: string
-  preview: string
-  turnCount: number
-  isActive: boolean
-  onSelect: () => void
-  onOpenInNewTab: () => void
-  onCopyLink: () => void
-}) {
-  const [menuOpen, setMenuOpen] = useState(false)
-
+function ChatMenu({ sessionId }: { sessionId: string }) {
+  const href = `/chat?session=${sessionId}`
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onSelect}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onSelect() }}
-      className={cn(
-        'group flex items-center rounded px-2.5 py-2 mb-0.5 transition-colors cursor-pointer',
-        isActive
-          ? 'bg-brand-secondary-600/15 border border-brand-secondary-500/20'
-          : 'hover:bg-brand-main-600/30 border border-transparent',
-      )}
-    >
-      <div className="min-w-0 flex-1 text-left">
-        <div className="flex items-center justify-between gap-2">
-          <p {...replayMask} className={cn(
-            'text-xs truncate leading-relaxed',
-            isActive ? 'text-brand-secondary-300' : 'text-white/55 light:text-black/55',
-            'group-hover:text-white/75 light:group-hover:text-black/75',
-            isActive && 'group-hover:text-brand-secondary-300',
-          )}>
-            {preview}
-          </p>
-
-          <div className="shrink-0 flex items-center">
-            {/* Turn count — hidden when menu trigger is visible */}
-            <span className={cn(
-              'text-[10px] text-nowrap',
-              isActive ? 'text-brand-secondary-400/50' : 'text-brand-main-100',
-              'group-hover:hidden',
-              menuOpen && 'hidden',
-            )}>
-              {turnCount} turn{turnCount !== 1 ? 's' : ''}
-            </span>
-
-            {/* Menu trigger — visible on hover or when menu is open */}
-            <div className={cn(
-              'hidden',
-              'group-hover:flex',
-              menuOpen && '!flex',
-            )}>
-              <DropdownMenu onOpenChange={setMenuOpen}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    className="flex items-center justify-center text-white/40 hover:text-white/70 light:text-black/40 light:hover:text-black/70"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <MoreHorizontal className="size-3.5" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" side="bottom" className="w-48 bg-brand-main-800 border-brand-main-600 text-brand-main-100 p-1">
-                  <DropdownMenuItem
-                    onClick={onOpenInNewTab}
-                    className="rounded text-white/70 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white light:text-black/70 light:hover:text-brand-main-50 light:focus:text-brand-main-50 cursor-pointer"
-                  >
-                    <ExternalLink className="size-3.5 mr-2" />
-                    Open in new tab
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={onCopyLink}
-                    className="rounded text-white/70 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white light:text-black/70 light:hover:text-brand-main-50 light:focus:text-brand-main-50 cursor-pointer"
-                  >
-                    <Link2 className="size-3.5 mr-2" />
-                    Copy link
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator className="bg-brand-main-600" />
-                  <DropdownMenuItem
-                    className="rounded text-danger hover:bg-danger-surface focus:bg-danger-surface focus:text-danger cursor-pointer"
-                    onClick={() => {
-                      // TODO: wire up delete session API
-                    }}
-                  >
-                    <Trash2 className="size-3.5 mr-2" />
-                    Delete
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="Chat actions"
+          className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-brand-main-400 pointer-events-none opacity-0 outline-none transition-opacity [@media(hover:none)]:hidden hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 group-hover/chat:pointer-events-auto group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--es-hover)] data-[state=open]:opacity-100"
+        >
+          <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="right" sideOffset={6} className="w-44 p-1">
+        <DropdownMenuItem
+          className={MENU_ITEM}
+          onSelect={() => window.open(href, '_blank', 'noopener')}
+        >
+          <Iconify.Icon icon="lucide:external-link" className="size-4 text-brand-main-400" />
+          Open in new tab
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          className={MENU_ITEM}
+          onSelect={() => {
+            void navigator.clipboard?.writeText(`${window.location.origin}${href}`)
+          }}
+        >
+          <Iconify.Icon icon="lucide:link" className="size-4 text-brand-main-400" />
+          Copy link
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

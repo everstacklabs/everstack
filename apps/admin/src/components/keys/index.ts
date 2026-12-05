@@ -1,3 +1,2 @@
-export { ApiKeysTable } from './api-keys-table'
-export { CreateApiKeyDialog } from './create-api-key-dialog'
-
+export { ApiKeysCreateAction } from './api-keys-create-action'
+export { useCanManageApiKeys } from './use-can-manage-api-keys'

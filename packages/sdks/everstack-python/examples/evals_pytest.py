@@ -3,15 +3,13 @@
 Run with:  pytest examples/evals_pytest.py
 
 Each test scores your app's output against Everstack score configs and fails
-the build if a metric drops below its threshold — drop it straight into CI.
+the build if a metric drops below its threshold, drop it straight into CI.
 """
-
-import os
 
 from everstack import Everstack
 from everstack.evals import TestCase, Metric, assert_test, evaluate
 
-client = Everstack(api_key=os.environ.get("EVERSTACK_API_KEY", "pk_..."))
+client = Everstack()
 
 
 def my_app(question: str) -> str:

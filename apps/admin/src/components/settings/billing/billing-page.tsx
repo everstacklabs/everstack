@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import {
   useLicenseStatus,
   useRefreshLicense,
@@ -30,6 +31,7 @@ import { useSearch } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { Feature } from '@/hooks/use-features'
 import { urlWithoutActivationToken } from '@/lib/activation-token-url'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 dayjs.extend(relativeTime)
 
 const {
@@ -43,13 +45,10 @@ const {
   TooltipProvider,
   Tooltip,
   Tabs,
-  TabsList,
   TabsTrigger,
   TabsContent,
 } = ui
 
-const TAB_TRIGGER_CLASS =
-  'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 /**
  * Format a number with appropriate suffix (K, M, B)
@@ -670,18 +669,19 @@ export function BillingPage() {
 
         {/* Tabs with badges and actions */}
         <Tabs defaultValue="overview" className="w-full">
-          <div className="flex items-center justify-between">
-            <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="overview">
+          <PageToolbar>
+          <div className="flex flex-1 items-center justify-between gap-3">
+            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="overview">
                 Overview
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="usage">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="usage">
                 Usage
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="spend">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="spend">
                 Spend Limits
               </TabsTrigger>
-            </TabsList>
+            </SlidingTabsList>
             <div className="flex items-center gap-3">
               <Badge
                 variant="primary"
@@ -708,6 +708,7 @@ export function BillingPage() {
               )}
             </div>
           </div>
+          </PageToolbar>
 
           {/* ─── Overview ─── */}
           <TabsContent value="overview" className="space-y-6 mt-4">

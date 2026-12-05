@@ -4,7 +4,8 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv1";
 import type { Message } from "@bufbuild/protobuf";
-import type { Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
+import type { FieldMask, FieldMaskJson, Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
+import type { DataPolicy, DataPolicyJson } from "../../datapolicy/v1/data_policy_pb.js";
 
 /**
  * Describes the file everstack/org/v1/org.proto.
@@ -619,8 +620,7 @@ export declare type OrganizationIdentityPolicyJson = {
 export declare const OrganizationIdentityPolicySchema: GenMessage<OrganizationIdentityPolicy, OrganizationIdentityPolicyJson>;
 
 /**
- * This is intentionally a bounded organization-facing view. Issuer URLs,
- * client IDs, provider IDs, and secrets remain in the Operations control plane.
+ * Organization administrators can configure their own connection. Secrets are write-only.
  *
  * @generated from message everstack.org.v1.OrganizationIdentityConnection
  */
@@ -644,11 +644,50 @@ export declare type OrganizationIdentityConnection = Message<"everstack.org.v1.O
    * @generated from field: bool enabled = 4;
    */
   enabled: boolean;
+
+  /**
+   * @generated from field: string issuer = 5;
+   */
+  issuer: string;
+
+  /**
+   * @generated from field: string client_id = 6;
+   */
+  clientId: string;
+
+  /**
+   * @generated from field: bool client_secret_configured = 7;
+   */
+  clientSecretConfigured: boolean;
+
+  /**
+   * @generated from field: string callback_url = 8;
+   */
+  callbackUrl: string;
+
+  /**
+   * @generated from field: string verification_token = 9;
+   */
+  verificationToken: string;
+
+  /**
+   * @generated from field: bool domains_verified = 10;
+   */
+  domainsVerified: boolean;
+
+  /**
+   * @generated from field: string updated_at = 11;
+   */
+  updatedAt: string;
+
+  /**
+   * @generated from field: bool session_verified = 12;
+   */
+  sessionVerified: boolean;
 };
 
 /**
- * This is intentionally a bounded organization-facing view. Issuer URLs,
- * client IDs, provider IDs, and secrets remain in the Operations control plane.
+ * Organization administrators can configure their own connection. Secrets are write-only.
  *
  * @generated from message everstack.org.v1.OrganizationIdentityConnection
  */
@@ -672,6 +711,46 @@ export declare type OrganizationIdentityConnectionJson = {
    * @generated from field: bool enabled = 4;
    */
   enabled?: boolean;
+
+  /**
+   * @generated from field: string issuer = 5;
+   */
+  issuer?: string;
+
+  /**
+   * @generated from field: string client_id = 6;
+   */
+  clientId?: string;
+
+  /**
+   * @generated from field: bool client_secret_configured = 7;
+   */
+  clientSecretConfigured?: boolean;
+
+  /**
+   * @generated from field: string callback_url = 8;
+   */
+  callbackUrl?: string;
+
+  /**
+   * @generated from field: string verification_token = 9;
+   */
+  verificationToken?: string;
+
+  /**
+   * @generated from field: bool domains_verified = 10;
+   */
+  domainsVerified?: boolean;
+
+  /**
+   * @generated from field: string updated_at = 11;
+   */
+  updatedAt?: string;
+
+  /**
+   * @generated from field: bool session_verified = 12;
+   */
+  sessionVerified?: boolean;
 };
 
 /**
@@ -813,6 +892,184 @@ export declare type UpdateOrganizationIdentityPolicyResponseJson = {
  * Use `create(UpdateOrganizationIdentityPolicyResponseSchema)` to create a new message.
  */
 export declare const UpdateOrganizationIdentityPolicyResponseSchema: GenMessage<UpdateOrganizationIdentityPolicyResponse, UpdateOrganizationIdentityPolicyResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.GetOrganizationDataPolicyRequest
+ */
+export declare type GetOrganizationDataPolicyRequest = Message<"everstack.org.v1.GetOrganizationDataPolicyRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.GetOrganizationDataPolicyRequest
+ */
+export declare type GetOrganizationDataPolicyRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.GetOrganizationDataPolicyRequest.
+ * Use `create(GetOrganizationDataPolicyRequestSchema)` to create a new message.
+ */
+export declare const GetOrganizationDataPolicyRequestSchema: GenMessage<GetOrganizationDataPolicyRequest, GetOrganizationDataPolicyRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.GetOrganizationDataPolicyResponse
+ */
+export declare type GetOrganizationDataPolicyResponse = Message<"everstack.org.v1.GetOrganizationDataPolicyResponse"> & {
+  /**
+   * The organization's own policy. Every instance of the organization
+   * inherits it and can only tighten it.
+   *
+   * @generated from field: everstack.datapolicy.v1.DataPolicy policy = 1;
+   */
+  policy?: DataPolicy;
+
+  /**
+   * True when the caller may change the policy (organization owners only).
+   *
+   * @generated from field: bool can_manage = 2;
+   */
+  canManage: boolean;
+};
+
+/**
+ * @generated from message everstack.org.v1.GetOrganizationDataPolicyResponse
+ */
+export declare type GetOrganizationDataPolicyResponseJson = {
+  /**
+   * The organization's own policy. Every instance of the organization
+   * inherits it and can only tighten it.
+   *
+   * @generated from field: everstack.datapolicy.v1.DataPolicy policy = 1;
+   */
+  policy?: DataPolicyJson;
+
+  /**
+   * True when the caller may change the policy (organization owners only).
+   *
+   * @generated from field: bool can_manage = 2;
+   */
+  canManage?: boolean;
+};
+
+/**
+ * Describes the message everstack.org.v1.GetOrganizationDataPolicyResponse.
+ * Use `create(GetOrganizationDataPolicyResponseSchema)` to create a new message.
+ */
+export declare const GetOrganizationDataPolicyResponseSchema: GenMessage<GetOrganizationDataPolicyResponse, GetOrganizationDataPolicyResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.UpdateOrganizationDataPolicyRequest
+ */
+export declare type UpdateOrganizationDataPolicyRequest = Message<"everstack.org.v1.UpdateOrganizationDataPolicyRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * Only the parts named in update_mask are read.
+   *
+   * @generated from field: everstack.datapolicy.v1.DataPolicy policy = 2;
+   */
+  policy?: DataPolicy;
+
+  /**
+   * Required. Supported paths: "gateway_storage".
+   *
+   * @generated from field: google.protobuf.FieldMask update_mask = 3;
+   */
+  updateMask?: FieldMask;
+
+  /**
+   * Version from GetOrganizationDataPolicy (0 if never set). A stale version
+   * is refused with ABORTED.
+   *
+   * @generated from field: int64 expected_version = 4;
+   */
+  expectedVersion: bigint;
+};
+
+/**
+ * @generated from message everstack.org.v1.UpdateOrganizationDataPolicyRequest
+ */
+export declare type UpdateOrganizationDataPolicyRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * Only the parts named in update_mask are read.
+   *
+   * @generated from field: everstack.datapolicy.v1.DataPolicy policy = 2;
+   */
+  policy?: DataPolicyJson;
+
+  /**
+   * Required. Supported paths: "gateway_storage".
+   *
+   * @generated from field: google.protobuf.FieldMask update_mask = 3;
+   */
+  updateMask?: FieldMaskJson;
+
+  /**
+   * Version from GetOrganizationDataPolicy (0 if never set). A stale version
+   * is refused with ABORTED.
+   *
+   * @generated from field: int64 expected_version = 4;
+   */
+  expectedVersion?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.UpdateOrganizationDataPolicyRequest.
+ * Use `create(UpdateOrganizationDataPolicyRequestSchema)` to create a new message.
+ */
+export declare const UpdateOrganizationDataPolicyRequestSchema: GenMessage<UpdateOrganizationDataPolicyRequest, UpdateOrganizationDataPolicyRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.UpdateOrganizationDataPolicyResponse
+ */
+export declare type UpdateOrganizationDataPolicyResponse = Message<"everstack.org.v1.UpdateOrganizationDataPolicyResponse"> & {
+  /**
+   * @generated from field: everstack.datapolicy.v1.DataPolicy policy = 1;
+   */
+  policy?: DataPolicy;
+
+  /**
+   * @generated from field: bool can_manage = 2;
+   */
+  canManage: boolean;
+};
+
+/**
+ * @generated from message everstack.org.v1.UpdateOrganizationDataPolicyResponse
+ */
+export declare type UpdateOrganizationDataPolicyResponseJson = {
+  /**
+   * @generated from field: everstack.datapolicy.v1.DataPolicy policy = 1;
+   */
+  policy?: DataPolicyJson;
+
+  /**
+   * @generated from field: bool can_manage = 2;
+   */
+  canManage?: boolean;
+};
+
+/**
+ * Describes the message everstack.org.v1.UpdateOrganizationDataPolicyResponse.
+ * Use `create(UpdateOrganizationDataPolicyResponseSchema)` to create a new message.
+ */
+export declare const UpdateOrganizationDataPolicyResponseSchema: GenMessage<UpdateOrganizationDataPolicyResponse, UpdateOrganizationDataPolicyResponseJson>;
 
 /**
  * @generated from message everstack.org.v1.CheckOrganizationAccessRequest
@@ -2157,6 +2414,230 @@ export declare type ListAvailableWorkspaceMembersResponseJson = {
  * Use `create(ListAvailableWorkspaceMembersResponseSchema)` to create a new message.
  */
 export declare const ListAvailableWorkspaceMembersResponseSchema: GenMessage<ListAvailableWorkspaceMembersResponse, ListAvailableWorkspaceMembersResponseJson>;
+
+/**
+ * Saves a disabled draft. DNS verification activates email discovery.
+ *
+ * @generated from message everstack.org.v1.SaveOrganizationIdentityConnectionRequest
+ */
+export declare type SaveOrganizationIdentityConnectionRequest = Message<"everstack.org.v1.SaveOrganizationIdentityConnectionRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string id = 2;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string display_name = 3;
+   */
+  displayName: string;
+
+  /**
+   * @generated from field: string issuer = 4;
+   */
+  issuer: string;
+
+  /**
+   * @generated from field: repeated string domains = 5;
+   */
+  domains: string[];
+
+  /**
+   * @generated from field: string client_id = 6;
+   */
+  clientId: string;
+
+  /**
+   * @generated from field: optional string client_secret = 7;
+   */
+  clientSecret?: string;
+};
+
+/**
+ * Saves a disabled draft. DNS verification activates email discovery.
+ *
+ * @generated from message everstack.org.v1.SaveOrganizationIdentityConnectionRequest
+ */
+export declare type SaveOrganizationIdentityConnectionRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string id = 2;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string display_name = 3;
+   */
+  displayName?: string;
+
+  /**
+   * @generated from field: string issuer = 4;
+   */
+  issuer?: string;
+
+  /**
+   * @generated from field: repeated string domains = 5;
+   */
+  domains?: string[];
+
+  /**
+   * @generated from field: string client_id = 6;
+   */
+  clientId?: string;
+
+  /**
+   * @generated from field: optional string client_secret = 7;
+   */
+  clientSecret?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.SaveOrganizationIdentityConnectionRequest.
+ * Use `create(SaveOrganizationIdentityConnectionRequestSchema)` to create a new message.
+ */
+export declare const SaveOrganizationIdentityConnectionRequestSchema: GenMessage<SaveOrganizationIdentityConnectionRequest, SaveOrganizationIdentityConnectionRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.SaveOrganizationIdentityConnectionResponse
+ */
+export declare type SaveOrganizationIdentityConnectionResponse = Message<"everstack.org.v1.SaveOrganizationIdentityConnectionResponse"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.SaveOrganizationIdentityConnectionResponse
+ */
+export declare type SaveOrganizationIdentityConnectionResponseJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.SaveOrganizationIdentityConnectionResponse.
+ * Use `create(SaveOrganizationIdentityConnectionResponseSchema)` to create a new message.
+ */
+export declare const SaveOrganizationIdentityConnectionResponseSchema: GenMessage<SaveOrganizationIdentityConnectionResponse, SaveOrganizationIdentityConnectionResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.VerifyOrganizationIdentityConnectionRequest
+ */
+export declare type VerifyOrganizationIdentityConnectionRequest = Message<"everstack.org.v1.VerifyOrganizationIdentityConnectionRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string id = 2;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.VerifyOrganizationIdentityConnectionRequest
+ */
+export declare type VerifyOrganizationIdentityConnectionRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string id = 2;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.VerifyOrganizationIdentityConnectionRequest.
+ * Use `create(VerifyOrganizationIdentityConnectionRequestSchema)` to create a new message.
+ */
+export declare const VerifyOrganizationIdentityConnectionRequestSchema: GenMessage<VerifyOrganizationIdentityConnectionRequest, VerifyOrganizationIdentityConnectionRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.VerifyOrganizationIdentityConnectionResponse
+ */
+export declare type VerifyOrganizationIdentityConnectionResponse = Message<"everstack.org.v1.VerifyOrganizationIdentityConnectionResponse"> & {
+};
+
+/**
+ * @generated from message everstack.org.v1.VerifyOrganizationIdentityConnectionResponse
+ */
+export declare type VerifyOrganizationIdentityConnectionResponseJson = {
+};
+
+/**
+ * Describes the message everstack.org.v1.VerifyOrganizationIdentityConnectionResponse.
+ * Use `create(VerifyOrganizationIdentityConnectionResponseSchema)` to create a new message.
+ */
+export declare const VerifyOrganizationIdentityConnectionResponseSchema: GenMessage<VerifyOrganizationIdentityConnectionResponse, VerifyOrganizationIdentityConnectionResponseJson>;
+
+/**
+ * @generated from message everstack.org.v1.DeleteOrganizationIdentityConnectionRequest
+ */
+export declare type DeleteOrganizationIdentityConnectionRequest = Message<"everstack.org.v1.DeleteOrganizationIdentityConnectionRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string id = 2;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.org.v1.DeleteOrganizationIdentityConnectionRequest
+ */
+export declare type DeleteOrganizationIdentityConnectionRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string id = 2;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.org.v1.DeleteOrganizationIdentityConnectionRequest.
+ * Use `create(DeleteOrganizationIdentityConnectionRequestSchema)` to create a new message.
+ */
+export declare const DeleteOrganizationIdentityConnectionRequestSchema: GenMessage<DeleteOrganizationIdentityConnectionRequest, DeleteOrganizationIdentityConnectionRequestJson>;
+
+/**
+ * @generated from message everstack.org.v1.DeleteOrganizationIdentityConnectionResponse
+ */
+export declare type DeleteOrganizationIdentityConnectionResponse = Message<"everstack.org.v1.DeleteOrganizationIdentityConnectionResponse"> & {
+};
+
+/**
+ * @generated from message everstack.org.v1.DeleteOrganizationIdentityConnectionResponse
+ */
+export declare type DeleteOrganizationIdentityConnectionResponseJson = {
+};
+
+/**
+ * Describes the message everstack.org.v1.DeleteOrganizationIdentityConnectionResponse.
+ * Use `create(DeleteOrganizationIdentityConnectionResponseSchema)` to create a new message.
+ */
+export declare const DeleteOrganizationIdentityConnectionResponseSchema: GenMessage<DeleteOrganizationIdentityConnectionResponse, DeleteOrganizationIdentityConnectionResponseJson>;
 
 /**
  * MemberRole represents a user's role in an organization

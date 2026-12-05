@@ -403,7 +403,7 @@ func (m *SandboxManager) recordUsageForInstance(ctx context.Context, inst *Insta
 // CloseMissingCompute closes the allocated-compute window when the lifecycle
 // health sweeper has authoritatively confirmed that a VM disappeared outside a
 // normal stop/terminate transition.
-func (m *SandboxManager) CloseMissingCompute(ctx context.Context, sandboxID, reason string, endedAt time.Time) error {
+func (m *SandboxManager) CloseMissingCompute(ctx context.Context, sandboxID, reason string, expectedStart, endedAt time.Time) error {
 	if m == nil || m.db == nil {
 		return nil
 	}
@@ -411,14 +411,14 @@ func (m *SandboxManager) CloseMissingCompute(ctx context.Context, sandboxID, rea
 	if err != nil {
 		return err
 	}
-	if inst.BillingStartedAt.IsZero() {
+	if inst.BillingStartedAt.IsZero() || !inst.BillingStartedAt.Equal(expectedStart) {
 		return nil
 	}
 	if !m.recordUsageForInstance(ctx, inst, EventSandboxError, reason, endedAt) {
 		return fmt.Errorf("persist missing sandbox usage")
 	}
 	m.mu.Lock()
-	if cached := m.instancesBySandbox[sandboxID]; cached != nil {
+	if cached := m.instancesBySandbox[sandboxID]; cached != nil && cached.BillingStartedAt.Equal(expectedStart) {
 		cached.BillingStartedAt = time.Time{}
 		cached.BillingEndedAt = time.Time{}
 	}

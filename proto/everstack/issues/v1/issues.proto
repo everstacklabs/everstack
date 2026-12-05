@@ -30,6 +30,52 @@ enum IssueCategory {
   ISSUE_CATEGORY_OTHER = 9;
 }
 
+// IssueSort orders the issue list.
+enum IssueSort {
+  // Events, highest first: the order before sorting existed.
+  ISSUE_SORT_UNSPECIFIED = 0;
+  ISSUE_SORT_EVENTS = 1;
+  // Users affected, highest first, then events. One read aggregates at most
+  // 2000 groups, taken by events; within those every matching group is
+  // ordered by users before paging. Only a truncated response (truncated)
+  // can miss a group with many users and few events.
+  ISSUE_SORT_USERS = 2;
+  // First seen, newest first.
+  ISSUE_SORT_NEWEST = 3;
+  // Last seen, most recent first.
+  ISSUE_SORT_RECENT = 4;
+}
+
+enum DiagnosisSource {
+  DIAGNOSIS_SOURCE_UNSPECIFIED = 0;
+  DIAGNOSIS_SOURCE_RULE = 1;
+  DIAGNOSIS_SOURCE_AI = 2;
+}
+
+message DiagnosisAction {
+  // Stable kind the client maps to a destination:
+  //   "change_agent_model"  params: agent_id (required), agent_name
+  //   "provider_keys"       params: provider          (console page for provider keys)
+  //   "gateway_fallback"    params: none               (/gateway/config?tab=load_balancer)
+  //   "guardrails"          params: none
+  //   "external"            params: url               (server only ever sets known provider console URLs)
+  string kind = 1;
+  string label = 2;                 // button text, e.g. "Change agent model"
+  map<string, string> params = 3;
+}
+
+message Diagnosis {
+  string rule = 1;            // stable rule id, e.g. "provider.model_not_found"; "ai" for AI output
+  DiagnosisSource source = 2;
+  string headline = 3;        // only what the error proves; never a guess
+  string what_happened = 4;   // fact, from the error
+  string likely_cause = 5;    // the inference; UI marks it as "likely"
+  string cause_note = 6;      // optional muted aside, e.g. why it is only "likely"
+  string fix = 7;
+  repeated DiagnosisAction actions = 8;
+  string model = 9;           // AI only: the model that wrote it
+}
+
 // ─── Resources ───────────────────────────────────────────────────────
 
 // Issue is a group of recurring failures sharing one normalized signature.
@@ -45,6 +91,8 @@ message Issue {
   IssueStatus status = 6;
   // Occurrence count within the queried time window.
   int64 count = 7;
+  // Earliest occurrence within the raw span retention (30 days), not just the
+  // queried window. Last seen is within the window.
   google.protobuf.Timestamp first_seen = 8;
   google.protobuf.Timestamp last_seen = 9;
   string provider = 10;
@@ -57,6 +105,37 @@ message Issue {
   // Fixed-width occurrence histogram across the queried window (oldest to
   // newest), for an inline list sparkline. Empty when no buckets computed.
   repeated int32 sparkline = 16;
+  // Occurrences in the previous window of equal length, [from - len, from).
+  // 0 when the previous window is not fully inside the 30-day retention;
+  // the response says so in previous_window_complete.
+  int64 previous_count = 17;
+  // First seen (over the 30-day retention) falls inside the window. Always
+  // false when the window starts within an hour of the retention start (the
+  // 30-day preset): nothing earlier can be read to rule it out, so otherwise
+  // every issue would read as new.
+  bool is_new = 18;
+  // Count >= 10 in the window and >= 3x previous_count, with the previous
+  // window fully inside retention. A previous count of 0 is a spike only for
+  // an issue that is not new.
+  bool is_spiking = 19;
+  // Exact distinct end users across the issue's failing traces in the
+  // window (the same rule as GetIssueResponse.users). 0 when the response
+  // says users_unavailable.
+  int64 users = 20;
+  // Every provider seen on the issue's events in the window, sorted. A list,
+  // not the single provider field, because one issue can fail on several
+  // providers and the provider filter matches any of them.
+  repeated string providers = 21;
+  // A span name the issue failed in during the window (for an SDK-captured
+  // error, the observation name): where it happens when no provider says so.
+  string where = 22;
+  // Workspace labels on the issue, sorted. Free-form, lowercase, at most 10.
+  repeated string labels = 23;
+  // The issue's primary GitHub link, for the list row: its first open link,
+  // else its most recently linked one. Unset when it has none. As stored;
+  // list reads never call GitHub.
+  GitHubLink github = 24;
+  Diagnosis diagnosis = 25;
 }
 
 // Occurrence is a single failure instance belonging to an issue.
@@ -125,29 +204,268 @@ message IssueActivity {
   google.protobuf.Timestamp created_at = 6;
 }
 
+// TimelineKind is what a timeline entry records.
+enum TimelineKind {
+  TIMELINE_KIND_UNSPECIFIED = 0;
+  // A status change: resolved, ignored or reopened.
+  TIMELINE_KIND_STATUS = 1;
+  // Assigned or unassigned.
+  TIMELINE_KIND_ASSIGNMENT = 2;
+  // A label added or removed.
+  TIMELINE_KIND_LABEL = 3;
+  // A comment (or the marker a deleted comment leaves).
+  TIMELINE_KIND_COMMENT = 4;
+  // Derived: the issue's first occurrence within the 30-day retention.
+  TIMELINE_KIND_FIRST_SEEN = 5;
+  // Derived: the first occurrence after the issue was resolved, for an issue
+  // that is regressed now.
+  TIMELINE_KIND_REGRESSED = 6;
+  // A GitHub issue or pull request created, linked or unlinked; url says
+  // which.
+  TIMELINE_KIND_GITHUB = 7;
+  // An issue alert notification was sent: action is new, regressed or
+  // spike, and alert_rule_name names the rule.
+  TIMELINE_KIND_ALERT = 8;
+}
+
+// TimelineEntry is one event in an issue's timeline: stored triage activity,
+// a comment, or a derived event.
+message TimelineEntry {
+  // Stable per entry: "comment:<uuid>", "activity:<n>", "first_seen" or
+  // "regressed". For comments, the part after "comment:" is the comment id
+  // the comment RPCs take.
+  string id = 1;
+  TimelineKind kind = 2;
+  // Who did it, for display only: "You" for the caller; otherwise the
+  // person's current email (or name) as the server resolves it from their
+  // user id in this workspace, then the one recorded when it was written
+  // (for people since removed), then "A teammate"; and "System" for changes
+  // without a signed-in user. Never taken from a request. Empty for derived
+  // events.
+  string actor_display = 3;
+  // The comment text (plain text, line breaks kept; never HTML). Empty for a
+  // deleted comment.
+  string body = 4;
+  string from_status = 5;
+  string to_status = 6;
+  // The label, for TIMELINE_KIND_LABEL.
+  string label = 7;
+  google.protobuf.Timestamp at = 8;
+  // The caller may edit or delete this entry (a comment they wrote, or any
+  // comment for a workspace admin). See can_edit for editing alone.
+  bool editable = 9;
+  // A comment deleted for good: body is empty, the marker stays.
+  bool deleted = 10;
+  // What happened, within the kind: resolved, ignored, reopened (status);
+  // assigned, unassigned (assignment); added, removed (label); created,
+  // linked, unlinked (github).
+  string action = 11;
+  // The assignee, for an assignment.
+  string assignee = 12;
+  // The caller may edit the comment body (the author only; an admin may
+  // delete someone else's comment but not rewrite it).
+  bool can_edit = 13;
+  // A comment edited after it was posted.
+  bool edited = 14;
+  // The comment id, for TIMELINE_KIND_COMMENT.
+  string comment_id = 15;
+  // The GitHub issue or pull request URL, for TIMELINE_KIND_GITHUB.
+  string url = 16;
+  // The alert rule that sent the notification, for TIMELINE_KIND_ALERT.
+  string alert_rule_name = 17;
+}
+
+// GitHubLinkKind is what a link points at.
+enum GitHubLinkKind {
+  GITHUB_LINK_KIND_UNSPECIFIED = 0;
+  GITHUB_LINK_KIND_ISSUE = 1;
+  GITHUB_LINK_KIND_PULL_REQUEST = 2;
+}
+
+// GitHubLinkState is the linked item's state as GitHub last reported it.
+enum GitHubLinkState {
+  GITHUB_LINK_STATE_UNSPECIFIED = 0;
+  GITHUB_LINK_STATE_OPEN = 1;
+  GITHUB_LINK_STATE_CLOSED = 2;
+  // A pull request merged (closed with its changes merged).
+  GITHUB_LINK_STATE_MERGED = 3;
+}
+
+// GitHubLink is a GitHub issue or pull request linked to an Everstack issue.
+// Linking never changes the Everstack issue's status.
+message GitHubLink {
+  // The link id UnlinkGitHubIssue takes.
+  string id = 1;
+  // https://github.com/{owner}/{repo}/(issues|pull)/{number}.
+  string url = 2;
+  // owner/name.
+  string repository = 3;
+  int32 number = 4;
+  GitHubLinkKind kind = 5;
+  string title = 6;
+  GitHubLinkState state = 7;
+  // GitHub's state_reason for an issue: completed, not_planned, reopened, or
+  // empty. "moved" when the repository and number now answer with another
+  // item (the linked one was transferred); such a link keeps its last known
+  // state and is no longer refreshed.
+  string state_reason = 8;
+  // When the link last changed (created, or a refresh saw a change).
+  google.protobuf.Timestamp updated_at = 9;
+  // When the state was last read from GitHub. The detail read refreshes a
+  // link at most once per 5 minutes.
+  google.protobuf.Timestamp last_synced_at = 10;
+}
+
+// GitHubIssueAccess is whether the workspace can create GitHub issues.
+enum GitHubIssueAccess {
+  GITHUB_ISSUE_ACCESS_UNSPECIFIED = 0;
+  // No active GitHub App installation for the workspace.
+  GITHUB_ISSUE_ACCESS_NOT_INSTALLED = 1;
+  // The GitHub App itself does not request issues: write. Its owner has to
+  // add the permission in the App's settings.
+  GITHUB_ISSUE_ACCESS_APP_LACKS_PERMISSION = 2;
+  // The App requests issues: write but the installation has not approved
+  // it. The installation's owner has to accept the new permission.
+  GITHUB_ISSUE_ACCESS_INSTALLATION_NOT_APPROVED = 3;
+  GITHUB_ISSUE_ACCESS_READY = 4;
+  // Access could not be checked: GitHub did not answer, or the App that made
+  // the installation is no longer connected to Everstack. message says which.
+  GITHUB_ISSUE_ACCESS_UNAVAILABLE = 5;
+}
+
+// GitHubIssueInstallation is one installation's issue access.
+message GitHubIssueInstallation {
+  int64 installation_id = 1;
+  string account_login = 2;
+  // Organization or User.
+  string account_type = 3;
+  GitHubIssueAccess access = 4;
+  // The App requests issues: write (live GET /app, cached 5 minutes).
+  bool app_has_permission = 5;
+  // The installation approved issues: write (live installation read, or the
+  // stored permissions when that read fails).
+  bool installation_granted = 6;
+  // Where the owner can fix a missing permission: the App's permission
+  // settings, or the installation's settings. Empty when it is not theirs to
+  // fix (the shared Everstack App) or when ready.
+  string fix_url = 7;
+  // A sentence for the console when not ready.
+  string message = 8;
+  // The installation was made by Everstack's shared App rather than the
+  // workspace's own.
+  bool shared_app = 9;
+}
+
+// GitHubIssueRepository is a repository an installation has selected.
+message GitHubIssueRepository {
+  int64 id = 1;
+  // owner/name.
+  string full_name = 2;
+  // Public repositories need confirm_public to post to.
+  bool private = 3;
+}
+
+// LabelCount is one workspace label and how many issues carry it.
+message LabelCount {
+  string label = 1;
+  int64 count = 2;
+}
+
 // ─── Request / Response Messages ─────────────────────────────────────
 
 message ListIssuesRequest {
+  // The window is half-open: [from, to).
   google.protobuf.Timestamp from = 1;
   google.protobuf.Timestamp to = 2;
-  // Filter by lifecycle status; UNSPECIFIED returns all.
+  // Filter by lifecycle status; UNSPECIFIED returns all. UNRESOLVED also
+  // returns regressed issues, since they are open again.
   IssueStatus status_filter = 3;
   // Optional case-insensitive substring match against the signature/title.
   string query = 4;
   int32 limit = 5;
   int32 offset = 6;
+  IssueSort sort = 7;
+  // Any of these categories; empty means all.
+  repeated IssueCategory categories = 8;
+  // Issues where any provider seen is in this set (case-insensitive).
+  repeated string providers = 9;
+  // An assignee email (case-insensitive), or the literal "unassigned".
+  // Empty means anyone. The server has no email for the caller, so "me" is
+  // resolved by the client.
+  string assignee = 10;
+  bool only_new = 11;
+  bool only_spiking = 12;
+  // Issues with an event in any of these environments: the resource
+  // attribute deployment.environment (or deployment.environment.name), or
+  // metadata deployment.environment for SDK-captured errors.
+  repeated string environments = 13;
+  // Only errors captured by the SDKs (capture_exception, failed SDK spans).
+  // Counts, previous counts and first seen then cover the SDK-captured
+  // events only; this is what the Connect SDK sheet's "received N errors
+  // from your code" reads.
+  bool sdk_only = 14;
+  // Issues carrying any of these labels; empty means all. Applied with the
+  // other filters, before paging.
+  repeated string labels = 15;
 }
 
 message ListIssuesResponse {
   repeated Issue issues = 1;
+  // Issues matching the filter across all pages (not the page length).
   int32 total = 2;
+  // Issues in the window per status, ignoring the status filter but applying
+  // the query and every other filter (dimensions and the only_new /
+  // only_spiking toggles), so each status tab counts what it would show.
+  // Buckets are exclusive: regressed issues count only there.
+  IssueStatusCounts status_counts = 3;
+  // True when the window had more issue groups than one read aggregates, so
+  // total and status_counts are lower bounds.
+  bool truncated = 4;
+  // Over every group in the window matching the filters, ignoring only_new
+  // and only_spiking (the summary strip toggles those) and the page.
+  IssueSummary summary = 5;
+  // Environments seen in the window, for the environment filter. Ignores the
+  // category, provider, environment and assignee filters.
+  repeated string environments = 6;
+  // Providers seen in the window, for the provider filter's options (the
+  // client has no other source for them). Same scope as environments.
+  repeated string providers = 7;
+  // The previous window of equal length lies fully inside the 30-day
+  // retention, so previous_count and is_spiking are meaningful. Without it a
+  // client cannot tell "no previous data" from "dropped to zero", and would
+  // show every row of a long window as new or spiking.
+  bool previous_window_complete = 8;
+  // Users were not read, so every users figure (Issue.users,
+  // summary.users_affected) is 0 and means "unknown", not "nobody". Set when
+  // the users read failed (the list is still returned, in events order for
+  // the users sort) and for sdk_only requests not sorted by users, which skip
+  // the read. Otherwise users are read for every matching issue, whatever the
+  // sort; the gateway caches that read for up to a minute per tenant, window
+  // and set of matching issues.
+  bool users_unavailable = 9;
+}
+
+message IssueSummary {
+  int32 new = 1;
+  int32 spiking = 2;
+  // Distinct end users across all failing traces of the matching groups;
+  // 0 when ListIssuesResponse.users_unavailable is set.
+  int64 users_affected = 3;
+}
+
+message IssueStatusCounts {
+  int32 unresolved = 1;
+  int32 regressed = 2;
+  int32 resolved = 3;
+  int32 ignored = 4;
 }
 
 message GetIssueRequest {
   string fingerprint = 1;
   google.protobuf.Timestamp from = 2;
   google.protobuf.Timestamp to = 3;
-  // Trend bucket size, e.g. "hour" or "day"; empty lets the server choose.
+  // Trend bucket size: "minute", "hour" or "day"; empty lets the server
+  // choose from the window length.
   string interval = 4;
 }
 
@@ -161,14 +479,40 @@ message GetIssueResponse {
   repeated SpanCrumb breadcrumbs = 5;
   // Attribute distributions across the issue's events.
   repeated TagDistribution tags = 6;
-  // Distinct sessions affected (our "users affected" proxy).
+  // Distinct end users (trace.user_id, user.id, user_id) in the traces the
+  // issue occurred in.
   int64 users = 7;
   // Triage history (status changes / assignments), newest first.
   repeated IssueActivity activity = 8;
+  // Distinct sessions in the traces the issue occurred in.
+  int64 sessions = 9;
+  // Trend bucket size used: "minute", "hour" or "day". The trend is
+  // zero-filled across the window.
+  string interval = 10;
+  // See ListIssuesResponse.previous_window_complete.
+  bool previous_window_complete = 11;
+  // The latest event's stack trace (exception.stacktrace, or an OTel
+  // exception event's), with credentials scrubbed; a trace over 32 KB keeps
+  // its first 8 KB and last 24 KB. Empty when the event carries none. The
+  // raw attribute is left out of latest_event.attributes, and
+  // latest_event.message is scrubbed the same way.
+  string stacktrace = 12;
+  // Status changes, assignments, labels, comments and the derived first
+  // seen and regressed events, newest first, at most 200. Supersedes
+  // activity for display; activity is kept for older clients.
+  repeated TimelineEntry timeline = 13;
+  // The timeline had more than 200 entries; the oldest are left out.
+  bool timeline_has_more = 14;
+  // GitHub issues and pull requests linked to this issue, newest first. A
+  // link not read from GitHub in the last 5 minutes is refreshed first
+  // (read-only: it never changes the issue's status).
+  repeated GitHubLink github_links = 15;
 }
 
 message UpdateIssueStatusRequest {
   string fingerprint = 1;
+  // UNSPECIFIED keeps the stored status (an assignment-only change).
+  // REGRESSED is derived and cannot be set.
   IssueStatus status = 2;
   optional string assignee = 3;
   optional google.protobuf.Timestamp snooze_until = 4;
@@ -180,4 +524,159 @@ message UpdateIssueStatusRequest {
 
 message UpdateIssueStatusResponse {
   Issue issue = 1;
+}
+
+message AddIssueLabelRequest {
+  string fingerprint = 1;
+  // Lowercase, ^[a-z0-9][a-z0-9._:-]{0,39}$. Surrounding space is trimmed
+  // and the label lowercased before validation.
+  string label = 2;
+}
+
+message AddIssueLabelResponse {
+  // The issue's labels after the change, sorted.
+  repeated string labels = 1;
+  // False when the issue already had the label (nothing changed).
+  bool added = 2;
+}
+
+message RemoveIssueLabelRequest {
+  string fingerprint = 1;
+  string label = 2;
+}
+
+message RemoveIssueLabelResponse {
+  repeated string labels = 1;
+  // False when the issue did not have the label.
+  bool removed = 2;
+}
+
+message ListIssueLabelsRequest {}
+
+message ListIssueLabelsResponse {
+  // The workspace's labels by use, most used first, at most 50.
+  repeated LabelCount labels = 1;
+}
+
+message AddIssueCommentRequest {
+  string fingerprint = 1;
+  // Plain text, 1 to 10,000 characters; line breaks are kept.
+  string body = 2;
+}
+
+message AddIssueCommentResponse {
+  TimelineEntry entry = 1;
+}
+
+message UpdateIssueCommentRequest {
+  // The comment id (TimelineEntry.comment_id).
+  string id = 1;
+  string body = 2;
+}
+
+message UpdateIssueCommentResponse {
+  TimelineEntry entry = 1;
+}
+
+message DeleteIssueCommentRequest {
+  string id = 1;
+}
+
+message DeleteIssueCommentResponse {
+  // The deleted marker left in the timeline.
+  TimelineEntry entry = 1;
+}
+
+message GetGitHubIssueAccessRequest {
+  // Re-read GitHub now instead of the cached answer (after fixing a
+  // permission). Honored only for callers who can write (can_write), at
+  // most every 15 seconds per installation and per App.
+  bool refresh = 1;
+}
+
+message GetGitHubIssueAccessResponse {
+  // READY when any installation is ready; otherwise the first
+  // installation's state, or NOT_INSTALLED without one.
+  GitHubIssueAccess access = 1;
+  repeated GitHubIssueInstallation installations = 2;
+  // The caller may create, link and unlink: a signed-in user whose role is
+  // above viewer. Plain API keys may not.
+  bool can_write = 3;
+  // Issue bodies link back to Everstack: a self-hosted gateway that knows its
+  // console's public URL. Managed gateways never link back.
+  bool console_link_available = 4;
+}
+
+message ListGitHubIssueRepositoriesRequest {
+  int64 installation_id = 1;
+}
+
+message ListGitHubIssueRepositoriesResponse {
+  repeated GitHubIssueRepository repositories = 1;
+  // The installation has more repositories than one read lists (1,000).
+  bool truncated = 2;
+}
+
+message PreviewGitHubIssueRequest {
+  string fingerprint = 1;
+}
+
+message PreviewGitHubIssueResponse {
+  // The default title: the latest error message, scrubbed, on one line, at
+  // most 120 characters (the signature when there is no message).
+  string title = 1;
+  // The default body, built and scrubbed by the server: signature, category,
+  // provider and model, impact over the last 24 hours, up to five sample
+  // trace links, a link back to the issue, and the error message in a
+  // fenced block.
+  string body = 2;
+  bool console_link_available = 3;
+}
+
+message CreateGitHubIssueRequest {
+  string fingerprint = 1;
+  int64 installation_id = 2;
+  // owner/name: one of the installation's selected repositories.
+  string repository = 3;
+  // Empty uses the default title.
+  string title = 4;
+  // Empty uses the default body. An edited body is scrubbed again.
+  string body = 5;
+  // Required to post to a public repository.
+  bool confirm_public = 6;
+}
+
+message CreateGitHubIssueResponse {
+  GitHubLink link = 1;
+}
+
+message LinkGitHubIssueRequest {
+  string fingerprint = 1;
+  // https://github.com/{owner}/{repo}/issues/{number} or .../pull/{number},
+  // in a repository one of the workspace's installations has selected.
+  string url = 2;
+}
+
+message LinkGitHubIssueResponse {
+  GitHubLink link = 1;
+  // The issue already had this link; nothing changed.
+  bool already_linked = 2;
+}
+
+message UnlinkGitHubIssueRequest {
+  // GitHubLink.id.
+  string id = 1;
+}
+
+message UnlinkGitHubIssueResponse {}
+
+// ExplainIssueRequest identifies an issue with events in the requested window.
+// The server uses its latest event and span chain to generate an AI diagnosis.
+message ExplainIssueRequest {
+  string fingerprint = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+}
+message ExplainIssueResponse {
+  Diagnosis diagnosis = 1;
 }

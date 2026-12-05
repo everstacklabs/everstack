@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv1";
 import type { JsonObject, Message } from "@bufbuild/protobuf";
-import type { StructJson, Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
+import type { StructJson, Timestamp, TimestampJson, Value, ValueJson } from "@bufbuild/protobuf/wkt";
 
 /**
  * Describes the file everstack/functions/v1/functions.proto.
@@ -183,9 +183,22 @@ export declare type IsolatedConfig = Message<"everstack.functions.v1.IsolatedCon
   packages: string[];
 
   /**
-   * @generated from field: string docker_host = 4;
+   * Deprecated: ignored.
+   *
+   * @generated from field: string docker_host = 4 [deprecated = true];
+   * @deprecated
    */
   dockerHost: string;
+
+  /**
+   * @generated from field: string network_mode = 5;
+   */
+  networkMode: string;
+
+  /**
+   * @generated from field: repeated string allowed_hosts = 6;
+   */
+  allowedHosts: string[];
 };
 
 /**
@@ -210,9 +223,22 @@ export declare type IsolatedConfigJson = {
   packages?: string[];
 
   /**
-   * @generated from field: string docker_host = 4;
+   * Deprecated: ignored.
+   *
+   * @generated from field: string docker_host = 4 [deprecated = true];
+   * @deprecated
    */
   dockerHost?: string;
+
+  /**
+   * @generated from field: string network_mode = 5;
+   */
+  networkMode?: string;
+
+  /**
+   * @generated from field: repeated string allowed_hosts = 6;
+   */
+  allowedHosts?: string[];
 };
 
 /**
@@ -608,6 +634,372 @@ export declare type GetFunctionResponseJson = {
  * Use `create(GetFunctionResponseSchema)` to create a new message.
  */
 export declare const GetFunctionResponseSchema: GenMessage<GetFunctionResponse, GetFunctionResponseJson>;
+
+/**
+ * @generated from message everstack.functions.v1.InvokeFunctionRequest
+ */
+export declare type InvokeFunctionRequest = Message<"everstack.functions.v1.InvokeFunctionRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: google.protobuf.Struct input = 2;
+   */
+  input?: JsonObject;
+};
+
+/**
+ * @generated from message everstack.functions.v1.InvokeFunctionRequest
+ */
+export declare type InvokeFunctionRequestJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: google.protobuf.Struct input = 2;
+   */
+  input?: StructJson;
+};
+
+/**
+ * Describes the message everstack.functions.v1.InvokeFunctionRequest.
+ * Use `create(InvokeFunctionRequestSchema)` to create a new message.
+ */
+export declare const InvokeFunctionRequestSchema: GenMessage<InvokeFunctionRequest, InvokeFunctionRequestJson>;
+
+/**
+ * @generated from message everstack.functions.v1.InvokeFunctionResponse
+ */
+export declare type InvokeFunctionResponse = Message<"everstack.functions.v1.InvokeFunctionResponse"> & {
+  /**
+   * @generated from field: string execution_id = 1;
+   */
+  executionId: string;
+
+  /**
+   * @generated from field: bool success = 2;
+   */
+  success: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Value result = 3;
+   */
+  result?: Value;
+
+  /**
+   * @generated from field: string error = 4;
+   */
+  error: string;
+
+  /**
+   * @generated from field: string error_type = 5;
+   */
+  errorType: string;
+
+  /**
+   * @generated from field: int64 duration_ms = 6;
+   */
+  durationMs: bigint;
+};
+
+/**
+ * @generated from message everstack.functions.v1.InvokeFunctionResponse
+ */
+export declare type InvokeFunctionResponseJson = {
+  /**
+   * @generated from field: string execution_id = 1;
+   */
+  executionId?: string;
+
+  /**
+   * @generated from field: bool success = 2;
+   */
+  success?: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Value result = 3;
+   */
+  result?: ValueJson;
+
+  /**
+   * @generated from field: string error = 4;
+   */
+  error?: string;
+
+  /**
+   * @generated from field: string error_type = 5;
+   */
+  errorType?: string;
+
+  /**
+   * @generated from field: int64 duration_ms = 6;
+   */
+  durationMs?: string;
+};
+
+/**
+ * Describes the message everstack.functions.v1.InvokeFunctionResponse.
+ * Use `create(InvokeFunctionResponseSchema)` to create a new message.
+ */
+export declare const InvokeFunctionResponseSchema: GenMessage<InvokeFunctionResponse, InvokeFunctionResponseJson>;
+
+/**
+ * @generated from message everstack.functions.v1.FunctionExecution
+ */
+export declare type FunctionExecution = Message<"everstack.functions.v1.FunctionExecution"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string function_id = 2;
+   */
+  functionId: string;
+
+  /**
+   * @generated from field: string request_id = 3;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: string mode = 4;
+   */
+  mode: string;
+
+  /**
+   * @generated from field: string source = 5;
+   */
+  source: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp started_at = 6;
+   */
+  startedAt?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp completed_at = 7;
+   */
+  completedAt?: Timestamp;
+
+  /**
+   * @generated from field: int64 duration_ms = 8;
+   */
+  durationMs: bigint;
+
+  /**
+   * @generated from field: bool success = 9;
+   */
+  success: boolean;
+
+  /**
+   * @generated from field: string error_type = 10;
+   */
+  errorType: string;
+
+  /**
+   * @generated from field: string error_message = 11;
+   */
+  errorMessage: string;
+
+  /**
+   * @generated from field: string input_preview = 12;
+   */
+  inputPreview: string;
+
+  /**
+   * @generated from field: string output_preview = 13;
+   */
+  outputPreview: string;
+};
+
+/**
+ * @generated from message everstack.functions.v1.FunctionExecution
+ */
+export declare type FunctionExecutionJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string function_id = 2;
+   */
+  functionId?: string;
+
+  /**
+   * @generated from field: string request_id = 3;
+   */
+  requestId?: string;
+
+  /**
+   * @generated from field: string mode = 4;
+   */
+  mode?: string;
+
+  /**
+   * @generated from field: string source = 5;
+   */
+  source?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp started_at = 6;
+   */
+  startedAt?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp completed_at = 7;
+   */
+  completedAt?: TimestampJson;
+
+  /**
+   * @generated from field: int64 duration_ms = 8;
+   */
+  durationMs?: string;
+
+  /**
+   * @generated from field: bool success = 9;
+   */
+  success?: boolean;
+
+  /**
+   * @generated from field: string error_type = 10;
+   */
+  errorType?: string;
+
+  /**
+   * @generated from field: string error_message = 11;
+   */
+  errorMessage?: string;
+
+  /**
+   * @generated from field: string input_preview = 12;
+   */
+  inputPreview?: string;
+
+  /**
+   * @generated from field: string output_preview = 13;
+   */
+  outputPreview?: string;
+};
+
+/**
+ * Describes the message everstack.functions.v1.FunctionExecution.
+ * Use `create(FunctionExecutionSchema)` to create a new message.
+ */
+export declare const FunctionExecutionSchema: GenMessage<FunctionExecution, FunctionExecutionJson>;
+
+/**
+ * @generated from message everstack.functions.v1.ListFunctionExecutionsRequest
+ */
+export declare type ListFunctionExecutionsRequest = Message<"everstack.functions.v1.ListFunctionExecutionsRequest"> & {
+  /**
+   * @generated from field: string function_id = 1;
+   */
+  functionId: string;
+
+  /**
+   * @generated from field: int32 page_size = 2;
+   */
+  pageSize: number;
+
+  /**
+   * @generated from field: string page_token = 3;
+   */
+  pageToken: string;
+};
+
+/**
+ * @generated from message everstack.functions.v1.ListFunctionExecutionsRequest
+ */
+export declare type ListFunctionExecutionsRequestJson = {
+  /**
+   * @generated from field: string function_id = 1;
+   */
+  functionId?: string;
+
+  /**
+   * @generated from field: int32 page_size = 2;
+   */
+  pageSize?: number;
+
+  /**
+   * @generated from field: string page_token = 3;
+   */
+  pageToken?: string;
+};
+
+/**
+ * Describes the message everstack.functions.v1.ListFunctionExecutionsRequest.
+ * Use `create(ListFunctionExecutionsRequestSchema)` to create a new message.
+ */
+export declare const ListFunctionExecutionsRequestSchema: GenMessage<ListFunctionExecutionsRequest, ListFunctionExecutionsRequestJson>;
+
+/**
+ * @generated from message everstack.functions.v1.ListFunctionExecutionsResponse
+ */
+export declare type ListFunctionExecutionsResponse = Message<"everstack.functions.v1.ListFunctionExecutionsResponse"> & {
+  /**
+   * @generated from field: repeated everstack.functions.v1.FunctionExecution executions = 1;
+   */
+  executions: FunctionExecution[];
+
+  /**
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * @generated from message everstack.functions.v1.ListFunctionExecutionsResponse
+ */
+export declare type ListFunctionExecutionsResponseJson = {
+  /**
+   * @generated from field: repeated everstack.functions.v1.FunctionExecution executions = 1;
+   */
+  executions?: FunctionExecutionJson[];
+
+  /**
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken?: string;
+};
+
+/**
+ * Describes the message everstack.functions.v1.ListFunctionExecutionsResponse.
+ * Use `create(ListFunctionExecutionsResponseSchema)` to create a new message.
+ */
+export declare const ListFunctionExecutionsResponseSchema: GenMessage<ListFunctionExecutionsResponse, ListFunctionExecutionsResponseJson>;
+
+/**
+ * @generated from message everstack.functions.v1.GetFunctionExecutionRequest
+ */
+export declare type GetFunctionExecutionRequest = Message<"everstack.functions.v1.GetFunctionExecutionRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.functions.v1.GetFunctionExecutionRequest
+ */
+export declare type GetFunctionExecutionRequestJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.functions.v1.GetFunctionExecutionRequest.
+ * Use `create(GetFunctionExecutionRequestSchema)` to create a new message.
+ */
+export declare const GetFunctionExecutionRequestSchema: GenMessage<GetFunctionExecutionRequest, GetFunctionExecutionRequestJson>;
 
 /**
  * @generated from message everstack.functions.v1.GetFunctionByNameRequest
@@ -1051,7 +1443,10 @@ export declare type GetIsolationStatusResponse = Message<"everstack.functions.v1
   available: boolean;
 
   /**
-   * @generated from field: string docker_host = 2;
+   * Deprecated: ignored.
+   *
+   * @generated from field: string docker_host = 2 [deprecated = true];
+   * @deprecated
    */
   dockerHost: string;
 
@@ -1073,7 +1468,10 @@ export declare type GetIsolationStatusResponseJson = {
   available?: boolean;
 
   /**
-   * @generated from field: string docker_host = 2;
+   * Deprecated: ignored.
+   *
+   * @generated from field: string docker_host = 2 [deprecated = true];
+   * @deprecated
    */
   dockerHost?: string;
 

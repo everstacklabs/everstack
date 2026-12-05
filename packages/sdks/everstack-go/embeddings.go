@@ -10,7 +10,7 @@ type EmbeddingsResource struct {
 // Create creates embeddings for the given input.
 func (r *EmbeddingsResource) Create(ctx context.Context, params *EmbeddingsParams) (*EmbeddingsResponse, error) {
 	var resp EmbeddingsResponse
-	err := r.t.Request(ctx, "POST", "/v1/embeddings", params, nil, &resp)
+	err := r.t.Request(ctx, "POST", "/openai/v1/embeddings", params, nil, &resp)
 	if err != nil {
 		return nil, err
 	}

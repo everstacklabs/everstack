@@ -22,13 +22,14 @@ func strPtr(s string) *string { return &s }
 // breakpoints stamped in the wire body:
 //
 //  1. The last claudeTool's cache_control.
-//  2. The first user message's trailing content block's cache_control.
+//  2. The last system block's cache_control (the system prompt is sent
+//     in the top-level system parameter).
 //  3. The last assistant message's trailing content block's cache_control.
 //
 // Without the metadata, none of those breakpoints should appear.
 func TestToClaude_CacheControl_Ephemeral(t *testing.T) {
 	// Build a request that has every section populated: tools, a system
-	// prompt (merged-as-user in this client), an assistant turn, and a
+	// prompt (top-level system parameter), an assistant turn, and a
 	// trailing user turn — mirrors a typical multi-turn chat.
 	req := gw.ChatCompletionRequest{
 		Model: "claude-3-7-sonnet-latest",
@@ -120,7 +121,9 @@ func TestToClaude_CacheControl_Ephemeral(t *testing.T) {
 
 // TestToClaude_CacheControl_OnlyTools verifies that when there are no
 // assistant messages (e.g. first turn of a conversation), the breakpoints
-// land on tools + first user message only — not silently misaligned.
+// land on tools + the system prompt only, not silently misaligned; and
+// that without a system prompt the first user message takes the second
+// breakpoint instead.
 func TestToClaude_CacheControl_OnlyTools(t *testing.T) {
 	req := gw.ChatCompletionRequest{
 		Model: "claude-3-7-sonnet-latest",
@@ -158,17 +161,16 @@ func TestToClaude_CacheControl_OnlyTools(t *testing.T) {
 		t.Fatalf("expected last tool to have cache_control")
 	}
 
-	// First user message's last content block should have cache_control.
-	if len(out.Messages) == 0 {
-		t.Fatalf("expected at least one message")
+	// The system prompt's last block should have cache_control, and the
+	// user turn should not.
+	if len(out.System) != 1 || out.System[0].CacheControl == nil {
+		t.Fatalf("expected the system block to have cache_control, got %+v", out.System)
 	}
-	if out.Messages[0].Role != "user" {
-		t.Fatalf("expected first message role=user, got %s", out.Messages[0].Role)
+	if len(out.Messages) != 1 || out.Messages[0].Role != "user" {
+		t.Fatalf("expected one user message, got %+v", out.Messages)
 	}
-	last := out.Messages[0].Content[len(out.Messages[0].Content)-1]
-	cc, ok := last.(claudeContent)
-	if !ok || cc.CacheControl == nil {
-		t.Fatalf("expected first user message's last block to be claudeContent with cache_control, got %T %+v", last, last)
+	if cc, ok := out.Messages[0].Content[0].(claudeContent); !ok || cc.CacheControl != nil {
+		t.Fatalf("expected the user turn to carry no cache_control, got %T %+v", out.Messages[0].Content[0], out.Messages[0].Content[0])
 	}
 
 	// JSON should contain exactly two cache_control occurrences (no
@@ -176,6 +178,18 @@ func TestToClaude_CacheControl_OnlyTools(t *testing.T) {
 	body, _ := json.Marshal(out)
 	if got := strings.Count(string(body), `"cache_control"`); got != 2 {
 		t.Fatalf("cache_control occurrences: got %d, want 2\nbody=%s", got, string(body))
+	}
+
+	// Without a system prompt the first user message is the second
+	// breakpoint.
+	req.Messages = req.Messages[1:]
+	out, err = p.toClaude(req)
+	if err != nil {
+		t.Fatalf("toClaude: %v", err)
+	}
+	last := out.Messages[0].Content[len(out.Messages[0].Content)-1]
+	if cc, ok := last.(claudeContent); !ok || cc.CacheControl == nil {
+		t.Fatalf("expected first user message's last block to have cache_control, got %T %+v", last, last)
 	}
 }
 

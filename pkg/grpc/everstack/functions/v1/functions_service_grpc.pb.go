@@ -19,13 +19,16 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	FunctionsService_CreateFunction_FullMethodName     = "/everstack.functions.v1.FunctionsService/CreateFunction"
-	FunctionsService_GetFunction_FullMethodName        = "/everstack.functions.v1.FunctionsService/GetFunction"
-	FunctionsService_GetFunctionByName_FullMethodName  = "/everstack.functions.v1.FunctionsService/GetFunctionByName"
-	FunctionsService_ListFunctions_FullMethodName      = "/everstack.functions.v1.FunctionsService/ListFunctions"
-	FunctionsService_UpdateFunction_FullMethodName     = "/everstack.functions.v1.FunctionsService/UpdateFunction"
-	FunctionsService_DeleteFunction_FullMethodName     = "/everstack.functions.v1.FunctionsService/DeleteFunction"
-	FunctionsService_GetIsolationStatus_FullMethodName = "/everstack.functions.v1.FunctionsService/GetIsolationStatus"
+	FunctionsService_CreateFunction_FullMethodName         = "/everstack.functions.v1.FunctionsService/CreateFunction"
+	FunctionsService_GetFunction_FullMethodName            = "/everstack.functions.v1.FunctionsService/GetFunction"
+	FunctionsService_InvokeFunction_FullMethodName         = "/everstack.functions.v1.FunctionsService/InvokeFunction"
+	FunctionsService_ListFunctionExecutions_FullMethodName = "/everstack.functions.v1.FunctionsService/ListFunctionExecutions"
+	FunctionsService_GetFunctionExecution_FullMethodName   = "/everstack.functions.v1.FunctionsService/GetFunctionExecution"
+	FunctionsService_GetFunctionByName_FullMethodName      = "/everstack.functions.v1.FunctionsService/GetFunctionByName"
+	FunctionsService_ListFunctions_FullMethodName          = "/everstack.functions.v1.FunctionsService/ListFunctions"
+	FunctionsService_UpdateFunction_FullMethodName         = "/everstack.functions.v1.FunctionsService/UpdateFunction"
+	FunctionsService_DeleteFunction_FullMethodName         = "/everstack.functions.v1.FunctionsService/DeleteFunction"
+	FunctionsService_GetIsolationStatus_FullMethodName     = "/everstack.functions.v1.FunctionsService/GetIsolationStatus"
 )
 
 // FunctionsServiceClient is the client API for FunctionsService service.
@@ -34,6 +37,9 @@ const (
 type FunctionsServiceClient interface {
 	CreateFunction(ctx context.Context, in *CreateFunctionRequest, opts ...grpc.CallOption) (*CreateFunctionResponse, error)
 	GetFunction(ctx context.Context, in *GetFunctionRequest, opts ...grpc.CallOption) (*GetFunctionResponse, error)
+	InvokeFunction(ctx context.Context, in *InvokeFunctionRequest, opts ...grpc.CallOption) (*InvokeFunctionResponse, error)
+	ListFunctionExecutions(ctx context.Context, in *ListFunctionExecutionsRequest, opts ...grpc.CallOption) (*ListFunctionExecutionsResponse, error)
+	GetFunctionExecution(ctx context.Context, in *GetFunctionExecutionRequest, opts ...grpc.CallOption) (*FunctionExecution, error)
 	GetFunctionByName(ctx context.Context, in *GetFunctionByNameRequest, opts ...grpc.CallOption) (*GetFunctionByNameResponse, error)
 	ListFunctions(ctx context.Context, in *ListFunctionsRequest, opts ...grpc.CallOption) (*ListFunctionsResponse, error)
 	UpdateFunction(ctx context.Context, in *UpdateFunctionRequest, opts ...grpc.CallOption) (*UpdateFunctionResponse, error)
@@ -63,6 +69,36 @@ func (c *functionsServiceClient) GetFunction(ctx context.Context, in *GetFunctio
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetFunctionResponse)
 	err := c.cc.Invoke(ctx, FunctionsService_GetFunction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *functionsServiceClient) InvokeFunction(ctx context.Context, in *InvokeFunctionRequest, opts ...grpc.CallOption) (*InvokeFunctionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InvokeFunctionResponse)
+	err := c.cc.Invoke(ctx, FunctionsService_InvokeFunction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *functionsServiceClient) ListFunctionExecutions(ctx context.Context, in *ListFunctionExecutionsRequest, opts ...grpc.CallOption) (*ListFunctionExecutionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFunctionExecutionsResponse)
+	err := c.cc.Invoke(ctx, FunctionsService_ListFunctionExecutions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *functionsServiceClient) GetFunctionExecution(ctx context.Context, in *GetFunctionExecutionRequest, opts ...grpc.CallOption) (*FunctionExecution, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FunctionExecution)
+	err := c.cc.Invoke(ctx, FunctionsService_GetFunctionExecution_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +161,9 @@ func (c *functionsServiceClient) GetIsolationStatus(ctx context.Context, in *Get
 type FunctionsServiceServer interface {
 	CreateFunction(context.Context, *CreateFunctionRequest) (*CreateFunctionResponse, error)
 	GetFunction(context.Context, *GetFunctionRequest) (*GetFunctionResponse, error)
+	InvokeFunction(context.Context, *InvokeFunctionRequest) (*InvokeFunctionResponse, error)
+	ListFunctionExecutions(context.Context, *ListFunctionExecutionsRequest) (*ListFunctionExecutionsResponse, error)
+	GetFunctionExecution(context.Context, *GetFunctionExecutionRequest) (*FunctionExecution, error)
 	GetFunctionByName(context.Context, *GetFunctionByNameRequest) (*GetFunctionByNameResponse, error)
 	ListFunctions(context.Context, *ListFunctionsRequest) (*ListFunctionsResponse, error)
 	UpdateFunction(context.Context, *UpdateFunctionRequest) (*UpdateFunctionResponse, error)
@@ -145,6 +184,15 @@ func (UnimplementedFunctionsServiceServer) CreateFunction(context.Context, *Crea
 }
 func (UnimplementedFunctionsServiceServer) GetFunction(context.Context, *GetFunctionRequest) (*GetFunctionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetFunction not implemented")
+}
+func (UnimplementedFunctionsServiceServer) InvokeFunction(context.Context, *InvokeFunctionRequest) (*InvokeFunctionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method InvokeFunction not implemented")
+}
+func (UnimplementedFunctionsServiceServer) ListFunctionExecutions(context.Context, *ListFunctionExecutionsRequest) (*ListFunctionExecutionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListFunctionExecutions not implemented")
+}
+func (UnimplementedFunctionsServiceServer) GetFunctionExecution(context.Context, *GetFunctionExecutionRequest) (*FunctionExecution, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetFunctionExecution not implemented")
 }
 func (UnimplementedFunctionsServiceServer) GetFunctionByName(context.Context, *GetFunctionByNameRequest) (*GetFunctionByNameResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetFunctionByName not implemented")
@@ -214,6 +262,60 @@ func _FunctionsService_GetFunction_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FunctionsServiceServer).GetFunction(ctx, req.(*GetFunctionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FunctionsService_InvokeFunction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InvokeFunctionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FunctionsServiceServer).InvokeFunction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FunctionsService_InvokeFunction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FunctionsServiceServer).InvokeFunction(ctx, req.(*InvokeFunctionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FunctionsService_ListFunctionExecutions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFunctionExecutionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FunctionsServiceServer).ListFunctionExecutions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FunctionsService_ListFunctionExecutions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FunctionsServiceServer).ListFunctionExecutions(ctx, req.(*ListFunctionExecutionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FunctionsService_GetFunctionExecution_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFunctionExecutionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FunctionsServiceServer).GetFunctionExecution(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FunctionsService_GetFunctionExecution_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FunctionsServiceServer).GetFunctionExecution(ctx, req.(*GetFunctionExecutionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -322,6 +424,18 @@ var FunctionsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetFunction",
 			Handler:    _FunctionsService_GetFunction_Handler,
+		},
+		{
+			MethodName: "InvokeFunction",
+			Handler:    _FunctionsService_InvokeFunction_Handler,
+		},
+		{
+			MethodName: "ListFunctionExecutions",
+			Handler:    _FunctionsService_ListFunctionExecutions_Handler,
+		},
+		{
+			MethodName: "GetFunctionExecution",
+			Handler:    _FunctionsService_GetFunctionExecution_Handler,
 		},
 		{
 			MethodName: "GetFunctionByName",

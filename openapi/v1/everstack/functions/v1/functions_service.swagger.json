@@ -145,6 +145,36 @@
         ]
       }
     },
+    "/v1/functions/executions/{id}": {
+      "get": {
+        "operationId": "FunctionsService_GetFunctionExecution",
+        "responses": {
+          "200": {
+            "description": "Get a function execution",
+            "schema": {
+              "$ref": "#/definitions/v1FunctionExecution"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FunctionsService"
+        ]
+      }
+    },
     "/v1/functions/isolation-status": {
       "get": {
         "operationId": "FunctionsService_GetIsolationStatus",
@@ -162,6 +192,49 @@
             }
           }
         },
+        "tags": [
+          "FunctionsService"
+        ]
+      }
+    },
+    "/v1/functions/{functionId}/executions": {
+      "get": {
+        "operationId": "FunctionsService_ListFunctionExecutions",
+        "responses": {
+          "200": {
+            "description": "List function executions",
+            "schema": {
+              "$ref": "#/definitions/v1ListFunctionExecutionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "functionId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          },
+          {
+            "name": "pageToken",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
         "tags": [
           "FunctionsService"
         ]
@@ -272,9 +345,55 @@
           "FunctionsService"
         ]
       }
+    },
+    "/v1/functions/{id}/invoke": {
+      "post": {
+        "operationId": "FunctionsService_InvokeFunction",
+        "responses": {
+          "200": {
+            "description": "Invoke a function",
+            "schema": {
+              "$ref": "#/definitions/v1InvokeFunctionResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FunctionsServiceInvokeFunctionBody"
+            }
+          }
+        ],
+        "tags": [
+          "FunctionsService"
+        ]
+      }
     }
   },
   "definitions": {
+    "FunctionsServiceInvokeFunctionBody": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "object"
+        }
+      }
+    },
     "FunctionsServiceUpdateFunctionBody": {
       "type": "object",
       "properties": {
@@ -483,6 +602,53 @@
       },
       "title": "Function represents a registered serverless function"
     },
+    "v1FunctionExecution": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "functionId": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "durationMs": {
+          "type": "string",
+          "format": "int64"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "errorType": {
+          "type": "string"
+        },
+        "errorMessage": {
+          "type": "string"
+        },
+        "inputPreview": {
+          "type": "string"
+        },
+        "outputPreview": {
+          "type": "string"
+        }
+      }
+    },
     "v1GetFunctionByNameResponse": {
       "type": "object",
       "properties": {
@@ -506,13 +672,36 @@
           "type": "boolean"
         },
         "dockerHost": {
-          "type": "string"
+          "type": "string",
+          "description": "Deprecated: ignored."
         },
         "message": {
           "type": "string"
         }
       },
       "title": "GetIsolationStatusResponse returns isolation backend availability"
+    },
+    "v1InvokeFunctionResponse": {
+      "type": "object",
+      "properties": {
+        "executionId": {
+          "type": "string"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "result": {},
+        "error": {
+          "type": "string"
+        },
+        "errorType": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": "string",
+          "format": "int64"
+        }
+      }
     },
     "v1IsolatedConfig": {
       "type": "object",
@@ -530,10 +719,35 @@
           }
         },
         "dockerHost": {
+          "type": "string",
+          "description": "Deprecated: ignored."
+        },
+        "networkMode": {
           "type": "string"
+        },
+        "allowedHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "title": "IsolatedConfig defines isolated runtime execution settings (Phase 2)"
+    },
+    "v1ListFunctionExecutionsResponse": {
+      "type": "object",
+      "properties": {
+        "executions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FunctionExecution"
+          }
+        },
+        "nextPageToken": {
+          "type": "string"
+        }
+      }
     },
     "v1ListFunctionsResponse": {
       "type": "object",

@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { ui } from '@everstack/ui'
@@ -14,7 +15,6 @@ const {
     Button,
     Tabs,
     TabsContent,
-    TabsList,
     TabsTrigger,
     CodeBlock,
     CodeBlockBody,
@@ -101,11 +101,11 @@ print(response.json())`
                 <SheetBody className="py-4">
                     <Tabs defaultValue="details" className="space-y-4">
                         <div className="flex items-center justify-between gap-3">
-                            <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                                <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="details">Details</TabsTrigger>
-                                <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="usage">Usage</TabsTrigger>
-                                <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="invocations">Invocations</TabsTrigger>
-                            </TabsList>
+                            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="details">Details</TabsTrigger>
+                                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="usage">Usage</TabsTrigger>
+                                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="invocations">Invocations</TabsTrigger>
+                            </SlidingTabsList>
                             <div className="flex flex-wrap items-center justify-end gap-2">
                                 {deployment.status === 'active' && (
                                     <Button
@@ -189,11 +189,11 @@ print(response.json())`
                                 <div className="space-y-2">
                                     <div className="text-[11px] text-white/45 uppercase tracking-wider light:text-black/45">Code Examples</div>
                                     <Tabs defaultValue="curl" className="space-y-2">
-                                        <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="curl">cURL</TabsTrigger>
-                                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="javascript">JavaScript</TabsTrigger>
-                                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="python">Python</TabsTrigger>
-                                        </TabsList>
+                                        <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="curl">cURL</TabsTrigger>
+                                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="javascript">JavaScript</TabsTrigger>
+                                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="python">Python</TabsTrigger>
+                                        </SlidingTabsList>
                                         <TabsContent value="curl" className="mt-0">
                                             <CodeExampleBlock
                                                 code={curlExample}

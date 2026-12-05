@@ -1,3 +1,4 @@
+import { isSpanError, isSpanOk } from '@/utils/span-status'
 import type { EsqlNode, EsqlQuery } from './ast'
 import { parseDurationMs } from './parse'
 import { PRESETS } from './presets'
@@ -36,15 +37,14 @@ function durationValue(value: string | number): number | null {
 function normalizeStatus(value: string | number): string {
   const normalized = String(value).trim().toUpperCase()
   if (
-    normalized === 'ERROR' ||
+    isSpanError(normalized) ||
     normalized === 'ERR' ||
     normalized === 'FAILED'
   ) {
     return 'ERROR'
   }
   if (
-    normalized === 'SUCCESS' ||
-    normalized === 'OK' ||
+    isSpanOk(normalized) ||
     normalized === 'PASS'
   ) {
     return 'OK'

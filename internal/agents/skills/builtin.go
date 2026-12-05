@@ -3,11 +3,11 @@ package skills
 // BuiltinSkill represents a default skill that is auto-injected when an agent
 // has the corresponding tools enabled.
 type BuiltinSkill struct {
-	Name         string
-	Description  string
-	Content      string
-	RequiresAny  []string // At least one of these tools must be enabled
-	RequiresAll  []string // All of these tools must be enabled (empty = no requirement)
+	Name        string
+	Description string
+	Content     string
+	RequiresAny []string // At least one of these tools must be enabled
+	RequiresAll []string // All of these tools must be enabled (empty = no requirement)
 }
 
 // BuiltinSkills returns all built-in skills that ship with the platform.
@@ -16,72 +16,28 @@ func BuiltinSkills() []BuiltinSkill {
 	return []BuiltinSkill{
 		{
 			Name:        "workflow-builder",
-			Description: "Instructions for creating Studio workflows with proper node types, layout, and edge connections.",
+			Description: "Build, test, publish, and schedule Studio workflows directly from chat.",
 			RequiresAny: []string{"create_workflow"},
 			Content: `# Workflow Builder
 
-## Assignment
+Build the complete workflow lifecycle yourself. Never tell the user to press buttons in Studio for an operation available through these tools.
 
-You can create Studio workflows using the create_workflow tool. Follow these instructions when the user asks to build a workflow, pipeline, or automation.
+1. If alerts are requested, call list_notify_targets before choosing a notify target.
+2. Call create_workflow with exactly one start node and at least one response node.
+3. Call run_workflow to test the draft.
+4. If the run fails or the output is wrong, inspect it, call update_workflow, and run it again.
+5. Call publish_workflow once the draft works.
+6. Call schedule_workflow when recurring execution is requested.
 
-## Process
+create_workflow, update_workflow, publish_workflow, run_workflow, and schedule_workflow each pause for the user's approval. Batch related changes sensibly, and tell the user what action you are asking them to approve and why.
 
-1. Clarify the user's goal — what should the workflow do end-to-end?
-2. Identify the appropriate node types for each step
-3. Design the graph: nodes, edges, and layout
-4. Call create_workflow with the complete configuration
+Use source_handle and target_handle on edges. httpRequest config uses method, url, headers, body, timeoutMs, and responseVariable. state config uses operation (get, set, detect_change), key, value, and normalize (text or raw). notify config uses target (channel or webhook), channelConfigId, channelRef, webhookUrl, and message. Templates use ledger expressions such as {{$node.fetch.body}}.
 
-## Node Types
+For a website-change monitor, adapt these concrete create_workflow arguments. The first successful run stores the baseline and follows unchanged. Later content changes follow changed, deliver the notification, and then reach a response.
 
-### Input/Output
-- **start**: Entry point (handles: out). Every workflow must have exactly one.
-- **response**: Final output (handles: in). Every workflow must have at least one.
-
-### AI Nodes
-- **provider**: LLM provider call — GPT-4, Claude, etc. (handles: in, out). Config: model, temperature, max_tokens.
-- **agent**: Run a deployed agent as a step (handles: in, out). Config: agentId.
-
-### Middleware
-- **auth**: API key or JWT authentication (handles: in, out)
-- **rateLimiter**: Rate limiting (handles: in, out). Config: requests_per_minute.
-- **cache**: Semantic or exact-match cache (handles: in, hit, miss). Route "hit" for cached responses, "miss" for fresh processing.
-- **inputGuardrails**: PII detection, prompt injection, content filtering (handles: in, pass, block). Route "pass" for clean input, "block" for violations.
-- **outputGuardrails**: Jailbreak, hallucination, toxicity detection (handles: in, pass, block).
-
-### Processing
-- **router**: Route requests to different providers by model (handles: in, out)
-- **loadBalancer**: Distribute load across providers (handles: in, out)
-- **function**: Execute a serverless function (handles: in, out). Config: functionId.
-- **httpRequest**: Make an HTTP request (handles: in, out). Config: url, method, headers.
-- **webhook**: Send a webhook notification (handles: in, out). Config: url.
-
-### Logic
-- **ifElse**: Conditional branching (handles: in, true, false). Config: condition.
-- **memory**: Store or query vector memory (handles: in, out)
-
-### Voice
-- **tts**: Text to speech synthesis (handles: in, out)
-- **stt**: Speech to text transcription (handles: in, out)
-- **voiceClone**: Voice cloning synthesis (handles: in, out)
-
-## Layout Conventions
-
-- x=250 centers nodes horizontally
-- y should increment by 150 for each subsequent node vertically
-- Start at y=0 for the first node
-- Edges connect source_handle to target_handle
-- Most nodes: "in" (top), "out" (bottom)
-- ifElse: "in", "true", "false"
-- cache: "in", "hit", "miss"
-- guardrails: "in", "pass", "block"
-
-## Best Practices
-
-- Always include a "start" node as entry point and a "response" node as final output
-- For error handling, use outputGuardrails with "block" edge to a response node
-- For caching, put cache before expensive provider calls
-- For security, put auth and inputGuardrails early in the pipeline
-- Label nodes descriptively (e.g., "Classify Intent" not "Provider 1")`,
+` + "```json" + `
+{"name":"Website change monitor","description":"Fetch a page, detect text changes, and notify on change.","nodes":[{"id":"start","type":"start","label":"Start","position":{"x":250,"y":0},"config":{}},{"id":"fetch","type":"httpRequest","label":"Fetch page","position":{"x":250,"y":150},"config":{"method":"GET","url":"https://example.com","responseVariable":"page_response"}},{"id":"detect","type":"state","label":"Detect change","position":{"x":250,"y":300},"config":{"operation":"detect_change","key":"page:https://example.com","value":"{{$node.fetch.body}}","normalize":"text"}},{"id":"notify","type":"notify","label":"Notify","position":{"x":100,"y":450},"config":{"target":"webhook","webhookUrl":"https://hooks.example.com/change","message":"Page changed: https://example.com"}},{"id":"response","type":"response","label":"Done","position":{"x":250,"y":600},"config":{"message":"Monitor run complete"}}],"edges":[{"id":"start-fetch","source":"start","target":"fetch","source_handle":"out","target_handle":"in"},{"id":"fetch-detect","source":"fetch","target":"detect","source_handle":"out","target_handle":"in"},{"id":"detect-notify","source":"detect","target":"notify","source_handle":"changed","target_handle":"in"},{"id":"detect-response","source":"detect","target":"response","source_handle":"unchanged","target_handle":"in"},{"id":"notify-response","source":"notify","target":"response","source_handle":"out","target_handle":"in"}]}
+` + "```" + ``,
 		},
 		{
 			Name:        "web-research",

@@ -1,24 +1,36 @@
+/**
+ * The span tree with an inline waterfall. One flat, virtualized list for every
+ * trace size: each row is one CSS grid (name column, then the timing lane),
+ * shared with the time ruler above it, at one fixed height, so the tree cell,
+ * its bar and the ruler ticks line up by construction. Depth is an indent of
+ * SPAN_INDENT per level; connector lines run through the centre of each
+ * ancestor's chevron slot and turn into each child with a rounded elbow.
+ */
+import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { getTraceTree } from '@/server/traces'
-import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { ui, Iconify } from '@everstack/ui'
-import { Route } from '@/routes/observability/traces'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
-import { useState, useRef, useEffect, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react'
-import { flattenSpanTree, countSpanNodes } from '@/utils/trace-tree-flatten'
-import { collectSearchMatches } from '@/utils/trace-search'
+import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { cn } from '@everstack/utils/functions/cn'
-import { useTracesStore } from '@/stores/traces-store'
-import { formatDuration, formatCost, calculatePercentage } from '@/utils/trace-formatters'
+import { getTraceTree } from '@/server/traces'
+import { Route } from '@/routes/observability/traces'
+import { replayMask } from '@/lib/replay-privacy'
+import { canonicalSpanStatus, isSpanError } from '@/utils/span-status'
+import { flattenSpanTree } from '@/utils/trace-tree-flatten'
+import { collectSearchMatches } from '@/utils/trace-search'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
-import { categoryIcons, categoryColors, categoryLabels, categoryChipSolid, getTraceNameBadge } from '@/utils/span-display-helpers'
-import { getProviderAsset } from '@/components/providers/provider-icon'
+import { safeBigIntToNumber } from '@/utils/trace-formatters'
+import { BAR_TONE_CLASS, TONE_CLASS, kindStyle, traceKindStyle, type KindStyle } from '@/utils/trace-kind-style'
+import { getProviderName } from '@/utils/extract-provider-name'
 import { getSpanCostUSD } from '@/utils/span-metrics'
-import { costBadgeCls, statusBadge, statusTint } from './trace-viz'
-import { DollarSign } from 'lucide-react'
+import { categoryLabels } from '@/utils/span-display-helpers'
+import { useTracesStore } from '@/stores/traces-store'
+import { ui } from '@everstack/ui'
+import { ProviderLogo } from './trace-detail-sections'
+import { fmtCost, fmtDuration } from './trace-grid'
+import { DETAIL_GUTTER, RULER_H, SPAN_BAR_H, SPAN_INDENT, SPAN_NAME_COL, SPAN_ROW_H } from './trace-detail-layout'
 
-const { Badge, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
+const { Tooltip } = ui
 
 export interface TraceTreeViewRef {
     expandAll: () => void
@@ -28,621 +40,589 @@ export interface TraceTreeViewRef {
 
 interface TraceTreeViewProps {
     traceId: string
-    hoveredSpanId?: string
-    /** In-trace search query. When non-empty the tree filters to matching spans
-     *  (plus their ancestors for context) and highlights the matches. */
+    /** In-trace search: filters to matching spans plus their ancestors. */
     searchQuery?: string
+    /** Told whenever the tree moves between fully expanded and not. */
+    onAllExpandedChange?: (allExpanded: boolean) => void
 }
 
-// During an active search every node is force-expanded so a matching descendant
-// is never hidden behind a collapsed ancestor: flattening against a map that
-// reports nothing collapsed yields the whole tree, which we then filter to the
-// visible set. Module-level for a stable reference across renders.
+// During a search every node is force-expanded so a match is never hidden
+// behind a collapsed ancestor. Module-level for a stable reference.
 const NO_COLLAPSE: Map<string, boolean> = new Map()
 
-// Tree layout constants
-const INDENT_PER_LEVEL = 24  // pixels per depth level
-const CONNECTOR_OFFSET = 12  // horizontal offset from left edge to vertical line center
-const ROW_HEIGHT = 36        // base row height without metadata
-const ROW_HEIGHT_WITH_META = 56  // row height with metadata
+/** Width of the cost column at the right of each row. */
+const COST_COL = 58 + DETAIL_GUTTER
 
-// Above this many spans, the recursive renderer janks; switch to a virtualized
-// flat list (performance mode: depth indentation instead of connector lines).
-const VIRTUALIZE_THRESHOLD = 200
-const VIRTUAL_ROW_HEIGHT = 40
+/** Tree connector stroke, its elbow radius, and the gap before the chevron/icon. */
+const CONNECTOR = 'bg-[var(--es-edge-strong)]'
+const CONNECTOR_RADIUS = 6
+const CONNECTOR_GAP = 3
+/** Where a 14px chevron's stroke starts and ends inside its 16px slot, so lines meet it. */
+const CHEVRON_INSET = 4
+const CHEVRON_TIP = 3
 
-import type { SpanDisplayConfig } from '@/utils/traces-common'
+/** The name line's height, and the metadata line's under it. */
+const NAME_LINE_H = SPAN_ROW_H - 8
+const META_LINE_H = 16.5
 
-// Render the span's category chip. Provider (model) spans show the real
-// provider/model brand logo (Claude, Cohere, ...) on a neutral chip; every other
-// category gets a full-colour chip with a dark on-hue glyph.
-function getCategoryIcon(displayConfig: SpanDisplayConfig, isRoot = false) {
-    const { category } = displayConfig
-    const baseClasses = "w-5 h-5 rounded flex items-center justify-center flex-shrink-0"
+/** Row height when "Show metadata" adds a second line under the name. */
+const SPAN_ROW_H_META = 46
 
-    if (category === 'provider' && displayConfig.provider) {
-        const asset = getProviderAsset(displayConfig.provider)
-        if (asset.type === 'image') {
-            return (
-                <div className={cn(baseClasses, "bg-white/10 border border-white/10 light:bg-black/10 light:border-black/10")}>
-                    <img
-                        src={asset.value}
-                        alt=""
-                        className={cn("w-3.5 h-3.5 object-contain", asset.light && "brightness-0 invert")}
-                    />
-                </div>
-            )
+const ROW_GRID: CSSProperties = { gridTemplateColumns: `${SPAN_NAME_COL}px minmax(0, 1fr) ${COST_COL}px` }
+
+const toNum = (v: number | bigint | undefined | null) => (v == null ? 0 : typeof v === 'bigint' ? safeBigIntToNumber(v) : v)
+
+function spanStartMs(span: Span): number {
+    const ts = span.timestamp
+    if (!ts) return 0
+    return toNum(ts.seconds) * 1000 + Number(ts.nanos || 0) / 1_000_000
+}
+
+const spanMs = (span: Span) => toNum(span.duration) / 1_000_000
+
+/** Earliest start and latest end over every span in the tree. */
+function traceWindow(root: SpanTreeNode | null | undefined): { start: number; total: number } {
+    let start = Infinity
+    let end = 0
+    const walk = (node: SpanTreeNode) => {
+        if (node.span?.spanId) {
+            const s = spanStartMs(node.span)
+            if (s > 0) {
+                start = Math.min(start, s)
+                end = Math.max(end, s + spanMs(node.span))
+            }
         }
+        for (const child of node.children ?? []) walk(child)
     }
-
-    // Root span with no real semantic category falls through to the muted
-    // `internal` chip — the same boring gray the trace list had. Give it the
-    // colourful, name-hashed identicon badge so the trace's own row in the sheet
-    // matches its badge in the list.
-    if (isRoot && category === 'internal') {
-        const badge = getTraceNameBadge(displayConfig.title)
-        return (
-            <div className={cn(baseClasses, badge.bg, "border", badge.border)}>
-                <Iconify.Icon icon={badge.icon} className={cn("w-3.5 h-3.5", badge.iconColor)} />
-            </div>
-        )
-    }
-
-    const chip = categoryChipSolid[category]
-    return (
-        <div className={cn(baseClasses, chip.bg, "border", chip.border)}>
-            <Iconify.Icon icon={categoryIcons[category]} className={cn("w-3.5 h-3.5", chip.icon)} />
-        </div>
-    )
+    if (root) walk(root)
+    return start === Infinity ? { start: 0, total: 0 } : { start, total: Math.max(0, end - start) }
 }
 
-interface SpanNodeProps {
-    node: SpanTreeNode
-    totalDuration: number | bigint
-    depth: number
-    isLast?: boolean
-    expandedMap: Map<string, boolean>
-    onExpandedChange: (spanId: string, expanded: boolean) => void
-    hoveredSpanId?: string
+/** Round tick step: 1, 2 or 5 times a power of ten, about four per lane. */
+function tickStep(total: number): number {
+    if (total <= 0) return 1
+    const raw = total / 4
+    const pow = 10 ** Math.floor(Math.log10(raw))
+    for (const m of [1, 2, 5, 10]) if (m * pow >= raw) return m * pow
+    return 10 * pow
 }
 
-function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onExpandedChange, hoveredSpanId }: SpanNodeProps) {
-    const navigate = Route.useNavigate()
-    const search = Route.useSearch()
-    const selectedSpanId = search.span as string | undefined
-    const { showMetadata, showDuration } = useTracesStore()
-    const hasChildren = node.children && node.children.length > 0
-    const span = node.span
+function tickLabel(ms: number): string {
+    if (ms === 0) return '0s'
+    if (ms < 1000) return `${Math.round(ms)}ms`
+    const s = ms / 1000
+    return `${Number.isInteger(s) ? s : s.toFixed(1)}s`
+}
 
-    if (!span) return null
-
-    // Get display configuration for this span
-    const displayConfig = useMemo(() => getSpanDisplayConfig(span), [span])
-    const colors = categoryColors[displayConfig.category]
-
-    const spanId = span.spanId || ''
-    const isExpanded = expandedMap.get(spanId) ?? true
-    const handleExpandedChange = (expanded: boolean) => {
-        onExpandedChange(spanId, expanded)
-    }
-
-    const statusBadgeVariant =
-        span.statusCode?.toUpperCase() === 'ERROR'
-            ? 'error'
-            : span.statusCode?.toUpperCase() === 'OK'
-                ? 'success'
-                : 'default'
-
-    const nodeName = span.spanAttributes?.['span.node']
-    const observationType = span.spanAttributes?.['observation.type']
-
-    // Calculate dynamic positions based on constants
-    const lineLeft = (depth - 0.9) * INDENT_PER_LEVEL + CONNECTOR_OFFSET
-    const horizontalLineWidth = INDENT_PER_LEVEL - CONNECTOR_OFFSET + 16 // extends to chevron area
-    const verticalLineTop = showMetadata ? -ROW_HEIGHT_WITH_META + ROW_HEIGHT / 2 : -ROW_HEIGHT / 2
-    const connectorTop = ROW_HEIGHT / 1.9  // center of the row
-
-    return (
-        <div className="relative w-full">
-            {depth > 0 && (
-                <>
-                    {/* Vertical line from parent - extends from previous row to current connector point */}
-                    <div
-                        className="absolute border-l border-brand-main-400"
-                        style={{
-                            left: lineLeft,
-                            top: verticalLineTop,
-                            height: isLast
-                                ? Math.abs(verticalLineTop) + connectorTop  // stop at connector for last child
-                                : `calc(100% + ${Math.abs(verticalLineTop)}px)`, // continue through for non-last
-                        }}
-                    />
-
-                    {/* Horizontal line to node - connects vertical line to chevron */}
-                    <div
-                        className="absolute border-t border-brand-main-400"
-                        style={{
-                            left: lineLeft,
-                            top: connectorTop,
-                            width: horizontalLineWidth,
-                        }}
-                    />
-                </>
-            )}
-
-            <Collapsible open={isExpanded} onOpenChange={handleExpandedChange}>
-                <div
-                    className={cn(
-                        'relative flex w-full border border-transparent items-start justify-start gap-2 py-2 px-2 rounded transition-colors group cursor-pointer',
-                        selectedSpanId === span.spanId ? 'bg-brand-secondary-500/10 border-brand-main-600/30' :
-                            hoveredSpanId === span.spanId ? 'bg-brand-secondary-500/20 border-brand-secondary-500/50 ring-1 ring-brand-secondary-500/30' :
-                                'hover:bg-brand-secondary-500/10 hover:border-brand-main-600/30'
-                    )}
-                    style={{ paddingLeft: `${depth * INDENT_PER_LEVEL + 5}px` }}
-                    onClick={() => {
-                        navigate({
-                            search: (prev) => ({
-                                ...prev,
-                                span: span?.spanId || undefined,
-                            })
-                        })
-                    }}
-                >
-                    {hasChildren ? (
-                        <CollapsibleTrigger asChild>
-                            <div className="flex-shrink-0 mt-0.5 z-10" onClick={(e) => e.stopPropagation()}>
-                                <div className="flex items-center justify-center p-0.5 rounded bg-brand-main-450">
-                                    {isExpanded ? (
-                                        <ChevronDown className="w-3.5 h-3.5 text-brand-main-50 group-hover:text-brand-main-50 transition light:text-black light:group-hover:text-black" />
-                                    ) : (
-                                        <ChevronRight className="w-3.5 h-3.5 text-brand-main-50 group-hover:text-brand-main-50 transition light:text-black light:group-hover:text-black" />
-                                    )}
-                                </div>
-                            </div>
-                        </CollapsibleTrigger>
-                    ) : (
-                        <div className="w-3.5 flex-shrink-0" />
-                    )}
-
-                    {/* Node content */}
-                    <div className="flex-1 flex-col min-w-0 flex items-start justify-start gap-2 overflow-clip">
-                        <div className="flex items-center gap-2 justify-between w-full text-sm text-brand-main-50 truncate font-normal light:text-black">
-                            <div className="flex items-center gap-2">
-                                {getCategoryIcon(displayConfig, depth === 0)}
-                                <span className="truncate text-[13px] leading-5">{displayConfig.title}</span>
-                                {displayConfig.subtitle && (
-                                    <span className="truncate text-[12px] leading-4 text-brand-main-50 light:text-black">{displayConfig.subtitle}</span>
-                                )}
-                            </div>
-                            <div className="flex items-center gap-2 flex-shrink-0">
-                                {/* Cost badge (P0.4) */}
-                                {(() => {
-                                    const costTotal = getSpanCostUSD(span)
-                                    if (costTotal <= 0) return null
-                                    return (
-                                        <Badge className={cn('h-5 gap-0.5 border px-1.5 py-0 text-[11px] font-normal', costBadgeCls)}>
-                                            <DollarSign className="h-2.5 w-2.5" />
-                                            {formatCost(costTotal)}
-                                        </Badge>
-                                    )
-                                })()}
-                                {/* Category badge */}
-                                <Badge className={cn("h-5 px-1.5 py-0 text-[11px] font-normal", colors.bg, colors.text, "border", colors.border)}>
-                                    {categoryLabels[displayConfig.category]}
-                                </Badge>
-                                {showDuration && (
-                                    <div className="flex items-center gap-2 text-[12px] text-brand-main-50 light:text-black">
-                                        <span>{formatDuration(span.duration)}</span>
-                                        <span className="text-brand-main-50 light:text-black">({calculatePercentage(span.duration, totalDuration)})</span>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                        {showMetadata && <div className="flex items-start justify-start gap-2">
-                            {nodeName && (
-                                <Badge className={cn('h-5 border px-1.5 py-0 text-[11px] font-normal', statusBadge('neutral'))}>
-                                    {nodeName}
-                                </Badge>
-                            )}
-                            {observationType && (
-                                <Badge className={cn('h-5 border px-1.5 py-0 text-[11px] font-normal', statusBadge('neutral'))}>
-                                    {observationType}
-                                </Badge>
-                            )}
-                            <Badge variant={statusBadgeVariant} className="h-5 px-1.5 py-0 text-[11px] font-normal">
-                                {span.statusCode}
-                            </Badge>
-                        </div>}
-                    </div>
-
-                </div>
-
-                {/* Children */}
-                {hasChildren && isExpanded && (
-                    <CollapsibleContent>
-                        <div>
-                            {node.children.map((child, idx) => (
-                                <SpanNode
-                                    key={child.span?.spanId || idx}
-                                    node={child}
-                                    totalDuration={totalDuration}
-                                    depth={depth + 1}
-                                    isLast={idx === node.children.length - 1}
-                                    expandedMap={expandedMap}
-                                    onExpandedChange={onExpandedChange}
-                                    hoveredSpanId={hoveredSpanId}
-                                />
-                            ))}
-                        </div>
-                    </CollapsibleContent>
-                )}
-            </Collapsible>
-        </div>
-    )
+function spanKind(span: Span, isRoot: boolean): KindStyle {
+    const { category } = getSpanDisplayConfig(span)
+    if (isRoot && (category === 'internal' || category === 'gateway')) return traceKindStyle(span.spanName)
+    return kindStyle(category)
 }
 
 /**
- * A single flat span row for the virtualized (performance-mode) renderer. No
- * connector lines: depth is shown by indentation so each row is independent and
- * can be windowed. Keeps the same icon/title/badges and click-to-select.
+ * The muted text after a row's title: the model on model calls (unless the
+ * title already says it), else the raw span name when it differs.
  */
-function FlatSpanRow({
+function rowSubtitle(span: Span, title: string): string | undefined {
+    const cfg = getSpanDisplayConfig(span)
+    if (cfg.category === 'provider' && cfg.subtitle && !title.includes(cfg.subtitle)) return cfg.subtitle
+    // The raw name stays in the row tooltip; repeat it only when the title hides it.
+    if (span.spanName && !title.includes(span.spanName)) return span.spanName
+    return cfg.subtitle && !title.includes(cfg.subtitle) ? cfg.subtitle : undefined
+}
+
+/** Own cost plus every descendant's, by span id. */
+function rollUpCosts(root: SpanTreeNode | null | undefined): Map<string, number> {
+    const out = new Map<string, number>()
+    const walk = (node: SpanTreeNode): number => {
+        let total = node.span ? getSpanCostUSD(node.span as Span) : 0
+        for (const child of node.children ?? []) total += walk(child)
+        if (node.span?.spanId) out.set(node.span.spanId, total)
+        return total
+    }
+    if (root) walk(root)
+    return out
+}
+
+// ---- ruler ------------------------------------------------------------------
+
+function Ruler({ total }: { total: number }) {
+    const step = tickStep(total)
+    const ticks: number[] = []
+    for (let t = 0; t <= total * 0.8; t += step) ticks.push(t)
+    return (
+        <div
+            data-slot='span-ruler'
+            className='sticky top-0 z-10 grid items-end border-b border-[var(--es-edge)] bg-[var(--es-sheet-bg)] text-[11px] text-brand-main-450 tabular-nums'
+            style={{ ...ROW_GRID, height: RULER_H }}
+        >
+            <span className='pb-1.5' style={{ paddingLeft: DETAIL_GUTTER }}>
+                Span
+            </span>
+            <div data-slot='span-lane' className='relative h-full'>
+                {total > 0 &&
+                    ticks.map((t) => (
+                        <span
+                            key={t}
+                            className='absolute bottom-1.5'
+                            style={{ left: `${(t / total) * 100}%`, transform: t === 0 ? undefined : 'translateX(-50%)' }}
+                        >
+                            {tickLabel(t)}
+                        </span>
+                    ))}
+                {total > 0 && <span className='absolute right-0 bottom-1.5'>{fmtDuration(total)}</span>}
+            </div>
+            <span className='pb-1.5 text-right' style={{ paddingRight: DETAIL_GUTTER }}>
+                Cost
+            </span>
+        </div>
+    )
+}
+
+// ---- row --------------------------------------------------------------------
+
+const LABEL_GAP = 6
+/** Width of an 11px tabular duration label, slightly generous. */
+const labelPx = (text: string) => text.length * 6.6 + 2
+
+/**
+ * Where a bar's duration fits: after the bar, else before it, else inside a
+ * bar wide enough to hold it, else nowhere. Never over the name column.
+ */
+function labelPlacement(text: string, leftPct: number, widthPct: number, lane: number): 'after' | 'before' | 'inside' | null {
+    // A bar spanning the lane is the whole window; the ruler already says how long.
+    if (lane <= 0 || widthPct >= 96) return null
+    const need = labelPx(text) + LABEL_GAP
+    const start = (leftPct / 100) * lane
+    const bar = (widthPct / 100) * lane
+    if (lane - start - bar >= need) return 'after'
+    if (start >= need) return 'before'
+    if (bar >= need + LABEL_GAP) return 'inside'
+    return null
+}
+
+function SpanRow({
     span,
     depth,
     hasChildren,
     expanded,
     selected,
-    hovered,
+    dim,
+    windowStart,
+    windowTotal,
+    laneWidth,
+    indent,
+    continues,
+    childrenBelow,
+    cost,
+    showDuration,
+    showMetadata,
+    rowHeight,
     onToggle,
-    isMatch = false,
-    dim = false,
+    onSelect,
 }: {
     span: Span
     depth: number
     hasChildren: boolean
     expanded: boolean
     selected: boolean
-    hovered: boolean
+    dim: boolean
+    windowStart: number
+    windowTotal: number
+    /** Measured lane width in px, to place the duration label where it fits. */
+    laneWidth: number
+    /** Step per depth level; SPAN_INDENT unless the tree is too deep to fit. */
+    indent: number
+    /** continues[k]: a later visible row sits at depth k under the same ancestor. */
+    continues: readonly boolean[]
+    /** The next visible row is this span's child. */
+    childrenBelow: boolean
+    /** This span's cost plus its descendants'. */
+    cost: number
+    showDuration: boolean
+    showMetadata: boolean
+    rowHeight: number
     onToggle: () => void
-    /** Highlight this row as a search match. */
-    isMatch?: boolean
-    /** Fade this row (a context ancestor of a match, not itself a match). */
-    dim?: boolean
+    onSelect: () => void
 }) {
-    const navigate = Route.useNavigate()
-    const displayConfig = getSpanDisplayConfig(span)
-    const statusBadgeVariant =
-        span.statusCode?.toUpperCase() === 'ERROR'
-            ? 'error'
-            : span.statusCode?.toUpperCase() === 'OK'
-                ? 'success'
-                : 'default'
+    const failed = isSpanError(span.statusCode)
+    const kind = spanKind(span, depth === 0)
+    const Icon = kind.icon
+    const cfg = getSpanDisplayConfig(span)
+    const title = cfg.title || span.spanName || 'unnamed span'
+    const subtitle = rowSubtitle(span, title)
+    const provider = cfg.category === 'provider' || cfg.category === 'embedding' ? getProviderName(span) : undefined
+    const ms = spanMs(span)
+
+    const left = windowTotal > 0 ? Math.max(0, ((spanStartMs(span) - windowStart) / windowTotal) * 100) : 0
+    const width = windowTotal > 0 ? Math.min(100 - left, (ms / windowTotal) * 100) : 0
+    const label = fmtDuration(ms)
+    const placement = showDuration ? labelPlacement(label, left, width, laneWidth) : null
+    const share = windowTotal > 0 ? `${Math.max(0.1, Math.round((ms / windowTotal) * 1000) / 10)}% of trace` : undefined
+    // The name line's centre: the row's centre, or higher when a metadata line sits under it.
+    const elbowY = showMetadata ? (rowHeight - NAME_LINE_H - META_LINE_H) / 2 + NAME_LINE_H / 2 : rowHeight / 2
+    const nodeName = span.spanAttributes?.['span.node']
+    const observationType = span.spanAttributes?.['observation.type']
 
     return (
         <div
+            role='treeitem'
+            aria-selected={selected}
+            aria-level={depth + 1}
+            aria-expanded={hasChildren ? expanded : undefined}
+            data-span-row
+            data-depth={depth}
+            onClick={onSelect}
             className={cn(
-                'flex w-full items-center gap-2 rounded border border-transparent px-2 py-1.5 text-sm transition-colors cursor-pointer',
+                'relative grid cursor-pointer items-center transition-colors',
                 selected
-                    ? 'bg-brand-secondary-500/10 border-brand-main-600/30'
-                    : isMatch
-                        ? 'bg-brand-secondary-500/15 border-brand-secondary-500/40 ring-1 ring-brand-secondary-500/30'
-                        : hovered
-                            ? 'bg-brand-secondary-500/20 border-brand-secondary-500/50'
-                            : 'hover:bg-brand-secondary-500/10 hover:border-brand-main-600/30',
-                dim && !selected && 'opacity-45',
+                    ? 'bg-white/[0.05] shadow-[inset_2px_0_0_var(--color-brand-main-300)] light:bg-black/[0.04]'
+                    : 'hover:bg-[var(--es-hover)]',
+                dim && !selected && 'opacity-50',
             )}
-            style={{ paddingLeft: `${depth * INDENT_PER_LEVEL + 6}px`, height: VIRTUAL_ROW_HEIGHT }}
-            onClick={() => navigate({ search: (prev) => ({ ...prev, span: span.spanId || undefined }) })}
+            style={{ ...ROW_GRID, height: rowHeight }}
         >
-            {hasChildren ? (
-                <button
-                    type="button"
-                    className="flex-shrink-0 rounded bg-brand-main-450 p-0.5"
-                    onClick={(e) => {
-                        e.stopPropagation()
-                        onToggle()
-                    }}
-                >
-                    {expanded ? (
-                        <ChevronDown className="h-3.5 w-3.5 text-brand-main-50 light:text-black" />
+            {/* Connectors: each ancestor level's line runs through its chevron's
+                centre while that ancestor has more children below; the parent's
+                line turns into this row with a rounded elbow. */}
+            {Array.from({ length: depth }, (_, level) => {
+                const x = DETAIL_GUTTER + level * indent + SPAN_INDENT / 2
+                const below = continues[level + 1]
+                if (level < depth - 1) {
+                    return below ? <span key={level} aria-hidden data-guide className={cn('absolute inset-y-0 w-px', CONNECTOR)} style={{ left: x }} /> : null
+                }
+                // Into the chevron, or the icon when there is none.
+                const end = DETAIL_GUTTER + depth * indent + (hasChildren ? CHEVRON_INSET : SPAN_INDENT + 4 - CONNECTOR_GAP)
+                const reach = Math.max(4, end - x)
+                const radius = Math.min(CONNECTOR_RADIUS, reach)
+                return (
+                    <Fragment key={level}>
+                        <span
+                            aria-hidden
+                            data-elbow
+                            className='absolute border-b border-l border-[var(--es-edge-strong)]'
+                            // With a trunk under it, draw only the corner: the edge colour is
+                            // translucent, so a full-height overlap would show a brighter line.
+                            style={{ left: x, width: reach, top: below ? elbowY - radius : 0, height: below ? radius + 0.5 : elbowY + 0.5, borderBottomLeftRadius: radius }}
+                        />
+                        {/* A sibling follows: the trunk runs the full row, unbroken, and the
+                            elbow peels off it. Starting it at the elbow left a gap where the
+                            corner curves away. */}
+                        {below && <span aria-hidden data-guide className={cn('absolute inset-y-0 w-px', CONNECTOR)} style={{ left: x }} />}
+                    </Fragment>
+                )
+            })}
+            {/* An open parent: its children's line starts at the chevron's tip. */}
+            {childrenBelow && (
+                <span
+                    aria-hidden
+                    data-guide
+                    className={cn('absolute bottom-0 w-px', CONNECTOR)}
+                    style={{ left: DETAIL_GUTTER + depth * indent + SPAN_INDENT / 2, top: elbowY + CHEVRON_TIP }}
+                />
+            )}
+
+            <div
+                data-slot='span-name'
+                className='flex h-full min-w-0 flex-col justify-center overflow-hidden whitespace-nowrap'
+                style={{ paddingLeft: DETAIL_GUTTER + depth * indent }}
+                {...replayMask}
+            >
+                <div className='flex min-w-0 items-center gap-1' style={{ height: NAME_LINE_H }}>
+                    {hasChildren ? (
+                        <button
+                            type='button'
+                            aria-label='Expand or collapse'
+                            data-chevron
+                            onClick={(e) => {
+                                e.stopPropagation()
+                                onToggle()
+                            }}
+                            className='grid h-full shrink-0 place-items-center text-brand-main-450 outline-none hover:text-brand-main-50 focus-visible:text-brand-main-50'
+                            style={{ width: SPAN_INDENT }}
+                        >
+                            {expanded ? <ChevronDown className='size-3.5' /> : <ChevronRight className='size-3.5' />}
+                        </button>
                     ) : (
-                        <ChevronRight className="h-3.5 w-3.5 text-brand-main-50 light:text-black" />
+                        <span aria-hidden className='shrink-0' style={{ width: SPAN_INDENT }} />
                     )}
-                </button>
-            ) : (
-                <div className="w-4 flex-shrink-0" />
-            )}
-            {getCategoryIcon(displayConfig, depth === 0)}
-            <span className="truncate text-[13px] leading-5 text-brand-main-50 light:text-black">{displayConfig.title}</span>
-            {displayConfig.subtitle && (
-                <span className="truncate text-[12px] leading-4 text-brand-main-50 light:text-black">{displayConfig.subtitle}</span>
-            )}
-            <div className="ml-auto flex flex-shrink-0 items-center gap-2">
-                <span className="text-[12px] text-brand-main-50 light:text-black">{formatDuration(span.duration)}</span>
-                <Badge variant={statusBadgeVariant} className="h-5 px-1.5 py-0 text-[11px] font-normal">
-                    {span.statusCode}
-                </Badge>
+                    <span data-icon className={cn('grid size-[18px] shrink-0 place-items-center self-center rounded-[5px]', TONE_CLASS[kind.tone])}>
+                        <Icon className='size-[11px]' strokeWidth={2.2} aria-hidden />
+                    </span>
+                    {provider && <ProviderLogo provider={provider} className='ml-0.5' />}
+                    <Tooltip
+                        content={
+                            <span className='flex flex-col gap-0.5'>
+                                <span className='font-mono text-[11.5px]'>{span.spanName || title}</span>
+                                <span className='text-[11px] opacity-70'>
+                                    {categoryLabels[cfg.category] ?? kind.label} · {label}
+                                    {share ? ` · ${share}` : ''}
+                                </span>
+                            </span>
+                        }
+                    >
+                        <span className='ml-1 flex min-w-0 items-baseline gap-1.5 pr-3 text-[13px]'>
+                            <span className={cn('max-w-full shrink-0 truncate', failed ? 'text-danger' : selected ? 'text-brand-main-50' : 'text-brand-main-200')}>
+                                {title}
+                            </span>
+                            {subtitle && (
+                                <span className='min-w-0 truncate font-mono text-[11.5px] text-brand-main-450'>{subtitle}</span>
+                            )}
+                        </span>
+                    </Tooltip>
+                </div>
+                {showMetadata && (
+                    <div
+                        data-slot='span-meta'
+                        className='min-w-0 truncate pr-3 text-[11px] text-brand-main-450 tabular-nums'
+                        style={{ paddingLeft: SPAN_INDENT + 4 + 18 + 4 }}
+                    >
+                        {categoryLabels[cfg.category] ?? kind.label}
+                        {nodeName && ` · ${nodeName}`}
+                        {observationType && observationType.toLowerCase() !== String(categoryLabels[cfg.category] ?? kind.label).toLowerCase() && ` · ${observationType}`}
+                        {' · '}
+                        <span className={cn(failed && 'text-danger')}>{canonicalSpanStatus(span.statusCode)}</span>
+                        {share && ` · ${share}`}
+                    </div>
+                )}
             </div>
-        </div>
-    )
-}
 
-/** Virtualized flat-list renderer for very large traces. */
-function VirtualizedSpanTree({
-    root,
-    expandedMap,
-    onExpandedChange,
-    hoveredSpanId,
-    totalNodes,
-    searchActive = false,
-    visibleIds,
-    matchIds,
-}: {
-    root: SpanTreeNode
-    expandedMap: Map<string, boolean>
-    onExpandedChange: (spanId: string, expanded: boolean) => void
-    hoveredSpanId?: string
-    totalNodes: number
-    /** When true, render filtered search results instead of the full tree. */
-    searchActive?: boolean
-    /** Spans to show (matches + their ancestors). Only used when searchActive. */
-    visibleIds?: Set<string>
-    /** Spans that actually matched the query (highlighted). */
-    matchIds?: Set<string>
-}) {
-    const search = Route.useSearch()
-    const selectedSpanId = search.span as string | undefined
-    const scrollRef = useRef<HTMLDivElement>(null)
-
-    // During search, flatten the whole tree (force-expanded) then keep only the
-    // visible set, so a match nested under a collapsed ancestor still shows with
-    // its path. Otherwise honour the user's collapse state.
-    const rows = useMemo(() => {
-        const all = flattenSpanTree(root, searchActive ? NO_COLLAPSE : expandedMap)
-        if (searchActive && visibleIds) {
-            return all.filter((r) => visibleIds.has(r.spanId))
-        }
-        return all
-    }, [root, expandedMap, searchActive, visibleIds])
-
-    const virtualizer = useVirtualizer({
-        count: rows.length,
-        getScrollElement: () => scrollRef.current,
-        estimateSize: () => VIRTUAL_ROW_HEIGHT,
-        overscan: 12,
-    })
-
-    const matchCount = matchIds?.size ?? 0
-
-    return (
-        <div className="flex h-full flex-col">
-            <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-brand-main-50 light:text-black">
-                {searchActive ? (
+            <div data-slot='span-lane' className='relative h-full overflow-hidden'>
+                {windowTotal > 0 && (
                     <>
-                        <span className="rounded border border-brand-secondary-500/40 bg-brand-secondary-500/10 px-1.5 py-0.5 text-brand-secondary-300">
-                            Search
-                        </span>
-                        {matchCount.toLocaleString()} match{matchCount === 1 ? '' : 'es'}
-                    </>
-                ) : (
-                    <>
-                        <span className="rounded border border-brand-main-600 bg-brand-main-800/50 px-1.5 py-0.5">
-                            Performance mode
-                        </span>
-                        {totalNodes.toLocaleString()} spans, windowed for speed
+                        <span
+                            data-bar
+                            className={cn('absolute top-1/2 -translate-y-1/2 rounded-[3px]', failed ? 'bg-danger-solid/85' : BAR_TONE_CLASS[kind.tone])}
+                            style={{ left: `${left}%`, width: `max(3px, ${width}%)`, height: SPAN_BAR_H }}
+                        />
+                        {placement && (
+                            <span
+                                data-duration
+                                className={cn(
+                                    'absolute top-1/2 -translate-y-1/2 text-[11px] whitespace-nowrap tabular-nums',
+                                    placement === 'inside' ? 'font-medium text-brand-main-50' : 'text-brand-main-450',
+                                )}
+                                style={
+                                    placement === 'after'
+                                        ? { left: `calc(${left + width}% + ${LABEL_GAP}px)` }
+                                        : placement === 'before'
+                                          ? { right: `calc(${100 - left}% + ${LABEL_GAP}px)` }
+                                          : { right: `calc(${100 - left - width}% + ${LABEL_GAP}px)` }
+                                }
+                            >
+                                {label}
+                            </span>
+                        )}
                     </>
                 )}
             </div>
-            <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
-                <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}>
-                    {virtualizer.getVirtualItems().map((vi) => {
-                        const row = rows[vi.index]
-                        const isMatch = searchActive ? matchIds?.has(row.spanId) ?? false : false
-                        return (
-                            <div
-                                key={row.spanId}
-                                style={{
-                                    position: 'absolute',
-                                    top: 0,
-                                    left: 0,
-                                    width: '100%',
-                                    transform: `translateY(${vi.start}px)`,
-                                }}
-                            >
-                                <FlatSpanRow
-                                    span={row.span as Span}
-                                    depth={row.depth}
-                                    hasChildren={row.hasChildren}
-                                    expanded={searchActive ? true : expandedMap.get(row.spanId) ?? true}
-                                    selected={selectedSpanId === row.spanId}
-                                    hovered={hoveredSpanId === row.spanId}
-                                    onToggle={() =>
-                                        onExpandedChange(row.spanId, !(expandedMap.get(row.spanId) ?? true))
-                                    }
-                                    isMatch={isMatch}
-                                    dim={searchActive && !isMatch}
-                                />
-                            </div>
-                        )
-                    })}
-                </div>
-            </div>
+
+            <span
+                data-slot='span-cost'
+                className={cn('text-right text-[11.5px] tabular-nums', cost > 0 ? 'text-brand-main-300' : 'text-brand-main-500')}
+                style={{ paddingRight: DETAIL_GUTTER }}
+            >
+                {cost > 0 ? fmtCost(cost) : '–'}
+            </span>
         </div>
     )
 }
 
+// ---- tree -------------------------------------------------------------------
+
+/** Room the deepest row keeps for its chevron, icon, provider logo and some of its name. */
+const MIN_NAME_ROOM = SPAN_INDENT + 4 + 18 + 2 + 14 + 4 + 72
+
+/** Full indent until the deepest visible row would run out of name room. */
+function indentFor(maxDepth: number): number {
+    if (maxDepth <= 0) return SPAN_INDENT
+    const fit = Math.floor((SPAN_NAME_COL - DETAIL_GUTTER - MIN_NAME_ROOM) / maxDepth)
+    return Math.max(4, Math.min(SPAN_INDENT, fit))
+}
+
+/**
+ * For each visible row, which depths still have a sibling below it: a later
+ * row at depth k before any row shallower than k. Built from the visible rows,
+ * so collapsed or search-filtered branches end their lines where they should.
+ */
+function connectorRuns(rows: readonly { depth: number }[]): boolean[][] {
+    const out: boolean[][] = new Array(rows.length)
+    const seen: boolean[] = []
+    for (let i = rows.length - 1; i >= 0; i--) {
+        const d = rows[i].depth
+        out[i] = Array.from({ length: d + 1 }, (_, k) => k > 0 && !!seen[k])
+        seen[d] = true
+        seen.length = d + 1
+    }
+    return out
+}
+
+function collectParentIds(node: SpanTreeNode | null | undefined, out: string[] = []): string[] {
+    if (!node) return out
+    if (node.span?.spanId && node.children?.length) out.push(node.span.spanId)
+    for (const child of node.children ?? []) collectParentIds(child, out)
+    return out
+}
+
 export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
-    ({ traceId, hoveredSpanId, searchQuery }, ref) => {
+    ({ traceId, searchQuery, onAllExpandedChange }, ref) => {
+        const navigate = Route.useNavigate()
+        const selectedSpanId = Route.useSearch({ select: (s) => s.span as string | undefined })
+        const scrollRef = useRef<HTMLDivElement | null>(null)
+        const [laneWidth, setLaneWidth] = useState(0)
+        const observerRef = useRef<ResizeObserver | null>(null)
+        // Lane width = scroller width minus the name column and the right gutter.
+        const setScroller = useCallback((el: HTMLDivElement | null) => {
+            scrollRef.current = el
+            observerRef.current?.disconnect()
+            if (!el) return
+            const measure = () => setLaneWidth(Math.max(0, el.clientWidth - SPAN_NAME_COL - COST_COL))
+            measure()
+            observerRef.current = new ResizeObserver(measure)
+            observerRef.current.observe(el)
+        }, [])
+        useEffect(() => () => observerRef.current?.disconnect(), [])
+
+        const { showMetadata, showDuration } = useTracesStore()
+        const rowHeight = showMetadata ? SPAN_ROW_H_META : SPAN_ROW_H
+
         const { data: treeRoot, isLoading, error } = useQuery({
             queryKey: ['trace-tree', traceId],
             queryFn: () => getTraceTree(traceId),
             enabled: !!traceId,
         })
 
-        // Track expanded state for all nodes by spanId
-        const [expandedMap, setExpandedMap] = useState<Map<string, boolean>>(new Map())
-        const treeRef = useRef<SpanTreeNode | null>(null)
+        // Collapsed state by span id; anything not in the map is expanded.
+        const [expandedMap, setExpandedMap] = useState<Map<string, boolean>>(() => new Map())
+        useEffect(() => setExpandedMap(new Map()), [traceId])
 
-        // Build a set of all span IDs in the tree
-        const getAllSpanIds = useCallback((node: SpanTreeNode): string[] => {
-            const ids: string[] = []
-            if (node.span?.spanId) {
-                ids.push(node.span.spanId)
-            }
-            if (node.children) {
-                for (const child of node.children) {
-                    ids.push(...getAllSpanIds(child))
-                }
-            }
-            return ids
-        }, [])
+        const parentIds = useMemo(() => collectParentIds(treeRoot), [treeRoot])
+        const allExpanded = parentIds.every((id) => expandedMap.get(id) !== false)
+        useEffect(() => onAllExpandedChange?.(allExpanded), [allExpanded, onAllExpandedChange])
 
-        // Get only span IDs of nodes that have children
-        const getNodesWithChildren = useCallback((node: SpanTreeNode): string[] => {
-            const ids: string[] = []
-            if (node.children && node.children.length > 0 && node.span?.spanId) {
-                ids.push(node.span.spanId)
-            }
-            if (node.children) {
-                for (const child of node.children) {
-                    ids.push(...getNodesWithChildren(child))
-                }
-            }
-            return ids
-        }, [])
+        useImperativeHandle(
+            ref,
+            () => ({
+                expandAll: () => setExpandedMap(new Map()),
+                collapseAll: () => setExpandedMap(new Map(parentIds.map((id) => [id, false]))),
+                isAllExpanded: () => allExpanded,
+            }),
+            [parentIds, allExpanded],
+        )
 
-        // Initialize all nodes as expanded by default
-        useEffect(() => {
-            if (treeRoot) {
-                treeRef.current = treeRoot
-                const allIds = getAllSpanIds(treeRoot)
-                const newMap = new Map<string, boolean>()
-                allIds.forEach(id => newMap.set(id, true))
-                setExpandedMap(newMap)
-            }
-        }, [treeRoot, getAllSpanIds])
-
-        // Expose expandAll and collapseAll via ref
-        useImperativeHandle(ref, () => ({
-            expandAll: () => {
-                if (treeRef.current) {
-                    const allIds = getAllSpanIds(treeRef.current)
-                    const newMap = new Map<string, boolean>()
-                    allIds.forEach(id => newMap.set(id, true))
-                    setExpandedMap(newMap)
-                }
-            },
-            collapseAll: () => {
-                if (treeRef.current) {
-                    const allIds = getAllSpanIds(treeRef.current)
-                    const newMap = new Map<string, boolean>()
-                    allIds.forEach(id => newMap.set(id, false))
-                    setExpandedMap(newMap)
-                }
-            },
-            isAllExpanded: () => {
-                if (!treeRef.current) return true
-                const nodesWithChildren = getNodesWithChildren(treeRef.current)
-                if (nodesWithChildren.length === 0) return true
-                // Check if all nodes with children are expanded
-                return nodesWithChildren.every(id => expandedMap.get(id) === true)
-            },
-        }), [getAllSpanIds, getNodesWithChildren, expandedMap])
-
-        const handleExpandedChange = useCallback((spanId: string, expanded: boolean) => {
-            setExpandedMap(prev => {
-                const next = new Map(prev)
-                next.set(spanId, expanded)
-                return next
-            })
-        }, [])
-
-        // In-trace search: collect the spans that match the query plus every
-        // ancestor of a match (so the path to each hit stays visible). Recomputed
-        // only when the tree or the query changes.
         const query = (searchQuery ?? '').trim()
         const searchActive = query.length > 0
-        const { matchIds, visibleIds } = useMemo(
-            () => collectSearchMatches(treeRoot, query),
-            [treeRoot, query],
-        )
+        const { matchIds, visibleIds } = useMemo(() => collectSearchMatches(treeRoot, query), [treeRoot, query])
+        const win = useMemo(() => traceWindow(treeRoot), [treeRoot])
+        const costs = useMemo(() => rollUpCosts(treeRoot), [treeRoot])
+
+        const rows = useMemo(() => {
+            const all = flattenSpanTree(treeRoot, searchActive ? NO_COLLAPSE : expandedMap)
+            return searchActive ? all.filter((r) => visibleIds.has(r.spanId)) : all
+        }, [treeRoot, expandedMap, searchActive, visibleIds])
+
+        const indent = useMemo(() => indentFor(rows.reduce((m, r) => Math.max(m, r.depth), 0)), [rows])
+        const continues = useMemo(() => connectorRuns(rows), [rows])
+
+        const virtualizer = useVirtualizer({
+            count: rows.length,
+            getScrollElement: () => scrollRef.current,
+            estimateSize: () => rowHeight,
+            overscan: 16,
+            scrollMargin: RULER_H,
+            // The ruler is sticky: keep scrolled-to rows below it.
+            scrollPaddingStart: RULER_H,
+        })
+
+        // Row height changes with "Show metadata": re-measure every row.
+        useEffect(() => {
+            virtualizer.measure()
+            // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, [rowHeight])
+
+        // Keep the selected span in view when it changes from elsewhere
+        // (the graph, a tool-call link, a deep link).
+        const selectedIndex = selectedSpanId ? rows.findIndex((r) => r.spanId === selectedSpanId) : -1
+        useEffect(() => {
+            if (selectedIndex >= 0) virtualizer.scrollToIndex(selectedIndex, { align: 'auto' })
+            // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, [selectedIndex])
 
         if (isLoading) {
             return (
-                <div className="flex items-center justify-center h-64">
-                    <Loader2 className="size-6 animate-spin text-brand-main-50 light:text-black" />
+                <div className='flex h-64 items-center justify-center'>
+                    <Loader2 className='size-5 animate-spin text-brand-main-400' />
                 </div>
             )
         }
-
         if (error) {
             return (
-                <div className={cn('flex items-center justify-center h-64', statusTint.error.text)}>
-                    Error loading trace tree: {error instanceof Error ? error.message : 'Unknown error'}
+                <div className='flex h-64 items-center justify-center px-6 text-center text-[13px] text-danger'>
+                    Couldn’t load the span tree. {error instanceof Error ? error.message : ''}
                 </div>
             )
         }
-
-        if (!treeRoot || !treeRoot.span) {
+        if (!treeRoot || rows.length === 0) {
             return (
-                <div className="flex items-center justify-center h-64 text-brand-main-50 light:text-black">
-                    No trace data found
+                <div className='flex h-64 flex-col items-center justify-center gap-1 px-6 text-center text-[13px] text-brand-main-400'>
+                    {searchActive ? (
+                        <>
+                            <span>No spans match this search</span>
+                            <span className='text-xs text-brand-main-450'>Searches span name, type, status and attributes.</span>
+                        </>
+                    ) : (
+                        'No spans in this trace'
+                    )}
                 </div>
-            )
-        }
-
-        // Get total duration from root span
-        const totalDuration = treeRoot.span.duration
-        const totalNodes = countSpanNodes(treeRoot)
-
-        // Active search: render filtered, force-expanded results through the flat
-        // (virtualized) path so it stays fast even on very large traces.
-        if (searchActive) {
-            if (matchIds.size === 0) {
-                return (
-                    <div className="flex h-64 flex-col items-center justify-center gap-1 px-4 text-center text-sm text-brand-main-50 light:text-black">
-                        <span>No spans match &ldquo;{query}&rdquo;</span>
-                        <span className="text-xs text-brand-main-50 light:text-black">Searches span name, type, status, and I/O.</span>
-                    </div>
-                )
-            }
-            return (
-                <VirtualizedSpanTree
-                    root={treeRoot}
-                    expandedMap={expandedMap}
-                    onExpandedChange={handleExpandedChange}
-                    hoveredSpanId={hoveredSpanId}
-                    totalNodes={totalNodes}
-                    searchActive
-                    visibleIds={visibleIds}
-                    matchIds={matchIds}
-                />
-            )
-        }
-
-        if (totalNodes > VIRTUALIZE_THRESHOLD) {
-            return (
-                <VirtualizedSpanTree
-                    root={treeRoot}
-                    expandedMap={expandedMap}
-                    onExpandedChange={handleExpandedChange}
-                    hoveredSpanId={hoveredSpanId}
-                    totalNodes={totalNodes}
-                />
             )
         }
 
         return (
-            <div className="py-2">
-                <SpanNode
-                    node={treeRoot}
-                    totalDuration={totalDuration}
-                    depth={0}
-                    expandedMap={expandedMap}
-                    onExpandedChange={handleExpandedChange}
-                    hoveredSpanId={hoveredSpanId}
-                />
+            <div ref={setScroller} className='min-h-0 flex-1 overflow-auto scrollbar-macos' role='tree' aria-label='Spans' data-indent={indent}>
+                <Ruler total={win.total} />
+                <div className='relative w-full' style={{ height: virtualizer.getTotalSize() }}>
+                    {virtualizer.getVirtualItems().map((item) => {
+                        const row = rows[item.index]
+                        const expanded = searchActive || expandedMap.get(row.spanId) !== false
+                        return (
+                            <div
+                                key={row.spanId}
+                                className='absolute inset-x-0 top-0'
+                                style={{ transform: `translateY(${item.start - RULER_H}px)` }}
+                            >
+                                <SpanRow
+                                    span={row.span as Span}
+                                    depth={row.depth}
+                                    hasChildren={row.hasChildren}
+                                    expanded={expanded}
+                                    selected={selectedSpanId === row.spanId}
+                                    dim={searchActive && !matchIds.has(row.spanId)}
+                                    windowStart={win.start}
+                                    windowTotal={win.total}
+                                    laneWidth={laneWidth}
+                                    indent={indent}
+                                    continues={continues[item.index] ?? []}
+                                    childrenBelow={(rows[item.index + 1]?.depth ?? -1) > row.depth}
+                                    cost={costs.get(row.spanId) ?? 0}
+                                    showDuration={showDuration}
+                                    showMetadata={showMetadata}
+                                    rowHeight={rowHeight}
+                                    onToggle={() =>
+                                        setExpandedMap((prev) => {
+                                            const next = new Map(prev)
+                                            next.set(row.spanId, prev.get(row.spanId) === false)
+                                            return next
+                                        })
+                                    }
+                                    onSelect={() => navigate({ search: (prev) => ({ ...prev, span: row.spanId }) })}
+                                />
+                            </div>
+                        )
+                    })}
+                </div>
             </div>
         )
-    }
+    },
 )
+TraceTreeView.displayName = 'TraceTreeView'

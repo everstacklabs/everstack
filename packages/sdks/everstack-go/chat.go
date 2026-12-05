@@ -21,7 +21,7 @@ type CompletionsResource struct {
 // Create creates a chat completion.
 func (r *CompletionsResource) Create(ctx context.Context, params *ChatCompletionParams) (*ChatCompletionResponse, error) {
 	var resp ChatCompletionResponse
-	err := r.t.Request(ctx, "POST", "/v1/chat/completions", params, nil, &resp)
+	err := r.t.Request(ctx, "POST", "/openai/v1/chat/completions", params, nil, &resp)
 	if err != nil {
 		return nil, err
 	}
@@ -31,5 +31,5 @@ func (r *CompletionsResource) Create(ctx context.Context, params *ChatCompletion
 // CreateStream creates a streaming chat completion.
 func (r *CompletionsResource) CreateStream(ctx context.Context, params *ChatCompletionParams) (*Stream[ChatCompletionChunk], error) {
 	params.Stream = true
-	return newStream[ChatCompletionChunk](ctx, r.t, "POST", "/v1/chat/completions", params)
+	return newStream[ChatCompletionChunk](ctx, r.t, "POST", "/openai/v1/chat/completions", params, chatStream)
 }

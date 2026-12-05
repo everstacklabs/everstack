@@ -48,7 +48,7 @@ const (
 	RuntimeConfigService
 	// ToolLoopEnabled stores whether the tool loop feature is enabled.
 	ToolLoopEnabled
-	// IsolationAvailable stores whether Docker isolation backend is available for isolated functions.
+	// IsolationAvailable stores live isolated-functions availability state.
 	IsolationAvailable
 	// APIKeyHashSecretKey stores a per-tenant HMAC secret for API key hashing.
 	APIKeyHashSecretKey

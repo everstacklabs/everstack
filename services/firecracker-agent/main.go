@@ -62,6 +62,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"github.com/prometheus/client_golang/prometheus"
@@ -251,13 +252,18 @@ func runPreflight(
 	gate *readyGate,
 ) {
 	backoff := preflightInitialBackoff
+	var backend *firecracker.FirecrackerBackend
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		results, err := firecracker.Preflight(cfg)
 		if err == nil {
-			break
+			backend, err = firecracker.NewRecovered(ctx, cfg)
+			if err == nil {
+				break
+			}
+			log.Printf("firecracker-agent: backend initialization failed: %v", err)
 		}
 		for _, r := range results {
 			if !r.OK {
@@ -278,33 +284,22 @@ func runPreflight(
 		}
 	}
 
-	backend, err := firecracker.New(cfg)
-	if err != nil {
-		// Should be impossible — Preflight already ran the same
-		// validators. Still: don't crash the agent. Stay NOT_SERVING
-		// and let the re-check loop try again on the next tick.
-		log.Printf("firecracker-agent: preflight passed but backend init failed: %v", err)
-		return
-	}
-
-	// Re-attach to Firecracker processes that remain after an agent restart.
-	// With hostPID=true, VMs can outlive the agent process while b.vms remains
-	// in memory. Recover reads <workdir>/<id>/state.json and rebuilds b.vms
-	// before the gRPC server accepts requests. Recovery is best-effort: failures
-	// are logged and the agent continues serving the VMs it can track.
-	recoverCtx, recoverCancel := context.WithTimeout(ctx, 30*time.Second)
-	if err := backend.Recover(recoverCtx); err != nil {
-		log.Printf("firecracker-agent: recovery scan failed: %v", err)
-	}
-	recoverCancel()
-
 	// Reap function-environment VMs that Recover re-attached to. They are
 	// ephemeral and their in-memory registry starts empty on restart, so
 	// a survivor would be tracked (reaper-safe) yet unmanaged and leak
 	// against the node VM cap. Runs before serving so a fresh invocation
 	// cold-starts a clean env.
 	sweepCtx, sweepCancel := context.WithTimeout(ctx, 60*time.Second)
-	SweepRecoveredFunctionEnvs(sweepCtx, backend)
+	sweepManager := envmanager.New(backend, envmanager.Options{
+		Image:        "base",
+		IDPrefix:     envmanager.DefaultIDPrefix,
+		IdleLifetime: 10 * time.Minute,
+		GuestWorkDir: "/tmp/function",
+	})
+	if err := sweepManager.Sweep(sweepCtx, 0); err != nil {
+		log.Printf("firecracker-agent: function env startup sweep failed: %v", err)
+	}
+	sweepManager.Stop()
 	sweepCancel()
 
 	agentServer.SetBackend(backend)
@@ -313,7 +308,12 @@ func runPreflight(
 	// by the same tracked-VM path sandboxes use. Reuses the node's
 	// Firecracker guest workdir and DNS config; envs idle-reap after the
 	// lifetime window. Stopped on ctx.Done alongside the reapers below.
-	funcEnvs := NewFunctionEnvManager(backend, defaultGuestWorkDir, nil, 0)
+	funcEnvs := envmanager.New(backend, envmanager.Options{
+		Image:        "base",
+		IDPrefix:     envmanager.DefaultIDPrefix,
+		IdleLifetime: 10 * time.Minute,
+		GuestWorkDir: "/tmp/function",
+	})
 	agentServer.SetFunctionEnvManager(funcEnvs)
 	go func() {
 		<-ctx.Done()

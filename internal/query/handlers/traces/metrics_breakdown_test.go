@@ -1,57 +1,46 @@
 package traces
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
 
-func TestBreakdownOtelDimension(t *testing.T) {
-	cases := []struct {
-		groupBy   string
-		wantOK    bool
-		wantInExp string // substring the returned expression must contain
-	}{
-		{"trace_name", true, "SpanName"},
-		{"session", true, "trace.session_id"},
-		{"user", true, "trace.user_id"},
-		{"model", false, ""},
-		{"provider", false, ""},
-		{"", false, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.groupBy, func(t *testing.T) {
-			expr, ok := breakdownOtelDimension(tc.groupBy)
-			if ok != tc.wantOK {
-				t.Fatalf("breakdownOtelDimension(%q) ok = %v, want %v", tc.groupBy, ok, tc.wantOK)
-			}
-			if tc.wantOK && !strings.Contains(expr, tc.wantInExp) {
-				t.Fatalf("breakdownOtelDimension(%q) = %q, want it to contain %q", tc.groupBy, expr, tc.wantInExp)
-			}
-			if !tc.wantOK && expr != "" {
-				t.Fatalf("breakdownOtelDimension(%q) = %q, want empty for non-otel dimension", tc.groupBy, expr)
-			}
-		})
-	}
-}
-
 func TestMetricsBreakdownQuery_ValidateGroupBy(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	base := func(groupBy string) *MetricsBreakdownQuery {
+	base := func(metric, groupBy string) *MetricsBreakdownQuery {
 		return &MetricsBreakdownQuery{
 			StartTime: now.Add(-time.Hour),
 			EndTime:   now,
-			Metric:    "cost",
+			Metric:    metric,
 			GroupBy:   groupBy,
 			Limit:     5,
 		}
 	}
-	for _, groupBy := range []string{"model", "provider", "environment", "trace_name", "session", "user"} {
-		if err := base(groupBy).Validate(); err != nil {
-			t.Fatalf("group_by %q should be valid, got %v", groupBy, err)
+	for _, groupBy := range []string{"model", "provider", "environment", "trace_name", "kind", "session", "user", "provider_api_key_id"} {
+		if err := base("cost", groupBy).Validate(); err != nil {
+			t.Fatalf("group_by %q should be valid for a request metric, got %v", groupBy, err)
 		}
 	}
-	if err := base("prompt_version").Validate(); err == nil {
+	for _, groupBy := range []string{"model", "provider", "error_type", "status_code"} {
+		if err := base("llm_error_count", groupBy).Validate(); err != nil {
+			t.Fatalf("group_by %q should be valid for an LLM-call metric, got %v", groupBy, err)
+		}
+	}
+	// A dimension belongs to a population: a trace has no single error type,
+	// and a generation span has no session.
+	if err := base("cost", "error_type").Validate(); err == nil {
+		t.Fatal("request metric grouped by error_type should be rejected")
+	}
+	if err := base("llm_call_count", "session").Validate(); err == nil {
+		t.Fatal("LLM-call metric grouped by session should be rejected")
+	}
+	if err := base("cost", "prompt_version").Validate(); err == nil {
 		t.Fatal("group_by prompt_version should be rejected (no prompt-version span attribute yet)")
+	}
+	if err := base("cost", "").Validate(); err == nil {
+		t.Fatal("a breakdown without group_by should be rejected")
+	}
+	if err := base("made_up", "model").Validate(); err == nil {
+		t.Fatal("unknown metric should be rejected")
 	}
 }

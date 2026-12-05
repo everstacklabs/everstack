@@ -91,6 +91,28 @@ func (m *MetricsDashboard) validate(all bool) error {
 
 	// no validation rules for TtftP95Ms
 
+	// no validation rules for TotalLlmCalls
+
+	// no validation rules for TotalLlmErrors
+
+	// no validation rules for LlmErrorRate
+
+	// no validation rules for LlmP50LatencyMs
+
+	// no validation rules for LlmP95LatencyMs
+
+	// no validation rules for TtftSamples
+
+	// no validation rules for OutputTokensPerSec
+
+	// no validation rules for TotalCachedTokens
+
+	// no validation rules for TotalReasoningTokens
+
+	// no validation rules for ActiveUsers
+
+	// no validation rules for ActiveSessions
+
 	if len(errors) > 0 {
 		return MetricsDashboardMultiError(errors)
 	}
@@ -208,6 +230,22 @@ func (m *MetricsDeltas) validate(all bool) error {
 	// no validation rules for TtftP50
 
 	// no validation rules for TtftP95
+
+	// no validation rules for P50Latency
+
+	// no validation rules for P99Latency
+
+	// no validation rules for LlmCalls
+
+	// no validation rules for LlmErrorRate
+
+	// no validation rules for LlmP95Latency
+
+	// no validation rules for OutputTokensPerSec
+
+	// no validation rules for ActiveUsers
+
+	// no validation rules for AgentTurns
 
 	if len(errors) > 0 {
 		return MetricsDeltasMultiError(errors)
@@ -1444,6 +1482,8 @@ func (m *GetMetricsTimeSeriesRequest) validate(all bool) error {
 
 	// no validation rules for Compare
 
+	// no validation rules for Limit
+
 	if len(errors) > 0 {
 		return GetMetricsTimeSeriesRequestMultiError(errors)
 	}
@@ -1614,6 +1654,10 @@ func (m *GetMetricsTimeSeriesResponse) validate(all bool) error {
 		}
 
 	}
+
+	// no validation rules for Granularity
+
+	// no validation rules for ZeroFilled
 
 	if len(errors) > 0 {
 		return GetMetricsTimeSeriesResponseMultiError(errors)
@@ -2082,6 +2126,393 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = GetMetricsBreakdownResponseValidationError{}
+
+// Validate checks the field values on GetMetricsTableRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *GetMetricsTableRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetMetricsTableRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// GetMetricsTableRequestMultiError, or nil if none found.
+func (m *GetMetricsTableRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetMetricsTableRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetFilter()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, GetMetricsTableRequestValidationError{
+					field:  "Filter",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, GetMetricsTableRequestValidationError{
+					field:  "Filter",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetFilter()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return GetMetricsTableRequestValidationError{
+				field:  "Filter",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for GroupBy
+
+	// no validation rules for SortBy
+
+	// no validation rules for Ascending
+
+	// no validation rules for Limit
+
+	// no validation rules for Compare
+
+	if len(errors) > 0 {
+		return GetMetricsTableRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetMetricsTableRequestMultiError is an error wrapping multiple validation
+// errors returned by GetMetricsTableRequest.ValidateAll() if the designated
+// constraints aren't met.
+type GetMetricsTableRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetMetricsTableRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetMetricsTableRequestMultiError) AllErrors() []error { return m }
+
+// GetMetricsTableRequestValidationError is the validation error returned by
+// GetMetricsTableRequest.Validate if the designated constraints aren't met.
+type GetMetricsTableRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetMetricsTableRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetMetricsTableRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetMetricsTableRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetMetricsTableRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetMetricsTableRequestValidationError) ErrorName() string {
+	return "GetMetricsTableRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetMetricsTableRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetMetricsTableRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetMetricsTableRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetMetricsTableRequestValidationError{}
+
+// Validate checks the field values on MetricsTableRow with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *MetricsTableRow) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on MetricsTableRow with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// MetricsTableRowMultiError, or nil if none found.
+func (m *MetricsTableRow) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *MetricsTableRow) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Key
+
+	// no validation rules for Values
+
+	// no validation rules for PreviousValues
+
+	// no validation rules for Provider
+
+	if len(errors) > 0 {
+		return MetricsTableRowMultiError(errors)
+	}
+
+	return nil
+}
+
+// MetricsTableRowMultiError is an error wrapping multiple validation errors
+// returned by MetricsTableRow.ValidateAll() if the designated constraints
+// aren't met.
+type MetricsTableRowMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m MetricsTableRowMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m MetricsTableRowMultiError) AllErrors() []error { return m }
+
+// MetricsTableRowValidationError is the validation error returned by
+// MetricsTableRow.Validate if the designated constraints aren't met.
+type MetricsTableRowValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e MetricsTableRowValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e MetricsTableRowValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e MetricsTableRowValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e MetricsTableRowValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e MetricsTableRowValidationError) ErrorName() string { return "MetricsTableRowValidationError" }
+
+// Error satisfies the builtin error interface
+func (e MetricsTableRowValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sMetricsTableRow.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = MetricsTableRowValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = MetricsTableRowValidationError{}
+
+// Validate checks the field values on GetMetricsTableResponse with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *GetMetricsTableResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetMetricsTableResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// GetMetricsTableResponseMultiError, or nil if none found.
+func (m *GetMetricsTableResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetMetricsTableResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetRows() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, GetMetricsTableResponseValidationError{
+						field:  fmt.Sprintf("Rows[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, GetMetricsTableResponseValidationError{
+						field:  fmt.Sprintf("Rows[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return GetMetricsTableResponseValidationError{
+					field:  fmt.Sprintf("Rows[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for TotalGroups
+
+	if len(errors) > 0 {
+		return GetMetricsTableResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetMetricsTableResponseMultiError is an error wrapping multiple validation
+// errors returned by GetMetricsTableResponse.ValidateAll() if the designated
+// constraints aren't met.
+type GetMetricsTableResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetMetricsTableResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetMetricsTableResponseMultiError) AllErrors() []error { return m }
+
+// GetMetricsTableResponseValidationError is the validation error returned by
+// GetMetricsTableResponse.Validate if the designated constraints aren't met.
+type GetMetricsTableResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetMetricsTableResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetMetricsTableResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetMetricsTableResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetMetricsTableResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetMetricsTableResponseValidationError) ErrorName() string {
+	return "GetMetricsTableResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetMetricsTableResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetMetricsTableResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetMetricsTableResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetMetricsTableResponseValidationError{}
 
 // Validate checks the field values on ListTraceSessionsRequest with the rules
 // defined in the proto definition for this message. If any rules are
@@ -3152,6 +3583,18 @@ func (m *OutcomeDashboard) validate(all bool) error {
 	// no validation rules for TotalEvaluations
 
 	// no validation rules for UniqueSessions
+
+	// no validation rules for TaskCompletionSamples
+
+	// no validation rules for ToolSuccessSamples
+
+	// no validation rules for PolicyComplianceSamples
+
+	// no validation rules for LoopHealthSamples
+
+	// no validation rules for IterationEfficiencySamples
+
+	// no validation rules for SandboxSuccessSamples
 
 	if len(errors) > 0 {
 		return OutcomeDashboardMultiError(errors)
@@ -4369,3 +4812,1705 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = GetOutcomeTimeSeriesResponseValidationError{}
+
+// Validate checks the field values on DashboardWidget with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *DashboardWidget) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DashboardWidget with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// DashboardWidgetMultiError, or nil if none found.
+func (m *DashboardWidget) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DashboardWidget) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	// no validation rules for Title
+
+	// no validation rules for Viz
+
+	// no validation rules for Size
+
+	// no validation rules for GroupBy
+
+	// no validation rules for Limit
+
+	// no validation rules for Compare
+
+	// no validation rules for Large
+
+	// no validation rules for Drill
+
+	// no validation rules for SortBy
+
+	if len(errors) > 0 {
+		return DashboardWidgetMultiError(errors)
+	}
+
+	return nil
+}
+
+// DashboardWidgetMultiError is an error wrapping multiple validation errors
+// returned by DashboardWidget.ValidateAll() if the designated constraints
+// aren't met.
+type DashboardWidgetMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DashboardWidgetMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DashboardWidgetMultiError) AllErrors() []error { return m }
+
+// DashboardWidgetValidationError is the validation error returned by
+// DashboardWidget.Validate if the designated constraints aren't met.
+type DashboardWidgetValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DashboardWidgetValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DashboardWidgetValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DashboardWidgetValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DashboardWidgetValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DashboardWidgetValidationError) ErrorName() string { return "DashboardWidgetValidationError" }
+
+// Error satisfies the builtin error interface
+func (e DashboardWidgetValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDashboardWidget.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DashboardWidgetValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DashboardWidgetValidationError{}
+
+// Validate checks the field values on CustomDashboard with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *CustomDashboard) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on CustomDashboard with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// CustomDashboardMultiError, or nil if none found.
+func (m *CustomDashboard) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *CustomDashboard) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	// no validation rules for Name
+
+	// no validation rules for Description
+
+	for idx, item := range m.GetWidgets() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, CustomDashboardValidationError{
+						field:  fmt.Sprintf("Widgets[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, CustomDashboardValidationError{
+						field:  fmt.Sprintf("Widgets[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return CustomDashboardValidationError{
+					field:  fmt.Sprintf("Widgets[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for Shared
+
+	// no validation rules for CreatedBy
+
+	if all {
+		switch v := interface{}(m.GetCreatedAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, CustomDashboardValidationError{
+					field:  "CreatedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, CustomDashboardValidationError{
+					field:  "CreatedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetCreatedAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return CustomDashboardValidationError{
+				field:  "CreatedAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetUpdatedAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, CustomDashboardValidationError{
+					field:  "UpdatedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, CustomDashboardValidationError{
+					field:  "UpdatedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetUpdatedAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return CustomDashboardValidationError{
+				field:  "UpdatedAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for CanEdit
+
+	// no validation rules for LayoutVersion
+
+	// no validation rules for CanDelete
+
+	if len(errors) > 0 {
+		return CustomDashboardMultiError(errors)
+	}
+
+	return nil
+}
+
+// CustomDashboardMultiError is an error wrapping multiple validation errors
+// returned by CustomDashboard.ValidateAll() if the designated constraints
+// aren't met.
+type CustomDashboardMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m CustomDashboardMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m CustomDashboardMultiError) AllErrors() []error { return m }
+
+// CustomDashboardValidationError is the validation error returned by
+// CustomDashboard.Validate if the designated constraints aren't met.
+type CustomDashboardValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e CustomDashboardValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e CustomDashboardValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e CustomDashboardValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e CustomDashboardValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e CustomDashboardValidationError) ErrorName() string { return "CustomDashboardValidationError" }
+
+// Error satisfies the builtin error interface
+func (e CustomDashboardValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sCustomDashboard.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = CustomDashboardValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = CustomDashboardValidationError{}
+
+// Validate checks the field values on ListCustomDashboardsRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListCustomDashboardsRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListCustomDashboardsRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListCustomDashboardsRequestMultiError, or nil if none found.
+func (m *ListCustomDashboardsRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListCustomDashboardsRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return ListCustomDashboardsRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListCustomDashboardsRequestMultiError is an error wrapping multiple
+// validation errors returned by ListCustomDashboardsRequest.ValidateAll() if
+// the designated constraints aren't met.
+type ListCustomDashboardsRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListCustomDashboardsRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListCustomDashboardsRequestMultiError) AllErrors() []error { return m }
+
+// ListCustomDashboardsRequestValidationError is the validation error returned
+// by ListCustomDashboardsRequest.Validate if the designated constraints
+// aren't met.
+type ListCustomDashboardsRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListCustomDashboardsRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListCustomDashboardsRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListCustomDashboardsRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListCustomDashboardsRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListCustomDashboardsRequestValidationError) ErrorName() string {
+	return "ListCustomDashboardsRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListCustomDashboardsRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListCustomDashboardsRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListCustomDashboardsRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListCustomDashboardsRequestValidationError{}
+
+// Validate checks the field values on ListCustomDashboardsResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListCustomDashboardsResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListCustomDashboardsResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListCustomDashboardsResponseMultiError, or nil if none found.
+func (m *ListCustomDashboardsResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListCustomDashboardsResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetDashboards() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, ListCustomDashboardsResponseValidationError{
+						field:  fmt.Sprintf("Dashboards[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, ListCustomDashboardsResponseValidationError{
+						field:  fmt.Sprintf("Dashboards[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return ListCustomDashboardsResponseValidationError{
+					field:  fmt.Sprintf("Dashboards[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for CanCreate
+
+	if len(errors) > 0 {
+		return ListCustomDashboardsResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListCustomDashboardsResponseMultiError is an error wrapping multiple
+// validation errors returned by ListCustomDashboardsResponse.ValidateAll() if
+// the designated constraints aren't met.
+type ListCustomDashboardsResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListCustomDashboardsResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListCustomDashboardsResponseMultiError) AllErrors() []error { return m }
+
+// ListCustomDashboardsResponseValidationError is the validation error returned
+// by ListCustomDashboardsResponse.Validate if the designated constraints
+// aren't met.
+type ListCustomDashboardsResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListCustomDashboardsResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListCustomDashboardsResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListCustomDashboardsResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListCustomDashboardsResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListCustomDashboardsResponseValidationError) ErrorName() string {
+	return "ListCustomDashboardsResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListCustomDashboardsResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListCustomDashboardsResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListCustomDashboardsResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListCustomDashboardsResponseValidationError{}
+
+// Validate checks the field values on GetCustomDashboardRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *GetCustomDashboardRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetCustomDashboardRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// GetCustomDashboardRequestMultiError, or nil if none found.
+func (m *GetCustomDashboardRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetCustomDashboardRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	if len(errors) > 0 {
+		return GetCustomDashboardRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetCustomDashboardRequestMultiError is an error wrapping multiple validation
+// errors returned by GetCustomDashboardRequest.ValidateAll() if the
+// designated constraints aren't met.
+type GetCustomDashboardRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetCustomDashboardRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetCustomDashboardRequestMultiError) AllErrors() []error { return m }
+
+// GetCustomDashboardRequestValidationError is the validation error returned by
+// GetCustomDashboardRequest.Validate if the designated constraints aren't met.
+type GetCustomDashboardRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetCustomDashboardRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetCustomDashboardRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetCustomDashboardRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetCustomDashboardRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetCustomDashboardRequestValidationError) ErrorName() string {
+	return "GetCustomDashboardRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetCustomDashboardRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetCustomDashboardRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetCustomDashboardRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetCustomDashboardRequestValidationError{}
+
+// Validate checks the field values on GetCustomDashboardResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *GetCustomDashboardResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetCustomDashboardResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// GetCustomDashboardResponseMultiError, or nil if none found.
+func (m *GetCustomDashboardResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetCustomDashboardResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetDashboard()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, GetCustomDashboardResponseValidationError{
+					field:  "Dashboard",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, GetCustomDashboardResponseValidationError{
+					field:  "Dashboard",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetDashboard()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return GetCustomDashboardResponseValidationError{
+				field:  "Dashboard",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return GetCustomDashboardResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetCustomDashboardResponseMultiError is an error wrapping multiple
+// validation errors returned by GetCustomDashboardResponse.ValidateAll() if
+// the designated constraints aren't met.
+type GetCustomDashboardResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetCustomDashboardResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetCustomDashboardResponseMultiError) AllErrors() []error { return m }
+
+// GetCustomDashboardResponseValidationError is the validation error returned
+// by GetCustomDashboardResponse.Validate if the designated constraints aren't met.
+type GetCustomDashboardResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetCustomDashboardResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetCustomDashboardResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetCustomDashboardResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetCustomDashboardResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetCustomDashboardResponseValidationError) ErrorName() string {
+	return "GetCustomDashboardResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetCustomDashboardResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetCustomDashboardResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetCustomDashboardResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetCustomDashboardResponseValidationError{}
+
+// Validate checks the field values on CreateCustomDashboardRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *CreateCustomDashboardRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on CreateCustomDashboardRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// CreateCustomDashboardRequestMultiError, or nil if none found.
+func (m *CreateCustomDashboardRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *CreateCustomDashboardRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Name
+
+	// no validation rules for Description
+
+	for idx, item := range m.GetWidgets() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, CreateCustomDashboardRequestValidationError{
+						field:  fmt.Sprintf("Widgets[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, CreateCustomDashboardRequestValidationError{
+						field:  fmt.Sprintf("Widgets[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return CreateCustomDashboardRequestValidationError{
+					field:  fmt.Sprintf("Widgets[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for Shared
+
+	if len(errors) > 0 {
+		return CreateCustomDashboardRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// CreateCustomDashboardRequestMultiError is an error wrapping multiple
+// validation errors returned by CreateCustomDashboardRequest.ValidateAll() if
+// the designated constraints aren't met.
+type CreateCustomDashboardRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m CreateCustomDashboardRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m CreateCustomDashboardRequestMultiError) AllErrors() []error { return m }
+
+// CreateCustomDashboardRequestValidationError is the validation error returned
+// by CreateCustomDashboardRequest.Validate if the designated constraints
+// aren't met.
+type CreateCustomDashboardRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e CreateCustomDashboardRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e CreateCustomDashboardRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e CreateCustomDashboardRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e CreateCustomDashboardRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e CreateCustomDashboardRequestValidationError) ErrorName() string {
+	return "CreateCustomDashboardRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e CreateCustomDashboardRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sCreateCustomDashboardRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = CreateCustomDashboardRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = CreateCustomDashboardRequestValidationError{}
+
+// Validate checks the field values on CreateCustomDashboardResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *CreateCustomDashboardResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on CreateCustomDashboardResponse with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// CreateCustomDashboardResponseMultiError, or nil if none found.
+func (m *CreateCustomDashboardResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *CreateCustomDashboardResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetDashboard()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, CreateCustomDashboardResponseValidationError{
+					field:  "Dashboard",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, CreateCustomDashboardResponseValidationError{
+					field:  "Dashboard",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetDashboard()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return CreateCustomDashboardResponseValidationError{
+				field:  "Dashboard",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return CreateCustomDashboardResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// CreateCustomDashboardResponseMultiError is an error wrapping multiple
+// validation errors returned by CreateCustomDashboardResponse.ValidateAll()
+// if the designated constraints aren't met.
+type CreateCustomDashboardResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m CreateCustomDashboardResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m CreateCustomDashboardResponseMultiError) AllErrors() []error { return m }
+
+// CreateCustomDashboardResponseValidationError is the validation error
+// returned by CreateCustomDashboardResponse.Validate if the designated
+// constraints aren't met.
+type CreateCustomDashboardResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e CreateCustomDashboardResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e CreateCustomDashboardResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e CreateCustomDashboardResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e CreateCustomDashboardResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e CreateCustomDashboardResponseValidationError) ErrorName() string {
+	return "CreateCustomDashboardResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e CreateCustomDashboardResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sCreateCustomDashboardResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = CreateCustomDashboardResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = CreateCustomDashboardResponseValidationError{}
+
+// Validate checks the field values on DashboardWidgetList with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DashboardWidgetList) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DashboardWidgetList with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// DashboardWidgetListMultiError, or nil if none found.
+func (m *DashboardWidgetList) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DashboardWidgetList) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetWidgets() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, DashboardWidgetListValidationError{
+						field:  fmt.Sprintf("Widgets[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, DashboardWidgetListValidationError{
+						field:  fmt.Sprintf("Widgets[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return DashboardWidgetListValidationError{
+					field:  fmt.Sprintf("Widgets[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if len(errors) > 0 {
+		return DashboardWidgetListMultiError(errors)
+	}
+
+	return nil
+}
+
+// DashboardWidgetListMultiError is an error wrapping multiple validation
+// errors returned by DashboardWidgetList.ValidateAll() if the designated
+// constraints aren't met.
+type DashboardWidgetListMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DashboardWidgetListMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DashboardWidgetListMultiError) AllErrors() []error { return m }
+
+// DashboardWidgetListValidationError is the validation error returned by
+// DashboardWidgetList.Validate if the designated constraints aren't met.
+type DashboardWidgetListValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DashboardWidgetListValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DashboardWidgetListValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DashboardWidgetListValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DashboardWidgetListValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DashboardWidgetListValidationError) ErrorName() string {
+	return "DashboardWidgetListValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DashboardWidgetListValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDashboardWidgetList.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DashboardWidgetListValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DashboardWidgetListValidationError{}
+
+// Validate checks the field values on UpdateCustomDashboardRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *UpdateCustomDashboardRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on UpdateCustomDashboardRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// UpdateCustomDashboardRequestMultiError, or nil if none found.
+func (m *UpdateCustomDashboardRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *UpdateCustomDashboardRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	if all {
+		switch v := interface{}(m.GetWidgets()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UpdateCustomDashboardRequestValidationError{
+					field:  "Widgets",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UpdateCustomDashboardRequestValidationError{
+					field:  "Widgets",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetWidgets()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UpdateCustomDashboardRequestValidationError{
+				field:  "Widgets",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if m.Name != nil {
+		// no validation rules for Name
+	}
+
+	if m.Description != nil {
+		// no validation rules for Description
+	}
+
+	if m.Shared != nil {
+		// no validation rules for Shared
+	}
+
+	if len(errors) > 0 {
+		return UpdateCustomDashboardRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// UpdateCustomDashboardRequestMultiError is an error wrapping multiple
+// validation errors returned by UpdateCustomDashboardRequest.ValidateAll() if
+// the designated constraints aren't met.
+type UpdateCustomDashboardRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m UpdateCustomDashboardRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m UpdateCustomDashboardRequestMultiError) AllErrors() []error { return m }
+
+// UpdateCustomDashboardRequestValidationError is the validation error returned
+// by UpdateCustomDashboardRequest.Validate if the designated constraints
+// aren't met.
+type UpdateCustomDashboardRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e UpdateCustomDashboardRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e UpdateCustomDashboardRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e UpdateCustomDashboardRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e UpdateCustomDashboardRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e UpdateCustomDashboardRequestValidationError) ErrorName() string {
+	return "UpdateCustomDashboardRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e UpdateCustomDashboardRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sUpdateCustomDashboardRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = UpdateCustomDashboardRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = UpdateCustomDashboardRequestValidationError{}
+
+// Validate checks the field values on UpdateCustomDashboardResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *UpdateCustomDashboardResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on UpdateCustomDashboardResponse with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// UpdateCustomDashboardResponseMultiError, or nil if none found.
+func (m *UpdateCustomDashboardResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *UpdateCustomDashboardResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetDashboard()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UpdateCustomDashboardResponseValidationError{
+					field:  "Dashboard",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UpdateCustomDashboardResponseValidationError{
+					field:  "Dashboard",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetDashboard()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UpdateCustomDashboardResponseValidationError{
+				field:  "Dashboard",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return UpdateCustomDashboardResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// UpdateCustomDashboardResponseMultiError is an error wrapping multiple
+// validation errors returned by UpdateCustomDashboardResponse.ValidateAll()
+// if the designated constraints aren't met.
+type UpdateCustomDashboardResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m UpdateCustomDashboardResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m UpdateCustomDashboardResponseMultiError) AllErrors() []error { return m }
+
+// UpdateCustomDashboardResponseValidationError is the validation error
+// returned by UpdateCustomDashboardResponse.Validate if the designated
+// constraints aren't met.
+type UpdateCustomDashboardResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e UpdateCustomDashboardResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e UpdateCustomDashboardResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e UpdateCustomDashboardResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e UpdateCustomDashboardResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e UpdateCustomDashboardResponseValidationError) ErrorName() string {
+	return "UpdateCustomDashboardResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e UpdateCustomDashboardResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sUpdateCustomDashboardResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = UpdateCustomDashboardResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = UpdateCustomDashboardResponseValidationError{}
+
+// Validate checks the field values on DeleteCustomDashboardRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DeleteCustomDashboardRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DeleteCustomDashboardRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// DeleteCustomDashboardRequestMultiError, or nil if none found.
+func (m *DeleteCustomDashboardRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DeleteCustomDashboardRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	if len(errors) > 0 {
+		return DeleteCustomDashboardRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// DeleteCustomDashboardRequestMultiError is an error wrapping multiple
+// validation errors returned by DeleteCustomDashboardRequest.ValidateAll() if
+// the designated constraints aren't met.
+type DeleteCustomDashboardRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DeleteCustomDashboardRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DeleteCustomDashboardRequestMultiError) AllErrors() []error { return m }
+
+// DeleteCustomDashboardRequestValidationError is the validation error returned
+// by DeleteCustomDashboardRequest.Validate if the designated constraints
+// aren't met.
+type DeleteCustomDashboardRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DeleteCustomDashboardRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DeleteCustomDashboardRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DeleteCustomDashboardRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DeleteCustomDashboardRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DeleteCustomDashboardRequestValidationError) ErrorName() string {
+	return "DeleteCustomDashboardRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DeleteCustomDashboardRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDeleteCustomDashboardRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DeleteCustomDashboardRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DeleteCustomDashboardRequestValidationError{}
+
+// Validate checks the field values on DeleteCustomDashboardResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DeleteCustomDashboardResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DeleteCustomDashboardResponse with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// DeleteCustomDashboardResponseMultiError, or nil if none found.
+func (m *DeleteCustomDashboardResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DeleteCustomDashboardResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return DeleteCustomDashboardResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// DeleteCustomDashboardResponseMultiError is an error wrapping multiple
+// validation errors returned by DeleteCustomDashboardResponse.ValidateAll()
+// if the designated constraints aren't met.
+type DeleteCustomDashboardResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DeleteCustomDashboardResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DeleteCustomDashboardResponseMultiError) AllErrors() []error { return m }
+
+// DeleteCustomDashboardResponseValidationError is the validation error
+// returned by DeleteCustomDashboardResponse.Validate if the designated
+// constraints aren't met.
+type DeleteCustomDashboardResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DeleteCustomDashboardResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DeleteCustomDashboardResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DeleteCustomDashboardResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DeleteCustomDashboardResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DeleteCustomDashboardResponseValidationError) ErrorName() string {
+	return "DeleteCustomDashboardResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DeleteCustomDashboardResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDeleteCustomDashboardResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DeleteCustomDashboardResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DeleteCustomDashboardResponseValidationError{}

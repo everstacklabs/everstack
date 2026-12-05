@@ -1,20 +1,22 @@
 @import 'tailwindcss';
 @import '@everstack/tailwind-config';
+@import '@everstack/tailwind-config/console-look.css';
 @import 'tw-animate-css';
+/* The shared row parts use console-look utilities this app builds. */
+@source '../../../../packages/ui/src/components/rows';
+/* Shared pages live in admin-core; Tailwind only auto-scans this app. */
+@source '../../../../packages/admin-core/src';
 @plugin '@tailwindcss/typography';
 
 body {
   @apply m-0;
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu',
-    'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 code {
-  font-family:
-    source-code-pro, Menlo, Monaco, Consolas, 'Courier New', monospace;
+  font-family: var(--font-mono);
 }
 
 :root {
@@ -114,10 +116,6 @@ code {
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
   /* Design-engineering easing curves (Emil Kowalski lens) — stronger than the
      built-in CSS easings. Generates `ease-out-strong` / `ease-in-out-strong` /
      `ease-drawer` utilities. Never use `ease-in` for UI. */
@@ -136,7 +134,7 @@ code {
 
 @layer base {
   * {
-    @apply border-border outline-ring/50 [&::-webkit-scrollbar]:h-0 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar]:rounded-full [&::-webkit-scrollbar-track]:bg-brand-main-950 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-thumb]:bg-brand-secondary-500 [&::-webkit-scrollbar-thumb]:rounded-full;
+    @apply border-border outline-ring/50;
   }
   html {
     overscroll-behavior: none;
@@ -179,11 +177,11 @@ code {
 
   .scrollbar-macos:hover::-webkit-scrollbar-thumb,
   .scrollbar-macos:active::-webkit-scrollbar-thumb {
-    background-color: var(--color-brand-secondary-500) !important;
+    background-color: var(--es-scroll-thumb) !important;
   }
 
   .scrollbar-macos:hover {
-    scrollbar-color: var(--color-brand-secondary-500) transparent;
+    scrollbar-color: var(--es-scroll-thumb) transparent;
   }
 
   .json-view {
@@ -457,7 +455,8 @@ code {
     padding: 0.5rem;
   }
 
-  [data-density='compact'] [data-slot='trace-details-metric-row'] {
+  [data-density='compact'] [data-slot='trace-details-metric-row'],
+  [data-density='compact'] [data-slot='trace-details-attr-row'] {
     gap: 0.375rem;
     padding: 0.5rem;
   }
@@ -960,18 +959,4 @@ code {
   [data-theme='light'] .sd-code-block pre {
     background: oklch(0.965 0.004 270 / 0.9) !important;
   }
-}
-
-/* Scrollbars: the global `*` rule paints a solid brand-secondary (purple) thumb,
-   which reads as a loud bar on a light page. Soften to a neutral gray in light.
-   Outside @layer so it beats the layered utility regardless of source order. */
-[data-theme='light'] ::-webkit-scrollbar-thumb {
-  background-color: var(--color-brand-main-500) !important;
-}
-[data-theme='light'] ::-webkit-scrollbar-track {
-  background-color: transparent !important;
-}
-[data-theme='light'] .scrollbar-macos:hover::-webkit-scrollbar-thumb,
-[data-theme='light'] .scrollbar-macos:active::-webkit-scrollbar-thumb {
-  background-color: var(--color-brand-main-400) !important;
 }

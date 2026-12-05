@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -19,9 +21,88 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	functionsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
+	gatewayv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/structpb"
 )
+
+type deployGatewayHandler struct {
+	gatewayconnect.UnimplementedGatewayServiceHandler
+	models []string
+	err    error
+}
+
+func (h deployGatewayHandler) ListModels(context.Context, *connect.Request[gatewayv1.ListModelsRequest]) (*connect.Response[gatewayv1.ListModelsResponse], error) {
+	if h.err != nil {
+		return nil, h.err
+	}
+	return connect.NewResponse(&gatewayv1.ListModelsResponse{Providers: []*gatewayv1.ProviderModels{{
+		Provider: "test-provider",
+		Models:   h.models,
+	}}}), nil
+}
+
+func TestDeployPreflightStopsBeforeMutationForUnroutableModel(t *testing.T) {
+	projectDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(projectDir, "agent.yaml"), []byte("name: support\nmodel: missing-model\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "instructions.md"), []byte("Help the user.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	agentCalled := false
+	mux := http.NewServeMux()
+	gatewayPath, gatewayHTTP := gatewayconnect.NewGatewayServiceHandler(deployGatewayHandler{models: []string{
+		"model-f", "model-e", "model-d", "model-c", "model-b", "model-a",
+	}})
+	mux.Handle(gatewayPath, gatewayHTTP)
+	mux.HandleFunc("/everstack.agents.v1.AgentsService/", func(http.ResponseWriter, *http.Request) {
+		agentCalled = true
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	err := runDeploy(cmd, projectDir, false, connectionOptions{apiURL: server.URL, apiKey: "test-key", command: cmd})
+	if err == nil {
+		t.Fatal("runDeploy() error = nil")
+	}
+	for _, want := range []string{"missing-model", "model-a, model-b, model-c, model-d, model-e", "evs providers add <name>", "model:"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("preflight error missing %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "model-f") {
+		t.Fatalf("preflight listed more than five models: %v", err)
+	}
+	if agentCalled {
+		t.Fatal("deploy mutated agents before model preflight completed")
+	}
+}
+
+func TestDeployPreflightWarnsAndContinuesWhenModelsCannotBeFetched(t *testing.T) {
+	mux := http.NewServeMux()
+	path, handler := gatewayconnect.NewGatewayServiceHandler(deployGatewayHandler{
+		err: connect.NewError(connect.CodePermissionDenied, errors.New("not allowed")),
+	})
+	mux.Handle(path, handler)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	var warnings bytes.Buffer
+	factory := client.New(client.Options{APIURL: server.URL})
+	if err := preflightDeployModel(context.Background(), factory, &warnings, "model-a"); err != nil {
+		t.Fatalf("preflightDeployModel() error = %v", err)
+	}
+	if got := warnings.String(); !strings.Contains(got, "Warning:") || !strings.Contains(got, "continuing") || strings.Count(strings.TrimSpace(got), "\n") != 0 {
+		t.Fatalf("warning = %q", got)
+	}
+}
 
 func TestCheckDriftFailsClosedForMalformedDeploymentStamp(t *testing.T) {
 	cases := map[string]map[string]any{
@@ -1080,5 +1161,42 @@ func TestDeployGraphDoesNotStampPartialTriggerFailure(t *testing.T) {
 		if req.GetConfig().GetFields()[projectMetaKey] != nil {
 			t.Fatal("UpdateAgent wrote a success stamp after partial failure")
 		}
+	}
+}
+
+// The enabled-model list is narrower than what the gateway can route, so the
+// preflight must only stop on a plain name that matches nothing in a
+// non-empty list.
+func TestDeployPreflightDoesNotBlockModelsTheGatewayCanRoute(t *testing.T) {
+	preflight := func(t *testing.T, models []string, model string) error {
+		t.Helper()
+		mux := http.NewServeMux()
+		path, handler := gatewayconnect.NewGatewayServiceHandler(deployGatewayHandler{models: models})
+		mux.Handle(path, handler)
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+		return preflightDeployModel(context.Background(), client.New(client.Options{APIURL: server.URL}), &bytes.Buffer{}, model)
+	}
+	allowed := []struct {
+		name   string
+		models []string
+		model  string
+	}{
+		{"exact", []string{"gpt-4o"}, "gpt-4o"},
+		{"case differs", []string{"gpt-4o"}, "GPT-4o"},
+		{"provider reference", []string{"gpt-4o"}, "@openai/gpt-4o"},
+		{"provider reference to an unlisted model", []string{"gpt-4o"}, "@ollama/llama-local"},
+		{"empty list", nil, "anything"},
+	}
+	for _, tc := range allowed {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := preflight(t, tc.models, tc.model); err != nil {
+				t.Fatalf("deploy must not be blocked, got %v", err)
+			}
+		})
+	}
+	err := preflight(t, []string{"gpt-4o"}, "missing-model")
+	if err == nil || !strings.Contains(err.Error(), "--skip-model-check") {
+		t.Fatalf("a plain unknown name should stop with the skip hint, got %v", err)
 	}
 }

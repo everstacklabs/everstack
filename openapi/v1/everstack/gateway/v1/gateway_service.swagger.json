@@ -3086,6 +3086,10 @@
         "arguments": {
           "type": "string",
           "title": "For function_call type: the call's arguments, as a JSON string"
+        },
+        "extraContent": {
+          "type": "object",
+          "description": "Provider metadata to replay with this function call (for example a Google thought signature)."
         }
       },
       "title": "Input type for responses - can be text, file, or existing input item"
@@ -3137,6 +3141,10 @@
         "fileSearchResults": {
           "$ref": "#/definitions/v1FileSearchResults",
           "title": "For file search items"
+        },
+        "extraContent": {
+          "type": "object",
+          "description": "Provider metadata to replay with this function call (for example a Google thought signature)."
         }
       },
       "title": "Output item from a response"
@@ -3459,6 +3467,10 @@
         },
         "function": {
           "$ref": "#/definitions/v1ToolCallFunction"
+        },
+        "extraContent": {
+          "type": "object",
+          "description": "Provider metadata to replay with this function call (for example a Google thought signature)."
         }
       },
       "title": "Tool call made by the assistant"

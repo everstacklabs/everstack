@@ -80,14 +80,31 @@ func TestCEDefaultsMatchPlansJSON(t *testing.T) {
 		}
 	}
 
+	seenFeatures := make(map[string]bool, len(free.Features))
 	for _, f := range free.Features {
+		seenFeatures[f.Name] = true
 		enabled, ok := ceFeatures[f.Name]
 		if !ok {
 			t.Errorf("plans.json free tier defines feature %q but ceFeatures does not", f.Name)
 			continue
 		}
+		if want, diverges := ceFeaturesDivergeFromFree[f.Name]; diverges {
+			if enabled != want {
+				t.Errorf("ceFeatures[%q] = %v, declared exception says %v", f.Name, enabled, want)
+			}
+			if want == f.Enabled {
+				t.Errorf("feature exception %q matches free; drop the entry", f.Name)
+			}
+			continue
+		}
 		if enabled != f.Enabled {
 			t.Errorf("ceFeatures[%q] = %v, plans.json free tier says %v", f.Name, enabled, f.Enabled)
+		}
+	}
+
+	for name := range ceFeaturesDivergeFromFree {
+		if !seenFeatures[name] {
+			t.Errorf("feature exception %q is absent from the free plan", name)
 		}
 	}
 

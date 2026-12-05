@@ -17,17 +17,76 @@ type HITLConfig struct {
 	MatchMode      string   `json:"match_mode"`
 }
 
+// BuiltinApprovalTools is the fixed set of platform mutation tools that can
+// never execute without an approval decision from a human reviewer in the
+// current loop iteration.
+var BuiltinApprovalTools = []string{
+	"create_workflow",
+	"update_workflow",
+	"publish_workflow",
+	"run_workflow",
+	"schedule_workflow",
+	"create_trigger",
+	"delete_trigger",
+	"platform_create_agent",
+	"platform_update_agent",
+	"platform_delete_agent",
+}
+
+var builtinApprovalToolSet = func() map[string]struct{} {
+	tools := make(map[string]struct{}, len(BuiltinApprovalTools))
+	for _, name := range BuiltinApprovalTools {
+		tools[name] = struct{}{}
+	}
+	return tools
+}()
+
+// IsBuiltinApprovalTool reports whether name belongs to the fixed platform
+// mutation set that always requires human approval.
+func IsBuiltinApprovalTool(name string) bool {
+	_, ok := builtinApprovalToolSet[name]
+	return ok
+}
+
+// MergeBuiltinApprovals returns a copy of cfg whose exact-match tool patterns
+// include every built-in approval tool. Existing settings and patterns are
+// preserved. A nil config gets fail-closed defaults suitable for admin chat.
+func MergeBuiltinApprovals(cfg *HITLConfig) *HITLConfig {
+	merged := &HITLConfig{
+		TimeoutSeconds: 600,
+		DefaultAction:  "deny",
+		MatchMode:      "exact",
+	}
+	if cfg != nil {
+		*merged = *cfg
+		merged.Tools = append([]string(nil), cfg.Tools...)
+	}
+
+	seen := make(map[string]struct{}, len(merged.Tools)+len(BuiltinApprovalTools))
+	for _, name := range merged.Tools {
+		seen[name] = struct{}{}
+	}
+	for _, name := range BuiltinApprovalTools {
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		merged.Tools = append(merged.Tools, name)
+		seen[name] = struct{}{}
+	}
+	return merged
+}
+
 // ApprovalRequest is sent from the loop to SessionManager for DB persistence.
 type ApprovalRequest struct {
-	ReviewID      string
-	SessionID     string
-	TenantID      string
-	AgentID       string
-	TurnNumber    int32
-	Iteration     int32
-	ToolCalls     []gw.ToolCall
-	Config        *HITLConfig
-	ExpiresAt     time.Time
+	ReviewID   string
+	SessionID  string
+	TenantID   string
+	AgentID    string
+	TurnNumber int32
+	Iteration  int32
+	ToolCalls  []gw.ToolCall
+	Config     *HITLConfig
+	ExpiresAt  time.Time
 }
 
 // ApprovalDecision is sent from SessionManager back to the loop.
@@ -37,6 +96,7 @@ type ApprovalDecision struct {
 	Decisions        []PerToolDecision `json:"decisions,omitempty"`
 	Reason           string            `json:"reason,omitempty"`
 	ResolvedBy       string            `json:"resolved_by,omitempty"`
+	Automatic        bool              `json:"automatic,omitempty"`
 	TargetInstanceID string            `json:"target_instance_id,omitempty"` // set by SubmitReview for cross-instance routing
 	TenantID         string            `json:"tenant_id,omitempty"`          // tenant scope for pub/sub channel isolation
 }
@@ -95,13 +155,9 @@ func ParseHITLConfig(config map[string]interface{}) *HITLConfig {
 
 // FilterToolCallsNeedingApproval returns tool calls that match the HITL config patterns.
 func FilterToolCallsNeedingApproval(toolCalls []gw.ToolCall, cfg *HITLConfig) []gw.ToolCall {
-	if cfg == nil || len(cfg.Tools) == 0 {
-		return nil
-	}
-
 	var matched []gw.ToolCall
 	for _, tc := range toolCalls {
-		if matchesToolPattern(tc.Function.Name, cfg.Tools, cfg.MatchMode) {
+		if IsBuiltinApprovalTool(tc.Function.Name) || (cfg != nil && matchesToolPattern(tc.Function.Name, cfg.Tools, cfg.MatchMode)) {
 			matched = append(matched, tc)
 		}
 	}

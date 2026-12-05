@@ -98,7 +98,7 @@ func LoadFromYAML(configPath string) ([]*provider_config.Configuration, error) {
 		// Get or create configuration for this provider
 		config, exists := providerModels[provider]
 		if !exists {
-			// Store API keys as plaintext (no encryption for now)
+			// The repository handles encryption; runtime models carry plaintext.
 			config = &provider_config.Configuration{
 				ProviderName:    provider,
 				APIKeyEncrypted: modelConfig.APIKey, // Actually plaintext, field name is legacy

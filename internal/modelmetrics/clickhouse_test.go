@@ -109,3 +109,29 @@ func TestBuildBreakdownSQLGroupsCanonicalModelVersionsWithBoundProvider(t *testi
 		t.Fatalf("provider arg = %#v, want %q", args[2], query.Provider)
 	}
 }
+
+func TestBuildReportSQLNarrowsAModelToOneProvider(t *testing.T) {
+	t.Parallel()
+
+	sql, args, err := buildReportSQL(Query{
+		Kind:      KindModel,
+		Key:       "openai/gpt-5.6",
+		Provider:  "azure-openai",
+		Window:    Window30Days,
+		Interval:  IntervalDay,
+		StartTime: time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC),
+		EndTime:   time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("buildReportSQL() error = %v", err)
+	}
+	if !strings.Contains(sql, "provider = ?") {
+		t.Fatalf("SQL does not narrow to the provider:\n%s", sql)
+	}
+	if strings.Contains(sql, "azure-openai") {
+		t.Fatalf("SQL interpolated the provider instead of binding it:\n%s", sql)
+	}
+	if got := args[len(args)-1]; got != "azure-openai" {
+		t.Fatalf("last arg = %#v, want the provider", got)
+	}
+}

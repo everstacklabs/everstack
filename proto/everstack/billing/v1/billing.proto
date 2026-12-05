@@ -860,6 +860,8 @@ message SpendTotals {
   int64 unpriced_attempts = 7;
   // True when spent_micros includes an estimate (byok_estimated_micros > 0).
   bool estimated = 8;
+  int64 input_tokens = 9;
+  int64 output_tokens = 10;
 }
 
 // ApiKeySpend is one gateway API key's spend this month.
@@ -886,6 +888,8 @@ message GetSpendStatusResponse {
   // Attempts recorded up to this time are included. Unset until the rollup
   // job has completed its first pass.
   google.protobuf.Timestamp as_of = 5;
+  // True only after the operator has enabled v2 limit writes.
+  bool api_key_limits_available = 6;
 }
 
 // ---- Prepaid credit purchase (docs/design/prepaid-credits-v2.md S3) ----

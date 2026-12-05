@@ -1,6 +1,9 @@
 package deployment
 
-import "context"
+import (
+	"context"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
+)
 
 // Store defines the persistence interface for agent deployments.
 type Store interface {
@@ -13,7 +16,7 @@ type Store interface {
 
 	// Keys
 	CreateKey(ctx context.Context, key *DeploymentKey) error
-	GetKeyByHash(ctx context.Context, hash string) (*DeploymentKey, error)
+	GetKeyByHash(ctx context.Context, hash string, candidates ...apikeylib.HashCandidate) (*DeploymentKey, error)
 	ListKeys(ctx context.Context, deploymentID, tenantID string) ([]*DeploymentKey, error)
 	RevokeKey(ctx context.Context, keyID, tenantID string) error
 	TouchKeyLastUsed(ctx context.Context, keyID string) error

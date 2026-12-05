@@ -38,9 +38,9 @@ import (
 // pending_block (S < L but S + P reached it: refused only because of what is
 // in flight, the cost of counting estimates).
 //
-// S3 is SHADOW ONLY, whatever EVS_SPEND_LIMIT_ENFORCEMENT says: an outcome is
-// counted and logged, never acted on. Nothing here returns an error to the
-// caller, blocks, delays or alters a request.
+// AdmitSpend retains the S3 shadow behavior described below. AcquireSpend
+// (spend_enforce.go) reuses these state/counter primitives for enforcing
+// admission, synchronously loads cold state, and fails closed without state.
 //
 // Exemption: the internal-organization exemption (billingidentity) lifts
 // Everstack-imposed caps; a budget the organization set on itself is not
@@ -93,13 +93,18 @@ const (
 
 // SpendAttempt is one dispatched attempt as the v2 evaluator sees it.
 type SpendAttempt struct {
-	OrgID string
+	// AttemptID identifies a provider attempt for durable local reservations.
+	// Empty for an optional capability's admission-only check.
+	AttemptID string
+	// Unpriced indicates a model without a trustworthy cost estimate.
+	Unpriced bool
+	OrgID    string
 	// APIKeyID is the verified gateway API key id; "" when none.
 	APIKeyID string
 	// EstimateMicros is the attempt's estimated cost: list price on BYOK,
 	// the marked-up charge on a platform key (what each settles as).
 	EstimateMicros int64
-	// Internal platform calls are counted in P but never evaluated.
+	// Internal calls bypass organization limits, but not inherited key budgets.
 	Internal bool
 }
 

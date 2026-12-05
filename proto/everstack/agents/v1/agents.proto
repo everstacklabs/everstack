@@ -859,6 +859,10 @@ message CreateSandboxRequest {
   // auto_delete_interval uses optional so 0 (ephemeral) is
   // distinguishable from absent (never).
   optional int32 auto_delete_interval = 42;
+  // Optional class from ListSandboxMachines. Omission uses the configured backend.
+  string machine_class = 43;
+  // UUID for retrying a create on a reconciled gateway. Omit session_id when set.
+  string request_id = 44;
 }
 
 // StorageMount configures a FUSE-based external storage mount inside a sandbox.
@@ -1023,6 +1027,28 @@ message SandboxTemplate {
   map<string, string> env_vars = 13;
   string work_dir = 14;
   repeated string tags = 15;
+}
+
+message ListSandboxMachinesRequest {}
+
+message SandboxMachineSize {
+  string id = 1;
+  double cpu_limit = 2;
+  int64 memory_mb = 3;
+  int64 disk_mb = 4;
+}
+
+message SandboxMachineClass {
+  string id = 1;
+  string guest_os = 2;
+  repeated SandboxMachineSize sizes = 3;
+  repeated string capabilities = 4;
+  bool custom_sizes = 5;
+}
+
+message ListSandboxMachinesResponse {
+  // Supported classes on this gateway. This inventory does not reserve capacity.
+  repeated SandboxMachineClass machines = 1;
 }
 
 message ListSandboxTemplatesRequest {}
@@ -2092,6 +2118,7 @@ message AgentTrigger {
   google.protobuf.Timestamp updated_at = 19;
   int32 retry_delay_seconds = 20;
   google.protobuf.Struct event_filter = 21;
+  string workflow_id = 22;
 }
 
 message AgentTriggerExecution {
@@ -2124,6 +2151,7 @@ message CreateAgentTriggerRequest {
   int32 retry_delay_seconds = 12;
   int32 timeout_seconds = 13;
   int32 max_concurrent = 14;
+  string workflow_id = 15;
 }
 message CreateAgentTriggerResponse {
   AgentTrigger trigger = 1;
@@ -2137,6 +2165,15 @@ message ListAgentTriggersRequest {
   string agent_id = 2;
 }
 message ListAgentTriggersResponse {
+  repeated AgentTrigger triggers = 1;
+}
+
+// List Workflow Triggers
+message ListWorkflowTriggersRequest {
+  string tenant_id = 1;
+  string workflow_id = 2;
+}
+message ListWorkflowTriggersResponse {
   repeated AgentTrigger triggers = 1;
 }
 
@@ -2165,6 +2202,7 @@ message UpdateAgentTriggerRequest {
   int32 retry_delay_seconds = 12;
   int32 timeout_seconds = 13;
   int32 max_concurrent = 14;
+  string workflow_id = 15;
 }
 message UpdateAgentTriggerResponse {
   AgentTrigger trigger = 1;
@@ -2728,4 +2766,102 @@ message GetAgentRevisionRequest {
 
 message GetAgentRevisionResponse {
   AgentRevision revision = 1;
+}
+
+// Forks create new compute and retain all files on the root filesystem.
+// Runtime forks remain unavailable until a runner passes qualification.
+message ForkSandboxRequest {
+  string sandbox_id = 1;
+  string idempotency_key = 2;
+  string name = 3;
+  string mode = 4; // omitted or filesystem; runtime currently unsupported
+  bool require_reflink = 5;
+}
+message ForkSandboxResponse {
+  string operation_id = 1;
+  string sandbox_id = 2;
+  string state = 3;
+}
+
+// Recovery points capture the full filesystem and cold boot fresh processes.
+// They are separate from the legacy image-template snapshot API.
+message CaptureSandboxCheckpointRequest {
+  string sandbox_id = 1;
+  string idempotency_key = 2;
+  int64 retention_seconds = 3; // Zero selects the experimental tier default.
+}
+message GetSandboxRecoveryOperationRequest { string operation_id = 1; }
+message SandboxRecoveryOperation {
+  string operation_id = 1;
+  string kind = 2;
+  string state = 3;
+  string sandbox_id = 4;
+  string checkpoint_id = 5;
+  string error_code = 6;
+}
+message SandboxCheckpoint {
+  string id = 1;
+  string source_sandbox_id = 2;
+  string kind = 3;
+  int64 logical_bytes = 4;
+  int64 stored_bytes = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp expires_at = 7;
+}
+message ListSandboxCheckpointsRequest { string sandbox_id = 1; }
+message ListSandboxCheckpointsResponse { repeated SandboxCheckpoint checkpoints = 1; }
+message DeleteSandboxCheckpointRequest { string checkpoint_id = 1; }
+message DeleteSandboxCheckpointResponse {}
+message RestoreSandboxCheckpointRequest {
+  string checkpoint_id = 1;
+  string idempotency_key = 2;
+  string name = 3;
+}
+message SandboxBackupPolicy {
+  bool enabled = 1;
+  int64 interval_seconds = 2; // Zero means manual captures only.
+  int64 retention_seconds = 3;
+  int32 max_recovery_points = 4;
+  int64 max_stored_bytes = 5;
+  int64 max_work_bytes = 6;
+  bool before_risky_action = 7;
+  bool required = 8;
+}
+message GetSandboxBackupSettingsRequest { string sandbox_id = 1; }
+message UpdateSandboxBackupPolicyRequest {
+  string sandbox_id = 1;
+  SandboxBackupPolicy policy = 2;
+}
+message SandboxBackupSettings {
+  bool capture_enabled = 1;
+  bool filesystem_fork_enabled = 2;
+  bool runtime_fork_enabled = 3;
+  bool shadow_billing = 4;
+  string price_version = 5;
+  string tier = 6;
+  SandboxBackupPolicy policy = 7;
+  int64 included_retained_bytes = 8;
+  int64 included_work_bytes = 9;
+  int64 max_retention_seconds = 10;
+  int32 max_recovery_points = 11;
+  int32 captures_per_day = 12;
+  int32 max_concurrent_captures = 13;
+  int64 minimum_interval_seconds = 14;
+  string last_policy_error = 15;
+  int64 monthly_scan_bytes = 16; // Internal budget, distinct from billable work.
+  bool restore_enabled = 17; // Existing points remain restorable when new captures are disabled.
+}
+message EstimateSandboxRecoveryCostRequest {}
+message EstimateSandboxRecoveryCostResponse {
+  string price_version = 1;
+  bool shadow = 2;
+  string storage_usd = 3;
+  string work_usd = 4;
+  string total_usd = 5;
+  string charge_usd = 6; // Always zero during qualification.
+  string retained_byte_seconds = 7;
+  int64 materialized_bytes = 8;
+  int64 restored_bytes = 9;
+  int64 scanned_bytes = 10; // Internal cost evidence, never customer work charges.
+  google.protobuf.Timestamp period_start = 11;
 }

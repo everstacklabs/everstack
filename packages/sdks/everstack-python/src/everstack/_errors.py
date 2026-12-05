@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Type
+from collections.abc import Callable, Mapping
+from typing import Dict, Optional
 
 
 class EverstackError(Exception):
@@ -38,28 +39,28 @@ class APIError(EverstackError):
 
 
 class AuthenticationError(APIError):
-    """401 — Invalid or missing API key."""
+    """401, Invalid or missing API key."""
 
     def __init__(self, message: str = "Invalid API key") -> None:
         super().__init__(message, status_code=401, code="authentication_error")
 
 
 class PermissionDeniedError(APIError):
-    """403 — Insufficient permissions."""
+    """403, Insufficient permissions."""
 
     def __init__(self, message: str = "Permission denied") -> None:
         super().__init__(message, status_code=403, code="permission_denied")
 
 
 class NotFoundError(APIError):
-    """404 — Resource not found."""
+    """404, Resource not found."""
 
     def __init__(self, message: str = "Not found") -> None:
         super().__init__(message, status_code=404, code="not_found")
 
 
 class RateLimitError(APIError):
-    """429 — Rate limit exceeded."""
+    """429, Rate limit exceeded."""
 
     retry_after: Optional[float]
 
@@ -74,14 +75,14 @@ class RateLimitError(APIError):
 
 
 class InternalServerError(APIError):
-    """500 — Internal server error."""
+    """500, Internal server error."""
 
     def __init__(self, message: str = "Internal server error") -> None:
         super().__init__(message, status_code=500, code="internal_error")
 
 
 class ServiceUnavailableError(APIError):
-    """503 — Service temporarily unavailable."""
+    """503, Service temporarily unavailable."""
 
     def __init__(self, message: str = "Service unavailable") -> None:
         super().__init__(message, status_code=503, code="service_unavailable")
@@ -107,7 +108,7 @@ class InvalidModelError(EverstackError):
         self.model = model
 
 
-_STATUS_MAP: Dict[int, Type[APIError]] = {
+_STATUS_MAP: Dict[int, Callable[[str], APIError]] = {
     401: AuthenticationError,
     403: PermissionDeniedError,
     404: NotFoundError,
@@ -117,20 +118,42 @@ _STATUS_MAP: Dict[int, Type[APIError]] = {
 }
 
 
-def _raise_for_status(status_code: int, body: Dict[str, object]) -> None:
+def _raise_for_status(
+    status_code: int,
+    body: Dict[str, object],
+    *,
+    headers: Optional[Mapping[str, str]] = None,
+) -> None:
     """Raise the appropriate error for an API error response."""
     if status_code < 400:
         return
 
-    message = body.get("message") or body.get("error", {}).get("message", "Unknown error")
-    code = body.get("code") or body.get("error", {}).get("code")
+    error = body.get("error")
+    details = error if isinstance(error, dict) else {}
+    # Prefer the top-level message: envelopes such as
+    # {"error": "unauthorized", "message": "API key expired"} carry the
+    # useful text there. A bare {"error": "..."} string comes next.
+    if body.get("message"):
+        message = str(body["message"])
+    elif isinstance(error, str) and error:
+        message = error
+    else:
+        message = str(details.get("message", "Unknown error"))
+    raw_code = body.get("code") or details.get("code")
+    code = str(raw_code) if raw_code is not None else None
 
-    error_cls = _STATUS_MAP.get(status_code, APIError)
+    error_cls = _STATUS_MAP.get(status_code)
 
     if error_cls is RateLimitError:
-        raise RateLimitError(message)
+        retry_after = None
+        if headers is not None:
+            try:
+                retry_after = float(headers.get("retry-after", ""))
+            except ValueError:
+                pass
+        raise RateLimitError(message, retry_after=retry_after)
 
-    if error_cls is APIError:
+    if error_cls is None:
         raise APIError(message, status_code=status_code, code=code)
 
     raise error_cls(message)

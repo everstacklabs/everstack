@@ -1,0 +1,417 @@
+/**
+ * The admin console's products and their pages. The sidebar lists the
+ * products; the open product's pages are the tabs at the top of the frame.
+ * URLs are the same as before the redesign: Gateway takes Vault's pages,
+ * Agents takes Studio, Channels and Voice, and Sandboxes takes Sites and
+ * Storage.
+ */
+
+export type ProductId =
+  | 'observability'
+  | 'gateway'
+  | 'evaluations'
+  | 'agents'
+  | 'sandboxes'
+  | 'functions'
+  | 'memory'
+  | 'settings'
+
+export type ProductPage = {
+  label: string
+  href: string
+  icon: string
+  /** A tier chip (Pro, Basic, EE) when the page needs another plan. */
+  badge?: string
+  /** Only this exact path, not its children. */
+  exact?: boolean
+}
+
+export type Product = {
+  id: ProductId
+  label: string
+  icon: string
+  pages: ProductPage[]
+}
+
+export type ProductFlags = {
+  guardrails: boolean
+  promptsLibrary: boolean
+  customDomain: boolean
+  catalog: boolean
+  canManageBilling: boolean
+  badges: {
+    metrics?: string
+    alerts?: string
+    evaluations?: string
+    voice?: string
+    sshKeys?: string
+    team?: string
+    auditLogs?: string
+  }
+}
+
+export function buildProducts(f: ProductFlags): {
+  products: Product[]
+  settings: Product
+} {
+  const b = f.badges
+  const products: Product[] = [
+    {
+      id: 'observability',
+      label: 'Observability',
+      icon: 'lucide:telescope',
+      pages: [
+        { label: 'Logs', href: '/observability/logs', icon: 'tabler:logs' },
+        {
+          label: 'Traces',
+          href: '/observability/traces',
+          icon: 'lucide:list-tree',
+        },
+        { label: 'Issues', href: '/observability/issues', icon: 'lucide:bug' },
+        {
+          label: 'Queries',
+          href: '/observability/saved-queries',
+          icon: 'lucide:bookmark',
+        },
+        {
+          label: 'Metrics',
+          href: '/observability/metrics',
+          icon: 'solar:chart-square-broken',
+          badge: b.metrics,
+        },
+        {
+          label: 'Outcomes',
+          href: '/observability/outcomes',
+          icon: 'lucide:target',
+          badge: b.metrics,
+        },
+        {
+          label: 'Alerts',
+          href: '/observability/alerts',
+          icon: 'solar:bell-linear',
+          badge: b.alerts,
+        },
+        {
+          label: 'Sessions',
+          href: '/observability/sessions',
+          icon: 'lucide:messages-square',
+        },
+        { label: 'Users', href: '/observability/users', icon: 'lucide:users' },
+      ],
+    },
+    {
+      id: 'gateway',
+      label: 'Gateway',
+      icon: 'lucide:route',
+      pages: [
+        {
+          label: 'Config',
+          href: '/gateway/config',
+          icon: 'solar:code-outline',
+        },
+        {
+          label: 'Providers',
+          href: '/vault/llm-providers',
+          icon: 'hugeicons:ai-lock',
+        },
+        { label: 'API keys', href: '/vault/api-keys', icon: 'ph:key-bold' },
+        { label: 'MCP servers', href: '/gateway/mcp', icon: 'octicon:mcp-16' },
+        { label: 'A2A', href: '/gateway/a2a', icon: 'lucide:waypoints' },
+        { label: 'Bots', href: '/gateway/bots', icon: 'lucide:bot' },
+        ...(f.guardrails
+          ? [
+              {
+                label: 'Guardrails',
+                href: '/gateway/guardrails',
+                icon: 'hugeicons:shield-02',
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      id: 'evaluations',
+      label: 'Evaluations',
+      icon: 'lucide:flask-conical',
+      pages: [
+        {
+          label: 'Overview',
+          href: '/evaluations',
+          icon: 'lucide:layout-dashboard',
+          exact: true,
+          badge: b.evaluations,
+        },
+        {
+          label: 'Playgrounds',
+          href: '/evaluations/playgrounds',
+          icon: 'fluent:play-28-regular',
+          badge: b.evaluations,
+        },
+        {
+          label: 'Datasets',
+          href: '/evaluations/datasets',
+          icon: 'lucide:database',
+          badge: b.evaluations,
+        },
+        {
+          label: 'Runs',
+          href: '/evaluations/runs',
+          icon: 'lucide:play-circle',
+          badge: b.evaluations,
+        },
+        {
+          label: 'Annotation queues',
+          href: '/evaluations/annotation-queues',
+          icon: 'hugeicons:queue-02',
+          badge: b.evaluations,
+        },
+        {
+          label: 'Score configs',
+          href: '/evaluations/score-configs',
+          icon: 'mynaui:hash-hexagon',
+          badge: b.evaluations,
+        },
+        {
+          label: 'Online evals',
+          href: '/evaluations/online-evals',
+          icon: 'lucide:activity',
+          badge: b.evaluations,
+        },
+        ...(f.promptsLibrary
+          ? [
+              {
+                label: 'Prompts',
+                href: '/evaluations/prompts-library',
+                icon: 'solar:library-line-duotone',
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      id: 'agents',
+      label: 'Agents',
+      icon: 'lucide:bot',
+      pages: [
+        {
+          label: 'Studio',
+          href: '/deployments/studio',
+          icon: 'solar:atom-broken',
+        },
+        {
+          label: 'Agents',
+          href: '/deployments/agents',
+          icon: 'ri:apps-ai-line',
+        },
+        {
+          label: 'Channels',
+          href: '/deployments/channels',
+          icon: 'lucide:message-square',
+        },
+        {
+          label: 'Voice',
+          href: '/deployments/voice',
+          icon: 'lucide:mic',
+          badge: b.voice,
+        },
+      ],
+    },
+    {
+      id: 'sandboxes',
+      label: 'Sandboxes',
+      icon: 'lucide:box',
+      pages: [
+        {
+          label: 'Sandboxes',
+          href: '/deployments/sandboxes',
+          icon: 'lucide:box',
+        },
+        { label: 'Sites', href: '/sites', icon: 'lucide:globe' },
+        {
+          label: 'Storage',
+          href: '/storage/overview',
+          icon: 'lucide:hard-drive',
+        },
+      ],
+    },
+    {
+      id: 'functions',
+      label: 'Functions',
+      icon: 'lucide:square-function',
+      pages: [
+        {
+          label: 'Functions',
+          href: '/deployments/functions',
+          icon: 'hugeicons:function-square',
+        },
+      ],
+    },
+    {
+      id: 'memory',
+      label: 'Memory',
+      icon: 'lucide:library',
+      pages: [
+        { label: 'Memory', href: '/deployments/memory', icon: 'lucide:brain' },
+      ],
+    },
+  ]
+
+  const settings: Product = {
+    id: 'settings',
+    label: 'Settings',
+    icon: 'lucide:settings',
+    pages: [
+      {
+        label: 'General',
+        href: '/settings/general',
+        icon: 'hugeicons:settings-03',
+      },
+      {
+        label: 'Members',
+        href: '/settings/members',
+        icon: 'ph:users-bold',
+        badge: b.team,
+      },
+      ...(f.canManageBilling
+        ? [
+            {
+              label: 'Billing',
+              href: '/settings/billing',
+              icon: 'stash:billing-info-duotone',
+            },
+          ]
+        : []),
+      {
+        label: 'License',
+        href: '/license/status-and-usage',
+        icon: 'lucide:shield-check',
+      },
+      {
+        label: 'SSH keys',
+        href: '/settings/ssh-keys',
+        icon: 'heroicons:key',
+        badge: b.sshKeys,
+      },
+      ...(f.customDomain
+        ? [{ label: 'Domain', href: '/settings/domain', icon: 'ph:globe' }]
+        : []),
+      {
+        label: 'Integrations',
+        href: '/settings/integrations',
+        icon: 'ri:apps-line',
+      },
+      {
+        label: 'Data policies',
+        href: '/settings/gateway',
+        icon: 'carbon:gateway-security',
+      },
+      ...(f.catalog
+        ? [
+            {
+              label: 'Catalog',
+              href: '/settings/catalog',
+              icon: 'hugeicons:catalogue',
+            },
+          ]
+        : []),
+      {
+        label: 'Events',
+        href: '/settings/events',
+        icon: 'solar:list-outline',
+        badge: b.auditLogs,
+      },
+      { label: 'Profile', href: '/account/profile', icon: 'lucide:user' },
+    ],
+  }
+
+  return { products, settings }
+}
+
+function strip(href: string) {
+  return href.split('?')[0].replace(/\/$/, '')
+}
+
+/** Whether a page is the one shown, or the parent of the one shown. */
+export function pageIsOn(page: ProductPage, pathname: string): boolean {
+  const base = strip(page.href)
+  const path = pathname.replace(/\/$/, '') || '/'
+  if (page.exact) return path === base
+  return path === base || path.startsWith(`${base}/`)
+}
+
+/** Paths that belong to a product without being one of its tabs. */
+const PREFIX_OWNERS: Array<[string, ProductId]> = [
+  ['/vault', 'gateway'],
+  ['/evaluations', 'evaluations'],
+  ['/storage', 'sandboxes'],
+  ['/sites', 'sandboxes'],
+  ['/deployments/sandboxes', 'sandboxes'],
+  ['/deployments/functions', 'functions'],
+  ['/deployments/memory', 'memory'],
+  ['/deployments', 'agents'],
+  ['/observability', 'observability'],
+  ['/gateway', 'gateway'],
+  ['/settings', 'settings'],
+  ['/license', 'settings'],
+  ['/account', 'settings'],
+]
+
+/** The product a path belongs to, or null (home, chat). */
+export function productForPath(
+  all: Product[],
+  pathname: string,
+): Product | null {
+  let best: { product: Product; len: number } | null = null
+  for (const product of all) {
+    for (const page of product.pages) {
+      if (pageIsOn(page, pathname)) {
+        const len = strip(page.href).length
+        if (!best || len > best.len) best = { product, len }
+      }
+    }
+  }
+  if (best) return best.product
+  for (const [prefix, id] of PREFIX_OWNERS) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`))
+      return all.find((p) => p.id === id) ?? null
+  }
+  return null
+}
+
+/** The tab shown for a path: the longest page href that contains it. */
+export function activePage(
+  product: Product | null,
+  pathname: string,
+): ProductPage | null {
+  if (!product) return null
+  let best: ProductPage | null = null
+  for (const page of product.pages) {
+    if (
+      pageIsOn(page, pathname) &&
+      (!best || strip(page.href).length > strip(best.href).length)
+    )
+      best = page
+  }
+  return best
+}
+
+/** Studio's canvas pages, which collapse the sidebar and keep their own toolbar. */
+export function isStudioEditor(pathname: string): boolean {
+  return /^\/deployments\/studio\/(?!$).+/.test(pathname)
+}
+
+/** An agent's own pages, which carry the agent's tab bar. */
+export function agentInPath(pathname: string): string | null {
+  const m = pathname.match(/^\/deployments\/agents\/([^/]+)(?:\/|$)/)
+  if (!m) return null
+  const id = decodeURIComponent(m[1])
+  // List-level pages under /deployments/agents that are not one agent.
+  if (
+    id === 'dashboard' ||
+    id.startsWith('sessions.') ||
+    id === 'sessions' ||
+    id === 'openai-sessions'
+  )
+    return null
+  return id
+}

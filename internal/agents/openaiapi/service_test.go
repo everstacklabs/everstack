@@ -10,8 +10,10 @@ import (
 
 type testCipher struct{}
 
-func (testCipher) Encrypt(v string) (string, error) { return "encrypted:" + v, nil }
-func (testCipher) Decrypt(v string) (string, error) { return v[len("encrypted:"):], nil }
+func (testCipher) EncryptFor(_, _ string, v string) (string, error) { return "encrypted:" + v, nil }
+func (testCipher) DecryptFor(_, _ string, v string) (string, error) {
+	return v[len("encrypted:"):], nil
+}
 
 type ambiguousUpstream struct{ creates, inputs int }
 type ambiguous struct{}
@@ -173,12 +175,20 @@ func (s *restartStore) GetConnection(_ context.Context, o Ownership, id string) 
 	c := s.connection
 	return &c, nil
 }
-func (s *restartStore) UpdateConnection(_ context.Context, o Ownership, c Connection, app, exec string) (*Connection, error) {
+func (s *restartStore) UpdateConnection(_ context.Context, o Ownership, c Connection, app, exec *string) (*Connection, error) {
 	if o.OrganizationID != s.owner.OrganizationID || o.InstanceID != s.owner.InstanceID {
 		return nil, ErrNotFound
 	}
-	c.credentialRef = app
-	c.executorRef = exec
+	if (app != nil || exec != nil) && (c.credentialRef != s.connection.credentialRef || c.executorRef != s.connection.executorRef) {
+		return nil, ErrConnectionChanged
+	}
+	c.credentialRef, c.executorRef = s.connection.credentialRef, s.connection.executorRef
+	if app != nil {
+		c.credentialRef = *app
+	}
+	if exec != nil {
+		c.executorRef = *exec
+	}
 	s.connection = c
 	return &c, nil
 }

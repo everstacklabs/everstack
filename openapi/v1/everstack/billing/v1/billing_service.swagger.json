@@ -891,6 +891,10 @@
           "type": "string",
           "format": "date-time",
           "description": "Attempts recorded up to this time are included. Unset until the rollup\njob has completed its first pass."
+        },
+        "apiKeyLimitsAvailable": {
+          "type": "boolean",
+          "description": "True only after the operator has enabled v2 limit writes."
         }
       }
     },
@@ -1956,6 +1960,14 @@
         "estimated": {
           "type": "boolean",
           "description": "True when spent_micros includes an estimate (byok_estimated_micros \u003e 0)."
+        },
+        "inputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "outputTokens": {
+          "type": "string",
+          "format": "int64"
         }
       },
       "description": "SpendTotals is estimated inference spend over one window."

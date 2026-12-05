@@ -46,7 +46,7 @@ func TestSPAShell_AnalyticsEnvFollowsVerifiedSession(t *testing.T) {
 		}
 		defer db.Close()
 		expect(mock)
-		h := cookieSessionAuthMiddleware(func() *sqlx.DB { return sqlx.NewDb(db, "sqlmock") })(ui.NewSPAHandler())
+		h := cookieSessionAuthMiddleware(func() *sqlx.DB { return sqlx.NewDb(db, "sqlmock") }, func() *sqlx.DB { return sqlx.NewDb(db, "sqlmock") })(ui.NewSPAHandler())
 		req := httptest.NewRequest(http.MethodGet, "https://"+reqHost+"/login", nil)
 		for _, c := range cookies {
 			req.AddCookie(c)

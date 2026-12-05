@@ -4,12 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 
 	everstack "github.com/everstacklabs/everstack/packages/sdks/everstack-go"
 )
 
 func main() {
-	client := everstack.NewClient("pk_...")
+	client := everstack.NewClient(os.Getenv("EVERSTACK_API_KEY"), everstack.WithBaseURL(os.Getenv("EVERSTACK_BASE_URL")))
 
 	ctx := context.Background()
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -17,15 +18,17 @@ import (
 
 // TriggerCreateHandler handles the create_trigger synthetic tool.
 type TriggerCreateHandler struct {
-	Store    trigger.Store
-	TenantID string
-	AgentID  string
+	Store               trigger.Store
+	Workflows           WorkflowService
+	TenantID            string
+	AgentID             string
+	AllowWorkflowTarget bool
 }
 
 func (h *TriggerCreateHandler) Name() string { return "create_trigger" }
 
 func (h *TriggerCreateHandler) Definition() gw.ToolDefinition {
-	return gw.ToolDefinition{
+	definition := gw.ToolDefinition{
 		Type: "function",
 		Function: gw.ToolFunctionDef{
 			Name:        "create_trigger",
@@ -71,15 +74,19 @@ func (h *TriggerCreateHandler) Definition() gw.ToolDefinition {
 						"type":        "integer",
 						"description": "Number of retry attempts on failure. Defaults to 0.",
 					},
-					"workflow_id": map[string]interface{}{
-						"type":        "string",
-						"description": "Optional workflow ID. If set, the trigger executes this workflow instead of starting an agent session.",
-					},
 				},
 				"required": []string{"name", "trigger_type"},
 			},
 		},
 	}
+	if h.AllowWorkflowTarget {
+		properties := definition.Function.Parameters["properties"].(map[string]interface{})
+		properties["workflow_id"] = map[string]interface{}{
+			"type":        "string",
+			"description": "Optional workflow ID. If set, the trigger executes this workflow instead of starting an agent session.",
+		}
+	}
+	return definition
 }
 
 func (h *TriggerCreateHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
@@ -141,6 +148,19 @@ func (h *TriggerCreateHandler) Execute(ctx context.Context, args map[string]inte
 
 	// Optional workflow targeting
 	if wfID, ok := args["workflow_id"].(string); ok && wfID != "" {
+		if !h.AllowWorkflowTarget {
+			return "", fmt.Errorf("workflow-targeted triggers require workflows.write permission")
+		}
+		if h.Workflows == nil {
+			return "", fmt.Errorf("workflow service is not available")
+		}
+		workflow, err := h.Workflows.GetWorkflowForTenant(ctx, h.TenantID, wfID)
+		if errors.Is(err, ErrWorkflowNotFound) || workflow == nil || workflow.TenantID != h.TenantID {
+			return "", ErrWorkflowNotFound
+		}
+		if err != nil {
+			return "", fmt.Errorf("get workflow: %w", err)
+		}
 		t.WorkflowID = wfID
 	}
 
@@ -249,9 +269,10 @@ func (h *TriggerListHandler) Execute(ctx context.Context, args map[string]interf
 
 // TriggerDeleteHandler handles the delete_trigger synthetic tool.
 type TriggerDeleteHandler struct {
-	Store    trigger.Store
-	TenantID string
-	AgentID  string
+	Store               trigger.Store
+	TenantID            string
+	AgentID             string
+	AllowWorkflowTarget bool
 }
 
 func (h *TriggerDeleteHandler) Name() string { return "delete_trigger" }
@@ -289,6 +310,9 @@ func (h *TriggerDeleteHandler) Execute(ctx context.Context, args map[string]inte
 	}
 	if existing.AgentID != h.AgentID {
 		return "", fmt.Errorf("trigger %s does not belong to this agent", triggerID)
+	}
+	if existing.WorkflowID != "" && !h.AllowWorkflowTarget {
+		return "", fmt.Errorf("workflow-targeted triggers require workflows.write permission")
 	}
 
 	if err := h.Store.DeleteTrigger(ctx, triggerID, h.TenantID); err != nil {

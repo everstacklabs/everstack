@@ -19,15 +19,21 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ObservabilityService_GetMetricsDashboard_FullMethodName  = "/everstack.traces.v1.ObservabilityService/GetMetricsDashboard"
-	ObservabilityService_GetMetricsTimeSeries_FullMethodName = "/everstack.traces.v1.ObservabilityService/GetMetricsTimeSeries"
-	ObservabilityService_GetMetricsBreakdown_FullMethodName  = "/everstack.traces.v1.ObservabilityService/GetMetricsBreakdown"
-	ObservabilityService_ListTraceSessions_FullMethodName    = "/everstack.traces.v1.ObservabilityService/ListTraceSessions"
-	ObservabilityService_GetTraceSession_FullMethodName      = "/everstack.traces.v1.ObservabilityService/GetTraceSession"
-	ObservabilityService_ListTraceUsers_FullMethodName       = "/everstack.traces.v1.ObservabilityService/ListTraceUsers"
-	ObservabilityService_GetTraceUser_FullMethodName         = "/everstack.traces.v1.ObservabilityService/GetTraceUser"
-	ObservabilityService_GetOutcomeDashboard_FullMethodName  = "/everstack.traces.v1.ObservabilityService/GetOutcomeDashboard"
-	ObservabilityService_GetOutcomeTimeSeries_FullMethodName = "/everstack.traces.v1.ObservabilityService/GetOutcomeTimeSeries"
+	ObservabilityService_GetMetricsDashboard_FullMethodName   = "/everstack.traces.v1.ObservabilityService/GetMetricsDashboard"
+	ObservabilityService_GetMetricsTimeSeries_FullMethodName  = "/everstack.traces.v1.ObservabilityService/GetMetricsTimeSeries"
+	ObservabilityService_GetMetricsBreakdown_FullMethodName   = "/everstack.traces.v1.ObservabilityService/GetMetricsBreakdown"
+	ObservabilityService_GetMetricsTable_FullMethodName       = "/everstack.traces.v1.ObservabilityService/GetMetricsTable"
+	ObservabilityService_ListTraceSessions_FullMethodName     = "/everstack.traces.v1.ObservabilityService/ListTraceSessions"
+	ObservabilityService_GetTraceSession_FullMethodName       = "/everstack.traces.v1.ObservabilityService/GetTraceSession"
+	ObservabilityService_ListTraceUsers_FullMethodName        = "/everstack.traces.v1.ObservabilityService/ListTraceUsers"
+	ObservabilityService_GetTraceUser_FullMethodName          = "/everstack.traces.v1.ObservabilityService/GetTraceUser"
+	ObservabilityService_GetOutcomeDashboard_FullMethodName   = "/everstack.traces.v1.ObservabilityService/GetOutcomeDashboard"
+	ObservabilityService_GetOutcomeTimeSeries_FullMethodName  = "/everstack.traces.v1.ObservabilityService/GetOutcomeTimeSeries"
+	ObservabilityService_ListCustomDashboards_FullMethodName  = "/everstack.traces.v1.ObservabilityService/ListCustomDashboards"
+	ObservabilityService_GetCustomDashboard_FullMethodName    = "/everstack.traces.v1.ObservabilityService/GetCustomDashboard"
+	ObservabilityService_CreateCustomDashboard_FullMethodName = "/everstack.traces.v1.ObservabilityService/CreateCustomDashboard"
+	ObservabilityService_UpdateCustomDashboard_FullMethodName = "/everstack.traces.v1.ObservabilityService/UpdateCustomDashboard"
+	ObservabilityService_DeleteCustomDashboard_FullMethodName = "/everstack.traces.v1.ObservabilityService/DeleteCustomDashboard"
 )
 
 // ObservabilityServiceClient is the client API for ObservabilityService service.
@@ -42,6 +48,9 @@ type ObservabilityServiceClient interface {
 	GetMetricsTimeSeries(ctx context.Context, in *GetMetricsTimeSeriesRequest, opts ...grpc.CallOption) (*GetMetricsTimeSeriesResponse, error)
 	// GetMetricsBreakdown returns Top-N grouped metrics for ranked panels.
 	GetMetricsBreakdown(ctx context.Context, in *GetMetricsBreakdownRequest, opts ...grpc.CallOption) (*GetMetricsBreakdownResponse, error)
+	// GetMetricsTable returns several metrics side by side for the top groups
+	// of one dimension (a model leaderboard, latency per request kind).
+	GetMetricsTable(ctx context.Context, in *GetMetricsTableRequest, opts ...grpc.CallOption) (*GetMetricsTableResponse, error)
 	// ListTraceSessions returns paginated session aggregations
 	ListTraceSessions(ctx context.Context, in *ListTraceSessionsRequest, opts ...grpc.CallOption) (*ListTraceSessionsResponse, error)
 	// GetTraceSession returns a single session by ID
@@ -54,6 +63,15 @@ type ObservabilityServiceClient interface {
 	GetOutcomeDashboard(ctx context.Context, in *GetOutcomeDashboardRequest, opts ...grpc.CallOption) (*GetOutcomeDashboardResponse, error)
 	// GetOutcomeTimeSeries returns time-bucketed score data for trend charts
 	GetOutcomeTimeSeries(ctx context.Context, in *GetOutcomeTimeSeriesRequest, opts ...grpc.CallOption) (*GetOutcomeTimeSeriesResponse, error)
+	// ListCustomDashboards returns the caller's own dashboards and those shared
+	// with the workspace, most recently updated first.
+	ListCustomDashboards(ctx context.Context, in *ListCustomDashboardsRequest, opts ...grpc.CallOption) (*ListCustomDashboardsResponse, error)
+	GetCustomDashboard(ctx context.Context, in *GetCustomDashboardRequest, opts ...grpc.CallOption) (*GetCustomDashboardResponse, error)
+	CreateCustomDashboard(ctx context.Context, in *CreateCustomDashboardRequest, opts ...grpc.CallOption) (*CreateCustomDashboardResponse, error)
+	// UpdateCustomDashboard changes the fields that are set; unset fields keep
+	// their value. widgets, when set, replaces the whole list.
+	UpdateCustomDashboard(ctx context.Context, in *UpdateCustomDashboardRequest, opts ...grpc.CallOption) (*UpdateCustomDashboardResponse, error)
+	DeleteCustomDashboard(ctx context.Context, in *DeleteCustomDashboardRequest, opts ...grpc.CallOption) (*DeleteCustomDashboardResponse, error)
 }
 
 type observabilityServiceClient struct {
@@ -88,6 +106,16 @@ func (c *observabilityServiceClient) GetMetricsBreakdown(ctx context.Context, in
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetMetricsBreakdownResponse)
 	err := c.cc.Invoke(ctx, ObservabilityService_GetMetricsBreakdown_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *observabilityServiceClient) GetMetricsTable(ctx context.Context, in *GetMetricsTableRequest, opts ...grpc.CallOption) (*GetMetricsTableResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMetricsTableResponse)
+	err := c.cc.Invoke(ctx, ObservabilityService_GetMetricsTable_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +182,56 @@ func (c *observabilityServiceClient) GetOutcomeTimeSeries(ctx context.Context, i
 	return out, nil
 }
 
+func (c *observabilityServiceClient) ListCustomDashboards(ctx context.Context, in *ListCustomDashboardsRequest, opts ...grpc.CallOption) (*ListCustomDashboardsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListCustomDashboardsResponse)
+	err := c.cc.Invoke(ctx, ObservabilityService_ListCustomDashboards_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *observabilityServiceClient) GetCustomDashboard(ctx context.Context, in *GetCustomDashboardRequest, opts ...grpc.CallOption) (*GetCustomDashboardResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetCustomDashboardResponse)
+	err := c.cc.Invoke(ctx, ObservabilityService_GetCustomDashboard_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *observabilityServiceClient) CreateCustomDashboard(ctx context.Context, in *CreateCustomDashboardRequest, opts ...grpc.CallOption) (*CreateCustomDashboardResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateCustomDashboardResponse)
+	err := c.cc.Invoke(ctx, ObservabilityService_CreateCustomDashboard_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *observabilityServiceClient) UpdateCustomDashboard(ctx context.Context, in *UpdateCustomDashboardRequest, opts ...grpc.CallOption) (*UpdateCustomDashboardResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateCustomDashboardResponse)
+	err := c.cc.Invoke(ctx, ObservabilityService_UpdateCustomDashboard_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *observabilityServiceClient) DeleteCustomDashboard(ctx context.Context, in *DeleteCustomDashboardRequest, opts ...grpc.CallOption) (*DeleteCustomDashboardResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteCustomDashboardResponse)
+	err := c.cc.Invoke(ctx, ObservabilityService_DeleteCustomDashboard_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ObservabilityServiceServer is the server API for ObservabilityService service.
 // All implementations must embed UnimplementedObservabilityServiceServer
 // for forward compatibility.
@@ -166,6 +244,9 @@ type ObservabilityServiceServer interface {
 	GetMetricsTimeSeries(context.Context, *GetMetricsTimeSeriesRequest) (*GetMetricsTimeSeriesResponse, error)
 	// GetMetricsBreakdown returns Top-N grouped metrics for ranked panels.
 	GetMetricsBreakdown(context.Context, *GetMetricsBreakdownRequest) (*GetMetricsBreakdownResponse, error)
+	// GetMetricsTable returns several metrics side by side for the top groups
+	// of one dimension (a model leaderboard, latency per request kind).
+	GetMetricsTable(context.Context, *GetMetricsTableRequest) (*GetMetricsTableResponse, error)
 	// ListTraceSessions returns paginated session aggregations
 	ListTraceSessions(context.Context, *ListTraceSessionsRequest) (*ListTraceSessionsResponse, error)
 	// GetTraceSession returns a single session by ID
@@ -178,6 +259,15 @@ type ObservabilityServiceServer interface {
 	GetOutcomeDashboard(context.Context, *GetOutcomeDashboardRequest) (*GetOutcomeDashboardResponse, error)
 	// GetOutcomeTimeSeries returns time-bucketed score data for trend charts
 	GetOutcomeTimeSeries(context.Context, *GetOutcomeTimeSeriesRequest) (*GetOutcomeTimeSeriesResponse, error)
+	// ListCustomDashboards returns the caller's own dashboards and those shared
+	// with the workspace, most recently updated first.
+	ListCustomDashboards(context.Context, *ListCustomDashboardsRequest) (*ListCustomDashboardsResponse, error)
+	GetCustomDashboard(context.Context, *GetCustomDashboardRequest) (*GetCustomDashboardResponse, error)
+	CreateCustomDashboard(context.Context, *CreateCustomDashboardRequest) (*CreateCustomDashboardResponse, error)
+	// UpdateCustomDashboard changes the fields that are set; unset fields keep
+	// their value. widgets, when set, replaces the whole list.
+	UpdateCustomDashboard(context.Context, *UpdateCustomDashboardRequest) (*UpdateCustomDashboardResponse, error)
+	DeleteCustomDashboard(context.Context, *DeleteCustomDashboardRequest) (*DeleteCustomDashboardResponse, error)
 	mustEmbedUnimplementedObservabilityServiceServer()
 }
 
@@ -197,6 +287,9 @@ func (UnimplementedObservabilityServiceServer) GetMetricsTimeSeries(context.Cont
 func (UnimplementedObservabilityServiceServer) GetMetricsBreakdown(context.Context, *GetMetricsBreakdownRequest) (*GetMetricsBreakdownResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMetricsBreakdown not implemented")
 }
+func (UnimplementedObservabilityServiceServer) GetMetricsTable(context.Context, *GetMetricsTableRequest) (*GetMetricsTableResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMetricsTable not implemented")
+}
 func (UnimplementedObservabilityServiceServer) ListTraceSessions(context.Context, *ListTraceSessionsRequest) (*ListTraceSessionsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListTraceSessions not implemented")
 }
@@ -214,6 +307,21 @@ func (UnimplementedObservabilityServiceServer) GetOutcomeDashboard(context.Conte
 }
 func (UnimplementedObservabilityServiceServer) GetOutcomeTimeSeries(context.Context, *GetOutcomeTimeSeriesRequest) (*GetOutcomeTimeSeriesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetOutcomeTimeSeries not implemented")
+}
+func (UnimplementedObservabilityServiceServer) ListCustomDashboards(context.Context, *ListCustomDashboardsRequest) (*ListCustomDashboardsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListCustomDashboards not implemented")
+}
+func (UnimplementedObservabilityServiceServer) GetCustomDashboard(context.Context, *GetCustomDashboardRequest) (*GetCustomDashboardResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetCustomDashboard not implemented")
+}
+func (UnimplementedObservabilityServiceServer) CreateCustomDashboard(context.Context, *CreateCustomDashboardRequest) (*CreateCustomDashboardResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateCustomDashboard not implemented")
+}
+func (UnimplementedObservabilityServiceServer) UpdateCustomDashboard(context.Context, *UpdateCustomDashboardRequest) (*UpdateCustomDashboardResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateCustomDashboard not implemented")
+}
+func (UnimplementedObservabilityServiceServer) DeleteCustomDashboard(context.Context, *DeleteCustomDashboardRequest) (*DeleteCustomDashboardResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteCustomDashboard not implemented")
 }
 func (UnimplementedObservabilityServiceServer) mustEmbedUnimplementedObservabilityServiceServer() {}
 func (UnimplementedObservabilityServiceServer) testEmbeddedByValue()                              {}
@@ -286,6 +394,24 @@ func _ObservabilityService_GetMetricsBreakdown_Handler(srv interface{}, ctx cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ObservabilityServiceServer).GetMetricsBreakdown(ctx, req.(*GetMetricsBreakdownRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ObservabilityService_GetMetricsTable_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMetricsTableRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ObservabilityServiceServer).GetMetricsTable(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ObservabilityService_GetMetricsTable_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ObservabilityServiceServer).GetMetricsTable(ctx, req.(*GetMetricsTableRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -398,6 +524,96 @@ func _ObservabilityService_GetOutcomeTimeSeries_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ObservabilityService_ListCustomDashboards_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListCustomDashboardsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ObservabilityServiceServer).ListCustomDashboards(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ObservabilityService_ListCustomDashboards_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ObservabilityServiceServer).ListCustomDashboards(ctx, req.(*ListCustomDashboardsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ObservabilityService_GetCustomDashboard_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetCustomDashboardRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ObservabilityServiceServer).GetCustomDashboard(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ObservabilityService_GetCustomDashboard_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ObservabilityServiceServer).GetCustomDashboard(ctx, req.(*GetCustomDashboardRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ObservabilityService_CreateCustomDashboard_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateCustomDashboardRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ObservabilityServiceServer).CreateCustomDashboard(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ObservabilityService_CreateCustomDashboard_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ObservabilityServiceServer).CreateCustomDashboard(ctx, req.(*CreateCustomDashboardRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ObservabilityService_UpdateCustomDashboard_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateCustomDashboardRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ObservabilityServiceServer).UpdateCustomDashboard(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ObservabilityService_UpdateCustomDashboard_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ObservabilityServiceServer).UpdateCustomDashboard(ctx, req.(*UpdateCustomDashboardRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ObservabilityService_DeleteCustomDashboard_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteCustomDashboardRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ObservabilityServiceServer).DeleteCustomDashboard(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ObservabilityService_DeleteCustomDashboard_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ObservabilityServiceServer).DeleteCustomDashboard(ctx, req.(*DeleteCustomDashboardRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ObservabilityService_ServiceDesc is the grpc.ServiceDesc for ObservabilityService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -416,6 +632,10 @@ var ObservabilityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMetricsBreakdown",
 			Handler:    _ObservabilityService_GetMetricsBreakdown_Handler,
+		},
+		{
+			MethodName: "GetMetricsTable",
+			Handler:    _ObservabilityService_GetMetricsTable_Handler,
 		},
 		{
 			MethodName: "ListTraceSessions",
@@ -440,6 +660,26 @@ var ObservabilityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetOutcomeTimeSeries",
 			Handler:    _ObservabilityService_GetOutcomeTimeSeries_Handler,
+		},
+		{
+			MethodName: "ListCustomDashboards",
+			Handler:    _ObservabilityService_ListCustomDashboards_Handler,
+		},
+		{
+			MethodName: "GetCustomDashboard",
+			Handler:    _ObservabilityService_GetCustomDashboard_Handler,
+		},
+		{
+			MethodName: "CreateCustomDashboard",
+			Handler:    _ObservabilityService_CreateCustomDashboard_Handler,
+		},
+		{
+			MethodName: "UpdateCustomDashboard",
+			Handler:    _ObservabilityService_UpdateCustomDashboard_Handler,
+		},
+		{
+			MethodName: "DeleteCustomDashboard",
+			Handler:    _ObservabilityService_DeleteCustomDashboard_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

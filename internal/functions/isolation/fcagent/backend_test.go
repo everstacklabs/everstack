@@ -23,49 +23,6 @@ func baseReq() isolation.ExecutionRequest {
 	}
 }
 
-func TestComputeEnvKey_Deterministic(t *testing.T) {
-	a := computeEnvKey(baseReq())
-	b := computeEnvKey(baseReq())
-	if a != b {
-		t.Fatalf("env key not deterministic: %s != %s", a, b)
-	}
-	if len(a) != 64 {
-		t.Fatalf("expected sha256 hex (64 chars), got %d", len(a))
-	}
-}
-
-func TestComputeEnvKey_SensitiveToCode(t *testing.T) {
-	r := baseReq()
-	r.Code = "export default () => 2"
-	if computeEnvKey(baseReq()) == computeEnvKey(r) {
-		t.Fatalf("env key should change when code changes")
-	}
-}
-
-func TestComputeEnvKey_SensitiveToSizing(t *testing.T) {
-	r := baseReq()
-	r.MemoryMB = 1024
-	if computeEnvKey(baseReq()) == computeEnvKey(r) {
-		t.Fatalf("env key should change when memory changes (VM is sized once)")
-	}
-}
-
-func TestComputeEnvKey_SensitiveToFunctionID(t *testing.T) {
-	r := baseReq()
-	r.FunctionID = "fn-2"
-	if computeEnvKey(baseReq()) == computeEnvKey(r) {
-		t.Fatalf("distinct functions must not share an env even with identical code")
-	}
-}
-
-func TestComputeEnvKey_SensitiveToNetwork(t *testing.T) {
-	r := baseReq()
-	r.NetworkMode = isolation.NetworkAllow
-	if computeEnvKey(baseReq()) == computeEnvKey(r) {
-		t.Fatalf("env key should change with network mode")
-	}
-}
-
 func TestResultFromProto(t *testing.T) {
 	out := resultFromProto(&fcpb.InvokeFunctionResult{
 		Success:    true,

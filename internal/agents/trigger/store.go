@@ -8,6 +8,7 @@ type Store interface {
 	CreateTrigger(ctx context.Context, t *Trigger) error
 	GetTrigger(ctx context.Context, id, tenantID string) (*Trigger, error)
 	ListTriggers(ctx context.Context, agentID, tenantID string) ([]*Trigger, error)
+	ListTriggersByWorkflow(ctx context.Context, workflowID, tenantID string) ([]*Trigger, error)
 	UpdateTrigger(ctx context.Context, t *Trigger) error
 	DeleteTrigger(ctx context.Context, id, tenantID string) error
 

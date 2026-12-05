@@ -8,15 +8,20 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/anthropic"
 	"github.com/everstacklabs/everstack/internal/providers/google"
 	"github.com/everstacklabs/everstack/internal/providers/google/geminiusage"
+	"github.com/everstacklabs/everstack/internal/providers/google/geminiwire"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/everstacklabs/everstack/internal/providers/openai"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"golang.org/x/oauth2"
@@ -28,28 +33,8 @@ const vertexScope = "https://www.googleapis.com/auth/cloud-platform"
 type Provider struct {
 	cfg         Config
 	client      *http.Client
+	unaryClient *http.Client
 	tokenSource oauth2.TokenSource
-}
-
-type vertexPart struct {
-	Text         string                  `json:"text,omitempty"`
-	FunctionCall *vertexFunctionCall     `json:"functionCall,omitempty"`
-	FunctionResp *vertexFunctionResponse `json:"functionResponse,omitempty"`
-}
-
-type vertexFunctionCall struct {
-	Name string                 `json:"name"`
-	Args map[string]interface{} `json:"args,omitempty"`
-}
-
-type vertexFunctionResponse struct {
-	Name     string                 `json:"name"`
-	Response map[string]interface{} `json:"response"`
-}
-
-type vertexContent struct {
-	Role  string       `json:"role"`
-	Parts []vertexPart `json:"parts"`
 }
 
 type vertexToolDecl struct {
@@ -63,33 +48,56 @@ type vertexFuncDecl struct {
 }
 
 type vertexRequest struct {
-	Contents         []vertexContent        `json:"contents"`
-	Tools            []vertexToolDecl       `json:"tools,omitempty"`
-	GenerationConfig map[string]interface{} `json:"generationConfig,omitempty"`
+	SystemInstruction *geminiwire.Content    `json:"systemInstruction,omitempty"`
+	Contents          []geminiwire.Content   `json:"contents"`
+	Tools             []vertexToolDecl       `json:"tools,omitempty"`
+	ToolConfig        map[string]interface{} `json:"toolConfig,omitempty"`
+	GenerationConfig  map[string]interface{} `json:"generationConfig,omitempty"`
 }
 
 type vertexResponse struct {
 	Candidates []struct {
-		Content struct {
+		FinishReason string `json:"finishReason"`
+		Content      struct {
 			Parts []struct {
-				Text         string              `json:"text,omitempty"`
-				FunctionCall *vertexFunctionCall `json:"functionCall,omitempty"`
+				Text             string                   `json:"text,omitempty"`
+				ThoughtSignature string                   `json:"thoughtSignature,omitempty"`
+				FunctionCall     *geminiwire.FunctionCall `json:"functionCall,omitempty"`
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
-	UsageMetadata geminiusage.Metadata `json:"usageMetadata"`
+	PromptFeedback geminiwire.PromptFeedback `json:"promptFeedback"`
+	UsageMetadata  geminiusage.Metadata      `json:"usageMetadata"`
+}
+
+// finishReason is the gateway finish reason the response carries, or "".
+// A blocked prompt has no candidates and a promptFeedback.blockReason.
+func (r vertexResponse) finishReason() string {
+	if len(r.Candidates) > 0 {
+		return geminiwire.FinishReason(r.Candidates[0].FinishReason)
+	}
+	if r.PromptFeedback.BlockReason != "" {
+		return "content_filter"
+	}
+	return ""
 }
 
 func NewProvider(cfg Config) (*Provider, error) {
-	cli := cfg.HTTPClient
-	if cli == nil {
-		cli = clientx.Default()
+	cli := clientx.Default()
+	if cfg.HTTPClient != nil {
+		c := *cfg.HTTPClient
+		cli = &c
 	}
 	if cli.Transport == nil {
 		cli.Transport = http.DefaultTransport
 	}
 	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "vertex-ai")
 
+	unary := cli
+	if cfg.HTTPClient == nil {
+		unary = clientx.Unary()
+		unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, "vertex-ai")
+	}
 	ts := cfg.TokenSource
 	if ts == nil {
 		var err error
@@ -99,14 +107,15 @@ func NewProvider(cfg Config) (*Provider, error) {
 		}
 	}
 
-	return &Provider{cfg: cfg, client: cli, tokenSource: ts}, nil
+	return &Provider{cfg: cfg, client: cli, unaryClient: unary, tokenSource: ts}, nil
 }
 
 func (p *Provider) Name() string { return "vertex-ai" }
 
 func (p *Provider) SupportsModel(model string) bool {
 	if len(p.cfg.SupportedModels) == 0 {
-		return strings.Contains(strings.ToLower(model), "gemini") || strings.Contains(strings.ToLower(model), "claude") || strings.Contains(strings.ToLower(model), "llama") || strings.Contains(strings.ToLower(model), "mistral")
+		name := strings.ToLower(model)
+		return strings.Contains(name, "gemini") || strings.Contains(name, "claude") || strings.Contains(name, "llama") || strings.Contains(name, "mistral") || strings.Contains(name, "codestral")
 	}
 	model = strings.ToLower(model)
 	for _, m := range p.cfg.SupportedModels {
@@ -118,7 +127,20 @@ func (p *Provider) SupportsModel(model string) bool {
 }
 
 func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	body, endpoint, err := p.buildRequest(req, false)
+	partner, model, err := p.partnerProvider(req.Model, false)
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	if partner != nil {
+		requested := req.Model
+		req.Model = model
+		resp, err := partner.Chat(ctx, req)
+		if err == nil {
+			resp.Model = requested
+		}
+		return resp, err
+	}
+	body, endpoint, err := p.buildGeminiRequest(req, false)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -141,7 +163,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	ratelimit.GlobalMonitor.Update(ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model))
 	if resp.StatusCode >= 400 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, fmt.Errorf("vertex-ai error: %s", string(bodyBytes))
+		return gw.ChatCompletionResponse{}, geminiwire.UpstreamError(p.Name(), resp.StatusCode, bodyBytes)
 	}
 	var vr vertexResponse
 	if err := json.NewDecoder(resp.Body).Decode(&vr); err != nil {
@@ -151,7 +173,19 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 }
 
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	body, endpoint, err := p.buildRequest(req, true)
+	partner, model, err := p.partnerProvider(req.Model, true)
+	if err != nil {
+		return err
+	}
+	if partner != nil {
+		requested := req.Model
+		req.Model = model
+		return partner.ChatStream(ctx, req, func(chunk gw.ChatResponseChunk) error {
+			chunk.Model = requested
+			return onChunk(chunk)
+		})
+	}
+	body, endpoint, err := p.buildGeminiRequest(req, true)
 	if err != nil {
 		return err
 	}
@@ -174,10 +208,12 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	ratelimit.GlobalMonitor.Update(ratelimit.ParseHeaders(resp.Header, p.Name(), req.Model))
 	if resp.StatusCode >= 400 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("vertex-ai stream error: %s", string(bodyBytes))
+		return geminiwire.UpstreamError(p.Name(), resp.StatusCode, bodyBytes)
 	}
 
 	reader := bufio.NewReader(resp.Body)
+	sawFinish := false
+	nextToolID := 0
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -196,7 +232,20 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				}
 				continue
 			}
-			chunk := chunkFromVertex(partial, req.Model)
+			chunk := chunkFromVertex(partial, req.Model, nextToolID)
+			if len(chunk.Choices) > 0 {
+				nextToolID += len(chunk.Choices[0].Delta.ToolCalls)
+			}
+			if finish := partial.finishReason(); finish != "" {
+				if finish == "stop" && nextToolID > 0 {
+					finish = "tool_calls"
+				}
+				sawFinish = true
+				if len(chunk.Choices) == 0 {
+					chunk.Choices = []gw.ChoiceDelta{{Index: 0, Delta: gw.Message{Role: gw.RoleAssistant}}}
+				}
+				chunk.Choices[0].FinishReason = finish
+			}
 			if len(chunk.Choices) == 0 && chunk.Usage == nil {
 				continue
 			}
@@ -206,10 +255,15 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		}
 		if err != nil {
 			if err == io.EOF {
-				return nil
+				break
 			}
 			return err
 		}
+	}
+	if !sawFinish {
+		// Cut off before a finish reason: an aborted stream, not a
+		// completed one.
+		return geminiwire.ErrStreamTruncated(p.Name())
 	}
 	return nil
 }
@@ -275,9 +329,9 @@ func (p *Provider) setHeaders(ctx context.Context, h http.Header) error {
 	return nil
 }
 
-func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]byte, string, error) {
+func (p *Provider) buildGeminiRequest(req gw.ChatCompletionRequest, stream bool) ([]byte, string, error) {
 	genConfig := make(map[string]interface{})
-	if req.Sampling.Temperature > 0 {
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		genConfig["temperature"] = req.Sampling.Temperature
 	}
 	if req.Sampling.MaxCompletionTokens > 0 {
@@ -285,7 +339,7 @@ func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]by
 	} else if req.Sampling.MaxTokens > 0 {
 		genConfig["maxOutputTokens"] = req.Sampling.MaxTokens
 	}
-	if req.Sampling.TopP > 0 {
+	if req.Sampling.TopP > 0 || req.Sampling.TopPConfigured {
 		genConfig["topP"] = req.Sampling.TopP
 	}
 	if req.Sampling.TopK != nil {
@@ -297,44 +351,23 @@ func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]by
 	if supportsGeminiThinking(req.Model) {
 		google.ApplyThinkingConfig(genConfig, req.Sampling)
 	}
-	vr := vertexRequest{Contents: convertMessages(req.Messages), Tools: convertTools(req.Tools), GenerationConfig: genConfig}
+	if len(req.Sampling.Stop) > 0 {
+		genConfig["stopSequences"] = req.Sampling.Stop
+	}
+	contents, system, err := geminiwire.Messages(req.Messages, geminiwire.Vertex)
+	if err != nil {
+		return nil, "", err
+	}
+	vr := vertexRequest{
+		SystemInstruction: system,
+		Contents:          contents,
+		Tools:             convertTools(req.Tools),
+		ToolConfig:        geminiwire.ToolConfig(req.ToolChoice),
+		GenerationConfig:  genConfig,
+	}
 	body, _ := json.Marshal(vr)
 	endpoint, err := buildEndpoint(p.cfg.BaseURL, req.Model, stream)
 	return body, endpoint, err
-}
-
-func convertMessages(msgs []gw.Message) []vertexContent {
-	out := make([]vertexContent, 0, len(msgs))
-	for _, m := range msgs {
-		if m.Role == gw.RoleSystem {
-			continue
-		}
-		role := convertRole(string(m.Role))
-		if m.ToolCallID != "" {
-			textContent := textFromParts(m.Content)
-			var respData map[string]interface{}
-			if err := json.Unmarshal([]byte(textContent), &respData); err != nil {
-				respData = map[string]interface{}{"result": textContent}
-			}
-			out = append(out, vertexContent{Role: "function", Parts: []vertexPart{{FunctionResp: &vertexFunctionResponse{Name: m.ToolCallID, Response: respData}}}})
-			continue
-		}
-		if len(m.ToolCalls) > 0 {
-			var parts []vertexPart
-			if text := textFromParts(m.Content); text != "" {
-				parts = append(parts, vertexPart{Text: text})
-			}
-			for _, tc := range m.ToolCalls {
-				var args map[string]interface{}
-				_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
-				parts = append(parts, vertexPart{FunctionCall: &vertexFunctionCall{Name: tc.Function.Name, Args: args}})
-			}
-			out = append(out, vertexContent{Role: role, Parts: parts})
-			continue
-		}
-		out = append(out, vertexContent{Role: role, Parts: []vertexPart{{Text: textFromParts(m.Content)}}})
-	}
-	return out
 }
 
 func convertTools(tools []gw.ToolDefinition) []vertexToolDecl {
@@ -350,14 +383,68 @@ func convertTools(tools []gw.ToolDefinition) []vertexToolDecl {
 
 func buildEndpoint(baseURL string, model string, stream bool) (string, error) {
 	root := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if root == "" || strings.Contains(root, "{project}") || strings.Contains(root, "{location}") {
-		return "", fmt.Errorf("vertex-ai base_url must be a concrete Vertex AI project/location root, got %q", baseURL)
+	u, err := url.Parse(root)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(root, "{}") {
+		return "", fmt.Errorf("vertex-ai base_url must be a concrete Vertex AI project/location root")
 	}
-	modelPath := resolveModelPath(model)
+	if scope, _, full := strings.Cut(model, "/publishers/"); full && !strings.HasSuffix(u.Path, "/"+scope) {
+		return "", geminiwire.InvalidRequest("Vertex model resource must belong to the configured project and location")
+	}
+	path := resolveModelPath(model)
+	parts := strings.Split(path, "/")
+	if len(parts) != 4 || parts[0] != "publishers" || parts[2] != "models" || !modelID.MatchString(parts[3]) {
+		return "", geminiwire.InvalidRequest("invalid Vertex publisher model ID")
+	}
+	switch parts[1] {
+	case "google":
+		if stream {
+			return root + "/" + path + ":streamGenerateContent?alt=sse", nil
+		}
+		return root + "/" + path + ":generateContent", nil
+	case "anthropic", "mistralai":
+		if parts[1] == "anthropic" {
+			path = strings.TrimSuffix(path, "@default")
+		}
+		if stream {
+			return root + "/" + path + ":streamRawPredict", nil
+		}
+		return root + "/" + path + ":rawPredict", nil
+	case "meta":
+		u.Path = strings.Replace(u.Path, "/v1/projects/", "/v1beta1/projects/", 1) + "/endpoints/openapi/chat/completions"
+		return u.String(), nil
+	default:
+		return "", geminiwire.InvalidRequest("unsupported Vertex model publisher")
+	}
+}
+
+var modelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$`)
+
+// partnerProvider selects the publisher's request and response protocol.
+func (p *Provider) partnerProvider(model string, stream bool) (gw.ChatProvider, string, error) {
+	if isGooglePublisher(model) {
+		return nil, model, nil
+	}
+	endpoint, err := buildEndpoint(p.cfg.BaseURL, model, stream)
+	if err != nil {
+		return nil, "", err
+	}
+	token, err := p.tokenSource.Token()
+	if err != nil {
+		return nil, "", fmt.Errorf("vertex token: %w", err)
+	}
+	path := strings.Split(resolveModelPath(model), "/")
+	client := p.unaryClient
 	if stream {
-		return root + "/" + modelPath + ":streamGenerateContent?alt=sse", nil
+		client = p.client
 	}
-	return root + "/" + modelPath + ":generateContent", nil
+	id := path[3]
+	switch path[1] {
+	case "anthropic":
+		return anthropic.NewVertexMessages(endpoint, token.AccessToken, client), id, nil
+	case "meta":
+		id = "meta/" + id
+	}
+	return openai.NewHostedChat(p.Name(), endpoint, token.AccessToken, client), id, nil
 }
 
 // isGooglePublisher reports whether a model id resolves to a Google
@@ -386,8 +473,11 @@ func resolveModelPath(model string) string {
 	if strings.HasPrefix(model, "publishers/") {
 		return model
 	}
-	if strings.Contains(model, "/models/") {
-		return model
+	if _, path, ok := strings.Cut(model, "/publishers/"); ok {
+		return "publishers/" + path
+	}
+	if pub, id, ok := strings.Cut(model, "/"); ok {
+		return "publishers/" + pub + "/models/" + id
 	}
 	publisher := "google"
 	lower := strings.ToLower(model)
@@ -403,14 +493,17 @@ func resolveModelPath(model string) string {
 }
 
 func toGatewayResponse(resp vertexResponse, model string) gw.ChatCompletionResponse {
-	chunk := chunkFromVertex(resp, model)
+	chunk := chunkFromVertex(resp, model, 0)
 	message := gw.Message{Role: gw.RoleAssistant}
-	finishReason := "stop"
+	finishReason := resp.finishReason()
 	if len(chunk.Choices) > 0 {
 		message = chunk.Choices[0].Delta
-		if len(message.ToolCalls) > 0 {
+		if len(message.ToolCalls) > 0 && (finishReason == "" || finishReason == "stop") {
 			finishReason = "tool_calls"
 		}
+	}
+	if finishReason == "" {
+		finishReason = "stop"
 	}
 	usage := gw.Usage{}
 	if chunk.Usage != nil {
@@ -419,18 +512,18 @@ func toGatewayResponse(resp vertexResponse, model string) gw.ChatCompletionRespo
 	return gw.ChatCompletionResponse{ID: fmt.Sprintf("vertex-%d", time.Now().UnixNano()), Created: time.Now().UTC(), Model: model, Choices: []gw.Choice{{Index: 0, Message: message, FinishReason: finishReason}}, Usage: usage}
 }
 
-func chunkFromVertex(resp vertexResponse, model string) gw.ChatResponseChunk {
+func chunkFromVertex(resp vertexResponse, model string, nextToolID int) gw.ChatResponseChunk {
 	chunk := gw.ChatResponseChunk{ID: fmt.Sprintf("vertex-%d", time.Now().UnixNano()), Created: time.Now().UTC(), Model: model}
 	if len(resp.Candidates) > 0 {
 		var content string
 		var toolCalls []gw.ToolCall
-		for i, part := range resp.Candidates[0].Content.Parts {
+		for _, part := range resp.Candidates[0].Content.Parts {
 			if part.Text != "" {
 				content += part.Text
 			}
 			if part.FunctionCall != nil {
-				argsJSON, _ := json.Marshal(part.FunctionCall.Args)
-				toolCalls = append(toolCalls, gw.ToolCall{ID: fmt.Sprintf("call_%d", i), Type: "function", Function: gw.ToolCallFunction{Name: part.FunctionCall.Name, Arguments: string(argsJSON)}})
+				toolCalls = append(toolCalls, part.FunctionCall.GatewayCall(nextToolID, part.ThoughtSignature))
+				nextToolID++
 			}
 		}
 		msg := gw.Message{Role: gw.RoleAssistant, ToolCalls: toolCalls}
@@ -444,21 +537,4 @@ func chunkFromVertex(resp vertexResponse, model string) gw.ChatResponseChunk {
 		chunk.Usage = &usage
 	}
 	return chunk
-}
-
-func convertRole(role string) string {
-	if role == string(gw.RoleAssistant) {
-		return "model"
-	}
-	return "user"
-}
-
-func textFromParts(parts []gw.ContentPart) string {
-	var b strings.Builder
-	for _, part := range parts {
-		if part.Text != nil {
-			b.WriteString(*part.Text)
-		}
-	}
-	return b.String()
 }

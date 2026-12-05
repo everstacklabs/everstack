@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
@@ -12,11 +13,13 @@ import {
     FilesTab,
     ProcessesTab,
     SettingsTab,
+    RecoveryTab,
     DetailOverview,
     SandboxProvider,
 } from '@/components/deployments/sandbox'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
-const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
+const { Tabs, TabsContent, TabsTrigger } = ui
 
 // Sandbox detail page (Daytona-style): one sandbox, everything about
 // it. The provider is PINNED to the route's sandbox id, so the reused
@@ -26,7 +29,7 @@ const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
 
 const detailSearchSchema = z.object({
     tab: z
-        .enum(['overview', 'terminal', 'files', 'processes', 'logs', 'metrics', 'ports', 'events', 'crons', 'webhooks', 'settings'])
+        .enum(['overview', 'terminal', 'files', 'processes', 'logs', 'metrics', 'ports', 'events', 'crons', 'webhooks', 'settings', 'recovery'])
         .optional()
         .default('overview'),
 })
@@ -36,8 +39,6 @@ export const Route = createFileRoute('/deployments/sandboxes/$sandboxId')({
     validateSearch: detailSearchSchema,
 })
 
-const TAB_TRIGGER_CLASS =
-    'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 function SandboxDetailPage() {
     const { sandboxId } = Route.useParams()
@@ -54,21 +55,22 @@ function SandboxDetailPage() {
                     onValueChange={(value) => navigate({ search: { tab: value as typeof tab } })}
                     className="flex-1 flex flex-col overflow-hidden"
                 >
-                    <div className="px-3 pt-2">
-                        <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="overview">Overview</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="terminal">Terminal</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="files">Files</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="processes">Processes</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="logs">Logs</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="metrics">Metrics</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="ports">Ports</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="events">Events</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="crons">Crons</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="webhooks">Webhooks</TabsTrigger>
-                            <TabsTrigger className={TAB_TRIGGER_CLASS} value="settings">Settings</TabsTrigger>
-                        </TabsList>
-                    </div>
+                    <PageToolbar>
+                        <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="overview">Overview</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="terminal">Terminal</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="files">Files</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="processes">Processes</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="logs">Logs</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="metrics">Metrics</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="ports">Ports</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="events">Events</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="crons">Crons</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="webhooks">Webhooks</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="settings">Settings</TabsTrigger>
+                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="recovery">Recovery</TabsTrigger>
+                        </SlidingTabsList>
+                    </PageToolbar>
 
                     <div className="flex-1 overflow-hidden">
                         <TabsContent value="overview" className="h-full overflow-hidden flex flex-col">
@@ -107,6 +109,7 @@ function SandboxDetailPage() {
                         <TabsContent value="settings" className="h-full overflow-hidden flex flex-col">
                             <SettingsTab />
                         </TabsContent>
+                        <TabsContent value="recovery" className="h-full overflow-hidden flex flex-col"><RecoveryTab /></TabsContent>
                     </div>
                 </Tabs>
             </SandboxProvider>

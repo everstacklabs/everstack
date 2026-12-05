@@ -40,6 +40,7 @@ func (s *Server) GetMetricsDashboard(
 	}
 
 	dashQuery := traceshandler.NewMetricsDashboardQuery(startTime, endTime, models, providers, environments, req.Msg.GetCompare())
+	dashQuery.Kinds = filter.GetKinds()
 
 	result, err := sys.QueryBus.Execute(ctx, dashQuery)
 	if err != nil {
@@ -95,7 +96,7 @@ func (s *Server) GetMetricsTimeSeries(
 		metric = "request_count"
 	}
 
-	granularity := normalizeGranularity(req.Msg.GetGranularity())
+	granularity := normalizeMetricsGranularity(req.Msg.GetGranularity())
 
 	tsQuery := traceshandler.NewMetricsTimeSeriesQuery(
 		startTime, endTime,
@@ -105,6 +106,8 @@ func (s *Server) GetMetricsTimeSeries(
 		models, providers, environments,
 		req.Msg.GetCompare(),
 	)
+	tsQuery.Limit = int(req.Msg.GetLimit())
+	tsQuery.Kinds = filter.GetKinds()
 
 	result, err := sys.QueryBus.Execute(ctx, tsQuery)
 	if err != nil {
@@ -117,15 +120,17 @@ func (s *Server) GetMetricsTimeSeries(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
 	}
 
-	resp := &tracespb.GetMetricsTimeSeriesResponse{}
-	switch seriesData := response.Data.(type) {
-	case []traceshandler.MetricsTimeSeriesResult:
-		resp.Series = metricsTimeSeriesToProto(seriesData)
-	case traceshandler.MetricsTimeSeriesCompareResult:
-		resp.Series = metricsTimeSeriesToProto(seriesData.Current)
-		resp.PreviousSeries = metricsTimeSeriesToProto(seriesData.Previous)
-	default:
+	seriesData, ok := response.Data.(traceshandler.MetricsTimeSeriesCompareResult)
+	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+	resp := &tracespb.GetMetricsTimeSeriesResponse{
+		Series:      metricsTimeSeriesToProto(seriesData.Current),
+		Granularity: seriesData.Granularity,
+		ZeroFilled:  seriesData.ZeroFilled,
+	}
+	if seriesData.Compared {
+		resp.PreviousSeries = metricsTimeSeriesToProto(seriesData.Previous)
 	}
 
 	return connect.NewResponse(resp), nil
@@ -174,6 +179,7 @@ func (s *Server) GetMetricsBreakdown(
 		providers,
 		environments,
 	)
+	breakdownQuery.Kinds = filter.GetKinds()
 
 	result, err := sys.QueryBus.Execute(ctx, breakdownQuery)
 	if err != nil {
@@ -246,6 +252,18 @@ func metricsDashboardToProto(dashboard traceshandler.MetricsDashboardResult) *tr
 		TotalErrors:       int64(dashboard.TotalErrors),
 		TtftP50Ms:         dashboard.TtftP50Ms,
 		TtftP95Ms:         dashboard.TtftP95Ms,
+
+		TotalLlmCalls:        int64(dashboard.TotalLLMCalls),
+		TotalLlmErrors:       int64(dashboard.TotalLLMErrors),
+		LlmErrorRate:         dashboard.LLMErrorRate,
+		LlmP50LatencyMs:      dashboard.LLMP50LatencyMs,
+		LlmP95LatencyMs:      dashboard.LLMP95LatencyMs,
+		TtftSamples:          int64(dashboard.TtftSamples),
+		OutputTokensPerSec:   dashboard.OutputTokensPerSec,
+		TotalCachedTokens:    dashboard.TotalCachedTokens,
+		TotalReasoningTokens: dashboard.TotalReasoningTokens,
+		ActiveUsers:          int64(dashboard.ActiveUsers),
+		ActiveSessions:       int64(dashboard.ActiveSessions),
 	}
 }
 
@@ -260,6 +278,15 @@ func metricsDeltasToProto(current, previous traceshandler.MetricsDashboardResult
 		P95Latency: pct(current.P95LatencyMs, previous.P95LatencyMs),
 		TtftP50:    pct(current.TtftP50Ms, previous.TtftP50Ms),
 		TtftP95:    pct(current.TtftP95Ms, previous.TtftP95Ms),
+
+		P50Latency:         pct(current.P50LatencyMs, previous.P50LatencyMs),
+		P99Latency:         pct(current.P99LatencyMs, previous.P99LatencyMs),
+		LlmCalls:           pct(float64(current.TotalLLMCalls), float64(previous.TotalLLMCalls)),
+		LlmErrorRate:       pct(current.LLMErrorRate, previous.LLMErrorRate),
+		LlmP95Latency:      pct(current.LLMP95LatencyMs, previous.LLMP95LatencyMs),
+		OutputTokensPerSec: pct(current.OutputTokensPerSec, previous.OutputTokensPerSec),
+		ActiveUsers:        pct(float64(current.ActiveUsers), float64(previous.ActiveUsers)),
+		AgentTurns:         pct(float64(current.TotalAgentTurns), float64(previous.TotalAgentTurns)),
 	}
 }
 
@@ -562,6 +589,13 @@ func (s *Server) GetOutcomeDashboard(
 			SandboxSuccessRate:   dashboard.SandboxSuccessRate,
 			TotalEvaluations:     int64(dashboard.TotalEvaluations),
 			UniqueSessions:       int64(dashboard.UniqueSessions),
+
+			TaskCompletionSamples:      int64(dashboard.TaskCompletionSamples),
+			ToolSuccessSamples:         int64(dashboard.ToolSuccessSamples),
+			PolicyComplianceSamples:    int64(dashboard.PolicyComplianceSamples),
+			LoopHealthSamples:          int64(dashboard.LoopHealthSamples),
+			IterationEfficiencySamples: int64(dashboard.IterationEfficiencySamples),
+			SandboxSuccessSamples:      int64(dashboard.SandboxSuccessSamples),
 		},
 		Scores:            pbScores,
 		VerdictRates:      toProtoVerdictRates(dashboard.VerdictRates),
@@ -663,6 +697,18 @@ func (s *Server) getSystem(ctx context.Context) (*cqrs.System, error) {
 	return sys, err
 }
 
+// normalizeMetricsGranularity maps the granularity spellings the metrics time
+// series accepts onto the engine's bucket names. It knows 15 minute buckets,
+// which the outcome time series (normalizeGranularity) does not.
+func normalizeMetricsGranularity(g string) string {
+	switch g {
+	case "15m", "30m", "15minute":
+		return "15minute"
+	default:
+		return normalizeGranularity(g)
+	}
+}
+
 func normalizeGranularity(g string) string {
 	switch g {
 	case "1m", "minute":
@@ -727,4 +773,67 @@ func userToProto(u *traceshandler.UserReadModel) *tracespb.TraceUser {
 		ErrorRate:    u.ErrorRate,
 		AvgLatencyNs: int64(u.AvgLatencyNs),
 	}
+}
+
+// ============================================================================
+// GetMetricsTable
+// ============================================================================
+
+func (s *Server) GetMetricsTable(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetMetricsTableRequest],
+) (*connect.Response[tracespb.GetMetricsTableResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	filter := req.Msg.GetFilter()
+	startTime, endTime := parseFilterTimes(filter)
+	tq := &traceshandler.MetricsTableQuery{
+		StartTime:    startTime,
+		EndTime:      endTime,
+		GroupBy:      req.Msg.GetGroupBy(),
+		Metrics:      req.Msg.GetMetrics(),
+		SortBy:       req.Msg.GetSortBy(),
+		Ascending:    req.Msg.GetAscending(),
+		Limit:        int(req.Msg.GetLimit()),
+		Compare:      req.Msg.GetCompare(),
+		Models:       filter.GetModels(),
+		Providers:    filter.GetProviders(),
+		Environments: filter.GetEnvironments(),
+		Kinds:        filter.GetKinds(),
+	}
+	if err := tq.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
+	result, err := sys.QueryBus.Execute(ctx, tq)
+	if err != nil {
+		logger.WithError(err).Error("failed to get metrics table")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+	table, ok := response.Data.(traceshandler.MetricsTableResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	rows := make([]*tracespb.MetricsTableRow, 0, len(table.Rows))
+	for _, row := range table.Rows {
+		rows = append(rows, &tracespb.MetricsTableRow{
+			Key:            row.Key,
+			Values:         row.Values,
+			PreviousValues: row.PreviousValues,
+			Provider:       row.Provider,
+		})
+	}
+	return connect.NewResponse(&tracespb.GetMetricsTableResponse{
+		Metrics:     table.Metrics,
+		Rows:        rows,
+		TotalGroups: int64(table.TotalGroups),
+	}), nil
 }

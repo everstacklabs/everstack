@@ -19,9 +19,22 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	IssuesService_ListIssues_FullMethodName        = "/everstack.issues.v1.IssuesService/ListIssues"
-	IssuesService_GetIssue_FullMethodName          = "/everstack.issues.v1.IssuesService/GetIssue"
-	IssuesService_UpdateIssueStatus_FullMethodName = "/everstack.issues.v1.IssuesService/UpdateIssueStatus"
+	IssuesService_ListIssues_FullMethodName                  = "/everstack.issues.v1.IssuesService/ListIssues"
+	IssuesService_GetIssue_FullMethodName                    = "/everstack.issues.v1.IssuesService/GetIssue"
+	IssuesService_ExplainIssue_FullMethodName                = "/everstack.issues.v1.IssuesService/ExplainIssue"
+	IssuesService_UpdateIssueStatus_FullMethodName           = "/everstack.issues.v1.IssuesService/UpdateIssueStatus"
+	IssuesService_AddIssueLabel_FullMethodName               = "/everstack.issues.v1.IssuesService/AddIssueLabel"
+	IssuesService_RemoveIssueLabel_FullMethodName            = "/everstack.issues.v1.IssuesService/RemoveIssueLabel"
+	IssuesService_ListIssueLabels_FullMethodName             = "/everstack.issues.v1.IssuesService/ListIssueLabels"
+	IssuesService_AddIssueComment_FullMethodName             = "/everstack.issues.v1.IssuesService/AddIssueComment"
+	IssuesService_UpdateIssueComment_FullMethodName          = "/everstack.issues.v1.IssuesService/UpdateIssueComment"
+	IssuesService_DeleteIssueComment_FullMethodName          = "/everstack.issues.v1.IssuesService/DeleteIssueComment"
+	IssuesService_GetGitHubIssueAccess_FullMethodName        = "/everstack.issues.v1.IssuesService/GetGitHubIssueAccess"
+	IssuesService_ListGitHubIssueRepositories_FullMethodName = "/everstack.issues.v1.IssuesService/ListGitHubIssueRepositories"
+	IssuesService_PreviewGitHubIssue_FullMethodName          = "/everstack.issues.v1.IssuesService/PreviewGitHubIssue"
+	IssuesService_CreateGitHubIssue_FullMethodName           = "/everstack.issues.v1.IssuesService/CreateGitHubIssue"
+	IssuesService_LinkGitHubIssue_FullMethodName             = "/everstack.issues.v1.IssuesService/LinkGitHubIssue"
+	IssuesService_UnlinkGitHubIssue_FullMethodName           = "/everstack.issues.v1.IssuesService/UnlinkGitHubIssue"
 )
 
 // IssuesServiceClient is the client API for IssuesService service.
@@ -35,8 +48,44 @@ type IssuesServiceClient interface {
 	ListIssues(ctx context.Context, in *ListIssuesRequest, opts ...grpc.CallOption) (*ListIssuesResponse, error)
 	// GetIssue returns one issue with its recent occurrences and trend.
 	GetIssue(ctx context.Context, in *GetIssueRequest, opts ...grpc.CallOption) (*GetIssueResponse, error)
+	// ExplainIssue explains an issue on demand using the tenant's configured model
+	// provider. Requires issues.write and uses ordinary billable inference.
+	// Results are cached per tenant and fingerprint; calls are rate limited.
+	ExplainIssue(ctx context.Context, in *ExplainIssueRequest, opts ...grpc.CallOption) (*ExplainIssueResponse, error)
 	// UpdateIssueStatus changes an issue's triage state (resolve/ignore/reopen).
 	UpdateIssueStatus(ctx context.Context, in *UpdateIssueStatusRequest, opts ...grpc.CallOption) (*UpdateIssueStatusResponse, error)
+	// AddIssueLabel adds one label to an issue. Separate add and remove calls,
+	// not a full-set write, so concurrent edits do not undo each other.
+	AddIssueLabel(ctx context.Context, in *AddIssueLabelRequest, opts ...grpc.CallOption) (*AddIssueLabelResponse, error)
+	// RemoveIssueLabel removes one label from an issue.
+	RemoveIssueLabel(ctx context.Context, in *RemoveIssueLabelRequest, opts ...grpc.CallOption) (*RemoveIssueLabelResponse, error)
+	// ListIssueLabels returns the workspace's labels with use counts, for
+	// autocomplete.
+	ListIssueLabels(ctx context.Context, in *ListIssueLabelsRequest, opts ...grpc.CallOption) (*ListIssueLabelsResponse, error)
+	// AddIssueComment posts a comment on an issue. Needs a signed-in user.
+	AddIssueComment(ctx context.Context, in *AddIssueCommentRequest, opts ...grpc.CallOption) (*AddIssueCommentResponse, error)
+	// UpdateIssueComment edits a comment. Only its author may.
+	UpdateIssueComment(ctx context.Context, in *UpdateIssueCommentRequest, opts ...grpc.CallOption) (*UpdateIssueCommentResponse, error)
+	// DeleteIssueComment deletes a comment for good, leaving a marker. Its
+	// author or a workspace admin may.
+	DeleteIssueComment(ctx context.Context, in *DeleteIssueCommentRequest, opts ...grpc.CallOption) (*DeleteIssueCommentResponse, error)
+	// GetGitHubIssueAccess says whether the workspace's GitHub App
+	// installations can create issues, and how to fix it when not.
+	GetGitHubIssueAccess(ctx context.Context, in *GetGitHubIssueAccessRequest, opts ...grpc.CallOption) (*GetGitHubIssueAccessResponse, error)
+	// ListGitHubIssueRepositories lists the repositories an installation has
+	// selected, for the create dialog's picker. Needs a caller who can write.
+	ListGitHubIssueRepositories(ctx context.Context, in *ListGitHubIssueRepositoriesRequest, opts ...grpc.CallOption) (*ListGitHubIssueRepositoriesResponse, error)
+	// PreviewGitHubIssue returns the default title and body for a GitHub
+	// issue about this issue.
+	PreviewGitHubIssue(ctx context.Context, in *PreviewGitHubIssueRequest, opts ...grpc.CallOption) (*PreviewGitHubIssueResponse, error)
+	// CreateGitHubIssue creates a GitHub issue in one of the workspace's
+	// repositories and links it. Needs a signed-in user above viewer.
+	CreateGitHubIssue(ctx context.Context, in *CreateGitHubIssueRequest, opts ...grpc.CallOption) (*CreateGitHubIssueResponse, error)
+	// LinkGitHubIssue links an existing GitHub issue or pull request, read
+	// through the API to verify it. Needs a signed-in user above viewer.
+	LinkGitHubIssue(ctx context.Context, in *LinkGitHubIssueRequest, opts ...grpc.CallOption) (*LinkGitHubIssueResponse, error)
+	// UnlinkGitHubIssue removes a link. The GitHub issue is left as it is.
+	UnlinkGitHubIssue(ctx context.Context, in *UnlinkGitHubIssueRequest, opts ...grpc.CallOption) (*UnlinkGitHubIssueResponse, error)
 }
 
 type issuesServiceClient struct {
@@ -67,10 +116,140 @@ func (c *issuesServiceClient) GetIssue(ctx context.Context, in *GetIssueRequest,
 	return out, nil
 }
 
+func (c *issuesServiceClient) ExplainIssue(ctx context.Context, in *ExplainIssueRequest, opts ...grpc.CallOption) (*ExplainIssueResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExplainIssueResponse)
+	err := c.cc.Invoke(ctx, IssuesService_ExplainIssue_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *issuesServiceClient) UpdateIssueStatus(ctx context.Context, in *UpdateIssueStatusRequest, opts ...grpc.CallOption) (*UpdateIssueStatusResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(UpdateIssueStatusResponse)
 	err := c.cc.Invoke(ctx, IssuesService_UpdateIssueStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) AddIssueLabel(ctx context.Context, in *AddIssueLabelRequest, opts ...grpc.CallOption) (*AddIssueLabelResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddIssueLabelResponse)
+	err := c.cc.Invoke(ctx, IssuesService_AddIssueLabel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) RemoveIssueLabel(ctx context.Context, in *RemoveIssueLabelRequest, opts ...grpc.CallOption) (*RemoveIssueLabelResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveIssueLabelResponse)
+	err := c.cc.Invoke(ctx, IssuesService_RemoveIssueLabel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) ListIssueLabels(ctx context.Context, in *ListIssueLabelsRequest, opts ...grpc.CallOption) (*ListIssueLabelsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListIssueLabelsResponse)
+	err := c.cc.Invoke(ctx, IssuesService_ListIssueLabels_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) AddIssueComment(ctx context.Context, in *AddIssueCommentRequest, opts ...grpc.CallOption) (*AddIssueCommentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddIssueCommentResponse)
+	err := c.cc.Invoke(ctx, IssuesService_AddIssueComment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) UpdateIssueComment(ctx context.Context, in *UpdateIssueCommentRequest, opts ...grpc.CallOption) (*UpdateIssueCommentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateIssueCommentResponse)
+	err := c.cc.Invoke(ctx, IssuesService_UpdateIssueComment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) DeleteIssueComment(ctx context.Context, in *DeleteIssueCommentRequest, opts ...grpc.CallOption) (*DeleteIssueCommentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteIssueCommentResponse)
+	err := c.cc.Invoke(ctx, IssuesService_DeleteIssueComment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) GetGitHubIssueAccess(ctx context.Context, in *GetGitHubIssueAccessRequest, opts ...grpc.CallOption) (*GetGitHubIssueAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetGitHubIssueAccessResponse)
+	err := c.cc.Invoke(ctx, IssuesService_GetGitHubIssueAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) ListGitHubIssueRepositories(ctx context.Context, in *ListGitHubIssueRepositoriesRequest, opts ...grpc.CallOption) (*ListGitHubIssueRepositoriesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListGitHubIssueRepositoriesResponse)
+	err := c.cc.Invoke(ctx, IssuesService_ListGitHubIssueRepositories_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) PreviewGitHubIssue(ctx context.Context, in *PreviewGitHubIssueRequest, opts ...grpc.CallOption) (*PreviewGitHubIssueResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PreviewGitHubIssueResponse)
+	err := c.cc.Invoke(ctx, IssuesService_PreviewGitHubIssue_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) CreateGitHubIssue(ctx context.Context, in *CreateGitHubIssueRequest, opts ...grpc.CallOption) (*CreateGitHubIssueResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateGitHubIssueResponse)
+	err := c.cc.Invoke(ctx, IssuesService_CreateGitHubIssue_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) LinkGitHubIssue(ctx context.Context, in *LinkGitHubIssueRequest, opts ...grpc.CallOption) (*LinkGitHubIssueResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LinkGitHubIssueResponse)
+	err := c.cc.Invoke(ctx, IssuesService_LinkGitHubIssue_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *issuesServiceClient) UnlinkGitHubIssue(ctx context.Context, in *UnlinkGitHubIssueRequest, opts ...grpc.CallOption) (*UnlinkGitHubIssueResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UnlinkGitHubIssueResponse)
+	err := c.cc.Invoke(ctx, IssuesService_UnlinkGitHubIssue_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +267,44 @@ type IssuesServiceServer interface {
 	ListIssues(context.Context, *ListIssuesRequest) (*ListIssuesResponse, error)
 	// GetIssue returns one issue with its recent occurrences and trend.
 	GetIssue(context.Context, *GetIssueRequest) (*GetIssueResponse, error)
+	// ExplainIssue explains an issue on demand using the tenant's configured model
+	// provider. Requires issues.write and uses ordinary billable inference.
+	// Results are cached per tenant and fingerprint; calls are rate limited.
+	ExplainIssue(context.Context, *ExplainIssueRequest) (*ExplainIssueResponse, error)
 	// UpdateIssueStatus changes an issue's triage state (resolve/ignore/reopen).
 	UpdateIssueStatus(context.Context, *UpdateIssueStatusRequest) (*UpdateIssueStatusResponse, error)
+	// AddIssueLabel adds one label to an issue. Separate add and remove calls,
+	// not a full-set write, so concurrent edits do not undo each other.
+	AddIssueLabel(context.Context, *AddIssueLabelRequest) (*AddIssueLabelResponse, error)
+	// RemoveIssueLabel removes one label from an issue.
+	RemoveIssueLabel(context.Context, *RemoveIssueLabelRequest) (*RemoveIssueLabelResponse, error)
+	// ListIssueLabels returns the workspace's labels with use counts, for
+	// autocomplete.
+	ListIssueLabels(context.Context, *ListIssueLabelsRequest) (*ListIssueLabelsResponse, error)
+	// AddIssueComment posts a comment on an issue. Needs a signed-in user.
+	AddIssueComment(context.Context, *AddIssueCommentRequest) (*AddIssueCommentResponse, error)
+	// UpdateIssueComment edits a comment. Only its author may.
+	UpdateIssueComment(context.Context, *UpdateIssueCommentRequest) (*UpdateIssueCommentResponse, error)
+	// DeleteIssueComment deletes a comment for good, leaving a marker. Its
+	// author or a workspace admin may.
+	DeleteIssueComment(context.Context, *DeleteIssueCommentRequest) (*DeleteIssueCommentResponse, error)
+	// GetGitHubIssueAccess says whether the workspace's GitHub App
+	// installations can create issues, and how to fix it when not.
+	GetGitHubIssueAccess(context.Context, *GetGitHubIssueAccessRequest) (*GetGitHubIssueAccessResponse, error)
+	// ListGitHubIssueRepositories lists the repositories an installation has
+	// selected, for the create dialog's picker. Needs a caller who can write.
+	ListGitHubIssueRepositories(context.Context, *ListGitHubIssueRepositoriesRequest) (*ListGitHubIssueRepositoriesResponse, error)
+	// PreviewGitHubIssue returns the default title and body for a GitHub
+	// issue about this issue.
+	PreviewGitHubIssue(context.Context, *PreviewGitHubIssueRequest) (*PreviewGitHubIssueResponse, error)
+	// CreateGitHubIssue creates a GitHub issue in one of the workspace's
+	// repositories and links it. Needs a signed-in user above viewer.
+	CreateGitHubIssue(context.Context, *CreateGitHubIssueRequest) (*CreateGitHubIssueResponse, error)
+	// LinkGitHubIssue links an existing GitHub issue or pull request, read
+	// through the API to verify it. Needs a signed-in user above viewer.
+	LinkGitHubIssue(context.Context, *LinkGitHubIssueRequest) (*LinkGitHubIssueResponse, error)
+	// UnlinkGitHubIssue removes a link. The GitHub issue is left as it is.
+	UnlinkGitHubIssue(context.Context, *UnlinkGitHubIssueRequest) (*UnlinkGitHubIssueResponse, error)
 	mustEmbedUnimplementedIssuesServiceServer()
 }
 
@@ -106,8 +321,47 @@ func (UnimplementedIssuesServiceServer) ListIssues(context.Context, *ListIssuesR
 func (UnimplementedIssuesServiceServer) GetIssue(context.Context, *GetIssueRequest) (*GetIssueResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetIssue not implemented")
 }
+func (UnimplementedIssuesServiceServer) ExplainIssue(context.Context, *ExplainIssueRequest) (*ExplainIssueResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExplainIssue not implemented")
+}
 func (UnimplementedIssuesServiceServer) UpdateIssueStatus(context.Context, *UpdateIssueStatusRequest) (*UpdateIssueStatusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateIssueStatus not implemented")
+}
+func (UnimplementedIssuesServiceServer) AddIssueLabel(context.Context, *AddIssueLabelRequest) (*AddIssueLabelResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddIssueLabel not implemented")
+}
+func (UnimplementedIssuesServiceServer) RemoveIssueLabel(context.Context, *RemoveIssueLabelRequest) (*RemoveIssueLabelResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveIssueLabel not implemented")
+}
+func (UnimplementedIssuesServiceServer) ListIssueLabels(context.Context, *ListIssueLabelsRequest) (*ListIssueLabelsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListIssueLabels not implemented")
+}
+func (UnimplementedIssuesServiceServer) AddIssueComment(context.Context, *AddIssueCommentRequest) (*AddIssueCommentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddIssueComment not implemented")
+}
+func (UnimplementedIssuesServiceServer) UpdateIssueComment(context.Context, *UpdateIssueCommentRequest) (*UpdateIssueCommentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateIssueComment not implemented")
+}
+func (UnimplementedIssuesServiceServer) DeleteIssueComment(context.Context, *DeleteIssueCommentRequest) (*DeleteIssueCommentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteIssueComment not implemented")
+}
+func (UnimplementedIssuesServiceServer) GetGitHubIssueAccess(context.Context, *GetGitHubIssueAccessRequest) (*GetGitHubIssueAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetGitHubIssueAccess not implemented")
+}
+func (UnimplementedIssuesServiceServer) ListGitHubIssueRepositories(context.Context, *ListGitHubIssueRepositoriesRequest) (*ListGitHubIssueRepositoriesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListGitHubIssueRepositories not implemented")
+}
+func (UnimplementedIssuesServiceServer) PreviewGitHubIssue(context.Context, *PreviewGitHubIssueRequest) (*PreviewGitHubIssueResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PreviewGitHubIssue not implemented")
+}
+func (UnimplementedIssuesServiceServer) CreateGitHubIssue(context.Context, *CreateGitHubIssueRequest) (*CreateGitHubIssueResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateGitHubIssue not implemented")
+}
+func (UnimplementedIssuesServiceServer) LinkGitHubIssue(context.Context, *LinkGitHubIssueRequest) (*LinkGitHubIssueResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LinkGitHubIssue not implemented")
+}
+func (UnimplementedIssuesServiceServer) UnlinkGitHubIssue(context.Context, *UnlinkGitHubIssueRequest) (*UnlinkGitHubIssueResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UnlinkGitHubIssue not implemented")
 }
 func (UnimplementedIssuesServiceServer) mustEmbedUnimplementedIssuesServiceServer() {}
 func (UnimplementedIssuesServiceServer) testEmbeddedByValue()                       {}
@@ -166,6 +420,24 @@ func _IssuesService_GetIssue_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _IssuesService_ExplainIssue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExplainIssueRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).ExplainIssue(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_ExplainIssue_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).ExplainIssue(ctx, req.(*ExplainIssueRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _IssuesService_UpdateIssueStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(UpdateIssueStatusRequest)
 	if err := dec(in); err != nil {
@@ -180,6 +452,222 @@ func _IssuesService_UpdateIssueStatus_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(IssuesServiceServer).UpdateIssueStatus(ctx, req.(*UpdateIssueStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_AddIssueLabel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddIssueLabelRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).AddIssueLabel(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_AddIssueLabel_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).AddIssueLabel(ctx, req.(*AddIssueLabelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_RemoveIssueLabel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveIssueLabelRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).RemoveIssueLabel(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_RemoveIssueLabel_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).RemoveIssueLabel(ctx, req.(*RemoveIssueLabelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_ListIssueLabels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListIssueLabelsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).ListIssueLabels(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_ListIssueLabels_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).ListIssueLabels(ctx, req.(*ListIssueLabelsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_AddIssueComment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddIssueCommentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).AddIssueComment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_AddIssueComment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).AddIssueComment(ctx, req.(*AddIssueCommentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_UpdateIssueComment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateIssueCommentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).UpdateIssueComment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_UpdateIssueComment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).UpdateIssueComment(ctx, req.(*UpdateIssueCommentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_DeleteIssueComment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteIssueCommentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).DeleteIssueComment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_DeleteIssueComment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).DeleteIssueComment(ctx, req.(*DeleteIssueCommentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_GetGitHubIssueAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetGitHubIssueAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).GetGitHubIssueAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_GetGitHubIssueAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).GetGitHubIssueAccess(ctx, req.(*GetGitHubIssueAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_ListGitHubIssueRepositories_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListGitHubIssueRepositoriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).ListGitHubIssueRepositories(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_ListGitHubIssueRepositories_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).ListGitHubIssueRepositories(ctx, req.(*ListGitHubIssueRepositoriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_PreviewGitHubIssue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PreviewGitHubIssueRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).PreviewGitHubIssue(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_PreviewGitHubIssue_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).PreviewGitHubIssue(ctx, req.(*PreviewGitHubIssueRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_CreateGitHubIssue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateGitHubIssueRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).CreateGitHubIssue(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_CreateGitHubIssue_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).CreateGitHubIssue(ctx, req.(*CreateGitHubIssueRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_LinkGitHubIssue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LinkGitHubIssueRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).LinkGitHubIssue(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_LinkGitHubIssue_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).LinkGitHubIssue(ctx, req.(*LinkGitHubIssueRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IssuesService_UnlinkGitHubIssue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UnlinkGitHubIssueRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IssuesServiceServer).UnlinkGitHubIssue(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IssuesService_UnlinkGitHubIssue_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IssuesServiceServer).UnlinkGitHubIssue(ctx, req.(*UnlinkGitHubIssueRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -200,8 +688,60 @@ var IssuesService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _IssuesService_GetIssue_Handler,
 		},
 		{
+			MethodName: "ExplainIssue",
+			Handler:    _IssuesService_ExplainIssue_Handler,
+		},
+		{
 			MethodName: "UpdateIssueStatus",
 			Handler:    _IssuesService_UpdateIssueStatus_Handler,
+		},
+		{
+			MethodName: "AddIssueLabel",
+			Handler:    _IssuesService_AddIssueLabel_Handler,
+		},
+		{
+			MethodName: "RemoveIssueLabel",
+			Handler:    _IssuesService_RemoveIssueLabel_Handler,
+		},
+		{
+			MethodName: "ListIssueLabels",
+			Handler:    _IssuesService_ListIssueLabels_Handler,
+		},
+		{
+			MethodName: "AddIssueComment",
+			Handler:    _IssuesService_AddIssueComment_Handler,
+		},
+		{
+			MethodName: "UpdateIssueComment",
+			Handler:    _IssuesService_UpdateIssueComment_Handler,
+		},
+		{
+			MethodName: "DeleteIssueComment",
+			Handler:    _IssuesService_DeleteIssueComment_Handler,
+		},
+		{
+			MethodName: "GetGitHubIssueAccess",
+			Handler:    _IssuesService_GetGitHubIssueAccess_Handler,
+		},
+		{
+			MethodName: "ListGitHubIssueRepositories",
+			Handler:    _IssuesService_ListGitHubIssueRepositories_Handler,
+		},
+		{
+			MethodName: "PreviewGitHubIssue",
+			Handler:    _IssuesService_PreviewGitHubIssue_Handler,
+		},
+		{
+			MethodName: "CreateGitHubIssue",
+			Handler:    _IssuesService_CreateGitHubIssue_Handler,
+		},
+		{
+			MethodName: "LinkGitHubIssue",
+			Handler:    _IssuesService_LinkGitHubIssue_Handler,
+		},
+		{
+			MethodName: "UnlinkGitHubIssue",
+			Handler:    _IssuesService_UnlinkGitHubIssue_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -1,31 +1,24 @@
 package memory
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"time"
+
+	"connectrpc.com/connect"
+	cliClient "github.com/everstacklabs/everstack/internal/cli/client"
+	memorypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
-// Client is a REST client for the memory API.
+// Client is a typed Connect client for the memory API.
 type Client struct {
-	baseURL    string
-	apiKey     string
-	tenantID   string
-	httpClient *http.Client
-	initErr    error
-}
-
-// NewClient creates a new memory API client.
-func NewClient(baseURL, apiKey string) *Client {
-	return &Client{
-		baseURL:    baseURL + "/v1/memory",
-		apiKey:     apiKey,
-		httpClient: &http.Client{Timeout: 30 * time.Second},
-	}
+	tenantID string
+	rpc      memorypbconnect.MemoryServiceClient
+	ctx      context.Context
+	initErr  error
 }
 
 // ── Types ───────────────────────────────────────────────────────────
@@ -86,90 +79,72 @@ type AnalyticsSummary struct {
 	TopCollections []CollectionStat  `json:"top_collections"`
 }
 
-// ── HTTP helper ─────────────────────────────────────────────────────
-
-func (c *Client) do(method, path string, body interface{}) ([]byte, error) {
+func (c *Client) connectReady() error {
 	if c.initErr != nil {
-		return nil, c.initErr
+		return c.initErr
 	}
-	var bodyReader io.Reader
-	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
-			return nil, fmt.Errorf("marshal request: %w", err)
-		}
-		bodyReader = bytes.NewReader(data)
+	if c.rpc == nil {
+		return fmt.Errorf("memory Connect client is not configured")
 	}
+	return nil
+}
 
-	req, err := http.NewRequest(method, c.baseURL+path, bodyReader)
+func (c *Client) callContext() context.Context {
+	if c.ctx != nil {
+		return c.ctx
+	}
+	return context.Background()
+}
+
+func decodeProto(msg proto.Message, out interface{}) error {
+	data, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(msg)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("encode response: %w", err)
 	}
-	if c.apiKey != "" {
-		req.Header.Set("x-evs-api-key", c.apiKey)
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read response: %w", err)
-	}
-
-	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("API error %d: %s", resp.StatusCode, string(respBody))
-	}
-
-	return respBody, nil
+	return nil
 }
 
 // ── Collection methods ──────────────────────────────────────────────
 
 // ListCollections lists all collections for a tenant.
 func (c *Client) ListCollections(tenantID string) ([]CollectionResponse, error) {
-	tenantID = c.resolveTenantID(tenantID)
-	path := "/collections"
-	if tenantID != "" {
-		path += "?tenant_id=" + url.QueryEscape(tenantID)
-	}
-	data, err := c.do(http.MethodGet, path, nil)
-	if err != nil {
+	if err := c.connectReady(); err != nil {
 		return nil, err
 	}
-	var resp struct {
-		Collections []CollectionResponse `json:"collections"`
+	tenantID = c.resolveTenantID(tenantID)
+	resp, err := c.rpc.ListCollections(c.callContext(), connect.NewRequest(&memorypb.ListCollectionsRequest{TenantId: tenantID}))
+	if err != nil {
+		return nil, cliClient.MapError(err)
 	}
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	collections := make([]CollectionResponse, 0, len(resp.Msg.GetCollections()))
+	for _, collection := range resp.Msg.GetCollections() {
+		var mapped CollectionResponse
+		if err := decodeProto(collection, &mapped); err != nil {
+			return nil, err
+		}
+		collections = append(collections, mapped)
 	}
-	return resp.Collections, nil
+	return collections, nil
 }
 
 // GetCollection gets a single collection by name.
 func (c *Client) GetCollection(tenantID, name string) (*CollectionResponse, error) {
-	tenantID = c.resolveTenantID(tenantID)
-	path := "/collections/" + url.PathEscape(name)
-	if tenantID != "" {
-		path += "?tenant_id=" + url.QueryEscape(tenantID)
-	}
-	data, err := c.do(http.MethodGet, path, nil)
-	if err != nil {
+	if err := c.connectReady(); err != nil {
 		return nil, err
 	}
-	var resp struct {
-		Collection CollectionResponse `json:"collection"`
+	tenantID = c.resolveTenantID(tenantID)
+	resp, err := c.rpc.GetCollection(c.callContext(), connect.NewRequest(&memorypb.GetCollectionRequest{TenantId: tenantID, Name: name}))
+	if err != nil {
+		return nil, cliClient.MapError(err)
 	}
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	var collection CollectionResponse
+	if err := decodeProto(resp.Msg.GetCollection(), &collection); err != nil {
+		return nil, err
 	}
-	return &resp.Collection, nil
+	return &collection, nil
 }
 
 // CreateCollectionOpts holds options for creating a collection.
@@ -183,138 +158,118 @@ type CreateCollectionOpts struct {
 
 // CreateCollection creates a new collection.
 func (c *Client) CreateCollection(tenantID, name string, opts CreateCollectionOpts) (*CollectionResponse, error) {
-	tenantID = c.resolveTenantID(tenantID)
-	body := map[string]interface{}{
-		"name": name,
-	}
-	if tenantID != "" {
-		body["tenant_id"] = tenantID
-	}
-	if opts.Description != "" {
-		body["description"] = opts.Description
-	}
-	if opts.EmbeddingModel != "" {
-		body["embedding_model"] = opts.EmbeddingModel
-	}
-	if opts.EmbeddingDimension > 0 {
-		body["embedding_dimension"] = opts.EmbeddingDimension
-	}
-	if opts.DistanceMetric != "" {
-		body["distance_metric"] = opts.DistanceMetric
-	}
-	if opts.Metadata != nil {
-		body["metadata"] = opts.Metadata
-	}
-
-	data, err := c.do(http.MethodPost, "/collections", body)
-	if err != nil {
+	if err := c.connectReady(); err != nil {
 		return nil, err
 	}
-	var resp struct {
-		Collection CollectionResponse `json:"collection"`
+	tenantID = c.resolveTenantID(tenantID)
+	resp, err := c.rpc.CreateCollection(c.callContext(), connect.NewRequest(&memorypb.CreateCollectionRequest{
+		TenantId:           tenantID,
+		Name:               name,
+		Description:        opts.Description,
+		EmbeddingModel:     opts.EmbeddingModel,
+		EmbeddingDimension: int32(opts.EmbeddingDimension),
+		DistanceMetric:     opts.DistanceMetric,
+		Metadata:           opts.Metadata,
+	}))
+	if err != nil {
+		return nil, cliClient.MapError(err)
 	}
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	var collection CollectionResponse
+	if err := decodeProto(resp.Msg.GetCollection(), &collection); err != nil {
+		return nil, err
 	}
-	return &resp.Collection, nil
+	return &collection, nil
 }
 
 // DeleteCollection deletes a collection by name.
 func (c *Client) DeleteCollection(tenantID, name string) error {
-	tenantID = c.resolveTenantID(tenantID)
-	path := "/collections/" + url.PathEscape(name)
-	if tenantID != "" {
-		path += "?tenant_id=" + url.QueryEscape(tenantID)
+	if err := c.connectReady(); err != nil {
+		return err
 	}
-	_, err := c.do(http.MethodDelete, path, nil)
-	return err
+	tenantID = c.resolveTenantID(tenantID)
+	_, err := c.rpc.DeleteCollection(c.callContext(), connect.NewRequest(&memorypb.DeleteCollectionRequest{TenantId: tenantID, Name: name}))
+	return cliClient.MapError(err)
 }
 
 // ── Document methods ────────────────────────────────────────────────
 
 // AddDocuments adds documents to a collection.
 func (c *Client) AddDocuments(tenantID, collectionName string, docs []DocumentInput, chunkSize int) ([]string, int, error) {
-	tenantID = c.resolveTenantID(tenantID)
-	body := map[string]interface{}{
-		"documents": docs,
-	}
-	if tenantID != "" {
-		body["tenant_id"] = tenantID
-	}
-	if chunkSize > 0 {
-		body["chunk_size"] = chunkSize
-	}
-
-	data, err := c.do(http.MethodPost, "/collections/"+url.PathEscape(collectionName)+"/documents", body)
-	if err != nil {
+	if err := c.connectReady(); err != nil {
 		return nil, 0, err
 	}
-	var resp struct {
-		DocumentIDs   []string `json:"document_ids"`
-		ChunksCreated int      `json:"chunks_created"`
+	tenantID = c.resolveTenantID(tenantID)
+	protoDocs := make([]*memorypb.Document, 0, len(docs))
+	for _, doc := range docs {
+		protoDocs = append(protoDocs, &memorypb.Document{Content: doc.Content, Metadata: doc.Metadata, Source: doc.Source})
 	}
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, 0, fmt.Errorf("decode response: %w", err)
+	resp, err := c.rpc.AddDocuments(c.callContext(), connect.NewRequest(&memorypb.AddDocumentsRequest{
+		TenantId:       tenantID,
+		CollectionName: collectionName,
+		Documents:      protoDocs,
+		ChunkSize:      int32(chunkSize),
+	}))
+	if err != nil {
+		return nil, 0, cliClient.MapError(err)
 	}
-	return resp.DocumentIDs, resp.ChunksCreated, nil
+	return resp.Msg.GetDocumentIds(), int(resp.Msg.GetChunksCreated()), nil
+}
+
+// DeleteDocument deletes one document from a collection.
+func (c *Client) DeleteDocument(collectionName, documentID string) error {
+	if err := c.connectReady(); err != nil {
+		return err
+	}
+	_, err := c.rpc.DeleteDocument(c.callContext(), connect.NewRequest(&memorypb.DeleteDocumentRequest{CollectionName: collectionName, DocumentId: documentID}))
+	return cliClient.MapError(err)
 }
 
 // ── Query method ────────────────────────────────────────────────────
 
 // QueryCollection queries a collection.
 func (c *Client) QueryCollection(tenantID, collectionName, query string, topK int, minScore float32) ([]SearchResult, error) {
-	tenantID = c.resolveTenantID(tenantID)
-	body := map[string]interface{}{
-		"query": query,
-	}
-	if tenantID != "" {
-		body["tenant_id"] = tenantID
-	}
-	if topK > 0 {
-		body["top_k"] = topK
-	}
-	if minScore > 0 {
-		body["min_score"] = minScore
-	}
-
-	data, err := c.do(http.MethodPost, "/collections/"+url.PathEscape(collectionName)+"/query", body)
-	if err != nil {
+	if err := c.connectReady(); err != nil {
 		return nil, err
 	}
-	var resp struct {
-		Results []SearchResult `json:"results"`
+	tenantID = c.resolveTenantID(tenantID)
+	resp, err := c.rpc.QueryCollection(c.callContext(), connect.NewRequest(&memorypb.QueryCollectionRequest{
+		TenantId:       tenantID,
+		CollectionName: collectionName,
+		Query:          query,
+		TopK:           int32(topK),
+		MinScore:       minScore,
+	}))
+	if err != nil {
+		return nil, cliClient.MapError(err)
 	}
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	results := make([]SearchResult, 0, len(resp.Msg.GetResults()))
+	for _, result := range resp.Msg.GetResults() {
+		var mapped SearchResult
+		if err := decodeProto(result, &mapped); err != nil {
+			return nil, err
+		}
+		results = append(results, mapped)
 	}
-	return resp.Results, nil
+	return results, nil
 }
 
 // ── Analytics method ────────────────────────────────────────────────
 
 // GetAnalytics retrieves memory analytics.
 func (c *Client) GetAnalytics(tenantID, from, to string) (*AnalyticsSummary, error) {
-	tenantID = c.resolveTenantID(tenantID)
-	body := map[string]interface{}{}
-	if tenantID != "" {
-		body["tenant_id"] = tenantID
-	}
-	if from != "" {
-		body["from"] = from
-	}
-	if to != "" {
-		body["to"] = to
-	}
-
-	data, err := c.do(http.MethodPost, "/analytics", body)
-	if err != nil {
+	if err := c.connectReady(); err != nil {
 		return nil, err
 	}
-	var resp AnalyticsSummary
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	tenantID = c.resolveTenantID(tenantID)
+	resp, err := c.rpc.GetMemoryAnalytics(c.callContext(), connect.NewRequest(&memorypb.GetMemoryAnalyticsRequest{TenantId: tenantID, From: from, To: to}))
+	if err != nil {
+		return nil, cliClient.MapError(err)
 	}
-	return &resp, nil
+	var summary AnalyticsSummary
+	if err := decodeProto(resp.Msg, &summary); err != nil {
+		return nil, err
+	}
+	return &summary, nil
 }
 
 func (c *Client) resolveTenantID(tenantID string) string {
@@ -328,16 +283,12 @@ func (c *Client) resolveTenantID(tenantID string) string {
 
 // SetupPgVector triggers pgvector extension setup.
 func (c *Client) SetupPgVector() (string, error) {
-	data, err := c.do(http.MethodPost, "/setup", nil)
-	if err != nil {
+	if err := c.connectReady(); err != nil {
 		return "", err
 	}
-	var resp struct {
-		Success bool   `json:"success"`
-		Message string `json:"message"`
+	resp, err := c.rpc.SetupPgVector(c.callContext(), connect.NewRequest(&memorypb.SetupPgVectorRequest{}))
+	if err != nil {
+		return "", cliClient.MapError(err)
 	}
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return "", fmt.Errorf("decode response: %w", err)
-	}
-	return resp.Message, nil
+	return resp.Msg.GetMessage(), nil
 }

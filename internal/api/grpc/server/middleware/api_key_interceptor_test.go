@@ -97,6 +97,8 @@ func TestValidateAPIKeyAcceptsVerifiedCLIBearerForEnabledService(t *testing.T) {
 	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 		WithArgs("user-1").
 		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("user-1").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
 	interceptor.SetCLIDeviceTokenManager(manager)
@@ -152,6 +154,8 @@ func TestValidateAPIKeyAcceptsSignedDeviceBearerForOpenAIAgentsService(t *testin
 	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 		WithArgs("user-1").
 		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("user-1").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(rawDB, "sqlmock"))
 	interceptor.SetCLIAuthorizationDB(sqlx.NewDb(rawDB, "sqlmock"))
@@ -213,6 +217,8 @@ func TestValidateAPIKeyAcceptsVerifiedCLIBearerForFunctionLookup(t *testing.T) {
 	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 		WithArgs("user-1").
 		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("user-1").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(rawDB, "sqlmock"))
 	interceptor.SetCLIDeviceTokenManager(manager)
@@ -291,6 +297,8 @@ func TestValidateAPIKeyUsesSeparateCLIAuthorizationDB(t *testing.T) {
 	authMock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 		WithArgs("user-1").
 		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	authMock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("user-1").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(sessionRawDB, "sqlmock"))
 	interceptor.SetCLIAuthorizationDB(sqlx.NewDb(authRawDB, "sqlmock"))
@@ -339,6 +347,8 @@ func TestValidateAPIKeyBindsLegacyCLIBearerToVerifiedRequestInstance(t *testing.
 	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 		WithArgs("user-1").
 		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("user-1").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
 	interceptor.SetCLIDeviceTokenManager(manager)
@@ -396,6 +406,8 @@ func TestValidateAPIKeyResolvesPlatformUserByVerifiedCLIEmail(t *testing.T) {
 	mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
 		WithArgs("platform-user-1").
 		WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
+	mock.ExpectQuery(`FROM everstack\.user_bans`).WithArgs("platform-user-1").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
 	interceptor.SetCLIDeviceTokenManager(manager)

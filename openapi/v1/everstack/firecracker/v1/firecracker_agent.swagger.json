@@ -45,6 +45,23 @@
       },
       "additionalProperties": {}
     },
+    "v1CreateAssignedSandboxRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/definitions/v1SandboxConfig"
+        },
+        "expectedNode": {
+          "type": "string"
+        },
+        "allocationId": {
+          "type": "string"
+        }
+      }
+    },
     "v1Empty": {
       "type": "object"
     },
@@ -248,6 +265,12 @@
         "timestampUnix": {
           "type": "string",
           "format": "int64"
+        },
+        "assignedCreate": {
+          "type": "boolean"
+        },
+        "assignedRevive": {
+          "type": "boolean"
         }
       }
     },
@@ -277,6 +300,31 @@
         "bytesReceived": {
           "type": "string",
           "format": "int64"
+        }
+      }
+    },
+    "v1ReviveResult": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "$ref": "#/definitions/v1SandboxInstance",
+          "description": "Absent when the allocation does not exist on the assigned runner."
+        },
+        "readyUnixNano": {
+          "type": "string",
+          "format": "int64",
+          "description": "Zero while the workspace is still being restored."
+        },
+        "cpuLimit": {
+          "type": "number",
+          "format": "double"
+        },
+        "memoryMb": {
+          "type": "string",
+          "format": "int64"
+        },
+        "probeToken": {
+          "type": "string"
         }
       }
     },
@@ -341,6 +389,12 @@
         },
         "sshEnabled": {
           "type": "boolean"
+        },
+        "ownerRunId": {
+          "type": "string"
+        },
+        "provisioningOperationId": {
+          "type": "string"
         }
       }
     },
@@ -377,6 +431,12 @@
         "agentHealthy": {
           "type": "boolean",
           "description": "agent_healthy reflects the in-guest agent's HTTP /health probe\nresult at the time this response was assembled. true means the\nhost-side HealthMonitor saw a 204 on its most recent tick (default\nevery 20s). false means the agent has stopped answering. Distinct\nfrom `status` above, which tracks the VM's lifecycle (\"running\",\n\"stopped\") and doesn't observe in-guest liveness.\n\nFor backends that don't run an in-guest agent (Docker, Kubernetes,\nDeny-mode Firecracker) the field is always true — those code paths\nhave their own health stories that don't map onto this signal."
+        },
+        "ownerRunId": {
+          "type": "string"
+        },
+        "tenantId": {
+          "type": "string"
         }
       }
     },

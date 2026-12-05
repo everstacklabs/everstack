@@ -104,9 +104,10 @@ COMMERCIAL_PATHS = (
 )
 
 # API contracts that nothing in the Community Edition consumes: the staff
-# operations console and the hosted identity service. Neither the definitions
-# nor the clients generated from them are published.
-UNPUBLISHED_APIS = ("operations", "identity")
+# operations console, its moderation write path and the hosted identity
+# service. Neither the definitions nor the clients generated from them are
+# published.
+UNPUBLISHED_APIS = ("operations", "identity", "moderation", "backups")
 
 # What else stays private: deployment data, internal documents, production
 # operations and tooling state.
@@ -138,6 +139,13 @@ FORBIDDEN_PREFIXES = (
     "internal/email/service/outreach_test.go",
     "internal/email/templates/outreach.go",
     "internal/operations",
+    # Staff moderation (bans, suspensions, blocked domains), served only by
+    # the hosted services process for the operations console.
+    "internal/moderation",
+    "internal/api/grpc/moderation",
+    # Application Backups, served only by the hosted services process.
+    "internal/backups",
+    "internal/api/grpc/backups",
     "local_scripts",
     "model-catalog/research",
     "sandbox-agent",
@@ -759,14 +767,7 @@ def validate_installer_and_release(root: Path, errors: list[str]) -> None:
         errors.append("installer minimum safe release must be v0.1.25 or newer")
     if 'validate_release_version "$VERSION"' not in installer:
         errors.append("installer does not enforce its minimum safe release")
-    # The projection rewrites RELEASES_REPO for the public tree (see
-    # retarget_installer_for_ce in sync-public-repo.sh). The private file names
-    # the commercial releases repository so the hosted installer works; the
-    # projected file must say everstacklabs/everstack so CE does not depend on
-    # that binary channel. PRIVATE_MARKERS enforces the same policy from the
-    # other side by forbidding the string outright, so these two guards agree.
-    # (This comment cannot spell the repository out: this file is itself part
-    # of the projection and would trip its own marker scan.)
+    # The shared installer and the public projection use the same CE channel.
     if 'RELEASES_REPO="everstacklabs/everstack"' not in installer:
         errors.append("installer must download releases from the public source repository")
 

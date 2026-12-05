@@ -19,7 +19,7 @@ func TestRESTToolStreamingTransport(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
 			t.Fatal(err)
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(`data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{}}},{"functionCall":{"name":"f","args":{"x":1}}}]}}]}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(`data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{}}},{"functionCall":{"name":"f","args":{"x":1}}}]},"finishReason":"STOP"}]}
 
 `))}, nil
 	})}

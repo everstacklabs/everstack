@@ -1572,7 +1572,7 @@ providers:
                   has_min_value: true
               publisher: anthropic
               release_date: "2025-09-29"
-              status: stable
+              status: deprecated
               structured_output: false
               variants: []
             - cache_read_cost_per_1k: 0.0003
@@ -1625,7 +1625,7 @@ providers:
                   has_min_value: true
               publisher: anthropic
               release_date: "2025-09-29"
-              status: stable
+              status: deprecated
               structured_output: false
               variants: []
             - cache_read_cost_per_1k: 0.0003
@@ -2106,6 +2106,10 @@ providers:
                 - text
                 - image
                 - pdf
+              long_context_cache_multiplier: 5
+              long_context_input_multiplier: 5
+              long_context_output_multiplier: 5
+              long_context_threshold_tokens: 100000
               max_output_tokens: 128000
               max_tokens: 1000000
               name: anthropic.claude-haiku-5-5
@@ -2431,7 +2435,7 @@ providers:
                   has_max_value: true
               publisher: anthropic
               release_date: "2025-09-29"
-              status: stable
+              status: deprecated
               structured_output: false
               variants: []
             - cache_read_cost_per_1k: 0.0003
@@ -2584,6 +2588,49 @@ providers:
                 - top_p
                 - top_k
                 - thinking_toggle
+                - thinking_budget
+              variants: []
+            - added_in_version: 2.14.0
+              cache_read_cost_per_1k: 1e-05
+              cache_write_cost_per_1k: 0.000125
+              canonical_model_id: aws-bedrock/global.anthropic.claude-haiku-5-5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+              display_name: Claude Haiku 5.5 (Global) (Bedrock)
+              input_cost_per_1k: 0.0001
+              input_modalities:
+                - text
+                - image
+                - pdf
+              long_context_cache_multiplier: 5
+              long_context_input_multiplier: 5
+              long_context_output_multiplier: 5
+              long_context_threshold_tokens: 100000
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: global.anthropic.claude-haiku-5-5
+              output_cost_per_1k: 0.0005
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aws-bedrock
+              release_date: "2026-10-07"
+              status: stable
+              structured_output: false
+              unsupported_parameters:
+                - temperature
+                - top_p
+                - top_k
                 - thinking_budget
               variants: []
             - added_in_version: 2.12.0
@@ -2906,6 +2953,49 @@ providers:
                 - top_p
                 - top_k
                 - thinking_toggle
+                - thinking_budget
+              variants: []
+            - added_in_version: 2.14.0
+              cache_read_cost_per_1k: 1.1e-05
+              cache_write_cost_per_1k: 0.0001375
+              canonical_model_id: aws-bedrock/us.anthropic.claude-haiku-5-5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+              display_name: Claude Haiku 5.5 (US) (Bedrock)
+              input_cost_per_1k: 0.00011
+              input_modalities:
+                - text
+                - image
+                - pdf
+              long_context_cache_multiplier: 5
+              long_context_input_multiplier: 5
+              long_context_output_multiplier: 5
+              long_context_threshold_tokens: 100000
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: us.anthropic.claude-haiku-5-5
+              output_cost_per_1k: 0.00055
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aws-bedrock
+              release_date: "2026-10-07"
+              status: stable
+              structured_output: false
+              unsupported_parameters:
+                - temperature
+                - top_p
+                - top_k
                 - thinking_budget
               variants: []
             - added_in_version: 2.12.0
@@ -12262,7 +12352,7 @@ providers:
                   parameters:
                     reasoning_effort: high
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
+              cache_read_cost_per_1k: 0.0002
               canonical_model_id: google/gemini-4-argon
               capabilities:
                 - chat
@@ -12272,7 +12362,7 @@ providers:
                 - computer_use
                 - coding
               display_name: Gemini 4 Argon
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - text
                 - image
@@ -12282,7 +12372,7 @@ providers:
               max_output_tokens: 65536
               max_tokens: 1048576
               name: gemini-4-argon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -12318,7 +12408,7 @@ providers:
                   parameters:
                     reasoning_effort: high
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
+              cache_read_cost_per_1k: 0.0002
               canonical_model_id: google/gemini-4-carbon
               capabilities:
                 - chat
@@ -12328,7 +12418,7 @@ providers:
                 - computer_use
                 - coding
               display_name: Gemini 4 Carbon
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - text
                 - image
@@ -12338,7 +12428,7 @@ providers:
               max_output_tokens: 65536
               max_tokens: 1048576
               name: gemini-4-carbon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -28647,8 +28737,8 @@ providers:
               structured_output: true
               variants: []
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
-              cache_write_cost_per_1k: 0.0001875
+              cache_read_cost_per_1k: 0.0002
+              cache_write_cost_per_1k: 0.000375
               canonical_model_id: google/gemini-4-argon
               capabilities:
                 - chat
@@ -28656,7 +28746,7 @@ providers:
                 - vision
                 - reasoning
               display_name: 'Google: Gemini 4 Argon (OpenRouter)'
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - audio
                 - pdf
@@ -28666,7 +28756,7 @@ providers:
               max_output_tokens: 943718
               max_tokens: 1048576
               name: google/gemini-4-argon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -28683,8 +28773,8 @@ providers:
               structured_output: true
               variants: []
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
-              cache_write_cost_per_1k: 0.0001875
+              cache_read_cost_per_1k: 0.0002
+              cache_write_cost_per_1k: 0.000375
               canonical_model_id: google/gemini-4-carbon
               capabilities:
                 - chat
@@ -28692,7 +28782,7 @@ providers:
                 - vision
                 - reasoning
               display_name: 'Google: Gemini 4 Carbon (OpenRouter)'
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - audio
                 - pdf
@@ -28702,7 +28792,7 @@ providers:
               max_output_tokens: 943718
               max_tokens: 1048576
               name: google/gemini-4-carbon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -38803,6 +38893,10 @@ providers:
                 - text
                 - image
                 - pdf
+              long_context_cache_multiplier: 5
+              long_context_input_multiplier: 5
+              long_context_output_multiplier: 5
+              long_context_threshold_tokens: 100000
               max_output_tokens: 128000
               max_tokens: 1000000
               name: claude-haiku-5-5@default
@@ -39619,7 +39713,7 @@ providers:
               structured_output: false
               variants: []
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
+              cache_read_cost_per_1k: 0.0002
               canonical_model_id: google/gemini-4-argon
               capabilities:
                 - chat
@@ -39627,7 +39721,7 @@ providers:
                 - vision
                 - reasoning
               display_name: Gemini 4 Argon (Vertex)
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - text
                 - image
@@ -39637,7 +39731,7 @@ providers:
               max_output_tokens: 65536
               max_tokens: 1048576
               name: gemini-4-argon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:
@@ -39654,7 +39748,7 @@ providers:
               structured_output: true
               variants: []
             - added_in_version: 2.11.0
-              cache_read_cost_per_1k: 0.0001
+              cache_read_cost_per_1k: 0.0002
               canonical_model_id: google/gemini-4-carbon
               capabilities:
                 - chat
@@ -39662,7 +39756,7 @@ providers:
                 - vision
                 - reasoning
               display_name: Gemini 4 Carbon (Vertex)
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.004
               input_modalities:
                 - text
                 - image
@@ -39672,7 +39766,7 @@ providers:
               max_output_tokens: 65536
               max_tokens: 1048576
               name: gemini-4-carbon
-              output_cost_per_1k: 0.01
+              output_cost_per_1k: 0.02
               output_modalities:
                 - text
               parameters:

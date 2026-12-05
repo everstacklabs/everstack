@@ -2,10 +2,12 @@ package lifecycle
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/jmoiron/sqlx"
+	"golang.org/x/sync/errgroup"
 )
 
 // HealthSweeper detects VMs that died outside the system's control
@@ -39,11 +41,6 @@ type HealthSweeper struct {
 	Interval     time.Duration
 	ConfirmAfter time.Duration
 	BatchLimit   int
-
-	// suspects maps sandbox id to when the first authoritative miss
-	// was observed. In-memory is fine: the sweeper is leader-locked,
-	// and a pod restart only delays confirmation by one extra round.
-	suspects map[string]time.Time
 }
 
 // missingComputeCloser is optionally implemented by the production executor.
@@ -52,19 +49,13 @@ type HealthSweeper struct {
 // moves to error. Keeping this optional avoids coupling pure lifecycle tests to
 // billing internals.
 type missingComputeCloser interface {
-	CloseMissingCompute(ctx context.Context, id, reason string, endedAt time.Time) error
+	CloseMissingCompute(ctx context.Context, id, reason string, expectedStart, endedAt time.Time) error
 }
 
 // NewHealthSweeper returns a sweeper with production defaults.
 //
-// Cadence: a confirmed-dead row needs two consecutive authoritative
-// misses at least ConfirmAfter apart, so detection latency is roughly
-// one-to-two Intervals. With Interval=30s/ConfirmAfter=20s a dead VM
-// reaches the recoverable 'error' state (and thus the RecoveryChecker)
-// in ~30-60s instead of the old ~60-120s. ConfirmAfter stays < Interval
-// so the second tick confirms rather than waiting a third; the
-// two-strike rule itself is preserved to ride out fcagent rolling
-// restarts where Status briefly answers NotFound for healthy VMs.
+// Each batch visits the least recently checked runs. A complete pass takes
+// ceil(running / BatchLimit) ticks when probe latency fits the interval.
 func NewHealthSweeper(db *sqlx.DB, repo *Repository, executor Executor) *HealthSweeper {
 	return &HealthSweeper{
 		db:           db,
@@ -74,7 +65,6 @@ func NewHealthSweeper(db *sqlx.DB, repo *Repository, executor Executor) *HealthS
 		Interval:     30 * time.Second,
 		ConfirmAfter: 20 * time.Second,
 		BatchLimit:   200,
-		suspects:     make(map[string]time.Time),
 	}
 }
 
@@ -112,15 +102,22 @@ func (h *HealthSweeper) tick(ctx context.Context) {
 	}
 
 	const q = `
-		SELECT id, tenant_id
-		FROM sandbox_instances
-		WHERE lifecycle_state = 'running'
-		  AND desired_state   = 'running'
-		ORDER BY updated_at ASC
+		SELECT s.id, s.backend, s.create_runner AS node, COALESCE(s.agent_target,'') AS owner,
+		       s.workspace_run_id AS run_id, s.billing_started_at, h.missing_since
+		FROM sandbox_instances s
+		LEFT JOIN sandbox_health_observations h
+		  ON h.sandbox_id = s.id AND h.run_id = s.workspace_run_id
+		WHERE s.lifecycle_state = 'running' AND s.desired_state = 'running'
+		ORDER BY COALESCE(h.checked_at, s.created_at), s.id
 		LIMIT $1`
 	type runningRow struct {
-		ID       string `db:"id"`
-		TenantID string `db:"tenant_id"`
+		ID           string
+		Backend      string
+		Node         string
+		Owner        string
+		RunID        string       `db:"run_id"`
+		Started      sql.NullTime `db:"billing_started_at"`
+		MissingSince sql.NullTime `db:"missing_since"`
 	}
 	var rows []runningRow
 	if err := tx.SelectContext(ctx, &rows, q, h.BatchLimit); err != nil {
@@ -129,54 +126,71 @@ func (h *HealthSweeper) tick(ctx context.Context) {
 		return
 	}
 
-	now := time.Now()
-	alive := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		alive[row.ID] = true
-		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, statusErr := h.executor.BackendStatus(probeCtx, row.ID)
-		cancel()
-
-		if statusErr == nil || !isNotFoundErr(statusErr) {
-			// Healthy, or a transport-level error we don't treat as
-			// authoritative. Clear any pending suspicion.
-			delete(h.suspects, row.ID)
+	// Bound fan-out so one disconnected runner cannot stall every probe in
+	// the batch. Only the leader writes observations, after the probes finish.
+	type observation struct {
+		missing bool
+		at      time.Time
+	}
+	results := make([]observation, len(rows))
+	backend, hasBackendName := h.executor.(interface{ BackendName() string })
+	remoteGateway := hasBackendName && backend.BackendName() == "firecracker-agent"
+	var probes errgroup.Group
+	probes.SetLimit(8)
+	for i, row := range rows {
+		probes.Go(func() error {
+			probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			var missing bool
+			if remoteGateway || row.Backend == "firecracker-agent" {
+				if remote, ok := h.executor.(interface {
+					RemoteSandboxMissing(context.Context, string, string, string) bool
+				}); ok {
+					missing = remote.RemoteSandboxMissing(probeCtx, row.ID, row.Owner, row.Node)
+				}
+			} else {
+				_, err := h.executor.BackendStatus(probeCtx, row.ID)
+				missing = isNotFoundErr(err)
+			}
+			results[i] = observation{missing, time.Now().UTC()}
+			return nil
+		})
+	}
+	_ = probes.Wait()
+	if ctx.Err() != nil {
+		return
+	}
+	for i, row := range rows {
+		missing, now := results[i].missing, results[i].at
+		var first sql.NullTime
+		if missing {
+			first = row.MissingSince
+			if !first.Valid {
+				first = sql.NullTime{Time: now, Valid: true}
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO sandbox_health_observations(sandbox_id, run_id, checked_at, missing_since)
+			SELECT id, workspace_run_id, $3, $4 FROM sandbox_instances
+			WHERE id=$1 AND workspace_run_id=$2 AND lifecycle_state='running' AND desired_state='running'
+			ON CONFLICT(sandbox_id) DO UPDATE SET run_id=EXCLUDED.run_id, checked_at=EXCLUDED.checked_at, missing_since=EXCLUDED.missing_since`, row.ID, row.RunID, now, first)
+		if err != nil {
+			logger.WithFields("error", err.Error()).Warn("sandbox health observation failed")
+			return
+		}
+		if !missing || !row.MissingSince.Valid || now.Sub(row.MissingSince.Time) < h.ConfirmAfter {
 			continue
 		}
-
-		firstSeen, suspected := h.suspects[row.ID]
-		if !suspected {
-			h.suspects[row.ID] = now
-			logger.WithFields("sandbox_id", row.ID, "error", statusErr.Error()).
-				Info("sandbox_health_sweeper: VM missing; confirming next round")
-			continue
-		}
-		if now.Sub(firstSeen) < h.ConfirmAfter {
-			continue
-		}
-
-		delete(h.suspects, row.ID)
 		if closer, ok := h.executor.(missingComputeCloser); ok {
-			if err := closer.CloseMissingCompute(ctx, row.ID, "vm_not_found", now); err != nil {
-				logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
-					Warn("sandbox_health_sweeper: failed to close missing VM billing window")
+			if err := closer.CloseMissingCompute(ctx, row.ID, "vm_not_found", row.Started.Time, now); err != nil {
+				logger.WithFields("sandbox_id", row.ID, "error", err.Error()).Warn("sandbox health check could not close compute window")
 				continue
 			}
 		}
-		if err := h.repo.MarkError(ctx, row.ID, "vm_not_found"); err != nil {
-			logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
-				Warn("sandbox_health_sweeper: MarkError failed")
-			continue
+		if err := h.repo.MarkError(ctx, row.ID, "vm_not_found", row.RunID); err != nil {
+			logger.WithFields("sandbox_id", row.ID, "error", err.Error()).Warn("sandbox health check could not mark missing run")
 		}
-		logger.WithFields("sandbox_id", row.ID, "tenant_id", row.TenantID).
-			Warn("sandbox_health_sweeper: running VM confirmed dead; row moved to error (recoverable)")
 	}
-
-	// Drop suspicion for rows that left the running set (stopped,
-	// terminated, or already errored by another path).
-	for id := range h.suspects {
-		if !alive[id] {
-			delete(h.suspects, id)
-		}
+	if err := tx.Commit(); err != nil {
+		logger.WithFields("error", err.Error()).Warn("sandbox health observations commit failed")
 	}
 }

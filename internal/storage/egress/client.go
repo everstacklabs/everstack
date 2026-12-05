@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/lib/outboundguard"
 	"net"
 	"net/http"
 	"net/netip"
@@ -332,7 +333,8 @@ func isDeniedAddress(address netip.Addr, configured []netip.Prefix) bool {
 			return true
 		}
 	}
-	return false
+	// The platform's own public addresses (EVS_EGRESS_OWN_ADDRESSES).
+	return outboundguard.IsOwnAddress(address)
 }
 
 func parseDeniedPrefixes(values []string) ([]netip.Prefix, error) {

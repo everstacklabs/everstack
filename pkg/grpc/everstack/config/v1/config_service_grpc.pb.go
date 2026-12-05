@@ -19,6 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	ConfigService_GetDataRetention_FullMethodName           = "/everstack.config.v1.ConfigService/GetDataRetention"
+	ConfigService_UpdateDataRetention_FullMethodName        = "/everstack.config.v1.ConfigService/UpdateDataRetention"
 	ConfigService_ValidateYAML_FullMethodName               = "/everstack.config.v1.ConfigService/ValidateYAML"
 	ConfigService_ValidateMap_FullMethodName                = "/everstack.config.v1.ConfigService/ValidateMap"
 	ConfigService_GetValidationStatus_FullMethodName        = "/everstack.config.v1.ConfigService/GetValidationStatus"
@@ -38,6 +40,9 @@ const (
 //
 // ConfigService provides configuration validation and management functionality
 type ConfigServiceClient interface {
+	// Owner-managed policy for the authenticated organization and current instance.
+	GetDataRetention(ctx context.Context, in *GetDataRetentionRequest, opts ...grpc.CallOption) (*DataRetentionSettings, error)
+	UpdateDataRetention(ctx context.Context, in *UpdateDataRetentionRequest, opts ...grpc.CallOption) (*DataRetentionSettings, error)
 	// ValidateYAML validates a YAML configuration string
 	ValidateYAML(ctx context.Context, in *ValidateYAMLRequest, opts ...grpc.CallOption) (*ValidationResult, error)
 	// ValidateMap validates a configuration map
@@ -68,6 +73,26 @@ type configServiceClient struct {
 
 func NewConfigServiceClient(cc grpc.ClientConnInterface) ConfigServiceClient {
 	return &configServiceClient{cc}
+}
+
+func (c *configServiceClient) GetDataRetention(ctx context.Context, in *GetDataRetentionRequest, opts ...grpc.CallOption) (*DataRetentionSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DataRetentionSettings)
+	err := c.cc.Invoke(ctx, ConfigService_GetDataRetention_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *configServiceClient) UpdateDataRetention(ctx context.Context, in *UpdateDataRetentionRequest, opts ...grpc.CallOption) (*DataRetentionSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DataRetentionSettings)
+	err := c.cc.Invoke(ctx, ConfigService_UpdateDataRetention_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *configServiceClient) ValidateYAML(ctx context.Context, in *ValidateYAMLRequest, opts ...grpc.CallOption) (*ValidationResult, error) {
@@ -186,6 +211,9 @@ func (c *configServiceClient) ResetRuntimeConfigSection(ctx context.Context, in 
 //
 // ConfigService provides configuration validation and management functionality
 type ConfigServiceServer interface {
+	// Owner-managed policy for the authenticated organization and current instance.
+	GetDataRetention(context.Context, *GetDataRetentionRequest) (*DataRetentionSettings, error)
+	UpdateDataRetention(context.Context, *UpdateDataRetentionRequest) (*DataRetentionSettings, error)
 	// ValidateYAML validates a YAML configuration string
 	ValidateYAML(context.Context, *ValidateYAMLRequest) (*ValidationResult, error)
 	// ValidateMap validates a configuration map
@@ -218,6 +246,12 @@ type ConfigServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedConfigServiceServer struct{}
 
+func (UnimplementedConfigServiceServer) GetDataRetention(context.Context, *GetDataRetentionRequest) (*DataRetentionSettings, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDataRetention not implemented")
+}
+func (UnimplementedConfigServiceServer) UpdateDataRetention(context.Context, *UpdateDataRetentionRequest) (*DataRetentionSettings, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateDataRetention not implemented")
+}
 func (UnimplementedConfigServiceServer) ValidateYAML(context.Context, *ValidateYAMLRequest) (*ValidationResult, error) {
 	return nil, status.Error(codes.Unimplemented, "method ValidateYAML not implemented")
 }
@@ -270,6 +304,42 @@ func RegisterConfigServiceServer(s grpc.ServiceRegistrar, srv ConfigServiceServe
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&ConfigService_ServiceDesc, srv)
+}
+
+func _ConfigService_GetDataRetention_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDataRetentionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ConfigServiceServer).GetDataRetention(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ConfigService_GetDataRetention_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ConfigServiceServer).GetDataRetention(ctx, req.(*GetDataRetentionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ConfigService_UpdateDataRetention_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateDataRetentionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ConfigServiceServer).UpdateDataRetention(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ConfigService_UpdateDataRetention_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ConfigServiceServer).UpdateDataRetention(ctx, req.(*UpdateDataRetentionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _ConfigService_ValidateYAML_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -477,6 +547,14 @@ var ConfigService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "everstack.config.v1.ConfigService",
 	HandlerType: (*ConfigServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "GetDataRetention",
+			Handler:    _ConfigService_GetDataRetention_Handler,
+		},
+		{
+			MethodName: "UpdateDataRetention",
+			Handler:    _ConfigService_UpdateDataRetention_Handler,
+		},
 		{
 			MethodName: "ValidateYAML",
 			Handler:    _ConfigService_ValidateYAML_Handler,

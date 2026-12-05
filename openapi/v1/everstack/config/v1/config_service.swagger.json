@@ -523,6 +523,50 @@
       },
       "title": "ConfigSection represents a single configuration section with both structured and YAML views"
     },
+    "v1DataRetentionScope": {
+      "type": "string",
+      "enum": [
+        "DATA_RETENTION_SCOPE_UNSPECIFIED",
+        "DATA_RETENTION_SCOPE_ORGANIZATION",
+        "DATA_RETENTION_SCOPE_INSTANCE"
+      ],
+      "default": "DATA_RETENTION_SCOPE_UNSPECIFIED"
+    },
+    "v1DataRetentionSetting": {
+      "type": "object",
+      "properties": {
+        "zeroDataRetention": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string",
+          "format": "int64"
+        }
+      }
+    },
+    "v1DataRetentionSettings": {
+      "type": "object",
+      "properties": {
+        "organizationId": {
+          "type": "string"
+        },
+        "instanceId": {
+          "type": "string"
+        },
+        "organization": {
+          "$ref": "#/definitions/v1DataRetentionSetting"
+        },
+        "instance": {
+          "$ref": "#/definitions/v1DataRetentionSetting"
+        },
+        "effectiveZeroDataRetention": {
+          "type": "boolean"
+        },
+        "canManage": {
+          "type": "boolean"
+        }
+      }
+    },
     "v1FeaturesConfig": {
       "type": "object",
       "properties": {

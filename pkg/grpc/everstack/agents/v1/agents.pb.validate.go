@@ -8326,6 +8326,10 @@ func (m *CreateSandboxRequest) validate(all bool) error {
 
 	// no validation rules for AutoArchiveInterval
 
+	// no validation rules for MachineClass
+
+	// no validation rules for RequestId
+
 	if m.AutoDeleteInterval != nil {
 		// no validation rules for AutoDeleteInterval
 	}
@@ -10991,6 +10995,497 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = SandboxTemplateValidationError{}
+
+// Validate checks the field values on ListSandboxMachinesRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListSandboxMachinesRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListSandboxMachinesRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListSandboxMachinesRequestMultiError, or nil if none found.
+func (m *ListSandboxMachinesRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListSandboxMachinesRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return ListSandboxMachinesRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListSandboxMachinesRequestMultiError is an error wrapping multiple
+// validation errors returned by ListSandboxMachinesRequest.ValidateAll() if
+// the designated constraints aren't met.
+type ListSandboxMachinesRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListSandboxMachinesRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListSandboxMachinesRequestMultiError) AllErrors() []error { return m }
+
+// ListSandboxMachinesRequestValidationError is the validation error returned
+// by ListSandboxMachinesRequest.Validate if the designated constraints aren't met.
+type ListSandboxMachinesRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListSandboxMachinesRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListSandboxMachinesRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListSandboxMachinesRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListSandboxMachinesRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListSandboxMachinesRequestValidationError) ErrorName() string {
+	return "ListSandboxMachinesRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListSandboxMachinesRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListSandboxMachinesRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListSandboxMachinesRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListSandboxMachinesRequestValidationError{}
+
+// Validate checks the field values on SandboxMachineSize with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *SandboxMachineSize) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on SandboxMachineSize with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// SandboxMachineSizeMultiError, or nil if none found.
+func (m *SandboxMachineSize) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SandboxMachineSize) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	// no validation rules for CpuLimit
+
+	// no validation rules for MemoryMb
+
+	// no validation rules for DiskMb
+
+	if len(errors) > 0 {
+		return SandboxMachineSizeMultiError(errors)
+	}
+
+	return nil
+}
+
+// SandboxMachineSizeMultiError is an error wrapping multiple validation errors
+// returned by SandboxMachineSize.ValidateAll() if the designated constraints
+// aren't met.
+type SandboxMachineSizeMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SandboxMachineSizeMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SandboxMachineSizeMultiError) AllErrors() []error { return m }
+
+// SandboxMachineSizeValidationError is the validation error returned by
+// SandboxMachineSize.Validate if the designated constraints aren't met.
+type SandboxMachineSizeValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SandboxMachineSizeValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SandboxMachineSizeValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SandboxMachineSizeValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SandboxMachineSizeValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SandboxMachineSizeValidationError) ErrorName() string {
+	return "SandboxMachineSizeValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e SandboxMachineSizeValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSandboxMachineSize.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SandboxMachineSizeValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SandboxMachineSizeValidationError{}
+
+// Validate checks the field values on SandboxMachineClass with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *SandboxMachineClass) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on SandboxMachineClass with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// SandboxMachineClassMultiError, or nil if none found.
+func (m *SandboxMachineClass) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SandboxMachineClass) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	// no validation rules for GuestOs
+
+	for idx, item := range m.GetSizes() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, SandboxMachineClassValidationError{
+						field:  fmt.Sprintf("Sizes[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, SandboxMachineClassValidationError{
+						field:  fmt.Sprintf("Sizes[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return SandboxMachineClassValidationError{
+					field:  fmt.Sprintf("Sizes[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for CustomSizes
+
+	if len(errors) > 0 {
+		return SandboxMachineClassMultiError(errors)
+	}
+
+	return nil
+}
+
+// SandboxMachineClassMultiError is an error wrapping multiple validation
+// errors returned by SandboxMachineClass.ValidateAll() if the designated
+// constraints aren't met.
+type SandboxMachineClassMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SandboxMachineClassMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SandboxMachineClassMultiError) AllErrors() []error { return m }
+
+// SandboxMachineClassValidationError is the validation error returned by
+// SandboxMachineClass.Validate if the designated constraints aren't met.
+type SandboxMachineClassValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SandboxMachineClassValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SandboxMachineClassValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SandboxMachineClassValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SandboxMachineClassValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SandboxMachineClassValidationError) ErrorName() string {
+	return "SandboxMachineClassValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e SandboxMachineClassValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSandboxMachineClass.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SandboxMachineClassValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SandboxMachineClassValidationError{}
+
+// Validate checks the field values on ListSandboxMachinesResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListSandboxMachinesResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListSandboxMachinesResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListSandboxMachinesResponseMultiError, or nil if none found.
+func (m *ListSandboxMachinesResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListSandboxMachinesResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetMachines() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, ListSandboxMachinesResponseValidationError{
+						field:  fmt.Sprintf("Machines[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, ListSandboxMachinesResponseValidationError{
+						field:  fmt.Sprintf("Machines[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return ListSandboxMachinesResponseValidationError{
+					field:  fmt.Sprintf("Machines[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if len(errors) > 0 {
+		return ListSandboxMachinesResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListSandboxMachinesResponseMultiError is an error wrapping multiple
+// validation errors returned by ListSandboxMachinesResponse.ValidateAll() if
+// the designated constraints aren't met.
+type ListSandboxMachinesResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListSandboxMachinesResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListSandboxMachinesResponseMultiError) AllErrors() []error { return m }
+
+// ListSandboxMachinesResponseValidationError is the validation error returned
+// by ListSandboxMachinesResponse.Validate if the designated constraints
+// aren't met.
+type ListSandboxMachinesResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListSandboxMachinesResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListSandboxMachinesResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListSandboxMachinesResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListSandboxMachinesResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListSandboxMachinesResponseValidationError) ErrorName() string {
+	return "ListSandboxMachinesResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListSandboxMachinesResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListSandboxMachinesResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListSandboxMachinesResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListSandboxMachinesResponseValidationError{}
 
 // Validate checks the field values on ListSandboxTemplatesRequest with the
 // rules defined in the proto definition for this message. If any rules are
@@ -28794,6 +29289,8 @@ func (m *AgentTrigger) validate(all bool) error {
 		}
 	}
 
+	// no validation rules for WorkflowId
+
 	if len(errors) > 0 {
 		return AgentTriggerMultiError(errors)
 	}
@@ -29125,6 +29622,8 @@ func (m *CreateAgentTriggerRequest) validate(all bool) error {
 	// no validation rules for TimeoutSeconds
 
 	// no validation rules for MaxConcurrent
+
+	// no validation rules for WorkflowId
 
 	if len(errors) > 0 {
 		return CreateAgentTriggerRequestMultiError(errors)
@@ -29583,6 +30082,250 @@ var _ interface {
 	ErrorName() string
 } = ListAgentTriggersResponseValidationError{}
 
+// Validate checks the field values on ListWorkflowTriggersRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListWorkflowTriggersRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListWorkflowTriggersRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListWorkflowTriggersRequestMultiError, or nil if none found.
+func (m *ListWorkflowTriggersRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListWorkflowTriggersRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for TenantId
+
+	// no validation rules for WorkflowId
+
+	if len(errors) > 0 {
+		return ListWorkflowTriggersRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListWorkflowTriggersRequestMultiError is an error wrapping multiple
+// validation errors returned by ListWorkflowTriggersRequest.ValidateAll() if
+// the designated constraints aren't met.
+type ListWorkflowTriggersRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListWorkflowTriggersRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListWorkflowTriggersRequestMultiError) AllErrors() []error { return m }
+
+// ListWorkflowTriggersRequestValidationError is the validation error returned
+// by ListWorkflowTriggersRequest.Validate if the designated constraints
+// aren't met.
+type ListWorkflowTriggersRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListWorkflowTriggersRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListWorkflowTriggersRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListWorkflowTriggersRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListWorkflowTriggersRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListWorkflowTriggersRequestValidationError) ErrorName() string {
+	return "ListWorkflowTriggersRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListWorkflowTriggersRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListWorkflowTriggersRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListWorkflowTriggersRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListWorkflowTriggersRequestValidationError{}
+
+// Validate checks the field values on ListWorkflowTriggersResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListWorkflowTriggersResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListWorkflowTriggersResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListWorkflowTriggersResponseMultiError, or nil if none found.
+func (m *ListWorkflowTriggersResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListWorkflowTriggersResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetTriggers() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, ListWorkflowTriggersResponseValidationError{
+						field:  fmt.Sprintf("Triggers[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, ListWorkflowTriggersResponseValidationError{
+						field:  fmt.Sprintf("Triggers[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return ListWorkflowTriggersResponseValidationError{
+					field:  fmt.Sprintf("Triggers[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if len(errors) > 0 {
+		return ListWorkflowTriggersResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListWorkflowTriggersResponseMultiError is an error wrapping multiple
+// validation errors returned by ListWorkflowTriggersResponse.ValidateAll() if
+// the designated constraints aren't met.
+type ListWorkflowTriggersResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListWorkflowTriggersResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListWorkflowTriggersResponseMultiError) AllErrors() []error { return m }
+
+// ListWorkflowTriggersResponseValidationError is the validation error returned
+// by ListWorkflowTriggersResponse.Validate if the designated constraints
+// aren't met.
+type ListWorkflowTriggersResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListWorkflowTriggersResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListWorkflowTriggersResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListWorkflowTriggersResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListWorkflowTriggersResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListWorkflowTriggersResponseValidationError) ErrorName() string {
+	return "ListWorkflowTriggersResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListWorkflowTriggersResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListWorkflowTriggersResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListWorkflowTriggersResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListWorkflowTriggersResponseValidationError{}
+
 // Validate checks the field values on GetAgentTriggerRequest with the rules
 // defined in the proto definition for this message. If any rules are
 // violated, the first error encountered is returned, or nil if there are no violations.
@@ -29896,6 +30639,8 @@ func (m *UpdateAgentTriggerRequest) validate(all bool) error {
 	// no validation rules for TimeoutSeconds
 
 	// no validation rules for MaxConcurrent
+
+	// no validation rules for WorkflowId
 
 	if len(errors) > 0 {
 		return UpdateAgentTriggerRequestMultiError(errors)
@@ -39239,3 +39984,2063 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = GetAgentRevisionResponseValidationError{}
+
+// Validate checks the field values on ForkSandboxRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ForkSandboxRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ForkSandboxRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ForkSandboxRequestMultiError, or nil if none found.
+func (m *ForkSandboxRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ForkSandboxRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SandboxId
+
+	// no validation rules for IdempotencyKey
+
+	// no validation rules for Name
+
+	// no validation rules for Mode
+
+	// no validation rules for RequireReflink
+
+	if len(errors) > 0 {
+		return ForkSandboxRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ForkSandboxRequestMultiError is an error wrapping multiple validation errors
+// returned by ForkSandboxRequest.ValidateAll() if the designated constraints
+// aren't met.
+type ForkSandboxRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ForkSandboxRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ForkSandboxRequestMultiError) AllErrors() []error { return m }
+
+// ForkSandboxRequestValidationError is the validation error returned by
+// ForkSandboxRequest.Validate if the designated constraints aren't met.
+type ForkSandboxRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ForkSandboxRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ForkSandboxRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ForkSandboxRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ForkSandboxRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ForkSandboxRequestValidationError) ErrorName() string {
+	return "ForkSandboxRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ForkSandboxRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sForkSandboxRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ForkSandboxRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ForkSandboxRequestValidationError{}
+
+// Validate checks the field values on ForkSandboxResponse with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ForkSandboxResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ForkSandboxResponse with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ForkSandboxResponseMultiError, or nil if none found.
+func (m *ForkSandboxResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ForkSandboxResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OperationId
+
+	// no validation rules for SandboxId
+
+	// no validation rules for State
+
+	if len(errors) > 0 {
+		return ForkSandboxResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// ForkSandboxResponseMultiError is an error wrapping multiple validation
+// errors returned by ForkSandboxResponse.ValidateAll() if the designated
+// constraints aren't met.
+type ForkSandboxResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ForkSandboxResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ForkSandboxResponseMultiError) AllErrors() []error { return m }
+
+// ForkSandboxResponseValidationError is the validation error returned by
+// ForkSandboxResponse.Validate if the designated constraints aren't met.
+type ForkSandboxResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ForkSandboxResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ForkSandboxResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ForkSandboxResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ForkSandboxResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ForkSandboxResponseValidationError) ErrorName() string {
+	return "ForkSandboxResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ForkSandboxResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sForkSandboxResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ForkSandboxResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ForkSandboxResponseValidationError{}
+
+// Validate checks the field values on CaptureSandboxCheckpointRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *CaptureSandboxCheckpointRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on CaptureSandboxCheckpointRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// CaptureSandboxCheckpointRequestMultiError, or nil if none found.
+func (m *CaptureSandboxCheckpointRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *CaptureSandboxCheckpointRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SandboxId
+
+	// no validation rules for IdempotencyKey
+
+	// no validation rules for RetentionSeconds
+
+	if len(errors) > 0 {
+		return CaptureSandboxCheckpointRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// CaptureSandboxCheckpointRequestMultiError is an error wrapping multiple
+// validation errors returned by CaptureSandboxCheckpointRequest.ValidateAll()
+// if the designated constraints aren't met.
+type CaptureSandboxCheckpointRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m CaptureSandboxCheckpointRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m CaptureSandboxCheckpointRequestMultiError) AllErrors() []error { return m }
+
+// CaptureSandboxCheckpointRequestValidationError is the validation error
+// returned by CaptureSandboxCheckpointRequest.Validate if the designated
+// constraints aren't met.
+type CaptureSandboxCheckpointRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e CaptureSandboxCheckpointRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e CaptureSandboxCheckpointRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e CaptureSandboxCheckpointRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e CaptureSandboxCheckpointRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e CaptureSandboxCheckpointRequestValidationError) ErrorName() string {
+	return "CaptureSandboxCheckpointRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e CaptureSandboxCheckpointRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sCaptureSandboxCheckpointRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = CaptureSandboxCheckpointRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = CaptureSandboxCheckpointRequestValidationError{}
+
+// Validate checks the field values on GetSandboxRecoveryOperationRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the first error encountered is returned, or nil if there are
+// no violations.
+func (m *GetSandboxRecoveryOperationRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetSandboxRecoveryOperationRequest
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the result is a list of violation errors wrapped in
+// GetSandboxRecoveryOperationRequestMultiError, or nil if none found.
+func (m *GetSandboxRecoveryOperationRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetSandboxRecoveryOperationRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OperationId
+
+	if len(errors) > 0 {
+		return GetSandboxRecoveryOperationRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetSandboxRecoveryOperationRequestMultiError is an error wrapping multiple
+// validation errors returned by
+// GetSandboxRecoveryOperationRequest.ValidateAll() if the designated
+// constraints aren't met.
+type GetSandboxRecoveryOperationRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetSandboxRecoveryOperationRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetSandboxRecoveryOperationRequestMultiError) AllErrors() []error { return m }
+
+// GetSandboxRecoveryOperationRequestValidationError is the validation error
+// returned by GetSandboxRecoveryOperationRequest.Validate if the designated
+// constraints aren't met.
+type GetSandboxRecoveryOperationRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetSandboxRecoveryOperationRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetSandboxRecoveryOperationRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetSandboxRecoveryOperationRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetSandboxRecoveryOperationRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetSandboxRecoveryOperationRequestValidationError) ErrorName() string {
+	return "GetSandboxRecoveryOperationRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetSandboxRecoveryOperationRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetSandboxRecoveryOperationRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetSandboxRecoveryOperationRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetSandboxRecoveryOperationRequestValidationError{}
+
+// Validate checks the field values on SandboxRecoveryOperation with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *SandboxRecoveryOperation) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on SandboxRecoveryOperation with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// SandboxRecoveryOperationMultiError, or nil if none found.
+func (m *SandboxRecoveryOperation) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SandboxRecoveryOperation) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OperationId
+
+	// no validation rules for Kind
+
+	// no validation rules for State
+
+	// no validation rules for SandboxId
+
+	// no validation rules for CheckpointId
+
+	// no validation rules for ErrorCode
+
+	if len(errors) > 0 {
+		return SandboxRecoveryOperationMultiError(errors)
+	}
+
+	return nil
+}
+
+// SandboxRecoveryOperationMultiError is an error wrapping multiple validation
+// errors returned by SandboxRecoveryOperation.ValidateAll() if the designated
+// constraints aren't met.
+type SandboxRecoveryOperationMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SandboxRecoveryOperationMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SandboxRecoveryOperationMultiError) AllErrors() []error { return m }
+
+// SandboxRecoveryOperationValidationError is the validation error returned by
+// SandboxRecoveryOperation.Validate if the designated constraints aren't met.
+type SandboxRecoveryOperationValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SandboxRecoveryOperationValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SandboxRecoveryOperationValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SandboxRecoveryOperationValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SandboxRecoveryOperationValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SandboxRecoveryOperationValidationError) ErrorName() string {
+	return "SandboxRecoveryOperationValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e SandboxRecoveryOperationValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSandboxRecoveryOperation.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SandboxRecoveryOperationValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SandboxRecoveryOperationValidationError{}
+
+// Validate checks the field values on SandboxCheckpoint with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *SandboxCheckpoint) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on SandboxCheckpoint with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// SandboxCheckpointMultiError, or nil if none found.
+func (m *SandboxCheckpoint) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SandboxCheckpoint) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	// no validation rules for SourceSandboxId
+
+	// no validation rules for Kind
+
+	// no validation rules for LogicalBytes
+
+	// no validation rules for StoredBytes
+
+	if all {
+		switch v := interface{}(m.GetCreatedAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, SandboxCheckpointValidationError{
+					field:  "CreatedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, SandboxCheckpointValidationError{
+					field:  "CreatedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetCreatedAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return SandboxCheckpointValidationError{
+				field:  "CreatedAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetExpiresAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, SandboxCheckpointValidationError{
+					field:  "ExpiresAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, SandboxCheckpointValidationError{
+					field:  "ExpiresAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetExpiresAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return SandboxCheckpointValidationError{
+				field:  "ExpiresAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return SandboxCheckpointMultiError(errors)
+	}
+
+	return nil
+}
+
+// SandboxCheckpointMultiError is an error wrapping multiple validation errors
+// returned by SandboxCheckpoint.ValidateAll() if the designated constraints
+// aren't met.
+type SandboxCheckpointMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SandboxCheckpointMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SandboxCheckpointMultiError) AllErrors() []error { return m }
+
+// SandboxCheckpointValidationError is the validation error returned by
+// SandboxCheckpoint.Validate if the designated constraints aren't met.
+type SandboxCheckpointValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SandboxCheckpointValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SandboxCheckpointValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SandboxCheckpointValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SandboxCheckpointValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SandboxCheckpointValidationError) ErrorName() string {
+	return "SandboxCheckpointValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e SandboxCheckpointValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSandboxCheckpoint.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SandboxCheckpointValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SandboxCheckpointValidationError{}
+
+// Validate checks the field values on ListSandboxCheckpointsRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListSandboxCheckpointsRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListSandboxCheckpointsRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// ListSandboxCheckpointsRequestMultiError, or nil if none found.
+func (m *ListSandboxCheckpointsRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListSandboxCheckpointsRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SandboxId
+
+	if len(errors) > 0 {
+		return ListSandboxCheckpointsRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListSandboxCheckpointsRequestMultiError is an error wrapping multiple
+// validation errors returned by ListSandboxCheckpointsRequest.ValidateAll()
+// if the designated constraints aren't met.
+type ListSandboxCheckpointsRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListSandboxCheckpointsRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListSandboxCheckpointsRequestMultiError) AllErrors() []error { return m }
+
+// ListSandboxCheckpointsRequestValidationError is the validation error
+// returned by ListSandboxCheckpointsRequest.Validate if the designated
+// constraints aren't met.
+type ListSandboxCheckpointsRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListSandboxCheckpointsRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListSandboxCheckpointsRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListSandboxCheckpointsRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListSandboxCheckpointsRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListSandboxCheckpointsRequestValidationError) ErrorName() string {
+	return "ListSandboxCheckpointsRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListSandboxCheckpointsRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListSandboxCheckpointsRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListSandboxCheckpointsRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListSandboxCheckpointsRequestValidationError{}
+
+// Validate checks the field values on ListSandboxCheckpointsResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListSandboxCheckpointsResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListSandboxCheckpointsResponse with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// ListSandboxCheckpointsResponseMultiError, or nil if none found.
+func (m *ListSandboxCheckpointsResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListSandboxCheckpointsResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetCheckpoints() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, ListSandboxCheckpointsResponseValidationError{
+						field:  fmt.Sprintf("Checkpoints[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, ListSandboxCheckpointsResponseValidationError{
+						field:  fmt.Sprintf("Checkpoints[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return ListSandboxCheckpointsResponseValidationError{
+					field:  fmt.Sprintf("Checkpoints[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if len(errors) > 0 {
+		return ListSandboxCheckpointsResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListSandboxCheckpointsResponseMultiError is an error wrapping multiple
+// validation errors returned by ListSandboxCheckpointsResponse.ValidateAll()
+// if the designated constraints aren't met.
+type ListSandboxCheckpointsResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListSandboxCheckpointsResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListSandboxCheckpointsResponseMultiError) AllErrors() []error { return m }
+
+// ListSandboxCheckpointsResponseValidationError is the validation error
+// returned by ListSandboxCheckpointsResponse.Validate if the designated
+// constraints aren't met.
+type ListSandboxCheckpointsResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListSandboxCheckpointsResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListSandboxCheckpointsResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListSandboxCheckpointsResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListSandboxCheckpointsResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListSandboxCheckpointsResponseValidationError) ErrorName() string {
+	return "ListSandboxCheckpointsResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListSandboxCheckpointsResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListSandboxCheckpointsResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListSandboxCheckpointsResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListSandboxCheckpointsResponseValidationError{}
+
+// Validate checks the field values on DeleteSandboxCheckpointRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DeleteSandboxCheckpointRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DeleteSandboxCheckpointRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// DeleteSandboxCheckpointRequestMultiError, or nil if none found.
+func (m *DeleteSandboxCheckpointRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DeleteSandboxCheckpointRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for CheckpointId
+
+	if len(errors) > 0 {
+		return DeleteSandboxCheckpointRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// DeleteSandboxCheckpointRequestMultiError is an error wrapping multiple
+// validation errors returned by DeleteSandboxCheckpointRequest.ValidateAll()
+// if the designated constraints aren't met.
+type DeleteSandboxCheckpointRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DeleteSandboxCheckpointRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DeleteSandboxCheckpointRequestMultiError) AllErrors() []error { return m }
+
+// DeleteSandboxCheckpointRequestValidationError is the validation error
+// returned by DeleteSandboxCheckpointRequest.Validate if the designated
+// constraints aren't met.
+type DeleteSandboxCheckpointRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DeleteSandboxCheckpointRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DeleteSandboxCheckpointRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DeleteSandboxCheckpointRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DeleteSandboxCheckpointRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DeleteSandboxCheckpointRequestValidationError) ErrorName() string {
+	return "DeleteSandboxCheckpointRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DeleteSandboxCheckpointRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDeleteSandboxCheckpointRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DeleteSandboxCheckpointRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DeleteSandboxCheckpointRequestValidationError{}
+
+// Validate checks the field values on DeleteSandboxCheckpointResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DeleteSandboxCheckpointResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DeleteSandboxCheckpointResponse with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// DeleteSandboxCheckpointResponseMultiError, or nil if none found.
+func (m *DeleteSandboxCheckpointResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DeleteSandboxCheckpointResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return DeleteSandboxCheckpointResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// DeleteSandboxCheckpointResponseMultiError is an error wrapping multiple
+// validation errors returned by DeleteSandboxCheckpointResponse.ValidateAll()
+// if the designated constraints aren't met.
+type DeleteSandboxCheckpointResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DeleteSandboxCheckpointResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DeleteSandboxCheckpointResponseMultiError) AllErrors() []error { return m }
+
+// DeleteSandboxCheckpointResponseValidationError is the validation error
+// returned by DeleteSandboxCheckpointResponse.Validate if the designated
+// constraints aren't met.
+type DeleteSandboxCheckpointResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DeleteSandboxCheckpointResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DeleteSandboxCheckpointResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DeleteSandboxCheckpointResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DeleteSandboxCheckpointResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DeleteSandboxCheckpointResponseValidationError) ErrorName() string {
+	return "DeleteSandboxCheckpointResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DeleteSandboxCheckpointResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDeleteSandboxCheckpointResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DeleteSandboxCheckpointResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DeleteSandboxCheckpointResponseValidationError{}
+
+// Validate checks the field values on RestoreSandboxCheckpointRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *RestoreSandboxCheckpointRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on RestoreSandboxCheckpointRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// RestoreSandboxCheckpointRequestMultiError, or nil if none found.
+func (m *RestoreSandboxCheckpointRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *RestoreSandboxCheckpointRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for CheckpointId
+
+	// no validation rules for IdempotencyKey
+
+	// no validation rules for Name
+
+	if len(errors) > 0 {
+		return RestoreSandboxCheckpointRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// RestoreSandboxCheckpointRequestMultiError is an error wrapping multiple
+// validation errors returned by RestoreSandboxCheckpointRequest.ValidateAll()
+// if the designated constraints aren't met.
+type RestoreSandboxCheckpointRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m RestoreSandboxCheckpointRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m RestoreSandboxCheckpointRequestMultiError) AllErrors() []error { return m }
+
+// RestoreSandboxCheckpointRequestValidationError is the validation error
+// returned by RestoreSandboxCheckpointRequest.Validate if the designated
+// constraints aren't met.
+type RestoreSandboxCheckpointRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e RestoreSandboxCheckpointRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e RestoreSandboxCheckpointRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e RestoreSandboxCheckpointRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e RestoreSandboxCheckpointRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e RestoreSandboxCheckpointRequestValidationError) ErrorName() string {
+	return "RestoreSandboxCheckpointRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e RestoreSandboxCheckpointRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sRestoreSandboxCheckpointRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = RestoreSandboxCheckpointRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = RestoreSandboxCheckpointRequestValidationError{}
+
+// Validate checks the field values on SandboxBackupPolicy with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *SandboxBackupPolicy) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on SandboxBackupPolicy with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// SandboxBackupPolicyMultiError, or nil if none found.
+func (m *SandboxBackupPolicy) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SandboxBackupPolicy) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Enabled
+
+	// no validation rules for IntervalSeconds
+
+	// no validation rules for RetentionSeconds
+
+	// no validation rules for MaxRecoveryPoints
+
+	// no validation rules for MaxStoredBytes
+
+	// no validation rules for MaxWorkBytes
+
+	// no validation rules for BeforeRiskyAction
+
+	// no validation rules for Required
+
+	if len(errors) > 0 {
+		return SandboxBackupPolicyMultiError(errors)
+	}
+
+	return nil
+}
+
+// SandboxBackupPolicyMultiError is an error wrapping multiple validation
+// errors returned by SandboxBackupPolicy.ValidateAll() if the designated
+// constraints aren't met.
+type SandboxBackupPolicyMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SandboxBackupPolicyMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SandboxBackupPolicyMultiError) AllErrors() []error { return m }
+
+// SandboxBackupPolicyValidationError is the validation error returned by
+// SandboxBackupPolicy.Validate if the designated constraints aren't met.
+type SandboxBackupPolicyValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SandboxBackupPolicyValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SandboxBackupPolicyValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SandboxBackupPolicyValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SandboxBackupPolicyValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SandboxBackupPolicyValidationError) ErrorName() string {
+	return "SandboxBackupPolicyValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e SandboxBackupPolicyValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSandboxBackupPolicy.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SandboxBackupPolicyValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SandboxBackupPolicyValidationError{}
+
+// Validate checks the field values on GetSandboxBackupSettingsRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *GetSandboxBackupSettingsRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetSandboxBackupSettingsRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// GetSandboxBackupSettingsRequestMultiError, or nil if none found.
+func (m *GetSandboxBackupSettingsRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetSandboxBackupSettingsRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SandboxId
+
+	if len(errors) > 0 {
+		return GetSandboxBackupSettingsRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetSandboxBackupSettingsRequestMultiError is an error wrapping multiple
+// validation errors returned by GetSandboxBackupSettingsRequest.ValidateAll()
+// if the designated constraints aren't met.
+type GetSandboxBackupSettingsRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetSandboxBackupSettingsRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetSandboxBackupSettingsRequestMultiError) AllErrors() []error { return m }
+
+// GetSandboxBackupSettingsRequestValidationError is the validation error
+// returned by GetSandboxBackupSettingsRequest.Validate if the designated
+// constraints aren't met.
+type GetSandboxBackupSettingsRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetSandboxBackupSettingsRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetSandboxBackupSettingsRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetSandboxBackupSettingsRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetSandboxBackupSettingsRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetSandboxBackupSettingsRequestValidationError) ErrorName() string {
+	return "GetSandboxBackupSettingsRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetSandboxBackupSettingsRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetSandboxBackupSettingsRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetSandboxBackupSettingsRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetSandboxBackupSettingsRequestValidationError{}
+
+// Validate checks the field values on UpdateSandboxBackupPolicyRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the first error encountered is returned, or nil if there are
+// no violations.
+func (m *UpdateSandboxBackupPolicyRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on UpdateSandboxBackupPolicyRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// UpdateSandboxBackupPolicyRequestMultiError, or nil if none found.
+func (m *UpdateSandboxBackupPolicyRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *UpdateSandboxBackupPolicyRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SandboxId
+
+	if all {
+		switch v := interface{}(m.GetPolicy()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UpdateSandboxBackupPolicyRequestValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UpdateSandboxBackupPolicyRequestValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPolicy()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UpdateSandboxBackupPolicyRequestValidationError{
+				field:  "Policy",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return UpdateSandboxBackupPolicyRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// UpdateSandboxBackupPolicyRequestMultiError is an error wrapping multiple
+// validation errors returned by
+// UpdateSandboxBackupPolicyRequest.ValidateAll() if the designated
+// constraints aren't met.
+type UpdateSandboxBackupPolicyRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m UpdateSandboxBackupPolicyRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m UpdateSandboxBackupPolicyRequestMultiError) AllErrors() []error { return m }
+
+// UpdateSandboxBackupPolicyRequestValidationError is the validation error
+// returned by UpdateSandboxBackupPolicyRequest.Validate if the designated
+// constraints aren't met.
+type UpdateSandboxBackupPolicyRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e UpdateSandboxBackupPolicyRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e UpdateSandboxBackupPolicyRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e UpdateSandboxBackupPolicyRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e UpdateSandboxBackupPolicyRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e UpdateSandboxBackupPolicyRequestValidationError) ErrorName() string {
+	return "UpdateSandboxBackupPolicyRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e UpdateSandboxBackupPolicyRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sUpdateSandboxBackupPolicyRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = UpdateSandboxBackupPolicyRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = UpdateSandboxBackupPolicyRequestValidationError{}
+
+// Validate checks the field values on SandboxBackupSettings with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *SandboxBackupSettings) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on SandboxBackupSettings with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// SandboxBackupSettingsMultiError, or nil if none found.
+func (m *SandboxBackupSettings) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SandboxBackupSettings) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for CaptureEnabled
+
+	// no validation rules for FilesystemForkEnabled
+
+	// no validation rules for RuntimeForkEnabled
+
+	// no validation rules for ShadowBilling
+
+	// no validation rules for PriceVersion
+
+	// no validation rules for Tier
+
+	if all {
+		switch v := interface{}(m.GetPolicy()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, SandboxBackupSettingsValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, SandboxBackupSettingsValidationError{
+					field:  "Policy",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPolicy()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return SandboxBackupSettingsValidationError{
+				field:  "Policy",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for IncludedRetainedBytes
+
+	// no validation rules for IncludedWorkBytes
+
+	// no validation rules for MaxRetentionSeconds
+
+	// no validation rules for MaxRecoveryPoints
+
+	// no validation rules for CapturesPerDay
+
+	// no validation rules for MaxConcurrentCaptures
+
+	// no validation rules for MinimumIntervalSeconds
+
+	// no validation rules for LastPolicyError
+
+	// no validation rules for MonthlyScanBytes
+
+	// no validation rules for RestoreEnabled
+
+	if len(errors) > 0 {
+		return SandboxBackupSettingsMultiError(errors)
+	}
+
+	return nil
+}
+
+// SandboxBackupSettingsMultiError is an error wrapping multiple validation
+// errors returned by SandboxBackupSettings.ValidateAll() if the designated
+// constraints aren't met.
+type SandboxBackupSettingsMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SandboxBackupSettingsMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SandboxBackupSettingsMultiError) AllErrors() []error { return m }
+
+// SandboxBackupSettingsValidationError is the validation error returned by
+// SandboxBackupSettings.Validate if the designated constraints aren't met.
+type SandboxBackupSettingsValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SandboxBackupSettingsValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SandboxBackupSettingsValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SandboxBackupSettingsValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SandboxBackupSettingsValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SandboxBackupSettingsValidationError) ErrorName() string {
+	return "SandboxBackupSettingsValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e SandboxBackupSettingsValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSandboxBackupSettings.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SandboxBackupSettingsValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SandboxBackupSettingsValidationError{}
+
+// Validate checks the field values on EstimateSandboxRecoveryCostRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the first error encountered is returned, or nil if there are
+// no violations.
+func (m *EstimateSandboxRecoveryCostRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on EstimateSandboxRecoveryCostRequest
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the result is a list of violation errors wrapped in
+// EstimateSandboxRecoveryCostRequestMultiError, or nil if none found.
+func (m *EstimateSandboxRecoveryCostRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *EstimateSandboxRecoveryCostRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return EstimateSandboxRecoveryCostRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// EstimateSandboxRecoveryCostRequestMultiError is an error wrapping multiple
+// validation errors returned by
+// EstimateSandboxRecoveryCostRequest.ValidateAll() if the designated
+// constraints aren't met.
+type EstimateSandboxRecoveryCostRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m EstimateSandboxRecoveryCostRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m EstimateSandboxRecoveryCostRequestMultiError) AllErrors() []error { return m }
+
+// EstimateSandboxRecoveryCostRequestValidationError is the validation error
+// returned by EstimateSandboxRecoveryCostRequest.Validate if the designated
+// constraints aren't met.
+type EstimateSandboxRecoveryCostRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e EstimateSandboxRecoveryCostRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e EstimateSandboxRecoveryCostRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e EstimateSandboxRecoveryCostRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e EstimateSandboxRecoveryCostRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e EstimateSandboxRecoveryCostRequestValidationError) ErrorName() string {
+	return "EstimateSandboxRecoveryCostRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e EstimateSandboxRecoveryCostRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sEstimateSandboxRecoveryCostRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = EstimateSandboxRecoveryCostRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = EstimateSandboxRecoveryCostRequestValidationError{}
+
+// Validate checks the field values on EstimateSandboxRecoveryCostResponse with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the first error encountered is returned, or nil if there are
+// no violations.
+func (m *EstimateSandboxRecoveryCostResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on EstimateSandboxRecoveryCostResponse
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the result is a list of violation errors wrapped in
+// EstimateSandboxRecoveryCostResponseMultiError, or nil if none found.
+func (m *EstimateSandboxRecoveryCostResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *EstimateSandboxRecoveryCostResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for PriceVersion
+
+	// no validation rules for Shadow
+
+	// no validation rules for StorageUsd
+
+	// no validation rules for WorkUsd
+
+	// no validation rules for TotalUsd
+
+	// no validation rules for ChargeUsd
+
+	// no validation rules for RetainedByteSeconds
+
+	// no validation rules for MaterializedBytes
+
+	// no validation rules for RestoredBytes
+
+	// no validation rules for ScannedBytes
+
+	if all {
+		switch v := interface{}(m.GetPeriodStart()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, EstimateSandboxRecoveryCostResponseValidationError{
+					field:  "PeriodStart",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, EstimateSandboxRecoveryCostResponseValidationError{
+					field:  "PeriodStart",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPeriodStart()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return EstimateSandboxRecoveryCostResponseValidationError{
+				field:  "PeriodStart",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return EstimateSandboxRecoveryCostResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// EstimateSandboxRecoveryCostResponseMultiError is an error wrapping multiple
+// validation errors returned by
+// EstimateSandboxRecoveryCostResponse.ValidateAll() if the designated
+// constraints aren't met.
+type EstimateSandboxRecoveryCostResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m EstimateSandboxRecoveryCostResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m EstimateSandboxRecoveryCostResponseMultiError) AllErrors() []error { return m }
+
+// EstimateSandboxRecoveryCostResponseValidationError is the validation error
+// returned by EstimateSandboxRecoveryCostResponse.Validate if the designated
+// constraints aren't met.
+type EstimateSandboxRecoveryCostResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e EstimateSandboxRecoveryCostResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e EstimateSandboxRecoveryCostResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e EstimateSandboxRecoveryCostResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e EstimateSandboxRecoveryCostResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e EstimateSandboxRecoveryCostResponseValidationError) ErrorName() string {
+	return "EstimateSandboxRecoveryCostResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e EstimateSandboxRecoveryCostResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sEstimateSandboxRecoveryCostResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = EstimateSandboxRecoveryCostResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = EstimateSandboxRecoveryCostResponseValidationError{}

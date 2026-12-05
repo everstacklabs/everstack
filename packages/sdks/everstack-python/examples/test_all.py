@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Comprehensive SDK test — exercises all resource types.
+Comprehensive SDK test, exercises all resource types.
 
 Usage:
-    EVERSTACK_API_KEY=pk_... python examples/test_all.py
+    EVERSTACK_API_KEY=pk_... EVERSTACK_BASE_URL=https://instance.region.everstack.ai python examples/test_all.py
     EVERSTACK_API_KEY=pk_... EVERSTACK_GATEWAY_URL=http://localhost:8089 python examples/test_all.py
 """
 
@@ -39,17 +39,8 @@ def skip(name: str, reason: str):
 
 
 def main():
-    api_key = os.environ.get("EVERSTACK_API_KEY")
-    base_url = os.environ.get("EVERSTACK_GATEWAY_URL", "http://localhost:8089")
-
-    if not api_key:
-        print("EVERSTACK_API_KEY is required", file=sys.stderr)
-        sys.exit(1)
-
-    print(f"\n🧪 Everstack Python SDK — Full Test Suite")
-    print(f"   Gateway: {base_url}\n")
-
-    client = Everstack(api_key=api_key, base_url=base_url)
+    client = Everstack()
+    print("\n🧪 Everstack Python SDK, Full Test Suite")
 
     # ── Models ──────────────────────────────────────────────
     models = []
@@ -57,7 +48,7 @@ def main():
     def test_models_list():
         nonlocal models
         res = client.models.list()
-        models = res.get("data", [])
+        models = [model.model_dump() for model in res.data]
         print(f"({len(models)} models) ", end="", flush=True)
 
     run("models.list", test_models_list)
@@ -122,7 +113,7 @@ def main():
                 model=embedding_model["id"],
                 input="Hello, world!",
             )
-            dims = len(res.get("data", [{}])[0].get("embedding", []))
+            dims = len(res.data[0].embedding)
             print(f"→ {dims} dims ", end="", flush=True)
 
         run("embeddings.create", test_embeddings)

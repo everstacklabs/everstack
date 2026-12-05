@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/everstacklabs/everstack/pkg/ctxkeys"
+	pkgdb "github.com/everstacklabs/everstack/pkg/database"
 	"github.com/sirupsen/logrus"
 	otellog "go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Package-level OTEL logger provider (set externally to avoid import cycles)
@@ -63,12 +66,36 @@ func (h *OTELHook) Fire(entry *logrus.Entry) error {
 	// Convert logrus severity to OTEL severity
 	severity := logrusToOTELSeverity(entry.Level)
 
+	ctx := entry.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	// Request context is authoritative. Fields are a fallback for background logs.
+	tenantID := ctxkeys.TenantIDFromContext(ctx)
+	if tenantID == "" {
+		tenantID = pkgdb.TenantSchemaFromContext(ctx)
+	}
+	if tenantID == "" {
+		tenantID, _ = entry.Data["tenant.id"].(string)
+	}
+	if tenantID == "" {
+		tenantID, _ = entry.Data["tenant_id"].(string)
+	}
+
 	// Convert logrus fields to OTEL attributes
 	attrs := make([]otellog.KeyValue, 0, len(entry.Data)+1)
 
 	// Add all logrus fields as attributes
 	for key, value := range entry.Data {
+		if tenantID != "" && (key == "tenant.id" || key == "tenant_id") {
+			continue
+		}
 		attrs = append(attrs, logValueToKeyValue(key, value))
+	}
+
+	if tenantID != "" {
+		attrs = append(attrs, otellog.String("tenant.id", tenantID), otellog.String("tenant_id", tenantID))
 	}
 
 	// Add source location if available
@@ -100,7 +127,19 @@ func (h *OTELHook) Fire(entry *logrus.Entry) error {
 	record.SetBody(otellog.StringValue(entry.Message))
 	record.AddAttributes(attrs...)
 
-	ctx := context.Background()
+	// Some callers carry ids as fields instead of an active span.
+	if !trace.SpanContextFromContext(ctx).IsValid() {
+		traceIDHex, _ := entry.Data["trace_id"].(string)
+		spanIDHex, _ := entry.Data["span_id"].(string)
+		traceID, traceErr := trace.TraceIDFromHex(traceIDHex)
+		spanID, spanErr := trace.SpanIDFromHex(spanIDHex)
+		if traceErr == nil && spanErr == nil {
+			ctx = trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+				TraceID: traceID,
+				SpanID:  spanID,
+			}))
+		}
+	}
 	h.logger.Emit(ctx, record)
 
 	return nil

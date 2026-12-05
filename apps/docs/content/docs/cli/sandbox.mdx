@@ -144,11 +144,9 @@ Lists or streams lifecycle events for a sandbox.
 evs sandbox exec <sandbox-id> -- <command...> [flags]
 ```
 
-<Callout type="warn">
-**Coming soon.** The exec endpoint is not yet wired. Use `evs sandbox ssh` to run commands interactively.
-</Callout>
-
 Executes a command inside a running sandbox and returns the output.
+
+Arguments after `--` are passed with POSIX shell quoting, so spaces and shell characters remain part of the original arguments. The CLI exits with the command's exit code, maps invalid exit codes to 1, and exits with 124 when the command times out.
 
 | Flag | Description |
 |---|---|
@@ -191,13 +189,7 @@ Prints SSH connection details (host, port, username, key fingerprint) without co
 
 ### shell
 
-```bash
-evs sandbox shell <sandbox-id>
-```
-
-<Callout type="warn">
-**Coming soon.** Use `evs sandbox ssh` for interactive shell access today.
-</Callout>
+`evs sandbox shell` is an alias of `evs sandbox ssh` and accepts the same arguments and flags.
 
 ### stop / revive / terminate
 

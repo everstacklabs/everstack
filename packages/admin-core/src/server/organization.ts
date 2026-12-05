@@ -93,6 +93,14 @@ export interface OrganizationIdentityPolicy {
 }
 
 export interface OrganizationIdentityConnection {
+    issuer: string
+    clientId: string
+    clientSecretConfigured: boolean
+    callbackUrl: string
+    verificationToken: string
+    domainsVerified: boolean
+    updatedAt: string
+    sessionVerified: boolean
     id: string
     displayName: string
     domains: string[]
@@ -320,6 +328,14 @@ export async function getOrganizationIdentitySettings(
             displayName: connection.displayName,
             domains: [...connection.domains],
             enabled: connection.enabled,
+            issuer: connection.issuer,
+            clientId: connection.clientId,
+            clientSecretConfigured: connection.clientSecretConfigured,
+            callbackUrl: connection.callbackUrl,
+            verificationToken: connection.verificationToken,
+            domainsVerified: connection.domainsVerified,
+            updatedAt: connection.updatedAt,
+            sessionVerified: connection.sessionVerified,
         })),
     }
 }
@@ -351,6 +367,55 @@ export async function updateOrganizationIdentityPolicy(
         connectionId: policy.connectionId,
         createdAt: policy.createdAt ? safeTimestampToDate(policy.createdAt) : undefined,
         updatedAt: policy.updatedAt ? safeTimestampToDate(policy.updatedAt) : undefined,
+    }
+}
+
+/**
+ * An organization's own data policy. Every instance of the organization
+ * inherits it and can only tighten it.
+ */
+export interface OrganizationDataPolicy {
+    /** When true the gateway stores no customer content for the organization. */
+    zeroDataRetention: boolean
+    /** Compare-and-swap version of the policy; 0 if it was never set. */
+    version: bigint
+    /** True for organization owners, the only role that may change it. */
+    canManage: boolean
+}
+
+export async function getOrganizationDataPolicy(
+    client: OrganizationClient,
+    organizationId: string,
+): Promise<OrganizationDataPolicy> {
+    const response = await client.getOrganizationDataPolicy({ organizationId })
+    return {
+        zeroDataRetention: response.policy?.gatewayStorage?.zeroDataRetention ?? false,
+        version: response.policy?.version ?? 0n,
+        canManage: response.canManage,
+    }
+}
+
+/**
+ * Turns the organization's zero data retention on or off. The update mask
+ * names the one part being changed, so parts of the policy this client does
+ * not know about are left as they are.
+ */
+export async function updateOrganizationDataPolicy(
+    client: OrganizationClient,
+    organizationId: string,
+    zeroDataRetention: boolean,
+    expectedVersion: bigint,
+): Promise<OrganizationDataPolicy> {
+    const response = await client.updateOrganizationDataPolicy({
+        organizationId,
+        policy: { gatewayStorage: { zeroDataRetention } },
+        updateMask: { paths: ['gateway_storage'] },
+        expectedVersion,
+    })
+    return {
+        zeroDataRetention: response.policy?.gatewayStorage?.zeroDataRetention ?? false,
+        version: response.policy?.version ?? 0n,
+        canManage: response.canManage,
     }
 }
 

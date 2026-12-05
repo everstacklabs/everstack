@@ -517,6 +517,8 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 			status = http.StatusTooManyRequests
 		} else if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
 			status = http.StatusBadRequest
+		} else if sandbox.IsValidationError(err) {
+			status = http.StatusBadRequest
 		}
 		http.Error(w, string(errResp), status)
 		return
@@ -651,6 +653,8 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 		} else if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
 			status, code = http.StatusTooManyRequests, "resource_exhausted"
 		} else if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
+			status, code = http.StatusBadRequest, "invalid_argument"
+		} else if sandbox.IsValidationError(err) {
 			status, code = http.StatusBadRequest, "invalid_argument"
 		}
 		w.WriteHeader(status)

@@ -5,6 +5,7 @@ import {
   applyTrialRemaining,
   displayModelName,
   isRunningLow,
+  neverOffered,
   ownKeyChip,
   parseTrialHeader,
   runningLowLine,
@@ -156,5 +157,26 @@ describe('copy', () => {
       'Using your Anthropic key',
     )
     expect(ownKeyChip('gpt-5.4-mini')).toBe('Using your own key')
+  })
+})
+
+describe('neverOffered', () => {
+  const unused = { ...trial, used: 0, remaining: 20 }
+
+  it('is true for an unused trial that is switched off', () => {
+    expect(neverOffered({ ...unused, state: 'paused', resumesAt: null })).toBe(true)
+  })
+
+  it('is false once a free request was used', () => {
+    expect(neverOffered({ ...trial, state: 'paused', resumesAt: null })).toBe(false)
+  })
+
+  it('is false for states that explain themselves', () => {
+    // A revoked trial reads not_eligible with a zero count; it is still told.
+    expect(neverOffered({ ...unused, state: 'not_eligible', eligible: false })).toBe(false)
+    expect(neverOffered({ ...unused, state: 'paused', resumesAt: new Date() })).toBe(false)
+    expect(neverOffered({ ...unused, state: 'active' })).toBe(false)
+    expect(neverOffered({ ...unused, state: 'expired' })).toBe(false)
+    expect(neverOffered({ ...unused, state: 'exhausted' })).toBe(false)
   })
 })

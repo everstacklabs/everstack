@@ -7,12 +7,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"os"
 	"path/filepath"
 
 	"github.com/jmoiron/sqlx"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/everstacklabs/everstack/internal/lib/keyidentity"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -144,7 +146,7 @@ func (s *KeyStore) ListKeys(ctx context.Context, userID, tenantID string) ([]Use
 	err := s.db.SelectContext(ctx, &keys, `
 		SELECT id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at
 		FROM user_ssh_keys
-		WHERE user_id = $1 AND tenant_id = $2
+		WHERE canonical_api_key_principal($2, user_id) = canonical_api_key_principal($2, $1) AND tenant_id = $2
 		ORDER BY created_at DESC`, userID, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list SSH keys: %w", err)
@@ -180,7 +182,7 @@ func (s *KeyStore) ListKeysByTenant(ctx context.Context, tenantID string) ([]Use
 func (s *KeyStore) DeleteKey(ctx context.Context, keyID int64, tenantID, userID string) error {
 	result, err := s.db.ExecContext(ctx, `
 		DELETE FROM user_ssh_keys
-		WHERE id = $1 AND user_id = $2 AND tenant_id = $3`, keyID, userID, tenantID)
+		WHERE id = $1 AND canonical_api_key_principal($3, user_id) = canonical_api_key_principal($3, $2) AND tenant_id = $3`, keyID, userID, tenantID)
 	if err != nil {
 		return fmt.Errorf("failed to delete SSH key: %w", err)
 	}
@@ -263,9 +265,9 @@ func (s *KeyStore) TouchKeyLastUsed(ctx context.Context, keyID int64) {
 func (s *KeyStore) GrantAccess(ctx context.Context, sandboxID, userID, tenantID, grantedBy string) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO sandbox_ssh_access (sandbox_id, user_id, tenant_id, granted_by)
-		VALUES ($1, $2, $3, $4)
+		VALUES ($1, CASE WHEN $5 THEN canonical_api_key_principal($3, $2) ELSE $2 END, $3, $4)
 		ON CONFLICT (sandbox_id, user_id) DO NOTHING`,
-		sandboxID, userID, tenantID, grantedBy)
+		sandboxID, userID, tenantID, grantedBy, keyidentity.Enabled())
 	if err != nil {
 		return fmt.Errorf("failed to grant SSH access: %w", err)
 	}
@@ -276,7 +278,7 @@ func (s *KeyStore) GrantAccess(ctx context.Context, sandboxID, userID, tenantID,
 func (s *KeyStore) RevokeAccess(ctx context.Context, sandboxID, userID, tenantID string) error {
 	result, err := s.db.ExecContext(ctx, `
 		DELETE FROM sandbox_ssh_access
-		WHERE sandbox_id = $1 AND user_id = $2 AND tenant_id = $3`,
+		WHERE sandbox_id = $1 AND canonical_api_key_principal($3, user_id) = canonical_api_key_principal($3, $2) AND tenant_id = $3`,
 		sandboxID, userID, tenantID)
 	if err != nil {
 		return fmt.Errorf("failed to revoke SSH access: %w", err)
@@ -298,7 +300,7 @@ func (s *KeyStore) CheckAccess(ctx context.Context, sandboxID, userID, tenantID 
 	var count int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM sandbox_ssh_access
-		WHERE sandbox_id = $1 AND user_id = $2 AND tenant_id = $3`,
+		WHERE sandbox_id = $1 AND canonical_api_key_principal($3, user_id) = canonical_api_key_principal($3, $2) AND tenant_id = $3`,
 		sandboxID, userID, tenantID).Scan(&count)
 	if err != nil {
 		return false, err
@@ -320,4 +322,13 @@ func (s *KeyStore) ListAccessBySandbox(ctx context.Context, sandboxID, tenantID 
 		return nil, fmt.Errorf("failed to list access grants: %w", err)
 	}
 	return grants, nil
+}
+
+// AllowsEntry rechecks a stored human principal after the existing key/token
+// credential and sandbox scope checks. API-key principals keep their grants.
+func (s *KeyStore) AllowsEntry(ctx context.Context, platformDB *sqlx.DB, userID, instanceID, path string) bool {
+	if !entryaccess.HumanPrincipal(userID) || (platformDB == nil && !entryaccess.Managed(ctx)) {
+		return true
+	}
+	return entryaccess.AllowedStoredUser(ctx, platformDB, s.db, userID, entryaccess.Target{InstanceID: instanceID}, path)
 }

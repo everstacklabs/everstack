@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -12,11 +13,14 @@ import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { Icon } from '@iconify/react'
 import { InterfaceDensityCards } from '@/components/common/interface-density-cards'
+import { SettingsSection as Section } from '@/components/settings/settings-section'
 import {
+  DEFAULT_INTERFACE_DENSITY,
   type InterfaceDensity,
   persistInterfaceDensity,
   readStoredInterfaceDensity,
 } from '@/lib/interface-density'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 
 const {
   Input,
@@ -29,7 +33,6 @@ const {
   Textarea,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
   Button,
   Switch,
@@ -69,7 +72,7 @@ const DEFAULT_PREFS: GeneralPrefs = {
   locale: 'en-US',
   landingPage: '/observability/logs',
   tablePageSize: '25',
-  density: 'compact',
+  density: DEFAULT_INTERFACE_DENSITY,
   notifyProductUpdates: true,
   notifySystemAlerts: true,
   notifyWeeklySummary: false,
@@ -88,8 +91,6 @@ const TIMEZONE_OPTIONS = [
   'Asia/Tokyo',
 ]
 
-const TAB_TRIGGER_CLASS =
-  'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 function getStorageKey(orgId: string) {
   return `mf:general-settings:${orgId || 'default'}`
@@ -129,48 +130,6 @@ function getDefaultInstanceName(workspaceName?: string) {
   const name = workspaceName?.trim()
   if (name) return name
   return isCloudManaged() ? 'Managed Instance' : 'Localhost'
-}
-
-/* ── Section wrapper ── */
-function Section({
-  icon,
-  title,
-  description,
-  children,
-  footer,
-}: {
-  icon: string
-  title: string
-  description: string
-  children: React.ReactNode
-  footer?: React.ReactNode
-}) {
-  return (
-    <section className="overflow-hidden rounded-md border border-brand-main-600/85 bg-brand-main-900/55 shadow-sm light:border-brand-main-700 light:bg-white light:shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
-      <div className="flex items-start gap-2.5 border-b border-brand-main-600/70 px-4 py-3 light:border-brand-main-700">
-        <div className="flex size-7 shrink-0 items-center justify-center rounded border border-brand-secondary-500/25 bg-brand-secondary-500/10 light:border-brand-secondary-300 light:bg-brand-secondary-100">
-          <Icon
-            icon={icon}
-            className="size-3.5 text-brand-secondary-300 light:text-brand-secondary-800"
-          />
-        </div>
-        <div className="min-w-0">
-          <h3 className="text-[13px] font-medium text-white light:text-brand-main-50">
-            {title}
-          </h3>
-          <p className="mt-0.5 text-[11px] leading-4 text-white/45 light:text-black/55">
-            {description}
-          </p>
-        </div>
-      </div>
-      <div className="space-y-3 p-4">{children}</div>
-      {footer && (
-        <div className="flex justify-end border-t border-brand-main-600/70 bg-brand-main-900/35 px-4 py-3 light:border-brand-main-700 light:bg-brand-main-900">
-          {footer}
-        </div>
-      )}
-    </section>
-  )
 }
 
 /* ── Toggle row ── */
@@ -384,28 +343,28 @@ function GeneralSettingsPage() {
     <div className="flex h-full w-full flex-col bg-brand-main-950">
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
         <Tabs defaultValue="profile" className="w-full">
-          <div className="-mx-1 overflow-x-auto px-1">
-            <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1 light:border-brand-main-700 light:bg-white">
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="profile">
+          <PageToolbar>
+            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="profile">
                 Profile
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="regional">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="regional">
                 Regional
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="interface">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="interface">
                 Interface
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="notifications">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="notifications">
                 Notifications
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="security">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="security">
                 Security
               </TabsTrigger>
-              <TabsTrigger className={TAB_TRIGGER_CLASS} value="danger">
+              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="danger">
                 Danger
               </TabsTrigger>
-            </TabsList>
-          </div>
+            </SlidingTabsList>
+          </PageToolbar>
 
           <TabsContent value="profile" className="mt-4">
             {/* ── Instance Profile ── */}

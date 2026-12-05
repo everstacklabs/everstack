@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // Triage status values persisted in Postgres. REGRESSED is derived at read time
@@ -42,20 +43,18 @@ func NewPGStore(db *sqlx.DB) *PGStore {
 // GetStates batch-loads triage state for a set of fingerprints, keyed by
 // fingerprint. Always tenant-scoped.
 func (s *PGStore) GetStates(ctx context.Context, tenantID string, fingerprints []string) (map[string]IssueState, error) {
+	return ReadStates(ctx, s.db, tenantID, fingerprints)
+}
+
+// ReadStates reads through the scan transaction when the registry is being
+// updated, so the loop does not need an extra pooled connection per batch.
+func ReadStates(ctx context.Context, q sqlx.QueryerContext, tenantID string, fingerprints []string) (map[string]IssueState, error) {
 	out := make(map[string]IssueState)
 	if len(fingerprints) == 0 {
 		return out, nil
 	}
-	query, args, err := sqlx.In(
-		`SELECT * FROM issue_states WHERE tenant_id = ? AND fingerprint IN (?)`,
-		tenantID, fingerprints,
-	)
-	if err != nil {
-		return nil, err
-	}
-	query = s.db.Rebind(query)
 	var rows []IssueState
-	if err := s.db.SelectContext(ctx, &rows, query, args...); err != nil {
+	if err := sqlx.SelectContext(ctx, q, &rows, `SELECT * FROM issue_states WHERE tenant_id=$1 AND fingerprint=ANY($2::text[])`, tenantID, pq.Array(fingerprints)); err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
@@ -109,33 +108,59 @@ func (s *PGStore) UpsertState(ctx context.Context, st *IssueState) error {
 
 // IssueActivity is one entry in an issue's triage history.
 type IssueActivity struct {
-	Actor      string    `db:"actor"`
-	Action     string    `db:"action"`
-	FromStatus string    `db:"from_status"`
-	ToStatus   string    `db:"to_status"`
-	Note       string    `db:"note"`
-	CreatedAt  time.Time `db:"created_at"`
+	ID     int64  `db:"id"`
+	Actor  string `db:"actor"`
+	Action string `db:"action"`
+	// ActorDisplay is the actor's name or email captured at write time, for
+	// display only. Empty on rows written before it existed.
+	ActorDisplay string    `db:"actor_display"`
+	FromStatus   string    `db:"from_status"`
+	ToStatus     string    `db:"to_status"`
+	Note         string    `db:"note"`
+	CreatedAt    time.Time `db:"created_at"`
 }
 
-// InsertActivity records a triage event (status change / assignment).
+// Activity actions besides the status values: assignments and labels.
+const (
+	ActionReopened   = "reopened"
+	ActionAssigned   = "assigned"
+	ActionUnassigned = "unassigned"
+	ActionLabeled    = "labeled"
+	ActionUnlabeled  = "unlabeled"
+	// An issue alert notification was sent; the note is the rule's name.
+	ActionAlertNew       = "alert_new"
+	ActionAlertRegressed = "alert_regressed"
+	ActionAlertSpike     = "alert_spike"
+)
+
+// InsertActivity records a triage event (status change, assignment, label).
 func (s *PGStore) InsertActivity(ctx context.Context, tenantID, fingerprint string, a IssueActivity) error {
+	return insertActivity(ctx, s.db, tenantID, fingerprint, a)
+}
+
+func insertActivity(ctx context.Context, db sqlx.ExecerContext, tenantID, fingerprint string, a IssueActivity) error {
 	const q = `
-		INSERT INTO issue_activity (tenant_id, fingerprint, actor, action, from_status, to_status, note)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`
-	_, err := s.db.ExecContext(ctx, q, tenantID, fingerprint, a.Actor, a.Action, a.FromStatus, a.ToStatus, a.Note)
+		INSERT INTO issue_activity (tenant_id, fingerprint, actor, actor_display, action, from_status, to_status, note)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
+	_, err := db.ExecContext(ctx, q, tenantID, fingerprint, a.Actor, a.ActorDisplay, a.Action, a.FromStatus, a.ToStatus, a.Note)
 	return err
 }
 
-// ListActivity returns an issue's triage history, newest first.
+// MaxActivityRead caps one activity read. The timeline asks for one more
+// than it shows, to tell whether there is more.
+const MaxActivityRead = 201
+
+// ListActivity returns an issue's triage history, newest first. A limit
+// outside 1..MaxActivityRead reads 50.
 func (s *PGStore) ListActivity(ctx context.Context, tenantID, fingerprint string, limit int) ([]IssueActivity, error) {
-	if limit <= 0 || limit > 200 {
+	if limit <= 0 || limit > MaxActivityRead {
 		limit = 50
 	}
 	const q = `
-		SELECT actor, action, from_status, to_status, note, created_at
+		SELECT id, actor, actor_display, action, from_status, to_status, note, created_at
 		FROM issue_activity
 		WHERE tenant_id = $1 AND fingerprint = $2
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, id DESC
 		LIMIT $3`
 	var out []IssueActivity
 	if err := s.db.SelectContext(ctx, &out, q, tenantID, fingerprint, limit); err != nil {

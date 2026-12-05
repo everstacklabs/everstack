@@ -14,7 +14,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
-import { NODE_REGISTRY, getDefaultConfig } from '../studio/node-registry'
+import { NODE_REGISTRY, previewNodeConfig } from '../studio/node-registry'
 import type { StudioNodeType, StudioNodeData, NodeConfig } from '../studio/types'
 import ReadOnlyStudioNode from '../studio/canvas/read-only-studio-node'
 import { executeWorkflow } from '@/server/workflow-execution'
@@ -111,7 +111,7 @@ export function WorkflowResultCard({ resultJson }: { resultJson: string }) {
     // Transform into proper StudioNode format so ReadOnlyStudioNode renders correctly
     const rfNodes: Node[] = parsed.nodes.map((n, i) => {
         const nodeType = (n.type in NODE_REGISTRY ? n.type : 'start') as StudioNodeType
-        const defaultCfg = getDefaultConfig(nodeType) as Record<string, unknown>
+        const defaultCfg = previewNodeConfig(nodeType, n.id, parsed.edges)
         return {
             id: n.id,
             type: 'studioNode',

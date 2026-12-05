@@ -16,6 +16,194 @@
     "application/json"
   ],
   "paths": {
+    "/v1/issue-comments/{id}": {
+      "delete": {
+        "summary": "DeleteIssueComment deletes a comment for good, leaving a marker. Its\nauthor or a workspace admin may.",
+        "operationId": "IssuesService_DeleteIssueComment",
+        "responses": {
+          "200": {
+            "description": "Delete a comment",
+            "schema": {
+              "$ref": "#/definitions/v1DeleteIssueCommentResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      },
+      "patch": {
+        "summary": "UpdateIssueComment edits a comment. Only its author may.",
+        "operationId": "IssuesService_UpdateIssueComment",
+        "responses": {
+          "200": {
+            "description": "Edit a comment",
+            "schema": {
+              "$ref": "#/definitions/v1UpdateIssueCommentResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "description": "The comment id (TimelineEntry.comment_id).",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/IssuesServiceUpdateIssueCommentBody"
+            }
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issue-github-links/{id}": {
+      "delete": {
+        "summary": "UnlinkGitHubIssue removes a link. The GitHub issue is left as it is.",
+        "operationId": "IssuesService_UnlinkGitHubIssue",
+        "responses": {
+          "200": {
+            "description": "Unlink a GitHub issue or pull request",
+            "schema": {
+              "$ref": "#/definitions/v1UnlinkGitHubIssueResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "description": "GitHubLink.id.",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issue-github/access": {
+      "get": {
+        "summary": "GetGitHubIssueAccess says whether the workspace's GitHub App\ninstallations can create issues, and how to fix it when not.",
+        "operationId": "IssuesService_GetGitHubIssueAccess",
+        "responses": {
+          "200": {
+            "description": "GitHub issue access for the workspace",
+            "schema": {
+              "$ref": "#/definitions/v1GetGitHubIssueAccessResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "refresh",
+            "description": "Re-read GitHub now instead of the cached answer (after fixing a\npermission). Honored only for callers who can write (can_write), at\nmost every 15 seconds per installation and per App.",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issue-github/installations/{installationId}/repositories": {
+      "get": {
+        "summary": "ListGitHubIssueRepositories lists the repositories an installation has\nselected, for the create dialog's picker. Needs a caller who can write.",
+        "operationId": "IssuesService_ListGitHubIssueRepositories",
+        "responses": {
+          "200": {
+            "description": "Repositories an installation can create issues in",
+            "schema": {
+              "$ref": "#/definitions/v1ListGitHubIssueRepositoriesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "installationId",
+            "in": "path",
+            "required": true,
+            "type": "string",
+            "format": "int64"
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issue-labels": {
+      "get": {
+        "summary": "ListIssueLabels returns the workspace's labels with use counts, for\nautocomplete.",
+        "operationId": "IssuesService_ListIssueLabels",
+        "responses": {
+          "200": {
+            "description": "List the workspace's issue labels",
+            "schema": {
+              "$ref": "#/definitions/v1ListIssueLabelsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
     "/v1/issues": {
       "get": {
         "summary": "ListIssues returns failure groups ranked by occurrence count.",
@@ -37,6 +225,7 @@
         "parameters": [
           {
             "name": "from",
+            "description": "The window is half-open: [from, to).",
             "in": "query",
             "required": false,
             "type": "string",
@@ -51,7 +240,7 @@
           },
           {
             "name": "statusFilter",
-            "description": "Filter by lifecycle status; UNSPECIFIED returns all.\n\n - ISSUE_STATUS_REGRESSED: REGRESSED: a previously resolved issue that recurred after resolution.",
+            "description": "Filter by lifecycle status; UNSPECIFIED returns all. UNRESOLVED also\nreturns regressed issues, since they are open again.\n\n - ISSUE_STATUS_REGRESSED: REGRESSED: a previously resolved issue that recurred after resolution.",
             "in": "query",
             "required": false,
             "type": "string",
@@ -84,6 +273,103 @@
             "required": false,
             "type": "integer",
             "format": "int32"
+          },
+          {
+            "name": "sort",
+            "description": " - ISSUE_SORT_UNSPECIFIED: Events, highest first: the order before sorting existed.\n - ISSUE_SORT_USERS: Users affected, highest first, then events. One read aggregates at most\n2000 groups, taken by events; within those every matching group is\nordered by users before paging. Only a truncated response (truncated)\ncan miss a group with many users and few events.\n - ISSUE_SORT_NEWEST: First seen, newest first.\n - ISSUE_SORT_RECENT: Last seen, most recent first.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "ISSUE_SORT_UNSPECIFIED",
+              "ISSUE_SORT_EVENTS",
+              "ISSUE_SORT_USERS",
+              "ISSUE_SORT_NEWEST",
+              "ISSUE_SORT_RECENT"
+            ],
+            "default": "ISSUE_SORT_UNSPECIFIED"
+          },
+          {
+            "name": "categories",
+            "description": "Any of these categories; empty means all.",
+            "in": "query",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ISSUE_CATEGORY_UNSPECIFIED",
+                "ISSUE_CATEGORY_RATE_LIMIT",
+                "ISSUE_CATEGORY_CONTEXT_LENGTH",
+                "ISSUE_CATEGORY_PROVIDER_5XX",
+                "ISSUE_CATEGORY_GUARDRAIL_BLOCK",
+                "ISSUE_CATEGORY_TOOL_ERROR",
+                "ISSUE_CATEGORY_TIMEOUT",
+                "ISSUE_CATEGORY_AUTH",
+                "ISSUE_CATEGORY_PARSE_ERROR",
+                "ISSUE_CATEGORY_OTHER"
+              ]
+            },
+            "collectionFormat": "multi"
+          },
+          {
+            "name": "providers",
+            "description": "Issues where any provider seen is in this set (case-insensitive).",
+            "in": "query",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi"
+          },
+          {
+            "name": "assignee",
+            "description": "An assignee email (case-insensitive), or the literal \"unassigned\".\nEmpty means anyone. The server has no email for the caller, so \"me\" is\nresolved by the client.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onlyNew",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "onlySpiking",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "environments",
+            "description": "Issues with an event in any of these environments: the resource\nattribute deployment.environment (or deployment.environment.name), or\nmetadata deployment.environment for SDK-captured errors.",
+            "in": "query",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi"
+          },
+          {
+            "name": "sdkOnly",
+            "description": "Only errors captured by the SDKs (capture_exception, failed SDK spans).\nCounts, previous counts and first seen then cover the SDK-captured\nevents only; this is what the Connect SDK sheet's \"received N errors\nfrom your code\" reads.",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "labels",
+            "description": "Issues carrying any of these labels; empty means all. Applied with the\nother filters, before paging.",
+            "in": "query",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi"
           }
         ],
         "tags": [
@@ -132,10 +418,275 @@
           },
           {
             "name": "interval",
-            "description": "Trend bucket size, e.g. \"hour\" or \"day\"; empty lets the server choose.",
+            "description": "Trend bucket size: \"minute\", \"hour\" or \"day\"; empty lets the server\nchoose from the window length.",
             "in": "query",
             "required": false,
             "type": "string"
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issues/{fingerprint}/comments": {
+      "post": {
+        "summary": "AddIssueComment posts a comment on an issue. Needs a signed-in user.",
+        "operationId": "IssuesService_AddIssueComment",
+        "responses": {
+          "200": {
+            "description": "Comment on an issue",
+            "schema": {
+              "$ref": "#/definitions/v1AddIssueCommentResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/IssuesServiceAddIssueCommentBody"
+            }
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issues/{fingerprint}/explain": {
+      "post": {
+        "summary": "ExplainIssue explains an issue on demand using the tenant's configured model\nprovider. Requires issues.write and uses ordinary billable inference.\nResults are cached per tenant and fingerprint; calls are rate limited.",
+        "operationId": "IssuesService_ExplainIssue",
+        "responses": {
+          "200": {
+            "description": "Explain an issue",
+            "schema": {
+              "$ref": "#/definitions/v1ExplainIssueResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/IssuesServiceExplainIssueBody"
+            }
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issues/{fingerprint}/github/issues": {
+      "post": {
+        "summary": "CreateGitHubIssue creates a GitHub issue in one of the workspace's\nrepositories and links it. Needs a signed-in user above viewer.",
+        "operationId": "IssuesService_CreateGitHubIssue",
+        "responses": {
+          "200": {
+            "description": "Create and link a GitHub issue",
+            "schema": {
+              "$ref": "#/definitions/v1CreateGitHubIssueResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/IssuesServiceCreateGitHubIssueBody"
+            }
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issues/{fingerprint}/github/links": {
+      "post": {
+        "summary": "LinkGitHubIssue links an existing GitHub issue or pull request, read\nthrough the API to verify it. Needs a signed-in user above viewer.",
+        "operationId": "IssuesService_LinkGitHubIssue",
+        "responses": {
+          "200": {
+            "description": "Link a GitHub issue or pull request",
+            "schema": {
+              "$ref": "#/definitions/v1LinkGitHubIssueResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/IssuesServiceLinkGitHubIssueBody"
+            }
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issues/{fingerprint}/github/preview": {
+      "get": {
+        "summary": "PreviewGitHubIssue returns the default title and body for a GitHub\nissue about this issue.",
+        "operationId": "IssuesService_PreviewGitHubIssue",
+        "responses": {
+          "200": {
+            "description": "Default GitHub issue title and body",
+            "schema": {
+              "$ref": "#/definitions/v1PreviewGitHubIssueResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issues/{fingerprint}/labels": {
+      "post": {
+        "summary": "AddIssueLabel adds one label to an issue. Separate add and remove calls,\nnot a full-set write, so concurrent edits do not undo each other.",
+        "operationId": "IssuesService_AddIssueLabel",
+        "responses": {
+          "200": {
+            "description": "Add a label to an issue",
+            "schema": {
+              "$ref": "#/definitions/v1AddIssueLabelResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/IssuesServiceAddIssueLabelBody"
+            }
+          }
+        ],
+        "tags": [
+          "IssuesService"
+        ]
+      }
+    },
+    "/v1/issues/{fingerprint}/labels/remove": {
+      "post": {
+        "summary": "RemoveIssueLabel removes one label from an issue.",
+        "operationId": "IssuesService_RemoveIssueLabel",
+        "responses": {
+          "200": {
+            "description": "Remove a label from an issue",
+            "schema": {
+              "$ref": "#/definitions/v1RemoveIssueLabelResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/IssuesServiceRemoveIssueLabelBody"
+            }
           }
         ],
         "tags": [
@@ -184,11 +735,94 @@
     }
   },
   "definitions": {
+    "IssuesServiceAddIssueCommentBody": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "Plain text, 1 to 10,000 characters; line breaks are kept."
+        }
+      }
+    },
+    "IssuesServiceAddIssueLabelBody": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Lowercase, ^[a-z0-9][a-z0-9._:-]{0,39}$. Surrounding space is trimmed\nand the label lowercased before validation."
+        }
+      }
+    },
+    "IssuesServiceCreateGitHubIssueBody": {
+      "type": "object",
+      "properties": {
+        "installationId": {
+          "type": "string",
+          "format": "int64"
+        },
+        "repository": {
+          "type": "string",
+          "description": "owner/name: one of the installation's selected repositories."
+        },
+        "title": {
+          "type": "string",
+          "description": "Empty uses the default title."
+        },
+        "body": {
+          "type": "string",
+          "description": "Empty uses the default body. An edited body is scrubbed again."
+        },
+        "confirmPublic": {
+          "type": "boolean",
+          "description": "Required to post to a public repository."
+        }
+      }
+    },
+    "IssuesServiceExplainIssueBody": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "to": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "ExplainIssueRequest identifies an issue with events in the requested window.\nThe server uses its latest event and span chain to generate an AI diagnosis."
+    },
+    "IssuesServiceLinkGitHubIssueBody": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "https://github.com/{owner}/{repo}/issues/{number} or .../pull/{number},\nin a repository one of the workspace's installations has selected."
+        }
+      }
+    },
+    "IssuesServiceRemoveIssueLabelBody": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        }
+      }
+    },
+    "IssuesServiceUpdateIssueCommentBody": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string"
+        }
+      }
+    },
     "IssuesServiceUpdateIssueStatusBody": {
       "type": "object",
       "properties": {
         "status": {
-          "$ref": "#/definitions/v1IssueStatus"
+          "$ref": "#/definitions/v1IssueStatus",
+          "description": "UNSPECIFIED keeps the stored status (an assignment-only change).\nREGRESSED is derived and cannot be set."
         },
         "assignee": {
           "type": "string"
@@ -234,6 +868,117 @@
         }
       }
     },
+    "v1AddIssueCommentResponse": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/definitions/v1TimelineEntry"
+        }
+      }
+    },
+    "v1AddIssueLabelResponse": {
+      "type": "object",
+      "properties": {
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The issue's labels after the change, sorted."
+        },
+        "added": {
+          "type": "boolean",
+          "description": "False when the issue already had the label (nothing changed)."
+        }
+      }
+    },
+    "v1CreateGitHubIssueResponse": {
+      "type": "object",
+      "properties": {
+        "link": {
+          "$ref": "#/definitions/v1GitHubLink"
+        }
+      }
+    },
+    "v1DeleteIssueCommentResponse": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/definitions/v1TimelineEntry",
+          "description": "The deleted marker left in the timeline."
+        }
+      }
+    },
+    "v1Diagnosis": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "title": "stable rule id, e.g. \"provider.model_not_found\"; \"ai\" for AI output"
+        },
+        "source": {
+          "$ref": "#/definitions/v1DiagnosisSource"
+        },
+        "headline": {
+          "type": "string",
+          "title": "only what the error proves; never a guess"
+        },
+        "whatHappened": {
+          "type": "string",
+          "title": "fact, from the error"
+        },
+        "likelyCause": {
+          "type": "string",
+          "title": "the inference; UI marks it as \"likely\""
+        },
+        "causeNote": {
+          "type": "string",
+          "title": "optional muted aside, e.g. why it is only \"likely\""
+        },
+        "fix": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1DiagnosisAction"
+          }
+        },
+        "model": {
+          "type": "string",
+          "title": "AI only: the model that wrote it"
+        }
+      }
+    },
+    "v1DiagnosisAction": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "title": "Stable kind the client maps to a destination:\n  \"change_agent_model\"  params: agent_id (required), agent_name\n  \"provider_keys\"       params: provider          (console page for provider keys)\n  \"gateway_fallback\"    params: none               (/gateway/config?tab=load_balancer)\n  \"guardrails\"          params: none\n  \"external\"            params: url               (server only ever sets known provider console URLs)"
+        },
+        "label": {
+          "type": "string",
+          "title": "button text, e.g. \"Change agent model\""
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "v1DiagnosisSource": {
+      "type": "string",
+      "enum": [
+        "DIAGNOSIS_SOURCE_UNSPECIFIED",
+        "DIAGNOSIS_SOURCE_RULE",
+        "DIAGNOSIS_SOURCE_AI"
+      ],
+      "default": "DIAGNOSIS_SOURCE_UNSPECIFIED"
+    },
     "v1EventDetail": {
       "type": "object",
       "properties": {
@@ -259,6 +1004,38 @@
         }
       },
       "description": "EventDetail is a single representative event (latest occurrence) with its\nfull captured attributes, so the issue can be debugged inline without\nleaving for the raw trace."
+    },
+    "v1ExplainIssueResponse": {
+      "type": "object",
+      "properties": {
+        "diagnosis": {
+          "$ref": "#/definitions/v1Diagnosis"
+        }
+      }
+    },
+    "v1GetGitHubIssueAccessResponse": {
+      "type": "object",
+      "properties": {
+        "access": {
+          "$ref": "#/definitions/v1GitHubIssueAccess",
+          "description": "READY when any installation is ready; otherwise the first\ninstallation's state, or NOT_INSTALLED without one."
+        },
+        "installations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1GitHubIssueInstallation"
+          }
+        },
+        "canWrite": {
+          "type": "boolean",
+          "description": "The caller may create, link and unlink: a signed-in user whose role is\nabove viewer. Plain API keys may not."
+        },
+        "consoleLinkAvailable": {
+          "type": "boolean",
+          "description": "Issue bodies link back to Everstack: a self-hosted gateway that knows its\nconsole's public URL. Managed gateways never link back."
+        }
+      }
     },
     "v1GetIssueResponse": {
       "type": "object",
@@ -303,7 +1080,7 @@
         "users": {
           "type": "string",
           "format": "int64",
-          "description": "Distinct sessions affected (our \"users affected\" proxy)."
+          "description": "Distinct end users (trace.user_id, user.id, user_id) in the traces the\nissue occurred in."
         },
         "activity": {
           "type": "array",
@@ -312,8 +1089,182 @@
             "$ref": "#/definitions/v1IssueActivity"
           },
           "description": "Triage history (status changes / assignments), newest first."
+        },
+        "sessions": {
+          "type": "string",
+          "format": "int64",
+          "description": "Distinct sessions in the traces the issue occurred in."
+        },
+        "interval": {
+          "type": "string",
+          "description": "Trend bucket size used: \"minute\", \"hour\" or \"day\". The trend is\nzero-filled across the window."
+        },
+        "previousWindowComplete": {
+          "type": "boolean",
+          "description": "See ListIssuesResponse.previous_window_complete."
+        },
+        "stacktrace": {
+          "type": "string",
+          "description": "The latest event's stack trace (exception.stacktrace, or an OTel\nexception event's), with credentials scrubbed; a trace over 32 KB keeps\nits first 8 KB and last 24 KB. Empty when the event carries none. The\nraw attribute is left out of latest_event.attributes, and\nlatest_event.message is scrubbed the same way."
+        },
+        "timeline": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1TimelineEntry"
+          },
+          "description": "Status changes, assignments, labels, comments and the derived first\nseen and regressed events, newest first, at most 200. Supersedes\nactivity for display; activity is kept for older clients."
+        },
+        "timelineHasMore": {
+          "type": "boolean",
+          "description": "The timeline had more than 200 entries; the oldest are left out."
+        },
+        "githubLinks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1GitHubLink"
+          },
+          "description": "GitHub issues and pull requests linked to this issue, newest first. A\nlink not read from GitHub in the last 5 minutes is refreshed first\n(read-only: it never changes the issue's status)."
         }
       }
+    },
+    "v1GitHubIssueAccess": {
+      "type": "string",
+      "enum": [
+        "GITHUB_ISSUE_ACCESS_UNSPECIFIED",
+        "GITHUB_ISSUE_ACCESS_NOT_INSTALLED",
+        "GITHUB_ISSUE_ACCESS_APP_LACKS_PERMISSION",
+        "GITHUB_ISSUE_ACCESS_INSTALLATION_NOT_APPROVED",
+        "GITHUB_ISSUE_ACCESS_READY",
+        "GITHUB_ISSUE_ACCESS_UNAVAILABLE"
+      ],
+      "default": "GITHUB_ISSUE_ACCESS_UNSPECIFIED",
+      "description": "GitHubIssueAccess is whether the workspace can create GitHub issues.\n\n - GITHUB_ISSUE_ACCESS_NOT_INSTALLED: No active GitHub App installation for the workspace.\n - GITHUB_ISSUE_ACCESS_APP_LACKS_PERMISSION: The GitHub App itself does not request issues: write. Its owner has to\nadd the permission in the App's settings.\n - GITHUB_ISSUE_ACCESS_INSTALLATION_NOT_APPROVED: The App requests issues: write but the installation has not approved\nit. The installation's owner has to accept the new permission.\n - GITHUB_ISSUE_ACCESS_UNAVAILABLE: Access could not be checked: GitHub did not answer, or the App that made\nthe installation is no longer connected to Everstack. message says which."
+    },
+    "v1GitHubIssueInstallation": {
+      "type": "object",
+      "properties": {
+        "installationId": {
+          "type": "string",
+          "format": "int64"
+        },
+        "accountLogin": {
+          "type": "string"
+        },
+        "accountType": {
+          "type": "string",
+          "description": "Organization or User."
+        },
+        "access": {
+          "$ref": "#/definitions/v1GitHubIssueAccess"
+        },
+        "appHasPermission": {
+          "type": "boolean",
+          "description": "The App requests issues: write (live GET /app, cached 5 minutes)."
+        },
+        "installationGranted": {
+          "type": "boolean",
+          "description": "The installation approved issues: write (live installation read, or the\nstored permissions when that read fails)."
+        },
+        "fixUrl": {
+          "type": "string",
+          "description": "Where the owner can fix a missing permission: the App's permission\nsettings, or the installation's settings. Empty when it is not theirs to\nfix (the shared Everstack App) or when ready."
+        },
+        "message": {
+          "type": "string",
+          "description": "A sentence for the console when not ready."
+        },
+        "sharedApp": {
+          "type": "boolean",
+          "description": "The installation was made by Everstack's shared App rather than the\nworkspace's own."
+        }
+      },
+      "description": "GitHubIssueInstallation is one installation's issue access."
+    },
+    "v1GitHubIssueRepository": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "int64"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "owner/name."
+        },
+        "private": {
+          "type": "boolean",
+          "description": "Public repositories need confirm_public to post to."
+        }
+      },
+      "description": "GitHubIssueRepository is a repository an installation has selected."
+    },
+    "v1GitHubLink": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The link id UnlinkGitHubIssue takes."
+        },
+        "url": {
+          "type": "string",
+          "description": "https://github.com/{owner}/{repo}/(issues|pull)/{number}."
+        },
+        "repository": {
+          "type": "string",
+          "description": "owner/name."
+        },
+        "number": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "kind": {
+          "$ref": "#/definitions/v1GitHubLinkKind"
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/v1GitHubLinkState"
+        },
+        "stateReason": {
+          "type": "string",
+          "description": "GitHub's state_reason for an issue: completed, not_planned, reopened, or\nempty. \"moved\" when the repository and number now answer with another\nitem (the linked one was transferred); such a link keeps its last known\nstate and is no longer refreshed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the link last changed (created, or a refresh saw a change)."
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the state was last read from GitHub. The detail read refreshes a\nlink at most once per 5 minutes."
+        }
+      },
+      "description": "GitHubLink is a GitHub issue or pull request linked to an Everstack issue.\nLinking never changes the Everstack issue's status."
+    },
+    "v1GitHubLinkKind": {
+      "type": "string",
+      "enum": [
+        "GITHUB_LINK_KIND_UNSPECIFIED",
+        "GITHUB_LINK_KIND_ISSUE",
+        "GITHUB_LINK_KIND_PULL_REQUEST"
+      ],
+      "default": "GITHUB_LINK_KIND_UNSPECIFIED",
+      "description": "GitHubLinkKind is what a link points at."
+    },
+    "v1GitHubLinkState": {
+      "type": "string",
+      "enum": [
+        "GITHUB_LINK_STATE_UNSPECIFIED",
+        "GITHUB_LINK_STATE_OPEN",
+        "GITHUB_LINK_STATE_CLOSED",
+        "GITHUB_LINK_STATE_MERGED"
+      ],
+      "default": "GITHUB_LINK_STATE_UNSPECIFIED",
+      "description": "GitHubLinkState is the linked item's state as GitHub last reported it.\n\n - GITHUB_LINK_STATE_MERGED: A pull request merged (closed with its changes merged)."
     },
     "v1Issue": {
       "type": "object",
@@ -346,7 +1297,8 @@
         },
         "firstSeen": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "Earliest occurrence within the raw span retention (30 days), not just the\nqueried window. Last seen is within the window."
         },
         "lastSeen": {
           "type": "string",
@@ -383,6 +1335,49 @@
             "format": "int32"
           },
           "description": "Fixed-width occurrence histogram across the queried window (oldest to\nnewest), for an inline list sparkline. Empty when no buckets computed."
+        },
+        "previousCount": {
+          "type": "string",
+          "format": "int64",
+          "description": "Occurrences in the previous window of equal length, [from - len, from).\n0 when the previous window is not fully inside the 30-day retention;\nthe response says so in previous_window_complete."
+        },
+        "isNew": {
+          "type": "boolean",
+          "description": "First seen (over the 30-day retention) falls inside the window. Always\nfalse when the window starts within an hour of the retention start (the\n30-day preset): nothing earlier can be read to rule it out, so otherwise\nevery issue would read as new."
+        },
+        "isSpiking": {
+          "type": "boolean",
+          "description": "Count \u003e= 10 in the window and \u003e= 3x previous_count, with the previous\nwindow fully inside retention. A previous count of 0 is a spike only for\nan issue that is not new."
+        },
+        "users": {
+          "type": "string",
+          "format": "int64",
+          "description": "Exact distinct end users across the issue's failing traces in the\nwindow (the same rule as GetIssueResponse.users). 0 when the response\nsays users_unavailable."
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every provider seen on the issue's events in the window, sorted. A list,\nnot the single provider field, because one issue can fail on several\nproviders and the provider filter matches any of them."
+        },
+        "where": {
+          "type": "string",
+          "description": "A span name the issue failed in during the window (for an SDK-captured\nerror, the observation name): where it happens when no provider says so."
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Workspace labels on the issue, sorted. Free-form, lowercase, at most 10."
+        },
+        "github": {
+          "$ref": "#/definitions/v1GitHubLink",
+          "description": "The issue's primary GitHub link, for the list row: its first open link,\nelse its most recently linked one. Unset when it has none. As stored;\nlist reads never call GitHub."
+        },
+        "diagnosis": {
+          "$ref": "#/definitions/v1Diagnosis"
         }
       },
       "description": "Issue is a group of recurring failures sharing one normalized signature."
@@ -430,6 +1425,18 @@
       "default": "ISSUE_CATEGORY_UNSPECIFIED",
       "description": "IssueCategory is an LLM-aware classification of the failure mode."
     },
+    "v1IssueSort": {
+      "type": "string",
+      "enum": [
+        "ISSUE_SORT_UNSPECIFIED",
+        "ISSUE_SORT_EVENTS",
+        "ISSUE_SORT_USERS",
+        "ISSUE_SORT_NEWEST",
+        "ISSUE_SORT_RECENT"
+      ],
+      "default": "ISSUE_SORT_UNSPECIFIED",
+      "description": "IssueSort orders the issue list.\n\n - ISSUE_SORT_UNSPECIFIED: Events, highest first: the order before sorting existed.\n - ISSUE_SORT_USERS: Users affected, highest first, then events. One read aggregates at most\n2000 groups, taken by events; within those every matching group is\nordered by users before paging. Only a truncated response (truncated)\ncan miss a group with many users and few events.\n - ISSUE_SORT_NEWEST: First seen, newest first.\n - ISSUE_SORT_RECENT: Last seen, most recent first."
+    },
     "v1IssueStatus": {
       "type": "string",
       "enum": [
@@ -441,6 +1448,99 @@
       ],
       "default": "ISSUE_STATUS_UNSPECIFIED",
       "description": "IssueStatus tracks the triage lifecycle of a recurring failure.\n\n - ISSUE_STATUS_REGRESSED: REGRESSED: a previously resolved issue that recurred after resolution."
+    },
+    "v1IssueStatusCounts": {
+      "type": "object",
+      "properties": {
+        "unresolved": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "regressed": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "resolved": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "ignored": {
+          "type": "integer",
+          "format": "int32"
+        }
+      }
+    },
+    "v1IssueSummary": {
+      "type": "object",
+      "properties": {
+        "new": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "spiking": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "usersAffected": {
+          "type": "string",
+          "format": "int64",
+          "description": "Distinct end users across all failing traces of the matching groups;\n0 when ListIssuesResponse.users_unavailable is set."
+        }
+      }
+    },
+    "v1LabelCount": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "count": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "LabelCount is one workspace label and how many issues carry it."
+    },
+    "v1LinkGitHubIssueResponse": {
+      "type": "object",
+      "properties": {
+        "link": {
+          "$ref": "#/definitions/v1GitHubLink"
+        },
+        "alreadyLinked": {
+          "type": "boolean",
+          "description": "The issue already had this link; nothing changed."
+        }
+      }
+    },
+    "v1ListGitHubIssueRepositoriesResponse": {
+      "type": "object",
+      "properties": {
+        "repositories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1GitHubIssueRepository"
+          }
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "The installation has more repositories than one read lists (1,000)."
+        }
+      }
+    },
+    "v1ListIssueLabelsResponse": {
+      "type": "object",
+      "properties": {
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1LabelCount"
+          },
+          "description": "The workspace's labels by use, most used first, at most 50."
+        }
+      }
     },
     "v1ListIssuesResponse": {
       "type": "object",
@@ -454,7 +1554,42 @@
         },
         "total": {
           "type": "integer",
-          "format": "int32"
+          "format": "int32",
+          "description": "Issues matching the filter across all pages (not the page length)."
+        },
+        "statusCounts": {
+          "$ref": "#/definitions/v1IssueStatusCounts",
+          "description": "Issues in the window per status, ignoring the status filter but applying\nthe query and every other filter (dimensions and the only_new /\nonly_spiking toggles), so each status tab counts what it would show.\nBuckets are exclusive: regressed issues count only there."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when the window had more issue groups than one read aggregates, so\ntotal and status_counts are lower bounds."
+        },
+        "summary": {
+          "$ref": "#/definitions/v1IssueSummary",
+          "description": "Over every group in the window matching the filters, ignoring only_new\nand only_spiking (the summary strip toggles those) and the page."
+        },
+        "environments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Environments seen in the window, for the environment filter. Ignores the\ncategory, provider, environment and assignee filters."
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Providers seen in the window, for the provider filter's options (the\nclient has no other source for them). Same scope as environments."
+        },
+        "previousWindowComplete": {
+          "type": "boolean",
+          "description": "The previous window of equal length lies fully inside the 30-day\nretention, so previous_count and is_spiking are meaningful. Without it a\nclient cannot tell \"no previous data\" from \"dropped to zero\", and would\nshow every row of a long window as new or spiking."
+        },
+        "usersUnavailable": {
+          "type": "boolean",
+          "description": "Users were not read, so every users figure (Issue.users,\nsummary.users_affected) is 0 and means \"unknown\", not \"nobody\". Set when\nthe users read failed (the list is still returned, in events order for\nthe users sort) and for sdk_only requests not sorted by users, which skip\nthe read. Otherwise users are read for every matching issue, whatever the\nsort; the gateway caches that read for up to a minute per tenant, window\nand set of matching issues."
         }
       }
     },
@@ -479,6 +1614,37 @@
         }
       },
       "description": "Occurrence is a single failure instance belonging to an issue."
+    },
+    "v1PreviewGitHubIssueResponse": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "The default title: the latest error message, scrubbed, on one line, at\nmost 120 characters (the signature when there is no message)."
+        },
+        "body": {
+          "type": "string",
+          "description": "The default body, built and scrubbed by the server: signature, category,\nprovider and model, impact over the last 24 hours, up to five sample\ntrace links, a link back to the issue, and the error message in a\nfenced block."
+        },
+        "consoleLinkAvailable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "v1RemoveIssueLabelResponse": {
+      "type": "object",
+      "properties": {
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "type": "boolean",
+          "description": "False when the issue did not have the label."
+        }
+      }
     },
     "v1SpanCrumb": {
       "type": "object",
@@ -543,6 +1709,93 @@
       },
       "description": "TagValue is one observed value of a tag and how many of the issue's events\ncarried it."
     },
+    "v1TimelineEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable per entry: \"comment:\u003cuuid\u003e\", \"activity:\u003cn\u003e\", \"first_seen\" or\n\"regressed\". For comments, the part after \"comment:\" is the comment id\nthe comment RPCs take."
+        },
+        "kind": {
+          "$ref": "#/definitions/v1TimelineKind"
+        },
+        "actorDisplay": {
+          "type": "string",
+          "description": "Who did it, for display only: \"You\" for the caller; otherwise the\nperson's current email (or name) as the server resolves it from their\nuser id in this workspace, then the one recorded when it was written\n(for people since removed), then \"A teammate\"; and \"System\" for changes\nwithout a signed-in user. Never taken from a request. Empty for derived\nevents."
+        },
+        "body": {
+          "type": "string",
+          "description": "The comment text (plain text, line breaks kept; never HTML). Empty for a\ndeleted comment."
+        },
+        "fromStatus": {
+          "type": "string"
+        },
+        "toStatus": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "description": "The label, for TIMELINE_KIND_LABEL."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "editable": {
+          "type": "boolean",
+          "description": "The caller may edit or delete this entry (a comment they wrote, or any\ncomment for a workspace admin). See can_edit for editing alone."
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "A comment deleted for good: body is empty, the marker stays."
+        },
+        "action": {
+          "type": "string",
+          "description": "What happened, within the kind: resolved, ignored, reopened (status);\nassigned, unassigned (assignment); added, removed (label); created,\nlinked, unlinked (github)."
+        },
+        "assignee": {
+          "type": "string",
+          "description": "The assignee, for an assignment."
+        },
+        "canEdit": {
+          "type": "boolean",
+          "description": "The caller may edit the comment body (the author only; an admin may\ndelete someone else's comment but not rewrite it)."
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "A comment edited after it was posted."
+        },
+        "commentId": {
+          "type": "string",
+          "description": "The comment id, for TIMELINE_KIND_COMMENT."
+        },
+        "url": {
+          "type": "string",
+          "description": "The GitHub issue or pull request URL, for TIMELINE_KIND_GITHUB."
+        },
+        "alertRuleName": {
+          "type": "string",
+          "description": "The alert rule that sent the notification, for TIMELINE_KIND_ALERT."
+        }
+      },
+      "description": "TimelineEntry is one event in an issue's timeline: stored triage activity,\na comment, or a derived event."
+    },
+    "v1TimelineKind": {
+      "type": "string",
+      "enum": [
+        "TIMELINE_KIND_UNSPECIFIED",
+        "TIMELINE_KIND_STATUS",
+        "TIMELINE_KIND_ASSIGNMENT",
+        "TIMELINE_KIND_LABEL",
+        "TIMELINE_KIND_COMMENT",
+        "TIMELINE_KIND_FIRST_SEEN",
+        "TIMELINE_KIND_REGRESSED",
+        "TIMELINE_KIND_GITHUB",
+        "TIMELINE_KIND_ALERT"
+      ],
+      "default": "TIMELINE_KIND_UNSPECIFIED",
+      "description": "TimelineKind is what a timeline entry records.\n\n - TIMELINE_KIND_STATUS: A status change: resolved, ignored or reopened.\n - TIMELINE_KIND_ASSIGNMENT: Assigned or unassigned.\n - TIMELINE_KIND_LABEL: A label added or removed.\n - TIMELINE_KIND_COMMENT: A comment (or the marker a deleted comment leaves).\n - TIMELINE_KIND_FIRST_SEEN: Derived: the issue's first occurrence within the 30-day retention.\n - TIMELINE_KIND_REGRESSED: Derived: the first occurrence after the issue was resolved, for an issue\nthat is regressed now.\n - TIMELINE_KIND_GITHUB: A GitHub issue or pull request created, linked or unlinked; url says\nwhich.\n - TIMELINE_KIND_ALERT: An issue alert notification was sent: action is new, regressed or\nspike, and alert_rule_name names the rule."
+    },
     "v1TrendPoint": {
       "type": "object",
       "properties": {
@@ -556,6 +1809,17 @@
         }
       },
       "description": "TrendPoint is one bucket of the issue's occurrence sparkline."
+    },
+    "v1UnlinkGitHubIssueResponse": {
+      "type": "object"
+    },
+    "v1UpdateIssueCommentResponse": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/definitions/v1TimelineEntry"
+        }
+      }
     },
     "v1UpdateIssueStatusResponse": {
       "type": "object",

@@ -101,6 +101,36 @@ export declare type PublicMetricValues = Message<"everstack.modelmetrics.v1.Publ
    * @generated from field: double success_rate = 15;
    */
   successRate: number;
+
+  /**
+   * Failures split by whose fault they were. provider_errors: 5xx, overload,
+   * a cut stream, an upstream timeout. caller_errors: bad key, bad request,
+   * the caller's own rate limit, a client that left. unclassified_errors: no
+   * evidence either way. They add up to errors.
+   *
+   * @generated from field: uint64 provider_errors = 16;
+   */
+  providerErrors: bigint;
+
+  /**
+   * @generated from field: uint64 caller_errors = 17;
+   */
+  callerErrors: bigint;
+
+  /**
+   * @generated from field: uint64 unclassified_errors = 18;
+   */
+  unclassifiedErrors: bigint;
+
+  /**
+   * successes / (successes + provider_errors): the share of requests the
+   * provider could be judged on that it served. Unset when nothing was
+   * judged, which is not the same as down. Only calls to a provider's
+   * official API count toward any public metric.
+   *
+   * @generated from field: optional double uptime = 19;
+   */
+  uptime?: number;
 };
 
 /**
@@ -193,6 +223,36 @@ export declare type PublicMetricValuesJson = {
    * @generated from field: double success_rate = 15;
    */
   successRate?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * Failures split by whose fault they were. provider_errors: 5xx, overload,
+   * a cut stream, an upstream timeout. caller_errors: bad key, bad request,
+   * the caller's own rate limit, a client that left. unclassified_errors: no
+   * evidence either way. They add up to errors.
+   *
+   * @generated from field: uint64 provider_errors = 16;
+   */
+  providerErrors?: string;
+
+  /**
+   * @generated from field: uint64 caller_errors = 17;
+   */
+  callerErrors?: string;
+
+  /**
+   * @generated from field: uint64 unclassified_errors = 18;
+   */
+  unclassifiedErrors?: string;
+
+  /**
+   * successes / (successes + provider_errors): the share of requests the
+   * provider could be judged on that it served. Unset when nothing was
+   * judged, which is not the same as down. Only calls to a provider's
+   * official API count toward any public metric.
+   *
+   * @generated from field: optional double uptime = 19;
+   */
+  uptime?: number | "NaN" | "Infinity" | "-Infinity";
 };
 
 /**
@@ -358,6 +418,14 @@ export declare type GetPublicModelMetricsReportRequest = Message<"everstack.mode
    * @generated from field: string interval = 4;
    */
   interval: string;
+
+  /**
+   * Optional, and only with kind "model": the serving provider to narrow the
+   * model's report to. Empty means every provider that serves the model.
+   *
+   * @generated from field: string provider = 5;
+   */
+  provider: string;
 };
 
 /**
@@ -389,6 +457,14 @@ export declare type GetPublicModelMetricsReportRequestJson = {
    * @generated from field: string interval = 4;
    */
   interval?: string;
+
+  /**
+   * Optional, and only with kind "model": the serving provider to narrow the
+   * model's report to. Empty means every provider that serves the model.
+   *
+   * @generated from field: string provider = 5;
+   */
+  provider?: string;
 };
 
 /**
@@ -467,6 +543,13 @@ export declare type GetPublicModelMetricsReportResponse = Message<"everstack.mod
    * @generated from field: everstack.modelmetrics.v1.PublicMetricsCoverage coverage = 13;
    */
   coverage?: PublicMetricsCoverage;
+
+  /**
+   * The serving provider the report was narrowed to, when one was asked for.
+   *
+   * @generated from field: string provider = 14;
+   */
+  provider: string;
 };
 
 /**
@@ -539,6 +622,13 @@ export declare type GetPublicModelMetricsReportResponseJson = {
    * @generated from field: everstack.modelmetrics.v1.PublicMetricsCoverage coverage = 13;
    */
   coverage?: PublicMetricsCoverageJson;
+
+  /**
+   * The serving provider the report was narrowed to, when one was asked for.
+   *
+   * @generated from field: string provider = 14;
+   */
+  provider?: string;
 };
 
 /**

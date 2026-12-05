@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"sync"
@@ -209,6 +210,12 @@ func (e *Entry) WithFields(fields logrus.Fields) *Entry {
 
 func (e *Entry) WithError(err error) *Entry {
 	e.push(logrus.ErrorKey, err)
+	return e
+}
+
+// WithContext attaches request context for tenant and trace correlation.
+func (e *Entry) WithContext(ctx context.Context) *Entry {
+	e.base = e.entry().WithContext(ctx)
 	return e
 }
 

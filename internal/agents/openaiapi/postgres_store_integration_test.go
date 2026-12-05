@@ -605,7 +605,7 @@ func TestDeviceBearerRejectsForeignHostInstanceAndRevocation(t *testing.T) {
 		}
 		reached = owner.PrincipalID
 		w.WriteHeader(http.StatusNoContent)
-	}), tokens, db)
+	}), tokens, db, db)
 	check := func(label, token, org, instance string, want int, user string) {
 		t.Helper()
 		reached = ""

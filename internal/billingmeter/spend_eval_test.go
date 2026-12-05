@@ -233,6 +233,10 @@ func TestSpendV2FailStaleAndColdOpen(t *testing.T) {
 	advance(now, 30*time.Minute)
 	m.ReleaseSpend(m.AdmitSpend(ctx, SpendAttempt{OrgID: "org-stale"}))
 	require.Eventually(t, func() bool { return v2Count(SpendOutcomeError, SpendScopeNone) == errBefore+1 }, 2*time.Second, 5*time.Millisecond)
+	// The counters are recorded before singleflight releases this refresh.
+	// Join it before advancing the clock, or the later cold attempt can join
+	// this same stale result instead of starting its own failed read.
+	m.spendV2.group.Do("org-stale", func() (any, error) { return nil, nil })
 	require.Equal(t, staleBefore+1, v2Count(SpendOutcomeStale, SpendScopeNone))
 	require.Equal(t, blockBefore+1, v2Count(SpendOutcomeWouldBlock, SpendScopeOrganization), "the last state still says reached")
 

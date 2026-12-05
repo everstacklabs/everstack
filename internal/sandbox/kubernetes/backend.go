@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -223,12 +224,8 @@ func (b *KubernetesBackend) Create(ctx context.Context, id string, config sandbo
 		return nil, fmt.Errorf("pod did not reach Running phase: %w", err)
 	}
 
-	// Apply network policy based on network mode
-	if config.NetworkMode != sandbox.NetworkAllow {
-		if err := b.applyNetworkPolicy(ctx, id, config); err != nil {
-			logger.WithFields("sandbox_id", id, "error", err.Error()).
-				Warn("k8s_sandbox: failed to apply network policy")
-		}
+	if err := b.applyRequiredNetworkPolicy(ctx, pod.Name, id, config); err != nil {
+		return nil, err
 	}
 
 	now := time.Now()
@@ -255,6 +252,22 @@ func (b *KubernetesBackend) Create(ctx context.Context, id string, config sandbo
 		LastUsedAt:  now,
 		Backend:     "kubernetes",
 	}, nil
+}
+
+func (b *KubernetesBackend) applyRequiredNetworkPolicy(ctx context.Context, podName, id string, config sandbox.InstanceConfig) error {
+	if config.NetworkMode == sandbox.NetworkAllow && !sandbox.IsFunctionEnvironmentID(id) {
+		return nil
+	}
+	if err := b.applyNetworkPolicy(ctx, id, config); err != nil {
+		if deleteErr := b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, podName, metav1.DeleteOptions{}); deleteErr != nil {
+			return errors.Join(
+				fmt.Errorf("apply sandbox network policy: %w", err),
+				fmt.Errorf("delete pod after network policy failure: %w", deleteErr),
+			)
+		}
+		return fmt.Errorf("apply sandbox network policy: %w", err)
+	}
+	return nil
 }
 
 // waitForPodRunning watches the pod until it reaches the Running phase or the
@@ -401,6 +414,9 @@ func (b *KubernetesBackend) Destroy(ctx context.Context, id string) error {
 
 	name := podName(id)
 	gracePeriod := int64(5)
+	if sandbox.IsFunctionEnvironmentID(id) {
+		gracePeriod = 0
+	}
 
 	// Delete the pod
 	err := b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, name, metav1.DeleteOptions{

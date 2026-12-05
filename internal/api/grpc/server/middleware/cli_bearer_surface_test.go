@@ -37,6 +37,7 @@ func TestCLIBearerSurfaceAdmitsOnlyTheListedProcedures(t *testing.T) {
 		"/everstack.api_key.v1.ApiKeyService/GetApiKey",
 		"/everstack.api_key.v1.ApiKeyService/CreateApiKey",
 		"/everstack.api_key.v1.ApiKeyService/DeleteApiKey",
+		"/everstack.api_key.v1.ApiKeyService/UpdateApiKey",
 		"/everstack.memory.v1.MemoryService/ListCollections",
 		"/everstack.memory.v1.MemoryService/GetCollection",
 		"/everstack.memory.v1.MemoryService/CreateCollection",
@@ -67,13 +68,19 @@ func TestCLIBearerSurfaceAdmitsOnlyTheListedProcedures(t *testing.T) {
 		// Same service as an admitted procedure, not itself listed.
 		"/everstack.providers.v1.ProvidersService/UpdateRoutingConfig",
 		"/everstack.api_key.v1.ApiKeyService/RegenerateApiKey",
-		"/everstack.api_key.v1.ApiKeyService/UpdateApiKey",
 		"/everstack.functions.v1.FunctionsService/DeleteFunction",
 		// Organization writes are not admitted.
 		"/everstack.org.v1.OrganizationService/CreateOrganization",
 		"/everstack.org.v1.OrganizationService/UpdateMemberRole",
 		"/everstack.org.v1.OrganizationService/RemoveMember",
 		"/everstack.org.v1.OrganizationService/UpdateOrganization",
+		// The data retention policy is managed from the dashboard only. A
+		// product decision (2026-12-02), not an oversight: admit these
+		// only if that decision changes.
+		"/everstack.config.v1.ConfigService/GetDataRetention",
+		"/everstack.config.v1.ConfigService/UpdateDataRetention",
+		"/everstack.org.v1.OrganizationService/GetOrganizationDataPolicy",
+		"/everstack.org.v1.OrganizationService/UpdateOrganizationDataPolicy",
 		// Never the billing service.
 		"/everstack.billing.v1.BillingService/GetSubscription",
 		// Exact match only: no prefix, suffix or case tricks.
@@ -98,6 +105,7 @@ func TestCLIBearerRoleGate(t *testing.T) {
 		"/everstack.providers.v1.ProvidersService/DeleteProviderConfiguration",
 		"/everstack.api_key.v1.ApiKeyService/CreateApiKey",
 		"/everstack.api_key.v1.ApiKeyService/DeleteApiKey",
+		"/everstack.api_key.v1.ApiKeyService/UpdateApiKey",
 	}
 	for _, p := range adminOnly {
 		for _, role := range []string{"owner", "admin", " admin "} {
@@ -159,6 +167,8 @@ func TestApplyCLIBearerContextEnforcesRoleOnCredentialWrites(t *testing.T) {
 		mock.ExpectQuery("FROM everstack.organization_members").
 			WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow(role, "user-1"))
 		mock.ExpectQuery("user_credential_revocations").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(`FROM everstack\.user_bans`).
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 		i := &APIKeyConnectInterceptor{cliTokens: tokens, cliAuthDB: sqlx.NewDb(rawDB, "sqlmock")}
 		h := http.Header{}
@@ -276,6 +286,8 @@ func TestValidateAPIKeyRoutesLoginTokenByProcedure(t *testing.T) {
 		mock.ExpectQuery("FROM everstack.organization_members").
 			WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow(role, "user-1"))
 		mock.ExpectQuery("user_credential_revocations").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(`FROM everstack\.user_bans`).
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 		return &APIKeyConnectInterceptor{cliTokens: tokens, cliAuthDB: sqlx.NewDb(rawDB, "sqlmock")}
 	}
 
@@ -322,6 +334,8 @@ func TestAdminWritesRefuseARoleFoundByEmailFallback(t *testing.T) {
 		mock.ExpectQuery("identity_links").
 			WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("owner", "user-9"))
 		mock.ExpectQuery("user_credential_revocations").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(`FROM everstack\.user_bans`).
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 		i := &APIKeyConnectInterceptor{cliTokens: tokens, cliAuthDB: sqlx.NewDb(rawDB, "sqlmock")}
 		h := http.Header{}
 		h.Set("Authorization", "Bearer "+token)
@@ -363,6 +377,8 @@ func TestAdminWritesRefusedOnManagedGatewayWithoutAnInstance(t *testing.T) {
 		mock.ExpectQuery("FROM everstack.organization_members").
 			WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("owner", "user-1"))
 		mock.ExpectQuery("user_credential_revocations").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(`FROM everstack\.user_bans`).
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 		i := &APIKeyConnectInterceptor{cliTokens: tokens, cliAuthDB: sqlx.NewDb(rawDB, "sqlmock")}
 		h := http.Header{}
 		h.Set("Authorization", "Bearer "+token)

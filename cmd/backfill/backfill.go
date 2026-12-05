@@ -57,11 +57,14 @@ func New() *cobra.Command {
 	return cmd
 }
 
-// resolvePostgresDSN mirrors cmd/migrate's resolution order:
-// explicit flag, then EVS_DATABASE_POSTGRES_DSN, then viper config.
+// resolvePostgresDSN accepts the deployed gateway's DSN variable and the older
+// maintenance-command alias, with an explicit flag taking precedence.
 func resolvePostgresDSN(flagValue string) string {
 	if strings.TrimSpace(flagValue) != "" {
 		return flagValue
+	}
+	if env := os.Getenv("EVS_POSTGRES_DSN"); strings.TrimSpace(env) != "" {
+		return env
 	}
 	if env := os.Getenv("EVS_DATABASE_POSTGRES_DSN"); strings.TrimSpace(env) != "" {
 		return env

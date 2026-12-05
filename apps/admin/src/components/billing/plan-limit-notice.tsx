@@ -1,3 +1,4 @@
+import { useLimitPrompt } from '@/hooks/use-limit-prompt'
 import { Icon } from '@iconify/react'
 import { Link } from '@tanstack/react-router'
 import { planLimitFromError } from '@/lib/plan-limit-error'
@@ -17,6 +18,7 @@ interface PlanLimitNoticeProps {
  */
 export function PlanLimitNotice({ error, className }: PlanLimitNoticeProps) {
   const limit = planLimitFromError(error)
+  const onUpgrade = useLimitPrompt(limit?.limitType ?? 'plan', !!limit)
   if (!limit) return null
   return (
     <div
@@ -34,6 +36,7 @@ export function PlanLimitNotice({ error, className }: PlanLimitNoticeProps) {
       <p className="min-w-0 flex-1 leading-snug">{limit.message}</p>
       <Link
         to="/settings/billing"
+        onClick={onUpgrade}
         search={{ upgrade_success: false, plan: undefined }}
         className="shrink-0 font-medium underline underline-offset-2 hover:text-warning/80"
       >

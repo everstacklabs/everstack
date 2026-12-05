@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 // SemanticCacheConfig configures the semantic cache.
@@ -115,6 +116,13 @@ func NewSemanticCache(cfg SemanticCacheConfig) *SemanticCache {
 // Get looks up a similar cached response for the given query.
 // Returns the cached response and true if a similar query was found.
 func (c *SemanticCache) Get(partition, query string) (*CachedResponse, bool) {
+	return c.GetWithContext(context.Background(), partition, query)
+}
+
+func (c *SemanticCache) GetWithContext(ctx context.Context, partition, query string) (*CachedResponse, bool) {
+	if retention.Enabled(ctx) {
+		return nil, false
+	}
 	if query == "" || partition == "" {
 		c.misses.Add(1)
 		return nil, false
@@ -203,6 +211,13 @@ func (c *SemanticCache) Get(partition, query string) (*CachedResponse, bool) {
 
 // Put stores a response in the cache associated with the query.
 func (c *SemanticCache) Put(partition, query string, response *CachedResponse) {
+	c.PutWithContext(context.Background(), partition, query, response)
+}
+
+func (c *SemanticCache) PutWithContext(ctx context.Context, partition, query string, response *CachedResponse) {
+	if retention.Enabled(ctx) {
+		return
+	}
 	if query == "" || partition == "" || response == nil {
 		return
 	}

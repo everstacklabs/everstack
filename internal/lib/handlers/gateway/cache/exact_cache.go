@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cespare/xxhash/v2"
+	"github.com/everstacklabs/everstack/internal/retention"
 	lru "github.com/hashicorp/golang-lru/v2"
 )
 
@@ -181,7 +182,7 @@ func (m *SimpleMessage) GetContent() string { return m.Content }
 // The tenant comes from ctx (TenantFromContext); without one it is a miss.
 // Returns the cached response and true if found and not expired.
 func (c *ExactCache) GetWithContext(ctx context.Context, req ChatRequest) (*CachedResponse, bool) {
-	if !c.enabled.Load() {
+	if retention.Enabled(ctx) || !c.enabled.Load() {
 		return nil, false
 	}
 
@@ -203,7 +204,7 @@ func (c *ExactCache) GetWithContext(ctx context.Context, req ChatRequest) (*Cach
 // produced by ComputeCacheKey. The entry is only returned when it is owned by
 // the tenant in ctx.
 func (c *ExactCache) GetByHashWithContext(ctx context.Context, hash uint64) (*CachedResponse, bool) {
-	if !c.enabled.Load() {
+	if retention.Enabled(ctx) || !c.enabled.Load() {
 		return nil, false
 	}
 
@@ -246,7 +247,7 @@ func (c *ExactCache) getOwned(key uint64, tenantID string) (*CachedResponse, boo
 // SetWithContext stores resp for the tenant in ctx. Without a tenant nothing
 // is stored. resp is copied; the caller keeps ownership of its value.
 func (c *ExactCache) SetWithContext(ctx context.Context, req ChatRequest, resp *CachedResponse) {
-	if !c.enabled.Load() || resp == nil {
+	if retention.Enabled(ctx) || !c.enabled.Load() || resp == nil {
 		return
 	}
 
@@ -265,7 +266,7 @@ func (c *ExactCache) SetWithContext(ctx context.Context, req ChatRequest, resp *
 // SetByHashWithContext stores resp under a hash previously produced by
 // ComputeCacheKey for the tenant in ctx. Without a tenant nothing is stored.
 func (c *ExactCache) SetByHashWithContext(ctx context.Context, hash uint64, resp *CachedResponse) {
-	if !c.enabled.Load() || resp == nil {
+	if retention.Enabled(ctx) || !c.enabled.Load() || resp == nil {
 		return
 	}
 

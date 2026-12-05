@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
   X,
@@ -40,7 +41,6 @@ const {
   SelectLabel,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
   Popover,
   PopoverTrigger,
@@ -55,8 +55,6 @@ const brandInputClass = 'bg-brand-main-900 border-brand-main-600'
 const brandTextareaClass =
   'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500 focus-visible:ring-[1px]'
 
-const TAB_TRIGGER_CLASS =
-  'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3'
 
 const TROOPER_VM_IMAGE = 'ubuntu:22.04'
 
@@ -545,17 +543,17 @@ export function TrooperFormSheet({
               onValueChange={setActiveTab}
               className="flex flex-col flex-1 min-h-0 space-y-4"
             >
-              <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1 shrink-0">
-                <TabsTrigger className={TAB_TRIGGER_CLASS} value="general">
+              <SlidingTabsList className={`${SEGMENTED_LIST_CLASS} shrink-0`}>
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="general">
                   General
                 </TabsTrigger>
-                <TabsTrigger className={TAB_TRIGGER_CLASS} value="identity">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="identity">
                   Identity
                 </TabsTrigger>
-                <TabsTrigger className={TAB_TRIGGER_CLASS} value="agent">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="agent">
                   Agent
                 </TabsTrigger>
-                <TabsTrigger className={TAB_TRIGGER_CLASS} value="skills">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="skills">
                   Skills
                   {skills.length > 0 && (
                     <span className="ml-1 text-[10px] bg-brand-secondary-600/40 text-brand-secondary-300 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
@@ -563,13 +561,13 @@ export function TrooperFormSheet({
                     </span>
                   )}
                 </TabsTrigger>
-                <TabsTrigger className={TAB_TRIGGER_CLASS} value="sandbox">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="sandbox">
                   Sandbox
                 </TabsTrigger>
-                <TabsTrigger className={TAB_TRIGGER_CLASS} value="advanced">
+                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="advanced">
                   Advanced
                 </TabsTrigger>
-              </TabsList>
+              </SlidingTabsList>
 
               {/* ── General ──────────────────────────────────── */}
               <TabsContent

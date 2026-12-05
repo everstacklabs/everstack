@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"go.opentelemetry.io/otel/attribute"
@@ -45,6 +47,12 @@ func (e *Engine) RegisterExecutor(executor NodeExecutor) {
 // Execute traverses the workflow DAG starting from the start node,
 // executing each node and emitting events via the execution context's OnEvent callback.
 func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext) error {
+	if ec != nil && ec.TenantID != "" {
+		ctx = contextkeys.WithTenantID(ctx, ec.TenantID)
+	}
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	if graph.StartID == "" {
 		return fmt.Errorf("workflow has no start node")
 	}
@@ -164,7 +172,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 				Data:       nodeData,
 			})
 
-			logger.WithCategory(logger.CategoryOperational).
+			logger.WithCategory(logger.CategoryOperational).WithContext(nodeCtx).
 				WithLogEvent(logger.EventWorkflowNodeError).
 				WithPayload(
 					logger.NewPayload().
@@ -172,7 +180,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 						WithWorkflowNode(currentNode.ID, currentNode.Type, currentNode.Label, durationMs, nodeData).
 						Build(),
 				).
-				Info("workflow node error")
+				Error("workflow node error")
 
 			telemetry.RecordError(nodeSpan, result.Error)
 			nodeSpan.End()
@@ -190,7 +198,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 			Data:       nodeData,
 		})
 
-		logger.WithCategory(logger.CategoryOperational).
+		logger.WithCategory(logger.CategoryOperational).WithContext(nodeCtx).
 			WithLogEvent(logger.EventWorkflowNodeCompleted).
 			WithPayload(
 				logger.NewPayload().
@@ -266,7 +274,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		DurationMs: totalDuration,
 	})
 
-	logger.WithCategory(logger.CategoryOperational).
+	logger.WithCategory(logger.CategoryOperational).WithContext(ctx).
 		WithLogEvent(logger.EventWorkflowExecutionDone).
 		WithPayload(
 			logger.NewPayload().

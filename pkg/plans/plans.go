@@ -102,8 +102,13 @@ type Plan struct {
 	Highlight     bool         `json:"highlight"`
 	SeatLimit     int          `json:"seat_limit"`
 	InstanceLimit int          `json:"instance_limit"`
-	Features      []Feature    `json:"features"`
-	UsageLimits   []UsageLimit `json:"usage_limits"`
+	// Backups are the plan's application-backup caps. Plan fields rather
+	// than usage_limits: license activation rejects unknown hard-cap types.
+	Backups *BackupEntitlements `json:"backups,omitempty"`
+	// Alerts are plan fields because license activation rejects unknown usage limit types.
+	Alerts      *AlertEntitlements `json:"alerts,omitempty"`
+	Features    []Feature          `json:"features"`
+	UsageLimits []UsageLimit       `json:"usage_limits"`
 
 	// Usage-credit wallet grant (see CreditPricing for the rate card). The
 	// subscription fee is granted as fungible credit each period; usage debits
@@ -116,6 +121,62 @@ type Plan struct {
 	CreditGrantUSD  float64 `json:"credit_grant_usd,omitempty"`
 	InferenceCapUSD float64 `json:"inference_cap_usd,omitempty"`
 	CreditRollover  bool    `json:"credit_rollover,omitempty"`
+}
+
+// BackupEntitlements caps application backups for a plan
+// (docs/design/backups-2026-11-30/pricing.md). -1 is unlimited.
+// MaxPointsPerInstance 0 means only the organization caps apply.
+type BackupEntitlements struct {
+	ScheduleAllowed         bool  `json:"schedule_allowed"`
+	ManualPerInstancePerDay int   `json:"manual_per_instance_per_day"`
+	MaxRetentionDays        int   `json:"max_retention_days"`
+	MaxPointsPerInstance    int   `json:"max_points_per_instance"`
+	MaxPointsPerOrg         int   `json:"max_points_per_org"`
+	MaxStorageBytesPerOrg   int64 `json:"max_storage_bytes_per_org"`
+}
+
+// BackupsForTier returns the backup caps for tier and the tier they came
+// from. It fails closed: an unknown tier, or a plan without a backups
+// block, gets the free plan's caps.
+func (pc *PlansConfig) BackupsForTier(tier string) (BackupEntitlements, string) {
+	if p, ok := pc.GetPlan(tier); ok && p.Backups != nil {
+		return *p.Backups, p.Tier
+	}
+	if p, ok := pc.GetPlan("free"); ok && p.Backups != nil {
+		return *p.Backups, p.Tier
+	}
+	return BackupEntitlements{ManualPerInstancePerDay: 1, MaxRetentionDays: 1, MaxPointsPerInstance: 1, MaxPointsPerOrg: 1, MaxStorageBytesPerOrg: 32 << 20}, "free"
+}
+
+// AlertEntitlements defines enabled rule caps and permitted notification targets.
+// MaxEnabledRules is -1 for unlimited rules.
+type AlertEntitlements struct {
+	MaxEnabledRules int      `json:"max_enabled_rules"`
+	TargetTypes     []string `json:"target_types"`
+}
+
+// Unlimited reports whether the plan allows unlimited enabled rules.
+func (a AlertEntitlements) Unlimited() bool { return a.MaxEnabledRules == -1 }
+
+// AllowsTargetType reports whether the notification target type is permitted.
+func (a AlertEntitlements) AllowsTargetType(t string) bool {
+	for _, allowed := range a.TargetTypes {
+		if allowed == t {
+			return true
+		}
+	}
+	return false
+}
+
+// AlertsForTier fails closed to the free plan for unknown or unconfigured tiers.
+func (pc *PlansConfig) AlertsForTier(tier string) AlertEntitlements {
+	if p, ok := pc.GetPlan(tier); ok && p.Alerts != nil {
+		return *p.Alerts
+	}
+	if p, ok := pc.GetPlan("free"); ok && p.Alerts != nil {
+		return *p.Alerts
+	}
+	return AlertEntitlements{MaxEnabledRules: 1, TargetTypes: []string{"email"}}
 }
 
 // Feature represents a feature flag for a plan.
@@ -161,6 +222,7 @@ func (l UsageLimit) IsAllowance() bool {
 
 // Pricing represents plan pricing for the supported billing periods.
 type Pricing struct {
+	Display    string          `json:"display,omitempty"`
 	Monthly    string          `json:"monthly"`
 	Yearly     string          `json:"yearly"`
 	Discounted string          `json:"discounted,omitempty"`

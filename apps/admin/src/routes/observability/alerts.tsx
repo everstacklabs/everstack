@@ -1,15 +1,16 @@
-import { useState, useMemo } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { showAlertPlanError } from '@/lib/alert-plan-error'
+import { Fragment, useRef, useState, useMemo, type ReactNode } from 'react'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { FeatureGatedError } from '@/components/ee/feature-gated-error'
-import { ui, Trash2 } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
-import { Button, Loader, toast } from '@everstack/ui/components'
-import { BellRing, CheckCircle, Eye, Globe, Mail, Pencil, Zap, Clock, ArrowRight } from 'lucide-react'
+import { Button, toast } from '@everstack/ui/components'
+import { Zap } from 'lucide-react'
+import { cn } from '@everstack/utils/functions/cn'
 import { z } from 'zod'
-import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import {
     useAlertRules,
@@ -34,6 +35,32 @@ import {
 import type { AlertRule, AlertEvent, NotificationTarget } from '@/server/alerts'
 import { AlertRuleSheet, NotificationTargetSheet } from '@/components/layout/topbar/routes/observability/alerts'
 import { useChannels } from '@/hooks/deployments/use-channels'
+import { IssueTargetsDialog, SpikeThresholdPopover } from '@/components/observability/issues/issue-rule-dialog'
+import {
+    isIssueRule,
+    issueEventCount,
+    issueEventHeadline,
+    issuePath,
+    issueRuleSummary,
+    sortIssueRules,
+    DEFAULT_SPIKE_THRESHOLD,
+    DEFAULT_SPIKE_WINDOW,
+} from '@/components/observability/issues/issue-alerts'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { FilterChips, FilterMenu, OverflowMenu, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
+import {
+    InfoTip,
+    MUTED_TEXT_CLASS,
+    ROW_DIVIDER,
+    ROW_MENU_TRIGGER,
+    RuleIcon,
+    Sentence,
+    SkelLine,
+    SkelRows,
+    type Seg,
+} from '@everstack/ui/rows'
 
 const PLATFORM_ICONS: Record<number, { icon: string; label: string }> = {
     1: { icon: 'simple-icons:discord', label: 'Discord' },
@@ -42,66 +69,43 @@ const PLATFORM_ICONS: Record<number, { icon: string; label: string }> = {
 }
 
 const {
-    Tabs,
-    TabsContent,
-    TabsList,
-    TabsTrigger,
     Dialog,
     DialogContent,
     DialogTitle,
     DialogDescription,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
     Switch,
-    Tooltip,
-    TooltipProvider,
 } = ui
 
-const TAB_TRIGGER_CLASS = 'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
+const EVENT_STATUSES = ['firing', 'acknowledged', 'resolved'] as const
+type EventStatus = (typeof EVENT_STATUSES)[number]
 
 const alertsSearchSchema = z.object({
-    tab: z.enum(['rules', 'history', 'targets']).optional().default('rules'),
+    tab: z.enum(['rules', 'history', 'targets']).optional().default('rules').catch('rules'),
+    /** Rules: a category label (performance, cost, provider, custom). */
+    category: z.string().optional(),
+    /** History: an event status. */
+    status: z.enum(EVENT_STATUSES).optional().catch(undefined),
 })
+type AlertsTab = z.infer<typeof alertsSearchSchema>['tab']
+
+/** What the page remembers between visits: its view and filters. */
+const MEMORY_KEYS = ['tab', 'category', 'status'] as const
 
 export const Route = createFileRoute('/observability/alerts')({
     component: AlertsPage,
     validateSearch: alertsSearchSchema,
+    beforeLoad: restorePageMemory('alerts', MEMORY_KEYS, (s) => alertsSearchSchema.safeParse(s).success),
 })
 
+function capitalize(s: string): string {
+    return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────
-
-function severityBadge(severity: number) {
-    const label = severityLabel(severity)
-    const colors: Record<string, string> = {
-        critical: 'bg-danger-surface-strong text-danger',
-        warning: 'bg-warning-surface-strong text-warning',
-        info: 'bg-info-surface-strong text-info',
-    }
-    return colors[label] ?? 'bg-brand-main-700/50 text-brand-main-200'
-}
-
-function statusBadge(status: string) {
-    const colors: Record<string, string> = {
-        firing: 'bg-danger-surface-strong text-danger',
-        acknowledged: 'bg-warning-surface-strong text-warning',
-        resolved: 'bg-success-surface-strong text-success',
-    }
-    return colors[status] ?? 'bg-brand-main-700/50 text-brand-main-200'
-}
-
-function categoryBadge(category: number) {
-    const label = categoryLabel(category)
-    const colors: Record<string, string> = {
-        performance: 'bg-purple-500/15 text-purple-300 light:text-purple-600',
-        cost: 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600',
-        provider: 'bg-amber-500/15 text-amber-300 light:text-amber-700',
-        custom: 'bg-brand-main-700/50 text-brand-main-200',
-    }
-    return colors[label] ?? 'bg-brand-main-700/50 text-brand-main-200'
-}
 
 function categoryLabel(c: number): string {
     switch (c) {
@@ -109,8 +113,14 @@ function categoryLabel(c: number): string {
         case AlertCategory.COST: return 'cost'
         case AlertCategory.PROVIDER: return 'provider'
         case AlertCategory.CUSTOM: return 'custom'
+        case AlertCategory.ISSUES: return 'issues'
         default: return 'unknown'
     }
+}
+
+/** A rule's category: the built-in issue rules are always "issues". */
+function ruleCategory(rule: AlertRule): string {
+    return isIssueRule(rule) ? 'issues' : categoryLabel(rule.category)
 }
 
 function severityLabel(s: number): string {
@@ -122,16 +132,6 @@ function severityLabel(s: number): string {
     }
 }
 
-function operatorLabel(o: number): string {
-    switch (o) {
-        case ComparisonOperator.GT: return '>'
-        case ComparisonOperator.LT: return '<'
-        case ComparisonOperator.GTE: return '>='
-        case ComparisonOperator.LTE: return '<='
-        default: return '>'
-    }
-}
-
 function targetTypeLabel(t: number): string {
     switch (t) {
         case NotificationTargetType.CHANNEL: return 'Channel'
@@ -139,12 +139,6 @@ function targetTypeLabel(t: number): string {
         case NotificationTargetType.EMAIL: return 'Email'
         default: return 'Unknown'
     }
-}
-
-function formatDuration(seconds: number): string {
-    if (seconds >= 3600) return `${Math.floor(seconds / 3600)}h`
-    if (seconds >= 60) return `${Math.floor(seconds / 60)}m`
-    return `${seconds}s`
 }
 
 function statusStr(s: number): string {
@@ -166,7 +160,7 @@ function AlertsPage() {
             <FeatureGateBanner
                 featureName="Alerts"
                 description="Alert evaluation and routing for production monitoring."
-                requiredTier="Pro"
+                requiredTier="Build"
                 upgradeUrl={gate.upgradeUrl}
                 isCE={gate.isCE}
             />
@@ -177,104 +171,295 @@ function AlertsPage() {
 }
 
 function AlertsPageContent() {
-    const { tab } = Route.useSearch()
+    const search = Route.useSearch()
+    const { tab } = search
     const navigate = Route.useNavigate()
     const { data: summary } = useAlertsSummary()
+    const { data: rules } = useAlertRules()
+    const { data: events } = useAlertEvents()
+    const { data: targets } = useNotificationTargets()
+    const seedBuiltin = useSeedBuiltinRules()
+    useRememberPage('alerts', search, MEMORY_KEYS)
+
+    const update = (patch: Partial<z.infer<typeof alertsSearchSchema>>) =>
+        navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true })
+
+    // Filters list the values the data has, with how many rows have each.
+    const categoryOptions = useMemo(() => {
+        const counts = new Map<string, number>()
+        for (const r of rules ?? []) counts.set(ruleCategory(r), (counts.get(ruleCategory(r)) ?? 0) + 1)
+        if (search.category && !counts.has(search.category)) counts.set(search.category, 0)
+        return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([value, count]) => ({ value, label: capitalize(value), count }))
+    }, [rules, search.category])
+    const statusOptions = useMemo(
+        () =>
+            EVENT_STATUSES.map(st => ({
+                value: st,
+                label: capitalize(st),
+                count: events?.filter(e => statusStr(e.status) === st).length ?? 0,
+            })),
+        [events],
+    )
+
+    const filters: FilterDimension[] =
+        tab === 'rules' && (rules?.length ?? 0) > 0
+            ? [{ key: 'category', label: 'Category', value: search.category, options: categoryOptions, onChange: (category) => update({ category }) }]
+            : tab === 'history' && (events?.length ?? 0) > 0
+              ? [{
+                    key: 'status',
+                    label: 'Status',
+                    value: search.status,
+                    options: statusOptions,
+                    onChange: (status) => update({ status: status as EventStatus | undefined }),
+                }]
+              : []
 
     return (
         <div className="flex flex-col h-full w-full">
-            <Tabs
-                value={tab}
-                onValueChange={(value) => navigate({ search: { tab: value as 'rules' | 'history' | 'targets' } })}
-                className="flex-1 flex flex-col overflow-hidden"
-            >
-                <div className="px-3 pt-2">
-                    <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                        <TabsTrigger className={TAB_TRIGGER_CLASS} value="rules">
-                            Rules
-                            {summary && summary.totalRules > 0 && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-main-700/50 text-brand-main-200">
-                                    {summary.totalRules}
-                                </span>
-                            )}
-                        </TabsTrigger>
-                        <TabsTrigger className={TAB_TRIGGER_CLASS} value="history">
-                            History
-                            {summary && summary.firingCount > 0 && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-danger-surface-strong text-danger">
-                                    {summary.firingCount}
-                                </span>
-                            )}
-                        </TabsTrigger>
-                        <TabsTrigger className={TAB_TRIGGER_CLASS} value="targets">Targets</TabsTrigger>
-                    </TabsList>
-                </div>
+            <PageToolbar>
+                <PageViews<AlertsTab>
+                    label="Alerts views"
+                    value={tab}
+                    onChange={(value) => update({ tab: value })}
+                    tabs={[
+                        { key: 'rules', label: 'Rules', count: summary?.totalRules ?? rules?.length },
+                        {
+                            key: 'history',
+                            label: 'History',
+                            // Only firing alerts are worth a number here.
+                            count: summary && summary.firingCount > 0 ? summary.firingCount : undefined,
+                            countTone: 'alert',
+                        },
+                        { key: 'targets', label: 'Targets', count: targets?.length },
+                    ]}
+                />
+                <span className="ml-auto" />
+                <FilterMenu dimensions={filters} />
+                {tab === 'rules' && (
+                    <OverflowMenu
+                        actions={[
+                            {
+                                key: 'seed',
+                                label: seedBuiltin.isPending ? 'Adding built-in rules...' : 'Add built-in rules',
+                                icon: <Zap />,
+                                disabled: seedBuiltin.isPending,
+                                onSelect: () => seedBuiltin.mutate(),
+                            },
+                        ]}
+                    />
+                )}
+            </PageToolbar>
+            <FilterChips dimensions={filters} className="shrink-0 px-4 py-1.5 es-rule-b" />
 
-                <div className="flex-1 overflow-hidden">
-                    <TabsContent value="rules" className="h-full overflow-hidden flex flex-col">
-                        <RulesTab />
-                    </TabsContent>
-                    <TabsContent value="history" className="h-full overflow-hidden flex flex-col">
-                        <HistoryTab />
-                    </TabsContent>
-                    <TabsContent value="targets" className="h-full overflow-hidden flex flex-col">
-                        <TargetsTab />
-                    </TabsContent>
-                </div>
-            </Tabs>
+            <div className="flex-1 overflow-hidden flex flex-col">
+                {tab === 'rules' && <RulesTab category={search.category} onClearCategory={() => update({ category: undefined })} />}
+                {tab === 'history' && <HistoryTab status={search.status} onClearStatus={() => update({ status: undefined })} />}
+                {tab === 'targets' && <TargetsTab />}
+            </div>
         </div>
+    )
+}
+
+// ─── Rows ────────────────────────────────────────────────────────────
+
+const plain = (text: string): Seg => ({ text })
+const strong = (text: string): Seg => ({ text, strong: true })
+
+/** The leading mark for a rule, by its category. */
+const CATEGORY_ICON: Record<string, string> = {
+    issues: 'lucide:bug',
+    cost: 'lucide:coins',
+    performance: 'lucide:gauge',
+    provider: 'lucide:server',
+    custom: 'lucide:sliders-horizontal',
+}
+
+const SEVERITY_TONE: Record<string, string> = {
+    critical: 'text-danger',
+    warning: 'text-warning',
+    info: 'text-info',
+}
+
+const OPERATOR_WORDS: Record<number, string> = {
+    [ComparisonOperator.GT]: 'is above',
+    [ComparisonOperator.LT]: 'is below',
+    [ComparisonOperator.GTE]: 'is at or above',
+    [ComparisonOperator.LTE]: 'is at or below',
+}
+
+/** "5 min", "1 hour", "2 days"; whole units only, as rule windows are. */
+function durationWords(seconds: number): string {
+    const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+    if (seconds % 86400 === 0) return unit(seconds / 86400, 'day')
+    if (seconds % 3600 === 0) return unit(seconds / 3600, 'hour')
+    if (seconds % 60 === 0) return `${seconds / 60} min`
+    return `${seconds} s`
+}
+
+/** A rule written out: what it watches and when it fires. */
+function ruleSentence(rule: AlertRule): Seg[] {
+    switch (rule.metric) {
+        case 'issue.new':
+            return [plain('Alert when a '), strong('new issue'), plain(' appears')]
+        case 'issue.regressed':
+            return [plain('Alert when a '), strong('resolved issue'), plain(' comes back')]
+        case 'issue.spike': {
+            const seconds = rule.durationSeconds || DEFAULT_SPIKE_WINDOW
+            const window = durationWords(seconds)
+            return [
+                plain('Alert when an issue reaches '),
+                strong(`${rule.threshold || DEFAULT_SPIKE_THRESHOLD} events in ${window}`),
+                plain(`, 3× the ${seconds === 3600 ? 'hour' : window} before`),
+            ]
+        }
+    }
+    const segs = [
+        plain('Alert when '),
+        strong(rule.metric),
+        plain(` ${OPERATOR_WORDS[rule.operator] ?? 'is above'} `),
+        strong(String(rule.threshold)),
+    ]
+    if (rule.durationSeconds > 0) segs.push(plain(' over '), strong(durationWords(rule.durationSeconds)))
+    return segs
+}
+
+/** Meta parts joined with a quiet dot. */
+function Meta({ parts, className }: { parts: ReactNode[]; className?: string }) {
+    const shown = parts.filter(p => p !== null && p !== undefined && p !== false && p !== '')
+    return (
+        <p className={cn('mt-0.5 text-xs', MUTED_TEXT_CLASS, className)}>
+            {shown.map((p, i) => (
+                <Fragment key={i}>
+                    {i > 0 && <span aria-hidden> · </span>}
+                    {p}
+                </Fragment>
+            ))}
+        </p>
+    )
+}
+
+function RowMenu({
+    label,
+    children,
+    onCloseAutoFocus,
+}: {
+    label: string
+    children: ReactNode
+    onCloseAutoFocus?: (e: Event) => void
+}) {
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <button type="button" aria-label={label} className={ROW_MENU_TRIGGER}>
+                    <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
+                </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={6} className="min-w-44 p-1" onCloseAutoFocus={onCloseAutoFocus}>
+                {children}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    )
+}
+
+function RowMenuItem({ icon, label, onSelect, danger }: { icon: string; label: string; onSelect: () => void; danger?: boolean }) {
+    return (
+        <DropdownMenuItem onSelect={onSelect} className={cn('gap-2 text-[13px]', danger && 'text-danger focus:text-danger')}>
+            <Iconify.Icon icon={icon} className="size-3.5" />
+            {label}
+        </DropdownMenuItem>
+    )
+}
+
+/**
+ * Admin lists run the full width of the frame, flush, with their rows in
+ * line with the toolbar above; no card around them.
+ */
+const LIST_CLASS = cn(ROW_DIVIDER, 'border-y border-brand-main-600/60')
+
+/** A group's title band: the title, its count and an info tip. */
+function GroupHead({ title, count, info }: { title: string; count: number; info?: string }) {
+    return (
+        <div className="flex items-center gap-1.5 px-4 pt-5 pb-2">
+            <h2 className="text-[13px] font-medium text-brand-main-50">{title}</h2>
+            {info && <InfoTip label={`About ${title.toLowerCase()}`}>{info}</InfoTip>}
+            <span className={cn('ml-0.5 font-mono text-xs', MUTED_TEXT_CLASS)}>{count}</span>
+        </div>
+    )
+}
+
+/** An empty list, in the list's place. */
+function EmptyCard({ icon, title, children, action }: { icon: string; title: string; children?: ReactNode; action?: ReactNode }) {
+    return (
+        <div className="grid justify-items-center px-6 py-16 text-center">
+            <RuleIcon icon={icon} className="mb-3 size-9 rounded-lg" />
+            <p className="text-sm font-medium text-brand-main-50">{title}</p>
+            {children && <p className="mt-1 max-w-lg text-balance text-sm text-brand-main-200">{children}</p>}
+            {action && <div className="mt-4">{action}</div>}
+        </div>
+    )
+}
+
+/** The scrolling body every tab sits in. */
+function TabBody({ children }: { children: ReactNode }) {
+    return (
+        <div className="flex-1 min-h-0 overflow-y-auto scrollbar-macos">{children}</div>
+    )
+}
+
+function LoadError({ error }: { error: unknown }) {
+    return (
+        <FeatureGatedError
+            error={error}
+            featureKey={FeatureKey.ALERTS}
+            featureName="Alerts"
+            description="Alert evaluation and routing for production monitoring."
+        />
     )
 }
 
 // ─── Rules Tab ───────────────────────────────────────────────────────
 
-function RulesTab() {
-    const [categoryFilter, setCategoryFilter] = useState<string>('all')
+function RulesTab({ category, onClearCategory }: { category: string | undefined; onClearCategory: () => void }) {
     const [editRule, setEditRule] = useState<AlertRule | null>(null)
-    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
-    const [deleteConfirmName, setDeleteConfirmName] = useState('')
-    const { data: rules, isLoading, error, refetch } = useAlertRules()
+    const [targetsRule, setTargetsRule] = useState<AlertRule | null>(null)
+    const [deleting, setDeleting] = useState<AlertRule | null>(null)
+    const [addingTarget, setAddingTarget] = useState(false)
+    const { data: rules, isLoading, error } = useAlertRules()
     const updateRule = useUpdateAlertRule()
     const deleteRuleMutation = useDeleteAlertRule()
     const seedBuiltin = useSeedBuiltinRules()
     const { data: events } = useAlertEvents()
+    const { data: targets } = useNotificationTargets()
 
     const firingRuleIds = useMemo(() => new Set(
         events?.filter(e => e.status === 1 || e.status === 2).map(e => e.alertRuleId) ?? []
     ), [events])
 
-    const filteredRules = useMemo(() => {
-        if (!rules) return []
-        if (categoryFilter === 'all') return rules
-        return rules.filter(r => categoryLabel(r.category) === categoryFilter)
-    }, [rules, categoryFilter])
+    const shown = useMemo(() => {
+        const all = rules ?? []
+        return category ? all.filter(r => ruleCategory(r) === category) : all
+    }, [rules, category])
+    const issueRules = useMemo(() => sortIssueRules(shown), [shown])
+    const metricRules = useMemo(() => shown.filter(r => !isIssueRule(r)), [shown])
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-                <Loader loaderText="Loading alert rules..." />
-            </div>
+            <TabBody>
+                {/* The first group's head, so the list does not move when it loads. */}
+                <div className="flex h-[48px] items-end px-4 pb-3" aria-hidden>
+                    <SkelLine className="w-16" />
+                </div>
+                <SkelRows count={6} label="Loading alert rules" lead="tile" lines={2} trail="icon" flush className="border-y border-brand-main-600/60" />
+            </TabBody>
         )
     }
+    if (error) return <LoadError error={error} />
 
-    if (error) {
-        return (
-            <FeatureGatedError
-                error={error}
-                featureKey={FeatureKey.ALERTS}
-                featureName="Alerts"
-                description="Alert evaluation and routing for production monitoring."
-            />
-        )
-    }
-
-    const handleDelete = async (id: string) => {
+    const handleDelete = async (rule: AlertRule) => {
         try {
-            await deleteRuleMutation.mutateAsync(id)
-            setDeleteConfirmId(null)
-            setDeleteConfirmName('')
-            toast.success('Alert rule deleted successfully')
-            refetch()
+            await deleteRuleMutation.mutateAsync(rule.id)
+            setDeleting(null)
+            toast.success('Alert rule deleted')
         } catch {
             toast.error('Failed to delete alert rule')
         }
@@ -283,169 +468,82 @@ function RulesTab() {
     const handleToggleEnabled = async (rule: AlertRule) => {
         try {
             await updateRule.mutateAsync({ id: rule.id, enabled: !rule.enabled })
-            toast.success(`Alert rule ${rule.enabled ? 'disabled' : 'enabled'} successfully`)
-            refetch()
-        } catch {
+            toast.success(`${rule.name} ${rule.enabled ? 'off' : 'on'}`)
+        } catch (error) {
+            if (showAlertPlanError(error, 'rule')) return
             toast.error('Failed to update alert rule')
         }
     }
 
-    const columns: ColumnConfig<AlertRule>[] = [
-        {
-            id: 'name',
-            header: 'Name',
-            width: 280,
-            minWidth: 160,
-            render: (rule) => (
-                <div className="flex min-w-0 items-center gap-2">
-                    {firingRuleIds.has(rule.id) && (
-                        <BellRing className="h-3.5 w-3.5 shrink-0 text-danger animate-pulse" />
-                    )}
-                    <span className="truncate font-medium text-brand-secondary-100 text-xs">
-                        {rule.name}
-                    </span>
-                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${severityBadge(rule.severity)}`}>
-                        {severityLabel(rule.severity)}
-                    </span>
-                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${categoryBadge(rule.category)}`}>
-                        {categoryLabel(rule.category)}
-                    </span>
-                </div>
-            ),
-        },
-        {
-            id: 'condition',
-            header: 'Condition',
-            width: 220,
-            minWidth: 140,
-            render: (rule) => (
-                <span className="text-xs text-brand-main-100 font-mono">
-                    {rule.metric} {operatorLabel(rule.operator)} {rule.threshold}
-                </span>
-            ),
-        },
-        {
-            id: 'window',
-            header: 'Window',
-            width: 80,
-            minWidth: 60,
-            render: (rule) => (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-main-700/50 text-brand-main-200">
-                    {formatDuration(rule.durationSeconds)}
-                </span>
-            ),
-        },
-        {
-            id: 'description',
-            header: 'Description',
-            width: 200,
-            minWidth: 100,
-            render: (rule) => (
-                <span className="truncate text-xs text-brand-main-100">{rule.description || '-'}</span>
-            ),
-        },
-        {
-            id: 'enabled',
-            header: 'Enabled',
-            width: 80,
-            minWidth: 80,
-            render: (rule) => (
-                <div data-row-actions>
-                    <Switch
-                        checked={rule.enabled}
-                        onCheckedChange={() => handleToggleEnabled(rule)}
-                        disabled={updateRule.isPending}
-                    />
-                </div>
-            ),
-        },
-        {
-            id: 'actions',
-            header: '',
-            width: 100,
-            minWidth: 100,
-            maxWidth: 100,
-            resizable: false,
-            render: (rule) => (
-                <div className="flex items-center gap-2 justify-center" data-row-actions>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-info-surface-strong hover:text-info transition-colors text-brand-main-200"
-                        onClick={() => setEditRule(rule)}
-                        title="Edit rule"
-                    >
-                        <Pencil size={14} />
-                    </button>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors"
-                        onClick={() => {
-                            setDeleteConfirmId(rule.id)
-                            setDeleteConfirmName(rule.name)
-                        }}
-                        title="Delete rule"
-                    >
-                        <Trash2 size={14} />
-                    </button>
-                </div>
-            ),
-        },
-    ]
+    const seedButton = (
+        <Button variant="outline" size="sm" onClick={() => seedBuiltin.mutate()} disabled={seedBuiltin.isPending}>
+            <Zap className="size-3.5" />
+            {seedBuiltin.isPending ? 'Adding built-in rules...' : 'Add built-in rules'}
+        </Button>
+    )
+    const noTargets = targets !== undefined && targets.length === 0 && (rules?.length ?? 0) > 0
+    const row = (rule: AlertRule) => (
+        <RuleRow
+            key={rule.id}
+            rule={rule}
+            firing={firingRuleIds.has(rule.id)}
+            busy={updateRule.isPending}
+            onToggle={() => handleToggleEnabled(rule)}
+            onEdit={() => setEditRule(rule)}
+            onEditTargets={() => setTargetsRule(rule)}
+            onDelete={() => setDeleting(rule)}
+        />
+    )
 
     return (
-        <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
-            {/* Filter bar */}
-            <div className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 border-b border-brand-main-800/40 bg-brand-main-900/20">
-                <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Category</span>
-                    <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                        <SelectTrigger className="h-8 w-[150px] bg-brand-main-900/60 border-brand-main-700 text-xs text-zinc-200 light:text-zinc-800">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
-                            <SelectItem value="all">All categories</SelectItem>
-                            <SelectItem value="performance">Performance</SelectItem>
-                            <SelectItem value="cost">Cost</SelectItem>
-                            <SelectItem value="provider">Provider</SelectItem>
-                            <SelectItem value="custom">Custom</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </div>
-                <div className="flex items-center gap-2">
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 text-xs border-brand-main-700 text-zinc-200 light:text-zinc-800 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-800"
-                        onClick={() => seedBuiltin.mutate()}
-                        disabled={seedBuiltin.isPending}
-                    >
-                        <Zap className="w-3.5 h-3.5 mr-1" />
-                        {seedBuiltin.isPending ? 'Seeding...' : 'Seed Built-in Rules'}
-                    </Button>
-                </div>
-            </div>
+        <TabBody>
+            {noTargets && (
+                <p className="flex flex-wrap items-center gap-x-2 px-4 py-2 text-xs text-warning bg-warning-surface es-rule-b">
+                    No targets yet, so no rule sends a notification.
+                    <button type="button" onClick={() => setAddingTarget(true)} className="font-medium underline-offset-2 hover:underline">
+                        Add a target
+                    </button>
+                </p>
+            )}
 
-            <ResponsiveTable
-                columns={columns}
-                data={filteredRules}
-                enableResizing={true}
-                minTableWidth="100%"
-                emptyMessage={!rules?.length ? (
-                    <div className="flex flex-col items-center justify-center">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="solar:bell-linear" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No alert rules found</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Click "Seed Built-in Rules" to get started with pre-configured alert rules.
-                        </p>
-                    </div>
-                ) : 'No rules match this category.'}
-                rowKey={(rule) => rule.id}
-            />
+            {!rules?.length ? (
+                <EmptyCard icon="lucide:bell" title="No alert rules yet" action={seedButton}>
+                    Start from the built-in rules for error rate, latency and cost, or create your own.
+                </EmptyCard>
+            ) : !shown.length ? (
+                <EmptyCard
+                    icon="lucide:filter"
+                    title="No rules in this category"
+                    action={<Button variant="outline" size="sm" onClick={onClearCategory}>Show all rules</Button>}
+                />
+            ) : (
+                <>
+                    {issueRules.length > 0 && (
+                        <section>
+                            <GroupHead
+                                title="Issues"
+                                count={issueRules.length}
+                                info="Built in. Ignored and snoozed issues never notify, and each notification is added to the issue's timeline."
+                            />
+                            <ul className={LIST_CLASS}>{issueRules.map(row)}</ul>
+                        </section>
+                    )}
+                    {metricRules.length > 0 && (
+                        <section>
+                            <GroupHead title="Metrics" count={metricRules.length} />
+                            <ul className={LIST_CLASS}>{metricRules.map(row)}</ul>
+                        </section>
+                    )}
+                    {!category && metricRules.length === 0 && (
+                        <section>
+                            <GroupHead title="Metrics" count={0} />
+                            <EmptyCard icon="lucide:gauge" title="No metric rules yet" action={seedButton}>
+                                Start from the built-in rules for error rate, latency and cost, or create your own.
+                            </EmptyCard>
+                        </section>
+                    )}
+                </>
+            )}
 
             <AlertRuleSheet
                 mode="edit"
@@ -453,22 +551,23 @@ function RulesTab() {
                 open={editRule !== null}
                 onOpenChange={(open) => { if (!open) setEditRule(null) }}
             />
+            <IssueTargetsDialog rule={targetsRule} onOpenChange={(open) => { if (!open) setTargetsRule(null) }} />
+            <NotificationTargetSheet mode="create" open={addingTarget} onOpenChange={setAddingTarget} />
 
-            {/* Delete confirmation dialog */}
-            <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
+            <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
                 <DialogContent className="w-[500px]">
-                    <DialogTitle>Delete Alert Rule</DialogTitle>
+                    <DialogTitle>Delete alert rule</DialogTitle>
                     <DialogDescription className="text-brand-main-100">
-                        Are you sure you want to delete <strong className="text-brand-main-100">{deleteConfirmName}</strong>? This will also remove all associated alert events.
+                        Delete <strong className="text-brand-main-50">{deleting?.name}</strong>? Its alert history goes with it.
                     </DialogDescription>
                     <div className="flex justify-end gap-3 mt-4">
-                        <Button variant="outline" onClick={() => setDeleteConfirmId(null)} disabled={deleteRuleMutation.isPending}>
+                        <Button variant="outline" onClick={() => setDeleting(null)} disabled={deleteRuleMutation.isPending}>
                             Cancel
                         </Button>
                         <Button
                             variant="destructive"
                             className="bg-destructive/60 text-brand-main-100 hover:bg-destructive/90"
-                            onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
+                            onClick={() => deleting && handleDelete(deleting)}
                             disabled={deleteRuleMutation.isPending}
                         >
                             {deleteRuleMutation.isPending ? 'Deleting...' : 'Delete'}
@@ -476,268 +575,262 @@ function RulesTab() {
                     </div>
                 </DialogContent>
             </Dialog>
+        </TabBody>
+    )
+}
+
+function RuleRow({
+    rule,
+    firing,
+    busy,
+    onToggle,
+    onEdit,
+    onEditTargets,
+    onDelete,
+}: {
+    rule: AlertRule
+    firing: boolean
+    busy: boolean
+    onToggle: () => void
+    onEdit: () => void
+    onEditTargets: () => void
+    onDelete: () => void
+}) {
+    const [thresholdOpen, setThresholdOpen] = useState(false)
+    // The threshold popover opens once the menu has closed; opened from the
+    // menu item itself, the menu handing focus back would dismiss it.
+    const openThreshold = useRef(false)
+    const issue = isIssueRule(rule)
+    const category = ruleCategory(rule)
+    const severity = severityLabel(rule.severity)
+    const description = issue ? issueRuleSummary(rule.metric) : rule.description
+    const trailing = (
+        <div className="flex shrink-0 items-center gap-2">
+            <Switch checked={rule.enabled} aria-label="Rule enabled" disabled={busy} onCheckedChange={onToggle} />
+            <RowMenu
+                label="Rule actions"
+                onCloseAutoFocus={(e) => {
+                    if (!openThreshold.current) return
+                    openThreshold.current = false
+                    e.preventDefault()
+                    setThresholdOpen(true)
+                }}
+            >
+                {issue ? (
+                    <>
+                        {rule.metric === 'issue.spike' && (
+                            <RowMenuItem icon="lucide:sliders-horizontal" label="Edit threshold" onSelect={() => { openThreshold.current = true }} />
+                        )}
+                        <RowMenuItem icon="lucide:send" label="Edit targets" onSelect={onEditTargets} />
+                    </>
+                ) : (
+                    <>
+                        <RowMenuItem icon="lucide:pencil" label="Edit" onSelect={onEdit} />
+                        <RowMenuItem icon="lucide:trash-2" label="Delete" onSelect={onDelete} danger />
+                    </>
+                )}
+            </RowMenu>
         </div>
+    )
+    return (
+        <li className="flex items-center gap-3 px-4 py-3">
+            <RuleIcon icon={CATEGORY_ICON[category] ?? 'lucide:bell'} className={cn(firing && 'text-danger')} />
+            <div className="min-w-0 flex-1">
+                <p className="text-sm">
+                    <Sentence segs={ruleSentence(rule)} />
+                </p>
+                <Meta
+                    parts={[
+                        firing && <span className="text-danger">Firing</span>,
+                        // The issue sentences already say what the rule is, and
+                        // their group head already says "Issues".
+                        !issue && <span className="text-brand-main-200">{rule.name}</span>,
+                        <span className={SEVERITY_TONE[severity]}>{severity}</span>,
+                        !issue && category,
+                        description,
+                    ]}
+                />
+            </div>
+            {rule.metric === 'issue.spike' ? (
+                <SpikeThresholdPopover rule={rule} open={thresholdOpen} onOpenChange={setThresholdOpen}>
+                    {trailing}
+                </SpikeThresholdPopover>
+            ) : (
+                trailing
+            )}
+        </li>
     )
 }
 
 // ─── History Tab ─────────────────────────────────────────────────────
 
-const STATUS_INDICATOR: Record<string, string> = {
-    firing: 'bg-danger-solid shadow-danger-solid/40 shadow-[0_0_6px]',
-    acknowledged: 'bg-warning-solid shadow-warning-solid/40 shadow-[0_0_6px]',
-    resolved: 'bg-success-solid/60',
+const SEVERITY_ICON: Record<string, string> = {
+    critical: 'lucide:siren',
+    warning: 'lucide:bell-ring',
+    info: 'lucide:bell',
 }
 
-const SEVERITY_ICON_COLOR: Record<string, string> = {
-    critical: 'text-danger',
-    warning: 'text-warning',
-    info: 'text-info',
-}
-
-function HistoryTab() {
+function HistoryTab({ status, onClearStatus }: { status: EventStatus | undefined; onClearStatus: () => void }) {
     const { data: events, isLoading, error } = useAlertEvents()
     const acknowledgeAlert = useAcknowledgeAlert()
     const resolveAlert = useResolveAlert()
-    const [statusFilter, setStatusFilter] = useState<string>('all')
 
     const filteredEvents = useMemo(() => {
         if (!events) return []
-        if (statusFilter === 'all') return events
-        return events.filter(e => statusStr(e.status) === statusFilter)
-    }, [events, statusFilter])
+        if (!status) return events
+        return events.filter(e => statusStr(e.status) === status)
+    }, [events, status])
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-                <Loader loaderText="Loading alert events..." />
-            </div>
+            <TabBody>
+                <SkelRows count={6} label="Loading alert history" lead="tile" lines={2} trail="icon" flush className="es-rule-b" />
+            </TabBody>
         )
     }
-
-    if (error) {
-        return (
-            <FeatureGatedError
-                error={error}
-                featureKey={FeatureKey.ALERTS}
-                featureName="Alerts"
-                description="Alert evaluation and routing for production monitoring."
-            />
-        )
-    }
-
-    const firingCount = events?.filter(e => statusStr(e.status) === 'firing').length ?? 0
-    const ackCount = events?.filter(e => statusStr(e.status) === 'acknowledged').length ?? 0
+    if (error) return <LoadError error={error} />
 
     return (
-        <TooltipProvider>
-            <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
-                {/* Filter bar */}
-                <div className="shrink-0 flex items-center gap-3 px-3 py-2 border-b border-brand-main-800/40 bg-brand-main-900/20">
-                    <span className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Status</span>
-                    <Select value={statusFilter} onValueChange={setStatusFilter}>
-                        <SelectTrigger className="h-8 w-[160px] bg-brand-main-900/60 border-brand-main-700 text-xs text-zinc-200 light:text-zinc-800">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
-                            <SelectItem value="all">All events</SelectItem>
-                            <SelectItem value="firing">Firing{firingCount > 0 ? ` (${firingCount})` : ''}</SelectItem>
-                            <SelectItem value="acknowledged">Acknowledged{ackCount > 0 ? ` (${ackCount})` : ''}</SelectItem>
-                            <SelectItem value="resolved">Resolved</SelectItem>
-                        </SelectContent>
-                    </Select>
-                    <span className="text-[11px] text-white/30 light:text-black/30 ml-auto">
-                        {filteredEvents.length} event{filteredEvents.length !== 1 ? 's' : ''}
-                    </span>
-                </div>
-
-                {/* Log feed */}
-                <div className="flex-1 overflow-y-auto scrollbar-macos">
-                    {!filteredEvents.length ? (
-                        <div className="flex-1 flex items-center justify-center text-white/50 light:text-black/50 py-20">
-                            {events?.length ? 'No events match this filter.' : 'No alert events yet. When alerts fire, they will appear here.'}
-                        </div>
-                    ) : (
-                        <div className="divide-y divide-brand-main-800/30">
-                            {filteredEvents.map(event => (
-                                <HistoryLogRow
-                                    key={event.id}
-                                    event={event}
-                                    onAcknowledge={() => acknowledgeAlert.mutate(event.id)}
-                                    onResolve={() => resolveAlert.mutate(event.id)}
-                                />
-                            ))}
-                        </div>
-                    )}
-                </div>
-            </div>
-        </TooltipProvider>
+        <TabBody>
+            {!events?.length ? (
+                <EmptyCard icon="lucide:bell" title="No alerts have fired yet">
+                    When a rule fires, it shows here with its value and what was done about it.
+                </EmptyCard>
+            ) : !filteredEvents.length ? (
+                <EmptyCard
+                    icon="lucide:filter"
+                    title={`No ${status} alerts`}
+                    action={<Button variant="outline" size="sm" onClick={onClearStatus}>Show all alerts</Button>}
+                />
+            ) : (
+                <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
+                    {filteredEvents.map(event => (
+                        <HistoryRow
+                            key={event.id}
+                            event={event}
+                            onAcknowledge={() => acknowledgeAlert.mutate(event.id)}
+                            onResolve={() => resolveAlert.mutate(event.id)}
+                        />
+                    ))}
+                </ul>
+            )}
+        </TabBody>
     )
 }
 
-function HistoryLogRow({ event, onAcknowledge, onResolve }: {
+function HistoryRow({ event, onAcknowledge, onResolve }: {
     event: AlertEvent
     onAcknowledge: () => void
     onResolve: () => void
 }) {
     const status = statusStr(event.status)
     const severity = severityLabel(event.severity)
+    // Issue alerts are one-shot notifications, stored resolved: they read as
+    // sent, with the issue they are about.
+    const summary = event.subject.startsWith('issue_summary:')
+    const issueHeadline = summary ? 'Burst summary' : event.issueFingerprint ? issueEventHeadline(event.subject) : ''
+    const sentence: Seg[] = issueHeadline
+        ? event.issueFingerprint
+            ? [strong(event.alertRuleName || issueHeadline), plain(' sent for issue '), strong(event.issueFingerprint.slice(0, 8)), plain(` at ${issueEventCount(event.metricValue)}`)]
+            : [strong(issueHeadline), plain(': '), strong(`${event.metricValue} more ${event.metricValue === 1 ? 'issue' : 'issues'}`)]
+        : [strong(event.alertRuleName || 'Unknown rule'), plain(' fired at '), strong(formatValue(event.metricValue)), plain(` (threshold ${formatValue(event.threshold)})`)]
+    const state = issueHeadline
+        ? event.notificationCount > 0 ? 'sent' : 'not sent'
+        : status === 'firing'
+            ? <span className="text-danger">firing</span>
+            : status === 'acknowledged'
+                ? `acknowledged${event.acknowledgedAt ? ` ${formatTimestamp(event.acknowledgedAt)}` : ''}`
+                : `resolved${event.resolvedAt ? ` ${formatTimestamp(event.resolvedAt)}` : ''}`
+    const canAct = !issueHeadline && (status === 'firing' || status === 'acknowledged')
 
     return (
-        <div className="group flex items-start gap-3 px-4 py-2.5 hover:bg-brand-main-800/20 transition-colors">
-            {/* Status dot + timestamp gutter */}
-            <div className="shrink-0 flex flex-col items-center gap-1 pt-0.5 w-[130px]">
-                <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_INDICATOR[status] ?? STATUS_INDICATOR.resolved}`} />
-                    <span className="text-[11px] text-white/40 light:text-black/40 font-mono tabular-nums">
-                        {formatTimestamp(event.firedAt)}
-                    </span>
-                </div>
+        <li className="flex items-center gap-3 px-4 py-3">
+            <RuleIcon icon={SEVERITY_ICON[severity] ?? 'lucide:bell'} className={SEVERITY_TONE[severity]} />
+            <div className="min-w-0 flex-1">
+                <p className="text-sm">
+                    <Sentence segs={sentence} />
+                </p>
+                <Meta
+                    parts={[
+                        <span className="tabular-nums">{formatTimestamp(event.firedAt)}</span>,
+                        state,
+                        event.notificationCount > 1 && `notified ${event.notificationCount}×`,
+                    ]}
+                />
             </div>
-
-            {/* Main content */}
-            <div className="flex-1 min-w-0 flex flex-col gap-1">
-                {/* Rule name + badges */}
-                <div className="flex items-center gap-2 flex-wrap">
-                    <span className={`${SEVERITY_ICON_COLOR[severity] ?? 'text-white/50 light:text-black/50'}`}>
-                        {severity === 'critical' ? <BellRing size={13} /> : severity === 'warning' ? <BellRing size={13} /> : <Clock size={13} />}
-                    </span>
-                    <span className="text-sm font-medium text-white light:text-brand-main-50 truncate">
-                        {event.alertRuleName || 'Unknown Rule'}
-                    </span>
-                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${statusBadge(status)}`}>
-                        {status}
-                    </span>
-                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${severityBadge(event.severity)}`}>
-                        {severity}
-                    </span>
-                </div>
-
-                {/* Metric line */}
-                <div className="flex items-center gap-1.5 text-[11px] text-white/40 light:text-black/40 font-mono">
-                    <span className="text-white/60 light:text-black/60">{event.metricValue.toFixed(2)}</span>
-                    <ArrowRight size={10} className="text-white/25 light:text-black/25" />
-                    <span>threshold {event.threshold.toFixed(2)}</span>
-                    {event.notificationCount > 1 && (
-                        <span className="ml-2 px-1.5 py-0.5 rounded bg-brand-main-700/50 text-brand-main-200 text-[10px] font-medium">
-                            {event.notificationCount}x notified
-                        </span>
+            {(canAct || event.issueFingerprint) && (
+                <RowMenu label="Alert actions">
+                    {status === 'firing' && !issueHeadline && (
+                        <RowMenuItem icon="lucide:eye" label="Acknowledge" onSelect={onAcknowledge} />
                     )}
-                </div>
-            </div>
-
-            {/* Actions */}
-            <div className="shrink-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                {status === 'firing' && (
-                    <>
-                        <Tooltip
-                            side="bottom"
-                            delayDuration={200}
-                            contentClassName="rounded bg-brand-main-600 border-brand-main-500 px-2 py-1 text-xs text-white light:text-brand-main-50"
-                            content="Acknowledge — silence re-notifications"
-                        >
-                            <button
-                                type="button"
-                                className="p-1.5 rounded hover:bg-warning-surface-strong hover:text-warning transition-colors text-brand-main-300"
-                                onClick={onAcknowledge}
-                            >
-                                <Eye size={14} />
-                            </button>
-                        </Tooltip>
-                        <Tooltip
-                            side="bottom"
-                            delayDuration={200}
-                            contentClassName="rounded bg-brand-main-600 border-brand-main-500 px-2 py-1 text-xs text-white light:text-brand-main-50"
-                            content="Resolve — mark as no longer firing"
-                        >
-                            <button
-                                type="button"
-                                className="p-1.5 rounded hover:bg-success-surface-strong hover:text-success transition-colors text-brand-main-300"
-                                onClick={onResolve}
-                            >
-                                <CheckCircle size={14} />
-                            </button>
-                        </Tooltip>
-                    </>
-                )}
-                {status === 'acknowledged' && (
-                    <Tooltip
-                        side="bottom"
-                        delayDuration={200}
-                        contentClassName="rounded bg-brand-main-600 border-brand-main-500 px-2 py-1 text-xs text-white light:text-brand-main-50"
-                        content="Resolve — mark as no longer firing"
-                    >
-                        <button
-                            type="button"
-                            className="p-1.5 rounded hover:bg-success-surface-strong hover:text-success transition-colors text-brand-main-300"
-                            onClick={onResolve}
-                        >
-                            <CheckCircle size={14} />
-                        </button>
-                    </Tooltip>
-                )}
-                {status === 'resolved' && (
-                    <span className="text-[10px] text-white/25 light:text-black/25 pr-1">resolved</span>
-                )}
-            </div>
-        </div>
+                    {canAct && <RowMenuItem icon="lucide:circle-check" label="Resolve" onSelect={onResolve} />}
+                    {event.issueFingerprint && (
+                        <DropdownMenuItem asChild className="gap-2 text-[13px]">
+                            <Link to={issuePath(event.issueFingerprint)}>
+                                <Iconify.Icon icon="lucide:arrow-right" className="size-3.5" />
+                                Open issue
+                            </Link>
+                        </DropdownMenuItem>
+                    )}
+                </RowMenu>
+            )}
+        </li>
     )
+}
+
+function formatValue(n: number): string {
+    return Number.isInteger(n) ? String(n) : n.toFixed(2)
 }
 
 // ─── Targets Tab ─────────────────────────────────────────────────────
 
+const TYPE_ICON: Record<number, string> = {
+    [NotificationTargetType.CHANNEL]: 'lucide:message-square',
+    [NotificationTargetType.WEBHOOK]: 'lucide:globe',
+    [NotificationTargetType.EMAIL]: 'lucide:mail',
+}
+
+function webhookHost(url: string): string {
+    try {
+        return new URL(url).host
+    } catch {
+        return 'a webhook'
+    }
+}
+
 function TargetsTab() {
     const [editTarget, setEditTarget] = useState<NotificationTarget | null>(null)
-    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
-    const [deleteConfirmName, setDeleteConfirmName] = useState('')
-    const { data: targets, isLoading, error, refetch } = useNotificationTargets()
+    const [deleting, setDeleting] = useState<NotificationTarget | null>(null)
+    const [creating, setCreating] = useState(false)
+    const { data: targets, isLoading, error } = useNotificationTargets()
     const { data: channels } = useChannels()
     const updateTarget = useUpdateNotificationTarget()
     const deleteTargetMutation = useDeleteNotificationTarget()
     const testTarget = useTestNotificationTarget()
 
-    // Map channel config ID → platform number for icon lookup
-    const channelPlatformMap = useMemo(() => {
-        const map = new Map<string, number>()
-        channels?.forEach(ch => { if (ch.platform) map.set(ch.id, ch.platform) })
-        return map
-    }, [channels])
-
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-                <Loader loaderText="Loading notification targets..." />
-            </div>
+            <TabBody>
+                <SkelRows count={3} label="Loading notification targets" lead="tile" lines={2} trail="icon" flush className="es-rule-b" />
+            </TabBody>
         )
     }
-
-    if (error) {
-        return (
-            <FeatureGatedError
-                error={error}
-                featureKey={FeatureKey.ALERTS}
-                featureName="Alerts"
-                description="Alert evaluation and routing for production monitoring."
-            />
-        )
-    }
+    if (error) return <LoadError error={error} />
 
     const handleToggleEnabled = async (target: NotificationTarget) => {
         try {
             await updateTarget.mutateAsync({ id: target.id, enabled: !target.enabled })
-            toast.success(`Target ${target.enabled ? 'disabled' : 'enabled'} successfully`)
-            refetch()
+            toast.success(`${target.name} ${target.enabled ? 'off' : 'on'}`)
         } catch {
             toast.error('Failed to update notification target')
         }
     }
 
-    const handleDelete = async (id: string) => {
+    const handleDelete = async (target: NotificationTarget) => {
         try {
-            await deleteTargetMutation.mutateAsync(id)
-            setDeleteConfirmId(null)
-            setDeleteConfirmName('')
-            toast.success('Notification target deleted successfully')
-            refetch()
+            await deleteTargetMutation.mutateAsync(target.id)
+            setDeleting(null)
+            toast.success('Notification target deleted')
         } catch {
             toast.error('Failed to delete notification target')
         }
@@ -746,172 +839,70 @@ function TargetsTab() {
     const handleTest = async (id: string) => {
         try {
             const result = await testTarget.mutateAsync(id)
-            if (result.success) {
-                toast.success('Test notification sent successfully')
-            } else {
-                toast.error(`Test failed: ${result.message}`)
-            }
+            if (result.success) toast.success('Test notification sent')
+            else toast.error(`Test failed: ${result.message}`)
         } catch {
             toast.error('Failed to send test notification')
         }
     }
 
-    const columns: ColumnConfig<NotificationTarget>[] = [
-        {
-            id: 'name',
-            header: 'Name',
-            width: 220,
-            minWidth: 140,
-            render: (target) => {
-                const platform = target.channelConfigId ? channelPlatformMap.get(target.channelConfigId) : undefined
-                const plat = platform ? PLATFORM_ICONS[platform] : undefined
-
-                return (
-                    <div className="flex min-w-0 items-center gap-2">
-                        {/* Platform / type icon */}
-                        {plat ? (
-                            <Iconify.Icon icon={plat.icon} className="h-4 w-4 shrink-0 text-white/60 light:text-black/60" />
-                        ) : target.targetType === NotificationTargetType.WEBHOOK ? (
-                            <Globe className="h-4 w-4 shrink-0 text-warning/70" />
-                        ) : target.targetType === NotificationTargetType.EMAIL ? (
-                            <Mail className="h-4 w-4 shrink-0 text-info/70" />
-                        ) : null}
-                        <span className="truncate font-medium text-brand-secondary-100 text-xs">
-                            {target.name}
-                        </span>
-                        {plat && (
-                            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-success-surface-strong text-success">
-                                {plat.label}
-                            </span>
-                        )}
-                        {!plat && (
-                            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${target.targetType === NotificationTargetType.CHANNEL
-                                ? 'bg-success-surface-strong text-success'
-                                : target.targetType === NotificationTargetType.WEBHOOK
-                                    ? 'bg-warning-surface-strong text-warning'
-                                    : 'bg-info-surface-strong text-info'
-                                }`}>
-                                {targetTypeLabel(target.targetType)}
-                            </span>
-                        )}
-                    </div>
-                )
-            },
-        },
-        {
-            id: 'minSeverity',
-            header: 'Min Severity',
-            width: 120,
-            minWidth: 80,
-            render: (target) => (
-                <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${severityBadge(target.minSeverity)}`}>
-                    {severityLabel(target.minSeverity)}
-                </span>
-            ),
-        },
-        {
-            id: 'details',
-            header: 'Details',
-            width: 200,
-            minWidth: 120,
-            render: (target) => {
-                if (target.channelConfigId) {
-                    const ch = channels?.find(c => c.id === target.channelConfigId)
-                    return (
-                        <span className="truncate text-xs text-brand-main-100">
-                            {ch ? ch.name : target.channelConfigId.slice(0, 12) + '...'}
-                        </span>
-                    )
-                }
-                if (target.webhookUrl) {
-                    return <span className="truncate text-xs text-brand-main-100">Webhook URL configured</span>
-                }
-                if (target.emailAddresses?.length) {
-                    return <span className="truncate text-xs text-brand-main-100">{target.emailAddresses.length} email(s)</span>
-                }
-                return <span className="text-xs text-white/30 light:text-black/30">—</span>
-            },
-        },
-        {
-            id: 'enabled',
-            header: 'Enabled',
-            width: 80,
-            minWidth: 80,
-            render: (target) => (
-                <div data-row-actions>
-                    <Switch
-                        checked={target.enabled}
-                        onCheckedChange={() => handleToggleEnabled(target)}
-                        disabled={updateTarget.isPending}
-                    />
-                </div>
-            ),
-        },
-        {
-            id: 'actions',
-            header: '',
-            width: 140,
-            minWidth: 140,
-            maxWidth: 140,
-            resizable: false,
-            render: (target) => (
-                <div className="flex items-center gap-2 justify-center" data-row-actions>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-info-surface-strong hover:text-info transition-colors text-brand-main-200"
-                        onClick={() => setEditTarget(target)}
-                        title="Edit target"
-                    >
-                        <Pencil size={14} />
-                    </button>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-info-surface-strong hover:text-info transition-colors text-brand-main-200"
-                        onClick={() => handleTest(target.id)}
-                        title="Test target"
-                    >
-                        <Zap size={14} />
-                    </button>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors text-brand-main-200"
-                        onClick={() => {
-                            setDeleteConfirmId(target.id)
-                            setDeleteConfirmName(target.name)
-                        }}
-                        title="Delete target"
-                    >
-                        <Trash2 size={14} />
-                    </button>
-                </div>
-            ),
-        },
-    ]
-
     return (
-        <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
-            <ResponsiveTable
-                columns={columns}
-                data={targets ?? []}
-                enableResizing={true}
-                minTableWidth="100%"
-                emptyMessage={
-                    <div className="flex flex-col items-center justify-center">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="solar:bell-linear" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No notification targets</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Create a target to receive alert notifications via your existing channels.
-                        </p>
-                    </div>
-                }
-                rowKey={(target) => target.id}
-            />
+        <TabBody>
+            {!targets?.length ? (
+                <EmptyCard
+                    icon="lucide:send"
+                    title="No targets yet"
+                    action={<Button variant="outline" size="sm" onClick={() => setCreating(true)}>Create target</Button>}
+                >
+                    A target is where alerts go: a channel you already connected, a webhook or email.
+                </EmptyCard>
+            ) : (
+                <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
+                    {targets.map(target => {
+                        const channel = target.channelConfigId ? channels?.find(c => c.id === target.channelConfigId) : undefined
+                        const plat = channel?.platform ? PLATFORM_ICONS[channel.platform] : undefined
+                        const destination: Seg[] = channel
+                            ? [plain(' to '), strong(channel.name), plain(plat ? ` on ${plat.label}` : '')]
+                            : target.webhookUrl
+                                ? [plain(' to '), strong(webhookHost(target.webhookUrl))]
+                                : target.emailAddresses?.length
+                                    ? [plain(' to '), strong(target.emailAddresses[0]!), plain(target.emailAddresses.length > 1 ? ` and ${target.emailAddresses.length - 1} more` : '')]
+                                    : []
+                        return (
+                            <li key={target.id} className="flex items-center gap-3 px-4 py-3">
+                                <RuleIcon icon={plat?.icon ?? TYPE_ICON[target.targetType] ?? 'lucide:send'} />
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-sm">
+                                        <Sentence segs={[strong(target.name), ...destination]} />
+                                    </p>
+                                    <Meta
+                                        parts={[
+                                            plat?.label ?? targetTypeLabel(target.targetType),
+                                            `${capitalize(severityLabel(target.minSeverity))} and above`,
+                                            !target.enabled && 'off',
+                                        ]}
+                                    />
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                    <Switch
+                                        checked={target.enabled}
+                                        aria-label="Target enabled"
+                                        disabled={updateTarget.isPending}
+                                        onCheckedChange={() => handleToggleEnabled(target)}
+                                    />
+                                    <RowMenu label="Target actions">
+                                        <RowMenuItem icon="lucide:pencil" label="Edit" onSelect={() => setEditTarget(target)} />
+                                        <RowMenuItem icon="lucide:zap" label="Send a test" onSelect={() => handleTest(target.id)} />
+                                        <RowMenuItem icon="lucide:trash-2" label="Delete" onSelect={() => setDeleting(target)} danger />
+                                    </RowMenu>
+                                </div>
+                            </li>
+                        )
+                    })}
+                </ul>
+            )}
 
+            <NotificationTargetSheet mode="create" open={creating} onOpenChange={setCreating} />
             <NotificationTargetSheet
                 mode="edit"
                 target={editTarget ?? undefined}
@@ -919,20 +910,20 @@ function TargetsTab() {
                 onOpenChange={(open) => { if (!open) setEditTarget(null) }}
             />
 
-            <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
+            <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
                 <DialogContent className="w-[500px]">
-                    <DialogTitle>Delete Notification Target</DialogTitle>
+                    <DialogTitle>Delete notification target</DialogTitle>
                     <DialogDescription className="text-brand-main-100">
-                        Are you sure you want to delete <strong className="text-brand-main-100">{deleteConfirmName}</strong>? Alert rules referencing this target will no longer send notifications to it.
+                        Delete <strong className="text-brand-main-50">{deleting?.name}</strong>? Rules that send to it stop sending there.
                     </DialogDescription>
                     <div className="flex justify-end gap-3 mt-4">
-                        <Button variant="outline" onClick={() => setDeleteConfirmId(null)} disabled={deleteTargetMutation.isPending}>
+                        <Button variant="outline" onClick={() => setDeleting(null)} disabled={deleteTargetMutation.isPending}>
                             Cancel
                         </Button>
                         <Button
                             variant="destructive"
                             className="bg-destructive/60 text-brand-main-100 hover:bg-destructive/90"
-                            onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
+                            onClick={() => deleting && handleDelete(deleting)}
                             disabled={deleteTargetMutation.isPending}
                         >
                             {deleteTargetMutation.isPending ? 'Deleting...' : 'Delete'}
@@ -940,7 +931,6 @@ function TargetsTab() {
                     </div>
                 </DialogContent>
             </Dialog>
-        </div>
+        </TabBody>
     )
 }
-

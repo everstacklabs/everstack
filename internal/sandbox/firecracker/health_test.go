@@ -42,37 +42,8 @@ func newFakeAgentServer(t *testing.T, initialStatus int) (host string, port int,
 	return h, pi, func(s int) { status.Store(int32(s)) }, srv.Close
 }
 
-// guestIPForPort returns "host:port" packed into the form ProbeAgentHealth
-// expects (guestIP arg). Test servers don't run on :8080, so we route
-// the probe via a sneaky trick: override the package-level port via a
-// fresh client call.
-//
-// We don't expose a port override on ProbeAgentHealth for test purposes —
-// production callers always want :8080. Instead, the test server's
-// chosen port is passed and the probe function is duplicated for tests.
-// Simpler than wiring a configuration knob into production code.
 func probeFakeAgent(ctx context.Context, host string, port int) error {
-	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
-	defer cancel()
-	tr := &http.Transport{DisableKeepAlives: true}
-	client := &http.Client{Transport: tr, Timeout: healthProbeTimeout}
-	req, _ := http.NewRequestWithContext(probeCtx, http.MethodGet,
-		"http://"+net.JoinHostPort(host, strconv.Itoa(port))+"/health", nil)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		return &probeStatusError{status: resp.StatusCode}
-	}
-	return nil
-}
-
-type probeStatusError struct{ status int }
-
-func (e *probeStatusError) Error() string {
-	return "unexpected status " + strconv.Itoa(e.status)
+	return probeAgentHealthURL(ctx, "http://"+net.JoinHostPort(host, strconv.Itoa(port))+healthProbePath)
 }
 
 func TestProbeAgentHealth_204Success(t *testing.T) {
@@ -138,32 +109,8 @@ func TestHealthMonitor_EdgeTransitions(t *testing.T) {
 	}
 	m.healthy.Store(true)
 
-	// Construct a probe that targets our test server by reusing
-	// probeFakeAgent — but tick() calls ProbeAgentHealth which hits
-	// :8080. We work around by inlining the probe logic here: the
-	// state-transition behavior of tick() doesn't care which probe
-	// function ran, only that it returned err vs nil.
-	probeResult := func(addr string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), healthProbeTimeout)
-		defer cancel()
-		tr := &http.Transport{DisableKeepAlives: true}
-		client := &http.Client{Transport: tr, Timeout: healthProbeTimeout}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/health", nil)
-		resp, err := client.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusNoContent {
-			return &probeStatusError{status: resp.StatusCode}
-		}
-		return nil
-	}
-
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-
 	// Initial: healthy. probe = 204. No edge.
-	if err := probeResult(addr); err != nil {
+	if err := probeFakeAgent(context.Background(), host, port); err != nil {
 		t.Fatalf("initial probe should succeed: %v", err)
 	}
 	if !m.IsHealthy() {
@@ -172,7 +119,7 @@ func TestHealthMonitor_EdgeTransitions(t *testing.T) {
 
 	// Server flips to 500 → next probe fails → monitor flips to unhealthy.
 	setStatus(http.StatusInternalServerError)
-	err := probeResult(addr)
+	err := probeFakeAgent(context.Background(), host, port)
 	if err == nil {
 		t.Fatal("expected probe to fail after status flip to 500")
 	}
@@ -187,7 +134,7 @@ func TestHealthMonitor_EdgeTransitions(t *testing.T) {
 
 	// Server recovers.
 	setStatus(http.StatusNoContent)
-	if err := probeResult(addr); err != nil {
+	if err := probeFakeAgent(context.Background(), host, port); err != nil {
 		t.Fatalf("recovered probe should succeed: %v", err)
 	}
 	m.healthy.Store(true)
@@ -215,36 +162,30 @@ func TestHealthMonitor_StartIdempotent(t *testing.T) {
 }
 
 func TestWaitForAgentReady_SucceedsImmediately(t *testing.T) {
-	// Fake agent at the production port (:8080). We can't bind there
-	// in tests without root usually, so we skip this case when port
-	// binding fails — it's exercised in the per-call tests above.
-	l, err := net.Listen("tcp", "127.0.0.1:8080")
-	if err != nil {
-		t.Skipf("skipping: cannot bind :8080 in test env: %v", err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != healthProbePath {
+			http.NotFound(w, r)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
-	})}
-	go srv.Serve(l)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx)
-	})
-
-	if err := WaitForAgentReady(context.Background(), "127.0.0.1"); err != nil {
-		t.Fatalf("WaitForAgentReady should succeed against a live :8080: %v", err)
+	}))
+	defer server.Close()
+	if err := waitForAgentHealthURL(context.Background(), server.URL+healthProbePath); err != nil {
+		t.Fatal(err)
+	}
+	if got := guestHealthURL("192.0.2.1"); got != "http://192.0.2.1:8080/health" {
+		t.Fatalf("guest endpoint changed: %s", got)
 	}
 }
 
 func TestWaitForAgentReady_FailsAfterBudget(t *testing.T) {
-	// Nothing listening on :8080 → readiness budget expires → error.
-	// Use a context with a tighter timeout so the test doesn't take
-	// the full 10s budget.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	err := WaitForAgentReady(ctx, "127.0.0.1")
-	if err == nil {
-		t.Fatal("expected WaitForAgentReady to fail when nothing is listening")
+	if err := waitForAgentHealthURL(ctx, server.URL+healthProbePath); err == nil {
+		t.Fatal("unready guest passed readiness")
 	}
 }

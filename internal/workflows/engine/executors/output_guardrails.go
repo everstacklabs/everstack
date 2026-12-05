@@ -22,9 +22,7 @@ import (
 // the output is blocked.
 //
 // Handles: "pass" if output is clean, "block" if output is flagged.
-type OutputGuardrailsExecutor struct {
-	Registry *gw.Registry
-}
+type OutputGuardrailsExecutor struct{}
 
 func (e *OutputGuardrailsExecutor) NodeType() string { return "outputGuardrails" }
 
@@ -58,7 +56,11 @@ func (e *OutputGuardrailsExecutor) Execute(ctx context.Context, node *engine.Gra
 
 	// 2. Toxicity detection via moderation API
 	if toxicityDetection {
-		if reason := e.moderateOutput(ctx, outputText); reason != "" {
+		registry, _, err := ec.Gateway.ProvidersForContext(ctx)
+		if err != nil {
+			return engine.NodeResult{Error: err}
+		}
+		if reason := e.moderateOutput(ctx, registry, outputText); reason != "" {
 			violations = append(violations, "toxicity: "+reason)
 		}
 	}
@@ -90,12 +92,8 @@ func (e *OutputGuardrailsExecutor) Execute(ctx context.Context, node *engine.Gra
 }
 
 // moderateOutput uses the ModerationProvider to check output for policy violations.
-func (e *OutputGuardrailsExecutor) moderateOutput(ctx context.Context, text string) string {
-	if e.Registry == nil {
-		return ""
-	}
-
-	mp, _, found := e.Registry.FindModerationProvider()
+func (e *OutputGuardrailsExecutor) moderateOutput(ctx context.Context, registry *gw.Registry, text string) string {
+	mp, _, found := registry.FindModerationProvider()
 	if !found {
 		logger.Debug("output guardrails: no moderation provider available, skipping toxicity check")
 		return ""

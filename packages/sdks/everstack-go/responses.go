@@ -2,9 +2,30 @@ package everstack
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 )
+
+// UnmarshalJSON accepts both numeric and proto-JSON string timestamps.
+func (r *ResponseObject) UnmarshalJSON(data []byte) error {
+	type responseObject ResponseObject
+	wire := struct {
+		*responseObject
+		CreatedAt json.Number `json:"created_at"`
+	}{responseObject: (*responseObject)(r)}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if wire.CreatedAt != "" {
+		createdAt, err := wire.CreatedAt.Int64()
+		if err != nil {
+			return err
+		}
+		r.CreatedAt = createdAt
+	}
+	return nil
+}
 
 // ResponsesResource provides Responses API operations (agentic orchestration).
 type ResponsesResource struct {
@@ -14,7 +35,7 @@ type ResponsesResource struct {
 // Create creates a new response.
 func (r *ResponsesResource) Create(ctx context.Context, params *ResponseCreateParams) (*ResponseObject, error) {
 	var resp ResponseObject
-	err := r.t.Request(ctx, "POST", "/v1/responses", params, nil, &resp)
+	err := r.t.request(ctx, "POST", "/v1/responses", params, nil, &resp, decodeResponseSnapshots)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +63,7 @@ func (r *ResponsesResource) Create(ctx context.Context, params *ResponseCreatePa
 // beyond what was already printed, then each delta.
 func (r *ResponsesResource) CreateStream(ctx context.Context, params *ResponseCreateParams) (*Stream[map[string]any], error) {
 	params.Stream = true
-	return newStream[map[string]any](ctx, r.t, "POST", "/v1/responses", params)
+	return newStream[map[string]any](ctx, r.t, "POST", "/v1/responses", params, nativeStream)
 }
 
 // Get retrieves a response by ID.

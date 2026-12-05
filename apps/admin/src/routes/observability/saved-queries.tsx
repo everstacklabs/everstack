@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
-import { BookmarkPlus, Check, Pencil, Play, Trash2, X } from 'lucide-react'
+import { BookmarkPlus, Check, Eraser, Pencil, Play, Trash2, X } from 'lucide-react'
 import dayjs from 'dayjs'
 import { ui } from '@everstack/ui'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
@@ -15,8 +15,14 @@ import {
     type SavedQuery,
 } from '@/stores/esql-queries-store'
 import { describeEsql, esqlToSearchParams, parseEsql } from '@/utils/esql'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { OverflowMenu, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { readPageMemory, useRememberPage } from '@/lib/page-memory'
 
-const { Tabs, TabsList, TabsTrigger, TabsContent, Button } = ui
+const { Button } = ui
+
+type QueriesTab = 'saved' | 'history'
 
 export const Route = createFileRoute('/observability/saved-queries')({
     component: SavedQueriesPage,
@@ -26,8 +32,17 @@ export const Route = createFileRoute('/observability/saved-queries')({
     }),
 })
 
-const TAB_TRIGGER_CLASS =
-    'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
+/**
+ * The view to open when the URL names none: the one last chosen, if it has
+ * anything in it, else the first that does. Saved wins a tie.
+ */
+function openingTab(remembered: string | undefined, saved: number, history: number): QueriesTab {
+    const has = { saved: saved > 0, history: history > 0 }
+    if ((remembered === 'saved' || remembered === 'history') && has[remembered]) return remembered
+    if (has.saved) return 'saved'
+    if (has.history) return 'history'
+    return 'saved'
+}
 
 function explain(esql: string): string {
     const parsed = parseEsql(esql)
@@ -44,11 +59,16 @@ function rangeLabel(rec: QueryContext): string {
 function SavedQueriesPage() {
     const navigate = Route.useNavigate()
     const search = Route.useSearch()
-    const tab = search.tab ?? 'saved'
     const needle = (search.filter ?? '').trim().toLowerCase()
 
     const saved = useEsqlQueriesStore((s) => s.saved)
     const history = useEsqlQueriesStore((s) => s.history)
+    // The URL wins; otherwise open on a view with something in it.
+    const [remembered] = useState(() => readPageMemory('queries').tab)
+    const tab: QueriesTab = search.tab ?? openingTab(remembered, saved.length, history.length)
+    // Only a view the user picked is remembered, not one opened for them.
+    useRememberPage('queries', { tab: search.tab }, ['tab'])
+    const list = tab === 'saved' ? saved : history
     const saveQuery = useEsqlQueriesStore((s) => s.saveQuery)
     const removeSaved = useEsqlQueriesStore((s) => s.removeSaved)
     const renameSaved = useEsqlQueriesStore((s) => s.renameSaved)
@@ -270,50 +290,63 @@ function SavedQueriesPage() {
 
     return (
         <div className="flex h-full w-full flex-col overflow-hidden">
-            <Tabs
-                value={tab}
-                onValueChange={(v) =>
-                    navigate({ search: (prev) => ({ ...prev, tab: v as 'saved' | 'history' }), replace: true })
-                }
-                className="flex min-h-0 w-full flex-1 flex-col"
-            >
-                <div className="flex shrink-0 items-center gap-3 border-b border-brand-main-700/40 px-4 py-2.5">
-                    <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1 light:border-brand-main-700 light:bg-white">
-                        <TabsTrigger className={TAB_TRIGGER_CLASS} value="saved">
-                            Saved
-                            <Count n={saved.length} />
-                        </TabsTrigger>
-                        <TabsTrigger className={TAB_TRIGGER_CLASS} value="history">
-                            History
-                            <Count n={history.length} />
-                        </TabsTrigger>
-                    </TabsList>
-                    {tab === 'history' && history.length > 0 && (
-                        <Button
-                            variant="outline"
-                            onClick={clearHistory}
-                            className="ml-auto text-white/60 hover:text-danger"
-                        >
-                            Clear history
-                        </Button>
-                    )}
-                </div>
+            <PageToolbar>
+                <PageViews<QueriesTab>
+                    label="Queries views"
+                    value={tab}
+                    onChange={(v) => navigate({ search: (prev) => ({ ...prev, tab: v }), replace: true })}
+                    tabs={[
+                        { key: 'saved', label: 'Saved', count: saved.length },
+                        { key: 'history', label: 'History', count: history.length },
+                    ]}
+                />
+                <span className="ml-auto" />
+                {/* Nothing to search in an empty list. */}
+                {list.length > 0 && (
+                    <ToolbarSearch
+                        label="Filter queries"
+                        placeholder={tab === 'saved' ? 'Filter saved queries' : 'Filter history'}
+                        value={search.filter ?? ''}
+                        onChange={(value) =>
+                            navigate({ search: (prev) => ({ ...prev, filter: value || undefined }), replace: true })
+                        }
+                    />
+                )}
+                {tab === 'history' && history.length > 0 && (
+                    <OverflowMenu actions={[{ key: 'clear', label: 'Clear history', icon: <Eraser />, onSelect: clearHistory }]} />
+                )}
+            </PageToolbar>
 
-                <TabsContent value="saved" className="min-h-0 flex-1 overflow-hidden">
+            <div className="min-h-0 flex-1 overflow-hidden" role="tabpanel">
+                {tab === 'saved' ? (
                     <ResponsiveTable
                         columns={savedColumns}
                         data={savedRows}
                         rowKey={(q) => q.id}
                         minTableWidth="100%"
                         emptyMessage={
-                            <EmptyState
-                                title={saved.length === 0 ? 'No saved queries yet' : 'No matches'}
-                                body={saved.length === 0 ? 'Save a query from the History tab to pin it here.' : 'No saved queries match your filter.'}
-                            />
+                            saved.length === 0 ? (
+                                <EmptyState
+                                    title="No saved queries yet"
+                                    body={
+                                        history.length > 0
+                                            ? 'Open History and choose Save on a query you want to keep. It will be pinned here.'
+                                            : 'Run a filter in Traces, then open History and choose Save on it to pin it here.'
+                                    }
+                                    action={
+                                        history.length > 0 ? (
+                                            <Button variant="outline" onClick={() => navigate({ search: (prev) => ({ ...prev, tab: 'history' }), replace: true })}>
+                                                Open History
+                                            </Button>
+                                        ) : undefined
+                                    }
+                                />
+                            ) : (
+                                <EmptyState title="No matches" body="No saved queries match your filter." />
+                            )
                         }
                     />
-                </TabsContent>
-                <TabsContent value="history" className="min-h-0 flex-1 overflow-hidden">
+                ) : (
                     <ResponsiveTable
                         columns={historyColumns}
                         data={historyRows}
@@ -326,21 +359,18 @@ function SavedQueriesPage() {
                             />
                         }
                     />
-                </TabsContent>
-            </Tabs>
+                )}
+            </div>
         </div>
     )
 }
 
-function Count({ n }: { n: number }) {
-    return <span className="rounded bg-brand-main-900 px-1.5 py-0.5 font-mono text-[10px] text-white/50">{n}</span>
-}
-
-function EmptyState({ title, body }: { title: string; body: string }) {
+function EmptyState({ title, body, action }: { title: string; body: string; action?: React.ReactNode }) {
     return (
         <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
             <div className="text-sm font-medium text-white/70 light:text-black/70">{title}</div>
             <div className="mt-1 max-w-sm text-xs text-white/40 light:text-black/45">{body}</div>
+            {action && <div className="mt-4">{action}</div>}
         </div>
     )
 }

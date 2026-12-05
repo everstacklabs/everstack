@@ -23,15 +23,21 @@ import (
 	"time"
 
 	runtimesandbox "github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/recovery"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
 
 // Row is the reconciler's view of a sandbox row. Mirrors the columns
-// the state machine cares about. Other columns (config, image, name,
+// the state machine cares about. Other columns (image, name,
 // created_at, etc.) are read-only here — they're set at insert time
 // and never re-written by the reconciler.
 type Row struct {
+	ReviveRunner      string         `db:"revive_runner"`
+	WorkspaceRunID    string         `db:"workspace_run_id"`
+	CreateRunner      string         `db:"create_runner"`
+	CreateFingerprint string         `db:"create_fingerprint"`
+	Incarnation       string         `db:"workspace_incarnation"`
 	ID                string         `db:"id"`
 	TenantID          string         `db:"tenant_id"`
 	SessionID         string         `db:"session_id"`
@@ -78,6 +84,9 @@ type Row struct {
 	// step ran (a wake during a stop) is not overwritten by the claimed
 	// copy. Not a column.
 	OverrideDesired bool `db:"-"`
+	// Actual host-reported size for the assigned wake being committed.
+	RevivedCPU      float64 `db:"-"`
+	RevivedMemoryMB int64   `db:"-"`
 	// Notice is a customer-facing reason Step attaches to a transition.
 	// Not a column: ApplyTransition writes it to error_reason (and stamps
 	// error_at) for this transition only; empty clears both as before.
@@ -117,19 +126,22 @@ var ErrNotFound = errors.New("sandbox row not found")
 // should generate a fresh id rather than silently reuse the dead row.
 var ErrTerminalRow = errors.New("sandbox row exists in terminal state")
 
+// ErrIdentityConflict hides the owner of an incompatible create request.
+var ErrIdentityConflict = errors.New("sandbox identity unavailable")
+
 const insertPendingQuery = `
 	INSERT INTO sandbox_instances (
 		id, session_id, tenant_id, backend, image, status, config,
 		lifecycle_state, desired_state, name, created_at, updated_at,
 		reconcile_after, reconcile_attempts, persistent, short_code, labels,
 		auto_archive_after_days, auto_delete_after_days,
-		auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
+		auto_stop_minutes, auto_archive_minutes, auto_delete_minutes, create_fingerprint
 	) VALUES (
 		$1, $2, $3, $4, $5, $6, $7,
 		$8, $9, $10, NOW(), NOW(),
 		NOW(), 0, $11, $12, $13,
 		$14, $15,
-		$16, $17, $18
+		$16, $17, $18, $19
 	)
 	ON CONFLICT (id) DO NOTHING
 	RETURNING id`
@@ -167,7 +179,7 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 			row.Status, row.Config, row.LifecycleState, row.DesiredState,
 			row.Name, row.Persistent, row.ShortCode, row.Labels,
 			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
-			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes,
+			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes, row.CreateFingerprint,
 		).Scan(&insertedID)
 		if !isShortCodeCollision(err) {
 			break
@@ -189,6 +201,9 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 	existing, err := r.GetByID(ctx, row.ID)
 	if err != nil {
 		return Row{}, err
+	}
+	if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint {
+		return Row{}, ErrIdentityConflict
 	}
 	if !freshlyInserted && IsTerminal(existing.LifecycleState) {
 		// Caller should generate a fresh id rather than silently
@@ -248,6 +263,10 @@ func (r *Repository) InsertPendingWithLimit(
 		err = tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, row.ID)
 		switch {
 		case err == nil:
+			if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint {
+				rollback()
+				return Row{}, ErrIdentityConflict
+			}
 			if IsTerminal(existing.LifecycleState) {
 				rollback()
 				return existing, ErrTerminalRow
@@ -292,7 +311,7 @@ func (r *Repository) InsertPendingWithLimit(
 			row.Status, row.Config, row.LifecycleState, row.DesiredState,
 			row.Name, row.Persistent, row.ShortCode, row.Labels,
 			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
-			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes,
+			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes, row.CreateFingerprint,
 		).Scan(&insertedID)
 		if isShortCodeCollision(err) {
 			rollback()
@@ -563,6 +582,12 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    desired_state       = nxt.eff,
 		    container_id        = $5,
 		    agent_target        = $6,
+		    config = CASE WHEN $2::text = 'running' AND $16::text <> ''
+		        THEN COALESCE($20::jsonb, si.config) || jsonb_build_object('cpu_limit', $17::double precision, 'memory_mb', $18::bigint)
+		        WHEN si.lifecycle_state IN ('creating','reviving') AND $2::text='running' THEN COALESCE($20::jsonb, si.config)
+			        ELSE si.config END,
+		    revive_runner       = CASE WHEN $2::text = 'reviving' AND si.lifecycle_state = 'reviving' THEN COALESCE(NULLIF(si.revive_runner, ''), $16::text) ELSE '' END,
+		    create_runner       = CASE WHEN si.create_runner = '' OR si.lifecycle_state = 'reviving' THEN $15 ELSE si.create_runner END,
 		    error               = $7,
 		    reconcile_after     = CASE WHEN nxt.state <> $2::text THEN NOW() ELSE $8 END,
 		    workspace_snapshot_ref = $9,
@@ -571,7 +596,7 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    -- Forward progress clears the auto-recovery counter: any
 		    -- successful transition (incl. error→reviving→running) means
 		    -- the row is healthy again, so a future death starts clean.
-		    recovery_attempts   = 0,
+		    recovery_attempts   = CASE WHEN $2::text = 'reviving' AND si.lifecycle_state = 'reviving' THEN si.recovery_attempts ELSE 0 END,
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
 		    error_reason        = NULLIF($13::text, ''),
@@ -585,12 +610,12 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		        WHEN $2::text = 'running'  THEN NULL
 		        ELSE si.archived_at END,
 		    billing_started_at = CASE
-		        WHEN $2::text = 'running' AND si.lifecycle_state IS DISTINCT FROM 'running'
+		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving')
 		            THEN COALESCE($12, NOW())
 		        WHEN $2::text IN ('sleeping', 'archived', 'terminated') THEN NULL
 		        ELSE si.billing_started_at END,
 		    billing_ended_at = CASE
-		        WHEN $2::text = 'running' AND si.lifecycle_state IS DISTINCT FROM 'running' THEN NULL
+		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving') THEN NULL
 		        WHEN $2::text IN ('sleeping', 'archived', 'terminated') THEN NULL
 		        ELSE si.billing_ended_at END,
 		    last_used_at        = CASE WHEN $2::text = 'running' THEN NOW() ELSE si.last_used_at END,
@@ -598,12 +623,14 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    -- tarballs uploaded by this run's stop are told apart from the
 		    -- one the wake consumed and from any earlier run.
 		    workspace_run_id    = CASE
-		        WHEN nxt.state = 'running' AND si.lifecycle_state IS DISTINCT FROM 'running'
+		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving')
 		            THEN gen_random_uuid()::text
 		        ELSE si.workspace_run_id END,
 		    updated_at          = NOW()
 		FROM nxt
 		WHERE si.id = nxt.id AND ($11 = '' OR si.reconcile_locked_by = $11)
+		  AND ($2::text <> 'running' OR $16::text = '' OR
+		       (si.lifecycle_state = 'reviving' AND si.revive_runner = $16 AND si.workspace_run_id = $19))
 		RETURNING si.lifecycle_state`
 	var committedState string
 	err = tx.QueryRowxContext(ctx, q,
@@ -611,13 +638,30 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		next.ContainerID, next.AgentTarget, next.Error,
 		next.ReconcileAfter,
 		next.WorkspaceSnapshotRef, next.WorkspaceArchiveRef,
-		leaderID, next.BillingStartedAt, next.Notice, next.OverrideDesired,
+		leaderID, next.BillingStartedAt, next.Notice, next.OverrideDesired, next.CreateRunner, next.ReviveRunner,
+		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config,
 	).Scan(&committedState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrLeaseLost
 	}
 	if err != nil {
 		return fmt.Errorf("ApplyTransition: %w", err)
+	}
+	// Provisioning and its successful-work meter commit with the lifecycle
+	// lease. A stale executor cannot complete or bill a second restore.
+	var recoveryConfig runtimesandbox.InstanceConfig
+	if json.Unmarshal(next.Config, &recoveryConfig) == nil && recoveryConfig.ProvisioningOperationID != "" {
+		if next.LifecycleState == StateRunning {
+			_, err = tx.ExecContext(ctx, `WITH completed AS (
+ UPDATE sandbox_checkpoint_operations SET state='completed',updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND child_sandbox_id=$3 AND state='queued' RETURNING id,tenant_id,kind,reserved_bytes)
+ INSERT INTO sandbox_recovery_usage(operation_id,tenant_id,meter,quantity,price_version)
+ SELECT id,tenant_id,'restored_bytes',reserved_bytes,$4 FROM completed WHERE kind='restore' ON CONFLICT DO NOTHING`, recoveryConfig.ProvisioningOperationID, next.TenantID, next.ID, recovery.PriceVersion)
+		} else if committedState == StateError || committedState == StateTerminated {
+			_, err = tx.ExecContext(ctx, `UPDATE sandbox_checkpoint_operations SET state='failed',updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND child_sandbox_id=$3 AND state='queued'`, recoveryConfig.ProvisioningOperationID, next.TenantID, next.ID)
+		}
+		if err != nil {
+			return fmt.Errorf("ApplyTransition: recovery operation: %w", err)
+		}
 	}
 
 	// Issue-9: derive agent lifecycle from sandbox lifecycle. Best-
@@ -703,7 +747,10 @@ func (r *Repository) RecordFailure(
 	maxAttempts int,
 ) error {
 	nextAttempt := row.ReconcileAttempts + 1
-	terminal := nextAttempt >= maxAttempts
+	// An unacknowledged assigned create can already own a live VM.
+	// Keep retrying its fenced operation. Generic recovery would run revive
+	// on another node and could duplicate both the allocation and its cost.
+	terminal := nextAttempt >= maxAttempts && !errors.Is(cause, runtimesandbox.ErrCreateOutcomeUnknown)
 
 	const q = `
 		UPDATE sandbox_instances
@@ -849,7 +896,7 @@ func (r *Repository) UpdateAutoIntervals(ctx context.Context, id string, stop, a
 // MarkError flips a row into the recoverable error state with a reason.
 // Used by the health sweeper when the backend reports the VM gone for
 // a row the DB believes is running. desired_state is preserved.
-func (r *Repository) MarkError(ctx context.Context, id, reason string) error {
+func (r *Repository) MarkError(ctx context.Context, id, reason, runID string) error {
 	const q = `
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'error',
@@ -860,8 +907,8 @@ func (r *Repository) MarkError(ctx context.Context, id, reason string) error {
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
 		    updated_at      = NOW()
-		WHERE id = $1 AND lifecycle_state = 'running'`
-	res, err := r.db.ExecContext(ctx, q, id, reason)
+		WHERE id = $1 AND lifecycle_state = 'running' AND desired_state='running' AND workspace_run_id=$3`
+	res, err := r.db.ExecContext(ctx, q, id, reason, runID)
 	if err != nil {
 		return fmt.Errorf("MarkError: %w", err)
 	}
@@ -1124,7 +1171,7 @@ const selectColumns = `
 	       COALESCE(desired_state, 'running') AS desired_state,
 	       COALESCE(reconcile_after, NOW())   AS reconcile_after,
 	       COALESCE(reconcile_attempts, 0)    AS reconcile_attempts,
-	       reconcile_locked_by, reconcile_locked_at, agent_target,
+	       reconcile_locked_by, reconcile_locked_at, agent_target, create_runner, create_fingerprint, workspace_incarnation, revive_runner, workspace_run_id,
 	       container_id, error, COALESCE(backend, '') AS backend,
 	       COALESCE(name, '') AS name, COALESCE(image, '') AS image,
 	       agent_id, COALESCE(persistent, false) AS persistent,

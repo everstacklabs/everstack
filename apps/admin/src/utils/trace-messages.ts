@@ -269,9 +269,22 @@ function parseMessage(raw: any): ChatMessage | null {
   }
   if (raw.finish_reason) msg.finishReason = String(raw.finish_reason)
 
-  // Drop genuinely empty messages (no text, no images, no tool calls, no reasoning).
-  if (!msg.content.length && !msg.toolCalls && !msg.reasoning) return null
+  // Drop objects with nothing in them. A chat turn the producer sent with an
+  // empty content field (e.g. an assistant turn of only "") is kept so the view
+  // can say "No content" instead of silently skipping it; an object that merely
+  // has a `role` key (a user record, say) is not a message.
+  if (!msg.content.length && !msg.toolCalls && !msg.reasoning && !isEmptyChatTurn(raw)) return null
   return msg
+}
+
+const CHAT_ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool', 'function', 'model'])
+
+function isEmptyChatTurn(raw: any): boolean {
+  return (
+    typeof raw.role === 'string' &&
+    CHAT_ROLES.has(raw.role.trim().toLowerCase()) &&
+    ('content' in raw || 'parts' in raw)
+  )
 }
 
 /**

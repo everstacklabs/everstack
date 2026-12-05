@@ -12,6 +12,200 @@ import type { Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
 export declare const file_everstack_issues_v1_issues: GenFile;
 
 /**
+ * @generated from message everstack.issues.v1.DiagnosisAction
+ */
+export declare type DiagnosisAction = Message<"everstack.issues.v1.DiagnosisAction"> & {
+  /**
+   * Stable kind the client maps to a destination:
+   *   "change_agent_model"  params: agent_id (required), agent_name
+   *   "provider_keys"       params: provider          (console page for provider keys)
+   *   "gateway_fallback"    params: none               (/gateway/config?tab=load_balancer)
+   *   "guardrails"          params: none
+   *   "external"            params: url               (server only ever sets known provider console URLs)
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * button text, e.g. "Change agent model"
+   *
+   * @generated from field: string label = 2;
+   */
+  label: string;
+
+  /**
+   * @generated from field: map<string, string> params = 3;
+   */
+  params: { [key: string]: string };
+};
+
+/**
+ * @generated from message everstack.issues.v1.DiagnosisAction
+ */
+export declare type DiagnosisActionJson = {
+  /**
+   * Stable kind the client maps to a destination:
+   *   "change_agent_model"  params: agent_id (required), agent_name
+   *   "provider_keys"       params: provider          (console page for provider keys)
+   *   "gateway_fallback"    params: none               (/gateway/config?tab=load_balancer)
+   *   "guardrails"          params: none
+   *   "external"            params: url               (server only ever sets known provider console URLs)
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind?: string;
+
+  /**
+   * button text, e.g. "Change agent model"
+   *
+   * @generated from field: string label = 2;
+   */
+  label?: string;
+
+  /**
+   * @generated from field: map<string, string> params = 3;
+   */
+  params?: { [key: string]: string };
+};
+
+/**
+ * Describes the message everstack.issues.v1.DiagnosisAction.
+ * Use `create(DiagnosisActionSchema)` to create a new message.
+ */
+export declare const DiagnosisActionSchema: GenMessage<DiagnosisAction, DiagnosisActionJson>;
+
+/**
+ * @generated from message everstack.issues.v1.Diagnosis
+ */
+export declare type Diagnosis = Message<"everstack.issues.v1.Diagnosis"> & {
+  /**
+   * stable rule id, e.g. "provider.model_not_found"; "ai" for AI output
+   *
+   * @generated from field: string rule = 1;
+   */
+  rule: string;
+
+  /**
+   * @generated from field: everstack.issues.v1.DiagnosisSource source = 2;
+   */
+  source: DiagnosisSource;
+
+  /**
+   * only what the error proves; never a guess
+   *
+   * @generated from field: string headline = 3;
+   */
+  headline: string;
+
+  /**
+   * fact, from the error
+   *
+   * @generated from field: string what_happened = 4;
+   */
+  whatHappened: string;
+
+  /**
+   * the inference; UI marks it as "likely"
+   *
+   * @generated from field: string likely_cause = 5;
+   */
+  likelyCause: string;
+
+  /**
+   * optional muted aside, e.g. why it is only "likely"
+   *
+   * @generated from field: string cause_note = 6;
+   */
+  causeNote: string;
+
+  /**
+   * @generated from field: string fix = 7;
+   */
+  fix: string;
+
+  /**
+   * @generated from field: repeated everstack.issues.v1.DiagnosisAction actions = 8;
+   */
+  actions: DiagnosisAction[];
+
+  /**
+   * AI only: the model that wrote it
+   *
+   * @generated from field: string model = 9;
+   */
+  model: string;
+};
+
+/**
+ * @generated from message everstack.issues.v1.Diagnosis
+ */
+export declare type DiagnosisJson = {
+  /**
+   * stable rule id, e.g. "provider.model_not_found"; "ai" for AI output
+   *
+   * @generated from field: string rule = 1;
+   */
+  rule?: string;
+
+  /**
+   * @generated from field: everstack.issues.v1.DiagnosisSource source = 2;
+   */
+  source?: DiagnosisSourceJson;
+
+  /**
+   * only what the error proves; never a guess
+   *
+   * @generated from field: string headline = 3;
+   */
+  headline?: string;
+
+  /**
+   * fact, from the error
+   *
+   * @generated from field: string what_happened = 4;
+   */
+  whatHappened?: string;
+
+  /**
+   * the inference; UI marks it as "likely"
+   *
+   * @generated from field: string likely_cause = 5;
+   */
+  likelyCause?: string;
+
+  /**
+   * optional muted aside, e.g. why it is only "likely"
+   *
+   * @generated from field: string cause_note = 6;
+   */
+  causeNote?: string;
+
+  /**
+   * @generated from field: string fix = 7;
+   */
+  fix?: string;
+
+  /**
+   * @generated from field: repeated everstack.issues.v1.DiagnosisAction actions = 8;
+   */
+  actions?: DiagnosisActionJson[];
+
+  /**
+   * AI only: the model that wrote it
+   *
+   * @generated from field: string model = 9;
+   */
+  model?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.Diagnosis.
+ * Use `create(DiagnosisSchema)` to create a new message.
+ */
+export declare const DiagnosisSchema: GenMessage<Diagnosis, DiagnosisJson>;
+
+/**
  * Issue is a group of recurring failures sharing one normalized signature.
  *
  * @generated from message everstack.issues.v1.Issue
@@ -61,6 +255,9 @@ export declare type Issue = Message<"everstack.issues.v1.Issue"> & {
   count: bigint;
 
   /**
+   * Earliest occurrence within the raw span retention (30 days), not just the
+   * queried window. Last seen is within the window.
+   *
    * @generated from field: google.protobuf.Timestamp first_seen = 8;
    */
   firstSeen?: Timestamp;
@@ -109,6 +306,81 @@ export declare type Issue = Message<"everstack.issues.v1.Issue"> & {
    * @generated from field: repeated int32 sparkline = 16;
    */
   sparkline: number[];
+
+  /**
+   * Occurrences in the previous window of equal length, [from - len, from).
+   * 0 when the previous window is not fully inside the 30-day retention;
+   * the response says so in previous_window_complete.
+   *
+   * @generated from field: int64 previous_count = 17;
+   */
+  previousCount: bigint;
+
+  /**
+   * First seen (over the 30-day retention) falls inside the window. Always
+   * false when the window starts within an hour of the retention start (the
+   * 30-day preset): nothing earlier can be read to rule it out, so otherwise
+   * every issue would read as new.
+   *
+   * @generated from field: bool is_new = 18;
+   */
+  isNew: boolean;
+
+  /**
+   * Count >= 10 in the window and >= 3x previous_count, with the previous
+   * window fully inside retention. A previous count of 0 is a spike only for
+   * an issue that is not new.
+   *
+   * @generated from field: bool is_spiking = 19;
+   */
+  isSpiking: boolean;
+
+  /**
+   * Exact distinct end users across the issue's failing traces in the
+   * window (the same rule as GetIssueResponse.users). 0 when the response
+   * says users_unavailable.
+   *
+   * @generated from field: int64 users = 20;
+   */
+  users: bigint;
+
+  /**
+   * Every provider seen on the issue's events in the window, sorted. A list,
+   * not the single provider field, because one issue can fail on several
+   * providers and the provider filter matches any of them.
+   *
+   * @generated from field: repeated string providers = 21;
+   */
+  providers: string[];
+
+  /**
+   * A span name the issue failed in during the window (for an SDK-captured
+   * error, the observation name): where it happens when no provider says so.
+   *
+   * @generated from field: string where = 22;
+   */
+  where: string;
+
+  /**
+   * Workspace labels on the issue, sorted. Free-form, lowercase, at most 10.
+   *
+   * @generated from field: repeated string labels = 23;
+   */
+  labels: string[];
+
+  /**
+   * The issue's primary GitHub link, for the list row: its first open link,
+   * else its most recently linked one. Unset when it has none. As stored;
+   * list reads never call GitHub.
+   *
+   * @generated from field: everstack.issues.v1.GitHubLink github = 24;
+   */
+  github?: GitHubLink;
+
+  /**
+   * @generated from field: everstack.issues.v1.Diagnosis diagnosis = 25;
+   */
+  diagnosis?: Diagnosis;
 };
 
 /**
@@ -161,6 +433,9 @@ export declare type IssueJson = {
   count?: string;
 
   /**
+   * Earliest occurrence within the raw span retention (30 days), not just the
+   * queried window. Last seen is within the window.
+   *
    * @generated from field: google.protobuf.Timestamp first_seen = 8;
    */
   firstSeen?: TimestampJson;
@@ -209,6 +484,81 @@ export declare type IssueJson = {
    * @generated from field: repeated int32 sparkline = 16;
    */
   sparkline?: number[];
+
+  /**
+   * Occurrences in the previous window of equal length, [from - len, from).
+   * 0 when the previous window is not fully inside the 30-day retention;
+   * the response says so in previous_window_complete.
+   *
+   * @generated from field: int64 previous_count = 17;
+   */
+  previousCount?: string;
+
+  /**
+   * First seen (over the 30-day retention) falls inside the window. Always
+   * false when the window starts within an hour of the retention start (the
+   * 30-day preset): nothing earlier can be read to rule it out, so otherwise
+   * every issue would read as new.
+   *
+   * @generated from field: bool is_new = 18;
+   */
+  isNew?: boolean;
+
+  /**
+   * Count >= 10 in the window and >= 3x previous_count, with the previous
+   * window fully inside retention. A previous count of 0 is a spike only for
+   * an issue that is not new.
+   *
+   * @generated from field: bool is_spiking = 19;
+   */
+  isSpiking?: boolean;
+
+  /**
+   * Exact distinct end users across the issue's failing traces in the
+   * window (the same rule as GetIssueResponse.users). 0 when the response
+   * says users_unavailable.
+   *
+   * @generated from field: int64 users = 20;
+   */
+  users?: string;
+
+  /**
+   * Every provider seen on the issue's events in the window, sorted. A list,
+   * not the single provider field, because one issue can fail on several
+   * providers and the provider filter matches any of them.
+   *
+   * @generated from field: repeated string providers = 21;
+   */
+  providers?: string[];
+
+  /**
+   * A span name the issue failed in during the window (for an SDK-captured
+   * error, the observation name): where it happens when no provider says so.
+   *
+   * @generated from field: string where = 22;
+   */
+  where?: string;
+
+  /**
+   * Workspace labels on the issue, sorted. Free-form, lowercase, at most 10.
+   *
+   * @generated from field: repeated string labels = 23;
+   */
+  labels?: string[];
+
+  /**
+   * The issue's primary GitHub link, for the list row: its first open link,
+   * else its most recently linked one. Unset when it has none. As stored;
+   * list reads never call GitHub.
+   *
+   * @generated from field: everstack.issues.v1.GitHubLink github = 24;
+   */
+  github?: GitHubLinkJson;
+
+  /**
+   * @generated from field: everstack.issues.v1.Diagnosis diagnosis = 25;
+   */
+  diagnosis?: DiagnosisJson;
 };
 
 /**
@@ -680,10 +1030,674 @@ export declare type IssueActivityJson = {
 export declare const IssueActivitySchema: GenMessage<IssueActivity, IssueActivityJson>;
 
 /**
+ * TimelineEntry is one event in an issue's timeline: stored triage activity,
+ * a comment, or a derived event.
+ *
+ * @generated from message everstack.issues.v1.TimelineEntry
+ */
+export declare type TimelineEntry = Message<"everstack.issues.v1.TimelineEntry"> & {
+  /**
+   * Stable per entry: "comment:<uuid>", "activity:<n>", "first_seen" or
+   * "regressed". For comments, the part after "comment:" is the comment id
+   * the comment RPCs take.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: everstack.issues.v1.TimelineKind kind = 2;
+   */
+  kind: TimelineKind;
+
+  /**
+   * Who did it, for display only: "You" for the caller; otherwise the
+   * person's current email (or name) as the server resolves it from their
+   * user id in this workspace, then the one recorded when it was written
+   * (for people since removed), then "A teammate"; and "System" for changes
+   * without a signed-in user. Never taken from a request. Empty for derived
+   * events.
+   *
+   * @generated from field: string actor_display = 3;
+   */
+  actorDisplay: string;
+
+  /**
+   * The comment text (plain text, line breaks kept; never HTML). Empty for a
+   * deleted comment.
+   *
+   * @generated from field: string body = 4;
+   */
+  body: string;
+
+  /**
+   * @generated from field: string from_status = 5;
+   */
+  fromStatus: string;
+
+  /**
+   * @generated from field: string to_status = 6;
+   */
+  toStatus: string;
+
+  /**
+   * The label, for TIMELINE_KIND_LABEL.
+   *
+   * @generated from field: string label = 7;
+   */
+  label: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp at = 8;
+   */
+  at?: Timestamp;
+
+  /**
+   * The caller may edit or delete this entry (a comment they wrote, or any
+   * comment for a workspace admin). See can_edit for editing alone.
+   *
+   * @generated from field: bool editable = 9;
+   */
+  editable: boolean;
+
+  /**
+   * A comment deleted for good: body is empty, the marker stays.
+   *
+   * @generated from field: bool deleted = 10;
+   */
+  deleted: boolean;
+
+  /**
+   * What happened, within the kind: resolved, ignored, reopened (status);
+   * assigned, unassigned (assignment); added, removed (label); created,
+   * linked, unlinked (github).
+   *
+   * @generated from field: string action = 11;
+   */
+  action: string;
+
+  /**
+   * The assignee, for an assignment.
+   *
+   * @generated from field: string assignee = 12;
+   */
+  assignee: string;
+
+  /**
+   * The caller may edit the comment body (the author only; an admin may
+   * delete someone else's comment but not rewrite it).
+   *
+   * @generated from field: bool can_edit = 13;
+   */
+  canEdit: boolean;
+
+  /**
+   * A comment edited after it was posted.
+   *
+   * @generated from field: bool edited = 14;
+   */
+  edited: boolean;
+
+  /**
+   * The comment id, for TIMELINE_KIND_COMMENT.
+   *
+   * @generated from field: string comment_id = 15;
+   */
+  commentId: string;
+
+  /**
+   * The GitHub issue or pull request URL, for TIMELINE_KIND_GITHUB.
+   *
+   * @generated from field: string url = 16;
+   */
+  url: string;
+
+  /**
+   * The alert rule that sent the notification, for TIMELINE_KIND_ALERT.
+   *
+   * @generated from field: string alert_rule_name = 17;
+   */
+  alertRuleName: string;
+};
+
+/**
+ * TimelineEntry is one event in an issue's timeline: stored triage activity,
+ * a comment, or a derived event.
+ *
+ * @generated from message everstack.issues.v1.TimelineEntry
+ */
+export declare type TimelineEntryJson = {
+  /**
+   * Stable per entry: "comment:<uuid>", "activity:<n>", "first_seen" or
+   * "regressed". For comments, the part after "comment:" is the comment id
+   * the comment RPCs take.
+   *
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: everstack.issues.v1.TimelineKind kind = 2;
+   */
+  kind?: TimelineKindJson;
+
+  /**
+   * Who did it, for display only: "You" for the caller; otherwise the
+   * person's current email (or name) as the server resolves it from their
+   * user id in this workspace, then the one recorded when it was written
+   * (for people since removed), then "A teammate"; and "System" for changes
+   * without a signed-in user. Never taken from a request. Empty for derived
+   * events.
+   *
+   * @generated from field: string actor_display = 3;
+   */
+  actorDisplay?: string;
+
+  /**
+   * The comment text (plain text, line breaks kept; never HTML). Empty for a
+   * deleted comment.
+   *
+   * @generated from field: string body = 4;
+   */
+  body?: string;
+
+  /**
+   * @generated from field: string from_status = 5;
+   */
+  fromStatus?: string;
+
+  /**
+   * @generated from field: string to_status = 6;
+   */
+  toStatus?: string;
+
+  /**
+   * The label, for TIMELINE_KIND_LABEL.
+   *
+   * @generated from field: string label = 7;
+   */
+  label?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp at = 8;
+   */
+  at?: TimestampJson;
+
+  /**
+   * The caller may edit or delete this entry (a comment they wrote, or any
+   * comment for a workspace admin). See can_edit for editing alone.
+   *
+   * @generated from field: bool editable = 9;
+   */
+  editable?: boolean;
+
+  /**
+   * A comment deleted for good: body is empty, the marker stays.
+   *
+   * @generated from field: bool deleted = 10;
+   */
+  deleted?: boolean;
+
+  /**
+   * What happened, within the kind: resolved, ignored, reopened (status);
+   * assigned, unassigned (assignment); added, removed (label); created,
+   * linked, unlinked (github).
+   *
+   * @generated from field: string action = 11;
+   */
+  action?: string;
+
+  /**
+   * The assignee, for an assignment.
+   *
+   * @generated from field: string assignee = 12;
+   */
+  assignee?: string;
+
+  /**
+   * The caller may edit the comment body (the author only; an admin may
+   * delete someone else's comment but not rewrite it).
+   *
+   * @generated from field: bool can_edit = 13;
+   */
+  canEdit?: boolean;
+
+  /**
+   * A comment edited after it was posted.
+   *
+   * @generated from field: bool edited = 14;
+   */
+  edited?: boolean;
+
+  /**
+   * The comment id, for TIMELINE_KIND_COMMENT.
+   *
+   * @generated from field: string comment_id = 15;
+   */
+  commentId?: string;
+
+  /**
+   * The GitHub issue or pull request URL, for TIMELINE_KIND_GITHUB.
+   *
+   * @generated from field: string url = 16;
+   */
+  url?: string;
+
+  /**
+   * The alert rule that sent the notification, for TIMELINE_KIND_ALERT.
+   *
+   * @generated from field: string alert_rule_name = 17;
+   */
+  alertRuleName?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.TimelineEntry.
+ * Use `create(TimelineEntrySchema)` to create a new message.
+ */
+export declare const TimelineEntrySchema: GenMessage<TimelineEntry, TimelineEntryJson>;
+
+/**
+ * GitHubLink is a GitHub issue or pull request linked to an Everstack issue.
+ * Linking never changes the Everstack issue's status.
+ *
+ * @generated from message everstack.issues.v1.GitHubLink
+ */
+export declare type GitHubLink = Message<"everstack.issues.v1.GitHubLink"> & {
+  /**
+   * The link id UnlinkGitHubIssue takes.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * https://github.com/{owner}/{repo}/(issues|pull)/{number}.
+   *
+   * @generated from field: string url = 2;
+   */
+  url: string;
+
+  /**
+   * owner/name.
+   *
+   * @generated from field: string repository = 3;
+   */
+  repository: string;
+
+  /**
+   * @generated from field: int32 number = 4;
+   */
+  number: number;
+
+  /**
+   * @generated from field: everstack.issues.v1.GitHubLinkKind kind = 5;
+   */
+  kind: GitHubLinkKind;
+
+  /**
+   * @generated from field: string title = 6;
+   */
+  title: string;
+
+  /**
+   * @generated from field: everstack.issues.v1.GitHubLinkState state = 7;
+   */
+  state: GitHubLinkState;
+
+  /**
+   * GitHub's state_reason for an issue: completed, not_planned, reopened, or
+   * empty. "moved" when the repository and number now answer with another
+   * item (the linked one was transferred); such a link keeps its last known
+   * state and is no longer refreshed.
+   *
+   * @generated from field: string state_reason = 8;
+   */
+  stateReason: string;
+
+  /**
+   * When the link last changed (created, or a refresh saw a change).
+   *
+   * @generated from field: google.protobuf.Timestamp updated_at = 9;
+   */
+  updatedAt?: Timestamp;
+
+  /**
+   * When the state was last read from GitHub. The detail read refreshes a
+   * link at most once per 5 minutes.
+   *
+   * @generated from field: google.protobuf.Timestamp last_synced_at = 10;
+   */
+  lastSyncedAt?: Timestamp;
+};
+
+/**
+ * GitHubLink is a GitHub issue or pull request linked to an Everstack issue.
+ * Linking never changes the Everstack issue's status.
+ *
+ * @generated from message everstack.issues.v1.GitHubLink
+ */
+export declare type GitHubLinkJson = {
+  /**
+   * The link id UnlinkGitHubIssue takes.
+   *
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * https://github.com/{owner}/{repo}/(issues|pull)/{number}.
+   *
+   * @generated from field: string url = 2;
+   */
+  url?: string;
+
+  /**
+   * owner/name.
+   *
+   * @generated from field: string repository = 3;
+   */
+  repository?: string;
+
+  /**
+   * @generated from field: int32 number = 4;
+   */
+  number?: number;
+
+  /**
+   * @generated from field: everstack.issues.v1.GitHubLinkKind kind = 5;
+   */
+  kind?: GitHubLinkKindJson;
+
+  /**
+   * @generated from field: string title = 6;
+   */
+  title?: string;
+
+  /**
+   * @generated from field: everstack.issues.v1.GitHubLinkState state = 7;
+   */
+  state?: GitHubLinkStateJson;
+
+  /**
+   * GitHub's state_reason for an issue: completed, not_planned, reopened, or
+   * empty. "moved" when the repository and number now answer with another
+   * item (the linked one was transferred); such a link keeps its last known
+   * state and is no longer refreshed.
+   *
+   * @generated from field: string state_reason = 8;
+   */
+  stateReason?: string;
+
+  /**
+   * When the link last changed (created, or a refresh saw a change).
+   *
+   * @generated from field: google.protobuf.Timestamp updated_at = 9;
+   */
+  updatedAt?: TimestampJson;
+
+  /**
+   * When the state was last read from GitHub. The detail read refreshes a
+   * link at most once per 5 minutes.
+   *
+   * @generated from field: google.protobuf.Timestamp last_synced_at = 10;
+   */
+  lastSyncedAt?: TimestampJson;
+};
+
+/**
+ * Describes the message everstack.issues.v1.GitHubLink.
+ * Use `create(GitHubLinkSchema)` to create a new message.
+ */
+export declare const GitHubLinkSchema: GenMessage<GitHubLink, GitHubLinkJson>;
+
+/**
+ * GitHubIssueInstallation is one installation's issue access.
+ *
+ * @generated from message everstack.issues.v1.GitHubIssueInstallation
+ */
+export declare type GitHubIssueInstallation = Message<"everstack.issues.v1.GitHubIssueInstallation"> & {
+  /**
+   * @generated from field: int64 installation_id = 1;
+   */
+  installationId: bigint;
+
+  /**
+   * @generated from field: string account_login = 2;
+   */
+  accountLogin: string;
+
+  /**
+   * Organization or User.
+   *
+   * @generated from field: string account_type = 3;
+   */
+  accountType: string;
+
+  /**
+   * @generated from field: everstack.issues.v1.GitHubIssueAccess access = 4;
+   */
+  access: GitHubIssueAccess;
+
+  /**
+   * The App requests issues: write (live GET /app, cached 5 minutes).
+   *
+   * @generated from field: bool app_has_permission = 5;
+   */
+  appHasPermission: boolean;
+
+  /**
+   * The installation approved issues: write (live installation read, or the
+   * stored permissions when that read fails).
+   *
+   * @generated from field: bool installation_granted = 6;
+   */
+  installationGranted: boolean;
+
+  /**
+   * Where the owner can fix a missing permission: the App's permission
+   * settings, or the installation's settings. Empty when it is not theirs to
+   * fix (the shared Everstack App) or when ready.
+   *
+   * @generated from field: string fix_url = 7;
+   */
+  fixUrl: string;
+
+  /**
+   * A sentence for the console when not ready.
+   *
+   * @generated from field: string message = 8;
+   */
+  message: string;
+
+  /**
+   * The installation was made by Everstack's shared App rather than the
+   * workspace's own.
+   *
+   * @generated from field: bool shared_app = 9;
+   */
+  sharedApp: boolean;
+};
+
+/**
+ * GitHubIssueInstallation is one installation's issue access.
+ *
+ * @generated from message everstack.issues.v1.GitHubIssueInstallation
+ */
+export declare type GitHubIssueInstallationJson = {
+  /**
+   * @generated from field: int64 installation_id = 1;
+   */
+  installationId?: string;
+
+  /**
+   * @generated from field: string account_login = 2;
+   */
+  accountLogin?: string;
+
+  /**
+   * Organization or User.
+   *
+   * @generated from field: string account_type = 3;
+   */
+  accountType?: string;
+
+  /**
+   * @generated from field: everstack.issues.v1.GitHubIssueAccess access = 4;
+   */
+  access?: GitHubIssueAccessJson;
+
+  /**
+   * The App requests issues: write (live GET /app, cached 5 minutes).
+   *
+   * @generated from field: bool app_has_permission = 5;
+   */
+  appHasPermission?: boolean;
+
+  /**
+   * The installation approved issues: write (live installation read, or the
+   * stored permissions when that read fails).
+   *
+   * @generated from field: bool installation_granted = 6;
+   */
+  installationGranted?: boolean;
+
+  /**
+   * Where the owner can fix a missing permission: the App's permission
+   * settings, or the installation's settings. Empty when it is not theirs to
+   * fix (the shared Everstack App) or when ready.
+   *
+   * @generated from field: string fix_url = 7;
+   */
+  fixUrl?: string;
+
+  /**
+   * A sentence for the console when not ready.
+   *
+   * @generated from field: string message = 8;
+   */
+  message?: string;
+
+  /**
+   * The installation was made by Everstack's shared App rather than the
+   * workspace's own.
+   *
+   * @generated from field: bool shared_app = 9;
+   */
+  sharedApp?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.GitHubIssueInstallation.
+ * Use `create(GitHubIssueInstallationSchema)` to create a new message.
+ */
+export declare const GitHubIssueInstallationSchema: GenMessage<GitHubIssueInstallation, GitHubIssueInstallationJson>;
+
+/**
+ * GitHubIssueRepository is a repository an installation has selected.
+ *
+ * @generated from message everstack.issues.v1.GitHubIssueRepository
+ */
+export declare type GitHubIssueRepository = Message<"everstack.issues.v1.GitHubIssueRepository"> & {
+  /**
+   * @generated from field: int64 id = 1;
+   */
+  id: bigint;
+
+  /**
+   * owner/name.
+   *
+   * @generated from field: string full_name = 2;
+   */
+  fullName: string;
+
+  /**
+   * Public repositories need confirm_public to post to.
+   *
+   * @generated from field: bool private = 3;
+   */
+  private: boolean;
+};
+
+/**
+ * GitHubIssueRepository is a repository an installation has selected.
+ *
+ * @generated from message everstack.issues.v1.GitHubIssueRepository
+ */
+export declare type GitHubIssueRepositoryJson = {
+  /**
+   * @generated from field: int64 id = 1;
+   */
+  id?: string;
+
+  /**
+   * owner/name.
+   *
+   * @generated from field: string full_name = 2;
+   */
+  fullName?: string;
+
+  /**
+   * Public repositories need confirm_public to post to.
+   *
+   * @generated from field: bool private = 3;
+   */
+  private?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.GitHubIssueRepository.
+ * Use `create(GitHubIssueRepositorySchema)` to create a new message.
+ */
+export declare const GitHubIssueRepositorySchema: GenMessage<GitHubIssueRepository, GitHubIssueRepositoryJson>;
+
+/**
+ * LabelCount is one workspace label and how many issues carry it.
+ *
+ * @generated from message everstack.issues.v1.LabelCount
+ */
+export declare type LabelCount = Message<"everstack.issues.v1.LabelCount"> & {
+  /**
+   * @generated from field: string label = 1;
+   */
+  label: string;
+
+  /**
+   * @generated from field: int64 count = 2;
+   */
+  count: bigint;
+};
+
+/**
+ * LabelCount is one workspace label and how many issues carry it.
+ *
+ * @generated from message everstack.issues.v1.LabelCount
+ */
+export declare type LabelCountJson = {
+  /**
+   * @generated from field: string label = 1;
+   */
+  label?: string;
+
+  /**
+   * @generated from field: int64 count = 2;
+   */
+  count?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.LabelCount.
+ * Use `create(LabelCountSchema)` to create a new message.
+ */
+export declare const LabelCountSchema: GenMessage<LabelCount, LabelCountJson>;
+
+/**
  * @generated from message everstack.issues.v1.ListIssuesRequest
  */
 export declare type ListIssuesRequest = Message<"everstack.issues.v1.ListIssuesRequest"> & {
   /**
+   * The window is half-open: [from, to).
+   *
    * @generated from field: google.protobuf.Timestamp from = 1;
    */
   from?: Timestamp;
@@ -694,7 +1708,8 @@ export declare type ListIssuesRequest = Message<"everstack.issues.v1.ListIssuesR
   to?: Timestamp;
 
   /**
-   * Filter by lifecycle status; UNSPECIFIED returns all.
+   * Filter by lifecycle status; UNSPECIFIED returns all. UNRESOLVED also
+   * returns regressed issues, since they are open again.
    *
    * @generated from field: everstack.issues.v1.IssueStatus status_filter = 3;
    */
@@ -716,6 +1731,71 @@ export declare type ListIssuesRequest = Message<"everstack.issues.v1.ListIssuesR
    * @generated from field: int32 offset = 6;
    */
   offset: number;
+
+  /**
+   * @generated from field: everstack.issues.v1.IssueSort sort = 7;
+   */
+  sort: IssueSort;
+
+  /**
+   * Any of these categories; empty means all.
+   *
+   * @generated from field: repeated everstack.issues.v1.IssueCategory categories = 8;
+   */
+  categories: IssueCategory[];
+
+  /**
+   * Issues where any provider seen is in this set (case-insensitive).
+   *
+   * @generated from field: repeated string providers = 9;
+   */
+  providers: string[];
+
+  /**
+   * An assignee email (case-insensitive), or the literal "unassigned".
+   * Empty means anyone. The server has no email for the caller, so "me" is
+   * resolved by the client.
+   *
+   * @generated from field: string assignee = 10;
+   */
+  assignee: string;
+
+  /**
+   * @generated from field: bool only_new = 11;
+   */
+  onlyNew: boolean;
+
+  /**
+   * @generated from field: bool only_spiking = 12;
+   */
+  onlySpiking: boolean;
+
+  /**
+   * Issues with an event in any of these environments: the resource
+   * attribute deployment.environment (or deployment.environment.name), or
+   * metadata deployment.environment for SDK-captured errors.
+   *
+   * @generated from field: repeated string environments = 13;
+   */
+  environments: string[];
+
+  /**
+   * Only errors captured by the SDKs (capture_exception, failed SDK spans).
+   * Counts, previous counts and first seen then cover the SDK-captured
+   * events only; this is what the Connect SDK sheet's "received N errors
+   * from your code" reads.
+   *
+   * @generated from field: bool sdk_only = 14;
+   */
+  sdkOnly: boolean;
+
+  /**
+   * Issues carrying any of these labels; empty means all. Applied with the
+   * other filters, before paging.
+   *
+   * @generated from field: repeated string labels = 15;
+   */
+  labels: string[];
 };
 
 /**
@@ -723,6 +1803,8 @@ export declare type ListIssuesRequest = Message<"everstack.issues.v1.ListIssuesR
  */
 export declare type ListIssuesRequestJson = {
   /**
+   * The window is half-open: [from, to).
+   *
    * @generated from field: google.protobuf.Timestamp from = 1;
    */
   from?: TimestampJson;
@@ -733,7 +1815,8 @@ export declare type ListIssuesRequestJson = {
   to?: TimestampJson;
 
   /**
-   * Filter by lifecycle status; UNSPECIFIED returns all.
+   * Filter by lifecycle status; UNSPECIFIED returns all. UNRESOLVED also
+   * returns regressed issues, since they are open again.
    *
    * @generated from field: everstack.issues.v1.IssueStatus status_filter = 3;
    */
@@ -755,6 +1838,71 @@ export declare type ListIssuesRequestJson = {
    * @generated from field: int32 offset = 6;
    */
   offset?: number;
+
+  /**
+   * @generated from field: everstack.issues.v1.IssueSort sort = 7;
+   */
+  sort?: IssueSortJson;
+
+  /**
+   * Any of these categories; empty means all.
+   *
+   * @generated from field: repeated everstack.issues.v1.IssueCategory categories = 8;
+   */
+  categories?: IssueCategoryJson[];
+
+  /**
+   * Issues where any provider seen is in this set (case-insensitive).
+   *
+   * @generated from field: repeated string providers = 9;
+   */
+  providers?: string[];
+
+  /**
+   * An assignee email (case-insensitive), or the literal "unassigned".
+   * Empty means anyone. The server has no email for the caller, so "me" is
+   * resolved by the client.
+   *
+   * @generated from field: string assignee = 10;
+   */
+  assignee?: string;
+
+  /**
+   * @generated from field: bool only_new = 11;
+   */
+  onlyNew?: boolean;
+
+  /**
+   * @generated from field: bool only_spiking = 12;
+   */
+  onlySpiking?: boolean;
+
+  /**
+   * Issues with an event in any of these environments: the resource
+   * attribute deployment.environment (or deployment.environment.name), or
+   * metadata deployment.environment for SDK-captured errors.
+   *
+   * @generated from field: repeated string environments = 13;
+   */
+  environments?: string[];
+
+  /**
+   * Only errors captured by the SDKs (capture_exception, failed SDK spans).
+   * Counts, previous counts and first seen then cover the SDK-captured
+   * events only; this is what the Connect SDK sheet's "received N errors
+   * from your code" reads.
+   *
+   * @generated from field: bool sdk_only = 14;
+   */
+  sdkOnly?: boolean;
+
+  /**
+   * Issues carrying any of these labels; empty means all. Applied with the
+   * other filters, before paging.
+   *
+   * @generated from field: repeated string labels = 15;
+   */
+  labels?: string[];
 };
 
 /**
@@ -773,9 +1921,76 @@ export declare type ListIssuesResponse = Message<"everstack.issues.v1.ListIssues
   issues: Issue[];
 
   /**
+   * Issues matching the filter across all pages (not the page length).
+   *
    * @generated from field: int32 total = 2;
    */
   total: number;
+
+  /**
+   * Issues in the window per status, ignoring the status filter but applying
+   * the query and every other filter (dimensions and the only_new /
+   * only_spiking toggles), so each status tab counts what it would show.
+   * Buckets are exclusive: regressed issues count only there.
+   *
+   * @generated from field: everstack.issues.v1.IssueStatusCounts status_counts = 3;
+   */
+  statusCounts?: IssueStatusCounts;
+
+  /**
+   * True when the window had more issue groups than one read aggregates, so
+   * total and status_counts are lower bounds.
+   *
+   * @generated from field: bool truncated = 4;
+   */
+  truncated: boolean;
+
+  /**
+   * Over every group in the window matching the filters, ignoring only_new
+   * and only_spiking (the summary strip toggles those) and the page.
+   *
+   * @generated from field: everstack.issues.v1.IssueSummary summary = 5;
+   */
+  summary?: IssueSummary;
+
+  /**
+   * Environments seen in the window, for the environment filter. Ignores the
+   * category, provider, environment and assignee filters.
+   *
+   * @generated from field: repeated string environments = 6;
+   */
+  environments: string[];
+
+  /**
+   * Providers seen in the window, for the provider filter's options (the
+   * client has no other source for them). Same scope as environments.
+   *
+   * @generated from field: repeated string providers = 7;
+   */
+  providers: string[];
+
+  /**
+   * The previous window of equal length lies fully inside the 30-day
+   * retention, so previous_count and is_spiking are meaningful. Without it a
+   * client cannot tell "no previous data" from "dropped to zero", and would
+   * show every row of a long window as new or spiking.
+   *
+   * @generated from field: bool previous_window_complete = 8;
+   */
+  previousWindowComplete: boolean;
+
+  /**
+   * Users were not read, so every users figure (Issue.users,
+   * summary.users_affected) is 0 and means "unknown", not "nobody". Set when
+   * the users read failed (the list is still returned, in events order for
+   * the users sort) and for sdk_only requests not sorted by users, which skip
+   * the read. Otherwise users are read for every matching issue, whatever the
+   * sort; the gateway caches that read for up to a minute per tenant, window
+   * and set of matching issues.
+   *
+   * @generated from field: bool users_unavailable = 9;
+   */
+  usersUnavailable: boolean;
 };
 
 /**
@@ -788,9 +2003,76 @@ export declare type ListIssuesResponseJson = {
   issues?: IssueJson[];
 
   /**
+   * Issues matching the filter across all pages (not the page length).
+   *
    * @generated from field: int32 total = 2;
    */
   total?: number;
+
+  /**
+   * Issues in the window per status, ignoring the status filter but applying
+   * the query and every other filter (dimensions and the only_new /
+   * only_spiking toggles), so each status tab counts what it would show.
+   * Buckets are exclusive: regressed issues count only there.
+   *
+   * @generated from field: everstack.issues.v1.IssueStatusCounts status_counts = 3;
+   */
+  statusCounts?: IssueStatusCountsJson;
+
+  /**
+   * True when the window had more issue groups than one read aggregates, so
+   * total and status_counts are lower bounds.
+   *
+   * @generated from field: bool truncated = 4;
+   */
+  truncated?: boolean;
+
+  /**
+   * Over every group in the window matching the filters, ignoring only_new
+   * and only_spiking (the summary strip toggles those) and the page.
+   *
+   * @generated from field: everstack.issues.v1.IssueSummary summary = 5;
+   */
+  summary?: IssueSummaryJson;
+
+  /**
+   * Environments seen in the window, for the environment filter. Ignores the
+   * category, provider, environment and assignee filters.
+   *
+   * @generated from field: repeated string environments = 6;
+   */
+  environments?: string[];
+
+  /**
+   * Providers seen in the window, for the provider filter's options (the
+   * client has no other source for them). Same scope as environments.
+   *
+   * @generated from field: repeated string providers = 7;
+   */
+  providers?: string[];
+
+  /**
+   * The previous window of equal length lies fully inside the 30-day
+   * retention, so previous_count and is_spiking are meaningful. Without it a
+   * client cannot tell "no previous data" from "dropped to zero", and would
+   * show every row of a long window as new or spiking.
+   *
+   * @generated from field: bool previous_window_complete = 8;
+   */
+  previousWindowComplete?: boolean;
+
+  /**
+   * Users were not read, so every users figure (Issue.users,
+   * summary.users_affected) is 0 and means "unknown", not "nobody". Set when
+   * the users read failed (the list is still returned, in events order for
+   * the users sort) and for sdk_only requests not sorted by users, which skip
+   * the read. Otherwise users are read for every matching issue, whatever the
+   * sort; the gateway caches that read for up to a minute per tenant, window
+   * and set of matching issues.
+   *
+   * @generated from field: bool users_unavailable = 9;
+   */
+  usersUnavailable?: boolean;
 };
 
 /**
@@ -798,6 +2080,114 @@ export declare type ListIssuesResponseJson = {
  * Use `create(ListIssuesResponseSchema)` to create a new message.
  */
 export declare const ListIssuesResponseSchema: GenMessage<ListIssuesResponse, ListIssuesResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.IssueSummary
+ */
+export declare type IssueSummary = Message<"everstack.issues.v1.IssueSummary"> & {
+  /**
+   * @generated from field: int32 new = 1;
+   */
+  new: number;
+
+  /**
+   * @generated from field: int32 spiking = 2;
+   */
+  spiking: number;
+
+  /**
+   * Distinct end users across all failing traces of the matching groups;
+   * 0 when ListIssuesResponse.users_unavailable is set.
+   *
+   * @generated from field: int64 users_affected = 3;
+   */
+  usersAffected: bigint;
+};
+
+/**
+ * @generated from message everstack.issues.v1.IssueSummary
+ */
+export declare type IssueSummaryJson = {
+  /**
+   * @generated from field: int32 new = 1;
+   */
+  new?: number;
+
+  /**
+   * @generated from field: int32 spiking = 2;
+   */
+  spiking?: number;
+
+  /**
+   * Distinct end users across all failing traces of the matching groups;
+   * 0 when ListIssuesResponse.users_unavailable is set.
+   *
+   * @generated from field: int64 users_affected = 3;
+   */
+  usersAffected?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.IssueSummary.
+ * Use `create(IssueSummarySchema)` to create a new message.
+ */
+export declare const IssueSummarySchema: GenMessage<IssueSummary, IssueSummaryJson>;
+
+/**
+ * @generated from message everstack.issues.v1.IssueStatusCounts
+ */
+export declare type IssueStatusCounts = Message<"everstack.issues.v1.IssueStatusCounts"> & {
+  /**
+   * @generated from field: int32 unresolved = 1;
+   */
+  unresolved: number;
+
+  /**
+   * @generated from field: int32 regressed = 2;
+   */
+  regressed: number;
+
+  /**
+   * @generated from field: int32 resolved = 3;
+   */
+  resolved: number;
+
+  /**
+   * @generated from field: int32 ignored = 4;
+   */
+  ignored: number;
+};
+
+/**
+ * @generated from message everstack.issues.v1.IssueStatusCounts
+ */
+export declare type IssueStatusCountsJson = {
+  /**
+   * @generated from field: int32 unresolved = 1;
+   */
+  unresolved?: number;
+
+  /**
+   * @generated from field: int32 regressed = 2;
+   */
+  regressed?: number;
+
+  /**
+   * @generated from field: int32 resolved = 3;
+   */
+  resolved?: number;
+
+  /**
+   * @generated from field: int32 ignored = 4;
+   */
+  ignored?: number;
+};
+
+/**
+ * Describes the message everstack.issues.v1.IssueStatusCounts.
+ * Use `create(IssueStatusCountsSchema)` to create a new message.
+ */
+export declare const IssueStatusCountsSchema: GenMessage<IssueStatusCounts, IssueStatusCountsJson>;
 
 /**
  * @generated from message everstack.issues.v1.GetIssueRequest
@@ -819,7 +2209,8 @@ export declare type GetIssueRequest = Message<"everstack.issues.v1.GetIssueReque
   to?: Timestamp;
 
   /**
-   * Trend bucket size, e.g. "hour" or "day"; empty lets the server choose.
+   * Trend bucket size: "minute", "hour" or "day"; empty lets the server
+   * choose from the window length.
    *
    * @generated from field: string interval = 4;
    */
@@ -846,7 +2237,8 @@ export declare type GetIssueRequestJson = {
   to?: TimestampJson;
 
   /**
-   * Trend bucket size, e.g. "hour" or "day"; empty lets the server choose.
+   * Trend bucket size: "minute", "hour" or "day"; empty lets the server
+   * choose from the window length.
    *
    * @generated from field: string interval = 4;
    */
@@ -900,7 +2292,8 @@ export declare type GetIssueResponse = Message<"everstack.issues.v1.GetIssueResp
   tags: TagDistribution[];
 
   /**
-   * Distinct sessions affected (our "users affected" proxy).
+   * Distinct end users (trace.user_id, user.id, user_id) in the traces the
+   * issue occurred in.
    *
    * @generated from field: int64 users = 7;
    */
@@ -912,6 +2305,64 @@ export declare type GetIssueResponse = Message<"everstack.issues.v1.GetIssueResp
    * @generated from field: repeated everstack.issues.v1.IssueActivity activity = 8;
    */
   activity: IssueActivity[];
+
+  /**
+   * Distinct sessions in the traces the issue occurred in.
+   *
+   * @generated from field: int64 sessions = 9;
+   */
+  sessions: bigint;
+
+  /**
+   * Trend bucket size used: "minute", "hour" or "day". The trend is
+   * zero-filled across the window.
+   *
+   * @generated from field: string interval = 10;
+   */
+  interval: string;
+
+  /**
+   * See ListIssuesResponse.previous_window_complete.
+   *
+   * @generated from field: bool previous_window_complete = 11;
+   */
+  previousWindowComplete: boolean;
+
+  /**
+   * The latest event's stack trace (exception.stacktrace, or an OTel
+   * exception event's), with credentials scrubbed; a trace over 32 KB keeps
+   * its first 8 KB and last 24 KB. Empty when the event carries none. The
+   * raw attribute is left out of latest_event.attributes, and
+   * latest_event.message is scrubbed the same way.
+   *
+   * @generated from field: string stacktrace = 12;
+   */
+  stacktrace: string;
+
+  /**
+   * Status changes, assignments, labels, comments and the derived first
+   * seen and regressed events, newest first, at most 200. Supersedes
+   * activity for display; activity is kept for older clients.
+   *
+   * @generated from field: repeated everstack.issues.v1.TimelineEntry timeline = 13;
+   */
+  timeline: TimelineEntry[];
+
+  /**
+   * The timeline had more than 200 entries; the oldest are left out.
+   *
+   * @generated from field: bool timeline_has_more = 14;
+   */
+  timelineHasMore: boolean;
+
+  /**
+   * GitHub issues and pull requests linked to this issue, newest first. A
+   * link not read from GitHub in the last 5 minutes is refreshed first
+   * (read-only: it never changes the issue's status).
+   *
+   * @generated from field: repeated everstack.issues.v1.GitHubLink github_links = 15;
+   */
+  githubLinks: GitHubLink[];
 };
 
 /**
@@ -955,7 +2406,8 @@ export declare type GetIssueResponseJson = {
   tags?: TagDistributionJson[];
 
   /**
-   * Distinct sessions affected (our "users affected" proxy).
+   * Distinct end users (trace.user_id, user.id, user_id) in the traces the
+   * issue occurred in.
    *
    * @generated from field: int64 users = 7;
    */
@@ -967,6 +2419,64 @@ export declare type GetIssueResponseJson = {
    * @generated from field: repeated everstack.issues.v1.IssueActivity activity = 8;
    */
   activity?: IssueActivityJson[];
+
+  /**
+   * Distinct sessions in the traces the issue occurred in.
+   *
+   * @generated from field: int64 sessions = 9;
+   */
+  sessions?: string;
+
+  /**
+   * Trend bucket size used: "minute", "hour" or "day". The trend is
+   * zero-filled across the window.
+   *
+   * @generated from field: string interval = 10;
+   */
+  interval?: string;
+
+  /**
+   * See ListIssuesResponse.previous_window_complete.
+   *
+   * @generated from field: bool previous_window_complete = 11;
+   */
+  previousWindowComplete?: boolean;
+
+  /**
+   * The latest event's stack trace (exception.stacktrace, or an OTel
+   * exception event's), with credentials scrubbed; a trace over 32 KB keeps
+   * its first 8 KB and last 24 KB. Empty when the event carries none. The
+   * raw attribute is left out of latest_event.attributes, and
+   * latest_event.message is scrubbed the same way.
+   *
+   * @generated from field: string stacktrace = 12;
+   */
+  stacktrace?: string;
+
+  /**
+   * Status changes, assignments, labels, comments and the derived first
+   * seen and regressed events, newest first, at most 200. Supersedes
+   * activity for display; activity is kept for older clients.
+   *
+   * @generated from field: repeated everstack.issues.v1.TimelineEntry timeline = 13;
+   */
+  timeline?: TimelineEntryJson[];
+
+  /**
+   * The timeline had more than 200 entries; the oldest are left out.
+   *
+   * @generated from field: bool timeline_has_more = 14;
+   */
+  timelineHasMore?: boolean;
+
+  /**
+   * GitHub issues and pull requests linked to this issue, newest first. A
+   * link not read from GitHub in the last 5 minutes is refreshed first
+   * (read-only: it never changes the issue's status).
+   *
+   * @generated from field: repeated everstack.issues.v1.GitHubLink github_links = 15;
+   */
+  githubLinks?: GitHubLinkJson[];
 };
 
 /**
@@ -985,6 +2495,9 @@ export declare type UpdateIssueStatusRequest = Message<"everstack.issues.v1.Upda
   fingerprint: string;
 
   /**
+   * UNSPECIFIED keeps the stored status (an assignment-only change).
+   * REGRESSED is derived and cannot be set.
+   *
    * @generated from field: everstack.issues.v1.IssueStatus status = 2;
    */
   status: IssueStatus;
@@ -1023,6 +2536,9 @@ export declare type UpdateIssueStatusRequestJson = {
   fingerprint?: string;
 
   /**
+   * UNSPECIFIED keeps the stored status (an assignment-only change).
+   * REGRESSED is derived and cannot be set.
+   *
    * @generated from field: everstack.issues.v1.IssueStatus status = 2;
    */
   status?: IssueStatusJson;
@@ -1082,6 +2598,992 @@ export declare type UpdateIssueStatusResponseJson = {
  * Use `create(UpdateIssueStatusResponseSchema)` to create a new message.
  */
 export declare const UpdateIssueStatusResponseSchema: GenMessage<UpdateIssueStatusResponse, UpdateIssueStatusResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.AddIssueLabelRequest
+ */
+export declare type AddIssueLabelRequest = Message<"everstack.issues.v1.AddIssueLabelRequest"> & {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint: string;
+
+  /**
+   * Lowercase, ^[a-z0-9][a-z0-9._:-]{0,39}$. Surrounding space is trimmed
+   * and the label lowercased before validation.
+   *
+   * @generated from field: string label = 2;
+   */
+  label: string;
+};
+
+/**
+ * @generated from message everstack.issues.v1.AddIssueLabelRequest
+ */
+export declare type AddIssueLabelRequestJson = {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint?: string;
+
+  /**
+   * Lowercase, ^[a-z0-9][a-z0-9._:-]{0,39}$. Surrounding space is trimmed
+   * and the label lowercased before validation.
+   *
+   * @generated from field: string label = 2;
+   */
+  label?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.AddIssueLabelRequest.
+ * Use `create(AddIssueLabelRequestSchema)` to create a new message.
+ */
+export declare const AddIssueLabelRequestSchema: GenMessage<AddIssueLabelRequest, AddIssueLabelRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.AddIssueLabelResponse
+ */
+export declare type AddIssueLabelResponse = Message<"everstack.issues.v1.AddIssueLabelResponse"> & {
+  /**
+   * The issue's labels after the change, sorted.
+   *
+   * @generated from field: repeated string labels = 1;
+   */
+  labels: string[];
+
+  /**
+   * False when the issue already had the label (nothing changed).
+   *
+   * @generated from field: bool added = 2;
+   */
+  added: boolean;
+};
+
+/**
+ * @generated from message everstack.issues.v1.AddIssueLabelResponse
+ */
+export declare type AddIssueLabelResponseJson = {
+  /**
+   * The issue's labels after the change, sorted.
+   *
+   * @generated from field: repeated string labels = 1;
+   */
+  labels?: string[];
+
+  /**
+   * False when the issue already had the label (nothing changed).
+   *
+   * @generated from field: bool added = 2;
+   */
+  added?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.AddIssueLabelResponse.
+ * Use `create(AddIssueLabelResponseSchema)` to create a new message.
+ */
+export declare const AddIssueLabelResponseSchema: GenMessage<AddIssueLabelResponse, AddIssueLabelResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.RemoveIssueLabelRequest
+ */
+export declare type RemoveIssueLabelRequest = Message<"everstack.issues.v1.RemoveIssueLabelRequest"> & {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint: string;
+
+  /**
+   * @generated from field: string label = 2;
+   */
+  label: string;
+};
+
+/**
+ * @generated from message everstack.issues.v1.RemoveIssueLabelRequest
+ */
+export declare type RemoveIssueLabelRequestJson = {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint?: string;
+
+  /**
+   * @generated from field: string label = 2;
+   */
+  label?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.RemoveIssueLabelRequest.
+ * Use `create(RemoveIssueLabelRequestSchema)` to create a new message.
+ */
+export declare const RemoveIssueLabelRequestSchema: GenMessage<RemoveIssueLabelRequest, RemoveIssueLabelRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.RemoveIssueLabelResponse
+ */
+export declare type RemoveIssueLabelResponse = Message<"everstack.issues.v1.RemoveIssueLabelResponse"> & {
+  /**
+   * @generated from field: repeated string labels = 1;
+   */
+  labels: string[];
+
+  /**
+   * False when the issue did not have the label.
+   *
+   * @generated from field: bool removed = 2;
+   */
+  removed: boolean;
+};
+
+/**
+ * @generated from message everstack.issues.v1.RemoveIssueLabelResponse
+ */
+export declare type RemoveIssueLabelResponseJson = {
+  /**
+   * @generated from field: repeated string labels = 1;
+   */
+  labels?: string[];
+
+  /**
+   * False when the issue did not have the label.
+   *
+   * @generated from field: bool removed = 2;
+   */
+  removed?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.RemoveIssueLabelResponse.
+ * Use `create(RemoveIssueLabelResponseSchema)` to create a new message.
+ */
+export declare const RemoveIssueLabelResponseSchema: GenMessage<RemoveIssueLabelResponse, RemoveIssueLabelResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.ListIssueLabelsRequest
+ */
+export declare type ListIssueLabelsRequest = Message<"everstack.issues.v1.ListIssueLabelsRequest"> & {
+};
+
+/**
+ * @generated from message everstack.issues.v1.ListIssueLabelsRequest
+ */
+export declare type ListIssueLabelsRequestJson = {
+};
+
+/**
+ * Describes the message everstack.issues.v1.ListIssueLabelsRequest.
+ * Use `create(ListIssueLabelsRequestSchema)` to create a new message.
+ */
+export declare const ListIssueLabelsRequestSchema: GenMessage<ListIssueLabelsRequest, ListIssueLabelsRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.ListIssueLabelsResponse
+ */
+export declare type ListIssueLabelsResponse = Message<"everstack.issues.v1.ListIssueLabelsResponse"> & {
+  /**
+   * The workspace's labels by use, most used first, at most 50.
+   *
+   * @generated from field: repeated everstack.issues.v1.LabelCount labels = 1;
+   */
+  labels: LabelCount[];
+};
+
+/**
+ * @generated from message everstack.issues.v1.ListIssueLabelsResponse
+ */
+export declare type ListIssueLabelsResponseJson = {
+  /**
+   * The workspace's labels by use, most used first, at most 50.
+   *
+   * @generated from field: repeated everstack.issues.v1.LabelCount labels = 1;
+   */
+  labels?: LabelCountJson[];
+};
+
+/**
+ * Describes the message everstack.issues.v1.ListIssueLabelsResponse.
+ * Use `create(ListIssueLabelsResponseSchema)` to create a new message.
+ */
+export declare const ListIssueLabelsResponseSchema: GenMessage<ListIssueLabelsResponse, ListIssueLabelsResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.AddIssueCommentRequest
+ */
+export declare type AddIssueCommentRequest = Message<"everstack.issues.v1.AddIssueCommentRequest"> & {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint: string;
+
+  /**
+   * Plain text, 1 to 10,000 characters; line breaks are kept.
+   *
+   * @generated from field: string body = 2;
+   */
+  body: string;
+};
+
+/**
+ * @generated from message everstack.issues.v1.AddIssueCommentRequest
+ */
+export declare type AddIssueCommentRequestJson = {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint?: string;
+
+  /**
+   * Plain text, 1 to 10,000 characters; line breaks are kept.
+   *
+   * @generated from field: string body = 2;
+   */
+  body?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.AddIssueCommentRequest.
+ * Use `create(AddIssueCommentRequestSchema)` to create a new message.
+ */
+export declare const AddIssueCommentRequestSchema: GenMessage<AddIssueCommentRequest, AddIssueCommentRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.AddIssueCommentResponse
+ */
+export declare type AddIssueCommentResponse = Message<"everstack.issues.v1.AddIssueCommentResponse"> & {
+  /**
+   * @generated from field: everstack.issues.v1.TimelineEntry entry = 1;
+   */
+  entry?: TimelineEntry;
+};
+
+/**
+ * @generated from message everstack.issues.v1.AddIssueCommentResponse
+ */
+export declare type AddIssueCommentResponseJson = {
+  /**
+   * @generated from field: everstack.issues.v1.TimelineEntry entry = 1;
+   */
+  entry?: TimelineEntryJson;
+};
+
+/**
+ * Describes the message everstack.issues.v1.AddIssueCommentResponse.
+ * Use `create(AddIssueCommentResponseSchema)` to create a new message.
+ */
+export declare const AddIssueCommentResponseSchema: GenMessage<AddIssueCommentResponse, AddIssueCommentResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.UpdateIssueCommentRequest
+ */
+export declare type UpdateIssueCommentRequest = Message<"everstack.issues.v1.UpdateIssueCommentRequest"> & {
+  /**
+   * The comment id (TimelineEntry.comment_id).
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string body = 2;
+   */
+  body: string;
+};
+
+/**
+ * @generated from message everstack.issues.v1.UpdateIssueCommentRequest
+ */
+export declare type UpdateIssueCommentRequestJson = {
+  /**
+   * The comment id (TimelineEntry.comment_id).
+   *
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string body = 2;
+   */
+  body?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.UpdateIssueCommentRequest.
+ * Use `create(UpdateIssueCommentRequestSchema)` to create a new message.
+ */
+export declare const UpdateIssueCommentRequestSchema: GenMessage<UpdateIssueCommentRequest, UpdateIssueCommentRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.UpdateIssueCommentResponse
+ */
+export declare type UpdateIssueCommentResponse = Message<"everstack.issues.v1.UpdateIssueCommentResponse"> & {
+  /**
+   * @generated from field: everstack.issues.v1.TimelineEntry entry = 1;
+   */
+  entry?: TimelineEntry;
+};
+
+/**
+ * @generated from message everstack.issues.v1.UpdateIssueCommentResponse
+ */
+export declare type UpdateIssueCommentResponseJson = {
+  /**
+   * @generated from field: everstack.issues.v1.TimelineEntry entry = 1;
+   */
+  entry?: TimelineEntryJson;
+};
+
+/**
+ * Describes the message everstack.issues.v1.UpdateIssueCommentResponse.
+ * Use `create(UpdateIssueCommentResponseSchema)` to create a new message.
+ */
+export declare const UpdateIssueCommentResponseSchema: GenMessage<UpdateIssueCommentResponse, UpdateIssueCommentResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.DeleteIssueCommentRequest
+ */
+export declare type DeleteIssueCommentRequest = Message<"everstack.issues.v1.DeleteIssueCommentRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.issues.v1.DeleteIssueCommentRequest
+ */
+export declare type DeleteIssueCommentRequestJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.DeleteIssueCommentRequest.
+ * Use `create(DeleteIssueCommentRequestSchema)` to create a new message.
+ */
+export declare const DeleteIssueCommentRequestSchema: GenMessage<DeleteIssueCommentRequest, DeleteIssueCommentRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.DeleteIssueCommentResponse
+ */
+export declare type DeleteIssueCommentResponse = Message<"everstack.issues.v1.DeleteIssueCommentResponse"> & {
+  /**
+   * The deleted marker left in the timeline.
+   *
+   * @generated from field: everstack.issues.v1.TimelineEntry entry = 1;
+   */
+  entry?: TimelineEntry;
+};
+
+/**
+ * @generated from message everstack.issues.v1.DeleteIssueCommentResponse
+ */
+export declare type DeleteIssueCommentResponseJson = {
+  /**
+   * The deleted marker left in the timeline.
+   *
+   * @generated from field: everstack.issues.v1.TimelineEntry entry = 1;
+   */
+  entry?: TimelineEntryJson;
+};
+
+/**
+ * Describes the message everstack.issues.v1.DeleteIssueCommentResponse.
+ * Use `create(DeleteIssueCommentResponseSchema)` to create a new message.
+ */
+export declare const DeleteIssueCommentResponseSchema: GenMessage<DeleteIssueCommentResponse, DeleteIssueCommentResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.GetGitHubIssueAccessRequest
+ */
+export declare type GetGitHubIssueAccessRequest = Message<"everstack.issues.v1.GetGitHubIssueAccessRequest"> & {
+  /**
+   * Re-read GitHub now instead of the cached answer (after fixing a
+   * permission). Honored only for callers who can write (can_write), at
+   * most every 15 seconds per installation and per App.
+   *
+   * @generated from field: bool refresh = 1;
+   */
+  refresh: boolean;
+};
+
+/**
+ * @generated from message everstack.issues.v1.GetGitHubIssueAccessRequest
+ */
+export declare type GetGitHubIssueAccessRequestJson = {
+  /**
+   * Re-read GitHub now instead of the cached answer (after fixing a
+   * permission). Honored only for callers who can write (can_write), at
+   * most every 15 seconds per installation and per App.
+   *
+   * @generated from field: bool refresh = 1;
+   */
+  refresh?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.GetGitHubIssueAccessRequest.
+ * Use `create(GetGitHubIssueAccessRequestSchema)` to create a new message.
+ */
+export declare const GetGitHubIssueAccessRequestSchema: GenMessage<GetGitHubIssueAccessRequest, GetGitHubIssueAccessRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.GetGitHubIssueAccessResponse
+ */
+export declare type GetGitHubIssueAccessResponse = Message<"everstack.issues.v1.GetGitHubIssueAccessResponse"> & {
+  /**
+   * READY when any installation is ready; otherwise the first
+   * installation's state, or NOT_INSTALLED without one.
+   *
+   * @generated from field: everstack.issues.v1.GitHubIssueAccess access = 1;
+   */
+  access: GitHubIssueAccess;
+
+  /**
+   * @generated from field: repeated everstack.issues.v1.GitHubIssueInstallation installations = 2;
+   */
+  installations: GitHubIssueInstallation[];
+
+  /**
+   * The caller may create, link and unlink: a signed-in user whose role is
+   * above viewer. Plain API keys may not.
+   *
+   * @generated from field: bool can_write = 3;
+   */
+  canWrite: boolean;
+
+  /**
+   * Issue bodies link back to Everstack: a self-hosted gateway that knows its
+   * console's public URL. Managed gateways never link back.
+   *
+   * @generated from field: bool console_link_available = 4;
+   */
+  consoleLinkAvailable: boolean;
+};
+
+/**
+ * @generated from message everstack.issues.v1.GetGitHubIssueAccessResponse
+ */
+export declare type GetGitHubIssueAccessResponseJson = {
+  /**
+   * READY when any installation is ready; otherwise the first
+   * installation's state, or NOT_INSTALLED without one.
+   *
+   * @generated from field: everstack.issues.v1.GitHubIssueAccess access = 1;
+   */
+  access?: GitHubIssueAccessJson;
+
+  /**
+   * @generated from field: repeated everstack.issues.v1.GitHubIssueInstallation installations = 2;
+   */
+  installations?: GitHubIssueInstallationJson[];
+
+  /**
+   * The caller may create, link and unlink: a signed-in user whose role is
+   * above viewer. Plain API keys may not.
+   *
+   * @generated from field: bool can_write = 3;
+   */
+  canWrite?: boolean;
+
+  /**
+   * Issue bodies link back to Everstack: a self-hosted gateway that knows its
+   * console's public URL. Managed gateways never link back.
+   *
+   * @generated from field: bool console_link_available = 4;
+   */
+  consoleLinkAvailable?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.GetGitHubIssueAccessResponse.
+ * Use `create(GetGitHubIssueAccessResponseSchema)` to create a new message.
+ */
+export declare const GetGitHubIssueAccessResponseSchema: GenMessage<GetGitHubIssueAccessResponse, GetGitHubIssueAccessResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.ListGitHubIssueRepositoriesRequest
+ */
+export declare type ListGitHubIssueRepositoriesRequest = Message<"everstack.issues.v1.ListGitHubIssueRepositoriesRequest"> & {
+  /**
+   * @generated from field: int64 installation_id = 1;
+   */
+  installationId: bigint;
+};
+
+/**
+ * @generated from message everstack.issues.v1.ListGitHubIssueRepositoriesRequest
+ */
+export declare type ListGitHubIssueRepositoriesRequestJson = {
+  /**
+   * @generated from field: int64 installation_id = 1;
+   */
+  installationId?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.ListGitHubIssueRepositoriesRequest.
+ * Use `create(ListGitHubIssueRepositoriesRequestSchema)` to create a new message.
+ */
+export declare const ListGitHubIssueRepositoriesRequestSchema: GenMessage<ListGitHubIssueRepositoriesRequest, ListGitHubIssueRepositoriesRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.ListGitHubIssueRepositoriesResponse
+ */
+export declare type ListGitHubIssueRepositoriesResponse = Message<"everstack.issues.v1.ListGitHubIssueRepositoriesResponse"> & {
+  /**
+   * @generated from field: repeated everstack.issues.v1.GitHubIssueRepository repositories = 1;
+   */
+  repositories: GitHubIssueRepository[];
+
+  /**
+   * The installation has more repositories than one read lists (1,000).
+   *
+   * @generated from field: bool truncated = 2;
+   */
+  truncated: boolean;
+};
+
+/**
+ * @generated from message everstack.issues.v1.ListGitHubIssueRepositoriesResponse
+ */
+export declare type ListGitHubIssueRepositoriesResponseJson = {
+  /**
+   * @generated from field: repeated everstack.issues.v1.GitHubIssueRepository repositories = 1;
+   */
+  repositories?: GitHubIssueRepositoryJson[];
+
+  /**
+   * The installation has more repositories than one read lists (1,000).
+   *
+   * @generated from field: bool truncated = 2;
+   */
+  truncated?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.ListGitHubIssueRepositoriesResponse.
+ * Use `create(ListGitHubIssueRepositoriesResponseSchema)` to create a new message.
+ */
+export declare const ListGitHubIssueRepositoriesResponseSchema: GenMessage<ListGitHubIssueRepositoriesResponse, ListGitHubIssueRepositoriesResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.PreviewGitHubIssueRequest
+ */
+export declare type PreviewGitHubIssueRequest = Message<"everstack.issues.v1.PreviewGitHubIssueRequest"> & {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint: string;
+};
+
+/**
+ * @generated from message everstack.issues.v1.PreviewGitHubIssueRequest
+ */
+export declare type PreviewGitHubIssueRequestJson = {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.PreviewGitHubIssueRequest.
+ * Use `create(PreviewGitHubIssueRequestSchema)` to create a new message.
+ */
+export declare const PreviewGitHubIssueRequestSchema: GenMessage<PreviewGitHubIssueRequest, PreviewGitHubIssueRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.PreviewGitHubIssueResponse
+ */
+export declare type PreviewGitHubIssueResponse = Message<"everstack.issues.v1.PreviewGitHubIssueResponse"> & {
+  /**
+   * The default title: the latest error message, scrubbed, on one line, at
+   * most 120 characters (the signature when there is no message).
+   *
+   * @generated from field: string title = 1;
+   */
+  title: string;
+
+  /**
+   * The default body, built and scrubbed by the server: signature, category,
+   * provider and model, impact over the last 24 hours, up to five sample
+   * trace links, a link back to the issue, and the error message in a
+   * fenced block.
+   *
+   * @generated from field: string body = 2;
+   */
+  body: string;
+
+  /**
+   * @generated from field: bool console_link_available = 3;
+   */
+  consoleLinkAvailable: boolean;
+};
+
+/**
+ * @generated from message everstack.issues.v1.PreviewGitHubIssueResponse
+ */
+export declare type PreviewGitHubIssueResponseJson = {
+  /**
+   * The default title: the latest error message, scrubbed, on one line, at
+   * most 120 characters (the signature when there is no message).
+   *
+   * @generated from field: string title = 1;
+   */
+  title?: string;
+
+  /**
+   * The default body, built and scrubbed by the server: signature, category,
+   * provider and model, impact over the last 24 hours, up to five sample
+   * trace links, a link back to the issue, and the error message in a
+   * fenced block.
+   *
+   * @generated from field: string body = 2;
+   */
+  body?: string;
+
+  /**
+   * @generated from field: bool console_link_available = 3;
+   */
+  consoleLinkAvailable?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.PreviewGitHubIssueResponse.
+ * Use `create(PreviewGitHubIssueResponseSchema)` to create a new message.
+ */
+export declare const PreviewGitHubIssueResponseSchema: GenMessage<PreviewGitHubIssueResponse, PreviewGitHubIssueResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.CreateGitHubIssueRequest
+ */
+export declare type CreateGitHubIssueRequest = Message<"everstack.issues.v1.CreateGitHubIssueRequest"> & {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint: string;
+
+  /**
+   * @generated from field: int64 installation_id = 2;
+   */
+  installationId: bigint;
+
+  /**
+   * owner/name: one of the installation's selected repositories.
+   *
+   * @generated from field: string repository = 3;
+   */
+  repository: string;
+
+  /**
+   * Empty uses the default title.
+   *
+   * @generated from field: string title = 4;
+   */
+  title: string;
+
+  /**
+   * Empty uses the default body. An edited body is scrubbed again.
+   *
+   * @generated from field: string body = 5;
+   */
+  body: string;
+
+  /**
+   * Required to post to a public repository.
+   *
+   * @generated from field: bool confirm_public = 6;
+   */
+  confirmPublic: boolean;
+};
+
+/**
+ * @generated from message everstack.issues.v1.CreateGitHubIssueRequest
+ */
+export declare type CreateGitHubIssueRequestJson = {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint?: string;
+
+  /**
+   * @generated from field: int64 installation_id = 2;
+   */
+  installationId?: string;
+
+  /**
+   * owner/name: one of the installation's selected repositories.
+   *
+   * @generated from field: string repository = 3;
+   */
+  repository?: string;
+
+  /**
+   * Empty uses the default title.
+   *
+   * @generated from field: string title = 4;
+   */
+  title?: string;
+
+  /**
+   * Empty uses the default body. An edited body is scrubbed again.
+   *
+   * @generated from field: string body = 5;
+   */
+  body?: string;
+
+  /**
+   * Required to post to a public repository.
+   *
+   * @generated from field: bool confirm_public = 6;
+   */
+  confirmPublic?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.CreateGitHubIssueRequest.
+ * Use `create(CreateGitHubIssueRequestSchema)` to create a new message.
+ */
+export declare const CreateGitHubIssueRequestSchema: GenMessage<CreateGitHubIssueRequest, CreateGitHubIssueRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.CreateGitHubIssueResponse
+ */
+export declare type CreateGitHubIssueResponse = Message<"everstack.issues.v1.CreateGitHubIssueResponse"> & {
+  /**
+   * @generated from field: everstack.issues.v1.GitHubLink link = 1;
+   */
+  link?: GitHubLink;
+};
+
+/**
+ * @generated from message everstack.issues.v1.CreateGitHubIssueResponse
+ */
+export declare type CreateGitHubIssueResponseJson = {
+  /**
+   * @generated from field: everstack.issues.v1.GitHubLink link = 1;
+   */
+  link?: GitHubLinkJson;
+};
+
+/**
+ * Describes the message everstack.issues.v1.CreateGitHubIssueResponse.
+ * Use `create(CreateGitHubIssueResponseSchema)` to create a new message.
+ */
+export declare const CreateGitHubIssueResponseSchema: GenMessage<CreateGitHubIssueResponse, CreateGitHubIssueResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.LinkGitHubIssueRequest
+ */
+export declare type LinkGitHubIssueRequest = Message<"everstack.issues.v1.LinkGitHubIssueRequest"> & {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint: string;
+
+  /**
+   * https://github.com/{owner}/{repo}/issues/{number} or .../pull/{number},
+   * in a repository one of the workspace's installations has selected.
+   *
+   * @generated from field: string url = 2;
+   */
+  url: string;
+};
+
+/**
+ * @generated from message everstack.issues.v1.LinkGitHubIssueRequest
+ */
+export declare type LinkGitHubIssueRequestJson = {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint?: string;
+
+  /**
+   * https://github.com/{owner}/{repo}/issues/{number} or .../pull/{number},
+   * in a repository one of the workspace's installations has selected.
+   *
+   * @generated from field: string url = 2;
+   */
+  url?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.LinkGitHubIssueRequest.
+ * Use `create(LinkGitHubIssueRequestSchema)` to create a new message.
+ */
+export declare const LinkGitHubIssueRequestSchema: GenMessage<LinkGitHubIssueRequest, LinkGitHubIssueRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.LinkGitHubIssueResponse
+ */
+export declare type LinkGitHubIssueResponse = Message<"everstack.issues.v1.LinkGitHubIssueResponse"> & {
+  /**
+   * @generated from field: everstack.issues.v1.GitHubLink link = 1;
+   */
+  link?: GitHubLink;
+
+  /**
+   * The issue already had this link; nothing changed.
+   *
+   * @generated from field: bool already_linked = 2;
+   */
+  alreadyLinked: boolean;
+};
+
+/**
+ * @generated from message everstack.issues.v1.LinkGitHubIssueResponse
+ */
+export declare type LinkGitHubIssueResponseJson = {
+  /**
+   * @generated from field: everstack.issues.v1.GitHubLink link = 1;
+   */
+  link?: GitHubLinkJson;
+
+  /**
+   * The issue already had this link; nothing changed.
+   *
+   * @generated from field: bool already_linked = 2;
+   */
+  alreadyLinked?: boolean;
+};
+
+/**
+ * Describes the message everstack.issues.v1.LinkGitHubIssueResponse.
+ * Use `create(LinkGitHubIssueResponseSchema)` to create a new message.
+ */
+export declare const LinkGitHubIssueResponseSchema: GenMessage<LinkGitHubIssueResponse, LinkGitHubIssueResponseJson>;
+
+/**
+ * @generated from message everstack.issues.v1.UnlinkGitHubIssueRequest
+ */
+export declare type UnlinkGitHubIssueRequest = Message<"everstack.issues.v1.UnlinkGitHubIssueRequest"> & {
+  /**
+   * GitHubLink.id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.issues.v1.UnlinkGitHubIssueRequest
+ */
+export declare type UnlinkGitHubIssueRequestJson = {
+  /**
+   * GitHubLink.id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.issues.v1.UnlinkGitHubIssueRequest.
+ * Use `create(UnlinkGitHubIssueRequestSchema)` to create a new message.
+ */
+export declare const UnlinkGitHubIssueRequestSchema: GenMessage<UnlinkGitHubIssueRequest, UnlinkGitHubIssueRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.UnlinkGitHubIssueResponse
+ */
+export declare type UnlinkGitHubIssueResponse = Message<"everstack.issues.v1.UnlinkGitHubIssueResponse"> & {
+};
+
+/**
+ * @generated from message everstack.issues.v1.UnlinkGitHubIssueResponse
+ */
+export declare type UnlinkGitHubIssueResponseJson = {
+};
+
+/**
+ * Describes the message everstack.issues.v1.UnlinkGitHubIssueResponse.
+ * Use `create(UnlinkGitHubIssueResponseSchema)` to create a new message.
+ */
+export declare const UnlinkGitHubIssueResponseSchema: GenMessage<UnlinkGitHubIssueResponse, UnlinkGitHubIssueResponseJson>;
+
+/**
+ * ExplainIssueRequest identifies an issue with events in the requested window.
+ * The server uses its latest event and span chain to generate an AI diagnosis.
+ *
+ * @generated from message everstack.issues.v1.ExplainIssueRequest
+ */
+export declare type ExplainIssueRequest = Message<"everstack.issues.v1.ExplainIssueRequest"> & {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp from = 2;
+   */
+  from?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp to = 3;
+   */
+  to?: Timestamp;
+};
+
+/**
+ * ExplainIssueRequest identifies an issue with events in the requested window.
+ * The server uses its latest event and span chain to generate an AI diagnosis.
+ *
+ * @generated from message everstack.issues.v1.ExplainIssueRequest
+ */
+export declare type ExplainIssueRequestJson = {
+  /**
+   * @generated from field: string fingerprint = 1;
+   */
+  fingerprint?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp from = 2;
+   */
+  from?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp to = 3;
+   */
+  to?: TimestampJson;
+};
+
+/**
+ * Describes the message everstack.issues.v1.ExplainIssueRequest.
+ * Use `create(ExplainIssueRequestSchema)` to create a new message.
+ */
+export declare const ExplainIssueRequestSchema: GenMessage<ExplainIssueRequest, ExplainIssueRequestJson>;
+
+/**
+ * @generated from message everstack.issues.v1.ExplainIssueResponse
+ */
+export declare type ExplainIssueResponse = Message<"everstack.issues.v1.ExplainIssueResponse"> & {
+  /**
+   * @generated from field: everstack.issues.v1.Diagnosis diagnosis = 1;
+   */
+  diagnosis?: Diagnosis;
+};
+
+/**
+ * @generated from message everstack.issues.v1.ExplainIssueResponse
+ */
+export declare type ExplainIssueResponseJson = {
+  /**
+   * @generated from field: everstack.issues.v1.Diagnosis diagnosis = 1;
+   */
+  diagnosis?: DiagnosisJson;
+};
+
+/**
+ * Describes the message everstack.issues.v1.ExplainIssueResponse.
+ * Use `create(ExplainIssueResponseSchema)` to create a new message.
+ */
+export declare const ExplainIssueResponseSchema: GenMessage<ExplainIssueResponse, ExplainIssueResponseJson>;
 
 /**
  * IssueStatus tracks the triage lifecycle of a recurring failure.
@@ -1197,4 +3699,307 @@ export declare type IssueCategoryJson = "ISSUE_CATEGORY_UNSPECIFIED" | "ISSUE_CA
  * Describes the enum everstack.issues.v1.IssueCategory.
  */
 export declare const IssueCategorySchema: GenEnum<IssueCategory, IssueCategoryJson>;
+
+/**
+ * IssueSort orders the issue list.
+ *
+ * @generated from enum everstack.issues.v1.IssueSort
+ */
+export enum IssueSort {
+  /**
+   * Events, highest first: the order before sorting existed.
+   *
+   * @generated from enum value: ISSUE_SORT_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ISSUE_SORT_EVENTS = 1;
+   */
+  EVENTS = 1,
+
+  /**
+   * Users affected, highest first, then events. One read aggregates at most
+   * 2000 groups, taken by events; within those every matching group is
+   * ordered by users before paging. Only a truncated response (truncated)
+   * can miss a group with many users and few events.
+   *
+   * @generated from enum value: ISSUE_SORT_USERS = 2;
+   */
+  USERS = 2,
+
+  /**
+   * First seen, newest first.
+   *
+   * @generated from enum value: ISSUE_SORT_NEWEST = 3;
+   */
+  NEWEST = 3,
+
+  /**
+   * Last seen, most recent first.
+   *
+   * @generated from enum value: ISSUE_SORT_RECENT = 4;
+   */
+  RECENT = 4,
+}
+
+/**
+ * IssueSort orders the issue list.
+ *
+ * @generated from enum everstack.issues.v1.IssueSort
+ */
+export declare type IssueSortJson = "ISSUE_SORT_UNSPECIFIED" | "ISSUE_SORT_EVENTS" | "ISSUE_SORT_USERS" | "ISSUE_SORT_NEWEST" | "ISSUE_SORT_RECENT";
+
+/**
+ * Describes the enum everstack.issues.v1.IssueSort.
+ */
+export declare const IssueSortSchema: GenEnum<IssueSort, IssueSortJson>;
+
+/**
+ * @generated from enum everstack.issues.v1.DiagnosisSource
+ */
+export enum DiagnosisSource {
+  /**
+   * @generated from enum value: DIAGNOSIS_SOURCE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: DIAGNOSIS_SOURCE_RULE = 1;
+   */
+  RULE = 1,
+
+  /**
+   * @generated from enum value: DIAGNOSIS_SOURCE_AI = 2;
+   */
+  AI = 2,
+}
+
+/**
+ * @generated from enum everstack.issues.v1.DiagnosisSource
+ */
+export declare type DiagnosisSourceJson = "DIAGNOSIS_SOURCE_UNSPECIFIED" | "DIAGNOSIS_SOURCE_RULE" | "DIAGNOSIS_SOURCE_AI";
+
+/**
+ * Describes the enum everstack.issues.v1.DiagnosisSource.
+ */
+export declare const DiagnosisSourceSchema: GenEnum<DiagnosisSource, DiagnosisSourceJson>;
+
+/**
+ * TimelineKind is what a timeline entry records.
+ *
+ * @generated from enum everstack.issues.v1.TimelineKind
+ */
+export enum TimelineKind {
+  /**
+   * @generated from enum value: TIMELINE_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * A status change: resolved, ignored or reopened.
+   *
+   * @generated from enum value: TIMELINE_KIND_STATUS = 1;
+   */
+  STATUS = 1,
+
+  /**
+   * Assigned or unassigned.
+   *
+   * @generated from enum value: TIMELINE_KIND_ASSIGNMENT = 2;
+   */
+  ASSIGNMENT = 2,
+
+  /**
+   * A label added or removed.
+   *
+   * @generated from enum value: TIMELINE_KIND_LABEL = 3;
+   */
+  LABEL = 3,
+
+  /**
+   * A comment (or the marker a deleted comment leaves).
+   *
+   * @generated from enum value: TIMELINE_KIND_COMMENT = 4;
+   */
+  COMMENT = 4,
+
+  /**
+   * Derived: the issue's first occurrence within the 30-day retention.
+   *
+   * @generated from enum value: TIMELINE_KIND_FIRST_SEEN = 5;
+   */
+  FIRST_SEEN = 5,
+
+  /**
+   * Derived: the first occurrence after the issue was resolved, for an issue
+   * that is regressed now.
+   *
+   * @generated from enum value: TIMELINE_KIND_REGRESSED = 6;
+   */
+  REGRESSED = 6,
+
+  /**
+   * A GitHub issue or pull request created, linked or unlinked; url says
+   * which.
+   *
+   * @generated from enum value: TIMELINE_KIND_GITHUB = 7;
+   */
+  GITHUB = 7,
+
+  /**
+   * An issue alert notification was sent: action is new, regressed or
+   * spike, and alert_rule_name names the rule.
+   *
+   * @generated from enum value: TIMELINE_KIND_ALERT = 8;
+   */
+  ALERT = 8,
+}
+
+/**
+ * TimelineKind is what a timeline entry records.
+ *
+ * @generated from enum everstack.issues.v1.TimelineKind
+ */
+export declare type TimelineKindJson = "TIMELINE_KIND_UNSPECIFIED" | "TIMELINE_KIND_STATUS" | "TIMELINE_KIND_ASSIGNMENT" | "TIMELINE_KIND_LABEL" | "TIMELINE_KIND_COMMENT" | "TIMELINE_KIND_FIRST_SEEN" | "TIMELINE_KIND_REGRESSED" | "TIMELINE_KIND_GITHUB" | "TIMELINE_KIND_ALERT";
+
+/**
+ * Describes the enum everstack.issues.v1.TimelineKind.
+ */
+export declare const TimelineKindSchema: GenEnum<TimelineKind, TimelineKindJson>;
+
+/**
+ * GitHubLinkKind is what a link points at.
+ *
+ * @generated from enum everstack.issues.v1.GitHubLinkKind
+ */
+export enum GitHubLinkKind {
+  /**
+   * @generated from enum value: GITHUB_LINK_KIND_UNSPECIFIED = 0;
+   */
+  GITHUB_LINK_KIND_UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: GITHUB_LINK_KIND_ISSUE = 1;
+   */
+  GITHUB_LINK_KIND_ISSUE = 1,
+
+  /**
+   * @generated from enum value: GITHUB_LINK_KIND_PULL_REQUEST = 2;
+   */
+  GITHUB_LINK_KIND_PULL_REQUEST = 2,
+}
+
+/**
+ * GitHubLinkKind is what a link points at.
+ *
+ * @generated from enum everstack.issues.v1.GitHubLinkKind
+ */
+export declare type GitHubLinkKindJson = "GITHUB_LINK_KIND_UNSPECIFIED" | "GITHUB_LINK_KIND_ISSUE" | "GITHUB_LINK_KIND_PULL_REQUEST";
+
+/**
+ * Describes the enum everstack.issues.v1.GitHubLinkKind.
+ */
+export declare const GitHubLinkKindSchema: GenEnum<GitHubLinkKind, GitHubLinkKindJson>;
+
+/**
+ * GitHubLinkState is the linked item's state as GitHub last reported it.
+ *
+ * @generated from enum everstack.issues.v1.GitHubLinkState
+ */
+export enum GitHubLinkState {
+  /**
+   * @generated from enum value: GITHUB_LINK_STATE_UNSPECIFIED = 0;
+   */
+  GITHUB_LINK_STATE_UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: GITHUB_LINK_STATE_OPEN = 1;
+   */
+  GITHUB_LINK_STATE_OPEN = 1,
+
+  /**
+   * @generated from enum value: GITHUB_LINK_STATE_CLOSED = 2;
+   */
+  GITHUB_LINK_STATE_CLOSED = 2,
+
+  /**
+   * A pull request merged (closed with its changes merged).
+   *
+   * @generated from enum value: GITHUB_LINK_STATE_MERGED = 3;
+   */
+  GITHUB_LINK_STATE_MERGED = 3,
+}
+
+/**
+ * GitHubLinkState is the linked item's state as GitHub last reported it.
+ *
+ * @generated from enum everstack.issues.v1.GitHubLinkState
+ */
+export declare type GitHubLinkStateJson = "GITHUB_LINK_STATE_UNSPECIFIED" | "GITHUB_LINK_STATE_OPEN" | "GITHUB_LINK_STATE_CLOSED" | "GITHUB_LINK_STATE_MERGED";
+
+/**
+ * Describes the enum everstack.issues.v1.GitHubLinkState.
+ */
+export declare const GitHubLinkStateSchema: GenEnum<GitHubLinkState, GitHubLinkStateJson>;
+
+/**
+ * GitHubIssueAccess is whether the workspace can create GitHub issues.
+ *
+ * @generated from enum everstack.issues.v1.GitHubIssueAccess
+ */
+export enum GitHubIssueAccess {
+  /**
+   * @generated from enum value: GITHUB_ISSUE_ACCESS_UNSPECIFIED = 0;
+   */
+  GITHUB_ISSUE_ACCESS_UNSPECIFIED = 0,
+
+  /**
+   * No active GitHub App installation for the workspace.
+   *
+   * @generated from enum value: GITHUB_ISSUE_ACCESS_NOT_INSTALLED = 1;
+   */
+  GITHUB_ISSUE_ACCESS_NOT_INSTALLED = 1,
+
+  /**
+   * The GitHub App itself does not request issues: write. Its owner has to
+   * add the permission in the App's settings.
+   *
+   * @generated from enum value: GITHUB_ISSUE_ACCESS_APP_LACKS_PERMISSION = 2;
+   */
+  GITHUB_ISSUE_ACCESS_APP_LACKS_PERMISSION = 2,
+
+  /**
+   * The App requests issues: write but the installation has not approved
+   * it. The installation's owner has to accept the new permission.
+   *
+   * @generated from enum value: GITHUB_ISSUE_ACCESS_INSTALLATION_NOT_APPROVED = 3;
+   */
+  GITHUB_ISSUE_ACCESS_INSTALLATION_NOT_APPROVED = 3,
+
+  /**
+   * @generated from enum value: GITHUB_ISSUE_ACCESS_READY = 4;
+   */
+  GITHUB_ISSUE_ACCESS_READY = 4,
+
+  /**
+   * Access could not be checked: GitHub did not answer, or the App that made
+   * the installation is no longer connected to Everstack. message says which.
+   *
+   * @generated from enum value: GITHUB_ISSUE_ACCESS_UNAVAILABLE = 5;
+   */
+  GITHUB_ISSUE_ACCESS_UNAVAILABLE = 5,
+}
+
+/**
+ * GitHubIssueAccess is whether the workspace can create GitHub issues.
+ *
+ * @generated from enum everstack.issues.v1.GitHubIssueAccess
+ */
+export declare type GitHubIssueAccessJson = "GITHUB_ISSUE_ACCESS_UNSPECIFIED" | "GITHUB_ISSUE_ACCESS_NOT_INSTALLED" | "GITHUB_ISSUE_ACCESS_APP_LACKS_PERMISSION" | "GITHUB_ISSUE_ACCESS_INSTALLATION_NOT_APPROVED" | "GITHUB_ISSUE_ACCESS_READY" | "GITHUB_ISSUE_ACCESS_UNAVAILABLE";
+
+/**
+ * Describes the enum everstack.issues.v1.GitHubIssueAccess.
+ */
+export declare const GitHubIssueAccessSchema: GenEnum<GitHubIssueAccess, GitHubIssueAccessJson>;
 

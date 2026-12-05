@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import {
   useTriggerExecutions,
   useTestTrigger,
@@ -17,7 +18,6 @@ const {
   Button,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
 } = ui
 
@@ -72,26 +72,26 @@ export function TriggerDetailSheet({
         <SheetBody className="flex-1 overflow-y-auto py-4 scrollbar-macos">
           <Tabs defaultValue="details" className="space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
+              <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
                 <TabsTrigger
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
+                  className={SEGMENTED_TRIGGER_CLASS}
                   value="details"
                 >
                   Details
                 </TabsTrigger>
                 <TabsTrigger
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
+                  className={SEGMENTED_TRIGGER_CLASS}
                   value="circuit"
                 >
                   Circuit Breaker
                 </TabsTrigger>
                 <TabsTrigger
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
+                  className={SEGMENTED_TRIGGER_CLASS}
                   value="executions"
                 >
                   Executions ({execData?.total ?? 0})
                 </TabsTrigger>
-              </TabsList>
+              </SlidingTabsList>
 
               <div className="flex items-center gap-2">
                 <Button

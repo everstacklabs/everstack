@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/enterprise"
@@ -25,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/returnurl"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"golang.org/x/crypto/hkdf"
 )
 
@@ -265,8 +267,19 @@ func (h *SelfHostedAuthHandler) admitCloudSignIn(ctx context.Context, in cloudSi
 			return nil, err
 		}
 	}
+	{
+		target := entryaccess.FromContext(ctx)
+		if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, in.ExternalID, target, "cloud_signin") {
+			return nil, service.ErrNoOrganization
+		}
+	}
 	return user, nil
 }
+
+// SetEntryAuthorizationDB installs the authoritative platform database. A
+// cloud-connected standalone instance without platform access retains its
+// existing local membership semantics (cloud Controls are unsupported there).
+func (h *SelfHostedAuthHandler) SetEntryAuthorizationDB(db *sqlx.DB) { h.entryDB = db }
 
 // requireMembership returns service.ErrNoOrganization unless userID belongs
 // to an organization here.

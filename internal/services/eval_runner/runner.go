@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"io"
 	"net/http"
 	"os"
@@ -277,6 +279,9 @@ func (r *Runner) getClaimedRun(ctx context.Context, runID string, leaseEpoch int
 
 func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int64) error {
 	ctx = agentrt.ContextWithTenantIdentity(ctx, run.TenantID)
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopHeartbeat := r.startLeaseHeartbeat(ctx, run.ID, leaseEpoch, cancel)
@@ -541,6 +546,10 @@ func (r *Runner) listPendingItems(ctx context.Context, run evalRunRow) ([]pendin
 }
 
 func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingItemRow, leaseEpoch int64) error {
+	ctx = contextkeys.WithTenantID(ctx, run.TenantID)
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	// Tenant filter is mandatory even though the (id) match is unique —
 	// it's the cheapest defense-in-depth against a hypothetical
 	// projection bug or RLS bypass that ever lets two rows share an id
@@ -717,6 +726,10 @@ type evalItemResult struct {
 }
 
 func (r *Runner) writeItemResult(ctx context.Context, run evalRunRow, itemID string, leaseEpoch int64, result evalItemResult) error {
+	ctx = contextkeys.WithTenantID(ctx, run.TenantID)
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	writeRes, err := r.db.ExecContext(ctx, `
 		UPDATE eval_run_items
 		SET status = $2, output = $3, trace_id = $4, latency_ms = $5, cost = $6,
@@ -855,6 +868,11 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 	latencyMs := time.Since(start).Milliseconds()
 	return output, usage, latencyMs, nil
 }
+
+// GatewayURL is the base URL eval code uses to call this gateway's own
+// OpenAI-compatible API. Callers outside the runner (scorer generation) use
+// it too, so every self-call honours the same override and default port.
+func GatewayURL() string { return evalRunnerGatewayURL() }
 
 func evalRunnerGatewayURL() string {
 	if v := os.Getenv("MF_EVAL_RUNNER_GATEWAY_URL"); v != "" {

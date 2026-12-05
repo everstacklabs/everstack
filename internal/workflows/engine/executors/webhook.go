@@ -85,23 +85,27 @@ func (e *WebhookExecutor) Execute(ctx context.Context, node *engine.GraphNode, e
 			req.Header.Set("Content-Type", "application/json")
 		}
 
-		client := &http.Client{}
-		resp, err := client.Do(req)
-		cancel()
+		// Same guarded client as httpRequest nodes: the URL is tenant-supplied.
+		resp, err := httpNodeClient.Do(req)
 
 		if err != nil {
+			cancel()
 			lastErr = err
 			logger.WithFields("attempt", attempt+1, "url", url, "error", err.Error()).
 				Warn("webhook executor: request failed, retrying")
 			continue
 		}
 
-		respBody, err := io.ReadAll(resp.Body)
+		respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPNodeResponseBytes+1))
 		resp.Body.Close()
+		cancel()
 
 		if err != nil {
 			lastErr = err
 			continue
+		}
+		if len(respBody) > maxHTTPNodeResponseBytes {
+			return engine.NodeResult{Error: fmt.Errorf("webhook response exceeds %d MiB", maxHTTPNodeResponseBytes>>20)}
 		}
 
 		ec.SetVariable("webhook_response", string(respBody))

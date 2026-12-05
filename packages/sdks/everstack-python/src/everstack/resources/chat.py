@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterator, List, Optional, Union, overload
 
-from .._transport import Transport, AsyncTransport
+from .._transport import AsyncTransport, Transport
 from .._types import ChatCompletionChunk, ChatCompletionResponse
 
 
@@ -106,11 +106,11 @@ class Completions:
         if stream:
             return self._stream(body)
 
-        data = self._transport.request("POST", "/v1/chat/completions", json_body=body)
+        data = self._transport.request("POST", "/openai/v1/chat/completions", json_body=body)
         return ChatCompletionResponse.model_validate(data)
 
     def _stream(self, body: Dict[str, Any]) -> Iterator[ChatCompletionChunk]:
-        for event in self._transport.stream("POST", "/v1/chat/completions", json_body=body):
+        for event in self._transport.stream("POST", "/openai/v1/chat/completions", json_body=body):
             yield ChatCompletionChunk.model_validate(event)
 
 
@@ -134,11 +134,13 @@ class AsyncCompletions:
         if stream:
             return self._stream(body)
 
-        data = await self._transport.request("POST", "/v1/chat/completions", json_body=body)
+        data = await self._transport.request("POST", "/openai/v1/chat/completions", json_body=body)
         return ChatCompletionResponse.model_validate(data)
 
     async def _stream(self, body: Dict[str, Any]) -> Any:
-        async for event in self._transport.stream("POST", "/v1/chat/completions", json_body=body):
+        async for event in self._transport.stream(
+            "POST", "/openai/v1/chat/completions", json_body=body
+        ):
             yield ChatCompletionChunk.model_validate(event)
 
 

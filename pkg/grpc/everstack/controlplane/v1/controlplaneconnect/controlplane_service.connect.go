@@ -33,6 +33,15 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// ControlPlaneServicePreviewTelemetryBackfillProcedure is the fully-qualified name of the
+	// ControlPlaneService's PreviewTelemetryBackfill RPC.
+	ControlPlaneServicePreviewTelemetryBackfillProcedure = "/everstack.controlplane.v1.ControlPlaneService/PreviewTelemetryBackfill"
+	// ControlPlaneServiceRunTelemetryBackfillProcedure is the fully-qualified name of the
+	// ControlPlaneService's RunTelemetryBackfill RPC.
+	ControlPlaneServiceRunTelemetryBackfillProcedure = "/everstack.controlplane.v1.ControlPlaneService/RunTelemetryBackfill"
+	// ControlPlaneServiceUndoTelemetryBackfillProcedure is the fully-qualified name of the
+	// ControlPlaneService's UndoTelemetryBackfill RPC.
+	ControlPlaneServiceUndoTelemetryBackfillProcedure = "/everstack.controlplane.v1.ControlPlaneService/UndoTelemetryBackfill"
 	// ControlPlaneServiceProvisionInstanceProcedure is the fully-qualified name of the
 	// ControlPlaneService's ProvisionInstance RPC.
 	ControlPlaneServiceProvisionInstanceProcedure = "/everstack.controlplane.v1.ControlPlaneService/ProvisionInstance"
@@ -92,6 +101,10 @@ const (
 // ControlPlaneServiceClient is a client for the everstack.controlplane.v1.ControlPlaneService
 // service.
 type ControlPlaneServiceClient interface {
+	// Staff service credential only. Customer sessions and API keys are denied.
+	PreviewTelemetryBackfill(context.Context, *connect.Request[v1.PreviewTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error)
+	RunTelemetryBackfill(context.Context, *connect.Request[v1.RunTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error)
+	UndoTelemetryBackfill(context.Context, *connect.Request[v1.UndoTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error)
 	// ProvisionInstance triggers async provisioning of a new gateway instance.
 	ProvisionInstance(context.Context, *connect.Request[v1.ProvisionInstanceRequest]) (*connect.Response[v1.ProvisionInstanceResponse], error)
 	// GetInstance retrieves an instance by ID or workspace ID.
@@ -151,6 +164,24 @@ func NewControlPlaneServiceClient(httpClient connect.HTTPClient, baseURL string,
 	baseURL = strings.TrimRight(baseURL, "/")
 	controlPlaneServiceMethods := v1.File_everstack_controlplane_v1_controlplane_service_proto.Services().ByName("ControlPlaneService").Methods()
 	return &controlPlaneServiceClient{
+		previewTelemetryBackfill: connect.NewClient[v1.PreviewTelemetryBackfillRequest, v1.TelemetryBackfillResponse](
+			httpClient,
+			baseURL+ControlPlaneServicePreviewTelemetryBackfillProcedure,
+			connect.WithSchema(controlPlaneServiceMethods.ByName("PreviewTelemetryBackfill")),
+			connect.WithClientOptions(opts...),
+		),
+		runTelemetryBackfill: connect.NewClient[v1.RunTelemetryBackfillRequest, v1.TelemetryBackfillResponse](
+			httpClient,
+			baseURL+ControlPlaneServiceRunTelemetryBackfillProcedure,
+			connect.WithSchema(controlPlaneServiceMethods.ByName("RunTelemetryBackfill")),
+			connect.WithClientOptions(opts...),
+		),
+		undoTelemetryBackfill: connect.NewClient[v1.UndoTelemetryBackfillRequest, v1.TelemetryBackfillResponse](
+			httpClient,
+			baseURL+ControlPlaneServiceUndoTelemetryBackfillProcedure,
+			connect.WithSchema(controlPlaneServiceMethods.ByName("UndoTelemetryBackfill")),
+			connect.WithClientOptions(opts...),
+		),
 		provisionInstance: connect.NewClient[v1.ProvisionInstanceRequest, v1.ProvisionInstanceResponse](
 			httpClient,
 			baseURL+ControlPlaneServiceProvisionInstanceProcedure,
@@ -264,24 +295,43 @@ func NewControlPlaneServiceClient(httpClient connect.HTTPClient, baseURL string,
 
 // controlPlaneServiceClient implements ControlPlaneServiceClient.
 type controlPlaneServiceClient struct {
-	provisionInstance       *connect.Client[v1.ProvisionInstanceRequest, v1.ProvisionInstanceResponse]
-	getInstance             *connect.Client[v1.GetInstanceRequest, v1.GetInstanceResponse]
-	listInstances           *connect.Client[v1.ListInstancesRequest, v1.ListInstancesResponse]
-	startInstance           *connect.Client[v1.StartInstanceRequest, v1.StartInstanceResponse]
-	stopInstance            *connect.Client[v1.StopInstanceRequest, v1.StopInstanceResponse]
-	restartInstance         *connect.Client[v1.RestartInstanceRequest, v1.RestartInstanceResponse]
-	deleteInstance          *connect.Client[v1.DeleteInstanceRequest, v1.DeleteInstanceResponse]
-	getInstanceLogs         *connect.Client[v1.GetInstanceLogsRequest, v1.GetInstanceLogsResponse]
-	pushConfig              *connect.Client[v1.PushConfigRequest, v1.PushConfigResponse]
-	setCustomDomain         *connect.Client[v1.SetCustomDomainRequest, v1.SetCustomDomainResponse]
-	verifyCustomDomain      *connect.Client[v1.VerifyCustomDomainRequest, v1.VerifyCustomDomainResponse]
-	removeCustomDomain      *connect.Client[v1.RemoveCustomDomainRequest, v1.RemoveCustomDomainResponse]
-	listRegions             *connect.Client[v1.ListRegionsRequest, v1.ListRegionsResponse]
-	getInstanceLimitStatus  *connect.Client[v1.GetInstanceLimitStatusRequest, v1.GetInstanceLimitStatusResponse]
-	pauseInstance           *connect.Client[v1.PauseInstanceRequest, v1.PauseInstanceResponse]
-	resumeInstance          *connect.Client[v1.ResumeInstanceRequest, v1.ResumeInstanceResponse]
-	setInstanceExtraBilling *connect.Client[v1.SetInstanceExtraBillingRequest, v1.SetInstanceExtraBillingResponse]
-	getOrgActivity          *connect.Client[v1.GetOrgActivityRequest, v1.GetOrgActivityResponse]
+	previewTelemetryBackfill *connect.Client[v1.PreviewTelemetryBackfillRequest, v1.TelemetryBackfillResponse]
+	runTelemetryBackfill     *connect.Client[v1.RunTelemetryBackfillRequest, v1.TelemetryBackfillResponse]
+	undoTelemetryBackfill    *connect.Client[v1.UndoTelemetryBackfillRequest, v1.TelemetryBackfillResponse]
+	provisionInstance        *connect.Client[v1.ProvisionInstanceRequest, v1.ProvisionInstanceResponse]
+	getInstance              *connect.Client[v1.GetInstanceRequest, v1.GetInstanceResponse]
+	listInstances            *connect.Client[v1.ListInstancesRequest, v1.ListInstancesResponse]
+	startInstance            *connect.Client[v1.StartInstanceRequest, v1.StartInstanceResponse]
+	stopInstance             *connect.Client[v1.StopInstanceRequest, v1.StopInstanceResponse]
+	restartInstance          *connect.Client[v1.RestartInstanceRequest, v1.RestartInstanceResponse]
+	deleteInstance           *connect.Client[v1.DeleteInstanceRequest, v1.DeleteInstanceResponse]
+	getInstanceLogs          *connect.Client[v1.GetInstanceLogsRequest, v1.GetInstanceLogsResponse]
+	pushConfig               *connect.Client[v1.PushConfigRequest, v1.PushConfigResponse]
+	setCustomDomain          *connect.Client[v1.SetCustomDomainRequest, v1.SetCustomDomainResponse]
+	verifyCustomDomain       *connect.Client[v1.VerifyCustomDomainRequest, v1.VerifyCustomDomainResponse]
+	removeCustomDomain       *connect.Client[v1.RemoveCustomDomainRequest, v1.RemoveCustomDomainResponse]
+	listRegions              *connect.Client[v1.ListRegionsRequest, v1.ListRegionsResponse]
+	getInstanceLimitStatus   *connect.Client[v1.GetInstanceLimitStatusRequest, v1.GetInstanceLimitStatusResponse]
+	pauseInstance            *connect.Client[v1.PauseInstanceRequest, v1.PauseInstanceResponse]
+	resumeInstance           *connect.Client[v1.ResumeInstanceRequest, v1.ResumeInstanceResponse]
+	setInstanceExtraBilling  *connect.Client[v1.SetInstanceExtraBillingRequest, v1.SetInstanceExtraBillingResponse]
+	getOrgActivity           *connect.Client[v1.GetOrgActivityRequest, v1.GetOrgActivityResponse]
+}
+
+// PreviewTelemetryBackfill calls
+// everstack.controlplane.v1.ControlPlaneService.PreviewTelemetryBackfill.
+func (c *controlPlaneServiceClient) PreviewTelemetryBackfill(ctx context.Context, req *connect.Request[v1.PreviewTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error) {
+	return c.previewTelemetryBackfill.CallUnary(ctx, req)
+}
+
+// RunTelemetryBackfill calls everstack.controlplane.v1.ControlPlaneService.RunTelemetryBackfill.
+func (c *controlPlaneServiceClient) RunTelemetryBackfill(ctx context.Context, req *connect.Request[v1.RunTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error) {
+	return c.runTelemetryBackfill.CallUnary(ctx, req)
+}
+
+// UndoTelemetryBackfill calls everstack.controlplane.v1.ControlPlaneService.UndoTelemetryBackfill.
+func (c *controlPlaneServiceClient) UndoTelemetryBackfill(ctx context.Context, req *connect.Request[v1.UndoTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error) {
+	return c.undoTelemetryBackfill.CallUnary(ctx, req)
 }
 
 // ProvisionInstance calls everstack.controlplane.v1.ControlPlaneService.ProvisionInstance.
@@ -379,6 +429,10 @@ func (c *controlPlaneServiceClient) GetOrgActivity(ctx context.Context, req *con
 // ControlPlaneServiceHandler is an implementation of the
 // everstack.controlplane.v1.ControlPlaneService service.
 type ControlPlaneServiceHandler interface {
+	// Staff service credential only. Customer sessions and API keys are denied.
+	PreviewTelemetryBackfill(context.Context, *connect.Request[v1.PreviewTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error)
+	RunTelemetryBackfill(context.Context, *connect.Request[v1.RunTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error)
+	UndoTelemetryBackfill(context.Context, *connect.Request[v1.UndoTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error)
 	// ProvisionInstance triggers async provisioning of a new gateway instance.
 	ProvisionInstance(context.Context, *connect.Request[v1.ProvisionInstanceRequest]) (*connect.Response[v1.ProvisionInstanceResponse], error)
 	// GetInstance retrieves an instance by ID or workspace ID.
@@ -433,6 +487,24 @@ type ControlPlaneServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewControlPlaneServiceHandler(svc ControlPlaneServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	controlPlaneServiceMethods := v1.File_everstack_controlplane_v1_controlplane_service_proto.Services().ByName("ControlPlaneService").Methods()
+	controlPlaneServicePreviewTelemetryBackfillHandler := connect.NewUnaryHandler(
+		ControlPlaneServicePreviewTelemetryBackfillProcedure,
+		svc.PreviewTelemetryBackfill,
+		connect.WithSchema(controlPlaneServiceMethods.ByName("PreviewTelemetryBackfill")),
+		connect.WithHandlerOptions(opts...),
+	)
+	controlPlaneServiceRunTelemetryBackfillHandler := connect.NewUnaryHandler(
+		ControlPlaneServiceRunTelemetryBackfillProcedure,
+		svc.RunTelemetryBackfill,
+		connect.WithSchema(controlPlaneServiceMethods.ByName("RunTelemetryBackfill")),
+		connect.WithHandlerOptions(opts...),
+	)
+	controlPlaneServiceUndoTelemetryBackfillHandler := connect.NewUnaryHandler(
+		ControlPlaneServiceUndoTelemetryBackfillProcedure,
+		svc.UndoTelemetryBackfill,
+		connect.WithSchema(controlPlaneServiceMethods.ByName("UndoTelemetryBackfill")),
+		connect.WithHandlerOptions(opts...),
+	)
 	controlPlaneServiceProvisionInstanceHandler := connect.NewUnaryHandler(
 		ControlPlaneServiceProvisionInstanceProcedure,
 		svc.ProvisionInstance,
@@ -543,6 +615,12 @@ func NewControlPlaneServiceHandler(svc ControlPlaneServiceHandler, opts ...conne
 	)
 	return "/everstack.controlplane.v1.ControlPlaneService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case ControlPlaneServicePreviewTelemetryBackfillProcedure:
+			controlPlaneServicePreviewTelemetryBackfillHandler.ServeHTTP(w, r)
+		case ControlPlaneServiceRunTelemetryBackfillProcedure:
+			controlPlaneServiceRunTelemetryBackfillHandler.ServeHTTP(w, r)
+		case ControlPlaneServiceUndoTelemetryBackfillProcedure:
+			controlPlaneServiceUndoTelemetryBackfillHandler.ServeHTTP(w, r)
 		case ControlPlaneServiceProvisionInstanceProcedure:
 			controlPlaneServiceProvisionInstanceHandler.ServeHTTP(w, r)
 		case ControlPlaneServiceGetInstanceProcedure:
@@ -587,6 +665,18 @@ func NewControlPlaneServiceHandler(svc ControlPlaneServiceHandler, opts ...conne
 
 // UnimplementedControlPlaneServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedControlPlaneServiceHandler struct{}
+
+func (UnimplementedControlPlaneServiceHandler) PreviewTelemetryBackfill(context.Context, *connect.Request[v1.PreviewTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.controlplane.v1.ControlPlaneService.PreviewTelemetryBackfill is not implemented"))
+}
+
+func (UnimplementedControlPlaneServiceHandler) RunTelemetryBackfill(context.Context, *connect.Request[v1.RunTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.controlplane.v1.ControlPlaneService.RunTelemetryBackfill is not implemented"))
+}
+
+func (UnimplementedControlPlaneServiceHandler) UndoTelemetryBackfill(context.Context, *connect.Request[v1.UndoTelemetryBackfillRequest]) (*connect.Response[v1.TelemetryBackfillResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.controlplane.v1.ControlPlaneService.UndoTelemetryBackfill is not implemented"))
+}
 
 func (UnimplementedControlPlaneServiceHandler) ProvisionInstance(context.Context, *connect.Request[v1.ProvisionInstanceRequest]) (*connect.Response[v1.ProvisionInstanceResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.controlplane.v1.ControlPlaneService.ProvisionInstance is not implemented"))

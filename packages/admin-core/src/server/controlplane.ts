@@ -1,4 +1,4 @@
-import { createClientFor, createConnectTransport, timestampDate } from '@everstack/client'
+import { Code, ConnectError, createClientFor, createConnectTransport, timestampDate } from '@everstack/client'
 import { ControlPlaneService } from '@everstack/proto/everstack/controlplane/v1/controlplane_service_pb'
 import type {
     GatewayInstance as ProtoInstance,
@@ -334,6 +334,27 @@ export async function getInstanceByWorkspace(
         return protoToInstance(response.instance!)
     } catch {
         return null
+    }
+}
+
+/**
+ * The workspace's instance, or null when it has none. Unlike
+ * getInstanceByWorkspace, only the server's NotFound counts as "none": any
+ * other failure throws. A caller that provisions when there is no instance
+ * must not read a network blip as an empty workspace.
+ */
+export async function findInstanceByWorkspace(
+    client: ControlPlaneClient,
+    workspaceId: string,
+): Promise<GatewayInstance | null> {
+    try {
+        const response = await client.getInstance({
+            identifier: { case: 'workspaceId', value: workspaceId },
+        })
+        return protoToInstance(response.instance!)
+    } catch (err) {
+        if (ConnectError.from(err).code === Code.NotFound) return null
+        throw err
     }
 }
 

@@ -42,6 +42,24 @@ const (
 	// FirecrackerAgentCreateSandboxProcedure is the fully-qualified name of the FirecrackerAgent's
 	// CreateSandbox RPC.
 	FirecrackerAgentCreateSandboxProcedure = "/everstack.firecracker.v1.FirecrackerAgent/CreateSandbox"
+	// FirecrackerAgentCreateAssignedSandboxProcedure is the fully-qualified name of the
+	// FirecrackerAgent's CreateAssignedSandbox RPC.
+	FirecrackerAgentCreateAssignedSandboxProcedure = "/everstack.firecracker.v1.FirecrackerAgent/CreateAssignedSandbox"
+	// FirecrackerAgentReviveAssignedSandboxProcedure is the fully-qualified name of the
+	// FirecrackerAgent's ReviveAssignedSandbox RPC.
+	FirecrackerAgentReviveAssignedSandboxProcedure = "/everstack.firecracker.v1.FirecrackerAgent/ReviveAssignedSandbox"
+	// FirecrackerAgentCheckAssignedReviveProcedure is the fully-qualified name of the
+	// FirecrackerAgent's CheckAssignedRevive RPC.
+	FirecrackerAgentCheckAssignedReviveProcedure = "/everstack.firecracker.v1.FirecrackerAgent/CheckAssignedRevive"
+	// FirecrackerAgentForkFilesystemProcedure is the fully-qualified name of the FirecrackerAgent's
+	// ForkFilesystem RPC.
+	FirecrackerAgentForkFilesystemProcedure = "/everstack.firecracker.v1.FirecrackerAgent/ForkFilesystem"
+	// FirecrackerAgentExportFilesystemProcedure is the fully-qualified name of the FirecrackerAgent's
+	// ExportFilesystem RPC.
+	FirecrackerAgentExportFilesystemProcedure = "/everstack.firecracker.v1.FirecrackerAgent/ExportFilesystem"
+	// FirecrackerAgentImportFilesystemProcedure is the fully-qualified name of the FirecrackerAgent's
+	// ImportFilesystem RPC.
+	FirecrackerAgentImportFilesystemProcedure = "/everstack.firecracker.v1.FirecrackerAgent/ImportFilesystem"
 	// FirecrackerAgentExecProcedure is the fully-qualified name of the FirecrackerAgent's Exec RPC.
 	FirecrackerAgentExecProcedure = "/everstack.firecracker.v1.FirecrackerAgent/Exec"
 	// FirecrackerAgentWriteFileProcedure is the fully-qualified name of the FirecrackerAgent's
@@ -103,6 +121,15 @@ const (
 type FirecrackerAgentClient interface {
 	// CreateSandbox provisions a new Firecracker microVM.
 	CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.SandboxInstance], error)
+	// Older runners reject this method before allocating anything.
+	CreateAssignedSandbox(context.Context, *connect.Request[v1.CreateAssignedSandboxRequest]) (*connect.Response[v1.SandboxInstance], error)
+	// The first frame carries the assignment, followed by the workspace archive.
+	ReviveAssignedSandbox(context.Context) *connect.ClientStreamForClient[v1.ReviveChunk, v1.ReviveResult]
+	CheckAssignedRevive(context.Context, *connect.Request[v1.CreateAssignedSandboxRequest]) (*connect.Response[v1.ReviveResult], error)
+	// Cold-boot a tenant-owned filesystem copy with fresh identity, in quarantine.
+	ForkFilesystem(context.Context, *connect.Request[v1.ForkFilesystemRequest]) (*connect.Response[v1.SandboxInstance], error)
+	ExportFilesystem(context.Context, *connect.Request[v1.ExportFilesystemRequest]) (*connect.ServerStreamForClient[v1.SnapshotChunk], error)
+	ImportFilesystem(context.Context) *connect.ClientStreamForClient[v1.ImportFilesystemChunk, v1.SandboxInstance]
 	// Exec runs a command inside a running microVM.
 	Exec(context.Context, *connect.Request[v1.ExecRequest]) (*connect.Response[v1.ExecResult], error)
 	// WriteFile writes content to a file inside the microVM.
@@ -190,6 +217,42 @@ func NewFirecrackerAgentClient(httpClient connect.HTTPClient, baseURL string, op
 			httpClient,
 			baseURL+FirecrackerAgentCreateSandboxProcedure,
 			connect.WithSchema(firecrackerAgentMethods.ByName("CreateSandbox")),
+			connect.WithClientOptions(opts...),
+		),
+		createAssignedSandbox: connect.NewClient[v1.CreateAssignedSandboxRequest, v1.SandboxInstance](
+			httpClient,
+			baseURL+FirecrackerAgentCreateAssignedSandboxProcedure,
+			connect.WithSchema(firecrackerAgentMethods.ByName("CreateAssignedSandbox")),
+			connect.WithClientOptions(opts...),
+		),
+		reviveAssignedSandbox: connect.NewClient[v1.ReviveChunk, v1.ReviveResult](
+			httpClient,
+			baseURL+FirecrackerAgentReviveAssignedSandboxProcedure,
+			connect.WithSchema(firecrackerAgentMethods.ByName("ReviveAssignedSandbox")),
+			connect.WithClientOptions(opts...),
+		),
+		checkAssignedRevive: connect.NewClient[v1.CreateAssignedSandboxRequest, v1.ReviveResult](
+			httpClient,
+			baseURL+FirecrackerAgentCheckAssignedReviveProcedure,
+			connect.WithSchema(firecrackerAgentMethods.ByName("CheckAssignedRevive")),
+			connect.WithClientOptions(opts...),
+		),
+		forkFilesystem: connect.NewClient[v1.ForkFilesystemRequest, v1.SandboxInstance](
+			httpClient,
+			baseURL+FirecrackerAgentForkFilesystemProcedure,
+			connect.WithSchema(firecrackerAgentMethods.ByName("ForkFilesystem")),
+			connect.WithClientOptions(opts...),
+		),
+		exportFilesystem: connect.NewClient[v1.ExportFilesystemRequest, v1.SnapshotChunk](
+			httpClient,
+			baseURL+FirecrackerAgentExportFilesystemProcedure,
+			connect.WithSchema(firecrackerAgentMethods.ByName("ExportFilesystem")),
+			connect.WithClientOptions(opts...),
+		),
+		importFilesystem: connect.NewClient[v1.ImportFilesystemChunk, v1.SandboxInstance](
+			httpClient,
+			baseURL+FirecrackerAgentImportFilesystemProcedure,
+			connect.WithSchema(firecrackerAgentMethods.ByName("ImportFilesystem")),
 			connect.WithClientOptions(opts...),
 		),
 		exec: connect.NewClient[v1.ExecRequest, v1.ExecResult](
@@ -318,6 +381,12 @@ func NewFirecrackerAgentClient(httpClient connect.HTTPClient, baseURL string, op
 // firecrackerAgentClient implements FirecrackerAgentClient.
 type firecrackerAgentClient struct {
 	createSandbox          *connect.Client[v1.CreateSandboxRequest, v1.SandboxInstance]
+	createAssignedSandbox  *connect.Client[v1.CreateAssignedSandboxRequest, v1.SandboxInstance]
+	reviveAssignedSandbox  *connect.Client[v1.ReviveChunk, v1.ReviveResult]
+	checkAssignedRevive    *connect.Client[v1.CreateAssignedSandboxRequest, v1.ReviveResult]
+	forkFilesystem         *connect.Client[v1.ForkFilesystemRequest, v1.SandboxInstance]
+	exportFilesystem       *connect.Client[v1.ExportFilesystemRequest, v1.SnapshotChunk]
+	importFilesystem       *connect.Client[v1.ImportFilesystemChunk, v1.SandboxInstance]
 	exec                   *connect.Client[v1.ExecRequest, v1.ExecResult]
 	writeFile              *connect.Client[v1.WriteFileRequest, v1.Empty]
 	readFile               *connect.Client[v1.ReadFileRequest, v1.ReadFileResponse]
@@ -343,6 +412,36 @@ type firecrackerAgentClient struct {
 // CreateSandbox calls everstack.firecracker.v1.FirecrackerAgent.CreateSandbox.
 func (c *firecrackerAgentClient) CreateSandbox(ctx context.Context, req *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.SandboxInstance], error) {
 	return c.createSandbox.CallUnary(ctx, req)
+}
+
+// CreateAssignedSandbox calls everstack.firecracker.v1.FirecrackerAgent.CreateAssignedSandbox.
+func (c *firecrackerAgentClient) CreateAssignedSandbox(ctx context.Context, req *connect.Request[v1.CreateAssignedSandboxRequest]) (*connect.Response[v1.SandboxInstance], error) {
+	return c.createAssignedSandbox.CallUnary(ctx, req)
+}
+
+// ReviveAssignedSandbox calls everstack.firecracker.v1.FirecrackerAgent.ReviveAssignedSandbox.
+func (c *firecrackerAgentClient) ReviveAssignedSandbox(ctx context.Context) *connect.ClientStreamForClient[v1.ReviveChunk, v1.ReviveResult] {
+	return c.reviveAssignedSandbox.CallClientStream(ctx)
+}
+
+// CheckAssignedRevive calls everstack.firecracker.v1.FirecrackerAgent.CheckAssignedRevive.
+func (c *firecrackerAgentClient) CheckAssignedRevive(ctx context.Context, req *connect.Request[v1.CreateAssignedSandboxRequest]) (*connect.Response[v1.ReviveResult], error) {
+	return c.checkAssignedRevive.CallUnary(ctx, req)
+}
+
+// ForkFilesystem calls everstack.firecracker.v1.FirecrackerAgent.ForkFilesystem.
+func (c *firecrackerAgentClient) ForkFilesystem(ctx context.Context, req *connect.Request[v1.ForkFilesystemRequest]) (*connect.Response[v1.SandboxInstance], error) {
+	return c.forkFilesystem.CallUnary(ctx, req)
+}
+
+// ExportFilesystem calls everstack.firecracker.v1.FirecrackerAgent.ExportFilesystem.
+func (c *firecrackerAgentClient) ExportFilesystem(ctx context.Context, req *connect.Request[v1.ExportFilesystemRequest]) (*connect.ServerStreamForClient[v1.SnapshotChunk], error) {
+	return c.exportFilesystem.CallServerStream(ctx, req)
+}
+
+// ImportFilesystem calls everstack.firecracker.v1.FirecrackerAgent.ImportFilesystem.
+func (c *firecrackerAgentClient) ImportFilesystem(ctx context.Context) *connect.ClientStreamForClient[v1.ImportFilesystemChunk, v1.SandboxInstance] {
+	return c.importFilesystem.CallClientStream(ctx)
 }
 
 // Exec calls everstack.firecracker.v1.FirecrackerAgent.Exec.
@@ -450,6 +549,15 @@ func (c *firecrackerAgentClient) ReportRootfsReferences(ctx context.Context, req
 type FirecrackerAgentHandler interface {
 	// CreateSandbox provisions a new Firecracker microVM.
 	CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.SandboxInstance], error)
+	// Older runners reject this method before allocating anything.
+	CreateAssignedSandbox(context.Context, *connect.Request[v1.CreateAssignedSandboxRequest]) (*connect.Response[v1.SandboxInstance], error)
+	// The first frame carries the assignment, followed by the workspace archive.
+	ReviveAssignedSandbox(context.Context, *connect.ClientStream[v1.ReviveChunk]) (*connect.Response[v1.ReviveResult], error)
+	CheckAssignedRevive(context.Context, *connect.Request[v1.CreateAssignedSandboxRequest]) (*connect.Response[v1.ReviveResult], error)
+	// Cold-boot a tenant-owned filesystem copy with fresh identity, in quarantine.
+	ForkFilesystem(context.Context, *connect.Request[v1.ForkFilesystemRequest]) (*connect.Response[v1.SandboxInstance], error)
+	ExportFilesystem(context.Context, *connect.Request[v1.ExportFilesystemRequest], *connect.ServerStream[v1.SnapshotChunk]) error
+	ImportFilesystem(context.Context, *connect.ClientStream[v1.ImportFilesystemChunk]) (*connect.Response[v1.SandboxInstance], error)
 	// Exec runs a command inside a running microVM.
 	Exec(context.Context, *connect.Request[v1.ExecRequest]) (*connect.Response[v1.ExecResult], error)
 	// WriteFile writes content to a file inside the microVM.
@@ -533,6 +641,42 @@ func NewFirecrackerAgentHandler(svc FirecrackerAgentHandler, opts ...connect.Han
 		FirecrackerAgentCreateSandboxProcedure,
 		svc.CreateSandbox,
 		connect.WithSchema(firecrackerAgentMethods.ByName("CreateSandbox")),
+		connect.WithHandlerOptions(opts...),
+	)
+	firecrackerAgentCreateAssignedSandboxHandler := connect.NewUnaryHandler(
+		FirecrackerAgentCreateAssignedSandboxProcedure,
+		svc.CreateAssignedSandbox,
+		connect.WithSchema(firecrackerAgentMethods.ByName("CreateAssignedSandbox")),
+		connect.WithHandlerOptions(opts...),
+	)
+	firecrackerAgentReviveAssignedSandboxHandler := connect.NewClientStreamHandler(
+		FirecrackerAgentReviveAssignedSandboxProcedure,
+		svc.ReviveAssignedSandbox,
+		connect.WithSchema(firecrackerAgentMethods.ByName("ReviveAssignedSandbox")),
+		connect.WithHandlerOptions(opts...),
+	)
+	firecrackerAgentCheckAssignedReviveHandler := connect.NewUnaryHandler(
+		FirecrackerAgentCheckAssignedReviveProcedure,
+		svc.CheckAssignedRevive,
+		connect.WithSchema(firecrackerAgentMethods.ByName("CheckAssignedRevive")),
+		connect.WithHandlerOptions(opts...),
+	)
+	firecrackerAgentForkFilesystemHandler := connect.NewUnaryHandler(
+		FirecrackerAgentForkFilesystemProcedure,
+		svc.ForkFilesystem,
+		connect.WithSchema(firecrackerAgentMethods.ByName("ForkFilesystem")),
+		connect.WithHandlerOptions(opts...),
+	)
+	firecrackerAgentExportFilesystemHandler := connect.NewServerStreamHandler(
+		FirecrackerAgentExportFilesystemProcedure,
+		svc.ExportFilesystem,
+		connect.WithSchema(firecrackerAgentMethods.ByName("ExportFilesystem")),
+		connect.WithHandlerOptions(opts...),
+	)
+	firecrackerAgentImportFilesystemHandler := connect.NewClientStreamHandler(
+		FirecrackerAgentImportFilesystemProcedure,
+		svc.ImportFilesystem,
+		connect.WithSchema(firecrackerAgentMethods.ByName("ImportFilesystem")),
 		connect.WithHandlerOptions(opts...),
 	)
 	firecrackerAgentExecHandler := connect.NewUnaryHandler(
@@ -659,6 +803,18 @@ func NewFirecrackerAgentHandler(svc FirecrackerAgentHandler, opts ...connect.Han
 		switch r.URL.Path {
 		case FirecrackerAgentCreateSandboxProcedure:
 			firecrackerAgentCreateSandboxHandler.ServeHTTP(w, r)
+		case FirecrackerAgentCreateAssignedSandboxProcedure:
+			firecrackerAgentCreateAssignedSandboxHandler.ServeHTTP(w, r)
+		case FirecrackerAgentReviveAssignedSandboxProcedure:
+			firecrackerAgentReviveAssignedSandboxHandler.ServeHTTP(w, r)
+		case FirecrackerAgentCheckAssignedReviveProcedure:
+			firecrackerAgentCheckAssignedReviveHandler.ServeHTTP(w, r)
+		case FirecrackerAgentForkFilesystemProcedure:
+			firecrackerAgentForkFilesystemHandler.ServeHTTP(w, r)
+		case FirecrackerAgentExportFilesystemProcedure:
+			firecrackerAgentExportFilesystemHandler.ServeHTTP(w, r)
+		case FirecrackerAgentImportFilesystemProcedure:
+			firecrackerAgentImportFilesystemHandler.ServeHTTP(w, r)
 		case FirecrackerAgentExecProcedure:
 			firecrackerAgentExecHandler.ServeHTTP(w, r)
 		case FirecrackerAgentWriteFileProcedure:
@@ -710,6 +866,30 @@ type UnimplementedFirecrackerAgentHandler struct{}
 
 func (UnimplementedFirecrackerAgentHandler) CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.SandboxInstance], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.CreateSandbox is not implemented"))
+}
+
+func (UnimplementedFirecrackerAgentHandler) CreateAssignedSandbox(context.Context, *connect.Request[v1.CreateAssignedSandboxRequest]) (*connect.Response[v1.SandboxInstance], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.CreateAssignedSandbox is not implemented"))
+}
+
+func (UnimplementedFirecrackerAgentHandler) ReviveAssignedSandbox(context.Context, *connect.ClientStream[v1.ReviveChunk]) (*connect.Response[v1.ReviveResult], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.ReviveAssignedSandbox is not implemented"))
+}
+
+func (UnimplementedFirecrackerAgentHandler) CheckAssignedRevive(context.Context, *connect.Request[v1.CreateAssignedSandboxRequest]) (*connect.Response[v1.ReviveResult], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.CheckAssignedRevive is not implemented"))
+}
+
+func (UnimplementedFirecrackerAgentHandler) ForkFilesystem(context.Context, *connect.Request[v1.ForkFilesystemRequest]) (*connect.Response[v1.SandboxInstance], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.ForkFilesystem is not implemented"))
+}
+
+func (UnimplementedFirecrackerAgentHandler) ExportFilesystem(context.Context, *connect.Request[v1.ExportFilesystemRequest], *connect.ServerStream[v1.SnapshotChunk]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.ExportFilesystem is not implemented"))
+}
+
+func (UnimplementedFirecrackerAgentHandler) ImportFilesystem(context.Context, *connect.ClientStream[v1.ImportFilesystemChunk]) (*connect.Response[v1.SandboxInstance], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.ImportFilesystem is not implemented"))
 }
 
 func (UnimplementedFirecrackerAgentHandler) Exec(context.Context, *connect.Request[v1.ExecRequest]) (*connect.Response[v1.ExecResult], error) {

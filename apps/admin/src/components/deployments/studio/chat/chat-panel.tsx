@@ -1,3 +1,4 @@
+import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
 import { useState, useRef, useEffect } from 'react'
 import { Icon } from '@iconify/react'
 import Markdown from 'react-markdown'
@@ -8,6 +9,7 @@ import { ExecutionHistory } from './execution-history'
 import { ExecutionDetail } from './execution-detail'
 import { NodeExecutionDetails } from './node-execution-details'
 import { BrowserRunPanel } from './browser-run-panel'
+import { WorkflowTriggers } from './workflow-triggers'
 import { useStudioStore } from '@/stores/studio-store'
 
 interface ChatPanelContentProps {
@@ -25,6 +27,7 @@ const TAB_ICONS: Record<StudioTab, string> = {
   trace: 'lucide:activity',
   nodes: 'lucide:layers',
   runs: 'lucide:history',
+  triggers: 'lucide:zap',
 }
 
 const TAB_LABELS: Record<StudioTab, string> = {
@@ -33,6 +36,7 @@ const TAB_LABELS: Record<StudioTab, string> = {
   trace: 'Trace',
   nodes: 'Nodes',
   runs: 'Runs',
+  triggers: 'Triggers',
 }
 
 function ChatAudioPlayer({
@@ -162,6 +166,7 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
   const [input, setInput] = useState('')
   const [showHeaders, setShowHeaders] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const tabRowRef = useRef<HTMLDivElement>(null)
 
   const tab = useExecutionStore((s) => s.activeTab)
   const setTab = useExecutionStore((s) => s.setActiveTab)
@@ -331,6 +336,8 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
         <ExecutionTimeline />
       ) : tab === 'nodes' ? (
         <NodeExecutionDetails />
+      ) : tab === 'triggers' ? (
+        <WorkflowTriggers />
       ) : selectedExecutionId ? (
         <ExecutionDetail />
       ) : (
@@ -346,7 +353,7 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
         {/* Vertical icon sidebar */}
         <div className="flex flex-col items-center justify-between border-r border-brand-main-700 w-10 py-2">
           <div className="flex flex-col items-center gap-1">
-            {(['chat', 'browser', 'trace', 'nodes', 'runs'] as StudioTab[]).map(
+            {(['chat', 'browser', 'trace', 'nodes', 'runs', 'triggers'] as StudioTab[]).map(
               (t) => (
                 <button
                   key={t}
@@ -524,15 +531,16 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
       </div>
 
       {/* Tab selector */}
-      <div className="flex border-b border-brand-main-700">
-        {(['chat', 'browser', 'trace', 'nodes', 'runs'] as StudioTab[]).map(
+      <div ref={tabRowRef} className="relative flex border-b border-brand-main-700">
+        {(['chat', 'browser', 'trace', 'nodes', 'runs', 'triggers'] as StudioTab[]).map(
           (t) => (
             <button
               key={t}
+              data-tab-on={tab === t || undefined}
               onClick={() => setTab(t)}
-              className={`flex-1 py-2 text-xs font-medium transition-colors ${
+              className={`relative flex-1 py-2 text-xs font-medium transition-colors ${
                 tab === t
-                  ? 'text-brand-secondary-400 border-b-2 border-brand-secondary-400'
+                  ? 'text-brand-secondary-400'
                   : 'text-brand-main-400 hover:text-brand-main-200'
               }`}
             >
@@ -540,6 +548,7 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
             </button>
           ),
         )}
+        <SlidingMark rowRef={tabRowRef} watch={tab} variant="underline" className="-bottom-px bg-brand-secondary-400" />
       </div>
 
       {/* Content area */}

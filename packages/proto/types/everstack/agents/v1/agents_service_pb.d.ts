@@ -3,7 +3,7 @@
 /* eslint-disable */
 
 import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
-import type { AddSSHKeyRequestSchema, AddSSHKeyResponseSchema, AgentEventSchema, BindAgentChannelRequestSchema, BindAgentChannelResponseSchema, BindChannelToTrooperRequestSchema, BindChannelToTrooperResponseSchema, CancelSessionRequestSchema, CancelSessionResponseSchema, CompleteSessionRequestSchema, CompleteSessionResponseSchema, ComputerUseInfoRequestSchema, ComputerUseInfoResponseSchema, ComputerUseRequestSchema, ComputerUseResponseSchema, ContentSearchRequestSchema, ContentSearchResponseSchema, CreateAgentLinkRequestSchema, CreateAgentLinkResponseSchema, CreateAgentMemoryRequestSchema, CreateAgentMemoryResponseSchema, CreateAgentRequestSchema, CreateAgentResponseSchema, CreateAgentRevisionRequestSchema, CreateAgentRevisionResponseSchema, CreateAgentTriggerRequestSchema, CreateAgentTriggerResponseSchema, CreateCronRequestSchema, CreateCronResponseSchema, CreateDeploymentKeyRequestSchema, CreateDeploymentKeyResponseSchema, CreateSandboxRequestSchema, CreateSandboxResponseSchema, CreateSandboxSSHTokenRequestSchema, CreateSandboxSSHTokenResponseSchema, CreateSandboxVolumeRequestSchema, CreateSandboxVolumeResponseSchema, CreateSessionRequestSchema, CreateSessionResponseSchema, CreateTrooperLinkRequestSchema, CreateTrooperLinkResponseSchema, CreateTrooperRequestSchema, CreateTrooperResponseSchema, CreateWebhookRequestSchema, CreateWebhookResponseSchema, DeactivateAgentMemoryRequestSchema, DeactivateAgentMemoryResponseSchema, DeleteAgentLinkRequestSchema, DeleteAgentLinkResponseSchema, DeleteAgentMemoryRequestSchema, DeleteAgentMemoryResponseSchema, DeleteAgentRequestSchema, DeleteAgentResponseSchema, DeleteAgentTriggerRequestSchema, DeleteAgentTriggerResponseSchema, DeleteCronRequestSchema, DeleteCronResponseSchema, DeleteSandboxVolumeRequestSchema, DeleteSandboxVolumeResponseSchema, DeleteSSHKeyRequestSchema, DeleteSSHKeyResponseSchema, DeleteTrooperLinkRequestSchema, DeleteTrooperLinkResponseSchema, DeleteTrooperRequestSchema, DeleteTrooperResponseSchema, DeleteWebhookRequestSchema, DeleteWebhookResponseSchema, DeployAgentRequestSchema, DeployAgentResponseSchema, DestroySandboxRequestSchema, DestroySandboxResponseSchema, DetectListeningPortsRequestSchema, DetectListeningPortsResponseSchema, ExportAgentToOpencodeRequestSchema, ExportAgentToOpencodeResponseSchema, ExposePortRequestSchema, ExposePortResponseSchema, GetActiveAgentRevisionRequestSchema, GetActiveAgentRevisionResponseSchema, GetAgentRequestSchema, GetAgentResponseSchema, GetAgentRevisionRequestSchema, GetAgentRevisionResponseSchema, GetAgentTriggerRequestSchema, GetAgentTriggerResponseSchema, GetDeploymentRequestSchema, GetDeploymentResponseSchema, GetReviewRequestSchema, GetReviewResponseSchema, GetSandboxInstanceRequestSchema, GetSandboxInstanceResponseSchema, GetSandboxOverviewRequestSchema, GetSandboxOverviewResponseSchema, GetSandboxPreviewUrlRequestSchema, GetSandboxPreviewUrlResponseSchema, GetSandboxSSHInfoRequestSchema, GetSandboxSSHInfoResponseSchema, GetSandboxStatsRequestSchema, GetSandboxStatsResponseSchema, GetSandboxTemplateRequestSchema, GetSandboxTemplateResponseSchema, GetSessionRequestSchema, GetSessionResponseSchema, GetSpawnTreeRequestSchema, GetSpawnTreeResponseSchema, GetTrooperRequestSchema, GetTrooperResponseSchema, GlobalReplaceRequestSchema, GlobalReplaceResponseSchema, GrantSandboxSSHAccessRequestSchema, GrantSandboxSSHAccessResponseSchema, ImportAgentFromOpencodeRequestSchema, ImportAgentFromOpencodeResponseSchema, LinkGitHubInstallationRequestSchema, LinkGitHubInstallationResponseSchema, ListAgentChannelBindingsRequestSchema, ListAgentChannelBindingsResponseSchema, ListAgentLinksRequestSchema, ListAgentLinksResponseSchema, ListAgentMemoriesRequestSchema, ListAgentMemoriesResponseSchema, ListAgentsRequestSchema, ListAgentsResponseSchema, ListAgentTriggerExecutionsRequestSchema, ListAgentTriggerExecutionsResponseSchema, ListAgentTriggersRequestSchema, ListAgentTriggersResponseSchema, ListCronsRequestSchema, ListCronsResponseSchema, ListDeploymentInvocationsRequestSchema, ListDeploymentInvocationsResponseSchema, ListDeploymentKeysRequestSchema, ListDeploymentKeysResponseSchema, ListDeploymentsRequestSchema, ListDeploymentsResponseSchema, ListExposedPortsRequestSchema, ListExposedPortsResponseSchema, ListGitHubBranchesRequestSchema, ListGitHubBranchesResponseSchema, ListGitHubInstallationsRequestSchema, ListGitHubInstallationsResponseSchema, ListGitHubRepositoriesRequestSchema, ListGitHubRepositoriesResponseSchema, ListReviewsRequestSchema, ListReviewsResponseSchema, ListSandboxEventsRequestSchema, ListSandboxEventsResponseSchema, ListSandboxExecutionsRequestSchema, ListSandboxExecutionsResponseSchema, ListSandboxInstancesRequestSchema, ListSandboxInstancesResponseSchema, ListSandboxSSHTokensRequestSchema, ListSandboxSSHTokensResponseSchema, ListSandboxTemplatesRequestSchema, ListSandboxTemplatesResponseSchema, ListSandboxVolumesRequestSchema, ListSandboxVolumesResponseSchema, ListSessionsRequestSchema, ListSessionsResponseSchema, ListSpawnNodesRequestSchema, ListSpawnNodesResponseSchema, ListSSHKeysRequestSchema, ListSSHKeysResponseSchema, ListTriggersRequestSchema, ListTriggersResponseSchema, ListTrooperChannelBindingsRequestSchema, ListTrooperChannelBindingsResponseSchema, ListTrooperLinksRequestSchema, ListTrooperLinksResponseSchema, ListTroopersRequestSchema, ListTroopersResponseSchema, ListWebhooksRequestSchema, ListWebhooksResponseSchema, ProvisionAgentRequestSchema, ProvisionAgentResponseSchema, ProvisionTrooperRequestSchema, ProvisionTrooperResponseSchema, RecreateSandboxRequestSchema, RemoveGitHubInstallationRequestSchema, RemoveGitHubInstallationResponseSchema, ResizeSandboxRequestSchema, ResizeSandboxResponseSchema, ReviveSandboxRequestSchema, ReviveSandboxResponseSchema, RevokeDeploymentKeyRequestSchema, RevokeDeploymentKeyResponseSchema, RevokeSandboxSSHAccessRequestSchema, RevokeSandboxSSHAccessResponseSchema, RevokeSandboxSSHTokenRequestSchema, RevokeSandboxSSHTokenResponseSchema, RunTurnRequestSchema, RunTurnResponseSchema, RunTurnStreamRequestSchema, SandboxLSPInfoRequestSchema, SandboxLSPInfoResponseSchema, SandboxLSPRequestSchema, SandboxLSPResponseSchema, SandboxMetricsBatchRequestSchema, SandboxMetricsBatchResponseSchema, SandboxMetricsHistoryRequestSchema, SandboxMetricsHistoryResponseSchema, SetupMemoryRequestSchema, SetupMemoryResponseSchema, SleepAgentRequestSchema, SleepAgentResponseSchema, SleepTrooperRequestSchema, SleepTrooperResponseSchema, SteerSessionRequestSchema, SteerSessionResponseSchema, StopSandboxRequestSchema, StopSandboxResponseSchema, SubmitReviewRequestSchema, SubmitReviewResponseSchema, TerminateSandboxRequestSchema, TerminateSandboxResponseSchema, TestAgentTriggerRequestSchema, TestAgentTriggerResponseSchema, UnbindAgentChannelRequestSchema, UnbindAgentChannelResponseSchema, UnbindChannelFromTrooperRequestSchema, UnbindChannelFromTrooperResponseSchema, UnexposePortRequestSchema, UnexposePortResponseSchema, UpdateAgentMemoryRequestSchema, UpdateAgentMemoryResponseSchema, UpdateAgentRequestSchema, UpdateAgentResponseSchema, UpdateAgentTriggerRequestSchema, UpdateAgentTriggerResponseSchema, UpdateCronRequestSchema, UpdateCronResponseSchema, UpdateDeploymentRequestSchema, UpdateDeploymentResponseSchema, UpdateSandboxAutoIntervalsRequestSchema, UpdateSandboxAutoIntervalsResponseSchema, UpdateTrooperRequestSchema, UpdateTrooperResponseSchema, WakeAgentRequestSchema, WakeAgentResponseSchema, WakeTrooperRequestSchema, WakeTrooperResponseSchema } from "./agents_pb.js";
+import type { AddSSHKeyRequestSchema, AddSSHKeyResponseSchema, AgentEventSchema, BindAgentChannelRequestSchema, BindAgentChannelResponseSchema, BindChannelToTrooperRequestSchema, BindChannelToTrooperResponseSchema, CancelSessionRequestSchema, CancelSessionResponseSchema, CaptureSandboxCheckpointRequestSchema, CompleteSessionRequestSchema, CompleteSessionResponseSchema, ComputerUseInfoRequestSchema, ComputerUseInfoResponseSchema, ComputerUseRequestSchema, ComputerUseResponseSchema, ContentSearchRequestSchema, ContentSearchResponseSchema, CreateAgentLinkRequestSchema, CreateAgentLinkResponseSchema, CreateAgentMemoryRequestSchema, CreateAgentMemoryResponseSchema, CreateAgentRequestSchema, CreateAgentResponseSchema, CreateAgentRevisionRequestSchema, CreateAgentRevisionResponseSchema, CreateAgentTriggerRequestSchema, CreateAgentTriggerResponseSchema, CreateCronRequestSchema, CreateCronResponseSchema, CreateDeploymentKeyRequestSchema, CreateDeploymentKeyResponseSchema, CreateSandboxRequestSchema, CreateSandboxResponseSchema, CreateSandboxSSHTokenRequestSchema, CreateSandboxSSHTokenResponseSchema, CreateSandboxVolumeRequestSchema, CreateSandboxVolumeResponseSchema, CreateSessionRequestSchema, CreateSessionResponseSchema, CreateTrooperLinkRequestSchema, CreateTrooperLinkResponseSchema, CreateTrooperRequestSchema, CreateTrooperResponseSchema, CreateWebhookRequestSchema, CreateWebhookResponseSchema, DeactivateAgentMemoryRequestSchema, DeactivateAgentMemoryResponseSchema, DeleteAgentLinkRequestSchema, DeleteAgentLinkResponseSchema, DeleteAgentMemoryRequestSchema, DeleteAgentMemoryResponseSchema, DeleteAgentRequestSchema, DeleteAgentResponseSchema, DeleteAgentTriggerRequestSchema, DeleteAgentTriggerResponseSchema, DeleteCronRequestSchema, DeleteCronResponseSchema, DeleteSandboxCheckpointRequestSchema, DeleteSandboxCheckpointResponseSchema, DeleteSandboxVolumeRequestSchema, DeleteSandboxVolumeResponseSchema, DeleteSSHKeyRequestSchema, DeleteSSHKeyResponseSchema, DeleteTrooperLinkRequestSchema, DeleteTrooperLinkResponseSchema, DeleteTrooperRequestSchema, DeleteTrooperResponseSchema, DeleteWebhookRequestSchema, DeleteWebhookResponseSchema, DeployAgentRequestSchema, DeployAgentResponseSchema, DestroySandboxRequestSchema, DestroySandboxResponseSchema, DetectListeningPortsRequestSchema, DetectListeningPortsResponseSchema, EstimateSandboxRecoveryCostRequestSchema, EstimateSandboxRecoveryCostResponseSchema, ExportAgentToOpencodeRequestSchema, ExportAgentToOpencodeResponseSchema, ExposePortRequestSchema, ExposePortResponseSchema, ForkSandboxRequestSchema, ForkSandboxResponseSchema, GetActiveAgentRevisionRequestSchema, GetActiveAgentRevisionResponseSchema, GetAgentRequestSchema, GetAgentResponseSchema, GetAgentRevisionRequestSchema, GetAgentRevisionResponseSchema, GetAgentTriggerRequestSchema, GetAgentTriggerResponseSchema, GetDeploymentRequestSchema, GetDeploymentResponseSchema, GetReviewRequestSchema, GetReviewResponseSchema, GetSandboxBackupSettingsRequestSchema, GetSandboxInstanceRequestSchema, GetSandboxInstanceResponseSchema, GetSandboxOverviewRequestSchema, GetSandboxOverviewResponseSchema, GetSandboxPreviewUrlRequestSchema, GetSandboxPreviewUrlResponseSchema, GetSandboxRecoveryOperationRequestSchema, GetSandboxSSHInfoRequestSchema, GetSandboxSSHInfoResponseSchema, GetSandboxStatsRequestSchema, GetSandboxStatsResponseSchema, GetSandboxTemplateRequestSchema, GetSandboxTemplateResponseSchema, GetSessionRequestSchema, GetSessionResponseSchema, GetSpawnTreeRequestSchema, GetSpawnTreeResponseSchema, GetTrooperRequestSchema, GetTrooperResponseSchema, GlobalReplaceRequestSchema, GlobalReplaceResponseSchema, GrantSandboxSSHAccessRequestSchema, GrantSandboxSSHAccessResponseSchema, ImportAgentFromOpencodeRequestSchema, ImportAgentFromOpencodeResponseSchema, LinkGitHubInstallationRequestSchema, LinkGitHubInstallationResponseSchema, ListAgentChannelBindingsRequestSchema, ListAgentChannelBindingsResponseSchema, ListAgentLinksRequestSchema, ListAgentLinksResponseSchema, ListAgentMemoriesRequestSchema, ListAgentMemoriesResponseSchema, ListAgentsRequestSchema, ListAgentsResponseSchema, ListAgentTriggerExecutionsRequestSchema, ListAgentTriggerExecutionsResponseSchema, ListAgentTriggersRequestSchema, ListAgentTriggersResponseSchema, ListCronsRequestSchema, ListCronsResponseSchema, ListDeploymentInvocationsRequestSchema, ListDeploymentInvocationsResponseSchema, ListDeploymentKeysRequestSchema, ListDeploymentKeysResponseSchema, ListDeploymentsRequestSchema, ListDeploymentsResponseSchema, ListExposedPortsRequestSchema, ListExposedPortsResponseSchema, ListGitHubBranchesRequestSchema, ListGitHubBranchesResponseSchema, ListGitHubInstallationsRequestSchema, ListGitHubInstallationsResponseSchema, ListGitHubRepositoriesRequestSchema, ListGitHubRepositoriesResponseSchema, ListReviewsRequestSchema, ListReviewsResponseSchema, ListSandboxCheckpointsRequestSchema, ListSandboxCheckpointsResponseSchema, ListSandboxEventsRequestSchema, ListSandboxEventsResponseSchema, ListSandboxExecutionsRequestSchema, ListSandboxExecutionsResponseSchema, ListSandboxInstancesRequestSchema, ListSandboxInstancesResponseSchema, ListSandboxMachinesRequestSchema, ListSandboxMachinesResponseSchema, ListSandboxSSHTokensRequestSchema, ListSandboxSSHTokensResponseSchema, ListSandboxTemplatesRequestSchema, ListSandboxTemplatesResponseSchema, ListSandboxVolumesRequestSchema, ListSandboxVolumesResponseSchema, ListSessionsRequestSchema, ListSessionsResponseSchema, ListSpawnNodesRequestSchema, ListSpawnNodesResponseSchema, ListSSHKeysRequestSchema, ListSSHKeysResponseSchema, ListTriggersRequestSchema, ListTriggersResponseSchema, ListTrooperChannelBindingsRequestSchema, ListTrooperChannelBindingsResponseSchema, ListTrooperLinksRequestSchema, ListTrooperLinksResponseSchema, ListTroopersRequestSchema, ListTroopersResponseSchema, ListWebhooksRequestSchema, ListWebhooksResponseSchema, ListWorkflowTriggersRequestSchema, ListWorkflowTriggersResponseSchema, ProvisionAgentRequestSchema, ProvisionAgentResponseSchema, ProvisionTrooperRequestSchema, ProvisionTrooperResponseSchema, RecreateSandboxRequestSchema, RemoveGitHubInstallationRequestSchema, RemoveGitHubInstallationResponseSchema, ResizeSandboxRequestSchema, ResizeSandboxResponseSchema, RestoreSandboxCheckpointRequestSchema, ReviveSandboxRequestSchema, ReviveSandboxResponseSchema, RevokeDeploymentKeyRequestSchema, RevokeDeploymentKeyResponseSchema, RevokeSandboxSSHAccessRequestSchema, RevokeSandboxSSHAccessResponseSchema, RevokeSandboxSSHTokenRequestSchema, RevokeSandboxSSHTokenResponseSchema, RunTurnRequestSchema, RunTurnResponseSchema, RunTurnStreamRequestSchema, SandboxBackupSettingsSchema, SandboxLSPInfoRequestSchema, SandboxLSPInfoResponseSchema, SandboxLSPRequestSchema, SandboxLSPResponseSchema, SandboxMetricsBatchRequestSchema, SandboxMetricsBatchResponseSchema, SandboxMetricsHistoryRequestSchema, SandboxMetricsHistoryResponseSchema, SandboxRecoveryOperationSchema, SetupMemoryRequestSchema, SetupMemoryResponseSchema, SleepAgentRequestSchema, SleepAgentResponseSchema, SleepTrooperRequestSchema, SleepTrooperResponseSchema, SteerSessionRequestSchema, SteerSessionResponseSchema, StopSandboxRequestSchema, StopSandboxResponseSchema, SubmitReviewRequestSchema, SubmitReviewResponseSchema, TerminateSandboxRequestSchema, TerminateSandboxResponseSchema, TestAgentTriggerRequestSchema, TestAgentTriggerResponseSchema, UnbindAgentChannelRequestSchema, UnbindAgentChannelResponseSchema, UnbindChannelFromTrooperRequestSchema, UnbindChannelFromTrooperResponseSchema, UnexposePortRequestSchema, UnexposePortResponseSchema, UpdateAgentMemoryRequestSchema, UpdateAgentMemoryResponseSchema, UpdateAgentRequestSchema, UpdateAgentResponseSchema, UpdateAgentTriggerRequestSchema, UpdateAgentTriggerResponseSchema, UpdateCronRequestSchema, UpdateCronResponseSchema, UpdateDeploymentRequestSchema, UpdateDeploymentResponseSchema, UpdateSandboxAutoIntervalsRequestSchema, UpdateSandboxAutoIntervalsResponseSchema, UpdateSandboxBackupPolicyRequestSchema, UpdateTrooperRequestSchema, UpdateTrooperResponseSchema, WakeAgentRequestSchema, WakeAgentResponseSchema, WakeTrooperRequestSchema, WakeTrooperResponseSchema } from "./agents_pb.js";
 
 /**
  * Describes the file everstack/agents/v1/agents_service.proto.
@@ -171,6 +171,78 @@ export declare const AgentsService: GenService<{
   /**
    * Sandbox Management
    *
+   * @generated from rpc everstack.agents.v1.AgentsService.ForkSandbox
+   */
+  forkSandbox: {
+    methodKind: "unary";
+    input: typeof ForkSandboxRequestSchema;
+    output: typeof ForkSandboxResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.CaptureSandboxCheckpoint
+   */
+  captureSandboxCheckpoint: {
+    methodKind: "unary";
+    input: typeof CaptureSandboxCheckpointRequestSchema;
+    output: typeof SandboxRecoveryOperationSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.GetSandboxRecoveryOperation
+   */
+  getSandboxRecoveryOperation: {
+    methodKind: "unary";
+    input: typeof GetSandboxRecoveryOperationRequestSchema;
+    output: typeof SandboxRecoveryOperationSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.ListSandboxCheckpoints
+   */
+  listSandboxCheckpoints: {
+    methodKind: "unary";
+    input: typeof ListSandboxCheckpointsRequestSchema;
+    output: typeof ListSandboxCheckpointsResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.DeleteSandboxCheckpoint
+   */
+  deleteSandboxCheckpoint: {
+    methodKind: "unary";
+    input: typeof DeleteSandboxCheckpointRequestSchema;
+    output: typeof DeleteSandboxCheckpointResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.RestoreSandboxCheckpoint
+   */
+  restoreSandboxCheckpoint: {
+    methodKind: "unary";
+    input: typeof RestoreSandboxCheckpointRequestSchema;
+    output: typeof SandboxRecoveryOperationSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.GetSandboxBackupSettings
+   */
+  getSandboxBackupSettings: {
+    methodKind: "unary";
+    input: typeof GetSandboxBackupSettingsRequestSchema;
+    output: typeof SandboxBackupSettingsSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.UpdateSandboxBackupPolicy
+   */
+  updateSandboxBackupPolicy: {
+    methodKind: "unary";
+    input: typeof UpdateSandboxBackupPolicyRequestSchema;
+    output: typeof SandboxBackupSettingsSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.EstimateSandboxRecoveryCost
+   */
+  estimateSandboxRecoveryCost: {
+    methodKind: "unary";
+    input: typeof EstimateSandboxRecoveryCostRequestSchema;
+    output: typeof EstimateSandboxRecoveryCostResponseSchema;
+  },
+  /**
    * @generated from rpc everstack.agents.v1.AgentsService.CreateSandbox
    */
   createSandbox: {
@@ -233,6 +305,14 @@ export declare const AgentsService: GenService<{
     methodKind: "unary";
     input: typeof RecreateSandboxRequestSchema;
     output: typeof CreateSandboxResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.ListSandboxMachines
+   */
+  listSandboxMachines: {
+    methodKind: "unary";
+    input: typeof ListSandboxMachinesRequestSchema;
+    output: typeof ListSandboxMachinesResponseSchema;
   },
   /**
    * Sandbox Templates (read-only catalog)
@@ -741,6 +821,14 @@ export declare const AgentsService: GenService<{
     methodKind: "unary";
     input: typeof ListAgentTriggersRequestSchema;
     output: typeof ListAgentTriggersResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.agents.v1.AgentsService.ListWorkflowTriggers
+   */
+  listWorkflowTriggers: {
+    methodKind: "unary";
+    input: typeof ListWorkflowTriggersRequestSchema;
+    output: typeof ListWorkflowTriggersResponseSchema;
   },
   /**
    * @generated from rpc everstack.agents.v1.AgentsService.GetAgentTrigger

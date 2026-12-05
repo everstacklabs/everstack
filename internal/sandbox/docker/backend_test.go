@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/docker/docker/api/types/container"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 )
@@ -14,8 +15,55 @@ func TestStartEgressControlFailsClosedForWhitelist(t *testing.T) {
 
 	b := &DockerBackend{}
 	err := b.startEgressControl(context.Background(), "sbx-a", sandbox.InstanceConfig{NetworkMode: sandbox.NetworkWhitelist})
-	if err == nil {
-		t.Fatal("expected missing egress controller to fail")
+	if !errors.Is(err, sandbox.ErrAllowlistedNetworkUnavailable) {
+		t.Fatalf("error = %v, want allowlisted network setup error", err)
+	}
+	if err.Error() != "Allowlisted network access is not available on this gateway: no egress controller is configured." {
+		t.Fatalf("error = %q", err)
+	}
+}
+
+func TestDestroyFunctionEnvironmentSkipsGracefulStop(t *testing.T) {
+	stopCalls := 0
+	removeCalls := 0
+	backend := &DockerBackend{
+		stop: func(context.Context, string, container.StopOptions) error {
+			stopCalls++
+			return nil
+		},
+		remove: func(_ context.Context, id string, options container.RemoveOptions) error {
+			removeCalls++
+			if id != "fn-function-a-1234" || !options.Force {
+				t.Fatalf("remove id=%q options=%+v", id, options)
+			}
+			return nil
+		},
+	}
+	if err := backend.Destroy(context.Background(), "fn-function-a-1234"); err != nil {
+		t.Fatalf("destroy: %v", err)
+	}
+	if stopCalls != 0 || removeCalls != 1 {
+		t.Fatalf("stop calls=%d remove calls=%d", stopCalls, removeCalls)
+	}
+}
+
+func TestDestroyOrdinarySandboxKeepsGracefulStop(t *testing.T) {
+	stopCalls := 0
+	backend := &DockerBackend{
+		stop: func(_ context.Context, id string, options container.StopOptions) error {
+			stopCalls++
+			if id != "sbx-session-a" || options.Timeout == nil || *options.Timeout != 5 {
+				t.Fatalf("stop id=%q options=%+v", id, options)
+			}
+			return nil
+		},
+		remove: func(context.Context, string, container.RemoveOptions) error { return nil },
+	}
+	if err := backend.Destroy(context.Background(), "sbx-session-a"); err != nil {
+		t.Fatalf("destroy: %v", err)
+	}
+	if stopCalls != 1 {
+		t.Fatalf("stop calls=%d, want 1", stopCalls)
 	}
 }
 

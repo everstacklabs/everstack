@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 
-import { render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+vi.mock('@/hooks/license/use-license-status', () => ({
+  useLicenseStatus: () => ({ data: { license: { tier: 'free' } } }),
+}))
+vi.mock('@/lib/posthog', () => ({ captureEvent: vi.fn() }))
+import { captureEvent } from '@/lib/posthog'
 import { PlanLimitNotice } from './plan-limit-notice'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -10,16 +15,30 @@ vi.mock('@tanstack/react-router', () => ({
     to,
     children,
     className,
+    onClick,
   }: {
     to: string
     children: ReactNode
     className?: string
+    onClick?: () => void
   }) => (
-    <a href={to} className={className}>
+    <a
+      href={to}
+      className={className}
+      onClick={(event) => {
+        event.preventDefault()
+        onClick?.()
+      }}
+    >
       {children}
     </a>
   ),
 }))
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
 
 describe('PlanLimitNotice', () => {
   it('shows the cap and an Upgrade link to billing', () => {
@@ -46,5 +65,26 @@ describe('PlanLimitNotice', () => {
       <PlanLimitNotice error={{ code: 13, rawMessage: 'internal' }} />,
     )
     expect(container.innerHTML).toBe('')
+  })
+})
+
+it('reports one shown event across rerenders and the clicked event on Upgrade', () => {
+  const error = {
+    code: 8,
+    rawMessage: 'Channel limit reached: your plan includes 3.',
+  }
+  const { rerender } = render(<PlanLimitNotice error={null} />)
+  expect(captureEvent).not.toHaveBeenCalled()
+  rerender(<PlanLimitNotice error={error} />)
+  rerender(<PlanLimitNotice error={{ ...error }} />)
+  expect(captureEvent).toHaveBeenCalledTimes(1)
+  expect(captureEvent).toHaveBeenCalledWith('limit_prompt_shown', {
+    limit: 'plan',
+    plan: 'free',
+  })
+  fireEvent.click(screen.getByText('Upgrade'))
+  expect(captureEvent).toHaveBeenLastCalledWith('limit_prompt_clicked', {
+    limit: 'plan',
+    plan: 'free',
   })
 })

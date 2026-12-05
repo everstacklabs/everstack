@@ -12,6 +12,186 @@ import type { StructJson, Timestamp, TimestampJson } from "@bufbuild/protobuf/wk
 export declare const file_everstack_config_v1_config_service: GenFile;
 
 /**
+ * @generated from message everstack.config.v1.GetDataRetentionRequest
+ */
+export declare type GetDataRetentionRequest = Message<"everstack.config.v1.GetDataRetentionRequest"> & {
+};
+
+/**
+ * @generated from message everstack.config.v1.GetDataRetentionRequest
+ */
+export declare type GetDataRetentionRequestJson = {
+};
+
+/**
+ * Describes the message everstack.config.v1.GetDataRetentionRequest.
+ * Use `create(GetDataRetentionRequestSchema)` to create a new message.
+ */
+export declare const GetDataRetentionRequestSchema: GenMessage<GetDataRetentionRequest, GetDataRetentionRequestJson>;
+
+/**
+ * @generated from message everstack.config.v1.DataRetentionSetting
+ */
+export declare type DataRetentionSetting = Message<"everstack.config.v1.DataRetentionSetting"> & {
+  /**
+   * @generated from field: bool zero_data_retention = 1;
+   */
+  zeroDataRetention: boolean;
+
+  /**
+   * @generated from field: int64 version = 2;
+   */
+  version: bigint;
+};
+
+/**
+ * @generated from message everstack.config.v1.DataRetentionSetting
+ */
+export declare type DataRetentionSettingJson = {
+  /**
+   * @generated from field: bool zero_data_retention = 1;
+   */
+  zeroDataRetention?: boolean;
+
+  /**
+   * @generated from field: int64 version = 2;
+   */
+  version?: string;
+};
+
+/**
+ * Describes the message everstack.config.v1.DataRetentionSetting.
+ * Use `create(DataRetentionSettingSchema)` to create a new message.
+ */
+export declare const DataRetentionSettingSchema: GenMessage<DataRetentionSetting, DataRetentionSettingJson>;
+
+/**
+ * @generated from message everstack.config.v1.DataRetentionSettings
+ */
+export declare type DataRetentionSettings = Message<"everstack.config.v1.DataRetentionSettings"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string instance_id = 2;
+   */
+  instanceId: string;
+
+  /**
+   * @generated from field: everstack.config.v1.DataRetentionSetting organization = 3;
+   */
+  organization?: DataRetentionSetting;
+
+  /**
+   * @generated from field: everstack.config.v1.DataRetentionSetting instance = 4;
+   */
+  instance?: DataRetentionSetting;
+
+  /**
+   * @generated from field: bool effective_zero_data_retention = 5;
+   */
+  effectiveZeroDataRetention: boolean;
+
+  /**
+   * @generated from field: bool can_manage = 6;
+   */
+  canManage: boolean;
+};
+
+/**
+ * @generated from message everstack.config.v1.DataRetentionSettings
+ */
+export declare type DataRetentionSettingsJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * @generated from field: string instance_id = 2;
+   */
+  instanceId?: string;
+
+  /**
+   * @generated from field: everstack.config.v1.DataRetentionSetting organization = 3;
+   */
+  organization?: DataRetentionSettingJson;
+
+  /**
+   * @generated from field: everstack.config.v1.DataRetentionSetting instance = 4;
+   */
+  instance?: DataRetentionSettingJson;
+
+  /**
+   * @generated from field: bool effective_zero_data_retention = 5;
+   */
+  effectiveZeroDataRetention?: boolean;
+
+  /**
+   * @generated from field: bool can_manage = 6;
+   */
+  canManage?: boolean;
+};
+
+/**
+ * Describes the message everstack.config.v1.DataRetentionSettings.
+ * Use `create(DataRetentionSettingsSchema)` to create a new message.
+ */
+export declare const DataRetentionSettingsSchema: GenMessage<DataRetentionSettings, DataRetentionSettingsJson>;
+
+/**
+ * @generated from message everstack.config.v1.UpdateDataRetentionRequest
+ */
+export declare type UpdateDataRetentionRequest = Message<"everstack.config.v1.UpdateDataRetentionRequest"> & {
+  /**
+   * @generated from field: everstack.config.v1.DataRetentionScope scope = 1;
+   */
+  scope: DataRetentionScope;
+
+  /**
+   * @generated from field: bool zero_data_retention = 2;
+   */
+  zeroDataRetention: boolean;
+
+  /**
+   * Version from GetDataRetention for the selected scope (0 if never set).
+   *
+   * @generated from field: int64 expected_version = 3;
+   */
+  expectedVersion: bigint;
+};
+
+/**
+ * @generated from message everstack.config.v1.UpdateDataRetentionRequest
+ */
+export declare type UpdateDataRetentionRequestJson = {
+  /**
+   * @generated from field: everstack.config.v1.DataRetentionScope scope = 1;
+   */
+  scope?: DataRetentionScopeJson;
+
+  /**
+   * @generated from field: bool zero_data_retention = 2;
+   */
+  zeroDataRetention?: boolean;
+
+  /**
+   * Version from GetDataRetention for the selected scope (0 if never set).
+   *
+   * @generated from field: int64 expected_version = 3;
+   */
+  expectedVersion?: string;
+};
+
+/**
+ * Describes the message everstack.config.v1.UpdateDataRetentionRequest.
+ * Use `create(UpdateDataRetentionRequestSchema)` to create a new message.
+ */
+export declare const UpdateDataRetentionRequestSchema: GenMessage<UpdateDataRetentionRequest, UpdateDataRetentionRequestJson>;
+
+/**
  * ValidateYAMLRequest represents a request to validate YAML configuration
  *
  * @generated from message everstack.config.v1.ValidateYAMLRequest
@@ -1530,6 +1710,36 @@ export declare type ResetRuntimeConfigSectionRequestJson = {
 export declare const ResetRuntimeConfigSectionRequestSchema: GenMessage<ResetRuntimeConfigSectionRequest, ResetRuntimeConfigSectionRequestJson>;
 
 /**
+ * @generated from enum everstack.config.v1.DataRetentionScope
+ */
+export enum DataRetentionScope {
+  /**
+   * @generated from enum value: DATA_RETENTION_SCOPE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: DATA_RETENTION_SCOPE_ORGANIZATION = 1;
+   */
+  ORGANIZATION = 1,
+
+  /**
+   * @generated from enum value: DATA_RETENTION_SCOPE_INSTANCE = 2;
+   */
+  INSTANCE = 2,
+}
+
+/**
+ * @generated from enum everstack.config.v1.DataRetentionScope
+ */
+export declare type DataRetentionScopeJson = "DATA_RETENTION_SCOPE_UNSPECIFIED" | "DATA_RETENTION_SCOPE_ORGANIZATION" | "DATA_RETENTION_SCOPE_INSTANCE";
+
+/**
+ * Describes the enum everstack.config.v1.DataRetentionScope.
+ */
+export declare const DataRetentionScopeSchema: GenEnum<DataRetentionScope, DataRetentionScopeJson>;
+
+/**
  * ValidationState represents the current validation state
  *
  * @generated from enum everstack.config.v1.ValidationState
@@ -1633,6 +1843,24 @@ export declare const ValidationSeveritySchema: GenEnum<ValidationSeverity, Valid
  * @generated from service everstack.config.v1.ConfigService
  */
 export declare const ConfigService: GenService<{
+  /**
+   * Owner-managed policy for the authenticated organization and current instance.
+   *
+   * @generated from rpc everstack.config.v1.ConfigService.GetDataRetention
+   */
+  getDataRetention: {
+    methodKind: "unary";
+    input: typeof GetDataRetentionRequestSchema;
+    output: typeof DataRetentionSettingsSchema;
+  },
+  /**
+   * @generated from rpc everstack.config.v1.ConfigService.UpdateDataRetention
+   */
+  updateDataRetention: {
+    methodKind: "unary";
+    input: typeof UpdateDataRetentionRequestSchema;
+    output: typeof DataRetentionSettingsSchema;
+  },
   /**
    * ValidateYAML validates a YAML configuration string
    *

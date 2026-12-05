@@ -61,13 +61,14 @@ func TestAgentUpdatedProjectsAgentConfigurationFields(t *testing.T) {
 
 func TestFunctionUpdatedProjectsModeOnce(t *testing.T) {
 	pm, mock := agentProjectionManager(t)
-	query := regexp.QuoteMeta("UPDATE functions SET updated_at = $2::timestamptz, mode = $3 WHERE id = $1")
+	query := regexp.QuoteMeta("UPDATE functions SET updated_at = $2::timestamptz, mode = $3 WHERE id = $1 AND tenant_id = $4")
 	mock.ExpectExec(query).
-		WithArgs("function-1", "2026-08-09T12:00:00Z", "isolated").
+		WithArgs("function-1", "2026-08-09T12:00:00Z", "isolated", "tenant-1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	event := projectionUpdateEvent(t, "function.updated", map[string]interface{}{
 		"id":         "function-1",
+		"tenant_id":  "tenant-1",
 		"updated_at": "2026-08-09T12:00:00Z",
 		"mode":       "isolated",
 	})
@@ -81,13 +82,14 @@ func TestFunctionUpdatedProjectsModeOnce(t *testing.T) {
 
 func TestFunctionUpdatedIgnoresAgentOnlyFields(t *testing.T) {
 	pm, mock := agentProjectionManager(t)
-	query := regexp.QuoteMeta("UPDATE functions SET updated_at = $2::timestamptz WHERE id = $1")
+	query := regexp.QuoteMeta("UPDATE functions SET updated_at = $2::timestamptz WHERE id = $1 AND tenant_id = $3")
 	mock.ExpectExec(query).
-		WithArgs("function-1", "2026-08-09T12:00:00Z").
+		WithArgs("function-1", "2026-08-09T12:00:00Z", "tenant-1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	event := projectionUpdateEvent(t, "function.updated", map[string]interface{}{
 		"id":                   "function-1",
+		"tenant_id":            "tenant-1",
 		"updated_at":           "2026-08-09T12:00:00Z",
 		"max_steps":            12,
 		"task_permission_mode": "deny",

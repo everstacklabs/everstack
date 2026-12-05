@@ -4,34 +4,35 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"connectrpc.com/connect"
 	functionscmd "github.com/everstacklabs/everstack/internal/commands/handlers/functions"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/everstacklabs/everstack/internal/query"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	functionspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func (s *Server) GetIsolationStatus(ctx context.Context, req *connect.Request[functionspb.GetIsolationStatusRequest]) (*connect.Response[functionspb.GetIsolationStatusResponse], error) {
-	available := false
-	dockerHost := ""
-	message := "Docker is not available. Isolated functions require a running Docker daemon."
-
-	if s.ctx != nil {
-		if avail, ok := s.ctx.Value(contextkeys.IsolationAvailable).(bool); ok && avail {
-			available = true
-			message = "Docker isolation backend is available."
+	available, backend, target := s.isolationStatus()
+	message := "Code functions are not available: no sandbox backend is configured."
+	if available {
+		if backend == "sandbox" && target != "" {
+			message = "Functions run on the sandbox backend (" + target + ")."
+		} else {
+			message = "Functions run on the " + backend + " backend."
 		}
 	}
 
 	return connect.NewResponse(&functionspb.GetIsolationStatusResponse{
-		Available:  available,
-		DockerHost: dockerHost,
-		Message:    message,
+		Available: available,
+		Message:   message,
 	}), nil
 }
 
@@ -49,7 +50,6 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
-
 	// Extract user ID from context
 	userID := contextkeys.GetUserID(ctx)
 
@@ -79,11 +79,18 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 
 	var isolatedCfg *functionscmd.IsolatedConfig
 	if req.Msg.GetIsolated() != nil {
+		logIgnoredDockerHost(req.Msg.GetIsolated(), "create")
+		networkMode, validationErr := validateIsolatedNetwork(req.Msg.GetIsolated())
+		if validationErr != nil {
+			return nil, validationErr
+		}
+		allowedHosts := append([]string(nil), req.Msg.GetIsolated().GetAllowedHosts()...)
 		isolatedCfg = &functionscmd.IsolatedConfig{
-			Runtime:    req.Msg.GetIsolated().GetRuntime(),
-			Code:       req.Msg.GetIsolated().GetCode(),
-			Packages:   req.Msg.GetIsolated().GetPackages(),
-			DockerHost: req.Msg.GetIsolated().GetDockerHost(),
+			Runtime:      req.Msg.GetIsolated().GetRuntime(),
+			Code:         req.Msg.GetIsolated().GetCode(),
+			Packages:     req.Msg.GetIsolated().GetPackages(),
+			NetworkMode:  &networkMode,
+			AllowedHosts: &allowedHosts,
 		}
 	}
 
@@ -96,16 +103,11 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	// Map execution mode
 	mode := executionModeToString(req.Msg.GetMode())
 
-	// Guard: block isolated function creation when Docker is not available
+	// Guard isolated function creation when no execution backend is available.
 	if mode == "isolated" {
-		isolationAvailable := false
-		if s.ctx != nil {
-			if avail, ok := s.ctx.Value(contextkeys.IsolationAvailable).(bool); ok {
-				isolationAvailable = avail
-			}
-		}
+		isolationAvailable, _, _ := s.isolationStatus()
 		if !isolationAvailable {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Docker is not available. Isolated functions require a running Docker daemon."))
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Code functions are not available: no sandbox backend is configured."))
 		}
 	}
 
@@ -128,16 +130,11 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-
-	resp := &functionspb.CreateFunctionResponse{
-		Function: &functionspb.Function{
-			Id:       cmd.ID,
-			TenantId: tenantID,
-			Name:     req.Msg.GetName(),
-			Mode:     req.Msg.GetMode(),
-			Enabled:  true,
-		},
+	function := createResponseFallback(cmd.ID, tenantID, req.Msg)
+	if stored := readFunction(ctx, sys, cmd.ID, tenantID); stored != nil {
+		function = readModelToProto(stored)
 	}
+	resp := &functionspb.CreateFunctionResponse{Function: function}
 
 	return connect.NewResponse(resp), nil
 }
@@ -155,6 +152,9 @@ func (s *Server) GetFunction(ctx context.Context, req *connect.Request[functions
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+	if _, err := uuid.Parse(req.Msg.GetId()); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 
 	q := functionsquery.NewGetFunctionByIDQuery(req.Msg.GetId(), tenantID)
@@ -288,6 +288,27 @@ func (s *Server) ListFunctions(ctx context.Context, req *connect.Request[functio
 	return connect.NewResponse(&functionspb.ListFunctionsResponse{Functions: functions}), nil
 }
 
+// requireOwnedFunction returns NotFound unless a function with this id exists
+// for the tenant.
+func requireOwnedFunction(ctx context.Context, sys *cqrs.System, id, tenantID string) (*functionsquery.FunctionReadModel, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+	}
+	res, err := sys.QueryBus.Execute(ctx, functionsquery.NewGetFunctionByIDQuery(id, tenantID))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	if rm, ok := data.(*functionsquery.FunctionReadModel); !ok || rm == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+	} else {
+		return rm, nil
+	}
+}
+
 func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functionspb.UpdateFunctionRequest]) (*connect.Response[functionspb.UpdateFunctionResponse], error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
@@ -302,7 +323,16 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
+	if _, err := uuid.Parse(req.Msg.GetId()); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+	}
 	userID := contextkeys.GetUserID(ctx)
+
+	// The function must belong to the caller. Anything else reads as not found.
+	current, err := requireOwnedFunction(ctx, sys, req.Msg.GetId(), tenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	cmd := functionscmd.NewUpdateFunctionCommand(
 		req.Msg.GetId(),
@@ -345,24 +375,25 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 		}
 	}
 	if req.Msg.GetIsolated() != nil {
+		logIgnoredDockerHost(req.Msg.GetIsolated(), "update")
+		networkMode, allowedHosts, validationErr := validateIsolatedNetworkUpdate(req.Msg.GetIsolated())
+		if validationErr != nil {
+			return nil, validationErr
+		}
 		cmd.Isolated = &functionscmd.IsolatedConfig{
-			Runtime:    req.Msg.GetIsolated().GetRuntime(),
-			Code:       req.Msg.GetIsolated().GetCode(),
-			Packages:   req.Msg.GetIsolated().GetPackages(),
-			DockerHost: req.Msg.GetIsolated().GetDockerHost(),
+			Runtime:      req.Msg.GetIsolated().GetRuntime(),
+			Code:         req.Msg.GetIsolated().GetCode(),
+			Packages:     req.Msg.GetIsolated().GetPackages(),
+			NetworkMode:  networkMode,
+			AllowedHosts: allowedHosts,
 		}
 	}
 
-	// Guard: block switching to isolated mode when Docker is not available
+	// Guard switching to isolated mode when no execution backend is available.
 	if cmd.Mode != nil && *cmd.Mode == "isolated" {
-		isolationAvailable := false
-		if s.ctx != nil {
-			if avail, ok := s.ctx.Value(contextkeys.IsolationAvailable).(bool); ok {
-				isolationAvailable = avail
-			}
-		}
+		isolationAvailable, _, _ := s.isolationStatus()
 		if !isolationAvailable {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Docker is not available. Isolated functions require a running Docker daemon."))
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Code functions are not available: no sandbox backend is configured."))
 		}
 	}
 
@@ -382,15 +413,24 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	disabled := req.Msg.Enabled != nil && !req.Msg.GetEnabled()
+	if disabled {
+		if retiree, ok := s.invoker.(interface{ RetireDisabledFunctionEnvironments(string, string) }); ok {
+			retiree.RetireDisabledFunctionEnvironments(tenantID, req.Msg.GetId())
+		} else if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
+			retiree.RetireFunctionEnvironments(tenantID, req.Msg.GetId())
+		}
+	} else if updateRequiresEnvironmentRetirement(current, req.Msg) {
+		if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
+			retiree.RetireFunctionEnvironments(tenantID, req.Msg.GetId())
+		}
+	}
 
-	// Return the updated function - for now, return a partial response
-	// A full implementation would re-fetch the function after update
-	return connect.NewResponse(&functionspb.UpdateFunctionResponse{
-		Function: &functionspb.Function{
-			Id:       req.Msg.GetId(),
-			TenantId: tenantID,
-		},
-	}), nil
+	function := updateResponseFallback(readModelToProto(current), req.Msg)
+	if stored := readFunction(ctx, sys, req.Msg.GetId(), tenantID); stored != nil && updateIsVisible(stored, req.Msg) {
+		function = readModelToProto(stored)
+	}
+	return connect.NewResponse(&functionspb.UpdateFunctionResponse{Function: function}), nil
 }
 
 func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functionspb.DeleteFunctionRequest]) (*connect.Response[functionspb.DeleteFunctionResponse], error) {
@@ -407,6 +447,9 @@ func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functi
 	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
+	if _, err := uuid.Parse(req.Msg.GetId()); err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := functionscmd.NewDeleteFunctionCommand(
@@ -419,11 +462,41 @@ func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functi
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	if retiree, ok := s.invoker.(interface{ RetireDisabledFunctionEnvironments(string, string) }); ok {
+		retiree.RetireDisabledFunctionEnvironments(tenantID, req.Msg.GetId())
+	} else if retiree, ok := s.invoker.(interface{ RetireFunctionEnvironments(string, string) }); ok {
+		retiree.RetireFunctionEnvironments(tenantID, req.Msg.GetId())
+	}
 
 	return connect.NewResponse(&functionspb.DeleteFunctionResponse{
 		Success: true,
 		Message: "function deletion dispatched",
 	}), nil
+}
+
+type isolationAvailability interface {
+	HasIsolationBackend() bool
+	IsolationBackendName() (string, string)
+}
+
+func (s *Server) isolationStatus() (available bool, backend, target string) {
+	if s == nil || s.ctx == nil {
+		return false, "", ""
+	}
+	value := s.ctx.Value(contextkeys.IsolationAvailable)
+	switch state := value.(type) {
+	case isolationAvailability:
+		if !state.HasIsolationBackend() {
+			return false, "", ""
+		}
+		backend, target = state.IsolationBackendName()
+		return true, backend, target
+	case bool:
+		if state {
+			return true, "docker", ""
+		}
+	}
+	return false, "", ""
 }
 
 // Helper functions
@@ -535,13 +608,26 @@ func readModelToProto(rm *functionsquery.FunctionReadModel) *functionspb.Functio
 
 	// Build isolated config if present (Phase 2)
 	if rm.Runtime.Valid && rm.Runtime.String != "" {
+		networkMode := "deny"
+		if rm.NetworkMode.Valid && rm.NetworkMode.String != "" {
+			networkMode = rm.NetworkMode.String
+		}
 		fn.Isolated = &functionspb.IsolatedConfig{
-			Runtime:    rm.Runtime.String,
-			Code:       rm.Code.String,
-			Packages:   rm.Packages,
-			DockerHost: rm.DockerHost.String,
+			Runtime:      rm.Runtime.String,
+			Code:         rm.Code.String,
+			Packages:     rm.Packages,
+			NetworkMode:  networkMode,
+			AllowedHosts: rm.AllowedHosts,
 		}
 	}
 
 	return fn
+}
+
+func logIgnoredDockerHost(config *functionspb.IsolatedConfig, operation string) {
+	if config == nil || strings.TrimSpace(config.GetDockerHost()) == "" {
+		return
+	}
+	logger.WithFields("operation", operation).
+		Debug("functions: docker_host is deprecated and ignored")
 }

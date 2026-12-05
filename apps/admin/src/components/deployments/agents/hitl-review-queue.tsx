@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useSession } from '@/hooks/auth/use-auth'
@@ -36,7 +37,6 @@ const {
   SelectValue,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
   Textarea,
 } = ui
@@ -293,14 +293,14 @@ export function HitlReviewQueue() {
               audit trail.
             </p>
           </div>
-          <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
+          <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
             <TabsTrigger className="py-1" value="pending">
               Pending
             </TabsTrigger>
             <TabsTrigger className="py-1" value="history">
               History
             </TabsTrigger>
-          </TabsList>
+          </SlidingTabsList>
         </div>
 
         <FilterBar

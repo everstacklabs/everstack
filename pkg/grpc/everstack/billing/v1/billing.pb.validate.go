@@ -9501,6 +9501,10 @@ func (m *SpendTotals) validate(all bool) error {
 
 	// no validation rules for Estimated
 
+	// no validation rules for InputTokens
+
+	// no validation rules for OutputTokens
+
 	if len(errors) > 0 {
 		return SpendTotalsMultiError(errors)
 	}
@@ -9985,6 +9989,8 @@ func (m *GetSpendStatusResponse) validate(all bool) error {
 			}
 		}
 	}
+
+	// no validation rules for ApiKeyLimitsAvailable
 
 	if len(errors) > 0 {
 		return GetSpendStatusResponseMultiError(errors)

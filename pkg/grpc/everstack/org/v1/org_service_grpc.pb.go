@@ -19,28 +19,45 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	OrganizationService_CreateOrganization_FullMethodName               = "/everstack.org.v1.OrganizationService/CreateOrganization"
-	OrganizationService_GetOrganization_FullMethodName                  = "/everstack.org.v1.OrganizationService/GetOrganization"
-	OrganizationService_ListOrganizations_FullMethodName                = "/everstack.org.v1.OrganizationService/ListOrganizations"
-	OrganizationService_CheckOrganizationAccess_FullMethodName          = "/everstack.org.v1.OrganizationService/CheckOrganizationAccess"
-	OrganizationService_GetOrganizationIdentitySettings_FullMethodName  = "/everstack.org.v1.OrganizationService/GetOrganizationIdentitySettings"
-	OrganizationService_UpdateOrganizationIdentityPolicy_FullMethodName = "/everstack.org.v1.OrganizationService/UpdateOrganizationIdentityPolicy"
-	OrganizationService_UpdateOrganization_FullMethodName               = "/everstack.org.v1.OrganizationService/UpdateOrganization"
-	OrganizationService_DeleteOrganization_FullMethodName               = "/everstack.org.v1.OrganizationService/DeleteOrganization"
-	OrganizationService_ListMembers_FullMethodName                      = "/everstack.org.v1.OrganizationService/ListMembers"
-	OrganizationService_InviteMember_FullMethodName                     = "/everstack.org.v1.OrganizationService/InviteMember"
-	OrganizationService_UpdateMemberRole_FullMethodName                 = "/everstack.org.v1.OrganizationService/UpdateMemberRole"
-	OrganizationService_RemoveMember_FullMethodName                     = "/everstack.org.v1.OrganizationService/RemoveMember"
-	OrganizationService_CreateWorkspace_FullMethodName                  = "/everstack.org.v1.OrganizationService/CreateWorkspace"
-	OrganizationService_GetWorkspace_FullMethodName                     = "/everstack.org.v1.OrganizationService/GetWorkspace"
-	OrganizationService_ListWorkspaces_FullMethodName                   = "/everstack.org.v1.OrganizationService/ListWorkspaces"
-	OrganizationService_UpdateWorkspace_FullMethodName                  = "/everstack.org.v1.OrganizationService/UpdateWorkspace"
-	OrganizationService_DeleteWorkspace_FullMethodName                  = "/everstack.org.v1.OrganizationService/DeleteWorkspace"
-	OrganizationService_ListWorkspaceMembers_FullMethodName             = "/everstack.org.v1.OrganizationService/ListWorkspaceMembers"
-	OrganizationService_AddWorkspaceMember_FullMethodName               = "/everstack.org.v1.OrganizationService/AddWorkspaceMember"
-	OrganizationService_UpdateWorkspaceMemberRole_FullMethodName        = "/everstack.org.v1.OrganizationService/UpdateWorkspaceMemberRole"
-	OrganizationService_RemoveWorkspaceMember_FullMethodName            = "/everstack.org.v1.OrganizationService/RemoveWorkspaceMember"
-	OrganizationService_ListAvailableWorkspaceMembers_FullMethodName    = "/everstack.org.v1.OrganizationService/ListAvailableWorkspaceMembers"
+	OrganizationService_CreateOrganization_FullMethodName                   = "/everstack.org.v1.OrganizationService/CreateOrganization"
+	OrganizationService_GetOrganization_FullMethodName                      = "/everstack.org.v1.OrganizationService/GetOrganization"
+	OrganizationService_ListOrganizations_FullMethodName                    = "/everstack.org.v1.OrganizationService/ListOrganizations"
+	OrganizationService_CheckOrganizationAccess_FullMethodName              = "/everstack.org.v1.OrganizationService/CheckOrganizationAccess"
+	OrganizationService_GetOrganizationIdentitySettings_FullMethodName      = "/everstack.org.v1.OrganizationService/GetOrganizationIdentitySettings"
+	OrganizationService_UpdateOrganizationIdentityPolicy_FullMethodName     = "/everstack.org.v1.OrganizationService/UpdateOrganizationIdentityPolicy"
+	OrganizationService_GetOrganizationDataPolicy_FullMethodName            = "/everstack.org.v1.OrganizationService/GetOrganizationDataPolicy"
+	OrganizationService_UpdateOrganizationDataPolicy_FullMethodName         = "/everstack.org.v1.OrganizationService/UpdateOrganizationDataPolicy"
+	OrganizationService_SaveOrganizationIdentityConnection_FullMethodName   = "/everstack.org.v1.OrganizationService/SaveOrganizationIdentityConnection"
+	OrganizationService_VerifyOrganizationIdentityConnection_FullMethodName = "/everstack.org.v1.OrganizationService/VerifyOrganizationIdentityConnection"
+	OrganizationService_DeleteOrganizationIdentityConnection_FullMethodName = "/everstack.org.v1.OrganizationService/DeleteOrganizationIdentityConnection"
+	OrganizationService_UpdateOrganization_FullMethodName                   = "/everstack.org.v1.OrganizationService/UpdateOrganization"
+	OrganizationService_DeleteOrganization_FullMethodName                   = "/everstack.org.v1.OrganizationService/DeleteOrganization"
+	OrganizationService_ListMembers_FullMethodName                          = "/everstack.org.v1.OrganizationService/ListMembers"
+	OrganizationService_InviteMember_FullMethodName                         = "/everstack.org.v1.OrganizationService/InviteMember"
+	OrganizationService_UpdateMemberRole_FullMethodName                     = "/everstack.org.v1.OrganizationService/UpdateMemberRole"
+	OrganizationService_RemoveMember_FullMethodName                         = "/everstack.org.v1.OrganizationService/RemoveMember"
+	OrganizationService_CreateWorkspace_FullMethodName                      = "/everstack.org.v1.OrganizationService/CreateWorkspace"
+	OrganizationService_GetWorkspace_FullMethodName                         = "/everstack.org.v1.OrganizationService/GetWorkspace"
+	OrganizationService_ListWorkspaces_FullMethodName                       = "/everstack.org.v1.OrganizationService/ListWorkspaces"
+	OrganizationService_UpdateWorkspace_FullMethodName                      = "/everstack.org.v1.OrganizationService/UpdateWorkspace"
+	OrganizationService_DeleteWorkspace_FullMethodName                      = "/everstack.org.v1.OrganizationService/DeleteWorkspace"
+	OrganizationService_ListWorkspaceMembers_FullMethodName                 = "/everstack.org.v1.OrganizationService/ListWorkspaceMembers"
+	OrganizationService_AddWorkspaceMember_FullMethodName                   = "/everstack.org.v1.OrganizationService/AddWorkspaceMember"
+	OrganizationService_UpdateWorkspaceMemberRole_FullMethodName            = "/everstack.org.v1.OrganizationService/UpdateWorkspaceMemberRole"
+	OrganizationService_RemoveWorkspaceMember_FullMethodName                = "/everstack.org.v1.OrganizationService/RemoveWorkspaceMember"
+	OrganizationService_ListAvailableWorkspaceMembers_FullMethodName        = "/everstack.org.v1.OrganizationService/ListAvailableWorkspaceMembers"
+	OrganizationService_ListRoles_FullMethodName                            = "/everstack.org.v1.OrganizationService/ListRoles"
+	OrganizationService_CreateRole_FullMethodName                           = "/everstack.org.v1.OrganizationService/CreateRole"
+	OrganizationService_UpdateRole_FullMethodName                           = "/everstack.org.v1.OrganizationService/UpdateRole"
+	OrganizationService_DeleteRole_FullMethodName                           = "/everstack.org.v1.OrganizationService/DeleteRole"
+	OrganizationService_ListAccess_FullMethodName                           = "/everstack.org.v1.OrganizationService/ListAccess"
+	OrganizationService_GrantAccess_FullMethodName                          = "/everstack.org.v1.OrganizationService/GrantAccess"
+	OrganizationService_RevokeAccess_FullMethodName                         = "/everstack.org.v1.OrganizationService/RevokeAccess"
+	OrganizationService_SetDefaultAccess_FullMethodName                     = "/everstack.org.v1.OrganizationService/SetDefaultAccess"
+	OrganizationService_ExcludeFromDefault_FullMethodName                   = "/everstack.org.v1.OrganizationService/ExcludeFromDefault"
+	OrganizationService_RemoveExclusion_FullMethodName                      = "/everstack.org.v1.OrganizationService/RemoveExclusion"
+	OrganizationService_GetMyAccess_FullMethodName                          = "/everstack.org.v1.OrganizationService/GetMyAccess"
+	OrganizationService_ListAuditEvents_FullMethodName                      = "/everstack.org.v1.OrganizationService/ListAuditEvents"
 )
 
 // OrganizationServiceClient is the client API for OrganizationService service.
@@ -61,6 +78,13 @@ type OrganizationServiceClient interface {
 	// Organization authentication settings are managed by owners and admins.
 	GetOrganizationIdentitySettings(ctx context.Context, in *GetOrganizationIdentitySettingsRequest, opts ...grpc.CallOption) (*GetOrganizationIdentitySettingsResponse, error)
 	UpdateOrganizationIdentityPolicy(ctx context.Context, in *UpdateOrganizationIdentityPolicyRequest, opts ...grpc.CallOption) (*UpdateOrganizationIdentityPolicyResponse, error)
+	// Data policy of the organization. Owner-only writes, from a dashboard
+	// session. Instances inherit the organization policy.
+	GetOrganizationDataPolicy(ctx context.Context, in *GetOrganizationDataPolicyRequest, opts ...grpc.CallOption) (*GetOrganizationDataPolicyResponse, error)
+	UpdateOrganizationDataPolicy(ctx context.Context, in *UpdateOrganizationDataPolicyRequest, opts ...grpc.CallOption) (*UpdateOrganizationDataPolicyResponse, error)
+	SaveOrganizationIdentityConnection(ctx context.Context, in *SaveOrganizationIdentityConnectionRequest, opts ...grpc.CallOption) (*SaveOrganizationIdentityConnectionResponse, error)
+	VerifyOrganizationIdentityConnection(ctx context.Context, in *VerifyOrganizationIdentityConnectionRequest, opts ...grpc.CallOption) (*VerifyOrganizationIdentityConnectionResponse, error)
+	DeleteOrganizationIdentityConnection(ctx context.Context, in *DeleteOrganizationIdentityConnectionRequest, opts ...grpc.CallOption) (*DeleteOrganizationIdentityConnectionResponse, error)
 	// UpdateOrganization updates an organization's settings
 	UpdateOrganization(ctx context.Context, in *UpdateOrganizationRequest, opts ...grpc.CallOption) (*UpdateOrganizationResponse, error)
 	// DeleteOrganization deletes an organization (owner only)
@@ -93,6 +117,30 @@ type OrganizationServiceClient interface {
 	RemoveWorkspaceMember(ctx context.Context, in *RemoveWorkspaceMemberRequest, opts ...grpc.CallOption) (*RemoveWorkspaceMemberResponse, error)
 	// ListAvailableWorkspaceMembers lists org members not yet added to this workspace
 	ListAvailableWorkspaceMembers(ctx context.Context, in *ListAvailableWorkspaceMembersRequest, opts ...grpc.CallOption) (*ListAvailableWorkspaceMembersResponse, error)
+	// Lists built-in and custom roles for any member.
+	ListRoles(ctx context.Context, in *ListRolesRequest, opts ...grpc.CallOption) (*ListRolesResponse, error)
+	// Creates a custom role on a paid plan, for owners and admins.
+	CreateRole(ctx context.Context, in *CreateRoleRequest, opts ...grpc.CallOption) (*CreateRoleResponse, error)
+	// Replaces a custom role on a paid plan, for owners and admins.
+	UpdateRole(ctx context.Context, in *UpdateRoleRequest, opts ...grpc.CallOption) (*UpdateRoleResponse, error)
+	// Deletes an unbound custom role, for owners and admins.
+	DeleteRole(ctx context.Context, in *DeleteRoleRequest, opts ...grpc.CallOption) (*DeleteRoleResponse, error)
+	// Lists bindings and exclusions, for owners and admins.
+	ListAccess(ctx context.Context, in *ListAccessRequest, opts ...grpc.CallOption) (*ListAccessResponse, error)
+	// Grants member, viewer or a custom role, for owners and admins.
+	GrantAccess(ctx context.Context, in *GrantAccessRequest, opts ...grpc.CallOption) (*GrantAccessResponse, error)
+	// Revokes a non-default binding, for owners and admins.
+	RevokeAccess(ctx context.Context, in *RevokeAccessRequest, opts ...grpc.CallOption) (*RevokeAccessResponse, error)
+	// Changes the organization default, for owners and admins.
+	SetDefaultAccess(ctx context.Context, in *SetDefaultAccessRequest, opts ...grpc.CallOption) (*SetDefaultAccessResponse, error)
+	// Excludes a member or viewer from all-members grants.
+	ExcludeFromDefault(ctx context.Context, in *ExcludeFromDefaultRequest, opts ...grpc.CallOption) (*ExcludeFromDefaultResponse, error)
+	// Removes an exclusion for a member or viewer.
+	RemoveExclusion(ctx context.Context, in *RemoveExclusionRequest, opts ...grpc.CallOption) (*RemoveExclusionResponse, error)
+	// Returns the session user's effective access per workspace.
+	GetMyAccess(ctx context.Context, in *GetMyAccessRequest, opts ...grpc.CallOption) (*GetMyAccessResponse, error)
+	// Lists access audit events newest first, for owners and admins.
+	ListAuditEvents(ctx context.Context, in *ListAuditEventsRequest, opts ...grpc.CallOption) (*ListAuditEventsResponse, error)
 }
 
 type organizationServiceClient struct {
@@ -157,6 +205,56 @@ func (c *organizationServiceClient) UpdateOrganizationIdentityPolicy(ctx context
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(UpdateOrganizationIdentityPolicyResponse)
 	err := c.cc.Invoke(ctx, OrganizationService_UpdateOrganizationIdentityPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) GetOrganizationDataPolicy(ctx context.Context, in *GetOrganizationDataPolicyRequest, opts ...grpc.CallOption) (*GetOrganizationDataPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetOrganizationDataPolicyResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_GetOrganizationDataPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) UpdateOrganizationDataPolicy(ctx context.Context, in *UpdateOrganizationDataPolicyRequest, opts ...grpc.CallOption) (*UpdateOrganizationDataPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateOrganizationDataPolicyResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_UpdateOrganizationDataPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) SaveOrganizationIdentityConnection(ctx context.Context, in *SaveOrganizationIdentityConnectionRequest, opts ...grpc.CallOption) (*SaveOrganizationIdentityConnectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SaveOrganizationIdentityConnectionResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_SaveOrganizationIdentityConnection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) VerifyOrganizationIdentityConnection(ctx context.Context, in *VerifyOrganizationIdentityConnectionRequest, opts ...grpc.CallOption) (*VerifyOrganizationIdentityConnectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyOrganizationIdentityConnectionResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_VerifyOrganizationIdentityConnection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) DeleteOrganizationIdentityConnection(ctx context.Context, in *DeleteOrganizationIdentityConnectionRequest, opts ...grpc.CallOption) (*DeleteOrganizationIdentityConnectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteOrganizationIdentityConnectionResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_DeleteOrganizationIdentityConnection_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -323,6 +421,126 @@ func (c *organizationServiceClient) ListAvailableWorkspaceMembers(ctx context.Co
 	return out, nil
 }
 
+func (c *organizationServiceClient) ListRoles(ctx context.Context, in *ListRolesRequest, opts ...grpc.CallOption) (*ListRolesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRolesResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_ListRoles_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) CreateRole(ctx context.Context, in *CreateRoleRequest, opts ...grpc.CallOption) (*CreateRoleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateRoleResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_CreateRole_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) UpdateRole(ctx context.Context, in *UpdateRoleRequest, opts ...grpc.CallOption) (*UpdateRoleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateRoleResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_UpdateRole_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) DeleteRole(ctx context.Context, in *DeleteRoleRequest, opts ...grpc.CallOption) (*DeleteRoleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteRoleResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_DeleteRole_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) ListAccess(ctx context.Context, in *ListAccessRequest, opts ...grpc.CallOption) (*ListAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAccessResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_ListAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) GrantAccess(ctx context.Context, in *GrantAccessRequest, opts ...grpc.CallOption) (*GrantAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GrantAccessResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_GrantAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) RevokeAccess(ctx context.Context, in *RevokeAccessRequest, opts ...grpc.CallOption) (*RevokeAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevokeAccessResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_RevokeAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) SetDefaultAccess(ctx context.Context, in *SetDefaultAccessRequest, opts ...grpc.CallOption) (*SetDefaultAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetDefaultAccessResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_SetDefaultAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) ExcludeFromDefault(ctx context.Context, in *ExcludeFromDefaultRequest, opts ...grpc.CallOption) (*ExcludeFromDefaultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExcludeFromDefaultResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_ExcludeFromDefault_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) RemoveExclusion(ctx context.Context, in *RemoveExclusionRequest, opts ...grpc.CallOption) (*RemoveExclusionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveExclusionResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_RemoveExclusion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) GetMyAccess(ctx context.Context, in *GetMyAccessRequest, opts ...grpc.CallOption) (*GetMyAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMyAccessResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_GetMyAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *organizationServiceClient) ListAuditEvents(ctx context.Context, in *ListAuditEventsRequest, opts ...grpc.CallOption) (*ListAuditEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAuditEventsResponse)
+	err := c.cc.Invoke(ctx, OrganizationService_ListAuditEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // OrganizationServiceServer is the server API for OrganizationService service.
 // All implementations must embed UnimplementedOrganizationServiceServer
 // for forward compatibility.
@@ -341,6 +559,13 @@ type OrganizationServiceServer interface {
 	// Organization authentication settings are managed by owners and admins.
 	GetOrganizationIdentitySettings(context.Context, *GetOrganizationIdentitySettingsRequest) (*GetOrganizationIdentitySettingsResponse, error)
 	UpdateOrganizationIdentityPolicy(context.Context, *UpdateOrganizationIdentityPolicyRequest) (*UpdateOrganizationIdentityPolicyResponse, error)
+	// Data policy of the organization. Owner-only writes, from a dashboard
+	// session. Instances inherit the organization policy.
+	GetOrganizationDataPolicy(context.Context, *GetOrganizationDataPolicyRequest) (*GetOrganizationDataPolicyResponse, error)
+	UpdateOrganizationDataPolicy(context.Context, *UpdateOrganizationDataPolicyRequest) (*UpdateOrganizationDataPolicyResponse, error)
+	SaveOrganizationIdentityConnection(context.Context, *SaveOrganizationIdentityConnectionRequest) (*SaveOrganizationIdentityConnectionResponse, error)
+	VerifyOrganizationIdentityConnection(context.Context, *VerifyOrganizationIdentityConnectionRequest) (*VerifyOrganizationIdentityConnectionResponse, error)
+	DeleteOrganizationIdentityConnection(context.Context, *DeleteOrganizationIdentityConnectionRequest) (*DeleteOrganizationIdentityConnectionResponse, error)
 	// UpdateOrganization updates an organization's settings
 	UpdateOrganization(context.Context, *UpdateOrganizationRequest) (*UpdateOrganizationResponse, error)
 	// DeleteOrganization deletes an organization (owner only)
@@ -373,6 +598,30 @@ type OrganizationServiceServer interface {
 	RemoveWorkspaceMember(context.Context, *RemoveWorkspaceMemberRequest) (*RemoveWorkspaceMemberResponse, error)
 	// ListAvailableWorkspaceMembers lists org members not yet added to this workspace
 	ListAvailableWorkspaceMembers(context.Context, *ListAvailableWorkspaceMembersRequest) (*ListAvailableWorkspaceMembersResponse, error)
+	// Lists built-in and custom roles for any member.
+	ListRoles(context.Context, *ListRolesRequest) (*ListRolesResponse, error)
+	// Creates a custom role on a paid plan, for owners and admins.
+	CreateRole(context.Context, *CreateRoleRequest) (*CreateRoleResponse, error)
+	// Replaces a custom role on a paid plan, for owners and admins.
+	UpdateRole(context.Context, *UpdateRoleRequest) (*UpdateRoleResponse, error)
+	// Deletes an unbound custom role, for owners and admins.
+	DeleteRole(context.Context, *DeleteRoleRequest) (*DeleteRoleResponse, error)
+	// Lists bindings and exclusions, for owners and admins.
+	ListAccess(context.Context, *ListAccessRequest) (*ListAccessResponse, error)
+	// Grants member, viewer or a custom role, for owners and admins.
+	GrantAccess(context.Context, *GrantAccessRequest) (*GrantAccessResponse, error)
+	// Revokes a non-default binding, for owners and admins.
+	RevokeAccess(context.Context, *RevokeAccessRequest) (*RevokeAccessResponse, error)
+	// Changes the organization default, for owners and admins.
+	SetDefaultAccess(context.Context, *SetDefaultAccessRequest) (*SetDefaultAccessResponse, error)
+	// Excludes a member or viewer from all-members grants.
+	ExcludeFromDefault(context.Context, *ExcludeFromDefaultRequest) (*ExcludeFromDefaultResponse, error)
+	// Removes an exclusion for a member or viewer.
+	RemoveExclusion(context.Context, *RemoveExclusionRequest) (*RemoveExclusionResponse, error)
+	// Returns the session user's effective access per workspace.
+	GetMyAccess(context.Context, *GetMyAccessRequest) (*GetMyAccessResponse, error)
+	// Lists access audit events newest first, for owners and admins.
+	ListAuditEvents(context.Context, *ListAuditEventsRequest) (*ListAuditEventsResponse, error)
 	mustEmbedUnimplementedOrganizationServiceServer()
 }
 
@@ -400,6 +649,21 @@ func (UnimplementedOrganizationServiceServer) GetOrganizationIdentitySettings(co
 }
 func (UnimplementedOrganizationServiceServer) UpdateOrganizationIdentityPolicy(context.Context, *UpdateOrganizationIdentityPolicyRequest) (*UpdateOrganizationIdentityPolicyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateOrganizationIdentityPolicy not implemented")
+}
+func (UnimplementedOrganizationServiceServer) GetOrganizationDataPolicy(context.Context, *GetOrganizationDataPolicyRequest) (*GetOrganizationDataPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetOrganizationDataPolicy not implemented")
+}
+func (UnimplementedOrganizationServiceServer) UpdateOrganizationDataPolicy(context.Context, *UpdateOrganizationDataPolicyRequest) (*UpdateOrganizationDataPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateOrganizationDataPolicy not implemented")
+}
+func (UnimplementedOrganizationServiceServer) SaveOrganizationIdentityConnection(context.Context, *SaveOrganizationIdentityConnectionRequest) (*SaveOrganizationIdentityConnectionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SaveOrganizationIdentityConnection not implemented")
+}
+func (UnimplementedOrganizationServiceServer) VerifyOrganizationIdentityConnection(context.Context, *VerifyOrganizationIdentityConnectionRequest) (*VerifyOrganizationIdentityConnectionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method VerifyOrganizationIdentityConnection not implemented")
+}
+func (UnimplementedOrganizationServiceServer) DeleteOrganizationIdentityConnection(context.Context, *DeleteOrganizationIdentityConnectionRequest) (*DeleteOrganizationIdentityConnectionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteOrganizationIdentityConnection not implemented")
 }
 func (UnimplementedOrganizationServiceServer) UpdateOrganization(context.Context, *UpdateOrganizationRequest) (*UpdateOrganizationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateOrganization not implemented")
@@ -448,6 +712,42 @@ func (UnimplementedOrganizationServiceServer) RemoveWorkspaceMember(context.Cont
 }
 func (UnimplementedOrganizationServiceServer) ListAvailableWorkspaceMembers(context.Context, *ListAvailableWorkspaceMembersRequest) (*ListAvailableWorkspaceMembersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAvailableWorkspaceMembers not implemented")
+}
+func (UnimplementedOrganizationServiceServer) ListRoles(context.Context, *ListRolesRequest) (*ListRolesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRoles not implemented")
+}
+func (UnimplementedOrganizationServiceServer) CreateRole(context.Context, *CreateRoleRequest) (*CreateRoleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateRole not implemented")
+}
+func (UnimplementedOrganizationServiceServer) UpdateRole(context.Context, *UpdateRoleRequest) (*UpdateRoleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateRole not implemented")
+}
+func (UnimplementedOrganizationServiceServer) DeleteRole(context.Context, *DeleteRoleRequest) (*DeleteRoleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteRole not implemented")
+}
+func (UnimplementedOrganizationServiceServer) ListAccess(context.Context, *ListAccessRequest) (*ListAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAccess not implemented")
+}
+func (UnimplementedOrganizationServiceServer) GrantAccess(context.Context, *GrantAccessRequest) (*GrantAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GrantAccess not implemented")
+}
+func (UnimplementedOrganizationServiceServer) RevokeAccess(context.Context, *RevokeAccessRequest) (*RevokeAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevokeAccess not implemented")
+}
+func (UnimplementedOrganizationServiceServer) SetDefaultAccess(context.Context, *SetDefaultAccessRequest) (*SetDefaultAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetDefaultAccess not implemented")
+}
+func (UnimplementedOrganizationServiceServer) ExcludeFromDefault(context.Context, *ExcludeFromDefaultRequest) (*ExcludeFromDefaultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExcludeFromDefault not implemented")
+}
+func (UnimplementedOrganizationServiceServer) RemoveExclusion(context.Context, *RemoveExclusionRequest) (*RemoveExclusionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveExclusion not implemented")
+}
+func (UnimplementedOrganizationServiceServer) GetMyAccess(context.Context, *GetMyAccessRequest) (*GetMyAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMyAccess not implemented")
+}
+func (UnimplementedOrganizationServiceServer) ListAuditEvents(context.Context, *ListAuditEventsRequest) (*ListAuditEventsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAuditEvents not implemented")
 }
 func (UnimplementedOrganizationServiceServer) mustEmbedUnimplementedOrganizationServiceServer() {}
 func (UnimplementedOrganizationServiceServer) testEmbeddedByValue()                             {}
@@ -574,6 +874,96 @@ func _OrganizationService_UpdateOrganizationIdentityPolicy_Handler(srv interface
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(OrganizationServiceServer).UpdateOrganizationIdentityPolicy(ctx, req.(*UpdateOrganizationIdentityPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_GetOrganizationDataPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetOrganizationDataPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).GetOrganizationDataPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_GetOrganizationDataPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).GetOrganizationDataPolicy(ctx, req.(*GetOrganizationDataPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_UpdateOrganizationDataPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateOrganizationDataPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).UpdateOrganizationDataPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_UpdateOrganizationDataPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).UpdateOrganizationDataPolicy(ctx, req.(*UpdateOrganizationDataPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_SaveOrganizationIdentityConnection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveOrganizationIdentityConnectionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).SaveOrganizationIdentityConnection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_SaveOrganizationIdentityConnection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).SaveOrganizationIdentityConnection(ctx, req.(*SaveOrganizationIdentityConnectionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_VerifyOrganizationIdentityConnection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyOrganizationIdentityConnectionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).VerifyOrganizationIdentityConnection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_VerifyOrganizationIdentityConnection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).VerifyOrganizationIdentityConnection(ctx, req.(*VerifyOrganizationIdentityConnectionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_DeleteOrganizationIdentityConnection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteOrganizationIdentityConnectionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).DeleteOrganizationIdentityConnection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_DeleteOrganizationIdentityConnection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).DeleteOrganizationIdentityConnection(ctx, req.(*DeleteOrganizationIdentityConnectionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -866,6 +1256,222 @@ func _OrganizationService_ListAvailableWorkspaceMembers_Handler(srv interface{},
 	return interceptor(ctx, in, info, handler)
 }
 
+func _OrganizationService_ListRoles_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRolesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).ListRoles(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_ListRoles_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).ListRoles(ctx, req.(*ListRolesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_CreateRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateRoleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).CreateRole(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_CreateRole_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).CreateRole(ctx, req.(*CreateRoleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_UpdateRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateRoleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).UpdateRole(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_UpdateRole_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).UpdateRole(ctx, req.(*UpdateRoleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_DeleteRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteRoleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).DeleteRole(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_DeleteRole_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).DeleteRole(ctx, req.(*DeleteRoleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_ListAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).ListAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_ListAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).ListAccess(ctx, req.(*ListAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_GrantAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GrantAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).GrantAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_GrantAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).GrantAccess(ctx, req.(*GrantAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_RevokeAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).RevokeAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_RevokeAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).RevokeAccess(ctx, req.(*RevokeAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_SetDefaultAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetDefaultAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).SetDefaultAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_SetDefaultAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).SetDefaultAccess(ctx, req.(*SetDefaultAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_ExcludeFromDefault_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExcludeFromDefaultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).ExcludeFromDefault(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_ExcludeFromDefault_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).ExcludeFromDefault(ctx, req.(*ExcludeFromDefaultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_RemoveExclusion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveExclusionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).RemoveExclusion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_RemoveExclusion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).RemoveExclusion(ctx, req.(*RemoveExclusionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_GetMyAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMyAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).GetMyAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_GetMyAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).GetMyAccess(ctx, req.(*GetMyAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OrganizationService_ListAuditEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAuditEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrganizationServiceServer).ListAuditEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrganizationService_ListAuditEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrganizationServiceServer).ListAuditEvents(ctx, req.(*ListAuditEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // OrganizationService_ServiceDesc is the grpc.ServiceDesc for OrganizationService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -896,6 +1502,26 @@ var OrganizationService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateOrganizationIdentityPolicy",
 			Handler:    _OrganizationService_UpdateOrganizationIdentityPolicy_Handler,
+		},
+		{
+			MethodName: "GetOrganizationDataPolicy",
+			Handler:    _OrganizationService_GetOrganizationDataPolicy_Handler,
+		},
+		{
+			MethodName: "UpdateOrganizationDataPolicy",
+			Handler:    _OrganizationService_UpdateOrganizationDataPolicy_Handler,
+		},
+		{
+			MethodName: "SaveOrganizationIdentityConnection",
+			Handler:    _OrganizationService_SaveOrganizationIdentityConnection_Handler,
+		},
+		{
+			MethodName: "VerifyOrganizationIdentityConnection",
+			Handler:    _OrganizationService_VerifyOrganizationIdentityConnection_Handler,
+		},
+		{
+			MethodName: "DeleteOrganizationIdentityConnection",
+			Handler:    _OrganizationService_DeleteOrganizationIdentityConnection_Handler,
 		},
 		{
 			MethodName: "UpdateOrganization",
@@ -960,6 +1586,54 @@ var OrganizationService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListAvailableWorkspaceMembers",
 			Handler:    _OrganizationService_ListAvailableWorkspaceMembers_Handler,
+		},
+		{
+			MethodName: "ListRoles",
+			Handler:    _OrganizationService_ListRoles_Handler,
+		},
+		{
+			MethodName: "CreateRole",
+			Handler:    _OrganizationService_CreateRole_Handler,
+		},
+		{
+			MethodName: "UpdateRole",
+			Handler:    _OrganizationService_UpdateRole_Handler,
+		},
+		{
+			MethodName: "DeleteRole",
+			Handler:    _OrganizationService_DeleteRole_Handler,
+		},
+		{
+			MethodName: "ListAccess",
+			Handler:    _OrganizationService_ListAccess_Handler,
+		},
+		{
+			MethodName: "GrantAccess",
+			Handler:    _OrganizationService_GrantAccess_Handler,
+		},
+		{
+			MethodName: "RevokeAccess",
+			Handler:    _OrganizationService_RevokeAccess_Handler,
+		},
+		{
+			MethodName: "SetDefaultAccess",
+			Handler:    _OrganizationService_SetDefaultAccess_Handler,
+		},
+		{
+			MethodName: "ExcludeFromDefault",
+			Handler:    _OrganizationService_ExcludeFromDefault_Handler,
+		},
+		{
+			MethodName: "RemoveExclusion",
+			Handler:    _OrganizationService_RemoveExclusion_Handler,
+		},
+		{
+			MethodName: "GetMyAccess",
+			Handler:    _OrganizationService_GetMyAccess_Handler,
+		},
+		{
+			MethodName: "ListAuditEvents",
+			Handler:    _OrganizationService_ListAuditEvents_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

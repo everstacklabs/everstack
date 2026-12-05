@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import {
   AgentMode,
+  ApprovalReviewStatus,
   SessionStatus,
   type AgentDefinition,
   type AgentSession,
@@ -49,6 +50,7 @@ import {
   useUpdateAgent,
   useAgents,
   useAgentCapabilities,
+  useReviews,
   type AgentStreamEvent,
   type ToolResultCacheEntry,
 } from '@/hooks/deployments/use-agents'
@@ -116,6 +118,10 @@ import {
   ChatTranscript,
   ChatUserMessage,
 } from './chat-presentation'
+import {
+  InlineApprovalCard,
+  type InlineApprovalStatus,
+} from './inline-approval-card'
 
 const {
   Checkbox,
@@ -1091,8 +1097,15 @@ export function SessionTimeline({
     browserStreamActive,
     browserStreamSessionId,
     browserScreenshotBase64,
+    pendingApproval,
     hydrationDone,
   } = useSessionEvents(session.id, session.status, orderedTurns)
+  const pendingReviews = useReviews({
+    sessionId: session.id,
+    status: ApprovalReviewStatus.PENDING,
+    limit: 1,
+    enabled: session.status === SessionStatus.WAITING_FOR_APPROVAL,
+  })
   const [browserViewerDismissed, setBrowserViewerDismissed] = useState(false)
   const [browserPanelWidth, setBrowserPanelWidth] = useState(480)
   const workflowPanelData = useSidePanelStore(
@@ -2071,6 +2084,74 @@ export function SessionTimeline({
       )
     return [...sessionLevelEvents, ...events.slice(lastTurnStartIdx)]
   }, [events])
+
+  const inlineApproval = useMemo(() => {
+    let streamed: {
+      reviewId: string
+      toolCalls: NonNullable<AgentStreamEvent['pendingToolCalls']>
+      status: InlineApprovalStatus
+    } | null = null
+
+    for (const event of latestTurnEvents) {
+      if (event.type === 'approval.requested' && event.reviewId) {
+        streamed = {
+          reviewId: event.reviewId,
+          toolCalls: event.pendingToolCalls ?? [],
+          status: 'pending',
+        }
+        continue
+      }
+      if (
+        streamed &&
+        event.reviewId === streamed.reviewId &&
+        event.type === 'approval.resolved'
+      ) {
+        const timeoutReason = event.data?.reason === 'approval_timeout'
+        streamed = {
+          ...streamed,
+          status: timeoutReason
+            ? 'expired'
+            : event.approvalAction === 'approve'
+              ? 'approved'
+              : 'denied',
+        }
+      } else if (
+        streamed &&
+        event.reviewId === streamed.reviewId &&
+        event.type === 'approval.cancelled'
+      ) {
+        streamed = { ...streamed, status: 'cancelled' }
+      }
+    }
+
+    if (streamed) return streamed
+    if (
+      pendingApproval &&
+      session.status === SessionStatus.WAITING_FOR_APPROVAL
+    ) {
+      return { ...pendingApproval, status: 'pending' as const }
+    }
+
+    // Subscribe streams are live-only, so a reload during an approval wait
+    // may not replay approval.requested. Recover only pending state from the
+    // review projection. Resolved state still comes exclusively from the
+    // approval.resolved stream event.
+    if (session.status === SessionStatus.WAITING_FOR_APPROVAL) {
+      const review = pendingReviews.data?.[0]
+      if (review) {
+        return {
+          reviewId: review.id,
+          toolCalls: review.toolCalls.map((toolCall) => ({
+            toolCallId: toolCall.toolCallId,
+            toolName: toolCall.toolName,
+            toolArgs: toolCall.toolArgs,
+          })),
+          status: 'pending' as const,
+        }
+      }
+    }
+    return null
+  }, [latestTurnEvents, pendingApproval, pendingReviews.data, session.status])
 
   const seenAutomationToastIdsRef = useRef<Set<string>>(new Set())
 
@@ -3781,6 +3862,14 @@ export function SessionTimeline({
                 )
               })}
 
+              {currentTurnPersisted && inlineApproval && (
+                <InlineApprovalCard
+                  reviewId={inlineApproval.reviewId}
+                  toolCalls={inlineApproval.toolCalls}
+                  status={inlineApproval.status}
+                />
+              )}
+
               {/* ── Live turn block ──
                              Renders the current in-progress or recently-completed turn from
                              events. This single block owns ALL rendering for the current turn:
@@ -3788,7 +3877,9 @@ export function SessionTimeline({
                              It stays visible until currentTurnPersisted is true (meaning the
                              TurnCard above is confirmed to be rendering the full turn). */}
               {!currentTurnPersisted &&
-                (currentTurnUserMessage || events.length > 0) && (
+                (currentTurnUserMessage ||
+                  events.length > 0 ||
+                  inlineApproval) && (
                   <div className="space-y-4">
                     {/* User message for the current turn.
                                      Suppressed when a persisted TurnCard already renders the same message
@@ -3892,6 +3983,14 @@ export function SessionTimeline({
                           </div>
                         )
                       })()}
+
+                    {inlineApproval && (
+                      <InlineApprovalCard
+                        reviewId={inlineApproval.reviewId}
+                        toolCalls={inlineApproval.toolCalls}
+                        status={inlineApproval.status}
+                      />
+                    )}
 
                     {/* Chronological timeline segments: text + HITL interleaved in order */}
                     {timelineSegments.map((seg, segIdx) => {

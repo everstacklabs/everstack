@@ -35,6 +35,110 @@ var (
 	_ = sort.Sort
 )
 
+// Validate checks the field values on ApiKeyPermissions with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *ApiKeyPermissions) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ApiKeyPermissions with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ApiKeyPermissionsMultiError, or nil if none found.
+func (m *ApiKeyPermissions) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ApiKeyPermissions) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Mode
+
+	if len(errors) > 0 {
+		return ApiKeyPermissionsMultiError(errors)
+	}
+
+	return nil
+}
+
+// ApiKeyPermissionsMultiError is an error wrapping multiple validation errors
+// returned by ApiKeyPermissions.ValidateAll() if the designated constraints
+// aren't met.
+type ApiKeyPermissionsMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ApiKeyPermissionsMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ApiKeyPermissionsMultiError) AllErrors() []error { return m }
+
+// ApiKeyPermissionsValidationError is the validation error returned by
+// ApiKeyPermissions.Validate if the designated constraints aren't met.
+type ApiKeyPermissionsValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ApiKeyPermissionsValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ApiKeyPermissionsValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ApiKeyPermissionsValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ApiKeyPermissionsValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ApiKeyPermissionsValidationError) ErrorName() string {
+	return "ApiKeyPermissionsValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ApiKeyPermissionsValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sApiKeyPermissions.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ApiKeyPermissionsValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ApiKeyPermissionsValidationError{}
+
 // Validate checks the field values on ApiKey with the rules defined in the
 // proto definition for this message. If any rules are violated, the first
 // error encountered is returned, or nil if there are no violations.
@@ -147,6 +251,97 @@ func (m *ApiKey) validate(all bool) error {
 		if err := v.Validate(); err != nil {
 			return ApiKeyValidationError{
 				field:  "UpdatedAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetPermissions()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ApiKeyValidationError{
+					field:  "Permissions",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ApiKeyValidationError{
+					field:  "Permissions",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPermissions()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ApiKeyValidationError{
+				field:  "Permissions",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for RequestsToday
+
+	// no validation rules for RequestsMonth
+
+	if all {
+		switch v := interface{}(m.GetLocalSpend()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ApiKeyValidationError{
+					field:  "LocalSpend",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ApiKeyValidationError{
+					field:  "LocalSpend",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetLocalSpend()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ApiKeyValidationError{
+				field:  "LocalSpend",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetExpiresAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ApiKeyValidationError{
+					field:  "ExpiresAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ApiKeyValidationError{
+					field:  "ExpiresAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetExpiresAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ApiKeyValidationError{
+				field:  "ExpiresAt",
 				reason: "embedded message failed validation",
 				cause:  err,
 			}
@@ -267,6 +462,64 @@ func (m *CreateApiKeyRequest) validate(all bool) error {
 	// no validation rules for OrgId
 
 	// no validation rules for Type
+
+	if all {
+		switch v := interface{}(m.GetPermissions()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, CreateApiKeyRequestValidationError{
+					field:  "Permissions",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, CreateApiKeyRequestValidationError{
+					field:  "Permissions",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPermissions()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return CreateApiKeyRequestValidationError{
+				field:  "Permissions",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetExpiresAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, CreateApiKeyRequestValidationError{
+					field:  "ExpiresAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, CreateApiKeyRequestValidationError{
+					field:  "ExpiresAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetExpiresAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return CreateApiKeyRequestValidationError{
+				field:  "ExpiresAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
 
 	if len(errors) > 0 {
 		return CreateApiKeyRequestMultiError(errors)
@@ -1431,6 +1684,64 @@ func (m *UpdateApiKeyRequest) validate(all bool) error {
 
 	// no validation rules for Id
 
+	if all {
+		switch v := interface{}(m.GetPermissions()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UpdateApiKeyRequestValidationError{
+					field:  "Permissions",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UpdateApiKeyRequestValidationError{
+					field:  "Permissions",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPermissions()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UpdateApiKeyRequestValidationError{
+				field:  "Permissions",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetLocalSpendLimits()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UpdateApiKeyRequestValidationError{
+					field:  "LocalSpendLimits",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UpdateApiKeyRequestValidationError{
+					field:  "LocalSpendLimits",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetLocalSpendLimits()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UpdateApiKeyRequestValidationError{
+				field:  "LocalSpendLimits",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if m.Name != nil {
 		// no validation rules for Name
 	}
@@ -1657,3 +1968,445 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = UpdateApiKeyResponseValidationError{}
+
+// Validate checks the field values on ApiKeyLocalSpendLimits with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ApiKeyLocalSpendLimits) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ApiKeyLocalSpendLimits with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ApiKeyLocalSpendLimitsMultiError, or nil if none found.
+func (m *ApiKeyLocalSpendLimits) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ApiKeyLocalSpendLimits) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if m.DailyMicros != nil {
+		// no validation rules for DailyMicros
+	}
+
+	if m.MonthlyMicros != nil {
+		// no validation rules for MonthlyMicros
+	}
+
+	if len(errors) > 0 {
+		return ApiKeyLocalSpendLimitsMultiError(errors)
+	}
+
+	return nil
+}
+
+// ApiKeyLocalSpendLimitsMultiError is an error wrapping multiple validation
+// errors returned by ApiKeyLocalSpendLimits.ValidateAll() if the designated
+// constraints aren't met.
+type ApiKeyLocalSpendLimitsMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ApiKeyLocalSpendLimitsMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ApiKeyLocalSpendLimitsMultiError) AllErrors() []error { return m }
+
+// ApiKeyLocalSpendLimitsValidationError is the validation error returned by
+// ApiKeyLocalSpendLimits.Validate if the designated constraints aren't met.
+type ApiKeyLocalSpendLimitsValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ApiKeyLocalSpendLimitsValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ApiKeyLocalSpendLimitsValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ApiKeyLocalSpendLimitsValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ApiKeyLocalSpendLimitsValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ApiKeyLocalSpendLimitsValidationError) ErrorName() string {
+	return "ApiKeyLocalSpendLimitsValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ApiKeyLocalSpendLimitsValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sApiKeyLocalSpendLimits.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ApiKeyLocalSpendLimitsValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ApiKeyLocalSpendLimitsValidationError{}
+
+// Validate checks the field values on ApiKeyLocalSpendWindow with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ApiKeyLocalSpendWindow) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ApiKeyLocalSpendWindow with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ApiKeyLocalSpendWindowMultiError, or nil if none found.
+func (m *ApiKeyLocalSpendWindow) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ApiKeyLocalSpendWindow) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SpentMicros
+
+	// no validation rules for PendingMicros
+
+	// no validation rules for InputTokens
+
+	// no validation rules for OutputTokens
+
+	// no validation rules for Attempts
+
+	// no validation rules for UnpricedAttempts
+
+	if all {
+		switch v := interface{}(m.GetResetsAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ApiKeyLocalSpendWindowValidationError{
+					field:  "ResetsAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ApiKeyLocalSpendWindowValidationError{
+					field:  "ResetsAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetResetsAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ApiKeyLocalSpendWindowValidationError{
+				field:  "ResetsAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return ApiKeyLocalSpendWindowMultiError(errors)
+	}
+
+	return nil
+}
+
+// ApiKeyLocalSpendWindowMultiError is an error wrapping multiple validation
+// errors returned by ApiKeyLocalSpendWindow.ValidateAll() if the designated
+// constraints aren't met.
+type ApiKeyLocalSpendWindowMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ApiKeyLocalSpendWindowMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ApiKeyLocalSpendWindowMultiError) AllErrors() []error { return m }
+
+// ApiKeyLocalSpendWindowValidationError is the validation error returned by
+// ApiKeyLocalSpendWindow.Validate if the designated constraints aren't met.
+type ApiKeyLocalSpendWindowValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ApiKeyLocalSpendWindowValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ApiKeyLocalSpendWindowValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ApiKeyLocalSpendWindowValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ApiKeyLocalSpendWindowValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ApiKeyLocalSpendWindowValidationError) ErrorName() string {
+	return "ApiKeyLocalSpendWindowValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ApiKeyLocalSpendWindowValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sApiKeyLocalSpendWindow.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ApiKeyLocalSpendWindowValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ApiKeyLocalSpendWindowValidationError{}
+
+// Validate checks the field values on ApiKeyLocalSpend with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *ApiKeyLocalSpend) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ApiKeyLocalSpend with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ApiKeyLocalSpendMultiError, or nil if none found.
+func (m *ApiKeyLocalSpend) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ApiKeyLocalSpend) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetLimits()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ApiKeyLocalSpendValidationError{
+					field:  "Limits",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ApiKeyLocalSpendValidationError{
+					field:  "Limits",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetLimits()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ApiKeyLocalSpendValidationError{
+				field:  "Limits",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetToday()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ApiKeyLocalSpendValidationError{
+					field:  "Today",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ApiKeyLocalSpendValidationError{
+					field:  "Today",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetToday()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ApiKeyLocalSpendValidationError{
+				field:  "Today",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetMonth()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ApiKeyLocalSpendValidationError{
+					field:  "Month",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ApiKeyLocalSpendValidationError{
+					field:  "Month",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetMonth()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ApiKeyLocalSpendValidationError{
+				field:  "Month",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for Available
+
+	if len(errors) > 0 {
+		return ApiKeyLocalSpendMultiError(errors)
+	}
+
+	return nil
+}
+
+// ApiKeyLocalSpendMultiError is an error wrapping multiple validation errors
+// returned by ApiKeyLocalSpend.ValidateAll() if the designated constraints
+// aren't met.
+type ApiKeyLocalSpendMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ApiKeyLocalSpendMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ApiKeyLocalSpendMultiError) AllErrors() []error { return m }
+
+// ApiKeyLocalSpendValidationError is the validation error returned by
+// ApiKeyLocalSpend.Validate if the designated constraints aren't met.
+type ApiKeyLocalSpendValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ApiKeyLocalSpendValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ApiKeyLocalSpendValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ApiKeyLocalSpendValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ApiKeyLocalSpendValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ApiKeyLocalSpendValidationError) ErrorName() string { return "ApiKeyLocalSpendValidationError" }
+
+// Error satisfies the builtin error interface
+func (e ApiKeyLocalSpendValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sApiKeyLocalSpend.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ApiKeyLocalSpendValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ApiKeyLocalSpendValidationError{}

@@ -41,6 +41,21 @@ POST /v1/sandbox-webhooks
 
 Omit `events` (or pass `["*"]`) to subscribe to all events.
 
+## Destination requirements
+
+Use the receiver's final HTTP or HTTPS URL. Lifecycle deliveries, alert notification
+webhooks and OTLP connection tests do not follow redirects. Update any endpoint that
+redirects to its final URL before upgrading.
+
+On Everstack Cloud, destinations must resolve entirely to public IP addresses. Private,
+loopback and metadata addresses are refused, including through DNS. URLs with embedded
+usernames or passwords are rejected. For lifecycle webhooks, use the signing secret to
+verify deliveries; alert and OTLP endpoints also support authentication headers.
+
+Self-hosted gateways retain private-network access and URL-based Basic authentication.
+An OTLP base URL cannot contain a query string or fragment because the test appends
+`/v1/traces` to it.
+
 ## Payload format
 
 ```json

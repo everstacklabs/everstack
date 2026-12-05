@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,12 @@ func (s *Server) CreateAgentTrigger(ctx context.Context, req *connect.Request[ag
 	}
 	if _, err := s.requireOwnedAgent(ctx, agentID, tenantID); err != nil {
 		return nil, err
+	}
+	workflowID := req.Msg.GetWorkflowId()
+	if workflowID != "" {
+		if err := s.requireOwnedWorkflow(ctx, workflowID, tenantID); err != nil {
+			return nil, err
+		}
 	}
 
 	triggerType := trigger.TriggerType(req.Msg.GetTriggerType())
@@ -71,6 +78,7 @@ func (s *Server) CreateAgentTrigger(ctx context.Context, req *connect.Request[ag
 		RetryDelaySeconds:  int(req.Msg.GetRetryDelaySeconds()),
 		TimeoutSeconds:     int(req.Msg.GetTimeoutSeconds()),
 		MaxConcurrent:      int(req.Msg.GetMaxConcurrent()),
+		WorkflowID:         workflowID,
 	}
 
 	if t.TimeoutSeconds <= 0 {
@@ -116,6 +124,30 @@ func (s *Server) CreateAgentTrigger(ctx context.Context, req *connect.Request[ag
 
 	resp.Trigger = triggerToProto(t)
 	return connect.NewResponse(resp), nil
+}
+
+// ListWorkflowTriggers lists only triggers belonging to the caller's tenant.
+func (s *Server) ListWorkflowTriggers(ctx context.Context, req *connect.Request[agentspb.ListWorkflowTriggersRequest]) (*connect.Response[agentspb.ListWorkflowTriggersResponse], error) {
+	if s.triggerStore == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("triggers not configured"))
+	}
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+	workflowID := req.Msg.GetWorkflowId()
+	if err := s.requireOwnedWorkflow(ctx, workflowID, tenantID); err != nil {
+		return nil, err
+	}
+	triggers, err := s.triggerStore.ListTriggersByWorkflow(ctx, workflowID, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	pb := make([]*agentspb.AgentTrigger, len(triggers))
+	for i, t := range triggers {
+		pb[i] = triggerToProto(t)
+	}
+	return connect.NewResponse(&agentspb.ListWorkflowTriggersResponse{Triggers: pb}), nil
 }
 
 // ─── List Agent Triggers ─────────────────────────────────────────────
@@ -194,6 +226,12 @@ func (s *Server) UpdateAgentTrigger(ctx context.Context, req *connect.Request[ag
 		t.Name = name
 	}
 	t.Enabled = req.Msg.GetEnabled()
+	if workflowID := req.Msg.GetWorkflowId(); workflowID != "" {
+		if err := s.requireOwnedWorkflow(ctx, workflowID, tenantID); err != nil {
+			return nil, err
+		}
+		t.WorkflowID = workflowID
+	}
 
 	if expr := req.Msg.GetCronExpression(); expr != "" {
 		t.CronExpression = expr
@@ -264,6 +302,24 @@ func triggerNameExists(triggers []*trigger.Trigger, name, exceptID string) bool 
 		}
 	}
 	return false
+}
+
+func (s *Server) requireOwnedWorkflow(ctx context.Context, workflowID, tenantID string) error {
+	if workflowID == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("workflow_id is required"))
+	}
+	if s.db == nil {
+		return connect.NewError(connect.CodeUnavailable, errors.New("database not available"))
+	}
+	var id string
+	err := s.db.GetContext(ctx, &id, `SELECT id FROM workflows WHERE id = $1 AND tenant_id = $2`, workflowID, tenantID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return connect.NewError(connect.CodeNotFound, errors.New("workflow not found"))
+		}
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("verify workflow ownership: %w", err))
+	}
+	return nil
 }
 
 // ─── Delete Agent Trigger ────────────────────────────────────────────
@@ -385,6 +441,7 @@ func triggerToProto(t *trigger.Trigger) *agentspb.AgentTrigger {
 		CircuitState:        string(t.CircuitState),
 		ConsecutiveFailures: int32(t.ConsecutiveFailures),
 		RetryDelaySeconds:   int32(t.RetryDelaySeconds),
+		WorkflowId:          t.WorkflowID,
 		CreatedAt:           timestamppb.New(t.CreatedAt),
 		UpdatedAt:           timestamppb.New(t.UpdatedAt),
 	}

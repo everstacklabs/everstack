@@ -11,7 +11,10 @@ import (
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -324,6 +327,18 @@ func (m *ChannelManager) Stop(ctx context.Context) error {
 
 // ReloadConfig reloads a specific channel config — stops old connector, starts new one if enabled.
 func (m *ChannelManager) ReloadConfig(ctx context.Context, channelConfigID, tenantID string) error {
+	// Never stop a connector on another tenant's behalf: a delete or update
+	// naming a foreign ID touches no rows, but used to still stop the owner's
+	// running connector here.
+	m.mu.RLock()
+	ac, running := m.connectors[channelConfigID]
+	m.mu.RUnlock()
+	if running && !SameTenant(ac.config.TenantID, tenantID) {
+		logger.WithFields("channel_config_id", channelConfigID, "tenant_id", tenantID).
+			Warn("channels: refused reload of a channel config owned by another tenant")
+		return nil
+	}
+
 	// Stop existing connector if running
 	m.stopConnector(channelConfigID)
 
@@ -514,6 +529,10 @@ func (m *ChannelManager) stopConnector(channelConfigID string) {
 // handleMessage is called by connectors when they receive a platform message.
 // It resolves the message to a session and routes it to the agent runtime.
 func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) error {
+	ctx = contextkeys.WithTenantID(ctx, msg.TenantID)
+	if retention.Enabled(ctx) {
+		return retention.ErrContentPersistence
+	}
 	m.mu.RLock()
 	ac, ok := m.connectors[msg.ChannelConfigID]
 	m.mu.RUnlock()
@@ -925,8 +944,9 @@ func (m *ChannelManager) EncryptCredentials(creds map[string]interface{}) ([]byt
 	return encryptAESGCM(m.encryptionKey, plaintext)
 }
 
-// SendCronNotification implements sandbox.CronNotifier.
-// It sends a message to the channel/thread that originally created the cron job.
+// SendCronNotification sends a message to a channel/thread by channel config ID.
+// Use it only for IDs taken from the connector itself; stored IDs go through
+// SendCronNotificationForTenant, which implements sandbox.CronNotifier.
 func (m *ChannelManager) SendCronNotification(ctx context.Context, channelConfigID, channelRef, threadRef, message string) error {
 	m.mu.RLock()
 	ac, ok := m.connectors[channelConfigID]
@@ -952,6 +972,67 @@ func (m *ChannelManager) SendRichNotification(ctx context.Context, channelConfig
 
 	_, err := ac.connector.Send(ctx, channelRef, "", msg)
 	return err
+}
+
+// SendRichNotificationForTenant is SendRichNotification for a channel config ID
+// taken from stored or client-supplied data. It sends only when the running
+// connector's channel config belongs to tenantID, so one tenant can never post
+// through another tenant's bot by naming its channel config.
+func (m *ChannelManager) SendRichNotificationForTenant(ctx context.Context, tenantID, channelConfigID, channelRef string, msg OutboundMessage) error {
+	ac, err := m.connectorForTenant(tenantID, channelConfigID)
+	if err != nil {
+		return err
+	}
+	_, err = ac.connector.Send(ctx, channelRef, "", msg)
+	return err
+}
+
+// SendCronNotificationForTenant is SendCronNotification with the same tenant
+// ownership check as SendRichNotificationForTenant.
+func (m *ChannelManager) SendCronNotificationForTenant(ctx context.Context, tenantID, channelConfigID, channelRef, threadRef, message string) error {
+	ac, err := m.connectorForTenant(tenantID, channelConfigID)
+	if err != nil {
+		return err
+	}
+	_, err = ac.connector.Send(ctx, channelRef, threadRef, OutboundMessage{Text: message})
+	return err
+}
+
+// connectorForTenant returns the active connector for channelConfigID when its
+// config belongs to tenantID. A missing connector and another tenant's
+// connector return the same error, so callers cannot probe for configs they do
+// not own. Only IDs are logged: the connector config carries credentials.
+func (m *ChannelManager) connectorForTenant(tenantID, channelConfigID string) (*activeConnector, error) {
+	notFound := fmt.Errorf("no active connector for channel config %s", channelConfigID)
+	m.mu.RLock()
+	ac, ok := m.connectors[channelConfigID]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, notFound
+	}
+	if !SameTenant(ac.config.TenantID, tenantID) {
+		logger.WithFields("channel_config_id", channelConfigID, "tenant_id", tenantID).
+			Warn("channels: refused notification through a channel config owned by another tenant")
+		return nil, notFound
+	}
+	return ac, nil
+}
+
+// SameTenant reports whether two tenant IDs name the same tenant. Channel
+// configs store tenant_id as UUID while other tables store it as TEXT, so
+// UUIDs are compared by value; anything else must match exactly. Empty IDs
+// never match.
+func SameTenant(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	ua, errA := uuid.Parse(a)
+	ub, errB := uuid.Parse(b)
+	if errA == nil && errB == nil {
+		return ua == ub
+	}
+	return a == b
 }
 
 // overageAction is what happens to a message once the tenant is past its

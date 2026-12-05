@@ -1,5 +1,4 @@
 import { ui, Iconify } from '@everstack/ui'
-import { cn } from '@/lib/utils'
 import { useGatewayVersion } from '@/hooks/use-gateway-version'
 
 const { Popover, PopoverTrigger, PopoverContent } = ui
@@ -17,6 +16,7 @@ const LINKS: HelpLink[] = [
     { label: 'Feedback', href: 'https://github.com/everstacklabs/everstack/issues/new', icon: 'hugeicons:message-question' },
 ]
 
+/** Help links and the running version, from the top bar. */
 export function HelpMenu() {
     const info = useGatewayVersion()
     const shortCommit = info?.commit ? info.commit.slice(0, 7) : ''
@@ -31,24 +31,16 @@ export function HelpMenu() {
             <PopoverTrigger asChild>
                 <button
                     type="button"
-                    aria-label="Help"
-                    className={cn(
-                        'relative flex size-10 items-center justify-center rounded transition-colors duration-150 border border-transparent',
-                        'outline-none focus-visible:ring-2 focus-visible:ring-black/50',
-                        'hover:bg-brand-secondary-500/15 hover:border-brand-secondary-500/25 active:bg-brand-secondary-50/10 text-brand-secondary-100',
-                    )}
+                    className="flex h-8 items-center rounded-md px-2.5 text-sm text-brand-main-300 outline-none transition-colors hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 data-[state=open]:text-brand-main-50"
                 >
-                    <Iconify.Icon
-                        icon="hugeicons:help-circle"
-                        className="text-content-default size-5"
-                    />
+                    Help
                 </button>
             </PopoverTrigger>
             <PopoverContent
-                side="right"
+                side="bottom"
                 align="end"
-                sideOffset={8}
-                className="w-60 p-1 bg-brand-main-800 border-brand-main-600 text-brand-secondary-100"
+                sideOffset={6}
+                className="w-60 p-1.5"
             >
                 <div className="flex flex-col">
                     {LINKS.map((link) => (
@@ -57,22 +49,22 @@ export function HelpMenu() {
                             href={link.href}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="flex items-center gap-2 px-2 py-1.5 mb-1 rounded border border-transparent text-xs hover:bg-brand-secondary-500/15 hover:border-brand-secondary-500/25 active:bg-brand-secondary-50/10 text-brand-secondary-100 transition-colors"
+                            className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-brand-main-50 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:bg-[var(--es-hover)]"
                         >
-                            <Iconify.Icon icon={link.icon} className="size-4 opacity-80" />
+                            <Iconify.Icon icon={link.icon} className="size-4 text-brand-main-400" />
                             <span className="flex-1">{link.label}</span>
                             <Iconify.Icon
                                 icon="hugeicons:arrow-up-right-01"
-                                className="size-3.5 opacity-60"
+                                className="size-3.5 text-brand-main-400"
                             />
                         </a>
                     ))}
                 </div>
                 <div
-                    className="border-t border-brand-main-600/60 px-2.5 pt-2 pb-1 flex items-start justify-between gap-1.5 text-[12px] text-brand-main-400"
+                    className="mt-1.5 flex items-start justify-between gap-1.5 border-t border-[var(--es-edge)] px-2 pb-1 pt-2 text-xs text-brand-main-400"
                     title={info?.commit || undefined}
                 >
-                    <span>VERSION</span>
+                    <span>Version</span>
                     <span className="font-mono text-brand-main-50 truncate">
                         {versionLabel}
                     </span>

@@ -3,7 +3,9 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
@@ -20,6 +22,13 @@ var ErrSandboxNotRunning = errors.New("sandbox is not running")
 // sandbox as gone.
 var ErrSandboxRouteMissing = errors.New("sandbox route is missing")
 
+// ErrCreateOutcomeUnknown keeps a reconciled create on its assigned runner across retries.
+var ErrCreateOutcomeUnknown = errors.New("sandbox create awaiting runner confirmation")
+
+// ErrAllowlistedNetworkUnavailable is safe to return to a function owner when
+// whitelist enforcement cannot be provided by the configured sandbox backend.
+var ErrAllowlistedNetworkUnavailable = errors.New("Allowlisted network access is not available on this gateway: no egress controller is configured.")
+
 // Status represents the lifecycle state of a sandbox instance.
 type Status string
 
@@ -29,6 +38,37 @@ const (
 	StatusStopped Status = "stopped"
 	StatusFailed  Status = "failed"
 )
+
+// FunctionEnvironmentIDPrefix reserves backend instances for isolated functions.
+const FunctionEnvironmentIDPrefix = "fn-"
+
+// IsFunctionEnvironmentID reports whether an instance is reserved for functions.
+func IsFunctionEnvironmentID(id string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(id)), FunctionEnvironmentIDPrefix)
+}
+
+// ValidationError identifies caller-controlled sandbox configuration errors.
+type ValidationError struct{ Message string }
+
+func (e *ValidationError) Error() string { return e.Message }
+
+// IsValidationError reports whether err is safe to map to InvalidArgument.
+func IsValidationError(err error) bool {
+	var validationErr *ValidationError
+	return errors.As(err, &validationErr)
+}
+
+// ValidateUserSandboxIdentity rejects user-controlled identities reserved for
+// internal function environments.
+func ValidateUserSandboxIdentity(sessionID, name string) error {
+	if IsFunctionEnvironmentID(sessionID) {
+		return &ValidationError{Message: fmt.Sprintf("sandbox session id must not start with reserved prefix %q", FunctionEnvironmentIDPrefix)}
+	}
+	if IsFunctionEnvironmentID(name) {
+		return &ValidationError{Message: fmt.Sprintf("sandbox name must not start with reserved prefix %q", FunctionEnvironmentIDPrefix)}
+	}
+	return nil
+}
 
 // NetworkMode controls network access from within the sandbox.
 type NetworkMode string
@@ -96,6 +136,17 @@ type RouteSeeder interface {
 
 // InstanceConfig defines the resource limits and settings for a sandbox.
 type InstanceConfig struct {
+	MachineClass string `json:"machine_class,omitempty"`
+	// AllocationID identifies a reconciled create at its assigned runner.
+	AllocationID string                 `json:"allocation_id,omitempty"`
+	CreateRunner string                 `json:"-"`
+	Restore      *FilesystemRestoreSpec `json:"restore,omitempty"`
+	Fork         *FilesystemForkSpec    `json:"filesystem_fork,omitempty"`
+	// OwnerRunID changes on every cold boot; it binds captures and forks to
+	// the admitted run rather than to a reusable sandbox identifier.
+	OwnerRunID              string `json:"owner_run_id,omitempty"`
+	ProvisioningOperationID string `json:"provisioning_operation_id,omitempty"`
+
 	Image          string            `json:"image"`
 	CPULimit       float64           `json:"cpu_limit"`
 	MemoryMB       int64             `json:"memory_mb"`
@@ -172,6 +223,8 @@ type BrowserSidecarConfig struct {
 
 // Instance represents a running sandbox environment.
 type Instance struct {
+	// RunnerNode is the remote host identity returned with this allocation.
+	RunnerNode  string         `json:"-"`
 	ID          string         `json:"id"`
 	ContainerID string         `json:"container_id"`
 	Status      Status         `json:"status"`
@@ -472,4 +525,34 @@ type PortMapping struct {
 	Status        string     `json:"status" db:"status"`
 	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
 	ClosedAt      *time.Time `json:"closed_at,omitempty" db:"closed_at"`
+}
+
+// FilesystemForker creates an independent cold-booted child on the source host.
+type FilesystemForker interface {
+	ForkFilesystem(context.Context, string, string, string, InstanceConfig, bool) (*Instance, error)
+}
+
+type FilesystemForkSpec struct {
+	SourceID       string `json:"source_id"`
+	SourceRunID    string `json:"source_run_id"`
+	RequireReflink bool   `json:"require_reflink"`
+	OperationID    string `json:"operation_id"`
+	ChildRunID     string `json:"child_run_id"`
+}
+
+// FilesystemCheckpointRunner transfers complete disks through bounded streams.
+type FilesystemCheckpointRunner interface {
+	ExportFilesystem(context.Context, string, string, string, int64, io.Writer) error
+	ImportFilesystem(context.Context, string, InstanceConfig, int64, string, io.Reader) (*Instance, error)
+}
+
+// FilesystemRestoreSpec is an internal, one-shot reference authorized by the
+// checkpoint catalog and the child compute reservation transaction.
+type FilesystemRestoreSpec struct{ CheckpointID, OperationID string }
+
+// CheckpointPlacementStore atomically pins a remote import before sending data.
+// Empty proposedTarget reads the current placement; a nonempty target sets it
+// only if still empty. Ambiguous results must never choose a second runner.
+type CheckpointPlacementStore interface {
+	CheckpointPlacement(context.Context, string, string, string, string) (string, error)
 }

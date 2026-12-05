@@ -1,3 +1,4 @@
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   useSandboxInstances,
@@ -53,7 +54,6 @@ const {
   SheetTitle,
   Tabs,
   TabsContent,
-  TabsList,
   TabsTrigger,
 } = ui
 
@@ -856,20 +856,20 @@ function SandboxDetailsSheet({
                 onValueChange={setActiveTab}
                 className="flex flex-col flex-1 min-h-0 space-y-4"
               >
-                <TabsList className="h-auto w-fit shrink-0 gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
+                <SlidingTabsList className={`${SEGMENTED_LIST_CLASS} shrink-0`}>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
+                    className={SEGMENTED_TRIGGER_CLASS}
                     value="overview"
                   >
                     Overview
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
+                    className={SEGMENTED_TRIGGER_CLASS}
                     value="access"
                   >
                     SSH
                   </TabsTrigger>
-                </TabsList>
+                </SlidingTabsList>
 
                 <TabsContent
                   value="overview"

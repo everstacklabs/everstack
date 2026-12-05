@@ -75,6 +75,13 @@ export declare type ResponseInput = Message<"everstack.gateway.v1.ResponseInput"
    * @generated from field: string arguments = 8;
    */
   arguments: string;
+
+  /**
+   * Provider metadata to replay with this function call (for example a Google thought signature).
+   *
+   * @generated from field: google.protobuf.Struct extra_content = 9;
+   */
+  extraContent?: JsonObject;
 };
 
 /**
@@ -140,6 +147,13 @@ export declare type ResponseInputJson = {
    * @generated from field: string arguments = 8;
    */
   arguments?: string;
+
+  /**
+   * Provider metadata to replay with this function call (for example a Google thought signature).
+   *
+   * @generated from field: google.protobuf.Struct extra_content = 9;
+   */
+  extraContent?: StructJson;
 };
 
 /**
@@ -1284,6 +1298,13 @@ export declare type ResponseOutputItem = Message<"everstack.gateway.v1.ResponseO
    * @generated from field: everstack.gateway.v1.FileSearchResults file_search_results = 11;
    */
   fileSearchResults?: FileSearchResults;
+
+  /**
+   * Provider metadata to replay with this function call (for example a Google thought signature).
+   *
+   * @generated from field: google.protobuf.Struct extra_content = 12;
+   */
+  extraContent?: JsonObject;
 };
 
 /**
@@ -1362,6 +1383,13 @@ export declare type ResponseOutputItemJson = {
    * @generated from field: everstack.gateway.v1.FileSearchResults file_search_results = 11;
    */
   fileSearchResults?: FileSearchResultsJson;
+
+  /**
+   * Provider metadata to replay with this function call (for example a Google thought signature).
+   *
+   * @generated from field: google.protobuf.Struct extra_content = 12;
+   */
+  extraContent?: StructJson;
 };
 
 /**

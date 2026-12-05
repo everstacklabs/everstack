@@ -1,3 +1,8 @@
+# Verified 2026-12-02.
+# Source: AWS Price List API, AmazonBedrockFoundationModels offer (published 2026-12-01),
+#   model "Claude Haiku 5.5": global 0.10/0.50, regional 0.11/0.55 per 1M, long-context SKUs 5x.
+# Source: https://aws.amazon.com/bedrock/pricing/ (lists "Claude Haiku 5.5 - Long Context").
+# The 100,000-token threshold is from models.dev; AWS does not state it in the price list.
 name: "anthropic.claude-haiku-5-5"
 display_name: "Claude Haiku 5.5 (Bedrock)"
 family: "claude-haiku"
@@ -9,6 +14,11 @@ cost:
   output_per_1k: 0.00055
   cache_read_per_1k: 0.000011
   cache_write_per_1k: 0.0001375
+  long_context:
+    threshold_tokens: 100000
+    input_multiplier: 5
+    cache_multiplier: 5
+    output_multiplier: 5
 
 limits:
   max_tokens: 1000000
@@ -25,7 +35,7 @@ modalities:
   output: ["text"]
 
 knowledge_cutoff: "2026-06"
-notes: "Fast Claude model for responsive assistance, classification, and lightweight agents"
+notes: "Fast Claude model for responsive assistance, classification, and lightweight agents. Prompts over 100,000 tokens (counting cache reads and writes) bill the whole request at 5x every rate."
 unsupported_parameters:
   - "temperature"
   - "top_p"

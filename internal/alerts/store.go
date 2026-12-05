@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/lib/pq"
@@ -60,6 +61,14 @@ type AlertEventRecord struct {
 	NotificationCount int32          `db:"notification_count"`
 	CreatedAt         time.Time      `db:"created_at"`
 	UpdatedAt         time.Time      `db:"updated_at"`
+	// Subject is what the event is about within its rule: "" for a metric
+	// rule (one active event per rule), or an episode key for event-driven
+	// rules (see IssueSubject and EvalRunSubject). At most one active event
+	// per rule and subject, and one event ever per keyed subject.
+	Subject string `db:"subject"`
+	// DeliveryAttempts counts notification attempts for an issue alert
+	// event (the first send and the loop's retries).
+	DeliveryAttempts int32 `db:"delivery_attempts"`
 }
 
 // AlertRuleWithTargets is the rule record plus its linked target IDs.
@@ -85,17 +94,26 @@ type AlertsSummary struct {
 
 // ─── Store Interface ─────────────────────────────────────────────────
 
+// ErrForeignTarget means a rule was linked to a target that does not exist
+// in the rule's tenant.
+var ErrForeignTarget = errors.New("alerts: notification target not found in this workspace")
+
 type AlertStore interface {
 	// AlertRule CRUD
-	CreateAlertRule(ctx context.Context, rule *AlertRuleRecord) error
+	CreateAlertRule(ctx context.Context, rule *AlertRuleRecord, targetIDs ...string) error
 	GetAlertRule(ctx context.Context, id, tenantID string) (*AlertRuleRecord, error)
-	UpdateAlertRule(ctx context.Context, rule *AlertRuleRecord) error
+	UpdateAlertRule(ctx context.Context, rule *AlertRuleRecord, targetIDs ...string) error
 	DeleteAlertRule(ctx context.Context, id, tenantID string) error
 	ListAlertRules(ctx context.Context, tenantID string, category *string, enabled *bool, limit, offset int32) ([]*AlertRuleRecord, int32, error)
 	GetAlertRuleByBuiltinKey(ctx context.Context, tenantID, builtinKey string) (*AlertRuleRecord, error)
+	// CreateBuiltinRuleIfMissing inserts a built-in rule unless the tenant
+	// already has one with its builtin key; concurrent calls insert once.
+	CreateBuiltinRuleIfMissing(ctx context.Context, rule *AlertRuleRecord) (created bool, err error)
+	// ListEnabledRulesByMetricPrefix lists a tenant's enabled, unmuted rules
+	// whose metric starts with prefix.
+	ListEnabledRulesByMetricPrefix(ctx context.Context, tenantID, prefix string) ([]*AlertRuleRecord, error)
 
 	// Rule-Target associations
-	SetRuleTargets(ctx context.Context, ruleID string, targetIDs []string) error
 	GetRuleTargetIDs(ctx context.Context, ruleID string) ([]string, error)
 
 	// NotificationTarget CRUD
@@ -107,9 +125,32 @@ type AlertStore interface {
 
 	// AlertEvent operations
 	CreateAlertEvent(ctx context.Context, event *AlertEventRecord) error
+	// ClaimAlertEvent inserts the event unless the rule already has an
+	// active event for its subject, or the keyed subject was ever claimed.
+	// Only the caller whose insert won (claimed true) notifies.
+	ClaimAlertEvent(ctx context.Context, event *AlertEventRecord) (claimed bool, err error)
+	// GetActiveEventForRule returns a metric rule's active event (subject
+	// ""). Event-driven subjects are never returned.
 	GetActiveEventForRule(ctx context.Context, ruleID string) (*AlertEventRecord, error)
 	UpdateAlertEvent(ctx context.Context, event *AlertEventRecord) error
+	// AcknowledgeEvent and ResolveEvent change a tenant's event only from a
+	// state that allows it; false means it was not changed.
+	AcknowledgeEvent(ctx context.Context, id, tenantID, by string) (bool, error)
+	ResolveEvent(ctx context.Context, id, tenantID string) (bool, error)
+	// RetryDeliverySoon lets a metric event whose notification reached no
+	// target be retried after retryAfter rather than the renotify interval.
+	RetryDeliverySoon(ctx context.Context, eventID string, interval, retryAfter time.Duration) error
+	// ClaimRenotify stamps last_notified_at on a firing event when the last
+	// notification is at least interval old; only the winner renotifies.
+	ClaimRenotify(ctx context.Context, eventID string, interval time.Duration) (claimed bool, err error)
+	// ResolveActiveEvent resolves a metric rule's active event (subject "");
+	// only the caller that resolved it sends the resolution.
+	ResolveActiveEvent(ctx context.Context, eventID string) (resolved bool, err error)
+	// RecordDelivery adds delivered notifications to an event.
+	RecordDelivery(ctx context.Context, eventID string, delivered int, metricValue float64) error
 	ListAlertEvents(ctx context.Context, tenantID string, ruleID *string, status *string, limit, offset int32) ([]*AlertEventWithRule, int32, error)
+	// GetAlertEvent returns one of a tenant's events, or nil.
+	GetAlertEvent(ctx context.Context, id, tenantID string) (*AlertEventWithRule, error)
 
 	// Targets for a rule (for notifier)
 	GetTargetsForRule(ctx context.Context, ruleID string) ([]*NotificationTargetRecord, error)

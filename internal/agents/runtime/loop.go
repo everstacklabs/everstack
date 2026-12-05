@@ -41,6 +41,60 @@ type syntheticToolExecutor interface {
 	ExecuteSyntheticTool(ctx context.Context, name string, argsJSON string) (string, error)
 }
 
+func approvalDecisionDeniesAny(decision ApprovalDecision, gated []gw.ToolCall) bool {
+	if decision.Automatic {
+		for _, tc := range gated {
+			if IsBuiltinApprovalTool(tc.Function.Name) {
+				return true
+			}
+		}
+	}
+	if len(decision.Decisions) == 0 {
+		return false
+	}
+	perToolByID := make(map[string]PerToolDecision, len(decision.Decisions))
+	for _, perTool := range decision.Decisions {
+		perToolByID[perTool.ToolCallID] = perTool
+	}
+	for _, tc := range gated {
+		perTool, covered := perToolByID[tc.ID]
+		if covered && perTool.Action != "approve" {
+			return true
+		}
+		if !covered && IsBuiltinApprovalTool(tc.Function.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendDeniedToolBatch(
+	messages []gw.Message,
+	assistant gw.Message,
+	allCalls []gw.ToolCall,
+	gatedCalls []gw.ToolCall,
+	denialText string,
+) []gw.Message {
+	gatedIDs := make(map[string]struct{}, len(gatedCalls))
+	for _, tc := range gatedCalls {
+		gatedIDs[tc.ID] = struct{}{}
+	}
+
+	messages = append(messages, assistant)
+	for _, tc := range allCalls {
+		result := "Not executed because another tool call in the same batch was denied."
+		if _, gated := gatedIDs[tc.ID]; gated {
+			result = denialText
+		}
+		messages = append(messages, gw.Message{
+			Role:       gw.RoleTool,
+			ToolCallID: tc.ID,
+			Content:    []gw.ContentPart{{Type: "text", Text: strPtr(result)}},
+		})
+	}
+	return messages
+}
+
 func executeTracedSyntheticTool(
 	ctx context.Context,
 	interceptor syntheticToolExecutor,
@@ -132,9 +186,10 @@ type LoopInput struct {
 	SteerCh            <-chan SteerMessage // For message injection between iterations
 
 	// HITL approval gate (nil = disabled)
-	HITLConfig *HITLConfig
-	ApprovalCh chan<- ApprovalRequest  // loop sends requests to SessionManager
-	DecisionCh <-chan ApprovalDecision // loop receives decisions from SessionManager
+	HITLConfig      *HITLConfig
+	ApprovalCh      chan<- ApprovalRequest  // loop sends requests to SessionManager
+	DecisionCh      <-chan ApprovalDecision // loop receives decisions from SessionManager
+	ApprovalTimeout func(reviewID string)   // synchronously expires a timed-out review
 
 	// Model fallback configuration (nil = disabled)
 	FallbackConfig *FallbackConfig
@@ -1167,134 +1222,206 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		// ================================================================
 		// HITL Approval Gate: check if any tool calls need human approval
 		// ================================================================
-		if input.HITLConfig != nil && input.ApprovalCh != nil && input.DecisionCh != nil {
-			// Convert toolloop.ToolCallMessage to gw.ToolCall for the approval filter.
-			gwToolCalls := make([]gw.ToolCall, len(toolCalls))
-			for i, tc := range toolCalls {
-				gwToolCalls[i] = gw.ToolCall{
-					ID:   tc.ID,
-					Type: tc.Type,
-					Function: gw.ToolCallFunction{
-						Name:      tc.Function.Name,
-						Arguments: tc.Function.Arguments,
-					},
+		gwToolCalls := make([]gw.ToolCall, len(toolCalls))
+		hasBuiltinApprovalTool := false
+		for i, tc := range toolCalls {
+			gwToolCalls[i] = gw.ToolCall{
+				ID:   tc.ID,
+				Type: tc.Type,
+				Function: gw.ToolCallFunction{
+					Name:      tc.Function.Name,
+					Arguments: tc.Function.Arguments,
+				},
+			}
+			if IsBuiltinApprovalTool(tc.Function.Name) {
+				hasBuiltinApprovalTool = true
+			}
+		}
+		needsApproval := FilterToolCallsNeedingApproval(gwToolCalls, input.HITLConfig)
+		if len(needsApproval) > 0 {
+			if input.HITLConfig == nil || input.ApprovalCh == nil || input.DecisionCh == nil {
+				state.Messages = appendDeniedToolBatch(
+					state.Messages,
+					resp.Choices[0].Message,
+					gwToolCalls,
+					needsApproval,
+					"Tool call denied: this action needs human approval and no approver is available in this session.",
+				)
+				continue
+			}
+
+			reviewID := uuid.New().String()
+			approvalTimeout := time.Duration(input.HITLConfig.TimeoutSeconds) * time.Second
+			if approvalTimeout <= 0 {
+				approvalTimeout = 10 * time.Minute
+			}
+			expiresAt := time.Now().Add(approvalTimeout)
+
+			// A prior review must never satisfy this wait. Drain decisions that
+			// were buffered before the new review was requested.
+			decisionChannelClosed := false
+		drainDecisions:
+			for {
+				select {
+				case stale, ok := <-input.DecisionCh:
+					if !ok {
+						decisionChannelClosed = true
+						break drainDecisions
+					}
+					logger.WithFields("review_id", reviewID, "stale_review_id", stale.ReviewID).
+						Debug("approval: drained stale decision before new review")
+				default:
+					break drainDecisions
 				}
 			}
-			needsApproval := FilterToolCallsNeedingApproval(gwToolCalls, input.HITLConfig)
-			if len(needsApproval) > 0 {
-				reviewID := uuid.New().String()
-				approvalTimeout := time.Duration(input.HITLConfig.TimeoutSeconds) * time.Second
-				expiresAt := time.Now().Add(approvalTimeout)
+			if decisionChannelClosed {
+				state.Messages = appendDeniedToolBatch(
+					state.Messages,
+					resp.Choices[0].Message,
+					gwToolCalls,
+					needsApproval,
+					"Tool call denied: this action needs human approval and no approver is available in this session.",
+				)
+				continue
+			}
 
-				// Emit approval.requested event (reaches client via stream)
-				l.emitter.Emit(Event{
-					Type:       EventApprovalRequested,
-					SessionID:  input.SessionID,
-					TurnNumber: state.TurnNumber,
-					Timestamp:  time.Now(),
-					ReviewID:   reviewID,
-					Data: map[string]interface{}{
-						"tool_calls":      needsApproval,
-						"timeout_seconds": input.HITLConfig.TimeoutSeconds,
-						"default_action":  input.HITLConfig.DefaultAction,
-					},
-				})
+			l.emitter.Emit(Event{
+				Type:       EventApprovalRequested,
+				SessionID:  input.SessionID,
+				TurnNumber: state.TurnNumber,
+				Timestamp:  time.Now(),
+				ReviewID:   reviewID,
+				Data: map[string]interface{}{
+					"tool_calls":      needsApproval,
+					"timeout_seconds": input.HITLConfig.TimeoutSeconds,
+					"default_action":  input.HITLConfig.DefaultAction,
+				},
+			})
 
-				// Send to SessionManager for DB persistence (blocking, cancellable)
+			select {
+			case input.ApprovalCh <- ApprovalRequest{
+				ReviewID:   reviewID,
+				SessionID:  input.SessionID,
+				TenantID:   input.TenantID,
+				AgentID:    input.AgentID,
+				TurnNumber: state.TurnNumber,
+				Iteration:  state.IterationCount,
+				ToolCalls:  needsApproval,
+				Config:     input.HITLConfig,
+				ExpiresAt:  expiresAt,
+			}:
+			case <-turnCtx.Done():
+				state.FinishReason = finishReasonFromContext(turnCtx)
+				state.Done = true
+				return state, nil
+			}
+
+			approvalTimer := time.NewTimer(approvalTimeout)
+			heartbeatTicker := time.NewTicker(15 * time.Second)
+			var decision ApprovalDecision
+		waitLoop:
+			for {
 				select {
-				case input.ApprovalCh <- ApprovalRequest{
-					ReviewID:   reviewID,
-					SessionID:  input.SessionID,
-					TenantID:   input.TenantID,
-					AgentID:    input.AgentID,
-					TurnNumber: state.TurnNumber,
-					Iteration:  state.IterationCount,
-					ToolCalls:  needsApproval,
-					Config:     input.HITLConfig,
-					ExpiresAt:  expiresAt,
-				}:
 				case <-turnCtx.Done():
+					approvalTimer.Stop()
+					heartbeatTicker.Stop()
+					l.emitter.Emit(Event{
+						Type:       EventApprovalCancelled,
+						SessionID:  input.SessionID,
+						TurnNumber: state.TurnNumber,
+						Timestamp:  time.Now(),
+						ReviewID:   reviewID,
+						Reason:     "context_cancelled",
+					})
 					state.FinishReason = finishReasonFromContext(turnCtx)
 					state.Done = true
 					return state, nil
-				}
-
-				// Block waiting for human decision, timeout, or cancellation
-				approvalTimer := time.NewTimer(approvalTimeout)
-				heartbeatTicker := time.NewTicker(15 * time.Second)
-				var decision ApprovalDecision
-			waitLoop:
-				for {
-					select {
-					case <-turnCtx.Done():
-						approvalTimer.Stop()
-						heartbeatTicker.Stop()
-						l.emitter.Emit(Event{
-							Type:       EventApprovalCancelled,
-							SessionID:  input.SessionID,
-							TurnNumber: state.TurnNumber,
-							Timestamp:  time.Now(),
-							ReviewID:   reviewID,
-							Reason:     "context_cancelled",
-						})
-						state.FinishReason = finishReasonFromContext(turnCtx)
-						state.Done = true
-						return state, nil
-					case decision = <-input.DecisionCh:
-						break waitLoop
-					case <-approvalTimer.C:
+				case candidate, ok := <-input.DecisionCh:
+					if !ok {
 						decision = ApprovalDecision{
-							ReviewID: reviewID,
-							Action:   input.HITLConfig.DefaultAction,
-							Reason:   "approval_timeout",
+							ReviewID:  reviewID,
+							Action:    "deny",
+							Reason:    "approval_channel_closed",
+							Automatic: true,
 						}
 						break waitLoop
-					case <-heartbeatTicker.C:
-						l.emitter.Emit(Event{
-							Type:       EventApprovalHeartbeat,
-							SessionID:  input.SessionID,
-							TurnNumber: state.TurnNumber,
-							Timestamp:  time.Now(),
-							ReviewID:   reviewID,
-						})
+					}
+					if candidate.ReviewID != "" && candidate.ReviewID != reviewID {
+						logger.WithFields("review_id", reviewID, "stale_review_id", candidate.ReviewID).
+							Debug("approval: ignored decision for another review")
+						continue
+					}
+					decision = candidate
+					break waitLoop
+				case <-approvalTimer.C:
+					if input.ApprovalTimeout != nil {
+						input.ApprovalTimeout(reviewID)
+					}
+					timeoutAction := input.HITLConfig.DefaultAction
+					if hasBuiltinApprovalTool {
+						timeoutAction = "deny"
+					}
+					decision = ApprovalDecision{
+						ReviewID:  reviewID,
+						Action:    timeoutAction,
+						Reason:    "approval_timeout",
+						Automatic: true,
+					}
+					break waitLoop
+				case <-heartbeatTicker.C:
+					l.emitter.Emit(Event{
+						Type:       EventApprovalHeartbeat,
+						SessionID:  input.SessionID,
+						TurnNumber: state.TurnNumber,
+						Timestamp:  time.Now(),
+						ReviewID:   reviewID,
+					})
+				}
+			}
+			if !approvalTimer.Stop() {
+				select {
+				case <-approvalTimer.C:
+				default:
+				}
+			}
+			heartbeatTicker.Stop()
+
+			if decision.Action != "approve" || approvalDecisionDeniesAny(decision, needsApproval) {
+				if decision.Action != "deny" {
+					decision.Action = "deny"
+					if decision.Reason == "" {
+						decision.Reason = "invalid_approval_decision"
 					}
 				}
-				approvalTimer.Stop()
-				heartbeatTicker.Stop()
+			}
 
-				// Emit approval.resolved event
-				l.emitter.Emit(Event{
-					Type:       EventApprovalResolved,
-					SessionID:  input.SessionID,
-					TurnNumber: state.TurnNumber,
-					Timestamp:  time.Now(),
-					ReviewID:   reviewID,
-					Reason:     decision.Action,
-					Data: map[string]interface{}{
-						"action":      decision.Action,
-						"reason":      decision.Reason,
-						"resolved_by": decision.ResolvedBy,
-					},
-				})
+			l.emitter.Emit(Event{
+				Type:       EventApprovalResolved,
+				SessionID:  input.SessionID,
+				TurnNumber: state.TurnNumber,
+				Timestamp:  time.Now(),
+				ReviewID:   reviewID,
+				Reason:     decision.Action,
+				Data: map[string]interface{}{
+					"action":      decision.Action,
+					"reason":      decision.Reason,
+					"resolved_by": decision.ResolvedBy,
+				},
+			})
 
-				if decision.Action == "deny" {
-					// Append the assistant message with tool_calls so the LLM sees them
-					state.Messages = append(state.Messages, resp.Choices[0].Message)
-					// Append synthetic denial tool results
-					for _, tc := range needsApproval {
-						denialText := "Tool call denied by human reviewer."
-						if decision.Reason != "" {
-							denialText += " Reason: " + decision.Reason
-						}
-						state.Messages = append(state.Messages, gw.Message{
-							Role:       gw.RoleTool,
-							ToolCallID: tc.ID,
-							Content:    []gw.ContentPart{{Type: "text", Text: strPtr(denialText)}},
-						})
-					}
-					continue // skip tool execution, LLM sees denial
+			if decision.Action == "deny" {
+				denialText := "Tool call denied by human reviewer."
+				if decision.Reason != "" {
+					denialText += " Reason: " + decision.Reason
 				}
-				// approved: fall through to existing tool execution
+				state.Messages = appendDeniedToolBatch(
+					state.Messages,
+					resp.Choices[0].Message,
+					gwToolCalls,
+					needsApproval,
+					denialText,
+				)
+				continue
 			}
 		}
 

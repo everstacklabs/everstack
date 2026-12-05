@@ -398,9 +398,14 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 				var toolCalls []gw.ToolCall
 				for _, tc := range ch.Delta.ToolCalls {
+					// The index correlates argument fragments of one call;
+					// without it the shared assembler treats every fragment
+					// as a separate complete call.
+					index := tc.Index
 					toolCalls = append(toolCalls, gw.ToolCall{
-						ID:   tc.ID,
-						Type: tc.Type,
+						Index: &index,
+						ID:    tc.ID,
+						Type:  tc.Type,
 						Function: gw.ToolCallFunction{
 							Name:      tc.Function.Name,
 							Arguments: tc.Function.Arguments,

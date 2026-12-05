@@ -4,6 +4,13 @@ import { useTraceSessions } from '@/hooks/observability/use-sessions'
 import { Iconify, ui } from '@everstack/ui'
 import { Loader } from '@everstack/ui/components'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import {
+    IDENTITY_LIST_MEMORY_KEYS,
+    IdentityListToolbar,
+    identityListSearchSchema,
+    type IdentityListSearch,
+} from '@/components/observability/identity-list-toolbar'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const { Badge } = ui
 
@@ -11,6 +18,8 @@ type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () =
 
 export const Route = createFileRoute('/observability/sessions')({
     component: SessionsPage,
+    validateSearch: identityListSearchSchema,
+    beforeLoad: restorePageMemory('sessions', IDENTITY_LIST_MEMORY_KEYS, (s) => identityListSearchSchema.safeParse(s).success),
 })
 
 function tsToDate(ts: ProtoTimestamp | undefined): Date | null {
@@ -29,9 +38,13 @@ function formatDuration(ns: number): string {
 
 function SessionsPage() {
     const navigate = useNavigate()
-    const { data, isLoading } = useTraceSessions()
-
-    const sessions = data?.sessions ?? []
+    const search = Route.useSearch()
+    const navigateHere = Route.useNavigate()
+    useRememberPage('sessions', search, IDENTITY_LIST_MEMORY_KEYS)
+    const { sessions, totalCount, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage, refetch, dataUpdatedAt, isFetching } =
+        useTraceSessions(50, { search: search.q, range: search.range, from: search.from, to: search.to })
+    const update = (patch: Partial<IdentityListSearch>) =>
+        navigateHere({ search: (prev) => ({ ...prev, ...patch }), replace: true })
 
     const columns: ColumnConfig<any>[] = useMemo(() => [
         {
@@ -152,6 +165,17 @@ function SessionsPage() {
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
+            <IdentityListToolbar
+                search={search}
+                onChange={update}
+                count={isLoading ? undefined : `${sessions.length.toLocaleString()} of ${totalCount.toLocaleString()} sessions`}
+                searchLabel="Search sessions"
+                searchPlaceholder="Search session IDs"
+                canSearch={totalCount > 0}
+                updatedAt={dataUpdatedAt || undefined}
+                isFetching={isFetching && !isLoading && !isFetchingNextPage}
+                onRefresh={() => void refetch()}
+            />
             {isLoading ? (
                 <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                     <Loader loaderText="Loading sessions..." />
@@ -164,13 +188,20 @@ function SessionsPage() {
                             <Iconify.Icon icon="lucide:user-plus" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sessions found</h3>
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
+                        {search.q ? 'No sessions match' : 'No sessions found'}
+                    </h3>
                     <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                        Sessions are created automatically when traces include a session_id. Start sending traces with session IDs to see them here.
+                        {search.q
+                            ? 'No session ID in this window contains your search.'
+                            : 'Sessions are created automatically when traces include a session_id. Start sending traces with session IDs to see them here, or widen the window.'}
                     </p>
                 </div>
             ) : (
                 <ResponsiveTable
+                    enableVirtualization
+                    onScrollNearEnd={hasNextPage && !isFetchingNextPage ? () => { void fetchNextPage() } : undefined}
+                    isLoadingMore={isFetchingNextPage}
                     columns={columns}
                     data={sessions}
                     enableResizing={true}

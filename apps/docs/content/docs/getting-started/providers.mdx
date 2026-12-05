@@ -22,7 +22,7 @@ Everstack ships with a built-in **model catalog** containing 22 LLM providers an
     OpenAI models hosted on Azure with deployment-based routing and Azure AD auth.
   </Card>
   <Card title="AWS Bedrock" href="https://aws.amazon.com/bedrock" icon={<BedrockIcon />}>
-    Claude, Titan, Llama, and more via AWS Bedrock. Uses AWS SigV4 authentication.
+    Claude, Titan, Llama, and more via AWS Bedrock. Supports AWS SigV4 and Bedrock API keys.
   </Card>
   <Card title="Vertex AI" href="https://cloud.google.com/vertex-ai" icon={<VertexAIIcon />}>
     Google Cloud-hosted models with OAuth2 authentication and project-based routing.
@@ -160,7 +160,7 @@ Some providers require additional configuration beyond an API key:
 
   </Tab>
   <Tab value="AWS Bedrock">
-    AWS Bedrock uses SigV4 authentication instead of API keys. Configure your AWS credentials:
+    Bedrock accepts a Bedrock API key or IAM credentials. Choose a region where your model is enabled.
 
     ```yaml
     - provider: aws-bedrock
@@ -169,11 +169,11 @@ Some providers require additional configuration beyond an API key:
         - anthropic.claude-sonnet-5
     ```
 
-    Set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_REGION` environment variables.
+    In the organization's provider key settings, enter a Bedrock API key as its raw value, or enter an IAM credential as JSON with `access_key_id`, `secret_access_key`, and an optional `session_token`. To assume a role, add its `role_arn` and, if required by its trust policy, an `external_id`. The gateway refreshes that role session using the selected source credential. Replace source credentials or Bedrock API keys before they expire. Each organization uses its own selected key. Self-hosted deployments can also use the AWS SDK credential chain when no provider key is configured. Set `AWS_REGION` when using the region placeholder above.
 
   </Tab>
   <Tab value="Vertex AI">
-    Vertex AI uses OAuth2 authentication with Google Cloud project-based routing:
+    Vertex AI uses OAuth2. Configure a concrete project and location that has access to the model. The gateway supports Gemini, Claude, Meta Llama, and Mistral publisher endpoints.
 
     ```yaml
     - provider: vertex-ai
@@ -182,7 +182,9 @@ Some providers require additional configuration beyond an API key:
         - gemini-2.0-flash
     ```
 
-    Authenticate via `GOOGLE_APPLICATION_CREDENTIALS` or workload identity.
+    For a managed gateway, supply a service account key or access token in the organization’s provider settings. Self-hosted gateways can also use Google application default credentials.
+
+    When your client replays a Gemini tool call, send back the complete tool call, including `extra_content.google.thought_signature` when present. With the Responses API, a stored `previous_response_id` carries this history for you.
 
   </Tab>
   <Tab value="Ollama">
@@ -313,7 +315,7 @@ Each provider supports a different set of capabilities. Here's a summary:
 | Fireworks AI | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | DeepSeek | ✓ | — | — | ✓ | ✓ | — |
 | Mistral | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| Cohere | ✓ | ✓ | — | ✓ | ✓ | ✓ |
+| Cohere | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | xAI | ✓ | — | ✓ | ✓ | ✓ | — |
 | Perplexity | ✓ | — | — | — | ✓ | — |
 | Cerebras | ✓ | — | — | ✓ | ✓ | — |

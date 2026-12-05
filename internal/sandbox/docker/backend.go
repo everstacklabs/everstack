@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +27,6 @@ import (
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
-	isolationdocker "github.com/everstacklabs/everstack/internal/functions/isolation/docker"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/egress"
@@ -45,6 +45,8 @@ type DockerBackend struct {
 	proxyMu     sync.Mutex
 	portProxies map[string]map[int]*portProxy // sandbox ID → port → proxy
 	egress      egress.Controller             // optional egress sidecar controller
+	stop        func(context.Context, string, container.StopOptions) error
+	remove      func(context.Context, string, container.RemoveOptions) error
 }
 
 // DockerConfig holds configuration for the Docker sandbox backend.
@@ -66,16 +68,30 @@ func DefaultDockerConfig() DockerConfig {
 	}
 }
 
+// CommonSocketPaths returns common Docker socket paths for the current OS.
+func CommonSocketPaths() []string {
+	paths := []string{"/var/run/docker.sock", "/run/docker.sock"}
+	if runtime.GOOS == "darwin" {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			paths = append(paths,
+				filepath.Join(home, ".docker", "run", "docker.sock"),
+				filepath.Join(home, ".orbstack", "run", "docker.sock"),
+				filepath.Join(home, ".colima", "default", "docker.sock"),
+			)
+		}
+	}
+	return paths
+}
+
 // New creates a new Docker sandbox backend.
-// Reuses Docker socket detection from the existing isolation package.
 func New(cfg DockerConfig) (*DockerBackend, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	host := cfg.Host
 	if host == "" {
-		// Auto-detect Docker socket using the shared utility from isolation/docker
-		paths := isolationdocker.CommonSocketPaths()
+		paths := CommonSocketPaths()
 		for _, p := range paths {
 			socketHost := "unix://" + p
 			opts := []client.Opt{
@@ -223,6 +239,22 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		workDir, repoSymlink,
 	)
 
+	labels := map[string]string{
+		b.config.LabelPrefix + ".id":             id,
+		b.config.LabelPrefix + ".tenant_id":      config.TenantID,
+		b.config.LabelPrefix + ".expires_at":     expiresAt.Format(time.RFC3339),
+		b.config.LabelPrefix + ".last_used_at":   now.Format(time.RFC3339),
+		b.config.LabelPrefix + ".idle_retention": fmt.Sprintf("%d", config.TimeoutSeconds),
+		b.config.LabelPrefix + ".persistent":     fmt.Sprintf("%t", config.AgentID != ""),
+		b.config.LabelPrefix + ".agent_id":       config.AgentID,
+	}
+	if sandbox.IsFunctionEnvironmentID(id) {
+		labels[b.config.LabelPrefix+".function_environment"] = "true"
+	} else {
+		labels[b.config.LabelPrefix+".session_id"] = config.SessionID
+		labels[b.config.LabelPrefix+".name"] = config.Name
+	}
+
 	containerConfig := &container.Config{
 		Image:      imageName,
 		Cmd:        []string{"sh", "-c", initCmd}, // Create dirs then keep alive
@@ -230,18 +262,8 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		Env:        envSlice,
 		// Run as UID/GID 1000 to match tmpfs ownership. Without CAP_DAC_OVERRIDE
 		// (dropped below), root cannot write to UID 1000-owned tmpfs mounts.
-		User: "1000:1000",
-		Labels: map[string]string{
-			b.config.LabelPrefix + ".id":             id,
-			b.config.LabelPrefix + ".session_id":     config.SessionID,
-			b.config.LabelPrefix + ".tenant_id":      config.TenantID,
-			b.config.LabelPrefix + ".name":           config.Name,
-			b.config.LabelPrefix + ".expires_at":     expiresAt.Format(time.RFC3339),
-			b.config.LabelPrefix + ".last_used_at":   now.Format(time.RFC3339),
-			b.config.LabelPrefix + ".idle_retention": fmt.Sprintf("%d", config.TimeoutSeconds),
-			b.config.LabelPrefix + ".persistent":     fmt.Sprintf("%t", config.AgentID != ""),
-			b.config.LabelPrefix + ".agent_id":       config.AgentID,
-		},
+		User:   "1000:1000",
+		Labels: labels,
 	}
 
 	networkMode := "none"
@@ -347,7 +369,7 @@ func (b *DockerBackend) startEgressControl(ctx context.Context, id string, confi
 		return nil
 	}
 	if b.egress == nil {
-		return fmt.Errorf("docker whitelist egress controller not configured")
+		return sandbox.ErrAllowlistedNetworkUnavailable
 	}
 	if err := b.egress.Start(ctx, id, egress.EgressConfig{
 		Mode:         egress.EgressWhitelist,
@@ -709,18 +731,34 @@ func (b *DockerBackend) Destroy(ctx context.Context, id string) error {
 	}
 	b.logsMu.Unlock()
 
-	timeout := 5
-	if err := b.client.ContainerStop(ctx, id, container.StopOptions{Timeout: &timeout}); err != nil {
-		logger.WithFields("sandbox_id", id, "error", err.Error()).
-			Debug("docker_sandbox: stop failed, forcing remove")
+	if !sandbox.IsFunctionEnvironmentID(id) {
+		timeout := 5
+		if err := b.stopContainer(ctx, id, container.StopOptions{Timeout: &timeout}); err != nil {
+			logger.WithFields("sandbox_id", id, "error", err.Error()).
+				Debug("docker_sandbox: stop failed, forcing remove")
+		}
 	}
 
-	if err := b.client.ContainerRemove(ctx, id, container.RemoveOptions{Force: true}); err != nil {
+	if err := b.removeContainer(ctx, id, container.RemoveOptions{Force: true}); err != nil {
 		return fmt.Errorf("failed to remove container: %w", err)
 	}
 
 	logger.WithFields("sandbox_id", id).Debug("docker_sandbox: container destroyed")
 	return nil
+}
+
+func (b *DockerBackend) stopContainer(ctx context.Context, id string, options container.StopOptions) error {
+	if b.stop != nil {
+		return b.stop(ctx, id, options)
+	}
+	return b.client.ContainerStop(ctx, id, options)
+}
+
+func (b *DockerBackend) removeContainer(ctx context.Context, id string, options container.RemoveOptions) error {
+	if b.remove != nil {
+		return b.remove(ctx, id, options)
+	}
+	return b.client.ContainerRemove(ctx, id, options)
 }
 
 // Status returns the current state of a sandbox container.

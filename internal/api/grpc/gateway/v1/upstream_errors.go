@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -38,8 +39,9 @@ func providerErrorToConnect(err error) error {
 	if !ok {
 		return err
 	}
+	var rejectedKey mferrors.Unauthenticated
 	switch s := upstream.StatusCode; {
-	case s == http.StatusUnauthorized || s == http.StatusForbidden:
+	case s == http.StatusUnauthorized || s == http.StatusForbidden || errors.As(err, &rejectedKey):
 		return connect.NewError(connect.CodeFailedPrecondition,
 			fmt.Errorf("the upstream provider (%s) rejected the configured API key: %w", upstream.Provider, err))
 	case s == http.StatusNotFound:

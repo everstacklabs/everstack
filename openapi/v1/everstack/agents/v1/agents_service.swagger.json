@@ -2371,7 +2371,6 @@
     },
     "/v1/sandbox": {
       "post": {
-        "summary": "Sandbox Management",
         "operationId": "AgentsService_CreateSandbox",
         "responses": {
           "200": {
@@ -2397,6 +2396,178 @@
             }
           }
         ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox-recovery/checkpoints": {
+      "get": {
+        "operationId": "AgentsService_ListSandboxCheckpoints",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListSandboxCheckpointsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sandboxId",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox-recovery/checkpoints/{checkpointId}": {
+      "delete": {
+        "operationId": "AgentsService_DeleteSandboxCheckpoint",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1DeleteSandboxCheckpointResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "checkpointId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox-recovery/checkpoints/{checkpointId}/restore": {
+      "post": {
+        "operationId": "AgentsService_RestoreSandboxCheckpoint",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxRecoveryOperation"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "checkpointId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentsServiceRestoreSandboxCheckpointBody"
+            }
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox-recovery/estimate": {
+      "get": {
+        "operationId": "AgentsService_EstimateSandboxRecoveryCost",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1EstimateSandboxRecoveryCostResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox-recovery/operations/{operationId}": {
+      "get": {
+        "operationId": "AgentsService_GetSandboxRecoveryOperation",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxRecoveryOperation"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/catalog/machines": {
+      "get": {
+        "operationId": "AgentsService_ListSandboxMachines",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListSandboxMachinesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
         "tags": [
           "AgentsService"
         ]
@@ -3371,6 +3542,112 @@
         ]
       }
     },
+    "/v1/sandbox/{sandboxId}/backup-policy": {
+      "put": {
+        "operationId": "AgentsService_UpdateSandboxBackupPolicy",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxBackupSettings"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sandboxId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentsServiceUpdateSandboxBackupPolicyBody"
+            }
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/{sandboxId}/backup-settings": {
+      "get": {
+        "operationId": "AgentsService_GetSandboxBackupSettings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxBackupSettings"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sandboxId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/{sandboxId}/checkpoints": {
+      "post": {
+        "operationId": "AgentsService_CaptureSandboxCheckpoint",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxRecoveryOperation"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sandboxId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentsServiceCaptureSandboxCheckpointBody"
+            }
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
     "/v1/sandbox/{sandboxId}/events": {
       "get": {
         "summary": "Sandbox Events",
@@ -3471,6 +3748,45 @@
             "required": false,
             "type": "integer",
             "format": "int32"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/{sandboxId}/fork": {
+      "post": {
+        "summary": "Sandbox Management",
+        "operationId": "AgentsService_ForkSandbox",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ForkSandboxResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sandboxId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentsServiceForkSandboxBody"
+            }
           }
         ],
         "tags": [
@@ -4782,6 +5098,42 @@
           "AgentsService"
         ]
       }
+    },
+    "/v1/workflows/{workflowId}/triggers": {
+      "get": {
+        "operationId": "AgentsService_ListWorkflowTriggers",
+        "responses": {
+          "200": {
+            "description": "List triggers for a workflow",
+            "schema": {
+              "$ref": "#/definitions/v1ListWorkflowTriggersResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workflowId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "tenantId",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
     }
   },
   "definitions": {
@@ -4814,6 +5166,20 @@
           "type": "string"
         }
       }
+    },
+    "AgentsServiceCaptureSandboxCheckpointBody": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string"
+        },
+        "retentionSeconds": {
+          "type": "string",
+          "format": "int64",
+          "description": "Zero selects the experimental tier default."
+        }
+      },
+      "description": "Recovery points capture the full filesystem and cold boot fresh processes.\nThey are separate from the legacy image-template snapshot API."
     },
     "AgentsServiceCompleteSessionBody": {
       "type": "object",
@@ -5025,6 +5391,9 @@
         "maxConcurrent": {
           "type": "integer",
           "format": "int32"
+        },
+        "workflowId": {
+          "type": "string"
         }
       },
       "title": "Create Agent Trigger"
@@ -5145,6 +5514,25 @@
         }
       }
     },
+    "AgentsServiceForkSandboxBody": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "title": "omitted or filesystem; runtime currently unsupported"
+        },
+        "requireReflink": {
+          "type": "boolean"
+        }
+      },
+      "description": "Forks create new compute and retain all files on the root filesystem.\nRuntime forks remain unavailable until a runner passes qualification."
+    },
     "AgentsServiceGetSandboxPreviewUrlBody": {
       "type": "object",
       "properties": {
@@ -5236,6 +5624,17 @@
         }
       },
       "description": "ResizeSandboxRequest dynamically updates a sandbox's resource allocation (POR-83)."
+    },
+    "AgentsServiceRestoreSandboxCheckpointBody": {
+      "type": "object",
+      "properties": {
+        "idempotencyKey": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
     },
     "AgentsServiceReviveSandboxBody": {
       "type": "object",
@@ -5524,6 +5923,9 @@
         "maxConcurrent": {
           "type": "integer",
           "format": "int32"
+        },
+        "workflowId": {
+          "type": "string"
         }
       },
       "title": "Update Agent Trigger"
@@ -5606,6 +6008,14 @@
         }
       },
       "description": "UpdateSandboxAutoIntervalsRequest changes the Daytona-style\nauto-lifecycle intervals on a live sandbox. Only supplied fields\nchange (each is optional); values are minutes with the same\nsemantics as on CreateSandboxRequest."
+    },
+    "AgentsServiceUpdateSandboxBackupPolicyBody": {
+      "type": "object",
+      "properties": {
+        "policy": {
+          "$ref": "#/definitions/v1SandboxBackupPolicy"
+        }
+      }
     },
     "AgentsServiceUpdateTrooperBody": {
       "type": "object",
@@ -6647,6 +7057,9 @@
         },
         "eventFilter": {
           "type": "object"
+        },
+        "workflowId": {
+          "type": "string"
         }
       }
     },
@@ -7214,6 +7627,14 @@
           "type": "integer",
           "format": "int32",
           "description": "auto_delete_interval uses optional so 0 (ephemeral) is\ndistinguishable from absent (never)."
+        },
+        "machineClass": {
+          "type": "string",
+          "description": "Optional class from ListSandboxMachines. Omission uses the configured backend."
+        },
+        "requestId": {
+          "type": "string",
+          "description": "UUID for retrying a create on a reconciled gateway. Omit session_id when set."
         }
       }
     },
@@ -7507,6 +7928,9 @@
         }
       }
     },
+    "v1DeleteSandboxCheckpointResponse": {
+      "type": "object"
+    },
     "v1DeleteSandboxVolumeResponse": {
       "type": "object"
     },
@@ -7698,6 +8122,50 @@
         }
       }
     },
+    "v1EstimateSandboxRecoveryCostResponse": {
+      "type": "object",
+      "properties": {
+        "priceVersion": {
+          "type": "string"
+        },
+        "shadow": {
+          "type": "boolean"
+        },
+        "storageUsd": {
+          "type": "string"
+        },
+        "workUsd": {
+          "type": "string"
+        },
+        "totalUsd": {
+          "type": "string"
+        },
+        "chargeUsd": {
+          "type": "string",
+          "description": "Always zero during qualification."
+        },
+        "retainedByteSeconds": {
+          "type": "string"
+        },
+        "materializedBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "restoredBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "scannedBytes": {
+          "type": "string",
+          "format": "int64",
+          "description": "Internal cost evidence, never customer work charges."
+        },
+        "periodStart": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
     "v1ExportAgentToOpencodeResponse": {
       "type": "object",
       "properties": {
@@ -7717,6 +8185,20 @@
       "properties": {
         "mapping": {
           "$ref": "#/definitions/v1SandboxPortMapping"
+        }
+      }
+    },
+    "v1ForkSandboxResponse": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string"
+        },
+        "sandboxId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
         }
       }
     },
@@ -8312,6 +8794,18 @@
         }
       }
     },
+    "v1ListSandboxCheckpointsResponse": {
+      "type": "object",
+      "properties": {
+        "checkpoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxCheckpoint"
+          }
+        }
+      }
+    },
     "v1ListSandboxEventsResponse": {
       "type": "object",
       "properties": {
@@ -8357,6 +8851,19 @@
         "total": {
           "type": "integer",
           "format": "int32"
+        }
+      }
+    },
+    "v1ListSandboxMachinesResponse": {
+      "type": "object",
+      "properties": {
+        "machines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxMachineClass"
+          },
+          "description": "Supported classes on this gateway. This inventory does not reserve capacity."
         }
       }
     },
@@ -8509,6 +9016,18 @@
         "total": {
           "type": "integer",
           "format": "int32"
+        }
+      }
+    },
+    "v1ListWorkflowTriggersResponse": {
+      "type": "object",
+      "properties": {
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1AgentTrigger"
+          }
         }
       }
     },
@@ -8691,6 +9210,137 @@
           "format": "date-time"
         },
         "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "v1SandboxBackupPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "intervalSeconds": {
+          "type": "string",
+          "format": "int64",
+          "description": "Zero means manual captures only."
+        },
+        "retentionSeconds": {
+          "type": "string",
+          "format": "int64"
+        },
+        "maxRecoveryPoints": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "maxStoredBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "maxWorkBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "beforeRiskyAction": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      }
+    },
+    "v1SandboxBackupSettings": {
+      "type": "object",
+      "properties": {
+        "captureEnabled": {
+          "type": "boolean"
+        },
+        "filesystemForkEnabled": {
+          "type": "boolean"
+        },
+        "runtimeForkEnabled": {
+          "type": "boolean"
+        },
+        "shadowBilling": {
+          "type": "boolean"
+        },
+        "priceVersion": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/definitions/v1SandboxBackupPolicy"
+        },
+        "includedRetainedBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "includedWorkBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "maxRetentionSeconds": {
+          "type": "string",
+          "format": "int64"
+        },
+        "maxRecoveryPoints": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "capturesPerDay": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "maxConcurrentCaptures": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "minimumIntervalSeconds": {
+          "type": "string",
+          "format": "int64"
+        },
+        "lastPolicyError": {
+          "type": "string"
+        },
+        "monthlyScanBytes": {
+          "type": "string",
+          "format": "int64",
+          "description": "Internal budget, distinct from billable work."
+        },
+        "restoreEnabled": {
+          "type": "boolean",
+          "description": "Existing points remain restorable when new captures are disabled."
+        }
+      }
+    },
+    "v1SandboxCheckpoint": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sourceSandboxId": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "logicalBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "storedBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
           "type": "string",
           "format": "date-time"
         }
@@ -9045,6 +9695,53 @@
         }
       }
     },
+    "v1SandboxMachineClass": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "guestOs": {
+          "type": "string"
+        },
+        "sizes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxMachineSize"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "customSizes": {
+          "type": "boolean"
+        }
+      }
+    },
+    "v1SandboxMachineSize": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "cpuLimit": {
+          "type": "number",
+          "format": "double"
+        },
+        "memoryMb": {
+          "type": "string",
+          "format": "int64"
+        },
+        "diskMb": {
+          "type": "string",
+          "format": "int64"
+        }
+      }
+    },
     "v1SandboxMetricsBatchResponse": {
       "type": "object",
       "properties": {
@@ -9199,6 +9896,29 @@
         "createdAt": {
           "type": "string",
           "format": "date-time"
+        }
+      }
+    },
+    "v1SandboxRecoveryOperation": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "sandboxId": {
+          "type": "string"
+        },
+        "checkpointId": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "string"
         }
       }
     },

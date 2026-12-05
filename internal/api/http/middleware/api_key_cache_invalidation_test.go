@@ -21,7 +21,7 @@ func TestRestrictedHTTPCacheTTLAndInvalidation(t *testing.T) {
 		for _, i := range interceptors {
 			i.rememberCache("digest", true, "tenant", "cache-test-key", surfaces)
 			entry := i.cache["digest"]
-			bound := 60 * time.Second
+			bound := 30 * time.Second
 			if surfaces != nil {
 				bound = 30 * time.Second
 			}

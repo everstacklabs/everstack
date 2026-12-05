@@ -14,6 +14,8 @@ enum AlertCategory {
   ALERT_CATEGORY_COST = 2;
   ALERT_CATEGORY_PROVIDER = 3;
   ALERT_CATEGORY_CUSTOM = 4;
+  // Issue alerts: issue.new, issue.regressed and issue.spike.
+  ALERT_CATEGORY_ISSUES = 5;
 }
 
 // AlertSeverity indicates urgency.
@@ -105,6 +107,13 @@ message AlertEvent {
   optional google.protobuf.Timestamp resolved_at = 12;
   optional google.protobuf.Timestamp last_notified_at = 13;
   int32 notification_count = 14;
+  // What the event is about within its rule: empty for a metric rule;
+  // "new:<fingerprint>", "regressed:<fingerprint>:<resolved_at>" or
+  // "spike:<fingerprint>:<hour>" for issue alerts; "eval_run:<id>" for an
+  // eval regression.
+  string subject = 15;
+  // The issue an issue alert is about, for linking to it; empty otherwise.
+  string issue_fingerprint = 16;
 }
 
 // AlertsSummary provides a quick overview for the sidebar badge.

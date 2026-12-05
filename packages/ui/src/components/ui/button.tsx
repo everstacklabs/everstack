@@ -39,24 +39,67 @@ const buttonVariants = cva(
   },
 );
 
+/**
+ * Wraps each run of plain text in a span, so styles can tell an icon that
+ * leads the label from one that trails it (loose text is invisible to CSS
+ * sibling selectors). Adjacent strings stay in one span, keeping the spacing
+ * of labels like `Add {n} keys`.
+ */
+function labelText(children: React.ReactNode): React.ReactNode {
+  const items = React.Children.toArray(children);
+  if (!items.some((c) => typeof c === "string" || typeof c === "number")) return children;
+  const out: React.ReactNode[] = [];
+  let run: (string | number)[] = [];
+  const flush = () => {
+    if (run.length === 0) return;
+    out.push(
+      <span key={`label-${out.length}`} data-button-label="">
+        {run.join("")}
+      </span>,
+    );
+    run = [];
+  };
+  for (const c of items) {
+    if (typeof c === "string" || typeof c === "number") run.push(c);
+    else {
+      flush();
+      out.push(c);
+    }
+  }
+  flush();
+  return out;
+}
+
 function Button({
   className,
   variant,
   size,
   asChild = false,
+  children,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
   }) {
   const Comp = asChild ? Slot : "button";
+  // With asChild the label lives inside the one child element (a Link).
+  const content =
+    asChild && React.isValidElement<{ children?: React.ReactNode }>(children)
+      ? React.cloneElement(children, undefined, labelText(children.props.children))
+      : labelText(children);
 
   return (
     <Comp
       data-slot="button"
+      // Kept when asChild hands the element to a trigger that sets its own
+      // data-slot, so app styles can still find every button.
+      data-button=""
+      data-variant={variant ?? "default"}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
-    />
+    >
+      {content}
+    </Comp>
   );
 }
 

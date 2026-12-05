@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/retention"
+	lru "github.com/hashicorp/golang-lru/v2"
 )
 
 // Router interface to avoid circular dependency with gateway package
@@ -110,7 +111,7 @@ func (s *EmbeddingService) Embed(ctx context.Context, text string) ([]float32, e
 
 	// Check cache first
 	if s.cache != nil {
-		if cached, found := s.cache.Get(text); found {
+		if cached, found := s.cache.GetWithContext(ctx, text); found {
 			return cached, nil
 		}
 	}
@@ -152,7 +153,7 @@ func (s *EmbeddingService) Embed(ctx context.Context, text string) ([]float32, e
 
 	// Cache result
 	if s.cache != nil {
-		s.cache.Set(text, embedding)
+		s.cache.SetWithContext(ctx, text, embedding)
 	}
 
 	return embedding, nil
@@ -212,7 +213,10 @@ func NewEmbeddingCache(size int, ttl time.Duration) *EmbeddingCache {
 }
 
 // Get retrieves an embedding from the cache
-func (c *EmbeddingCache) Get(text string) ([]float32, bool) {
+func (c *EmbeddingCache) GetWithContext(ctx context.Context, text string) ([]float32, bool) {
+	if retention.Enabled(ctx) {
+		return nil, false
+	}
 	entry, ok := c.cache.Get(text)
 	if !ok {
 		return nil, false
@@ -228,7 +232,10 @@ func (c *EmbeddingCache) Get(text string) ([]float32, bool) {
 }
 
 // Set stores an embedding in the cache
-func (c *EmbeddingCache) Set(text string, embedding []float32) {
+func (c *EmbeddingCache) SetWithContext(ctx context.Context, text string, embedding []float32) {
+	if retention.Enabled(ctx) {
+		return
+	}
 	entry := &embeddingEntry{
 		embedding: embedding,
 		createdAt: time.Now(),
@@ -244,4 +251,11 @@ func (c *EmbeddingCache) Size() int {
 // Clear removes all cached embeddings
 func (c *EmbeddingCache) Clear() {
 	c.cache.Purge()
+}
+
+func (c *EmbeddingCache) Get(text string) ([]float32, bool) {
+	return c.GetWithContext(context.Background(), text)
+}
+func (c *EmbeddingCache) Set(text string, embedding []float32) {
+	c.SetWithContext(context.Background(), text, embedding)
 }
