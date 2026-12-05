@@ -105,8 +105,9 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 		// Convert tool calls if present
 		for _, tc := range m.GetToolCalls() {
 			msg.ToolCalls = append(msg.ToolCalls, gw.ToolCall{
-				ID:   tc.GetId(),
-				Type: tc.GetType(),
+				ID:           tc.GetId(),
+				ExtraContent: protoStructToMap(tc.GetExtraContent()),
+				Type:         tc.GetType(),
 				Function: gw.ToolCallFunction{
 					Name:      tc.GetFunction().GetName(),
 					Arguments: tc.GetFunction().GetArguments(),
@@ -137,24 +138,31 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 		out.Tools = append(out.Tools, tool)
 	}
 
-	// Convert tool_choice
-	if tc := in.GetToolChoice(); tc != nil {
-		switch choice := tc.GetChoice().(type) {
-		case *gatewaypb.ToolChoice_Mode:
-			// String mode: "auto", "none", "required"
-			out.ToolChoice = choice.Mode
-		case *gatewaypb.ToolChoice_SpecificTool:
-			// Specific tool selection
-			out.ToolChoice = map[string]interface{}{
-				"type": choice.SpecificTool.GetType(),
-				"function": map[string]interface{}{
-					"name": choice.SpecificTool.GetFunction().GetName(),
-				},
-			}
-		}
-	}
-
+	out.ToolChoice = toolChoiceFromProto(in.GetToolChoice())
 	return out
+}
+
+func extraContentToProto(extra map[string]any) *structpb.Struct {
+	if len(extra) == 0 {
+		return nil
+	}
+	// Values originate in a JSON provider response or a protobuf Struct.
+	value, _ := structpb.NewStruct(extra)
+	return value
+}
+
+func toolChoiceFromProto(tc *gatewaypb.ToolChoice) any {
+	switch choice := tc.GetChoice().(type) {
+	case *gatewaypb.ToolChoice_Mode:
+		return choice.Mode
+	case *gatewaypb.ToolChoice_SpecificTool:
+		return map[string]any{
+			"type":     choice.SpecificTool.GetType(),
+			"function": map[string]any{"name": choice.SpecificTool.GetFunction().GetName()},
+		}
+	default:
+		return nil
+	}
 }
 
 func mapRoleFromProto(r gatewaypb.Role) gw.MessageRole {
@@ -351,8 +359,9 @@ func toProtoMessage(m gw.Message) *gatewaypb.Message {
 	// Convert tool calls if present
 	for _, tc := range m.ToolCalls {
 		pm.ToolCalls = append(pm.ToolCalls, &gatewaypb.ToolCall{
-			Id:   tc.ID,
-			Type: tc.Type,
+			Id:           tc.ID,
+			ExtraContent: extraContentToProto(tc.ExtraContent),
+			Type:         tc.Type,
 			Function: &gatewaypb.ToolCallFunction{
 				Name:      tc.Function.Name,
 				Arguments: tc.Function.Arguments,

@@ -13,7 +13,7 @@ func TestBuildEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildEndpoint: %v", err)
 	}
-	want := "https://us-central1-aiplatform.googleapis.com/v1/projects/demo/locations/us-central1/publishers/anthropic/models/claude-3-7-sonnet@20250219:generateContent"
+	want := "https://us-central1-aiplatform.googleapis.com/v1/projects/demo/locations/us-central1/publishers/anthropic/models/claude-3-7-sonnet@20250219:rawPredict"
 	if got != want {
 		t.Fatalf("got %s want %s", got, want)
 	}

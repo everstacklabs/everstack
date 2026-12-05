@@ -60,7 +60,7 @@ func (p *Provider) Rerank(ctx context.Context, req gw.RerankRequest) (gw.RerankR
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return gw.RerankResponse{}, fmt.Errorf("cohere rerank error: %s", string(b))
+		return gw.RerankResponse{}, upstreamError(resp.StatusCode, b)
 	}
 
 	var parsed struct {

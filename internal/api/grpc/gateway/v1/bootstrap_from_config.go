@@ -393,6 +393,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		// a key row's label (and independent of whether any key rows exist,
 		// so the legacy api_key_encrypted path is classified the same way).
 		agg.BillingMeter, agg.BillingProvenance = s.providerSpendConfig(config)
+		agg.TenantOwned = s.isSharedMode() && config.OrganizationID != nil && *config.OrganizationID != ""
 
 		// Set custom base URL if provided
 		if config.CustomBaseURL != nil && *config.CustomBaseURL != "" {

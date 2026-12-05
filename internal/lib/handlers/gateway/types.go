@@ -35,6 +35,7 @@ type ContentPart struct {
 
 // ToolCall represents a tool call from the model.
 type ToolCall struct {
+	ExtraContent map[string]any `json:"extra_content,omitempty"`
 	// Index correlates upstream argument fragments. Nil marks a complete call.
 	Index    *int             `json:"index,omitempty"`
 	ID       string           `json:"id"`
@@ -583,10 +584,11 @@ type RerankResponse struct {
 
 // ResponseInput represents input for the Responses API.
 type ResponseInput struct {
-	Type    string        `json:"type"` // "message", "item_reference", "function_call", "function_call_output"
-	Role    MessageRole   `json:"role,omitempty"`
-	Content []ContentPart `json:"content,omitempty"`
-	ItemID  string        `json:"item_id,omitempty"`
+	ExtraContent map[string]any `json:"extra_content,omitempty"`
+	Type         string         `json:"type"` // "message", "item_reference", "function_call", "function_call_output"
+	Role         MessageRole    `json:"role,omitempty"`
+	Content      []ContentPart  `json:"content,omitempty"`
+	ItemID       string         `json:"item_id,omitempty"`
 	// CallID is the tool call a function_call or function_call_output item
 	// belongs to.
 	CallID string `json:"call_id,omitempty"`
@@ -723,17 +725,18 @@ type CreateResponseRequest struct {
 
 // ResponseOutputItem represents an output item from a response.
 type ResponseOutputItem struct {
-	ID         string             `json:"id"`
-	Type       string             `json:"type"` // message, function_call, function_call_output, web_search_call, etc.
-	Status     string             `json:"status,omitempty"`
-	Role       MessageRole        `json:"role,omitempty"`
-	Content    []ContentPart      `json:"content,omitempty"`
-	CallID     string             `json:"call_id,omitempty"`
-	Name       string             `json:"name,omitempty"`
-	Arguments  string             `json:"arguments,omitempty"`
-	Output     string             `json:"output,omitempty"`
-	WebSearch  *WebSearchResults  `json:"web_search_results,omitempty"`
-	FileSearch *FileSearchResults `json:"file_search_results,omitempty"`
+	ExtraContent map[string]any     `json:"extra_content,omitempty"`
+	ID           string             `json:"id"`
+	Type         string             `json:"type"` // message, function_call, function_call_output, web_search_call, etc.
+	Status       string             `json:"status,omitempty"`
+	Role         MessageRole        `json:"role,omitempty"`
+	Content      []ContentPart      `json:"content,omitempty"`
+	CallID       string             `json:"call_id,omitempty"`
+	Name         string             `json:"name,omitempty"`
+	Arguments    string             `json:"arguments,omitempty"`
+	Output       string             `json:"output,omitempty"`
+	WebSearch    *WebSearchResults  `json:"web_search_results,omitempty"`
+	FileSearch   *FileSearchResults `json:"file_search_results,omitempty"`
 }
 
 // WebSearchResults represents web search results.

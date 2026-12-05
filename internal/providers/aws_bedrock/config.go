@@ -7,6 +7,7 @@ import (
 )
 
 type Config struct {
+	Credential      string
 	Region          string
 	BaseURL         string
 	SupportedModels []string

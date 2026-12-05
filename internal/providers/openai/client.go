@@ -24,8 +24,9 @@ import (
 
 // Provider implements gw.Provider for OpenAI models.
 type Provider struct {
-	cfg    Config
-	client *http.Client
+	hostedChatEndpoint string
+	cfg                Config
+	client             *http.Client
 
 	// unaryClient serves non-streaming calls. It omits the shared transport's
 	// ResponseHeaderTimeout, which would otherwise cap total generation time,
@@ -61,6 +62,18 @@ func NewProvider(cfg Config) *Provider {
 
 	// BaseURL should be provided by bootstrap via provider catalog; do not hardcode here.
 	return &Provider{cfg: cfg, client: cli, unaryClient: unary}
+}
+
+// NewHostedChat uses the Chat Completions wire format at a publisher endpoint.
+func NewHostedChat(provider, endpoint, token string, client *http.Client) gw.ChatProvider {
+	return &Provider{cfg: Config{ProviderName: provider, APIKey: token}, hostedChatEndpoint: endpoint, client: client, unaryClient: client}
+}
+
+func (p *Provider) chatEndpoint() string {
+	if p.hostedChatEndpoint != "" {
+		return p.hostedChatEndpoint
+	}
+	return p.cfg.BaseURL + "/chat/completions"
 }
 
 func (p *Provider) Name() string { return providerName(p.cfg) }
@@ -792,7 +805,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 
 	// Route Responses API models or explicit api_type=responses to /v1/responses
-	if req.UseResponsesAPI || p.isResponsesModel(req.Model) {
+	if p.hostedChatEndpoint == "" && (req.UseResponsesAPI || p.isResponsesModel(req.Model)) {
 		return p.chatViaResponses(ctx, req)
 	}
 
@@ -802,7 +815,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	// Apply a per-request timeout for the unary call to avoid long hangs
 	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.chatEndpoint(), bytes.NewReader(buf))
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -812,7 +825,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	cid := correlation.GetCorrelationID(ctx)
 	logger.WithFields(
 		"provider", p.Name(),
-		"endpoint", p.cfg.BaseURL+"/chat/completions",
+		"endpoint", p.chatEndpoint(),
 		"model", req.Model,
 		"stream", false,
 		"correlation_id", cid,
@@ -1013,15 +1026,17 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 
 	// Route Responses API models or explicit api_type=responses to /v1/responses streaming
-	if req.UseResponsesAPI || p.isResponsesModel(req.Model) {
+	if p.hostedChatEndpoint == "" && (req.UseResponsesAPI || p.isResponsesModel(req.Model)) {
 		return p.chatStreamViaResponses(ctx, req, onChunk)
 	}
 
 	payload := toOAChatRequest(ctx, req)
 	payload.Stream = true
-	payload.StreamOptions = &oaStreamOptions{IncludeUsage: true}
+	if p.hostedChatEndpoint == "" {
+		payload.StreamOptions = &oaStreamOptions{IncludeUsage: true}
+	}
 	buf, _ := json.Marshal(payload)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.chatEndpoint(), bytes.NewReader(buf))
 	if err != nil {
 		return err
 	}

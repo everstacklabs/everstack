@@ -1410,19 +1410,8 @@ func transformChatCompletionRequestChecked(r *http.Request) (*http.Request, stri
 		reqData["messages"] = messages
 	}
 
-	// Transform tool_choice: if it's a simple string, keep it in the "mode" field
-	if toolChoice, ok := reqData["tool_choice"].(string); ok {
-		reqData["tool_choice"] = map[string]interface{}{
-			"mode": toolChoice,
-		}
+	if normalizeToolChoice(reqData) {
 		modified = true
-	}
-
-	if tc, ok := reqData["tool_choice"].(map[string]interface{}); ok {
-		if tc["type"] == "function" {
-			reqData["tool_choice"] = map[string]interface{}{"specific_tool": tc}
-			modified = true
-		}
 	}
 	if user, ok := reqData["user"].(string); ok {
 		metadata, _ := reqData["metadata"].(map[string]interface{})
@@ -1535,7 +1524,7 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 	if err := json.Unmarshal(bodyBytes, &reqData); err != nil {
 		return restore(bodyBytes)
 	}
-	modified := false
+	modified := normalizeToolChoice(reqData)
 	switch input := reqData["input"].(type) {
 	case string:
 		reqData["input"] = []interface{}{map[string]interface{}{
@@ -1566,6 +1555,24 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 		return restore(bodyBytes)
 	}
 	return restore(out)
+}
+
+// normalizeToolChoice converts the OpenAI string and named-function forms
+// into the ToolChoice protobuf oneof used by both HTTP routes.
+func normalizeToolChoice(req map[string]interface{}) bool {
+	switch choice := req["tool_choice"].(type) {
+	case string:
+		req["tool_choice"] = map[string]interface{}{"mode": choice}
+	case map[string]interface{}:
+		if choice["type"] != "function" {
+			return false
+		}
+		normalizeResponsesTool(choice)
+		req["tool_choice"] = map[string]interface{}{"specific_tool": choice}
+	default:
+		return false
+	}
+	return true
 }
 
 // normalizeResponsesTool rewrites one OpenAI Responses function tool in

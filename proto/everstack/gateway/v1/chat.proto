@@ -41,6 +41,8 @@ message ToolCall {
   string id = 1;
   string type = 2; // "function"
   ToolCallFunction function = 3;
+  // Provider metadata to replay with this function call (for example a Google thought signature).
+  google.protobuf.Struct extra_content = 4;
 }
 
 // Tool definition for chat requests

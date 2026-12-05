@@ -2,6 +2,7 @@ package aws_bedrock
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -29,12 +30,26 @@ func NewProvider(cfg Config) (*Provider, error) {
 		return &Provider{cfg: cfg, client: cfg.Client}, nil
 	}
 
-	awsCfg, err := awsconfig.LoadDefaultConfig(context.Background(), awsconfig.WithRegion(cfg.Region))
-	if err != nil {
-		return nil, fmt.Errorf("load aws config: %w", err)
+	var awsCfg aws.Config
+	var explicit func(*bedrockruntime.Options)
+	var err error
+	if cfg.Credential == "" {
+		awsCfg, err = awsconfig.LoadDefaultConfig(context.Background(), awsconfig.WithRegion(cfg.Region))
+		if err != nil {
+			return nil, fmt.Errorf("load aws config: %w", err)
+		}
+	} else {
+		awsCfg.Region = cfg.Region
+		explicit, err = credentialOptions(strings.TrimSpace(cfg.Credential), awsCfg)
+		if err != nil {
+			return nil, err
+		}
 	}
-
 	client := bedrockruntime.NewFromConfig(awsCfg, func(o *bedrockruntime.Options) {
+		// Apply after the SDK's environment bearer-token resolution.
+		if explicit != nil {
+			explicit(o)
+		}
 		if strings.TrimSpace(cfg.BaseURL) != "" {
 			o.BaseEndpoint = aws.String(strings.TrimRight(cfg.BaseURL, "/"))
 		}
@@ -80,7 +95,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	resp, err := p.client.Converse(ctx, input)
 	if err != nil {
-		return gw.ChatCompletionResponse{}, err
+		return gw.ChatCompletionResponse{}, typedError(p.Name(), err)
 	}
 
 	return p.toGatewayResponse(resp, req.Model), nil
@@ -103,9 +118,17 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	resp, err := p.client.ConverseStream(ctx, input)
 	if err != nil {
-		return err
+		return typedError(p.Name(), err)
 	}
 	defer resp.GetStream().Close()
+	// An exception before anything reached the caller is reported with
+	// its upstream status, like a failed ConverseStream call; once output
+	// has been sent the error is returned as is.
+	emitted := false
+	emit := func(c gw.ChatResponseChunk) error {
+		emitted = true
+		return onChunk(c)
+	}
 
 	type partialToolCall struct {
 		id   string
@@ -134,7 +157,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				if delta.Value == "" {
 					continue
 				}
-				if err := onChunk(gw.ChatResponseChunk{
+				if err := emit(gw.ChatResponseChunk{
 					ID:      fmt.Sprintf("bedrock-%d", time.Now().UnixNano()),
 					Created: time.Now().UTC(),
 					Model:   req.Model,
@@ -153,7 +176,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		case *bedrocktypes.ConverseStreamOutputMemberContentBlockStop:
 			idx := aws.ToInt32(ev.Value.ContentBlockIndex)
 			if tc := toolCalls[idx]; tc != nil {
-				if err := onChunk(gw.ChatResponseChunk{
+				if err := emit(gw.ChatResponseChunk{
 					ID:      fmt.Sprintf("bedrock-%d", time.Now().UnixNano()),
 					Created: time.Now().UTC(),
 					Model:   req.Model,
@@ -182,6 +205,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		}
 	}
 	if err := resp.GetStream().Err(); err != nil {
+		if !emitted {
+			return typedError(p.Name(), err)
+		}
 		return err
 	}
 	return onChunk(gw.ChatResponseChunk{
@@ -206,12 +232,16 @@ func (p *Provider) buildConverseInput(req gw.ChatCompletionRequest) (*bedrockrun
 	if err != nil {
 		return nil, err
 	}
+	tools, err := toolConfig(req.Tools, req.ToolChoice, messages)
+	if err != nil {
+		return nil, err
+	}
 	return &bedrockruntime.ConverseInput{
 		ModelId:         aws.String(req.Model),
 		Messages:        messages,
 		System:          system,
 		InferenceConfig: inferenceConfig(req.Sampling),
-		ToolConfig:      toolConfig(req.Tools),
+		ToolConfig:      tools,
 		RequestMetadata: stringMap(req.Metadata),
 	}, nil
 }
@@ -221,12 +251,16 @@ func (p *Provider) buildConverseStreamInput(req gw.ChatCompletionRequest) (*bedr
 	if err != nil {
 		return nil, err
 	}
+	tools, err := toolConfig(req.Tools, req.ToolChoice, messages)
+	if err != nil {
+		return nil, err
+	}
 	return &bedrockruntime.ConverseStreamInput{
 		ModelId:         aws.String(req.Model),
 		Messages:        messages,
 		System:          system,
 		InferenceConfig: inferenceConfig(req.Sampling),
-		ToolConfig:      toolConfig(req.Tools),
+		ToolConfig:      tools,
 		RequestMetadata: stringMap(req.Metadata),
 	}, nil
 }
@@ -258,6 +292,14 @@ func (p *Provider) convertMessages(msgs []gw.Message) ([]bedrocktypes.Message, [
 
 		content := make([]bedrocktypes.ContentBlock, 0, len(msg.Content)+len(msg.ToolCalls))
 		for _, part := range msg.Content {
+			if part.Type == "image_url" && part.ImageURL != nil {
+				image, err := imageBlock(*part.ImageURL)
+				if err != nil {
+					return nil, nil, err
+				}
+				content = append(content, image)
+				continue
+			}
 			if part.Text != nil && *part.Text != "" {
 				content = append(content, &bedrocktypes.ContentBlockMemberText{Value: *part.Text})
 			}
@@ -334,11 +376,11 @@ func inferenceConfig(s gw.SamplingParams) *bedrocktypes.InferenceConfiguration {
 		v := int32(s.MaxTokens)
 		conf.MaxTokens = &v
 	}
-	if s.Temperature > 0 {
+	if s.Temperature > 0 || s.TemperatureConfigured {
 		v := float32(s.Temperature)
 		conf.Temperature = &v
 	}
-	if s.TopP > 0 {
+	if s.TopP > 0 || s.TopPConfigured {
 		v := float32(s.TopP)
 		conf.TopP = &v
 	}
@@ -351,9 +393,36 @@ func inferenceConfig(s gw.SamplingParams) *bedrocktypes.InferenceConfiguration {
 	return conf
 }
 
-func toolConfig(tools []gw.ToolDefinition) *bedrocktypes.ToolConfiguration {
+// toolConfig builds the Converse toolConfig, with tool_choice mapped to
+// auto, any or tool. Converse has no "none" choice
+// (https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ToolChoice.html),
+// so "none" omits the tools. A history requiring tool declarations
+// cannot be combined with that choice.
+func toolConfig(tools []gw.ToolDefinition, choice interface{}, history []bedrocktypes.Message) (*bedrocktypes.ToolConfiguration, error) {
+	if choice == "none" {
+		if hasToolBlocks(history) {
+			return nil, invalidRequest("Bedrock cannot disable tool calls while replaying tool history")
+		}
+		return nil, nil
+	}
 	if len(tools) == 0 {
-		return nil
+		return nil, nil
+	}
+	var toolChoice bedrocktypes.ToolChoice
+	switch c := choice.(type) {
+	case string:
+		switch c {
+		case "auto":
+			toolChoice = &bedrocktypes.ToolChoiceMemberAuto{}
+		case "required":
+			toolChoice = &bedrocktypes.ToolChoiceMemberAny{}
+		}
+	case map[string]interface{}:
+		if fn, ok := c["function"].(map[string]interface{}); ok {
+			if name, ok := fn["name"].(string); ok && name != "" {
+				toolChoice = &bedrocktypes.ToolChoiceMemberTool{Value: bedrocktypes.SpecificToolChoice{Name: aws.String(name)}}
+			}
+		}
 	}
 	out := &bedrocktypes.ToolConfiguration{Tools: make([]bedrocktypes.Tool, 0, len(tools))}
 	for _, tool := range tools {
@@ -363,7 +432,57 @@ func toolConfig(tools []gw.ToolDefinition) *bedrocktypes.ToolConfiguration {
 			InputSchema: &bedrocktypes.ToolInputSchemaMemberJson{Value: bedrockdocument.NewLazyDocument(tool.Function.Parameters)},
 		}})
 	}
-	return out
+	out.ToolChoice = toolChoice
+	return out, nil
+}
+
+func hasToolBlocks(messages []bedrocktypes.Message) bool {
+	for _, m := range messages {
+		for _, block := range m.Content {
+			switch block.(type) {
+			case *bedrocktypes.ContentBlockMemberToolUse, *bedrocktypes.ContentBlockMemberToolResult:
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// imageBlock converts a base64 data URL into a Converse image block.
+// ImageSource takes raw bytes or an S3 location, never an http(s) URL
+// (https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ImageSource.html),
+// and the gateway does not fetch URLs itself, so remote URLs are rejected.
+// Errors never echo the URL, which may be signed.
+func imageBlock(imageURL string) (bedrocktypes.ContentBlock, error) {
+	if !strings.HasPrefix(imageURL, "data:") {
+		return nil, invalidRequest("Bedrock does not accept image URLs: send the image as a base64 data URL (data:image/png;base64,...)")
+	}
+	header, data, ok := strings.Cut(strings.TrimPrefix(imageURL, "data:"), ",")
+	media, encoded := strings.CutSuffix(header, ";base64")
+	if !ok || !encoded {
+		return nil, invalidRequest("image data URLs must be base64 encoded (data:<type>;base64,<data>)")
+	}
+	var format bedrocktypes.ImageFormat
+	switch strings.ToLower(media) {
+	case "image/png":
+		format = bedrocktypes.ImageFormatPng
+	case "image/jpeg", "image/jpg":
+		format = bedrocktypes.ImageFormatJpeg
+	case "image/gif":
+		format = bedrocktypes.ImageFormatGif
+	case "image/webp":
+		format = bedrocktypes.ImageFormatWebp
+	default:
+		return nil, invalidRequest("Bedrock accepts png, jpeg, gif or webp images, got %q", media)
+	}
+	raw, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return nil, invalidRequest("image data URL is not valid base64")
+	}
+	return &bedrocktypes.ContentBlockMemberImage{Value: bedrocktypes.ImageBlock{
+		Format: format,
+		Source: &bedrocktypes.ImageSourceMemberBytes{Value: raw},
+	}}, nil
 }
 
 func stringMap(metadata map[string]interface{}) map[string]string {
@@ -391,8 +510,10 @@ func mapStopReason(reason bedrocktypes.StopReason) string {
 	switch string(reason) {
 	case "tool_use":
 		return "tool_calls"
-	case "max_tokens":
+	case "max_tokens", "model_context_window_exceeded":
 		return "length"
+	case "content_filtered", "guardrail_intervened":
+		return "content_filter"
 	default:
 		return "stop"
 	}
