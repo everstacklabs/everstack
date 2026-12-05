@@ -194,9 +194,9 @@ export const ESQL_FIELDS: EsqlField[] = [
   },
 ]
 
-export function findField(nameOrAlias: string): EsqlField | undefined {
+export function findField(nameOrAlias: string, fields = ESQL_FIELDS): EsqlField | undefined {
   const name = nameOrAlias.toLowerCase()
-  return ESQL_FIELDS.find((field) => {
+  return fields.find((field) => {
     return (
       field.id.toLowerCase() === name ||
       field.aliases?.some((alias) => alias.toLowerCase() === name)

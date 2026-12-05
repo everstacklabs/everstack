@@ -78,12 +78,16 @@ Retention and TTL policies are configurable at the ClickHouse level. By default,
 
 ## Querying logs in the admin UI
 
-The admin dashboard at `/observability` includes a dedicated Logs view with:
+In **Observability → Logs**, enter an ESQL query and press **Enter**. Open **Query** to see supported fields and examples or edit the whole expression. Each request must match every clause.
 
-- **Full-text search** -- search across log messages and structured fields. ClickHouse's indexing makes this fast even over large time ranges.
-- **Field filters** -- filter by level, service, provider, model, project, or any structured field. Combine multiple filters to narrow results.
-- **Time range** -- select a predefined range (last 15 minutes, last hour, last 24 hours) or specify a custom range.
-- **Live tail** -- stream new log entries in real time as they arrive. Useful when debugging an active issue or watching a deployment roll out.
+| Query | What it finds |
+| --- | --- |
+| `status:error provider:openai` | Failed OpenAI requests |
+| `duration>2s tokens>=400` | Requests taking over two seconds and using at least 400 tokens |
+| `output contains "rate limit"` | Responses containing the phrase, regardless of case |
+| `@region:eu` | Requests whose custom log column `region` equals `eu` |
+
+The query filters loaded requests in the selected time range and new requests as they arrive in live mode. Choose **Load older** to search the next page with the same filters.
 
 Click any log entry to expand it and see all structured fields. If the entry has a `trace_id`, a single click takes you to the corresponding trace view.
 

@@ -4,6 +4,7 @@ import { CircleAlert, CircleCheck, CornerDownLeft, X } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import { describeEsql, parseEsql } from '@/utils/esql'
+import { LOG_EXAMPLES, LOG_FIELDS, parseLogEsql } from '@/utils/esql/logs'
 import { EDITOR_EXAMPLES as EXAMPLES, EDITOR_FIELDS as FIELD_HINTS } from '@/utils/esql/examples'
 
 /**
@@ -66,6 +67,7 @@ export function EsqlEditor({
     onClose,
     className,
     variant = 'compact',
+    resource = 'traces',
 }: {
     initialValue: string
     onApply: (esql: string) => boolean
@@ -73,14 +75,18 @@ export function EsqlEditor({
     className?: string
     /** compact: the editor alone. rich: with the field list and examples beside it. */
     variant?: 'compact' | 'rich'
+    resource?: 'traces' | 'logs'
 }) {
     const [value, setValue] = useState(initialValue)
     const overlayRef = useRef<HTMLDivElement>(null)
     const taRef = useRef<HTMLTextAreaElement>(null)
 
     const tokens = useMemo(() => highlight(value), [value])
-    const parsed = useMemo(() => parseEsql(value), [value])
-    const explanation = parsed.ok ? describeEsql(parsed.query) : null
+    const logs = resource === 'logs'
+    const parsed = useMemo(() => logs ? parseLogEsql(value) : parseEsql(value), [value, logs])
+    const fields = logs ? LOG_FIELDS.map(f => f.id) : FIELD_HINTS
+    const examples = logs ? LOG_EXAMPLES : EXAMPLES
+    const explanation = parsed.ok ? describeEsql(parsed.query, logs ? 'Logs' : 'Traces') : null
     const errors = parsed.ok ? [] : parsed.errors
 
     const run = () => {
@@ -151,7 +157,7 @@ export function EsqlEditor({
                     className,
                 )}
             >
-                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,340px)]">
+                <div className="grid max-h-[65dvh] overflow-auto md:grid-cols-[minmax(0,1fr)_minmax(0,340px)]">
                     <div className="min-w-0 p-4">
                         <div className="relative h-28 rounded-lg bg-[var(--es-control-bg)] shadow-[0_0_0_1px_var(--color-brand-secondary-500)]">
                             {editor}
@@ -180,12 +186,12 @@ export function EsqlEditor({
                     <div className="min-w-0 border-l border-[var(--es-edge)] p-4">
                         <div className="text-xs text-brand-main-450">Fields</div>
                         <div className="mt-2 flex flex-wrap gap-1">
-                            {FIELD_HINTS.map((f) => (
+                            {fields.map((f) => (
                                 <button
                                     key={f}
                                     type="button"
                                     onMouseDown={(e) => e.preventDefault()}
-                                    onClick={() => insert(`${f}:`)}
+                                    onClick={() => insert(`${f}${logs && LOG_FIELDS.find(field => field.id === f)?.ops.includes('>') ? '>' : ':'}`)}
                                     className="h-6 rounded-md bg-[var(--es-control-bg)] px-1.5 font-mono text-[12px] text-brand-main-200 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
                                 >
                                     {f}
@@ -194,7 +200,7 @@ export function EsqlEditor({
                         </div>
                         <div className="mt-4 text-xs text-brand-main-450">Examples</div>
                         <ul className="mt-1.5 flex flex-col">
-                            {EXAMPLES.map((ex) => (
+                            {examples.map((ex) => (
                                 <li key={ex.q}>
                                     <button
                                         type="button"
