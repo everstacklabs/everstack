@@ -185,8 +185,12 @@ func oauthIdentityForRequest(
 // empty session.user and useOrganizationId returns "" → sandbox queries are
 // disabled → the overview tile reads "Sandbox runtime is not available".
 func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Request[authv1.GetSessionRequest]) (*connect.Response[authv1.GetSessionResponse], error) {
-	user := h.resolveSessionUser(ctx, req.Header())
+	user, unavailable := h.resolveSessionUserEntry(ctx, req.Header())
 	if user == nil {
+		if unavailable {
+			// "Not authenticated" would bounce the SPA to login on an outage.
+			return nil, errEntryUnavailable
+		}
 		return connect.NewResponse(&authv1.GetSessionResponse{
 			Authenticated: false,
 		}), nil
@@ -204,6 +208,37 @@ func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Req
 // accepts an instance-local session (including one minted by the OIDC auth
 // overhaul) and retains the verified cloud-relay fallback during migration.
 func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header http.Header) *domain.UserWithOrganizations {
+	user, _ := h.resolveSessionUserEntry(ctx, header)
+	return user
+}
+
+// errEntryUnavailable answers a caller whose access policy could not be read
+// in time. It is an outage: the caller may well be allowed in.
+var errEntryUnavailable = connect.NewError(connect.CodeUnavailable, errors.New("access verification unavailable, retry shortly"))
+
+// localSessionEntry rechecks a local session's cloud identity against the
+// platform before a team-management RPC acts. The handler is the gate on
+// these procedures, so the decision is used here and not attached: the
+// request's own decision, when a middleware admitted it, is already on the
+// context and is keyed by the id that middleware stamped, not by this
+// external id.
+func (h *SelfHostedAuthHandler) localSessionEntry(ctx context.Context, externalID string) error {
+	decision := entryaccess.DecideCloudIdentity(ctx, h.entryDB, externalID, entryaccess.FromContext(ctx), "local_session")
+	switch {
+	case decision.Allowed:
+		return nil
+	case decision.Unavailable:
+		return errEntryUnavailable
+	}
+	return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+}
+
+// resolveSessionUserEntry is resolveSessionUser plus whether a nil user means
+// "the access policy could not be read" rather than "not signed in". Callers
+// that can say so answer Unavailable, so an outage does not read as a
+// sign-out. The decision itself is not attached here, for the reason given on
+// localSessionEntry.
+func (h *SelfHostedAuthHandler) resolveSessionUserEntry(ctx context.Context, header http.Header) (*domain.UserWithOrganizations, bool) {
 	// 1. Local cookie path
 	token := h.getSessionToken(header)
 
@@ -227,7 +262,7 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 	//     signed-out user belongs; re-entering through the relay mints a
 	//     fresh session and clears the marker.
 	if user == nil && instanceSignedOut(header) {
-		return nil
+		return nil, false
 	}
 
 	// 2. Cloud-relay path: tenant middleware already validated the cloud
@@ -267,21 +302,21 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 	}
 
 	if user == nil {
-		return nil
+		return nil, false
 	}
 
 	{
 		target := entryaccess.FromContext(ctx)
 		// Existing cloud middleware already verifies membership. Local sessions
 		// are also rechecked by the shared decision against the platform DB.
-		allowed := true
+		var decision entryaccess.Decision
 		if localSession {
-			allowed = entryaccess.AllowedCloudIdentity(ctx, h.entryDB, user.User.ExternalID, target, "local_session")
+			decision = entryaccess.DecideCloudIdentity(ctx, h.entryDB, user.User.ExternalID, target, "local_session")
 		} else {
-			allowed = entryaccess.Allowed(ctx, h.entryDB, cloudUID, target, "local_session")
+			decision = entryaccess.Decide(ctx, h.entryDB, cloudUID, target, "local_session")
 		}
-		if !allowed {
-			return nil
+		if !decision.Allowed {
+			return nil, decision.Unavailable
 		}
 	}
 	// 3b. Managed gateway: the platform is the only authority on membership.
@@ -301,14 +336,14 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 		orgUUID, err := uuid.Parse(tenantOrgID)
 		if tenantOrgID == "" || err != nil {
 			logger.Infof("auth: session user %s has no organization", user.User.ID)
-			return nil
+			return nil, false
 		}
 		user.Organizations = []domain.OrganizationMembership{
 			{ID: orgUUID, Role: "member"},
 		}
 	}
 
-	return user
+	return user, false
 }
 
 // scopeManagedSessionToHostOrganization replaces a session user's
@@ -363,8 +398,13 @@ func (h *SelfHostedAuthHandler) handleAuthzBatchCheck(w http.ResponseWriter, r *
 	}
 
 	ctx := r.Context()
-	user := h.resolveSessionUser(ctx, r.Header)
+	user, unavailable := h.resolveSessionUserEntry(ctx, r.Header)
 	if user == nil {
+		if unavailable {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "access verification unavailable, retry shortly", http.StatusServiceUnavailable)
+			return
+		}
 		http.Error(w, "unauthenticated", http.StatusUnauthorized)
 		return
 	}
@@ -589,8 +629,8 @@ func (h *SelfHostedAuthHandler) InviteTeamMember(ctx context.Context, req *conne
 	if err != nil || sessionUser == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
-	if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, sessionUser.User.ExternalID, entryaccess.FromContext(ctx), "local_session") {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	if err := h.localSessionEntry(ctx, sessionUser.User.ExternalID); err != nil {
+		return nil, err
 	}
 
 	email := req.Msg.Email
@@ -700,8 +740,8 @@ func (h *SelfHostedAuthHandler) ListTeamMembers(ctx context.Context, req *connec
 	if err != nil || sessionUser == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
-	if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, sessionUser.User.ExternalID, entryaccess.FromContext(ctx), "local_session") {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	if err := h.localSessionEntry(ctx, sessionUser.User.ExternalID); err != nil {
+		return nil, err
 	}
 
 	// Scope to the caller's own organizations; never list the whole table.
@@ -761,8 +801,8 @@ func (h *SelfHostedAuthHandler) RemoveTeamMember(ctx context.Context, req *conne
 	if err != nil || sessionUser == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
-	if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, sessionUser.User.ExternalID, entryaccess.FromContext(ctx), "local_session") {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	if err := h.localSessionEntry(ctx, sessionUser.User.ExternalID); err != nil {
+		return nil, err
 	}
 
 	userIDStr := req.Msg.UserId
@@ -807,8 +847,8 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 	if err != nil || sessionUser == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
-	if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, sessionUser.User.ExternalID, entryaccess.FromContext(ctx), "local_session") {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	if err := h.localSessionEntry(ctx, sessionUser.User.ExternalID); err != nil {
+		return nil, err
 	}
 
 	invitationIDStr := req.Msg.InvitationId

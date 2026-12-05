@@ -83,7 +83,9 @@ func TestBearerAndRecoveryUnavailablePolicyKeepCredentialChecks(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := a.AuthorizeRecovery(context.Background(), Ownership{OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance, PrincipalID: user}); !errors.Is(err, ErrForbidden) {
+				// A policy that cannot be read is an outage, not a verdict on
+				// the person. Every recovery caller refuses on any error.
+				if _, err := a.AuthorizeRecovery(context.Background(), Ownership{OrganizationID: bearerTestOrg, InstanceID: bearerTestInstance, PrincipalID: user}); !errors.Is(err, ErrUnavailable) {
 					t.Fatalf("err=%v", err)
 				}
 			} else {
@@ -99,7 +101,8 @@ func TestBearerAndRecoveryUnavailablePolicyKeepCredentialChecks(t *testing.T) {
 				req.Header.Set("Authorization", "Bearer "+token)
 				rec := httptest.NewRecorder()
 				WithDeviceTokenAuth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("nil policy admitted bearer") }), tokens, db, nil).ServeHTTP(rec, req)
-				if rec.Code != http.StatusForbidden {
+				// Refused either way; 503 says the policy was unreadable.
+				if rec.Code != http.StatusServiceUnavailable {
 					t.Fatalf("status=%d", rec.Code)
 				}
 			}
