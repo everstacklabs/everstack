@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -198,8 +199,8 @@ func TestRestoreRoundtrip(t *testing.T) {
 	if fake.lastRestoreSandbox != "sbx-test" {
 		t.Errorf("server saw sandbox_id=%q, want sbx-test", fake.lastRestoreSandbox)
 	}
-	if fake.lastRestoreDest != "/workspace" {
-		t.Errorf("server saw dest=%q, want /workspace", fake.lastRestoreDest)
+	if fake.lastRestoreDest != "/" {
+		t.Errorf("server saw dest=%q, want / (the archive root)", fake.lastRestoreDest)
 	}
 	if !bytes.Equal(fake.lastRestoreBytes, payload) {
 		t.Errorf("server received %d bytes, want %d (or content mismatch)", len(fake.lastRestoreBytes), len(payload))
@@ -254,4 +255,51 @@ var _ snapshotterCheck = (*FCAgentBackend)(nil)
 type snapshotterCheck interface {
 	Snapshot(ctx context.Context, id, src, dest string) error
 	Restore(ctx context.Context, id, src, dest string) error
+}
+
+// TestRestoreUnpacksSnapshotAtOriginalPath runs the agent's own tar
+// commands (services/firecracker-agent: Snapshot `tar -czf a -C / <rel>`,
+// Restore `tar -xzf a -C <dest>`) against a temp root standing in for the
+// guest "/". A stop and wake must leave files where they were, not under
+// /workspace/workspace.
+func TestRestoreUnpacksSnapshotAtOriginalPath(t *testing.T) {
+	guest := t.TempDir()
+	marker := filepath.Join(guest, "workspace", "project", "main.go")
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("package main"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "snap.tar.gz")
+	if out, err := exec.Command("tar", "-czf", archive, "-C", guest, "workspace").CombinedOutput(); err != nil {
+		t.Fatalf("snapshot: %s: %v", out, err)
+	}
+
+	// A fresh VM boots with an empty /workspace.
+	if err := os.RemoveAll(filepath.Join(guest, "workspace")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(guest, "workspace"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &fakeAgentServer{}
+	b := startFakeAgent(t, fake)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := b.Restore(ctx, "sbx-test", archive, "/workspace"); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	dest := filepath.Join(guest, fake.lastRestoreDest)
+	if out, err := exec.Command("tar", "-xzf", archive, "-C", dest, "--no-same-owner", "--no-same-permissions").CombinedOutput(); err != nil {
+		t.Fatalf("agent extract into %s: %s: %v", dest, out, err)
+	}
+	if b, err := os.ReadFile(marker); err != nil || string(b) != "package main" {
+		t.Fatalf("restored file not at original path: %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(guest, "workspace", "workspace")); !os.IsNotExist(err) {
+		t.Fatalf("restore nested the workspace: /workspace/workspace exists (err=%v)", err)
+	}
 }
