@@ -1016,6 +1016,38 @@ export async function getEgressPolicy(
   }
 }
 
+export interface SandboxTrafficRow {
+  direction: 'in' | 'out'
+  /** Port number for inbound rows, host name for outbound rows. */
+  target: string
+  /** Status class for inbound ("2xx".."5xx"), "allowed"/"blocked" for outbound. */
+  outcome: string
+  count: number
+  firstSeen: string
+  lastSeen: string
+}
+
+export async function getSandboxTraffic(
+  tenantId: string,
+  sandboxId: string,
+): Promise<SandboxTrafficRow[]> {
+  const params = new URLSearchParams({ tenant_id: tenantId, sandbox_id: sandboxId })
+  const res = await fetch(`${baseUrl}/v1/sandbox/traffic?${params}`, { credentials: 'include' })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw Object.assign(new Error(data?.error ?? `Failed to get sandbox traffic: ${res.status}`), { status: res.status })
+  }
+  const data = (await res.json()) as { traffic?: Array<Record<string, unknown>> }
+  return (data.traffic ?? []).map((r) => ({
+    direction: r.direction === 'out' ? 'out' : 'in',
+    target: String(r.target ?? ''),
+    outcome: String(r.outcome ?? ''),
+    count: Number(r.count ?? 0),
+    firstSeen: String(r.first_seen ?? ''),
+    lastSeen: String(r.last_seen ?? ''),
+  }))
+}
+
 // ─── Sandbox Lifecycle (Phase 3) ────────────────────────────────────
 
 export async function stopSandbox(

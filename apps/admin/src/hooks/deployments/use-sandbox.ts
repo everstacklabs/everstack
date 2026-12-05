@@ -40,6 +40,7 @@ import {
   getGatewayStatus,
   listEgressEvents,
   getEgressPolicy,
+  getSandboxTraffic,
   snakeToCamel,
   type SandboxOverview,
   type SandboxInstance,
@@ -55,6 +56,7 @@ import {
   type GatewayStatus,
   type EgressEvent,
   type EgressPolicy,
+  type SandboxTrafficRow,
   type CreateSandboxParams,
   type CreateSandboxResponse,
   type RecreateSandboxParams,
@@ -840,6 +842,20 @@ export function useEgressEvents(
     queryFn: () => listEgressEvents(orgId, sandboxId!, opts),
     enabled: !!orgId && !!sandboxId,
     refetchInterval: 10000,
+  })
+}
+
+export function useSandboxTraffic(
+  sandboxId: string | undefined,
+): UseQueryResult<SandboxTrafficRow[], Error> {
+  const orgId = useOrganizationId()
+
+  return useQuery({
+    queryKey: ['sandbox-traffic', orgId, sandboxId],
+    queryFn: () => getSandboxTraffic(orgId, sandboxId!),
+    enabled: !!orgId && !!sandboxId,
+    // Counts are saved every 5 s on the gateway.
+    refetchInterval: 5000,
   })
 }
 

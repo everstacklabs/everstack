@@ -2896,6 +2896,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					gw.SetTenantActiveFn(pausedTenants.ActiveFn())
 				}
 				globalSandboxProxyShutdown = gw.Shutdown
+				if db := sandboxMgr.DB(); db != nil {
+					traffic := sandbox.NewTrafficRecorder(db)
+					gw.Proxy().SetTrafficRecorder(traffic)
+					globalSandboxProxyShutdown = func(ctx context.Context) error {
+						err := gw.Shutdown(ctx)
+						traffic.Stop()
+						return err
+					}
+				}
 
 				// Extract port from listen address for URL construction
 				listenPort := ""

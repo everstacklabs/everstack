@@ -2,22 +2,26 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Search, ShieldCheck, ShieldOff, Globe } from 'lucide-react'
-import { useEgressPolicy, useSandboxStatsStream } from '@/hooks/deployments/use-sandbox'
+import { useEgressPolicy, useSandboxStatsStream, useSandboxTraffic } from '@/hooks/deployments/use-sandbox'
 import { useAgent } from '@/hooks/deployments/use-agents'
-import type { EgressPolicy } from '@/server/sandbox'
+import type { EgressPolicy, SandboxTrafficRow } from '@/server/sandbox'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
+import { relative } from './activity-view'
 
 const { Popover, PopoverContent, PopoverTrigger } = ui
 
-// Network for one sandbox: the rule it runs under and the traffic it has
-// moved. Per-host lookups are not recorded yet (the DNS proxy has no audit
-// sink wired), so this page says so instead of showing an empty table.
+// Network for one sandbox: the rule it runs under, the requests that came in
+// through its exposed ports, the hosts it reached out to, and the bytes it
+// has moved. Counts come from the gateway, saved every few seconds.
 
 export function NetworkView() {
     const { activeSandboxId, activeSessionId, instances } = useSandboxContext()
     const instance = instances.find((item) => item.id === activeSandboxId)
     const policy = useEgressPolicy(activeSandboxId)
+    const traffic = useSandboxTraffic(activeSandboxId)
+    const inbound = useMemo(() => byTarget(traffic.data, 'in'), [traffic.data])
+    const outbound = useMemo(() => byTarget(traffic.data, 'out'), [traffic.data])
     // A stopped sandbox keeps its session id; only stream while it runs.
     const running = !!instance && isSandboxRunning(instance)
     const statsSession = running ? activeSessionId : undefined
@@ -36,8 +40,23 @@ export function NetworkView() {
                 error={policy.error}
                 agentId={instance?.agentId}
             />
-            <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-16">
-                <EmptyLookups mode={policy.data?.mode} name={instance?.name} />
+            <div className="min-h-0 flex-1 overflow-auto">
+                <TrafficSection title="Coming in" targetLabel="Port" rows={inbound} kind="in">
+                    {traffic.error && !traffic.data ? (
+                        <Note tone="bad">Couldn’t load requests: {traffic.error.message}</Note>
+                    ) : traffic.isLoading ? (
+                        <Note>Loading…</Note>
+                    ) : (
+                        <Note>No requests yet. Requests to its exposed ports show up here within a few seconds.</Note>
+                    )}
+                </TrafficSection>
+                <TrafficSection title="Going out" targetLabel="Host" rows={outbound} kind="out">
+                    <Note>
+                        {policy.data?.mode === 'deny'
+                            ? 'It can’t reach the network, so nothing goes out.'
+                            : 'Which hosts it reaches isn’t recorded yet. The rule above is what applies.'}
+                    </Note>
+                </TrafficSection>
             </div>
             <div className="flex h-9 shrink-0 items-center gap-2 border-t border-[var(--es-edge)] px-4 text-xs text-brand-main-400">
                 <span>Traffic since it started</span>
@@ -204,20 +223,89 @@ function HostsPopover({ hosts, agentId }: { hosts: string[]; agentId: string | u
     )
 }
 
-// ─── Empty state ────────────────────────────────────────────────────
+// ─── Traffic ────────────────────────────────────────────────────────
 
-function EmptyLookups({ mode, name }: { mode: EgressPolicy['mode'] | undefined; name: string | undefined }) {
-    const who = name || 'this sandbox'
-    const body = mode === 'deny'
-        ? `${capitalize(who)} can't reach the network, so there is nothing to look up.`
-        : `The rule above is what applies. A list of each host ${who} looks up, and whether it got through, isn't recorded yet.`
+const ROW = 'grid items-center gap-x-4 px-4 grid-cols-[minmax(0,1fr)_auto_auto] md:grid-cols-[150px_120px_minmax(0,1fr)_120px]'
+
+interface TargetTotals {
+    target: string
+    count: number
+    failed: number
+    refused: number
+    blocked: number
+    firstSeen: string
+    lastSeen: string
+}
+
+// One line per port (inbound) or host (outbound), newest activity first.
+export function byTarget(rows: SandboxTrafficRow[] | undefined, direction: 'in' | 'out'): TargetTotals[] {
+    const map = new Map<string, TargetTotals>()
+    for (const r of rows ?? []) {
+        if (r.direction !== direction) continue
+        const t = map.get(r.target) ?? { target: r.target, count: 0, failed: 0, refused: 0, blocked: 0, firstSeen: r.firstSeen, lastSeen: r.lastSeen }
+        t.count += r.count
+        if (r.outcome === '5xx') t.failed += r.count
+        if (r.outcome === '4xx') t.refused += r.count
+        if (r.outcome === 'blocked') t.blocked += r.count
+        if (Date.parse(r.firstSeen) < Date.parse(t.firstSeen)) t.firstSeen = r.firstSeen
+        if (Date.parse(r.lastSeen) > Date.parse(t.lastSeen)) t.lastSeen = r.lastSeen
+        map.set(r.target, t)
+    }
+    return [...map.values()].sort((a, b) => Date.parse(b.lastSeen) - Date.parse(a.lastSeen))
+}
+
+function TrafficSection({ title, targetLabel, rows, kind, children }: {
+    title: string
+    targetLabel: string
+    rows: TargetTotals[]
+    kind: 'in' | 'out'
+    children: ReactNode
+}) {
     return (
-        <div className="max-w-sm text-center">
-            <h3 className="text-sm font-medium text-brand-main-100">
-                {mode === 'deny' ? 'No outbound traffic' : 'Lookups aren’t recorded yet'}
-            </h3>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-brand-main-400">{body}</p>
-        </div>
+        <section aria-label={title} className="pt-3">
+            <div className={`${ROW} h-8 text-xs text-brand-main-400`}>
+                <h2 className="font-medium text-brand-main-200">{title}</h2>
+                <span className="hidden md:block">{kind === 'in' ? 'Requests' : 'Lookups'}</span>
+                <span className="hidden md:block">{kind === 'in' ? 'Problems' : 'Outcome'}</span>
+                <span className="text-right">Last</span>
+            </div>
+            {rows.length === 0 ? children : (
+                <ul className="border-t border-[var(--es-edge)]">
+                    {rows.map((row) => <TrafficRow key={row.target} row={row} kind={kind} targetLabel={targetLabel} />)}
+                </ul>
+            )}
+        </section>
+    )
+}
+
+function TrafficRow({ row, kind, targetLabel }: { row: TargetTotals; kind: 'in' | 'out'; targetLabel: string }) {
+    const problems = kind === 'in'
+        ? [row.failed > 0 && `${row.failed} failed`, row.refused > 0 && `${row.refused} refused`].filter(Boolean).join(', ')
+        : row.blocked > 0 ? (row.blocked === row.count ? 'blocked' : `${row.blocked} blocked`) : 'allowed'
+    const bad = kind === 'in' ? row.failed > 0 : row.blocked > 0
+    return (
+        <li className={`${ROW} min-h-10 border-b border-[var(--es-edge)] py-2`} aria-label={`${targetLabel} ${row.target}`}>
+            <span className="truncate font-mono text-[13px] font-semibold text-brand-main-50">
+                {kind === 'in' ? `:${row.target}` : row.target}
+            </span>
+            <span className="text-[13px] tabular-nums text-brand-main-100">
+                {row.count.toLocaleString()} <span className="text-brand-main-400 md:hidden">{kind === 'in' ? 'requests' : 'lookups'}</span>
+            </span>
+            <span className={`hidden truncate text-[13px] md:block ${bad ? 'text-danger' : 'text-brand-main-400'}`}>
+                {problems || 'none'}
+            </span>
+            <span className="text-right text-xs tabular-nums text-brand-main-400" title={`First seen ${new Date(row.firstSeen).toLocaleString()}`}>
+                {relative(row.lastSeen)}
+            </span>
+        </li>
+    )
+}
+
+function Note({ children, tone }: { children: ReactNode; tone?: 'bad' }) {
+    return (
+        <p className={`border-t border-[var(--es-edge)] px-4 py-4 text-[13px] ${tone === 'bad' ? 'text-danger' : 'text-brand-main-400'}`}>
+            {children}
+        </p>
     )
 }
 
@@ -226,10 +314,6 @@ function EmptyLookups({ mode, name }: { mode: EgressPolicy['mode'] | undefined; 
 // The DNS proxy treats "*.example.com" as subdomains only, never the apex.
 function isWildcard(host: string): boolean {
     return host.startsWith('*.')
-}
-
-function capitalize(s: string): string {
-    return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
 function formatBytes(bytes: number): string {

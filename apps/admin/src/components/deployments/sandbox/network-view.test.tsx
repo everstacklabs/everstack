@@ -2,13 +2,14 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { EgressPolicy } from '@/server/sandbox'
+import type { EgressPolicy, SandboxTrafficRow } from '@/server/sandbox'
 
 const state: {
     policy: { data?: EgressPolicy; isLoading: boolean; error: (Error & { status?: number }) | null }
     instance: Record<string, unknown>
     agent: { data?: { name: string }; isError: boolean }
     stats?: { networkRxBytes: number; networkTxBytes: number }
+    traffic?: SandboxTrafficRow[]
 } = { policy: { isLoading: false, error: null }, instance: {}, agent: { isError: false } }
 const start = vi.fn()
 
@@ -19,12 +20,14 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@/hooks/deployments/use-sandbox', () => ({
     useEgressPolicy: () => state.policy,
+    useSandboxTraffic: () => ({ data: state.traffic, isLoading: false, error: null }),
     useSandboxStatsStream: () => ({ latestStats: state.stats, isStreaming: !!state.stats, start, stop: vi.fn() }),
 }))
 vi.mock('@/hooks/deployments/use-agents', () => ({ useAgent: () => state.agent }))
 vi.mock('./sandbox-context', () => ({
     useSandboxContext: () => ({ activeSandboxId: 'sbx_1', activeSessionId: 'ses_1', instances: [state.instance] }),
 }))
+vi.mock('./activity-view', () => ({ relative: () => '2 min ago' }))
 vi.mock('./lifecycle', () => ({ isSandboxRunning: (i: { running?: boolean }) => !!i.running }))
 
 import { NetworkView } from './network-view'
@@ -34,6 +37,7 @@ beforeEach(() => {
     state.instance = { id: 'sbx_1', name: 'tidy-wren', running: true }
     state.agent = { isError: false }
     state.stats = undefined
+    state.traffic = []
     start.mockClear()
 })
 afterEach(cleanup)
@@ -46,14 +50,35 @@ describe('NetworkView', () => {
         render(<NetworkView />)
         expect(text()).toContain('Open internet')
         expect(text()).toContain('Set when the sandbox was created.')
-        expect(text()).toContain('Lookups aren’t recorded yet')
+        expect(text()).toContain('No requests yet')
+        expect(text()).toContain('Which hosts it reaches isn’t recorded yet')
+    })
+
+    it('lists each exposed port with its requests and failures', () => {
+        state.policy.data = { mode: 'allow', allowedHosts: [] }
+        const seen = (ago: number) => new Date(Date.now() - ago).toISOString()
+        state.traffic = [
+            { direction: 'in', target: '3000', outcome: '2xx', count: 409, firstSeen: seen(600_000), lastSeen: seen(120_000) },
+            { direction: 'in', target: '3000', outcome: '5xx', count: 3, firstSeen: seen(500_000), lastSeen: seen(130_000) },
+            { direction: 'in', target: '3000', outcome: '4xx', count: 12, firstSeen: seen(500_000), lastSeen: seen(140_000) },
+            { direction: 'in', target: '8080', outcome: '2xx', count: 1, firstSeen: seen(900_000), lastSeen: seen(900_000) },
+        ]
+        render(<NetworkView />)
+        const rows = Array.from(document.querySelectorAll('li[aria-label^="Port"]')).map((li) => li.textContent ?? '')
+        expect(rows).toHaveLength(2)
+        expect(rows[0]).toContain(':3000')
+        expect(rows[0]).toContain('424')
+        expect(rows[0]).toContain('3 failed, 12 refused')
+        expect(rows[1]).toContain(':8080')
+        expect(rows[1]).toContain('none')
+        expect(text()).not.toContain('No requests yet')
     })
 
     it('says no internet for deny', () => {
         state.policy.data = { mode: 'deny', allowedHosts: [] }
         render(<NetworkView />)
         expect(text()).toContain('No internet')
-        expect(text()).toContain("Tidy-wren can't reach the network")
+        expect(text()).toContain('It can’t reach the network, so nothing goes out.')
     })
 
     it('collapses an allowlist to a count that opens a searchable, wildcard-first list', async () => {

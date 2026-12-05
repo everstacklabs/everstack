@@ -45,6 +45,19 @@ type ProxyHandler struct {
 	// tenantActiveFn reports whether a tenant's instance may run compute.
 	// Nil treats every tenant as active.
 	tenantActiveFn atomic.Pointer[func(ctx context.Context, tenantID string) bool]
+	// traffic, when set, counts every request proxied to a sandbox port.
+	traffic TrafficRecorder
+}
+
+// TrafficRecorder counts requests proxied to a sandbox's exposed ports.
+type TrafficRecorder interface {
+	RecordIngress(tenantID, sandboxID string, port, status int)
+}
+
+// SetTrafficRecorder installs the per-port request counter. Call before the
+// gateway serves traffic.
+func (h *ProxyHandler) SetTrafficRecorder(rec TrafficRecorder) {
+	h.traffic = rec
 }
 
 // NewProxyHandler creates a new reverse proxy handler.
@@ -344,6 +357,19 @@ func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, ma
 		return
 	}
 
+	if h.traffic != nil {
+		sw := &statusWriter{ResponseWriter: w}
+		w = sw
+		defer func() {
+			// A client that left before the app answered gets a 502 from the
+			// error handler; that is not the app failing, so it isn't counted.
+			if r.Context().Err() != nil && sw.status >= 500 {
+				return
+			}
+			h.traffic.RecordIngress(mapping.TenantID, mapping.SandboxID, mapping.Port, sw.status)
+		}()
+	}
+
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.FlushInterval = -1 // SSE/streaming support
 	proxy.Transport = transport
@@ -572,3 +598,27 @@ func (s *SimpleLookup) LookupPortMappingByID(ctx context.Context, sandboxID stri
 	}
 	return nil, fmt.Errorf("lookup by sandbox ID not supported")
 }
+
+// statusWriter remembers the status written to the client. Unwrap lets
+// http.ResponseController reach the real writer's Flush and Hijack, which the
+// reverse proxy uses for streaming and upgraded connections.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 || w.status < 200 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
