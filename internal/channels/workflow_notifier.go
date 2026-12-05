@@ -27,5 +27,5 @@ func (n *WorkflowNotifier) Notify(ctx context.Context, tenantID, channelConfigID
 	if config == nil {
 		return fmt.Errorf("channel config not found")
 	}
-	return n.manager.SendRichNotification(ctx, channelConfigID, channelRef, OutboundMessage{Text: text})
+	return n.manager.SendRichNotificationForTenant(ctx, tenantID, channelConfigID, channelRef, OutboundMessage{Text: text})
 }

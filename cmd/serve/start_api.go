@@ -3293,8 +3293,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// ─── Channel Connectors (Discord, Slack, Telegram) ──────────────
 	var channelMgr *channelpkg.ChannelManager
+	// channelConfigStore stays nil without agentsDB; the alerts server then
+	// refuses channel targets rather than skipping the ownership check.
+	var channelConfigStore *channelpkg.PostgresStore
 	if agentsDB != nil {
 		channelStore := channelpkg.NewPostgresStore(agentsDB)
+		channelConfigStore = channelStore
 		hostName, _ := os.Hostname()
 		agentLister := channelpkg.NewDBAgentLister(agentsDB)
 		dispatcher := channelpkg.NewAgentDispatcher(agentLister, agentsDB)
@@ -3387,6 +3391,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
 		alertsServer.SetFeatureGate(alertsGate.CheckWithPlan)
+		if channelConfigStore != nil {
+			alertsServer.SetChannelConfigs(channelConfigStore)
+		}
 		if err := apis.RegisterService(ctx, alertsServer); err != nil {
 			logger.WithError(err).Warn("alerts: failed to register alerts service")
 		}

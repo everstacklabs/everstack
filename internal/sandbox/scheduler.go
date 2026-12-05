@@ -17,7 +17,9 @@ import (
 // CronNotifier is called when a cron job with channel notification fires.
 // Implemented by the channel manager to send messages back to messaging platforms.
 type CronNotifier interface {
-	SendCronNotification(ctx context.Context, channelConfigID, channelRef, threadRef, message string) error
+	// SendCronNotificationForTenant must refuse a channel config that does not
+	// belong to tenantID: the ID comes from the stored cron row.
+	SendCronNotificationForTenant(ctx context.Context, tenantID, channelConfigID, channelRef, threadRef, message string) error
 }
 
 // CronScheduler periodically checks for due cron jobs and executes them.
@@ -205,7 +207,7 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 		if execErr != "" {
 			notifyMsg = fmt.Sprintf("Cron job \"%s\" failed: %s", c.Name, execErr)
 		}
-		if notifyErr := s.notifier.SendCronNotification(ctx, c.ChannelConfigID.String, c.ChannelRef.String, c.ThreadRef.String, notifyMsg); notifyErr != nil {
+		if notifyErr := s.notifier.SendCronNotificationForTenant(ctx, c.TenantID, c.ChannelConfigID.String, c.ChannelRef.String, c.ThreadRef.String, notifyMsg); notifyErr != nil {
 			logger.WithFields("cron_id", c.ID, "error", notifyErr.Error()).
 				Warn("cron_scheduler: failed to send channel notification")
 		}

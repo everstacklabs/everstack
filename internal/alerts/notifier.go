@@ -46,8 +46,11 @@ const (
 	colorResolved = 0x22C55E // green-500
 )
 
-// ChannelNotifier sends rich OutboundMessages to a channel connector.
+// ChannelNotifier sends rich OutboundMessages to a channel connector. The
+// connector must belong to tenantID: a target's channel config ID is stored
+// data, and sending through another tenant's bot must be refused.
 type ChannelNotifier interface {
+	SendRichNotificationForTenant(ctx context.Context, tenantID, channelConfigID, channelRef string, msg channels.OutboundMessage) error
 }
 
 // AlertEmailSender is the alert-only part of email.Sender.
@@ -388,7 +391,7 @@ func (n *NotificationRouter) sendViaChannel(ctx context.Context, target *Notific
 	logger.WithFields("target", target.Name, "channel_config_id", target.ChannelConfigID.String, "channel_ref", target.PlatformChannelRef.String).
 		Debug("alerts: sending channel notification")
 
-	err := n.channelMgr.SendRichNotification(ctx, target.ChannelConfigID.String, target.PlatformChannelRef.String, msg)
+	err := n.channelMgr.SendRichNotificationForTenant(ctx, target.TenantID, target.ChannelConfigID.String, target.PlatformChannelRef.String, msg)
 	if err != nil {
 		logger.WithFields("target", target.Name, "channel_config_id", target.ChannelConfigID.String, "channel_ref", target.PlatformChannelRef.String).WithError(err).
 			Warn("alerts: failed to send channel notification: verify the bot has Send Messages permission in this channel")

@@ -174,7 +174,7 @@ func TestEmailDetailsDoNotCollideWithinBucket(t *testing.T) {
 
 type countingChannel struct{ calls int }
 
-func (c *countingChannel) SendRichNotification(context.Context, string, string, channels.OutboundMessage) error {
+func (c *countingChannel) SendRichNotificationForTenant(context.Context, string, string, string, channels.OutboundMessage) error {
 	c.calls++
 	return nil
 }

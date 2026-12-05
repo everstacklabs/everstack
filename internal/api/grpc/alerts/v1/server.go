@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/alerts"
+	"github.com/everstacklabs/everstack/internal/channels"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -44,6 +45,61 @@ type Server struct {
 	serviceInterceptors []connect.Interceptor
 	// gate checks the alerts feature for one call; nil allows every call.
 	gate func(ctx context.Context, procedure string) error
+	// channelConfigs verifies a channel target's channel config belongs to
+	// the caller's tenant. Nil refuses every channel config ID.
+	channelConfigs ChannelConfigLookup
+}
+
+// ChannelConfigLookup loads a channel config scoped to one tenant, returning
+// nil when no such config exists for that tenant. channels.PostgresStore
+// implements it.
+type ChannelConfigLookup interface {
+	GetChannelConfig(ctx context.Context, id, tenantID string) (*channels.ChannelConfigRecord, error)
+}
+
+// SetChannelConfigs sets the tenant-scoped channel config lookup used to
+// validate channel notification targets on create and update.
+func (s *Server) SetChannelConfigs(lookup ChannelConfigLookup) *Server {
+	s.channelConfigs = lookup
+	return s
+}
+
+// errChannelConfigNotFound is returned whether the channel config does not
+// exist or belongs to another tenant, so callers cannot probe for other
+// tenants' configs.
+var errChannelConfigNotFound = connect.NewError(connect.CodeNotFound, errors.New("channel integration not found"))
+
+// checkChannelConfig refuses a target whose channel config is not owned by
+// tenantID. It runs for every target type that carries a channel config ID,
+// not only channel targets: the column's foreign key is not tenant-scoped, so
+// a webhook target could otherwise store another tenant's config ID (and the
+// foreign key error would reveal whether it exists).
+func (s *Server) checkChannelConfig(ctx context.Context, tenantID string, channelConfigID sql.NullString) error {
+	if !channelConfigID.Valid || channelConfigID.String == "" {
+		return nil
+	}
+	// Both columns are UUIDs; anything else cannot match and would make the
+	// query fail instead of returning not found. Only the canonical spelling
+	// is accepted, since uuid.Parse also takes URN and brace forms that
+	// PostgreSQL rejects.
+	parsed, err := uuid.Parse(channelConfigID.String)
+	if err != nil || parsed.String() != strings.ToLower(channelConfigID.String) {
+		return errChannelConfigNotFound
+	}
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return errChannelConfigNotFound
+	}
+	if s.channelConfigs == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("channel integrations are not available on this gateway"))
+	}
+	cfg, err := s.channelConfigs.GetChannelConfig(ctx, channelConfigID.String, tenantID)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("verify channel integration: %w", err))
+	}
+	if cfg == nil || !channels.SameTenant(cfg.TenantID, tenantID) {
+		return errChannelConfigNotFound
+	}
+	return nil
 }
 
 // SetFeatureGate sets the alerts feature check, applied inside every
@@ -341,6 +397,9 @@ func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Requ
 		MinSeverity:        severityToString(msg.MinSeverity),
 		Enabled:            msg.Enabled,
 	}
+	if err := s.checkChannelConfig(ctx, tenantID, record.ChannelConfigID); err != nil {
+		return nil, err
+	}
 
 	if err := s.store.CreateNotificationTarget(ctx, record); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("create notification target: %w", err))
@@ -423,6 +482,11 @@ func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Requ
 	}
 	if msg.Enabled != nil {
 		existing.Enabled = *msg.Enabled
+	}
+	// Checked on the merged record, so flipping a target to channel cannot
+	// activate a foreign channel config ID stored on it earlier.
+	if err := s.checkChannelConfig(ctx, tenantID, existing.ChannelConfigID); err != nil {
+		return nil, err
 	}
 
 	if err := s.store.UpdateNotificationTarget(ctx, existing); err != nil {
