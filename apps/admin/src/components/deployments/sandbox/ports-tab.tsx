@@ -100,6 +100,16 @@ export function useSandboxPorts(sessionId: string | undefined) {
     })
 }
 
+/**
+ * True when a listener only accepts connections from inside the sandbox
+ * (127.x, ::1). The preview reaches the sandbox from outside, so such a
+ * port cannot be previewed until the server listens on 0.0.0.0.
+ */
+export const isLocalOnly = (address?: string) => {
+    const host = (address ?? '').split('%')[0].replace(/^\[|\]$/g, '')
+    return host.startsWith('127.') || host === '::1' || host === 'localhost'
+}
+
 export function useDetectedPorts(sessionId: string | undefined) {
     return useQuery({
         queryKey: [...DETECTED_PORTS_KEY, sessionId],

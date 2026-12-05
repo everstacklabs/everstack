@@ -1775,8 +1775,9 @@ func (b *DockerBackend) DetectListeningPorts(ctx context.Context, id string) ([]
 	ssCtx, ssCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer ssCancel()
 	ssResult, err := b.Exec(ssCtx, id, sandbox.ExecRequest{
-		Command: []string{"ss", "-tlnp"},
-		Timeout: 5 * time.Second,
+		Command:   []string{"ss", "-tlnp"},
+		Timeout:   5 * time.Second,
+		SilentLog: true, // port polling from the console; not user activity
 	})
 	if err == nil && ssResult.ExitCode == 0 && ssResult.Stdout != "" {
 		return sandbox.ParseListeningSockets(ssResult.Stdout), nil
