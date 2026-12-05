@@ -8,6 +8,8 @@ import (
 var awsExampleKey = "AKIA" + "IOSFODNN7EXAMPLE"
 
 func TestScrubCredentials(t *testing.T) {
+	projectKey := "sk-proj-" + strings.Repeat("A", 48)
+	apiKey := "sk-" + strings.Repeat("B", 48)
 	cases := []struct {
 		in       string
 		gone     string
@@ -18,6 +20,8 @@ func TestScrubCredentials(t *testing.T) {
 		{"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig", "eyJhbGciOiJIUzI1NiJ9", "Authorization: Bearer [redacted]"},
 		{`headers={"authorization": "Basic dXNlcjpwYXNz"}`, "dXNlcjpwYXNz", `"authorization": "Basic [redacted]`},
 		{"curl -H 'bearer abcdefghij123'", "abcdefghij123", "bearer [redacted]"},
+		{"openai.AuthenticationError: Incorrect API key provided: " + projectKey + ".", strings.Repeat("A", 16), "sk-[redacted]"},
+		{"key " + apiKey, strings.Repeat("B", 16), "sk-[redacted]"},
 		// Built at run time so the repository's secret scan does not flag
 		// AWS's documented example key.
 		{"aws: " + awsExampleKey + " denied", awsExampleKey, "aws: [redacted-aws-key] denied"},

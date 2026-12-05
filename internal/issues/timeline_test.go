@@ -166,6 +166,11 @@ func TestLegacyActivityDropsLabels(t *testing.T) {
 }
 
 func TestScrubStacktrace(t *testing.T) {
+	apiKey := "sk-" + strings.Repeat("AbCdEf0123456789", 3)
+	in := "Traceback (most recent call last):\n  File \"/app/pay.py\", line 3, in charge\n" +
+		"requests.exceptions.HTTPError: 401 for url: https://api.example.com/v1?token=abc123&x=1\n" +
+		"psycopg.OperationalError: postgres://app:hunter2@db:5432/main\n" +
+		"openai.AuthenticationError: Incorrect API key provided: " + apiKey + "\n\n"
 	got := ScrubStacktrace(in)
 	for _, secret := range []string{"abc123", "hunter2", "AbCdEf0123456789"} {
 		if strings.Contains(got, secret) {

@@ -1,14 +1,22 @@
 package sandbox
 
 import (
+	"encoding/base64"
 	"net/http"
+	"strings"
 	"testing"
 )
 
 func TestSetCredentialHeader(t *testing.T) {
+	loginToken := strings.Join([]string{
+		base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256"}`)),
+		base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"fixture-user"}`)),
+		base64.RawURLEncoding.EncodeToString([]byte("fixture-signature")),
+	}, ".")
 	cases := []struct {
 		name, credential, wantAuth, wantKey string
 	}{
+		{"login token goes as a bearer", loginToken, "Bearer " + loginToken, ""},
 		{"api key goes in the api key header", "sk-mf-abc123", "", "sk-mf-abc123"},
 		{"a key that merely starts like a token is still a key", "eyJnotatoken", "", "eyJnotatoken"},
 		{"nothing set for an empty credential", "", "", ""},
