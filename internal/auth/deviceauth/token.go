@@ -157,6 +157,8 @@ func deriveTokenKey(masterKey []byte) []byte {
 	return derivedKey
 }
 
+// Keep ewt and ewt-cli until tokens issued before 2026-12-06 expire
+// (90 days), then remove both IDs.
 var cliClientIDs = map[string]struct{}{"evs-cli": {}, "ewt-cli": {}, "ewt": {}}
 
 // IsCLIClientID reports whether a verified token's client_id belongs to a

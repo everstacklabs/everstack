@@ -624,6 +624,9 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		}
 	}
 	if tenantID == "" {
+		if enterprise.ManagedGateway() {
+			return reject()
+		}
 		// Standalone self-hosted deployments have no tenant_config hostname
 		// mapping. Preserve their single-org scope while managed instances use
 		// the verified request instance above.
@@ -733,8 +736,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	// writes additionally need an owner or admin.
 	// Two cases where a role must not be trusted for those writes: the
 	// member was matched by email rather than by the token's user id, and a
-	// managed gateway where the request did not resolve to an instance, so
-	// the write would land on the bare organization id.
+	// managed gateway where the resolved ID equals the bare organization ID.
 	adminWriteUnsafe := cliBearerOrgAdminProcedures[procedure] &&
 		(viaIdentityLink || (enterprise.ManagedGateway() && tenantID == identity.OrganizationID))
 	if adminWriteUnsafe || !cliBearerRoleAllows(procedure, membership.Role) {
