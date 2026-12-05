@@ -539,7 +539,8 @@ type Lang = 'node' | 'python' | 'go'
 interface Dialect {
   /** A field name from its API (snake_case) name. */
   key: (snake: string) => string
-  pair: (key: string, value: string) => string
+  /** What stands between a name and its value. */
+  is: string
   /** A 64-bit whole number. */
   long: (value: number) => string
   bool: (value: boolean) => string
@@ -560,7 +561,7 @@ const DIALECTS: Record<Lang, Dialect> = {
   // The typed client: generated field names, and bigint for 64-bit numbers.
   node: {
     key: camel,
-    pair: (key, value) => `${key}: ${value}`,
+    is: ': ',
     long: (value) => `${value}n`,
     bool: String,
     list: (items) => `[${items.join(', ')}]`,
@@ -572,7 +573,7 @@ const DIALECTS: Record<Lang, Dialect> = {
   },
   python: {
     key: (snake) => snake,
-    pair: (key, value) => `${key}=${value}`,
+    is: '=',
     long: String,
     bool: (value) => (value ? 'True' : 'False'),
     list: (items) => `[${items.join(', ')}]`,
@@ -584,7 +585,7 @@ const DIALECTS: Record<Lang, Dialect> = {
   },
   go: {
     key: quoted,
-    pair: (key, value) => `${key}: ${value}`,
+    is: ': ',
     long: String,
     bool: String,
     list: (items) => `[]string{${items.join(', ')}}`,
@@ -601,23 +602,34 @@ const DIALECTS: Record<Lang, Dialect> = {
  * the page's order. Every field of the create call that the request sets is
  * here, under its real name. Allowed hosts are not: the call has no such
  * field. The tailnet key is read from the environment, never written out.
+ * Each value is a piece of its own; the size is one piece, as on the page.
  */
 function requestLines(request: CreateSandboxParams, d: Dialect): CreatePart[][] {
   const lines: CreatePart[][] = []
-  const line = (field: CreateField, pairs: ([string, string] | undefined)[]) => {
+  const line = (field: CreateField, pairs: ([string, string] | undefined)[], whole = false) => {
     const said = pairs.filter((pair): pair is [string, string] => pair !== undefined)
-    if (said.length > 0) lines.push([{ text: said.map(([key, value]) => d.pair(d.key(key), value)).join(', '), field }])
+    if (said.length === 0) return
+    if (whole) {
+      lines.push([{ text: said.map(([key, value]) => `${d.key(key)}${d.is}${value}`).join(', '), field }])
+      return
+    }
+    lines.push(
+      said.flatMap(([key, value], index): CreatePart[] => [
+        { text: `${index > 0 ? ', ' : ''}${d.key(key)}${d.is}` },
+        { text: value, field },
+      ]),
+    )
   }
   const has = <T,>(value: T | undefined | '' | false | 0, write: (value: T) => string, key: string): [string, string] | undefined =>
     value ? [key, write(value as T)] : undefined
 
   line('name', [has(request.name, quoted, 'name')])
   line('image', [request.templateId ? ['template_id', quoted(request.templateId)] : has(request.image, quoted, 'image')])
-  line('size', [
-    has(request.cpuLimit, String, 'cpu_limit'),
-    has(request.memoryMb, d.long, 'memory_mb'),
-    has(request.diskMb, d.long, 'disk_mb'),
-  ])
+  line(
+    'size',
+    [has(request.cpuLimit, String, 'cpu_limit'), has(request.memoryMb, d.long, 'memory_mb'), has(request.diskMb, d.long, 'disk_mb')],
+    true,
+  )
   line('commands', [has(request.timeoutSeconds, String, 'timeout_seconds')])
   line('network', [
     has(request.networkMode, quoted, 'network_mode'),

@@ -614,10 +614,15 @@ describe('the SDK calls', () => {
   })
 
   it('points each line at the row that changes it', () => {
-    const fields = createPythonParts(everything).flatMap((part) => (part.field ? [part.field] : []))
+    const rows = (parts: { field?: string }[]) => [...new Set(parts.flatMap((part) => (part.field ? [part.field] : [])))]
+    const fields = rows(createPythonParts(everything))
     expect(fields).toEqual(['name', 'image', 'size', 'commands', 'network', 'kept', 'code', 'ssh', 'desktop', 'tailnet', 'storage', 'labels'])
-    const go = createGoParts(everything).flatMap((part) => (part.field ? [part.field] : []))
-    expect(go).toEqual(fields)
+    expect(rows(createGoParts(everything))).toEqual(fields)
+    expect(rows(createNodeParts(everything))).toEqual(fields)
+    // A value is a piece of its own; the size is one piece, as on the page.
+    const texts = createPythonParts(everything).filter((part) => part.field).map((part) => part.text)
+    expect(texts).toContain('"calm-fox"')
+    expect(texts).toContain(`cpu_limit=${small.cpu}, memory_mb=${small.memoryMb}, disk_mb=${small.diskMb}`)
   })
 })
 
