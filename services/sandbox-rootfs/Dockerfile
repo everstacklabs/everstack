@@ -55,6 +55,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     sudo \
     openssh-server \
     tmux \
+    zsh \
+    zsh-autosuggestions \
+    zsh-syntax-highlighting \
     docker.io \
     python3 \
     python3-pip \
@@ -254,6 +257,16 @@ if [ -n "$BASH_VERSION" ] && [ -z "$__EVERSTACK_AUDIT_INSTALLED" ]; then
     PROMPT_COMMAND="__everstack_audit; ${PROMPT_COMMAND:-:}"
 fi
 BASHRC
+
+# Interactive shell: zsh as the sandbox user's login shell, plus the shared
+# prompt, history, completion and plugin setup. The same script builds the
+# Docker sandbox images (internal/sandbox/docker/Dockerfile.base and
+# infra/images/Dockerfile.base), so every sandbox shell looks the same. It
+# also adds a zsh twin of the audit hook above and the npm-global PATH
+# snippet for zsh. sandbox-agent opens console shells with the user's
+# passwd shell, falling back to zsh, bash, then sh.
+COPY internal/sandbox/docker/common/shell/ /tmp/everstack-shell/
+RUN sh /tmp/everstack-shell/install.sh sandbox && rm -rf /tmp/everstack-shell
 
 COPY <<'EOF' /etc/ssh/sshd_config.d/everstack-sandbox.conf
 PermitRootLogin no
