@@ -83,7 +83,7 @@ function ConsoleTools({ sandboxId, onFullScreen }: { sandboxId: string; onFullSc
   if (!instance || !isSandboxRunning(instance)) return null
   return <>
     <QuietIconButton label="Files" pressed={open === 'files'} icon={<Iconify.Icon icon="lucide:folder" className="size-4" />} onClick={() => show(open === 'files' ? undefined : 'files')} />
-    <QuietIconButton label="SSH access" icon={<Iconify.Icon icon="lucide:key-round" className="size-4" />} onClick={() => setSsh(true)} />
+    <QuietIconButton label="SSH access" icon={<Iconify.Icon icon="lucide:square-terminal" className="size-4" />} onClick={() => setSsh(true)} />
     <QuietIconButton label="Full screen" icon={<Iconify.Icon icon="lucide:maximize-2" className="size-4" />} onClick={onFullScreen} />
     <ToolbarDivider />
     <Dialog open={ssh} onOpenChange={setSsh}>
