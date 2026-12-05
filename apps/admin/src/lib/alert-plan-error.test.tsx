@@ -75,6 +75,15 @@ describe('email target plan refusals', () => {
     },
   )
 
+  it('drops the code name the gateway puts in front of the message', () => {
+    // The real grpc-message from a local gateway for eleven addresses.
+    const error = refusal('failed_precondition: An email target can have at most 10 addresses.')
+    expect(showAlertPlanError(error, 'target')).toBe(true)
+    expect(vi.mocked(toast.error).mock.calls[0]![0]).toBe(
+      'An email target can have at most 10 addresses.',
+    )
+  })
+
   it('accepts the code by name as well as by number', () => {
     expect(isAlertPlanRefusal(refusal(KIND_REFUSED, 'failed_precondition'), 'target')).toBe(true)
     expect(isAlertPlanRefusal(refusal(KIND_REFUSED), 'rule')).toBe(false)

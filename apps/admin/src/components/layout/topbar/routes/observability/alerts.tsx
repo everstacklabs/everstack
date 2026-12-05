@@ -715,7 +715,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
 
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
-            <SheetContent side="right" className="min-w-[480px]">
+            <SheetContent side="right" className="w-full sm:w-3/4 sm:min-w-[480px]">
                 <SheetHeader>
                     <SheetTitle>{mode === 'edit' ? 'Edit Notification Target' : 'Create Notification Target'}</SheetTitle>
                 </SheetHeader>

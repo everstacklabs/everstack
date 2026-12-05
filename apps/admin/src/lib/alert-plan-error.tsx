@@ -12,9 +12,15 @@ export function isAlertPlanRefusal(error: unknown, operation: 'rule' | 'target')
   return code === expected || code === name
 }
 
+/**
+ * The server's explanation. The gateway sends it as "failed_precondition:
+ * <message>" (the code is wrapped into the message once more on the way
+ * out), so a leading code name is dropped.
+ */
 function serverMessage(error: unknown): string {
   const raw = (error as { rawMessage?: unknown }).rawMessage
-  return typeof raw === 'string' ? raw : cleanErrorMessage(error)
+  const text = typeof raw === 'string' ? raw : cleanErrorMessage(error)
+  return text.replace(/^(?:failed_precondition|resource_exhausted):\s*/, '')
 }
 
 /** Alert limits are plan refusals, so preserve the server's explanation. */
