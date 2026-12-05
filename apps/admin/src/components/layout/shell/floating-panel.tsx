@@ -15,7 +15,7 @@ const gutter = 8
 const PanelExpansion = createContext<{ expanded: boolean; toggle: () => void } | null>(null)
 const iconButton = 'grid size-[1.75rem] shrink-0 place-items-center rounded-md bg-[var(--es-control-bg)] p-0 text-brand-main-100 shadow-[inset_0_0_0_0.5px_var(--es-edge)] outline-none hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50'
 
-function FrameContent({ frame, record, compact, children, style, onKeyDown, onOpenAutoFocus, onCloseAutoFocus, ...props }: Props & { frame: HTMLElement }) {
+function FrameContent({ frame, record, compact, children, style, onKeyDown, onPointerDownOutside, onOpenAutoFocus, onCloseAutoFocus, ...props }: Props & { frame: HTMLElement }) {
   const key = record && `es.panel.width.${record}`
   const [width, setWidth] = useState(() => {
     try {
@@ -42,10 +42,20 @@ function FrameContent({ frame, record, compact, children, style, onKeyDown, onOp
       <Dialog.Content
         {...props}
         data-slot="sheet-content"
+        data-expanded={expanded}
         data-floating-panel={record ?? 'form'}
         ref={content}
-        className={`@container/panel es-raised absolute z-50 flex min-h-0 flex-col overflow-hidden bg-[var(--es-sheet-bg)] text-brand-main-50 outline-none [--es-sheet-bg:var(--color-brand-main-900)] light:[--es-sheet-bg:var(--color-brand-main-950)] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-right-2 duration-150 transition-none motion-reduce:animate-none ${expanded ? 'inset-0' : 'inset-y-2 right-2 rounded-xl max-md:w-[calc(100%-16px)]!'}`}
+        className={`@container/panel es-raised absolute z-50 flex min-h-0 flex-col bg-[var(--es-sheet-bg)] text-brand-main-50 outline-none [--es-sheet-bg:var(--color-brand-main-900)] light:[--es-sheet-bg:var(--color-brand-main-950)] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-right-2 duration-150 transition-none motion-reduce:animate-none ${expanded ? 'inset-0' : 'top-(--es-sheet-inset) right-2 bottom-2 rounded-xl max-md:w-[calc(100%-16px)]!'}`}
         style={{ ...style, width: expanded ? '100%' : width ?? (record ? initialWidth[record] : compact ? '28rem' : '32.5rem'), maxWidth: expanded ? '100%' : 'calc(100% - 16px)', minWidth: 0, height: 'auto' }}
+        onPointerDownOutside={(event) => {
+          // A native resize handle can intercept the press before Radix records it inside the React tree.
+          const target = event.detail.originalEvent.target
+          if (target instanceof Node && content.current?.contains(target)) {
+            event.preventDefault()
+            return
+          }
+          onPointerDownOutside?.(event)
+        }}
         onOpenAutoFocus={(event) => {
           opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
           onOpenAutoFocus?.(event)
@@ -75,14 +85,14 @@ function FrameContent({ frame, record, compact, children, style, onKeyDown, onOp
         }}
       >
         <PanelExpansion.Provider value={record === 'trace' || record === 'log' ? { expanded, toggle: () => setExpanded(value => !value) } : null}>
-          {children}
+          <div data-slot="floating-panel-body" className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit]">{children}</div>
         </PanelExpansion.Provider>
         {record && !expanded && (
           <button
             type="button"
             aria-label="Resize panel"
             title="Drag to resize, or use the left and right arrow keys"
-            className="absolute inset-y-4 left-0 hidden w-2 cursor-ew-resize touch-none bg-transparent outline-none focus-visible:after:absolute focus-visible:after:inset-x-0.5 focus-visible:after:top-1/2 focus-visible:after:h-4 focus-visible:after:-translate-y-1/2 focus-visible:after:rounded-full focus-visible:after:bg-brand-main-400 md:block"
+            className="absolute inset-y-4 -left-2 hidden w-4 cursor-ew-resize touch-none bg-transparent outline-none focus-visible:after:absolute focus-visible:after:inset-x-0.5 focus-visible:after:top-1/2 focus-visible:after:h-4 focus-visible:after:-translate-y-1/2 focus-visible:after:rounded-full focus-visible:after:bg-brand-main-400 md:block"
             onPointerDown={(event) => {
               if (event.button !== 0 || !event.isPrimary || !content.current) return
               event.preventDefault()

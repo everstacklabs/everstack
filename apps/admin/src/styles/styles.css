@@ -19,7 +19,25 @@ code {
   font-family: var(--font-mono);
 }
 
+/* Side-sheet dividers meet the top edge of the console's content frame. */
+[data-floating-panel] {
+  --es-sheet-inset: calc(var(--spacing) * 2);
+}
+[data-floating-panel][data-expanded='true'] {
+  --es-sheet-inset: 0px;
+}
+
+[data-slot='sheet-content']:is([data-side='left'], [data-side='right']) > [data-slot='sheet-header-row'],
+[data-slot='floating-panel-body'] > [data-slot='sheet-header-row'],
+[data-slot='sheet-toolbar'] {
+  height: calc(var(--es-shell-topbar-height) - var(--es-sheet-inset, 0px));
+  flex-shrink: 0;
+  min-height: 0;
+  border-bottom-color: var(--es-edge);
+}
+
 :root {
+  --es-shell-topbar-height: calc(var(--spacing) * 13);
   --background: oklch(1 0 0);
   --foreground: oklch(0.18 0.003 286);
   --card: oklch(0.985 0.001 286);

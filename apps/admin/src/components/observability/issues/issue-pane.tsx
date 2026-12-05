@@ -143,7 +143,7 @@ export function IssuePane({
 
   const headerIssue = data?.issue ?? (view === 'loading' ? seed : undefined)
   const panelHeader = mode === 'split' && (
-    <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--es-edge)] px-4 py-2">
+    <header data-slot="sheet-toolbar" className="flex shrink-0 items-center gap-2 border-b border-[var(--es-edge)] px-4">
       {headerIssue ? <IssueEyebrow issue={headerIssue} /> : (
         <div className="min-w-0 flex-1">
           {view === 'loading' && <div aria-hidden className="h-3 w-1/3 animate-pulse rounded bg-[var(--es-skel)] motion-reduce:animate-none" />}

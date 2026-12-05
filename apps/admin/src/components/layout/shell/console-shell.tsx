@@ -311,7 +311,7 @@ function TopBar({
   return (
     <header
       className={cn(
-        'flex h-13 shrink-0 items-center pr-2.5 md:pr-2',
+        'flex h-(--es-shell-topbar-height) shrink-0 items-center pr-2.5 md:pr-2',
         !isMobile && collapsed ? 'pl-3' : 'pl-2.5',
       )}
     >

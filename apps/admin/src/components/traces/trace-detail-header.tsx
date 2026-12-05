@@ -62,7 +62,7 @@ export function TraceDetailTopBar({
     onClose: () => void
 }) {
     return (
-        <div className='flex shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] p-2.5'>
+        <div data-slot='sheet-toolbar' className='flex shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] px-2.5'>
             <PanelNavigation item="trace" previous={canGoPrevious ? onPrevious : undefined} next={canGoNext ? onNext : undefined} />
             <span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 @min-[36rem]/panel:flex'>
                 <Kbd>J</Kbd>
