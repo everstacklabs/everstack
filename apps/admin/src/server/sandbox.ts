@@ -1062,6 +1062,8 @@ export interface SandboxFsEntry {
   mode?: string
   mod_time?: string
   modTime?: string
+  /** Set by the server for system paths it will refuse to delete or move. */
+  protected?: boolean
 }
 
 async function sandboxFsFetch(

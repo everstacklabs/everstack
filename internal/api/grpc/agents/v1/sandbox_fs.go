@@ -17,6 +17,7 @@ package v1
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -47,6 +48,9 @@ func cleanSandboxPath(p string) (string, error) {
 	if p == "" {
 		return "", fmt.Errorf("path is required")
 	}
+	if strings.ContainsAny(p, "\x00\n\r") {
+		return "", fmt.Errorf("path contains invalid characters")
+	}
 	if !strings.HasPrefix(p, "/") {
 		return "", fmt.Errorf("path must be absolute")
 	}
@@ -70,22 +74,57 @@ func refuseRootPath(cleaned string) error {
 // fsRequestContext resolves the sandbox id and enforces ownership.
 // Returns ("", false) after writing the error response on failure.
 func (s *Server) fsRequestContext(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if s.sandboxMgr == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "sandbox feature is not enabled")
-		return "", false
-	}
-	sandboxID := mux.Vars(r)["sandbox_id"]
-	if sandboxID == "" {
-		writeJSONError(w, http.StatusBadRequest, "sandbox_id is required")
-		return "", false
-	}
-	inst, ok := s.ownedSandboxHTTP(w, r, sandboxID)
+	inst, ok := s.fsRequestInstance(w, r)
 	if !ok {
 		return "", false
 	}
 	// The checked sandbox's own id, not the caller's string (which may be a
 	// name that another tenant's sandbox id matches).
 	return inst.ID, true
+}
+
+// fsRequestInstance is fsRequestContext for handlers that also need the
+// sandbox's config (the destructive ones check its work dir).
+func (s *Server) fsRequestInstance(w http.ResponseWriter, r *http.Request) (*sandbox.Instance, bool) {
+	if s.sandboxMgr == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "sandbox feature is not enabled")
+		return nil, false
+	}
+	sandboxID := mux.Vars(r)["sandbox_id"]
+	if sandboxID == "" {
+		writeJSONError(w, http.StatusBadRequest, "sandbox_id is required")
+		return nil, false
+	}
+	return s.ownedSandboxHTTP(w, r, sandboxID)
+}
+
+// guardDestructive refuses a delete or move that touches the sandbox's
+// system files (see sandbox.GuardDestructivePaths). Writes the response
+// and returns false when refused.
+func (s *Server) guardDestructive(w http.ResponseWriter, r *http.Request, inst *sandbox.Instance, paths ...string) bool {
+	if err := s.sandboxMgr.GuardDestructivePaths(r.Context(), inst, paths...); err != nil {
+		if errors.Is(err, sandbox.ErrProtectedPath) {
+			writeJSONError(w, http.StatusForbidden, protectedPathMessage(err))
+			return false
+		}
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return false
+	}
+	return true
+}
+
+// protectedPathMessage drops the sentinel's prefix so callers read a
+// plain sentence.
+func protectedPathMessage(err error) string {
+	return strings.TrimPrefix(err.Error(), sandbox.ErrProtectedPath.Error()+": ")
+}
+
+// fsListEntry is a directory entry plus whether the file API will refuse
+// to delete or move it. The flag lets any frontend hide those actions
+// without copying the server's rules.
+type fsListEntry struct {
+	sandbox.FileInfo
+	Protected bool `json:"protected"`
 }
 
 // fsExec runs an argv command in the guest and maps a non-zero exit to
@@ -114,7 +153,7 @@ func writeFSOK(w http.ResponseWriter, fields map[string]interface{}) {
 // HandleSandboxFSList lists a directory.
 // GET /v1/sandbox/instances/{sandbox_id}/fs/list?path=/dir
 func (s *Server) HandleSandboxFSList(w http.ResponseWriter, r *http.Request) {
-	sandboxID, ok := s.fsRequestContext(w, r)
+	inst, ok := s.fsRequestInstance(w, r)
 	if !ok {
 		return
 	}
@@ -127,12 +166,20 @@ func (s *Server) HandleSandboxFSList(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	files, err := s.sandboxMgr.ListFilesBySandboxID(r.Context(), sandboxID, cleaned)
+	files, err := s.sandboxMgr.ListFilesBySandboxID(r.Context(), inst.ID, cleaned)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeFSOK(w, map[string]interface{}{"path": cleaned, "files": files})
+	entries := make([]fsListEntry, 0, len(files))
+	for _, f := range files {
+		p := f.Path
+		if !strings.HasPrefix(p, "/") {
+			p = path.Join(cleaned, f.Name)
+		}
+		entries = append(entries, fsListEntry{FileInfo: f, Protected: sandbox.IsProtectedSandboxPath(p, inst.Config.WorkDir)})
+	}
+	writeFSOK(w, map[string]interface{}{"path": cleaned, "files": entries})
 }
 
 // HandleSandboxFSUpload writes a file into the sandbox. Two body
@@ -263,7 +310,7 @@ func (s *Server) HandleSandboxFSMkdir(w http.ResponseWriter, r *http.Request) {
 // HandleSandboxFSDelete removes a file or directory.
 // POST /v1/sandbox/instances/{sandbox_id}/fs/delete {"path","recursive"?}
 func (s *Server) HandleSandboxFSDelete(w http.ResponseWriter, r *http.Request) {
-	sandboxID, ok := s.fsRequestContext(w, r)
+	inst, ok := s.fsRequestInstance(w, r)
 	if !ok {
 		return
 	}
@@ -284,6 +331,10 @@ func (s *Server) HandleSandboxFSDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !s.guardDestructive(w, r, inst, cleaned) {
+		return
+	}
+	sandboxID := inst.ID
 	argv := []string{"rm", "-f"}
 	if body.Recursive {
 		argv = []string{"rm", "-rf"}
@@ -298,7 +349,7 @@ func (s *Server) HandleSandboxFSDelete(w http.ResponseWriter, r *http.Request) {
 // HandleSandboxFSMove renames or relocates a file/directory.
 // POST /v1/sandbox/instances/{sandbox_id}/fs/move {"source","destination"}
 func (s *Server) HandleSandboxFSMove(w http.ResponseWriter, r *http.Request) {
-	sandboxID, ok := s.fsRequestContext(w, r)
+	inst, ok := s.fsRequestInstance(w, r)
 	if !ok {
 		return
 	}
@@ -328,6 +379,12 @@ func (s *Server) HandleSandboxFSMove(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "destination: "+err.Error())
 		return
 	}
+	// Moving a system file away deletes it from its place; moving onto one
+	// overwrites it. Both ends are checked.
+	if !s.guardDestructive(w, r, inst, src, dst) {
+		return
+	}
+	sandboxID := inst.ID
 	if parent := path.Dir(dst); parent != "/" {
 		if !s.fsExec(w, r, sandboxID, "mkdir", "-p", parent) {
 			return
