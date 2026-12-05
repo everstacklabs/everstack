@@ -953,11 +953,12 @@ export async function getEgressPolicy(
   })
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
-    throw new Error(data?.error ?? `Failed to get egress policy: ${res.status}`)
+    throw Object.assign(new Error(data?.error ?? `Failed to get egress policy: ${res.status}`), { status: res.status })
   }
   const data = await res.json()
   return {
-    mode: data.mode ?? 'allow',
+    // The backend stores an unset mode as "", which it treats as allow.
+    mode: data.mode || 'allow',
     allowedHosts: data.allowedHosts ?? data.allowed_hosts ?? [],
   }
 }

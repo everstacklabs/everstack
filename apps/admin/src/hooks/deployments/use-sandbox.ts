@@ -1171,9 +1171,13 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
           console.error('Sandbox stats stream error:', err)
         }
       } finally {
-        streamingRef.current = false
-        setIsStreaming(false)
-        abortRef.current = null
+        // A stop() + start() pair can let this stream finish after the
+        // next one began; only reset state that still belongs to it.
+        if (abortRef.current === controller) {
+          streamingRef.current = false
+          setIsStreaming(false)
+          abortRef.current = null
+        }
       }
     })()
   }, [sessionId])

@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { EgressPolicy } from '@/server/sandbox'
+
+const state: {
+    policy: { data?: EgressPolicy; isLoading: boolean; error: (Error & { status?: number }) | null }
+    instance: Record<string, unknown>
+    agent: { data?: { name: string }; isError: boolean }
+    stats?: { networkRxBytes: number; networkTxBytes: number }
+} = { policy: { isLoading: false, error: null }, instance: {}, agent: { isError: false } }
+const start = vi.fn()
+
+vi.mock('@tanstack/react-router', () => ({
+    Link: ({ children, params, to, ...rest }: { children: React.ReactNode; params: { agentId: string }; to: string }) => (
+        <a href={to.replace('$agentId', params.agentId)} {...rest}>{children}</a>
+    ),
+}))
+vi.mock('@/hooks/deployments/use-sandbox', () => ({
+    useEgressPolicy: () => state.policy,
+    useSandboxStatsStream: () => ({ latestStats: state.stats, isStreaming: !!state.stats, start, stop: vi.fn() }),
+}))
+vi.mock('@/hooks/deployments/use-agents', () => ({ useAgent: () => state.agent }))
+vi.mock('./sandbox-context', () => ({
+    useSandboxContext: () => ({ activeSandboxId: 'sbx_1', activeSessionId: 'ses_1', instances: [state.instance] }),
+}))
+vi.mock('./lifecycle', () => ({ isSandboxRunning: (i: { running?: boolean }) => !!i.running }))
+
+import { NetworkView } from './network-view'
+
+beforeEach(() => {
+    state.policy = { isLoading: false, error: null }
+    state.instance = { id: 'sbx_1', name: 'tidy-wren', running: true }
+    state.agent = { isError: false }
+    state.stats = undefined
+    start.mockClear()
+})
+afterEach(cleanup)
+
+const text = () => document.body.textContent ?? ''
+
+describe('NetworkView', () => {
+    it('says open internet for allow, and for the unset mode the client normalizes to allow', () => {
+        state.policy.data = { mode: 'allow', allowedHosts: [] }
+        render(<NetworkView />)
+        expect(text()).toContain('Open internet')
+        expect(text()).toContain('Set when the sandbox was created.')
+        expect(text()).toContain('Lookups aren’t recorded yet')
+    })
+
+    it('says no internet for deny', () => {
+        state.policy.data = { mode: 'deny', allowedHosts: [] }
+        render(<NetworkView />)
+        expect(text()).toContain('No internet')
+        expect(text()).toContain("Tidy-wren can't reach the network")
+    })
+
+    it('collapses an allowlist to a count that opens a searchable, wildcard-first list', async () => {
+        const hosts = ['github.com', 'api.openai.com', '*.npmjs.org', 'ghcr.io', 'a.io', 'b.io', 'c.io', 'd.io', '*.github.com']
+        state.policy.data = { mode: 'whitelist', allowedHosts: hosts }
+        state.instance = { ...state.instance, agentId: 'agt_1' }
+        state.agent = { data: { name: 'code-reviewer' }, isError: false }
+        render(<NetworkView />)
+        expect(text()).toContain('Only 9 hosts')
+        expect(text()).toContain('Everything else is blocked.')
+        expect(screen.getByRole('link', { name: 'code-reviewer' }).getAttribute('href')).toBe('/deployments/agents/agt_1/settings')
+        expect(text()).not.toContain('api.openai.com')
+
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: '9 hosts' })) })
+        const rows = Array.from(document.querySelectorAll('li')).map((li) => li.textContent)
+        expect(rows[0]).toBe('*.github.comany subdomain')
+        expect(rows[1]).toBe('*.npmjs.organy subdomain')
+        expect(text()).toContain('9 hosts, 2 by subdomain')
+        expect(text()).toContain('Edit in agent settings')
+
+        fireEvent.change(screen.getByLabelText('Find a host'), { target: { value: 'openai' } })
+        expect(Array.from(document.querySelectorAll('li')).map((li) => li.textContent)).toEqual(['api.openai.com'])
+    })
+
+    it('keeps a loaded rule on screen when a background refresh fails', () => {
+        state.policy = { data: { mode: 'deny', allowedHosts: [] }, isLoading: false, error: new Error('blip') }
+        render(<NetworkView />)
+        expect(text()).toContain('No internet')
+        expect(text()).not.toContain('unavailable')
+    })
+
+    it('explains a 403 as data retention', () => {
+        state.policy = { isLoading: false, error: Object.assign(new Error('x'), { status: 403 }) }
+        render(<NetworkView />)
+        expect(text()).toContain('data retention is on')
+    })
+
+    it('streams traffic only while the sandbox runs', () => {
+        state.policy.data = { mode: 'allow', allowedHosts: [] }
+        state.stats = { networkRxBytes: 50_540_000, networkTxBytes: 3_250_000 }
+        render(<NetworkView />)
+        expect(start).toHaveBeenCalled()
+        expect(text()).toContain('48.2 MB in')
+        cleanup(); start.mockClear()
+        state.instance = { ...state.instance, running: false }
+        state.stats = undefined
+        render(<NetworkView />)
+        expect(start).not.toHaveBeenCalled()
+        expect(text()).toContain('Shown while the sandbox runs')
+    })
+})
