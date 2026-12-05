@@ -107,6 +107,22 @@ export function SectionHead({
   action?: ReactNode
   info?: string
 }) {
+  return (
+    <div className="mb-3">
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1.5">
+          <h2 className={SECTION_TITLE_CLASS}>{title}</h2>
+          {info && (
+            <InfoTip label={`About ${title.toLowerCase()}`} className="translate-y-0.5">
+              {info}
+            </InfoTip>
+          )}
+          {count !== undefined && <span className={cn('ml-0.5 translate-y-0.5 font-mono text-xs', MUTED_TEXT_CLASS)}>{count}</span>}
+        </div>
+        {action}
+      </div>
+    </div>
+  )
 }
 
 /** A failed load or a refused change, said where it happened. */
