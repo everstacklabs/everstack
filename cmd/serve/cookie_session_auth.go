@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -564,13 +563,12 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 // trailing dot. Every host comparison must go through the same
 // normalization or an uppercased spelling of a real tenant misses the lookup
 // and lands in a different code path than the canonical spelling.
+//
+// The entry check keys its host lookups by the same function, so this is the
+// one definition: two spellings share an entry-check key exactly when this
+// lookup treats them as one host.
 func normalizeRequestHost(host string) string {
-	host = strings.TrimSpace(host)
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.TrimSuffix(host, ".")
-	return strings.ToLower(host)
+	return entryaccess.NormalizeHost(host)
 }
 
 // readSessionTokens returns every session-cookie value presented, in alias

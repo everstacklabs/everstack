@@ -2,10 +2,12 @@ package entryaccess
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 // Uses the existing isolated platform fixture, never a developer or production
@@ -129,5 +131,84 @@ func TestPlatformOrganizationEnforcementColumn(t *testing.T) {
 	joinLoads(c)
 	if !d.Allowed || d.Enforcing() || d.Unavailable {
 		t.Fatalf("missing column changed the response: %+v", d)
+	}
+}
+
+// The enforcing list against the real schema: nobody listed by default, an
+// enforcing organization listed with its instances, another organization's
+// instance not listed, and a database without the column. It then closes the
+// cold window end to end: with the per-organization read broken, the listed
+// organization's excluded member is still refused under the shadow floor.
+// EVS_SESSION_TEST_DSN absent means a clean skip.
+func TestPlatformEnforcingOrganizationsList(t *testing.T) {
+	e := sessionlivetest.NewPlatform(t)
+	org, ws, instance, second := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	e.AddOrgMembership(t, org, "member")
+	e.Exec(t, `INSERT INTO everstack.workspaces(id,organization_id,slug,name,gateway_url) VALUES($1,$2,'workspace','Workspace','https://instance.test')`, ws, org)
+	for _, id := range []uuid.UUID{instance, second} {
+		e.Exec(t, `INSERT INTO everstack.tenant_config(instance_id,organization_id,workspace_id,slug,org_slug,schema_name,gateway_url) VALUES($1,$2,$3,$4,'org',$5,'https://instance.test')`, id, org, ws, "instance-"+id.String()[:8], "tenant_"+id.String()[:8])
+	}
+	quiet, quietWS, quietInstance := uuid.New(), uuid.New(), uuid.New()
+	e.Exec(t, `INSERT INTO everstack.organizations(id,slug,name,access_enforcement) VALUES($1,$2,'Quiet','shadow')`, quiet, "quiet-"+quiet.String())
+	e.Exec(t, `INSERT INTO everstack.workspaces(id,organization_id,slug,name,gateway_url) VALUES($1,$2,'workspace','Workspace','https://quiet.test')`, quietWS, quiet)
+	e.Exec(t, `INSERT INTO everstack.tenant_config(instance_id,organization_id,workspace_id,slug,org_slug,schema_name,gateway_url) VALUES($1,$2,$3,'quiet','quiet',$4,'https://quiet.test')`, quietInstance, quiet, quietWS, "tenant_"+quietInstance.String()[:8])
+
+	read := func() enforcingSet {
+		t.Helper()
+		set, err := loadEnforcingOrganizations(context.Background(), e.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return set
+	}
+	// Other tests share this database, so only this test's rows are checked.
+	if set := read(); len(set.instances) != 0 && (set.instances[instance.String()] != "" || set.instances[quietInstance.String()] != "") {
+		t.Fatalf("nothing enforces yet: %+v", set)
+	}
+	if _, listed := read().organizations[org.String()]; listed {
+		t.Fatal("a null setting is listed")
+	}
+	e.Exec(t, `UPDATE everstack.organizations SET access_enforcement='enforce' WHERE id=$1`, org)
+	set := read()
+	if _, listed := set.organizations[org.String()]; !listed || set.instances[instance.String()] != org.String() || set.instances[second.String()] != org.String() {
+		t.Fatalf("enforcing organization not listed with its instances: %+v", set)
+	}
+	if _, listed := set.organizations[quiet.String()]; listed || set.instances[quietInstance.String()] != "" {
+		t.Fatalf("a shadow organization is listed: %+v", set)
+	}
+
+	// The per-organization read is broken and nothing is cached: the cold
+	// window. The list alone enforces, by instance id.
+	e.Exec(t, `INSERT INTO everstack.org_access_exclusions(organization_id,user_id) VALUES($1,$2)`, org, e.UserID)
+	c := newChecker()
+	c.warn = func(string, ...any) {}
+	c.note = func(string, ...any) {}
+	c.loadMode = func(context.Context, *sqlx.DB, Target) (string, Mode, error) {
+		t.Error("a listed organization cost a per-organization read")
+		return "", "", errors.New("connection refused")
+	}
+	if err := c.refreshEnforcing(context.Background(), e.DB); err != nil {
+		t.Fatal(err)
+	}
+	d := c.evaluate(context.Background(), e.DB, e.UserID.String(), Target{InstanceID: instance.String()}, "test", Shadow, false, nil, false).decision(e.UserID.String())
+	if d.Allowed || !d.Enforcing() || !d.Known || d.Unavailable || d.OrgID != org.String() || d.WorkspaceID != ws.String() {
+		t.Fatalf("listed organization: %+v", d)
+	}
+
+	// A gateway rolled before the migration: no column. That is an empty
+	// list, loaded, with nothing reported.
+	e.Exec(t, `ALTER TABLE everstack.organizations DROP CONSTRAINT organizations_access_enforcement_check`)
+	e.Exec(t, `ALTER TABLE everstack.organizations DROP COLUMN access_enforcement`)
+	if set := read(); len(set.organizations) != 0 || len(set.instances) != 0 {
+		t.Fatalf("missing column: %+v", set)
+	}
+	c = newChecker()
+	c.note = func(message string, fields ...any) { t.Errorf("missing column reported: %s %v", message, fields) }
+	c.alarm = func(message string, fields ...any) { t.Errorf("missing column reported: %s %v", message, fields) }
+	if err := c.refreshEnforcing(context.Background(), e.DB); err != nil {
+		t.Fatal(err)
+	}
+	if state := c.enforcingFor(e.DB); state == nil || !state.loaded || c.anyEnforcing() {
+		t.Fatalf("state after a missing column = %+v", state)
 	}
 }

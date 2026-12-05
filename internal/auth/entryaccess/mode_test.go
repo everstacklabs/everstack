@@ -481,8 +481,8 @@ func TestResolverBranchUnknownHostsAreNotStoredOrStarved(t *testing.T) {
 		}
 	}
 	joinLoads(c)
-	if len(c.modes) != 0 || modeReads.Load() != 0 || loads.Load() != 0 {
-		t.Fatalf("random hosts stored %d mode entries, %d mode reads, %d policy loads", len(c.modes), modeReads.Load(), loads.Load())
+	if len(c.modes) != 0 || len(c.hosts) != 0 || modeReads.Load() != 0 || loads.Load() != 0 {
+		t.Fatalf("random hosts stored %d mode entries, %d host entries, %d mode reads, %d policy loads", len(c.modes), len(c.hosts), modeReads.Load(), loads.Load())
 	}
 	if notes.Load() != 0 {
 		t.Fatalf("an unknown host is an answer, not a failed lookup (%d notes)", notes.Load())
@@ -493,7 +493,7 @@ func TestResolverBranchUnknownHostsAreNotStoredOrStarved(t *testing.T) {
 		c.allowed(bad, db, "user", Target{}, "local_session", Shadow)
 	}
 	joinLoads(c)
-	if len(c.resolverModeSlowUntil) != 0 || len(c.modes) != 0 {
+	if len(c.resolverModeSlowUntil) != 0 || len(c.modes) != 0 || len(c.hosts) != 0 {
 		t.Fatal("a fast resolver error paused or stored host lookups")
 	}
 
@@ -503,7 +503,7 @@ func TestResolverBranchUnknownHostsAreNotStoredOrStarved(t *testing.T) {
 	defer close(release)
 	c, db, _, _ = modeChecker(excludedMember, func(Target) (string, Mode, error) { return "org", Enforce, nil })
 	c.modeBudget = 5 * time.Millisecond
-	for i := 0; i < maxResolverModeLoads+20; i++ {
+	for i := 0; i < maxHostLoads+20; i++ {
 		ctx := WithTargetResolver(context.Background(), fmt.Sprintf("slow%d.example", i), func(loadCtx context.Context) (Target, error) {
 			select {
 			case <-release:
@@ -539,7 +539,7 @@ func TestResolverBranchPausesAfterTimeout(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for {
 		c.mu.Lock()
-		paused := len(c.resolverModeSlowUntil) == 1 && len(c.modeFlights) == 0
+		paused := len(c.resolverModeSlowUntil) == 1 && len(c.hostFlights) == 0
 		c.mu.Unlock()
 		if paused {
 			break

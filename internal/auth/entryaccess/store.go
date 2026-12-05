@@ -167,6 +167,57 @@ func loadOrgMode(ctx context.Context, db *sqlx.DB, target Target) (string, Mode,
 	return organizationID, parseOrgMode(value), nil
 }
 
+// loadEnforcingOrganizations reads every organization whose setting is
+// "enforce", and those organizations' instances. Before the services
+// migration has added the column (42703), or on a database with no platform
+// tables at all (42P01), nothing enforces: that is an empty list, read
+// successfully, not a failure.
+func loadEnforcingOrganizations(ctx context.Context, db *sqlx.DB) (enforcingSet, error) {
+	set := enforcingSet{organizations: map[string]struct{}{}, instances: map[string]string{}}
+	if db == nil {
+		return set, errors.New("platform database unavailable")
+	}
+	absent := func(err error) bool {
+		var pg *pgconn.PgError
+		return errors.As(err, &pg) && (pg.Code == "42703" || pg.Code == "42P01")
+	}
+	var organizations []string
+	err := db.SelectContext(ctx, &organizations, `SELECT o.id::text FROM everstack.organizations o WHERE o.access_enforcement = 'enforce'`)
+	if absent(err) {
+		return set, nil
+	}
+	if err != nil {
+		return set, err
+	}
+	for _, id := range organizations {
+		set.organizations[strings.ToLower(id)] = struct{}{}
+	}
+	if len(organizations) == 0 {
+		return set, nil
+	}
+	var instances []struct {
+		InstanceID     string `db:"instance_id"`
+		OrganizationID string `db:"organization_id"`
+	}
+	err = db.SelectContext(ctx, &instances, `SELECT tc.instance_id::text AS instance_id, tc.organization_id::text AS organization_id
+   FROM everstack.tenant_config tc JOIN everstack.organizations o ON o.id = tc.organization_id
+   WHERE o.access_enforcement = 'enforce'`)
+	if absent(err) {
+		// Organizations without an instance table: the ids alone still match
+		// every target that names its organization.
+		return set, nil
+	}
+	if err != nil {
+		return set, err
+	}
+	for _, row := range instances {
+		// An instance of an organization that started enforcing between the
+		// two reads is still listed; the next refresh adds the organization.
+		set.instances[strings.ToLower(row.InstanceID)] = strings.ToLower(row.OrganizationID)
+	}
+	return set, nil
+}
+
 const policyQuery = `SELECT jsonb_build_object(
  'Bindings', COALESCE((SELECT jsonb_agg(jsonb_build_object('UserID',COALESCE(user_id::text,''), 'BuiltinRole',COALESCE(builtin_role,''), 'RoleID',COALESCE(role_id::text,''), 'WorkspaceID',COALESCE(workspace_id::text,''))) FROM everstack.org_access_bindings WHERE organization_id=$1::uuid), '[]'::jsonb),
  'Exclusions', COALESCE((SELECT jsonb_agg(jsonb_build_object('UserID',user_id::text, 'WorkspaceID',COALESCE(workspace_id::text,''))) FROM everstack.org_access_exclusions WHERE organization_id=$1::uuid), '[]'::jsonb),

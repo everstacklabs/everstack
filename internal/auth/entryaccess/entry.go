@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -84,7 +85,24 @@ type targetResolver struct {
 }
 
 func WithTargetResolver(ctx context.Context, key string, resolve func(context.Context) (Target, error)) context.Context {
-	return context.WithValue(ctx, targetResolverKey{}, targetResolver{key, resolve})
+	// The key is a Host header in practice. It is normalized here, once, so
+	// every cache and every coalesced load keyed by it sees one spelling per
+	// host: no caller can reach a fresh key by changing case, adding a port
+	// or a trailing dot.
+	return context.WithValue(ctx, targetResolverKey{}, targetResolver{NormalizeHost(key), resolve})
+}
+
+// NormalizeHost canonicalises a Host header: lowercase (DNS is not case
+// sensitive), no port, no trailing dot. The gateway's host lookup uses this
+// same function, so two spellings share a resolver key exactly when the
+// lookup treats them as one host.
+func NormalizeHost(host string) string {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(host, ".")
+	return strings.ToLower(host)
 }
 
 type targetContextKey struct{}
@@ -181,14 +199,23 @@ type checker struct {
 	modeOnce        sync.Once
 	warnings        map[warningKey]time.Time
 
-	// Per-organization mode, resolved from the target before the load.
-	modes                        map[modeKey]modeEntry
-	modeFlights                  map[modeKey]*modeFlight
-	modeLoads, resolverModeLoads int
-	resolverModeSlowUntil        map[*sqlx.DB]time.Time
-	modeNotes                    map[modeNoteKey]time.Time
-	loadMode                     func(context.Context, *sqlx.DB, Target) (string, Mode, error)
-	note                         func(string, ...any)
+	// Per-organization mode, resolved from the target before the load. Only
+	// server-resolved targets are keys here; a host is first turned into its
+	// target through hosts, a separate map with its own bound.
+	modes                 map[modeKey]modeEntry
+	modeFlights           map[modeKey]*modeFlight
+	modeLoads, hostLoads  int
+	hosts                 map[hostKey]hostEntry
+	hostFlights           map[hostKey]*hostFlight
+	resolverModeSlowUntil map[*sqlx.DB]time.Time
+	modeNotes             map[modeNoteKey]time.Time
+	loadMode              func(context.Context, *sqlx.DB, Target) (string, Mode, error)
+	note, alarm           func(string, ...any)
+	// The organizations that enforce, per platform pool, refreshed in the
+	// background once WatchEnforcingOrganizations is called for the pool.
+	enforcing     map[*sqlx.DB]*enforcingState
+	watching      map[*sqlx.DB]bool
+	loadEnforcing func(context.Context, *sqlx.DB) (enforcingSet, error)
 	// modeBudget is how long one request waits for the organization read;
 	// modeReadBudget is how long that read may run for a server-resolved
 	// target, so a slow store still fills the cache for the next request.
@@ -204,7 +231,10 @@ func newChecker() *checker {
 	return &checker{entries: make(map[cacheKey]result), warnings: make(map[warningKey]time.Time), flights: make(map[cacheKey]*pendingLoad), capacityChanged: make(chan struct{}), now: time.Now, load: loadSnapshot,
 		warn:  func(message string, fields ...any) { logger.WithFields(fields...).Warn(message) },
 		modes: make(map[modeKey]modeEntry), modeFlights: make(map[modeKey]*modeFlight), resolverModeSlowUntil: make(map[*sqlx.DB]time.Time), modeNotes: make(map[modeNoteKey]time.Time),
+		hosts: make(map[hostKey]hostEntry), hostFlights: make(map[hostKey]*hostFlight),
+		enforcing: make(map[*sqlx.DB]*enforcingState), watching: make(map[*sqlx.DB]bool), loadEnforcing: loadEnforcingOrganizations,
 		loadMode: loadOrgMode, note: func(message string, fields ...any) { logger.WithFields(fields...).Warn(message) },
+		alarm:      func(message string, fields ...any) { logger.WithFields(fields...).Error(message) },
 		modeBudget: defaultModeBudget, modeReadBudget: defaultModeReadBudget, enforceBudget: defaultEnforceBudget}
 }
 
@@ -313,6 +343,12 @@ func (c *checker) evaluate(ctx context.Context, db *sqlx.DB, userID string, targ
 	// The organization, and so the mode, comes from the target before any
 	// policy is read. Nothing below can change which mode applies.
 	sc := c.resolveMode(ctx, db, target, resolver, hasResolver && target.InstanceID == "", floor)
+	if sc.undetermined {
+		// The host could not be turned into an instance in time, and some
+		// organization enforces. It may be one of that organization's
+		// instances, so this is an outage, never an admission at the floor.
+		return outcome{mode: sc.mode, scope: sc, unavailable: true}
+	}
 	mode := sc.mode
 	// Shadow always admits. Enforce admits a positive answer, and marks a
 	// refusal that came from a failed read as an outage, not a verdict.

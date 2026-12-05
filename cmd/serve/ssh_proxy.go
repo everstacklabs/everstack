@@ -93,6 +93,9 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 	if !isManagedGateway(sharedMode) {
 		entryDB = nil
 	}
+	// This process makes its own entry decisions, so it keeps its own list
+	// of the organizations that enforce (a nil pool is ignored).
+	entryaccess.WatchEnforcingOrganizations(ctx, entryDB)
 
 	proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
 		ListenAddr:      sshCfg.ListenAddr,
