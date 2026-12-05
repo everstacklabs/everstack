@@ -168,7 +168,10 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 	// The job runs by session id. Refuse when that session leads to a
 	// sandbox of a different tenant than the job's, whatever was stored on
 	// the job when it was created.
-	if err == nil && !instanceBelongsToTenant(inst, c.TenantID) {
+	// The in-memory check alone trusts an instance with no tenant; the
+	// manager's check asks the database in that case.
+	if err == nil && (!instanceBelongsToTenant(inst, c.TenantID) ||
+		s.manager.SessionUsableByTenant(ctx, c.SessionID, c.TenantID) != nil) {
 		logger.WithFields("cron_id", c.ID, "tenant_id", c.TenantID).
 			Warn("cron_scheduler: session belongs to another tenant's sandbox; refusing")
 		err = fmt.Errorf("sandbox not running for session %s", c.SessionID)

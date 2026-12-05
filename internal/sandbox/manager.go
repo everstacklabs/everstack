@@ -465,8 +465,8 @@ func (m *SandboxManager) warmKeepAliveSandboxes() {
 		WHERE si.lifecycle_state IN ('running', 'stopped')
 		  AND (si.agent_id IS NULL OR si.agent_id = '')
 		  AND (
-			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.enabled AND w.auto_recreate)
-			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.enabled AND c.auto_recreate)
+			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.tenant_id = si.tenant_id AND w.enabled AND w.auto_recreate)
+			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.tenant_id = si.tenant_id AND c.enabled AND c.auto_recreate)
 		  )`
 
 	var rows []triggerRow
@@ -4508,8 +4508,10 @@ func (m *SandboxManager) logReaperDebug() {
 }
 
 // hasActiveTriggers returns true when the sandbox has at least one enabled
-// webhook or cron with auto_recreate. Uses a single batched DB query.
-// Called under m.mu.RLock, so must not acquire the write lock.
+// webhook or cron with auto_recreate that belongs to the sandbox's own
+// tenant. A job row names its sandbox_id as sent by its creator, so another
+// tenant's job must not keep this sandbox alive. Uses a single batched DB
+// query. Called under m.mu.RLock, so must not acquire the write lock.
 func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 	if m.db == nil {
 		return false
@@ -4520,11 +4522,13 @@ func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 	var count int
 	const q = `
 		SELECT COUNT(*) FROM (
-			SELECT 1 FROM sandbox_webhooks
-			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+			SELECT 1 FROM sandbox_webhooks w
+			JOIN sandbox_instances si ON si.id = w.sandbox_id AND si.tenant_id = w.tenant_id
+			WHERE w.sandbox_id = $1 AND w.enabled = true AND w.auto_recreate = true
 			UNION ALL
-			SELECT 1 FROM sandbox_crons
-			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+			SELECT 1 FROM sandbox_crons c
+			JOIN sandbox_instances si ON si.id = c.sandbox_id AND si.tenant_id = c.tenant_id
+			WHERE c.sandbox_id = $1 AND c.enabled = true AND c.auto_recreate = true
 		) t`
 	if err := m.db.GetContext(ctx, &count, q, sandboxID); err != nil {
 		return false
