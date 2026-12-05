@@ -257,14 +257,17 @@ export function FilesTab({ initialPath = '/workspace' }: { initialPath?: string 
                                                     <Iconify.Icon icon="heroicons:arrow-down-tray" className="size-4" />
                                                 </button>
                                             )}
-                                            <button
-                                                onClick={() => handleDelete(entry)}
-                                                className="p-1 rounded text-white/45 light:text-black/45 hover:text-danger hover:bg-danger-surface"
-                                                title="Delete"
-                                                aria-label="Delete file"
-                                            >
-                                                <Iconify.Icon icon="heroicons:trash" className="size-4" />
-                                            </button>
+                                            {/* The server refuses deletes of system paths; it flags them so we never offer one. */}
+                                            {!entry.protected && (
+                                                <button
+                                                    onClick={() => handleDelete(entry)}
+                                                    className="p-1 rounded text-white/45 light:text-black/45 hover:text-danger hover:bg-danger-surface"
+                                                    title="Delete"
+                                                    aria-label="Delete file"
+                                                >
+                                                    <Iconify.Icon icon="heroicons:trash" className="size-4" />
+                                                </button>
+                                            )}
                                         </div>
                                     </td>
                                 </tr>
