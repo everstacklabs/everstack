@@ -465,8 +465,8 @@ func (m *SandboxManager) warmKeepAliveSandboxes() {
 		WHERE si.lifecycle_state IN ('running', 'stopped')
 		  AND (si.agent_id IS NULL OR si.agent_id = '')
 		  AND (
-			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.enabled AND w.auto_recreate)
-			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.enabled AND c.auto_recreate)
+			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.tenant_id = si.tenant_id AND w.enabled AND w.auto_recreate)
+			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.tenant_id = si.tenant_id AND c.enabled AND c.auto_recreate)
 		  )`
 
 	var rows []triggerRow
@@ -1533,6 +1533,9 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if ok && instanceID != "" && !matchesSandboxOwner(inst, tenantID, instanceID) {
 		return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
 	}
+	if ok && ownedByAnotherTenant(inst, tenantID) {
+		return nil, ErrSessionOwnedElsewhere
+	}
 
 	if ok && inst.Status == StatusRunning {
 		// If config now requires a git repo but the running sandbox lacks one,
@@ -1575,6 +1578,12 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		if instanceID != "" && !matchesSandboxOwner(inst, tenantID, instanceID) {
 			m.mu.Unlock()
 			return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
+		}
+		// Checked again under the write lock: below, an existing entry is
+		// destroyed to make room, and it must be the caller's to destroy.
+		if ownedByAnotherTenant(inst, tenantID) {
+			m.mu.Unlock()
+			return nil, ErrSessionOwnedElsewhere
 		}
 		if inst.Status == StatusRunning {
 			needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
@@ -4499,8 +4508,10 @@ func (m *SandboxManager) logReaperDebug() {
 }
 
 // hasActiveTriggers returns true when the sandbox has at least one enabled
-// webhook or cron with auto_recreate. Uses a single batched DB query.
-// Called under m.mu.RLock, so must not acquire the write lock.
+// webhook or cron with auto_recreate that belongs to the sandbox's own
+// tenant. A job row names its sandbox_id as sent by its creator, so another
+// tenant's job must not keep this sandbox alive. Uses a single batched DB
+// query. Called under m.mu.RLock, so must not acquire the write lock.
 func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 	if m.db == nil {
 		return false
@@ -4511,11 +4522,13 @@ func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 	var count int
 	const q = `
 		SELECT COUNT(*) FROM (
-			SELECT 1 FROM sandbox_webhooks
-			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+			SELECT 1 FROM sandbox_webhooks w
+			JOIN sandbox_instances si ON si.id = w.sandbox_id AND si.tenant_id = w.tenant_id
+			WHERE w.sandbox_id = $1 AND w.enabled = true AND w.auto_recreate = true
 			UNION ALL
-			SELECT 1 FROM sandbox_crons
-			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+			SELECT 1 FROM sandbox_crons c
+			JOIN sandbox_instances si ON si.id = c.sandbox_id AND si.tenant_id = c.tenant_id
+			WHERE c.sandbox_id = $1 AND c.enabled = true AND c.auto_recreate = true
 		) t`
 	if err := m.db.GetContext(ctx, &count, q, sandboxID); err != nil {
 		return false
@@ -5026,18 +5039,25 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 	if err := ValidateUserSandboxIdentity(sessionID, ""); err != nil {
 		return nil, err
 	}
-	m.mu.RLock()
+	// Ownership comes first. A job must not keep another tenant's sandbox
+	// warm, refresh its idle clock, or destroy and recreate it as its own.
+	if err := m.SessionUsableByTenant(ctx, sessionID, tenantID); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
 	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	if ok && ownedByAnotherTenant(inst, tenantID) {
+		m.mu.Unlock()
+		return nil, ErrSessionOwnedElsewhere
+	}
+	running := ok && inst.Status == StatusRunning
+	if running {
+		// Triggers keep the sandbox they run in warm.
+		inst.KeepWarm = true
+	}
+	m.mu.Unlock()
 
-	if ok && inst.Status == StatusRunning {
-		// Ensure keep-warm flag is set on already-running sandboxes that are
-		// being accessed through trigger auto-recreate path.
-		if !inst.KeepWarm {
-			m.mu.Lock()
-			inst.KeepWarm = true
-			m.mu.Unlock()
-		}
+	if running {
 		m.touchLastUsed(sessionID)
 		return inst, nil
 	}
