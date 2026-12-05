@@ -173,6 +173,23 @@ with Everstack() as client:
 Memory calls use `/v1/memory/collections` and return plain dictionaries.
 With `AsyncEverstack`, use the same resource and method names with `await`.
 
+## Identity, channels, and issues
+
+`client.identity.whoami()` returns the authenticated user and organization.
+`client.channels` provides `create`, `get`, `update`, `delete`, `list`, `test`,
+`list_statuses`, `list_sessions`, and `list_platform_channels`. `client.issues`
+provides `list`, `get`, and `update_status`. The same resources and method names
+are available on `AsyncEverstack` and are awaitable.
+
+## Agent sandbox files and processes
+
+`client.agents.sandboxes.fs` provides `list`, `upload`, `download`, `mkdir`,
+`delete`, `move`, and `set_permissions`. Upload accepts `bytes` or `str`, and
+download returns `bytes`. `client.agents.sandboxes.process` provides
+`create_session`, `list_sessions`, `delete_session`, `execute_session_command`,
+`get_command_status`, and `get_command_logs`. Every sync agent sub-resource is
+also available under `AsyncEverstack.agents` with the same names and signatures.
+
 ## Streaming responses
 
 `client.responses.create(..., stream=True)` yields the gateway's stream
@@ -263,9 +280,13 @@ sync and async method layouts; the examples below show the existing sync API.
 | `traces` | `traces.get(trace_id=...)`, `traces.span(...)`, `traces.capture_exception(...)` |
 | `memory` | `memory.collections.create(...)`, `memory.collections.add_documents(...)`, `memory.collections.query(...)` |
 | `openai_agents` | `openai_agents.connections.create(...)`, `openai_agents.sessions.create(...)` |
+| `identity` | `identity.whoami()` |
+| `channels` | `channels.create(...)`, `channels.list(...)`, `channels.test(...)` |
+| `issues` | `issues.list(...)`, `issues.get(fingerprint)`, `issues.update_status(...)` |
 
-For example, async agent management uses `await client.agents.create_session(...)`
-and `await client.agents.run_turn(session_id, user_input="Hello")`;
+For example, async agent management supports both the existing flat helpers,
+such as `await client.agents.create_session(...)`, and matching sub-resources,
+such as `await client.agents.sessions.run_turn(session_id, user_input="Hello")`;
 async observability uses `await client.observability.get_metrics_dashboard(...)`.
 `client.capture_exception(...)` and `client.capture_message(...)` delegate to
 `traces` (await these on the async client). Most management calls return plain

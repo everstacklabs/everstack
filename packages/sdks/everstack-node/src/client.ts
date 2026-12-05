@@ -30,7 +30,6 @@ import {
   EvalService,
 } from "@everstack/proto/everstack/datasets/v1/datasets_service_pb.js";
 import { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
-import { ScoreService } from "@everstack/proto/everstack/scores/v1/service_pb.js";
 import { ObservabilityService } from "@everstack/proto/everstack/traces/v1/observability_service_pb.js";
 import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
 
@@ -296,7 +295,6 @@ export class Everstack<TModels extends string = AllModels> {
     const datasetsClient = createClient(DatasetService, transport);
     const evaluationsClient = createClient(EvalService, transport);
     const observabilityClient = createClient(ObservabilityService, transport);
-    const scoresClient = createClient(ScoreService, transport);
     const tracesClient = createClient(TracesService, transport);
 
     // Initialize resources
@@ -330,7 +328,7 @@ export class Everstack<TModels extends string = AllModels> {
     this.rerank = new Rerank(this._client);
  this.decisions = new Decisions(this._client);
     this.responses = new Responses(this._client);
-    this.scores = new Scores(scoresClient);
+    this.scores = new Scores(tracesClient);
     this.observability = new Observability(observabilityClient);
     this.traces = new Traces(tracesClient, {
       baseUrl: this._options.baseUrl,

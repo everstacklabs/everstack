@@ -134,6 +134,57 @@ func (t *Transport) request(ctx context.Context, method, path string, body any, 
 	return decode(respBody, resp.StatusCode, result)
 }
 
+func (t *Transport) requestBytes(
+	ctx context.Context,
+	method string,
+	path string,
+	body []byte,
+	params url.Values,
+	contentType string,
+) ([]byte, int, error) {
+	if err := t.checkBaseURL(); err != nil {
+		return nil, 0, err
+	}
+	ctx, cancel := t.requestContext(ctx)
+	defer cancel()
+	params = stripTenantParams(params)
+	u := t.baseURL + path
+	if len(params) > 0 {
+		u += "?" + params.Encode()
+	}
+
+	var bodyReader io.Reader
+	if body != nil {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, bodyReader)
+	if err != nil {
+		return nil, 0, fmt.Errorf("everstack: create request: %w", err)
+	}
+	t.setHeaders(req)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+
+	resp, err := t.httpClient.Do(req)
+	if err != nil {
+		return nil, 0, &ConnectionError{Err: err}
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, resp.StatusCode, &ConnectionError{Err: ctxErr}
+	}
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("everstack: read response: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		return nil, resp.StatusCode, parseAPIError(resp.StatusCode, respBody)
+	}
+	return respBody, resp.StatusCode, nil
+}
+
 func stripTenantBody(body any) any {
 	values, ok := body.(map[string]any)
 	if !ok {

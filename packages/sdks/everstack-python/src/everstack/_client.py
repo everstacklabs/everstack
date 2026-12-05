@@ -8,12 +8,15 @@ from typing import Dict, Optional
 from ._transport import AsyncTransport, Transport, _resolve_base_url
 from .resources.agents import Agents, AsyncAgents
 from .resources.audio import AsyncAudio, Audio
+from .resources.channels import AsyncChannels, Channels
 from .resources.chat import AsyncChat, Chat
 from .resources.datasets import AsyncDatasets, Datasets
 from .resources.decisions import AsyncDecisions, Decisions
 from .resources.embeddings import AsyncEmbeddings, Embeddings
 from .resources.evaluations import AsyncEvaluations, Evaluations
+from .resources.identity import AsyncIdentity, Identity
 from .resources.images import AsyncImages, Images
+from .resources.issues import AsyncIssues, Issues
 from .resources.memory import AsyncMemory, Memory
 from .resources.models import AsyncModels, Models
 from .resources.moderations import AsyncModerations, Moderations
@@ -55,6 +58,9 @@ class Everstack:
     traces: Traces
     memory: Memory
     openai_agents: OpenAIAgents
+    identity: Identity
+    channels: Channels
+    issues: Issues
 
     def __init__(
         self,
@@ -100,6 +106,9 @@ class Everstack:
         self.traces = Traces(self._transport)
         self.memory = Memory(self._transport)
         self.openai_agents = OpenAIAgents(self._transport)
+        self.identity = Identity(self._transport)
+        self.channels = Channels(self._transport)
+        self.issues = Issues(self._transport)
 
     def capture_exception(self, error: BaseException, **kwargs: object) -> Dict:
         """Report a caught exception so it surfaces as an Issue.
@@ -159,6 +168,9 @@ class AsyncEverstack:
     traces: AsyncTraces
     memory: AsyncMemory
     openai_agents: AsyncOpenAIAgents
+    identity: AsyncIdentity
+    channels: AsyncChannels
+    issues: AsyncIssues
 
     def __init__(
         self,
@@ -204,6 +216,9 @@ class AsyncEverstack:
         self.traces = AsyncTraces(self._transport)
         self.memory = AsyncMemory(self._transport)
         self.openai_agents = AsyncOpenAIAgents(self._transport)
+        self.identity = AsyncIdentity(self._transport)
+        self.channels = AsyncChannels(self._transport)
+        self.issues = AsyncIssues(self._transport)
 
     async def capture_exception(self, error: BaseException, **kwargs: object) -> Dict:
         """Async mirror of :meth:`Everstack.capture_exception`."""

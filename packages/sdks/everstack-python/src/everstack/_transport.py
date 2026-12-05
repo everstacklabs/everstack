@@ -66,22 +66,68 @@ class Transport:
         path: str,
         *,
         json_body: Optional[Any] = None,
+        raw_body: Optional[bytes] = None,
         params: Optional[Dict[str, Any]] = None,
     ) -> Any:
         """Make a synchronous HTTP request and return the parsed JSON body."""
+        response = self._request_raw(
+            method,
+            path,
+            json_body=json_body,
+            raw_body=raw_body,
+            params=params,
+        )
+        return _decode_response(response, method, path)
+
+    def _request_raw(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: Optional[Any] = None,
+        raw_body: Optional[bytes] = None,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> httpx.Response:
+        """Make a synchronous request and return the checked raw response."""
+        headers = None
+        if raw_body is not None:
+            headers = {"Content-Type": "application/octet-stream"}
         try:
             response = self._client.request(
                 method,
                 path,
-                json=json_body,
+                json=_clean_request_body(json_body) if raw_body is None else None,
+                content=raw_body,
                 params=_clean_params(params),
+                headers=headers,
             )
         except httpx.TimeoutException as exc:
             raise TimeoutError(str(exc)) from exc
         except httpx.ConnectError as exc:
             raise ConnectionError(str(exc)) from exc
 
-        return _decode_response(response, method, path)
+        _check_status(response)
+        return response
+
+    def _request_bytes(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> bytes:
+        """Make a synchronous request and return raw response bytes."""
+        return self._request_raw(method, path, params=params).content
+
+    def _request_text(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Make a synchronous request and return response text."""
+        return self._request_raw(method, path, params=params).text
 
     def stream(
         self,
@@ -92,7 +138,9 @@ class Transport:
     ) -> Iterator[Dict[str, Any]]:
         """Make a streaming request and yield parsed SSE/JSON-line events."""
         try:
-            with self._client.stream(method, path, json=json_body) as response:
+            with self._client.stream(
+                method, path, json=_clean_request_body(json_body)
+            ) as response:
                 if response.status_code >= 400:
                     response.read()
                     _check_status(response)
@@ -153,22 +201,68 @@ class AsyncTransport:
         path: str,
         *,
         json_body: Optional[Any] = None,
+        raw_body: Optional[bytes] = None,
         params: Optional[Dict[str, Any]] = None,
     ) -> Any:
         """Make an async HTTP request and return the parsed JSON body."""
+        response = await self._request_raw(
+            method,
+            path,
+            json_body=json_body,
+            raw_body=raw_body,
+            params=params,
+        )
+        return _decode_response(response, method, path)
+
+    async def _request_raw(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: Optional[Any] = None,
+        raw_body: Optional[bytes] = None,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> httpx.Response:
+        """Make an async request and return the checked raw response."""
+        headers = None
+        if raw_body is not None:
+            headers = {"Content-Type": "application/octet-stream"}
         try:
             response = await self._client.request(
                 method,
                 path,
-                json=json_body,
+                json=_clean_request_body(json_body) if raw_body is None else None,
+                content=raw_body,
                 params=_clean_params(params),
+                headers=headers,
             )
         except httpx.TimeoutException as exc:
             raise TimeoutError(str(exc)) from exc
         except httpx.ConnectError as exc:
             raise ConnectionError(str(exc)) from exc
 
-        return _decode_response(response, method, path)
+        _check_status(response)
+        return response
+
+    async def _request_bytes(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> bytes:
+        """Make an async request and return raw response bytes."""
+        return (await self._request_raw(method, path, params=params)).content
+
+    async def _request_text(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Make an async request and return response text."""
+        return (await self._request_raw(method, path, params=params)).text
 
     async def stream(
         self,
@@ -179,7 +273,9 @@ class AsyncTransport:
     ) -> AsyncIterator[Dict[str, Any]]:
         """Make a streaming request and yield parsed SSE/JSON-line events."""
         try:
-            async with self._client.stream(method, path, json=json_body) as response:
+            async with self._client.stream(
+                method, path, json=_clean_request_body(json_body)
+            ) as response:
                 if response.status_code >= 400:
                     await response.aread()
                     _check_status(response)
@@ -203,7 +299,26 @@ def _clean_params(params: Optional[Dict[str, Any]]) -> Optional[Dict[str, str]]:
     """Remove None values and convert to strings for query params."""
     if params is None:
         return None
-    return {k: str(v) for k, v in params.items() if v is not None}
+    return {
+        key: str(value)
+        for key, value in params.items()
+        if value is not None and key not in {"tenant_id", "tenantId"}
+    }
+
+
+def _clean_request_body(value: Any) -> Any:
+    """Remove top-level tenant selectors from a request JSON object.
+
+    The gateway takes the tenant from the API key, so a top-level
+    ``tenant_id``/``tenantId`` is never sent. Nested dicts are left alone:
+    they hold caller data (metadata, tool schemas, agent inputs) where a key
+    of that name is legitimate. This matches the Go SDK.
+    """
+    if isinstance(value, dict):
+        return {
+            key: item for key, item in value.items() if key not in {"tenant_id", "tenantId"}
+        }
+    return value
 
 
 def _resolve_base_url(base_url: Optional[str]) -> str:

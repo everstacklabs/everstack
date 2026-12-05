@@ -203,6 +203,20 @@ setup, deployment keys and invocations, and trigger tests and executions.
 Sandbox operations also include spawn trees, auto-interval updates, and the
 `Start`, `Archive`, `Delete`, and `Recover` lifecycle methods.
 
+## Identity, channels, and issues
+
+`Identity.Whoami` returns the current user and organization. `Channels` supports
+`Create`, `Get`, `Update`, `Delete`, `List`, `Test`, `ListStatuses`,
+`ListSessions`, and `ListPlatformChannels`. `Issues` supports `List`, `Get`, and
+`UpdateStatus`.
+
+## Sandbox filesystem and process sessions
+
+`Agents.Sandboxes.FS` supports `List`, `Upload`, `Download`, `Mkdir`, `Delete`,
+`Move`, and `SetPermissions`. `Agents.Sandboxes.Process` supports
+`CreateSession`, `ListSessions`, `DeleteSession`, `ExecuteSessionCommand`,
+`GetCommandStatus`, and `GetCommandLogs`.
+
 ## Error capture
 
 Capture caught errors or free-form messages as event observations. Error-level
@@ -267,4 +281,7 @@ The resource fields on `Client` are:
 - `Memory` (including `Memory.Collections`)
 - `Observability`
 - `Traces` (including `Traces.Scores` and `Traces.Performance`)
+- `Identity`
+- `Channels`
+- `Issues`
 - `OpenAIAgents`

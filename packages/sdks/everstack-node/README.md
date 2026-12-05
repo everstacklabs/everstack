@@ -228,6 +228,14 @@ const run = await client.evaluations.runs.create({
 console.log(run.evalRun?.id);
 ```
 
+### Trace Scores
+
+Use `client.traces.scores.list`, `create`, and `delete` for trace scores. The
+legacy `client.scores.submit`, `submitBatch`, and `getByTrace` methods are
+deprecated and now use the same trace score API. That API has no author,
+metadata, config, queue or environment fields, so a legacy request that sets
+any of them is rejected with an error instead of being stored without them.
+
 ### Emitting Custom Traces
 
 Emit self-contained OpenTelemetry spans directly to the instance. Unlike custom
@@ -301,6 +309,7 @@ For cloud or multi-tenant setups set `EVERSTACK_ORG_ID` and optionally
 - `client.agents.deployments.*`, `client.agents.triggers.*`, `client.agents.memories.*`, `client.agents.ssh.*`, `client.agents.integrations.github.*`
 - `client.datasets.*`, `client.datasets.items.*`, `client.datasets.scoreConfigs.*`, `client.datasets.metrics.listBuiltin()`
 - `client.evaluations.runs.*`, `client.evaluations.schedules.*`
+- `client.traces.scores.*` (`client.scores.*` remains as a deprecated compatibility resource)
 
 ## Type-Safe Models
 

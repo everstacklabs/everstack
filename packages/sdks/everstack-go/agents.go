@@ -28,7 +28,7 @@ func newAgentsResource(t *Transport) *AgentsResource {
 	return &AgentsResource{
 		Sessions:    &AgentSessionsResource{t: t},
 		Reviews:     &AgentReviewsResource{t: t},
-		Sandboxes:   &AgentSandboxesResource{t: t},
+		Sandboxes:   newAgentSandboxesResource(t),
 		Lifecycle:   &AgentLifecycleResource{t: t},
 		Memories:    &AgentMemoriesResource{t: t},
 		Deployments: &AgentDeploymentsResource{t: t},
@@ -179,7 +179,17 @@ func (r *AgentReviewsResource) List(ctx context.Context, params ...url.Values) (
 
 // AgentSandboxesResource provides sandbox operations.
 type AgentSandboxesResource struct {
-	t *Transport
+	FS      *SandboxFSResource
+	Process *SandboxProcessResource
+	t       *Transport
+}
+
+func newAgentSandboxesResource(t *Transport) *AgentSandboxesResource {
+	return &AgentSandboxesResource{
+		FS:      &SandboxFSResource{t: t},
+		Process: &SandboxProcessResource{t: t},
+		t:       t,
+	}
 }
 
 // Create creates a sandbox.
@@ -347,6 +357,153 @@ func (r *AgentSandboxesResource) Revive(ctx context.Context, sandboxID string) (
 func (r *AgentSandboxesResource) Terminate(ctx context.Context, sandboxID string) (map[string]any, error) {
 	var resp map[string]any
 	return resp, r.t.Request(ctx, "POST", fmt.Sprintf("/v1/sandbox/%s/terminate", sandboxID), map[string]any{}, nil, &resp)
+}
+
+// SandboxFSResource provides filesystem operations inside a sandbox.
+type SandboxFSResource struct {
+	t *Transport
+}
+
+// List lists files at a sandbox path.
+func (r *SandboxFSResource) List(ctx context.Context, sandboxID string, params ...url.Values) (map[string]any, error) {
+	var q url.Values
+	if len(params) > 0 {
+		q = params[0]
+	}
+	var resp map[string]any
+	path := fmt.Sprintf("/v1/sandbox/instances/%s/fs/list", url.PathEscape(sandboxID))
+	return resp, r.t.Request(ctx, "GET", path, nil, q, &resp)
+}
+
+// Upload writes raw bytes to a sandbox path.
+func (r *SandboxFSResource) Upload(ctx context.Context, sandboxID, path string, content []byte) (map[string]any, error) {
+	requestPath := fmt.Sprintf("/v1/sandbox/instances/%s/fs/upload", url.PathEscape(sandboxID))
+	data, status, err := r.t.requestBytes(
+		ctx,
+		"POST",
+		requestPath,
+		content,
+		url.Values{"path": {path}},
+		"application/octet-stream",
+	)
+	if err != nil {
+		return nil, err
+	}
+	var resp map[string]any
+	return resp, decodeResponse(data, status, &resp)
+}
+
+// Download reads raw bytes from a sandbox path.
+func (r *SandboxFSResource) Download(ctx context.Context, sandboxID, path string) ([]byte, error) {
+	requestPath := fmt.Sprintf("/v1/sandbox/instances/%s/fs/download", url.PathEscape(sandboxID))
+	data, _, err := r.t.requestBytes(ctx, "GET", requestPath, nil, url.Values{"path": {path}}, "")
+	return data, err
+}
+
+// Mkdir creates a directory inside a sandbox.
+func (r *SandboxFSResource) Mkdir(ctx context.Context, sandboxID string, body map[string]any) (map[string]any, error) {
+	var resp map[string]any
+	path := fmt.Sprintf("/v1/sandbox/instances/%s/fs/mkdir", url.PathEscape(sandboxID))
+	return resp, r.t.Request(ctx, "POST", path, body, nil, &resp)
+}
+
+// Delete deletes a file or directory inside a sandbox.
+func (r *SandboxFSResource) Delete(ctx context.Context, sandboxID string, body map[string]any) error {
+	path := fmt.Sprintf("/v1/sandbox/instances/%s/fs/delete", url.PathEscape(sandboxID))
+	return r.t.Request(ctx, "POST", path, body, nil, nil)
+}
+
+// Move moves a file or directory inside a sandbox.
+func (r *SandboxFSResource) Move(ctx context.Context, sandboxID string, body map[string]any) (map[string]any, error) {
+	var resp map[string]any
+	path := fmt.Sprintf("/v1/sandbox/instances/%s/fs/move", url.PathEscape(sandboxID))
+	return resp, r.t.Request(ctx, "POST", path, body, nil, &resp)
+}
+
+// SetPermissions changes permissions or ownership inside a sandbox.
+func (r *SandboxFSResource) SetPermissions(ctx context.Context, sandboxID string, body map[string]any) (map[string]any, error) {
+	var resp map[string]any
+	path := fmt.Sprintf("/v1/sandbox/instances/%s/fs/permissions", url.PathEscape(sandboxID))
+	return resp, r.t.Request(ctx, "POST", path, body, nil, &resp)
+}
+
+// SandboxProcessResource provides persistent process session operations.
+type SandboxProcessResource struct {
+	t *Transport
+}
+
+// CreateSession creates a persistent process session.
+func (r *SandboxProcessResource) CreateSession(ctx context.Context, sandboxID string, body map[string]any) (map[string]any, error) {
+	var resp map[string]any
+	path := fmt.Sprintf("/v1/sandbox/instances/%s/process/sessions", url.PathEscape(sandboxID))
+	return resp, r.t.Request(ctx, "POST", path, body, nil, &resp)
+}
+
+// ListSessions lists persistent process sessions.
+func (r *SandboxProcessResource) ListSessions(ctx context.Context, sandboxID string) (map[string]any, error) {
+	var resp map[string]any
+	path := fmt.Sprintf("/v1/sandbox/instances/%s/process/sessions", url.PathEscape(sandboxID))
+	return resp, r.t.Request(ctx, "GET", path, nil, nil, &resp)
+}
+
+// DeleteSession deletes a persistent process session.
+func (r *SandboxProcessResource) DeleteSession(ctx context.Context, sandboxID, sessionID string) error {
+	path := fmt.Sprintf(
+		"/v1/sandbox/instances/%s/process/sessions/%s",
+		url.PathEscape(sandboxID),
+		url.PathEscape(sessionID),
+	)
+	return r.t.Request(ctx, "DELETE", path, nil, nil, nil)
+}
+
+// ExecuteSessionCommand executes a command in a persistent process session.
+func (r *SandboxProcessResource) ExecuteSessionCommand(
+	ctx context.Context,
+	sandboxID string,
+	sessionID string,
+	body map[string]any,
+) (map[string]any, error) {
+	var resp map[string]any
+	path := fmt.Sprintf(
+		"/v1/sandbox/instances/%s/process/sessions/%s/exec",
+		url.PathEscape(sandboxID),
+		url.PathEscape(sessionID),
+	)
+	return resp, r.t.Request(ctx, "POST", path, body, nil, &resp)
+}
+
+// GetCommandStatus retrieves a process session command's status.
+func (r *SandboxProcessResource) GetCommandStatus(
+	ctx context.Context,
+	sandboxID string,
+	sessionID string,
+	commandID string,
+) (map[string]any, error) {
+	var resp map[string]any
+	path := fmt.Sprintf(
+		"/v1/sandbox/instances/%s/process/sessions/%s/commands/%s",
+		url.PathEscape(sandboxID),
+		url.PathEscape(sessionID),
+		url.PathEscape(commandID),
+	)
+	return resp, r.t.Request(ctx, "GET", path, nil, nil, &resp)
+}
+
+// GetCommandLogs returns a process session command's logs as text.
+func (r *SandboxProcessResource) GetCommandLogs(
+	ctx context.Context,
+	sandboxID string,
+	sessionID string,
+	commandID string,
+) (string, error) {
+	path := fmt.Sprintf(
+		"/v1/sandbox/instances/%s/process/sessions/%s/commands/%s/logs",
+		url.PathEscape(sandboxID),
+		url.PathEscape(sessionID),
+		url.PathEscape(commandID),
+	)
+	data, _, err := r.t.requestBytes(ctx, "GET", path, nil, nil, "")
+	return string(data), err
 }
 
 // --- Lifecycle ---

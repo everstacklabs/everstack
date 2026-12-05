@@ -41,6 +41,9 @@ type Client struct {
 	Memory        *MemoryResource
 	Observability *ObservabilityResource
 	Traces        *TracesResource
+	Identity      *IdentityResource
+	Channels      *ChannelsResource
+	Issues        *IssuesResource
 	OpenAIAgents  *OpenAIAgentsResource
 
 	transport *Transport
@@ -92,6 +95,9 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c.Memory = newMemoryResource(t)
 	c.Observability = newObservabilityResource(t)
 	c.Traces = newTracesResource(t)
+	c.Identity = &IdentityResource{t: t}
+	c.Channels = &ChannelsResource{t: t}
+	c.Issues = &IssuesResource{t: t}
 	c.OpenAIAgents = newOpenAIAgentsResource(t)
 
 	return c
