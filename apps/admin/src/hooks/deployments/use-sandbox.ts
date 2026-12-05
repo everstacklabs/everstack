@@ -1366,6 +1366,8 @@ export function useSandboxShell(sandboxId: string | undefined) {
       const wsUrl = `${wsProtocol}://${baseUrl.replace(/^https?:\/\//, '')}/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/shell${query}`
 
       const ws = new WebSocket(wsUrl)
+      // PTY reads can split a UTF-8 character across WebSocket messages.
+      const decoder = new TextDecoder()
       ws.binaryType = 'arraybuffer'
       wsRef.current = ws
       handlersRef.current = { onData, onClose }
@@ -1395,7 +1397,8 @@ export function useSandboxShell(sandboxId: string | undefined) {
         )
           return
         if (event.data instanceof ArrayBuffer) {
-          onData(new TextDecoder().decode(event.data))
+          const output = decoder.decode(event.data, { stream: true })
+          if (output) onData(output)
           return
         }
         const text = event.data as string
@@ -1486,7 +1489,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
         } catch {
           // Not JSON — fall through.
         }
-        onData(text)
+        onData(decoder.decode() + text)
       }
 
       const scheduleReconnect = () => {
@@ -1519,6 +1522,8 @@ export function useSandboxShell(sandboxId: string | undefined) {
 
       ws.onclose = (event) => {
         if (connectionGenerationRef.current !== generation) return
+        const tail = decoder.decode()
+        if (tail) onData(tail)
         stopHeartbeat()
         if (wsRef.current === ws) {
           setIsConnected(false)

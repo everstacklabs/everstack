@@ -22,6 +22,10 @@ import type {
     ResolveAlertResponse,
     SeedBuiltinRulesResponse,
     GetAlertsSummaryResponse,
+    ListBuiltinRulesResponse,
+    ListAlertScoreNamesResponse,
+    BuiltinRuleTemplate,
+    AlertScoreName,
 } from '@everstack/proto/everstack/alerts/v1/alerts_pb'
 import {
     AlertCategory,
@@ -45,6 +49,8 @@ import {
     ResolveAlertRequestSchema,
     SeedBuiltinRulesRequestSchema,
     GetAlertsSummaryRequestSchema,
+    ListBuiltinRulesRequestSchema,
+    ListAlertScoreNamesRequestSchema,
 } from '@everstack/proto/everstack/alerts/v1/alerts_pb'
 import { AlertsService } from '@everstack/proto/everstack/alerts/v1/alerts_service_pb'
 
@@ -198,8 +204,17 @@ export async function resolveAlert(params: { id: string; tenantId: string }): Pr
     return alertsClient.resolveAlert(create(ResolveAlertRequestSchema, params))
 }
 
-export async function seedBuiltinRules(params: { tenantId: string }): Promise<SeedBuiltinRulesResponse> {
+/** Adds the named built-in rules the tenant is missing; no keys adds them all. */
+export async function seedBuiltinRules(params: { tenantId: string; builtinKeys?: string[] }): Promise<SeedBuiltinRulesResponse> {
     return alertsClient.seedBuiltinRules(create(SeedBuiltinRulesRequestSchema, params))
+}
+
+export async function listBuiltinRules(params: { tenantId: string }): Promise<ListBuiltinRulesResponse> {
+    return alertsClient.listBuiltinRules(create(ListBuiltinRulesRequestSchema, params))
+}
+
+export async function listAlertScoreNames(params: { tenantId: string }): Promise<ListAlertScoreNamesResponse> {
+    return alertsClient.listAlertScoreNames(create(ListAlertScoreNamesRequestSchema, params))
 }
 
 export async function getAlertsSummary(params: { tenantId: string }): Promise<GetAlertsSummaryResponse> {
@@ -213,4 +228,4 @@ export {
     AlertEventStatus,
     NotificationTargetType,
 }
-export type { AlertRule, AlertEvent, NotificationTarget, AlertsSummary }
+export type { AlertRule, AlertEvent, NotificationTarget, AlertsSummary, BuiltinRuleTemplate, AlertScoreName }

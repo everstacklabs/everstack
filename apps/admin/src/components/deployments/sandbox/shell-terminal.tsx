@@ -2,14 +2,19 @@ import { useEffect, useRef, useCallback } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { useSandboxShell } from '@/hooks/deployments/use-sandbox'
 import { ShellStatusPanel } from './shell-status-panel'
+import {
+    TERMINAL_FONT_FAMILY,
+    loadTerminalFonts,
+    onTerminalFontsLoaded,
+    resolveTerminalTheme,
+} from './terminal-theme'
 import '@xterm/xterm/css/xterm.css'
 
 interface ShellTerminalProps {
-    image: string
     sandboxId: string
-    sessionId: string
     // Optional: bubble the actually-attached shell session id up to a
     // parent (used by the multi-tab strip to highlight the correct
     // tab after the gateway assigns an id on a fresh "+ New shell"
@@ -18,7 +23,7 @@ interface ShellTerminalProps {
     onShellSessionResolved?: (shellSessionId: string) => void
 }
 
-export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResolved }: ShellTerminalProps) {
+export function ShellTerminal({ sandboxId, onShellSessionResolved }: ShellTerminalProps) {
     const termRef = useRef<HTMLDivElement>(null)
     const terminalRef = useRef<Terminal | null>(null)
     const fitAddonRef = useRef<FitAddon | null>(null)
@@ -72,59 +77,40 @@ export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResol
     }, [shellSessionId])
 
     useEffect(() => {
-        if (!termRef.current) return
+        const host = termRef.current
+        if (!host) return
 
+        // Colours come from the app theme (terminal-theme.ts); no banner is
+        // written into the buffer, so the first thing on screen is the shell.
         const terminal = new Terminal({
             cursorBlink: true,
             fontSize: 13,
-            fontFamily: 'Menlo, Monaco, "Courier New", monospace',
-            theme: {
-                background: '#0d1117',
-                foreground: '#c9d1d9',
-                cursor: '#c9d1d9',
-            },
+            lineHeight: 1.2,
+            fontFamily: TERMINAL_FONT_FAMILY,
+            // The palette has distinct bold weights but only two bright
+            // tones; keep bold text in its own colour (the prompt's blue path).
+            drawBoldTextInBrightColors: false,
+            theme: resolveTerminalTheme(host),
+            // Programs pick their own fg/bg pairs (dircolors paints
+            // world-writable dirs blue on green). xterm nudges the
+            // foreground until each pair reads at WCAG AA.
+            minimumContrastRatio: 4.5,
             scrollback: 5000,
+            // The unicode addon below is a "proposed" API in xterm 6.
+            allowProposedApi: true,
         })
 
         const fitAddon = new FitAddon()
         const webLinksAddon = new WebLinksAddon()
         terminal.loadAddon(fitAddon)
         terminal.loadAddon(webLinksAddon)
-
-        terminal.open(termRef.current)
+        // Unicode 11 widths: emoji take two cells, as they do in the
+        // sandbox's own wcwidth, so the cursor stays where the shell thinks.
+        terminal.loadAddon(new Unicode11Addon())
+        terminal.unicode.activeVersion = '11'
 
         terminalRef.current = terminal
         fitAddonRef.current = fitAddon
-
-        // Startup banner — Everstack wordmark in the figlet "standard" font.
-        const banner = [
-            '  _______     _______ ____  ____ _____  _    ____ _  __',
-            ' | ____\\ \\   / / ____|  _ \\/ ___|_   _|/ \\  / ___| |/ /',
-            ' |  _|  \\ \\ / /|  _| | |_) \\___ \\ | | / _ \\| |   | \' / ',
-            ' | |___  \\ V / | |___|  _ < ___) || |/ ___ \\ |___| . \\ ',
-            ' |_____|  \\_/  |_____|_| \\_\\____/ |_/_/   \\_\\____|_|\\_\\',
-        ]
-        terminal.write('\x1b[38;5;141m' + banner.join('\r\n') + '\x1b[0m\r\n')
-        terminal.write('\r\n')
-        terminal.write(' \x1b[38;5;245mSandbox Shell \x1b[38;5;141m' + image + '\x1b[38;5;240m ·\x1b[38;5;245m Session \x1b[38;5;141m' + sessionId + '\x1b[0m\r\n')
-        terminal.write(' \x1b[38;5;240m═════════════════════════════════════════════════════════════════════════════════\x1b[0m\r\n')
-        terminal.write('\r\n')
-
-        // Delay the initial fit until after the browser has computed layout.
-        // Use double-rAF: the first frame may still have pending flex/grid
-        // layout calculations; the second frame ensures the container has its
-        // final dimensions so fit() computes correct rows/cols and the hidden
-        // textarea is properly sized for keyboard focus.
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-                try {
-                    fitAddon.fit()
-                } catch {
-                    // container may still have 0 dimensions; ResizeObserver will retry
-                }
-                terminal.focus()
-            })
-        })
 
         // Forward terminal input to WebSocket
         terminal.onData((data) => send(data))
@@ -141,20 +127,75 @@ export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResol
         //
         // The actual "send my geometry so tmux redraws on attach"
         // handshake is driven by a separate effect below, keyed on
-        // isConnected.
+        // isConnected. Output that arrives before open() is buffered by
+        // xterm and drawn once it opens.
         connect((data) => terminal.write(data))
+
+        // Follow the app's light/dark switch.
+        const themeObserver = new MutationObserver(() => {
+            terminal.options.theme = resolveTerminalTheme(host)
+        })
+        themeObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['data-theme', 'class'],
+        })
 
         // Handle container resize
         const observer = new ResizeObserver(() => {
+            if (!terminal.element) return
             try {
                 fitAddon.fit()
             } catch {
                 // ignore fit errors during unmount
             }
         })
-        observer.observe(termRef.current)
+
+        // xterm measures its cell and caches per-glyph widths from the
+        // fonts it sees at open time. When a font lands later (slow network,
+        // or the extra symbol font fetched on first use), changing the
+        // fontFamily option is the public way to make it re-measure; the
+        // two spellings are the same font stack.
+        let fontSpelling = 0
+        const stopFontWatch = onTerminalFontsLoaded(() => {
+            if (!terminal.element) return
+            fontSpelling ^= 1
+            terminal.options.fontFamily = TERMINAL_FONT_FAMILY + (fontSpelling ? ' ' : '')
+            try {
+                fitAddon.fit()
+            } catch {
+                // ignore fit errors during unmount
+            }
+        })
+
+        // Open only once Geist Mono and the icon font are in: xterm sizes
+        // its cell grid from the font at open time.
+        let disposed = false
+        void loadTerminalFonts().then(() => {
+            if (disposed) return
+            terminal.open(host)
+            observer.observe(host)
+            // Delay the initial fit until after the browser has computed layout.
+            // Use double-rAF: the first frame may still have pending flex/grid
+            // layout calculations; the second frame ensures the container has its
+            // final dimensions so fit() computes correct rows/cols and the hidden
+            // textarea is properly sized for keyboard focus.
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    if (disposed) return
+                    try {
+                        fitAddon.fit()
+                    } catch {
+                        // container may still have 0 dimensions; ResizeObserver will retry
+                    }
+                    terminal.focus()
+                })
+            })
+        })
 
         return () => {
+            disposed = true
+            stopFontWatch()
+            themeObserver.disconnect()
             observer.disconnect()
             terminal.dispose()
             disconnect()
@@ -206,7 +247,7 @@ export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResol
                 The click handler re-focuses the terminal anywhere in the
                 area, including the padding gutter. */}
             <div
-                className="flex-1 min-h-0 bg-[#0d1117] p-2 overflow-hidden"
+                className="flex-1 min-h-0 bg-[var(--term-bg)] px-4 py-3 overflow-hidden"
                 onClick={() => terminalRef.current?.focus()}
             >
                 <div ref={termRef} className="h-full w-full" />

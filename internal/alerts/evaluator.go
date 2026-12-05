@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -122,6 +124,11 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 	}
 
 	metricValue, err := e.query(ctx, rule)
+	if errors.Is(err, errNoData) {
+		// Nothing to judge in this window: leave the rule's state as it is
+		// rather than reading the empty aggregate (0) as a breach.
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("query metric %s: %w", rule.Metric, err)
 	}
@@ -374,10 +381,20 @@ func nanoTimestampRange(column string) []string {
 	}
 }
 
+// errNoData means a rule's window had no rows to aggregate.
+var errNoData = errors.New("no data in window")
+
 // queryScoreMetric queries outcome metrics from the otel_trace_scores table.
 // Score metrics use the format "score.<aggregation>.<score_name>" where:
-//   - aggregation: avg, rate_true, rate_false, count
+//   - aggregation: avg, rate_true, rate_false, count, min, max
 //   - score_name: the Name field in otel_trace_scores (e.g., "task_completion.finished")
+//
+// Built-in rules read the auto-scoring pipeline's scores only (Source EVAL).
+// Rules a tenant writes read every source, since scores sent through the API
+// or added by annotation are just as much the tenant's metric.
+//
+// A window with no scores is errNoData, except for count, where zero scores
+// is the answer.
 func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord) (float64, error) {
 	selectExpr, scoreName, err := scoreMetricSelectExpr(rule.Metric)
 	if err != nil {
@@ -391,10 +408,11 @@ func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord)
 	// queryMetric guarantees non-empty tenant. See scores.TenantFilter for
 	// why this is not a plain Environment match.
 	tenantClause, tenantArgs := scores.TenantFilter("", rule.TenantID)
-	whereConditions := append(
-		nanoTimestampRange("Timestamp"),
-		"Name = ?", "Source = 'EVAL'", tenantClause,
-	)
+	whereConditions := append(nanoTimestampRange("Timestamp"), "Name = ?")
+	if rule.BuiltinKey.Valid {
+		whereConditions = append(whereConditions, "Source = 'EVAL'")
+	}
+	whereConditions = append(whereConditions, tenantClause)
 	args := append([]interface{}{start, now, scoreName}, tenantArgs...)
 
 	where := ""
@@ -405,7 +423,7 @@ func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord)
 		where += cond
 	}
 
-	sqlQuery := fmt.Sprintf("SELECT %s FROM otel_trace_scores WHERE %s", selectExpr, where)
+	sqlQuery := fmt.Sprintf("SELECT ifNull(toFloat64(%s), nan), count() FROM otel_trace_scores WHERE %s", selectExpr, where)
 
 	rows, err := e.chConn.Query(ctx, sqlQuery, args...)
 	if err != nil {
@@ -414,13 +432,80 @@ func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord)
 	defer rows.Close()
 
 	var value float64
+	var n uint64
 	if rows.Next() {
-		if err := rows.Scan(&value); err != nil {
+		if err := rows.Scan(&value, &n); err != nil {
 			return 0, fmt.Errorf("scan score metric: %w", err)
 		}
 	}
+	if n == 0 && !strings.HasPrefix(rule.Metric, "score.count.") {
+		return 0, errNoData
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		// avg/min/max over scores that carry no numeric value.
+		return 0, errNoData
+	}
 
 	return value, nil
+}
+
+// ScoreName is a score name a tenant has reported, for score alert rules.
+type ScoreName struct {
+	Name     string
+	DataType string
+	Count    uint64
+	LastSeen time.Time
+}
+
+// scoreNamesLookback is how far back ListScoreNames looks.
+const scoreNamesLookback = 30 * 24 * time.Hour
+
+// ScoreNames lists the score names a tenant reported in the last 30 days,
+// from any source, most recent first.
+func (e *Evaluator) ScoreNames(ctx context.Context, tenantID string) ([]ScoreName, error) {
+	if e == nil || e.chConn == nil {
+		return nil, nil
+	}
+	if strings.TrimSpace(tenantID) == "" {
+		return nil, fmt.Errorf("tenant is required")
+	}
+	tenantClause, tenantArgs := scores.TenantFilter("", tenantID)
+	now := time.Now()
+	sqlQuery := fmt.Sprintf(`
+		SELECT Name, toString(any(DataType)), count(), max(Timestamp)
+		FROM otel_trace_scores
+		WHERE %s AND %s
+		GROUP BY Name
+		ORDER BY max(Timestamp) DESC
+		LIMIT 500`,
+		strings.Join(nanoTimestampRange("Timestamp"), " AND "), tenantClause)
+	args := append([]interface{}{now.Add(-scoreNamesLookback), now}, tenantArgs...)
+
+	rows, err := e.chConn.Query(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse score names query: %w", err)
+	}
+	defer rows.Close()
+
+	var out []ScoreName
+	for rows.Next() {
+		var n ScoreName
+		if err := rows.Scan(&n.Name, &n.DataType, &n.Count, &n.LastSeen); err != nil {
+			return nil, fmt.Errorf("scan score name: %w", err)
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// ValidateScoreMetric reports whether a "score." metric names an aggregation
+// the evaluator knows and a score. Other metrics pass through.
+func ValidateScoreMetric(metric string) error {
+	if !strings.HasPrefix(metric, "score.") {
+		return nil
+	}
+	_, _, err := scoreMetricSelectExpr(metric)
+	return err
 }
 
 // scoreMetricSelectExpr parses a score metric key and returns the ClickHouse

@@ -9,7 +9,9 @@ import {
 } from '@/lib/alert-plan-error'
 import { addAddresses } from '@/lib/alert-email-addresses'
 import { EmailAddressInput, addressProblem } from '@/components/observability/alerts/email-address-input'
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useMemo } from 'react'
+import { Check, ChevronDown } from 'lucide-react'
+import { cn } from '@everstack/utils/functions/cn'
 import { useSearch } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
@@ -25,7 +27,20 @@ import {
     useUpdateNotificationTarget,
     useNotificationTargets,
     useOrganizationId,
+    useAlertScoreNames,
 } from '@/hooks/observability/use-alerts'
+import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
+import {
+    METRIC_GROUPS,
+    aggregationsFor,
+    defaultAggregation,
+    describeMetric,
+    parseScoreMetric,
+    scoreKind,
+    scoreMetricKey,
+    type ScoreAggregation,
+    type ScoreKind,
+} from '@/components/observability/alerts/alert-metrics'
 import { Iconify } from '@everstack/ui/icons'
 import { useChannels, usePlatformChannels } from '@/hooks/deployments/use-channels'
 import {
@@ -58,67 +73,21 @@ const {
     Popover,
     PopoverContent,
     PopoverTrigger,
+    Command,
+    CommandInput,
+    CommandList,
+    CommandEmpty,
+    CommandGroup,
+    CommandItem,
 } = ui
 
 // ─── Constants ───────────────────────────────────────────────────────
-
-const METRIC_GROUPS = [
-    {
-        label: 'Errors',
-        metrics: [
-            { value: 'error_rate', label: 'Error Rate', unit: '0–1 ratio' },
-            { value: 'error_count', label: 'Error Count', unit: 'count' },
-        ],
-    },
-    {
-        label: 'Latency',
-        metrics: [
-            { value: 'avg_latency_ms', label: 'Average Latency', unit: 'ms' },
-            { value: 'p50_latency_ms', label: 'P50 Latency', unit: 'ms' },
-            { value: 'p95_latency_ms', label: 'P95 Latency', unit: 'ms' },
-            { value: 'p99_latency_ms', label: 'P99 Latency', unit: 'ms' },
-            { value: 'max_latency_ms', label: 'Max Latency', unit: 'ms' },
-        ],
-    },
-    {
-        label: 'Throughput',
-        metrics: [
-            { value: 'request_count', label: 'Request Count', unit: 'count' },
-            { value: 'requests_per_minute', label: 'Requests / min', unit: 'rpm' },
-        ],
-    },
-    {
-        label: 'Cost',
-        metrics: [
-            { value: 'total_cost', label: 'Total Cost', unit: 'USD' },
-            { value: 'avg_cost_per_request', label: 'Avg Cost / Request', unit: 'USD' },
-            { value: 'cost_savings', label: 'Cost Savings (cache)', unit: 'USD' },
-        ],
-    },
-    {
-        label: 'Tokens',
-        metrics: [
-            { value: 'total_tokens', label: 'Total Tokens', unit: 'count' },
-            { value: 'input_tokens', label: 'Input Tokens', unit: 'count' },
-            { value: 'output_tokens', label: 'Output Tokens', unit: 'count' },
-            { value: 'avg_tokens_per_request', label: 'Avg Tokens / Request', unit: 'count' },
-        ],
-    },
-    {
-        label: 'Cache',
-        metrics: [
-            { value: 'cache_hit_rate', label: 'Cache Hit Rate', unit: '0–1 ratio' },
-        ],
-    },
-]
 
 const PLATFORM_ICONS: Record<number, { icon: string; label: string }> = {
     1: { icon: 'simple-icons:discord', label: 'Discord' },
     2: { icon: 'simple-icons:slack', label: 'Slack' },
     3: { icon: 'simple-icons:telegram', label: 'Telegram' },
 }
-
-const ALL_METRICS = METRIC_GROUPS.flatMap(g => g.metrics)
 
 const OPERATORS = [
     { value: ComparisonOperator.GT, label: '>' },
@@ -230,6 +199,147 @@ function PlanBadge({ plan }: { plan: string }) {
         <span className="rounded border border-brand-main-500 px-1 py-px text-[10px] leading-none font-medium text-brand-main-300">
             {plan}
         </span>
+// ─── Score metric ───────────────────────────────────────────────────
+
+type MetricSource = 'traffic' | 'score'
+
+type ScoreOption = { name: string; kind?: ScoreKind; detail: string }
+
+const COMMAND_GROUP =
+    'p-0 pb-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-normal [&_[cmdk-group-heading]]:text-brand-main-400'
+const COMMAND_ITEM =
+    'h-8 gap-2 rounded-md px-2.5 py-0 text-sm text-brand-main-100 data-[selected=true]:bg-[var(--es-press)] data-[selected=true]:text-brand-main-50'
+
+/**
+ * The score a rule watches and how its values are combined. Names come from
+ * the scores the tenant reported in the last 30 days and its score configs;
+ * any other name can be typed, for a score the tenant's code will send.
+ * Mounted only while "Score" is chosen, so the lookups run only then.
+ */
+function ScoreMetricFields({
+    name,
+    aggregation,
+    onName,
+    onAggregation,
+}: {
+    name: string
+    aggregation: ScoreAggregation
+    onName: (name: string) => void
+    onAggregation: (aggregation: ScoreAggregation) => void
+}) {
+    const [open, setOpen] = useState(false)
+    const [query, setQuery] = useState('')
+    const reported = useAlertScoreNames()
+    const configs = useScoreConfigs()
+
+    const options = useMemo(() => {
+        const byName = new Map<string, ScoreOption>()
+        for (const n of reported.data ?? []) {
+            byName.set(n.name, {
+                name: n.name,
+                kind: scoreKind(n.dataType),
+                detail: `${Number(n.count).toLocaleString()} in 30 days`,
+            })
+        }
+        for (const c of configs.data ?? []) {
+            if (c.isArchived || byName.has(c.name)) continue
+            byName.set(c.name, { name: c.name, kind: scoreKind(c.dataType), detail: 'Score config' })
+        }
+        return [...byName.values()]
+    }, [reported.data, configs.data])
+
+    const kind = options.find(o => o.name === name.trim())?.kind
+    const choices = aggregationsFor(kind)
+    // A score's kind can rule out the aggregation in hand (an edited rule,
+    // or a name typed before the lookups landed); move to one that fits.
+    useEffect(() => {
+        if (!choices.some(c => c.value === aggregation)) onAggregation(defaultAggregation(kind))
+    }, [kind, aggregation, choices, onAggregation])
+
+    const typed = query.trim()
+    const pick = (value: string) => {
+        onName(value)
+        setOpen(false)
+        setQuery('')
+    }
+    const loading = reported.isLoading || configs.isLoading
+
+    return (
+        <div className="grid grid-cols-[1fr_150px] gap-2">
+            <Popover open={open} onOpenChange={setOpen}>
+                <PopoverTrigger asChild>
+                    <button
+                        type="button"
+                        aria-label="Score"
+                        className={cn(
+                            SELECT_TRIGGER,
+                            'flex items-center gap-2 rounded-md border px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50',
+                        )}
+                    >
+                        <span className={cn('min-w-0 flex-1 truncate', !name && 'text-white/40 light:text-black/40')}>
+                            {name || 'Pick or type a score'}
+                        </span>
+                        <ChevronDown className="size-3.5 shrink-0 opacity-60" />
+                    </button>
+                </PopoverTrigger>
+                <PopoverContent
+                    align="start"
+                    sideOffset={6}
+                    className="es-floating w-[var(--radix-popover-trigger-width)] min-w-72 overflow-hidden rounded-xl border-0 p-0 text-brand-main-50"
+                >
+                    <Command className="rounded-none bg-transparent text-brand-main-50">
+                        <CommandInput
+                            value={query}
+                            onValueChange={setQuery}
+                            placeholder="Search or type a score name"
+                            className="h-10 py-0 text-sm placeholder:text-brand-main-400"
+                        />
+                        <CommandList className="max-h-72 scroll-py-1 px-1 py-1">
+                            {loading ? (
+                                <p className="py-6 text-center text-sm text-brand-main-400">Loading scores…</p>
+                            ) : (
+                                !typed && (
+                                    <CommandEmpty className="px-3 py-6 text-center text-sm text-brand-main-400">
+                                        No scores in the last 30 days. Type a name to watch one your code will send.
+                                    </CommandEmpty>
+                                )
+                            )}
+                            {typed && !options.some(o => o.name === typed) && (
+                                <CommandGroup className={COMMAND_GROUP} forceMount>
+                                    <CommandItem value={`use ${typed}`} onSelect={() => pick(typed)} className={COMMAND_ITEM} forceMount>
+                                        <span className="min-w-0 flex-1 truncate">
+                                            Use <span className="font-medium">“{typed}”</span>
+                                        </span>
+                                        <span className="shrink-0 text-xs text-brand-main-400">not reported yet</span>
+                                    </CommandItem>
+                                </CommandGroup>
+                            )}
+                            {options.length > 0 && (
+                                <CommandGroup heading="Your scores" className={COMMAND_GROUP}>
+                                    {options.map(o => (
+                                        <CommandItem key={o.name} value={o.name} onSelect={() => pick(o.name)} className={COMMAND_ITEM}>
+                                            <span className="min-w-0 flex-1 truncate">{o.name}</span>
+                                            <span className="shrink-0 text-xs text-brand-main-400">{o.detail}</span>
+                                            {o.name === name && <Check className="size-3.5 shrink-0" />}
+                                        </CommandItem>
+                                    ))}
+                                </CommandGroup>
+                            )}
+                        </CommandList>
+                    </Command>
+                </PopoverContent>
+            </Popover>
+            <Select value={aggregation} onValueChange={v => onAggregation(v as ScoreAggregation)}>
+                <SelectTrigger className={SELECT_TRIGGER} aria-label="Aggregation">
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent className={SELECT_CONTENT}>
+                    {choices.map(c => (
+                        <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+        </div>
     )
 }
 
@@ -251,7 +361,10 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
     const [name, setName] = useState('')
     const [description, setDescription] = useState('')
     const [severity, setSeverity] = useState<number>(AlertSeverity.WARNING)
+    const [metricSource, setMetricSource] = useState<MetricSource>('traffic')
     const [metric, setMetric] = useState('error_rate')
+    const [scoreName, setScoreName] = useState('')
+    const [scoreAggregation, setScoreAggregation] = useState<ScoreAggregation>('avg')
     const [operator, setOperator] = useState<number>(ComparisonOperator.GT)
     const [threshold, setThreshold] = useState('5')
     const [durationSeconds, setDurationSeconds] = useState(300)
@@ -261,7 +374,8 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
     const [filterProvider, setFilterProvider] = useState('')
     const [filterEnvironment, setFilterEnvironment] = useState('')
 
-    const selectedMetric = ALL_METRICS.find(m => m.value === metric)
+    const ruleMetric = metricSource === 'score' ? scoreMetricKey({ aggregation: scoreAggregation, name: scoreName }) : metric
+    const metricWords = metricSource === 'score' && !scoreName.trim() ? { label: 'a score', unit: '' } : describeMetric(ruleMetric)
 
     const mutation = mode === 'edit' ? updateRule : createRule
     const isPending = mutation.isPending
@@ -272,7 +386,11 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
             setName(rule.name)
             setDescription(rule.description ?? '')
             setSeverity(rule.severity)
-            setMetric(rule.metric)
+            const score = parseScoreMetric(rule.metric)
+            setMetricSource(score ? 'score' : 'traffic')
+            setMetric(score ? 'error_rate' : rule.metric)
+            setScoreName(score?.name ?? '')
+            setScoreAggregation(score?.aggregation ?? 'avg')
             setOperator(rule.operator)
             setThreshold(String(rule.threshold))
             setDurationSeconds(rule.durationSeconds)
@@ -291,7 +409,10 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
         setName('')
         setDescription('')
         setSeverity(AlertSeverity.WARNING)
+        setMetricSource('traffic')
         setMetric('error_rate')
+        setScoreName('')
+        setScoreAggregation('avg')
         setOperator(ComparisonOperator.GT)
         setThreshold('5')
         setDurationSeconds(300)
@@ -305,10 +426,18 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+        if (metricSource === 'score' && !scoreName.trim()) {
+            setActiveTab('condition')
+            toast.error('Pick or type the score to watch')
+            return
+        }
+        // Scope narrows traffic metrics only; score rules read every score by name.
         const filters: Record<string, string> = {}
-        if (filterModel.trim()) filters.model = filterModel.trim()
-        if (filterProvider.trim()) filters.provider = filterProvider.trim()
-        if (filterEnvironment.trim()) filters.environment = filterEnvironment.trim()
+        if (metricSource === 'traffic') {
+            if (filterModel.trim()) filters.model = filterModel.trim()
+            if (filterProvider.trim()) filters.provider = filterProvider.trim()
+            if (filterEnvironment.trim()) filters.environment = filterEnvironment.trim()
+        }
 
         try {
             if (mode === 'edit' && rule) {
@@ -316,9 +445,10 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                     id: rule.id,
                     name,
                     description,
-                    category: AlertCategory.CUSTOM,
+                    // A built-in keeps its category; rules written here are custom.
+                    category: rule.builtinKey ? rule.category : AlertCategory.CUSTOM,
                     severity,
-                    metric,
+                    metric: ruleMetric,
                     operator,
                     threshold: parseFloat(threshold),
                     durationSeconds,
@@ -333,7 +463,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                     description,
                     category: AlertCategory.CUSTOM,
                     severity,
-                    metric,
+                    metric: ruleMetric,
                     operator,
                     threshold: parseFloat(threshold),
                     durationSeconds,
@@ -377,24 +507,39 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                 <div className="space-y-4 pt-4">
                                     <div className="space-y-2">
                                         <Label className="text-white light:text-brand-main-50 font-medium">Metric</Label>
-                                        <Select value={metric} onValueChange={setMetric}>
-                                            <SelectTrigger className={SELECT_TRIGGER}>
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent className={SELECT_CONTENT}>
-                                                {METRIC_GROUPS.map(group => (
-                                                    <SelectGroup key={group.label}>
-                                                        <SelectLabel className="text-white/40 light:text-black/40 text-[10px] uppercase tracking-wider">{group.label}</SelectLabel>
-                                                        {group.metrics.map(m => (
-                                                            <SelectItem key={m.value} value={m.value}>
-                                                                {m.label}
-                                                                <span className="ml-1.5 text-white/30 light:text-black/30 text-[10px]">({m.unit})</span>
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectGroup>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                        <Tabs value={metricSource} onValueChange={v => setMetricSource(v as MetricSource)}>
+                                            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                                                <TabsTrigger value="traffic" className={SEGMENTED_TRIGGER_CLASS}>Traffic</TabsTrigger>
+                                                <TabsTrigger value="score" className={SEGMENTED_TRIGGER_CLASS}>Score</TabsTrigger>
+                                            </SlidingTabsList>
+                                        </Tabs>
+                                        {metricSource === 'traffic' ? (
+                                            <Select value={metric} onValueChange={setMetric}>
+                                                <SelectTrigger className={SELECT_TRIGGER}>
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent className={SELECT_CONTENT}>
+                                                    {METRIC_GROUPS.map(group => (
+                                                        <SelectGroup key={group.label}>
+                                                            <SelectLabel className="text-white/40 light:text-black/40 text-[10px] uppercase tracking-wider">{group.label}</SelectLabel>
+                                                            {group.metrics.map(m => (
+                                                                <SelectItem key={m.value} value={m.value}>
+                                                                    {m.label}
+                                                                    <span className="ml-1.5 text-white/30 light:text-black/30 text-[10px]">({m.unit})</span>
+                                                                </SelectItem>
+                                                            ))}
+                                                        </SelectGroup>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        ) : (
+                                            <ScoreMetricFields
+                                                name={scoreName}
+                                                aggregation={scoreAggregation}
+                                                onName={setScoreName}
+                                                onAggregation={setScoreAggregation}
+                                            />
+                                        )}
                                     </div>
 
                                     <div className="grid grid-cols-2 gap-4">
@@ -414,8 +559,8 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                         <div className="space-y-2">
                                             <Label className="text-white light:text-brand-main-50 font-medium">
                                                 Threshold
-                                                {selectedMetric?.unit && (
-                                                    <span className="ml-1 text-white/30 light:text-black/30 font-normal text-xs">({selectedMetric.unit})</span>
+                                                {metricWords.unit && (
+                                                    <span className="ml-1 text-white/30 light:text-black/30 font-normal text-xs">({metricWords.unit})</span>
                                                 )}
                                             </Label>
                                             <Input
@@ -448,16 +593,17 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                         <p className="text-xs text-white/40 light:text-black/40 mb-1">Preview</p>
                                         <p className="text-sm text-white light:text-brand-main-50 font-mono">
                                             Alert when{' '}
-                                            <span className="text-brand-secondary-300">{selectedMetric?.label ?? metric}</span>
+                                            <span className="text-brand-secondary-300">{metricWords.label}</span>
                                             {' '}{OPERATORS.find(o => o.value === operator)?.label ?? '>'}{' '}
                                             <span className="text-brand-secondary-300">{threshold || '...'}</span>
-                                            {selectedMetric?.unit && <span className="text-white/40 light:text-black/40"> {selectedMetric.unit}</span>}
+                                            {metricWords.unit && <span className="text-white/40 light:text-black/40"> {metricWords.unit}</span>}
                                             {' '}over{' '}
                                             <span className="text-brand-secondary-300">{DURATIONS.find(d => d.value === durationSeconds)?.label ?? '...'}</span>
                                         </p>
                                     </div>
 
-                                    {/* Dimension filters */}
+                                    {/* Dimension filters: traffic metrics only */}
+                                    {metricSource === 'traffic' && (
                                     <div className="space-y-3">
                                         <div className="flex items-center gap-2">
                                             <Label className="text-white light:text-brand-main-50 font-medium">Scope</Label>
@@ -492,6 +638,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                             />
                                         </div>
                                     </div>
+                                    )}
                                 </div>
                             </TabsContent>
 

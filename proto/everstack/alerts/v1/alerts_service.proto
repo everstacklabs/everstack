@@ -118,6 +118,20 @@ service AlertsService {
     option (google.api.http) = { post: "/v1/alerts/rules/seed" body: "*" };
   }
 
+  rpc ListBuiltinRules(ListBuiltinRulesRequest) returns (ListBuiltinRulesResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "List the built-in alert rules a tenant can add" } }
+    };
+    option (google.api.http) = { get: "/v1/alerts/builtin-rules" };
+  }
+
+  rpc ListAlertScoreNames(ListAlertScoreNamesRequest) returns (ListAlertScoreNamesResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: { key: "200" value: { description: "List score names reported recently, for score alert rules" } }
+    };
+    option (google.api.http) = { get: "/v1/alerts/score-names" };
+  }
+
   rpc GetAlertsSummary(GetAlertsSummaryRequest) returns (GetAlertsSummaryResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: { key: "200" value: { description: "Get alerts summary" } }

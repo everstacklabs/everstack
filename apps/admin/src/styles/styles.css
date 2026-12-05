@@ -132,6 +132,67 @@ code {
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
+/* ── Sandbox terminal ─────────────────────────────────────────────────────
+   The xterm palette, from the app's own tokens (status tones, the violet
+   ramp, the text tiers); blue and cyan are the only new hues. Resolved to
+   sRGB at runtime by components/deployments/sandbox/terminal-theme.ts.
+   --term-band is the prompt row's background (palette slot 234 in the
+   shell, see internal/sandbox/shellprompt/prompt.bash). */
+:root,
+[data-theme='dark'] {
+  --term-bg: var(--color-brand-main-950);
+  --term-fg: var(--color-brand-main-100);
+  --term-cursor: var(--color-brand-secondary-300);
+  --term-selection: color-mix(in srgb, var(--color-brand-secondary-500) 30%, transparent);
+  --term-band: color-mix(in oklab, var(--term-fg) 6%, var(--term-bg));
+  --term-black: oklch(0.33 0.02 270);
+  --term-red: var(--color-danger);
+  --term-green: var(--color-success);
+  --term-yellow: var(--color-warning);
+  --term-blue: oklch(0.8 0.09 248);
+  --term-magenta: var(--color-brand-secondary-300);
+  --term-cyan: oklch(0.83 0.075 200);
+  --term-white: var(--color-brand-main-100);
+  --term-bright-black: oklch(0.54 0.016 272);
+  --term-bright-white: var(--color-brand-main-50);
+}
+html[data-theme='light'] {
+  --term-bg: var(--color-brand-main-900);
+  --term-cursor: var(--color-brand-secondary-600);
+  --term-selection: color-mix(in srgb, var(--color-brand-secondary-500) 26%, transparent);
+  --term-black: var(--color-brand-main-50);
+  --term-blue: oklch(0.47 0.13 255);
+  --term-magenta: var(--color-brand-secondary-600);
+  --term-cyan: oklch(0.5 0.085 205);
+  --term-white: var(--color-brand-main-300);
+  --term-bright-black: var(--color-brand-main-450);
+}
+
+/* File-type icons for eza and the prompt's ❯, sized to Geist Mono's cell.
+   Built by scripts/fonts/build-terminal-symbols.py from Symbols Nerd Font
+   Mono (MIT; see assets/fonts/terminal-symbols-LICENSE.txt). One file serves
+   every weight so bold text doesn't get a synthesised, smeared icon. */
+@font-face {
+  font-family: 'Everstack Terminal Symbols';
+  src: url('../assets/fonts/terminal-symbols.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+276F, U+E000-F8FF, U+F0000-FFFFD;
+}
+
+/* Every other Nerd Font glyph (starship, lazygit, ...), same cell metrics.
+   ~1 MB, so it is only fetched when the terminal prints a glyph the eza
+   subset above lacks; the terminal re-measures when it arrives. */
+@font-face {
+  font-family: 'Everstack Terminal Symbols Extra';
+  src: url('../assets/fonts/terminal-symbols-extra.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

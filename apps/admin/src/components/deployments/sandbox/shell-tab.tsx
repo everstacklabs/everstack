@@ -187,9 +187,7 @@ function ActiveShellPane({ instance }: { instance: NonNullable<ReturnType<typeof
                     <div className="flex-1 min-w-0">
                         <XTerminal
                             key={`${instance.id}:${mountToken}`}
-                            image={instance.image ?? ''}
                             sandboxId={instance.id}
-                            sessionId={instance.sessionId}
                             onShellSessionResolved={handleShellSessionResolved}
                         />
                     </div>

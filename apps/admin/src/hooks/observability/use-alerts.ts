@@ -20,6 +20,10 @@ import {
     acknowledgeAlert,
     resolveAlert,
     seedBuiltinRules,
+    listBuiltinRules,
+    listAlertScoreNames,
+    type BuiltinRuleTemplate,
+    type AlertScoreName,
     type CreateAlertRuleParams,
     type UpdateAlertRuleParams,
     type CreateNotificationTargetParams,
@@ -67,6 +71,30 @@ export function useAlertRules(params: {
         enabled: !!orgId,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
+    })
+}
+
+/** The built-in rules a tenant can pick from. The list is fixed per release. */
+export function useBuiltinRuleTemplates(active = true): UseQueryResult<BuiltinRuleTemplate[], Error> {
+    const orgId = useOrganizationId()
+    return useQuery({
+        queryKey: ['alert-builtin-rules', orgId],
+        queryFn: async () => (await listBuiltinRules({ tenantId: orgId })).rules ?? [],
+        enabled: !!orgId && active,
+        refetchOnWindowFocus: false,
+        staleTime: Infinity,
+    })
+}
+
+/** Score names the tenant reported in the last 30 days, for score alert rules. */
+export function useAlertScoreNames(active = true): UseQueryResult<AlertScoreName[], Error> {
+    const orgId = useOrganizationId()
+    return useQuery({
+        queryKey: ['alert-score-names', orgId],
+        queryFn: async () => (await listAlertScoreNames({ tenantId: orgId })).names ?? [],
+        enabled: !!orgId && active,
+        refetchOnWindowFocus: false,
+        staleTime: 5 * 60_000,
     })
 }
 
@@ -255,12 +283,13 @@ export function useResolveAlert(): UseMutationResult<unknown, Error, string> {
     })
 }
 
-export function useSeedBuiltinRules(): UseMutationResult<{ seededCount: number }, Error, void> {
+/** Adds the picked built-in rules (by key) the tenant does not have yet. */
+export function useSeedBuiltinRules(): UseMutationResult<{ seededCount: number }, Error, string[]> {
     const queryClient = useQueryClient()
     const orgId = useOrganizationId()
     return useMutation({
-        mutationFn: async () => {
-            const resp = await seedBuiltinRules({ tenantId: orgId })
+        mutationFn: async (builtinKeys: string[]) => {
+            const resp = await seedBuiltinRules({ tenantId: orgId, builtinKeys })
             return { seededCount: resp.seededCount }
         },
         onSuccess: () => {
