@@ -149,7 +149,8 @@ describe('the name', () => {
 describe('the size', () => {
   it('clamps CPU, memory and disk to what the gateway takes', () => {
     expect(request({ cpu: 0.1, memoryMb: 1, diskMb: 1 })).toMatchObject({ cpuLimit: 0.5, memoryMb: 128, diskMb: 256 })
-    expect(request({ cpu: 99, memoryMb: 1e9, diskMb: 1e9 })).toMatchObject({ cpuLimit: 16, memoryMb: 32768, diskMb: 1048576 })
+    // 8 vCPU and 8192 MB are the most the gateway's create handler takes; more would be ignored.
+    expect(request({ cpu: 99, memoryMb: 1e9, diskMb: 1e9 })).toMatchObject({ cpuLimit: 8, memoryMb: 8192, diskMb: 1048576 })
     expect(request({ cpu: Number.NaN }).cpuLimit).toBe(0.5)
     expect(clamp(5, 1, 10)).toBe(5)
   })
@@ -381,6 +382,11 @@ describe('starting another like an existing sandbox', () => {
     expect(copy).not.toHaveProperty('allowedHosts')
     expect(buildCreateRequest({ ...copy, networkBlockAll: false }, context)).toMatchObject({ networkMode: 'whitelist' })
     expect(recreateForm(form(), { image: 'node:22', config: { network_mode: 'deny' } }).keptWhitelist).toBe(false)
+  })
+
+  it('brings a size down to the most the gateway gives', () => {
+    const made = recreateForm(form(), { image: 'node:22', config: { cpu_limit: 12, memory_mb: 16384, disk_mb: 40960 } })
+    expect(made).toMatchObject({ cpu: 8, memoryMb: 8192, diskMb: 40960 })
   })
 
   it('reads the camelCase spellings too', () => {

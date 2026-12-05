@@ -81,8 +81,15 @@ export const CUSTOM_IMAGE = 'custom'
 /** The size that is none of the offered ones. */
 export const CUSTOM_SIZE = 'custom'
 
-export const CPU_RANGE = { min: 0.5, max: 16, step: 0.5 }
-export const MEMORY_RANGE = { min: 128, max: 32768, step: 64 }
+/**
+ * The sizes a custom sandbox may ask for. The tops are the gateway's: its
+ * create handler keeps the template's CPU for anything over 8 and its memory
+ * for anything over 8192 MB (internal/api/grpc/agents/v1/agents_sandbox_connect.go,
+ * the "Override template defaults" block), so a larger figure here would be a
+ * size the sandbox does not get.
+ */
+export const CPU_RANGE = { min: 0.5, max: 8, step: 0.5 }
+export const MEMORY_RANGE = { min: 128, max: 8192, step: 64 }
 export const DISK_RANGE = { min: 256, max: 1048576, step: 256 }
 export const TIMEOUT_RANGE = { min: 30, max: 3600 }
 export const DEFAULT_TIMEOUT_SECONDS = 300
@@ -273,9 +280,10 @@ export function recreateForm(
   }
   if (source.name) next.name = `${source.name} (edited)`
   const positive = (value: number | undefined) => (value && value > 0 ? value : undefined)
-  next.cpu = positive(number(config, 'cpu_limit', 'cpuLimit')) ?? next.cpu
-  next.memoryMb = positive(number(config, 'memory_mb', 'memoryMb')) ?? next.memoryMb
-  next.diskMb = positive(number(config, 'disk_mb', 'diskMb')) ?? next.diskMb
+  // Within what the gateway honours, so the page never shows a size it will not give.
+  next.cpu = clamp(positive(number(config, 'cpu_limit', 'cpuLimit')) ?? next.cpu, CPU_RANGE.min, CPU_RANGE.max)
+  next.memoryMb = clamp(positive(number(config, 'memory_mb', 'memoryMb')) ?? next.memoryMb, MEMORY_RANGE.min, MEMORY_RANGE.max)
+  next.diskMb = clamp(positive(number(config, 'disk_mb', 'diskMb')) ?? next.diskMb, DISK_RANGE.min, DISK_RANGE.max)
   next.timeoutSeconds = positive(number(config, 'timeout_seconds', 'timeoutSeconds')) ?? next.timeoutSeconds
   next.networkMode = text(config, 'network_mode', 'networkMode') || next.networkMode
   // Its hosts are not read: there is nowhere in the create call to put them.

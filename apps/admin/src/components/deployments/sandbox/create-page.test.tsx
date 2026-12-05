@@ -284,7 +284,18 @@ describe('SandboxCreatePage', () => {
     // The template's own size, which is none of the named ones.
     expect(screen.getByText('Custom')).toBeTruthy()
     open('Change size')
-    expect(screen.getByLabelText('Memory (MB)')).toBeTruthy()
+    // No further than the gateway gives: it ignores more than 8 vCPU or 8192 MB.
+    const cpu = screen.getByLabelText('CPU') as HTMLInputElement
+    const memory = screen.getByLabelText('Memory (MB)') as HTMLInputElement
+    expect([cpu.max, cpu.step, memory.max, memory.step]).toEqual(['8', '0.5', '8192', '64'])
+    fireEvent.change(cpu, { target: { value: '16' } })
+    fireEvent.blur(cpu)
+    fireEvent.change(memory, { target: { value: '32768' } })
+    fireEvent.blur(memory)
+    expect(cpu.value).toBe('8')
+    expect(memory.value).toBe('8192')
+    fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
+    expect(sent()).toMatchObject({ cpuLimit: 8, memoryMb: 8192 })
   })
 
   it('tells a role that cannot create that it cannot', () => {
