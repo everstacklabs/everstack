@@ -293,7 +293,9 @@ export function SandboxesList({
             data={rows}
             rowKey={(inst) => inst.id}
             onRowClick={(inst) => void navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: inst.id } })}
-            rowClassName="group cursor-pointer transition-colors hover:bg-[var(--es-hover)]"
+            // min-h-11: a busy row (starting, stopping) has no action button, so
+            // without a floor it sits shorter than its neighbours.
+            rowClassName="group min-h-11 cursor-pointer transition-colors hover:bg-[var(--es-hover)]"
             minTableWidth="100%"
             forceLeftAlign
           />
