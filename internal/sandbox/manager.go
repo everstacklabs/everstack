@@ -3607,13 +3607,12 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 func (m *SandboxManager) openShell(ctx context.Context, sandboxID, shellSessionID string, cmd []string) (*ShellSession, error) {
 	caps := CapabilitiesForBackend(m.backend)
 	if !caps.Features.PersistentShell {
-		if shellSessionID != "" {
-			// Caller asked for reattach but backend doesn't know about
-			// sessions. Bubble up as an error rather than silently
-			// starting a fresh shell — otherwise the user would think
-			// they resumed when they didn't.
-			return nil, fmt.Errorf("backend does not support persistent shell sessions")
-		}
+		// The backend has no sessions to reattach to (Docker), so every
+		// open is a fresh shell. The console always sends the id it minted
+		// for its tab; refusing it made the Shell tab unusable on these
+		// backends (the socket closed with 1011 and every retry sent the
+		// same id). The returned session carries no ShellSessionID, so the
+		// client is never told it resumed.
 		return m.backend.Shell(ctx, sandboxID, cmd)
 	}
 	if psb, ok := m.backend.(PersistentShellBackend); ok {

@@ -109,3 +109,21 @@ func TestShellBySandboxIDKeepsInMemoryBackendSupport(t *testing.T) {
 		t.Fatal("in-memory sandbox did not open without a database")
 	}
 }
+
+// The console always sends the shell-session id it minted for its tab. A
+// backend without persistent sessions (Docker) must open a fresh shell for it
+// instead of refusing, and must not claim the session was resumed.
+func TestOpenShellIgnoresSessionIDOnNonPersistentBackend(t *testing.T) {
+	backend := &recoveredShellBackend{}
+	m := &SandboxManager{backend: backend}
+	sess, err := m.openShell(context.Background(), "sbx_1", "client-minted-id", []string{"/bin/sh"})
+	if err != nil {
+		t.Fatalf("openShell: %v", err)
+	}
+	if backend.openedID != "sbx_1" {
+		t.Fatalf("backend opened %q, want sbx_1", backend.openedID)
+	}
+	if sess.ShellSessionID != "" {
+		t.Fatalf("ShellSessionID = %q, want empty (no resume on this backend)", sess.ShellSessionID)
+	}
+}
