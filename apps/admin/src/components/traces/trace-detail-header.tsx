@@ -62,9 +62,9 @@ export function TraceDetailTopBar({
     onClose: () => void
 }) {
     return (
-        <div className='flex h-12 shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)]' style={gutter}>
+        <div className='flex shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] p-2.5'>
             <PanelNavigation item="trace" previous={canGoPrevious ? onPrevious : undefined} next={canGoNext ? onNext : undefined} />
-            <span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 sm:flex'>
+            <span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 @min-[36rem]/panel:flex'>
                 <Kbd>J</Kbd>
                 <Kbd>K</Kbd>
                 to move
@@ -85,8 +85,8 @@ export function TraceDetailTopBar({
                         aria-pressed={logsActive}
                         onClick={onShowLogs}
                     >
-                        <span className="sm:hidden">Logs</span>
-                        <span className="hidden sm:inline">Logs for this trace</span>
+                        <span className="@min-[36rem]/panel:hidden">Logs</span>
+                        <span className="hidden @min-[36rem]/panel:inline">Logs for this trace</span>
                         <ArrowUpRight className='size-3.5' />
                     </Button>
                 </>
@@ -218,7 +218,7 @@ export function TraceDetailSummary({ trace }: { trace: Trace }) {
                 </span>
             </div>
 
-            <div className='mt-1.5 flex min-w-0 items-baseline gap-2 text-[12.5px] whitespace-nowrap text-brand-main-400 tabular-nums' {...replayMask}>
+            <div className='mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12.5px] whitespace-nowrap text-brand-main-400 tabular-nums' {...replayMask}>
                 {start > 0 && (
                     <span className='shrink-0'>
                         {dayjs(start).format('MMM D, HH:mm:ss')}
@@ -254,8 +254,8 @@ export function TraceDetailSummary({ trace }: { trace: Trace }) {
                     </>
                 )}
                 <MetaDot />
-                <span className='flex shrink-0 items-baseline gap-0.5'>
-                    <span className='font-mono text-[12px] text-brand-main-300'>{trace.traceId}</span>
+                <span className='flex min-w-0 items-baseline gap-0.5'>
+                    <span className='truncate font-mono text-[12px] text-brand-main-300'>{trace.traceId}</span>
                     <CopyButton text={trace.traceId} className='size-5 self-center' />
                 </span>
             </div>
@@ -264,10 +264,10 @@ export function TraceDetailSummary({ trace }: { trace: Trace }) {
                 <div
                     data-slot='trace-stat-strip'
                     className='mt-3.5 grid overflow-hidden rounded-[10px] shadow-[0_0_0_0.5px_var(--es-edge-strong)]'
-                    style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}
+                    style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 8rem), 1fr))' }}
                 >
-                    {stats.map((s, i) => (
-                        <div key={s.label} className={cn('min-w-0 px-3.5 py-2.5', i > 0 && 'border-l border-[var(--es-edge)]')}>
+                    {stats.map((s) => (
+                        <div key={s.label} className='min-w-0 px-3.5 py-2.5 shadow-[inset_-0.5px_-0.5px_0_var(--es-edge)]'>
                             <div data-slot='stat-label' className='truncate text-[11.5px] text-brand-main-400'>
                                 {s.label}
                             </div>

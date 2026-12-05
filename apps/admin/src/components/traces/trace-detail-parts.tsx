@@ -125,35 +125,35 @@ export function UnderlineTabs<T extends string>({
     const mark = useSlidingEdges(ref, '[data-tab-on]', value)
     return (
         <div
-            ref={ref}
-            role='tablist'
-            className='relative flex shrink-0 items-end gap-4 border-b border-[var(--es-edge)] text-[13px]'
+            className='flex shrink-0 flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-[var(--es-edge)] text-[13px]'
             style={{ paddingLeft: gutter, paddingRight: gutter }}
         >
-            {tabs.map((t) => {
-                const on = t.value === value
-                return (
-                    <button
-                        key={t.value}
-                        type='button'
-                        role='tab'
-                        aria-selected={on}
-                        data-tab-on={on || undefined}
-                        onClick={() => onChange(t.value)}
-                        className={cn(
-                            'relative flex items-baseline gap-1 pt-2 pb-2.5 outline-none transition-colors focus-visible:text-brand-main-50',
-                            on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-100',
-                        )}
-                    >
-                        {t.label}
-                        {t.count !== undefined && t.count > 0 && (
-                            <span className='text-[12px] text-brand-main-450 tabular-nums'>{t.count}</span>
-                        )}
-                    </button>
-                )
-            })}
-            {aside && <span className='ml-auto flex items-center gap-1 self-center'>{aside}</span>}
-            {mark && <span aria-hidden className={cn(SLIDING_MARK, '-bottom-px h-[1.5px] rounded-full bg-brand-main-50')} style={mark} />}
+            <div ref={ref} role='tablist' className='relative flex max-w-full items-end gap-4 overflow-x-auto scrollbar-hide'>
+                {tabs.map((t) => {
+                    const on = t.value === value
+                    return (
+                        <button
+                            key={t.value}
+                            type='button'
+                            role='tab'
+                            aria-selected={on}
+                            data-tab-on={on || undefined}
+                            onClick={() => onChange(t.value)}
+                            className={cn(
+                                'relative flex items-baseline gap-1 pt-2 pb-2.5 outline-none transition-colors focus-visible:text-brand-main-50',
+                                on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-100',
+                            )}
+                        >
+                            {t.label}
+                            {t.count !== undefined && t.count > 0 && (
+                                <span className='text-[12px] text-brand-main-450 tabular-nums'>{t.count}</span>
+                            )}
+                        </button>
+                    )
+                })}
+                {mark && <span aria-hidden className={cn(SLIDING_MARK, 'bottom-0 h-[1.5px] rounded-full bg-brand-main-50')} style={mark} />}
+            </div>
+            {aside && <span className='ml-auto flex items-center gap-1 self-center py-1'>{aside}</span>}
         </div>
     )
 }

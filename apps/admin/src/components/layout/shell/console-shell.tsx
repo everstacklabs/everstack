@@ -534,7 +534,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const tabsTrailing = usePageTabsTrailingSlot(showTabs || !!nav.sandboxId)
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
+    <div ref={setFrame} className="relative flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
       <TopBar
         nav={nav}
         switcherRef={setSwitcherTarget}
@@ -558,7 +558,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
           </aside>
         )}
         <div className="flex min-w-0 flex-1 flex-col md:pb-2 md:pr-2">
-          <div ref={setFrame} className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
+          <div className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
             <PanelFrame.Provider value={nav.pathname.startsWith('/observability/') ? frame : null}>
               {nav.sandboxId && (
                 <FrameTabs compact watch={nav.pathname} tabs={sandboxPages.map(({ segment, label }) => {

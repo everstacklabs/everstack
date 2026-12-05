@@ -8,10 +8,10 @@
  * old links keep working; `timeline=true` opens the waterfall, which now
  * carries the timeline inline.
  */
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Search, SlidersHorizontal, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { ui, useMediaQuery } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { cn } from '@everstack/utils/functions/cn'
 import { Route } from '@/routes/observability/traces'
@@ -23,7 +23,7 @@ import { DETAIL_GUTTER, PANE_BAR_H } from './trace-detail-layout'
 import { Segmented } from './trace-detail-parts'
 import { useTracesStore } from '@/stores/traces-store'
 
-const { ResizablePanel, ResizablePanelGroup, ResizableHandle, TooltipProvider, Switch, Popover, PopoverContent, PopoverTrigger } = ui
+const { ResizablePanel, ResizablePanelGroup, ResizableHandle, Switch, Popover, PopoverContent, PopoverTrigger } = ui
 
 const AgentGraph = lazy(() => import('./agent-graph').then((module) => ({ default: module.AgentGraph })))
 const TraceOverview = lazy(() => import('./trace-overview').then((module) => ({ default: module.TraceOverview })))
@@ -70,7 +70,17 @@ function PaneLoading({ label, variant = 'detail' }: { label: string; variant?: '
 export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
     const search = Route.useSearch()
     const navigate = Route.useNavigate()
-    const { isMobile } = useMediaQuery()
+    const body = useRef<HTMLDivElement>(null)
+    const [stacked, setStacked] = useState(false)
+    useLayoutEffect(() => {
+        const el = body.current
+        if (!el) return
+        const update = (width: number) => setStacked(width < 920)
+        update(el.clientWidth)
+        const observer = new ResizeObserver(([entry]) => update(entry.contentRect.width))
+        observer.observe(el)
+        return () => observer.disconnect()
+    }, [])
     const selectedSpanId = search.span as string | undefined
     const view: LeftView = search.graph === 'true' ? 'graph' : search.logs === 'true' ? 'logs' : 'waterfall'
     const treeViewRef = useRef<TraceTreeViewRef>(null)
@@ -124,18 +134,20 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
     )
 
     return (
-        <TooltipProvider>
-            <ResizablePanelGroup direction={isMobile ? 'vertical' : 'horizontal'} className='mt-3.5 min-h-0 flex-1 border-t border-[var(--es-edge)]'>
-                <ResizablePanel defaultSize={50} minSize={34} maxSize={72} className='flex min-w-0 flex-col'>
+        <div ref={body} className='mt-3.5 min-h-0 flex-1 border-t border-[var(--es-edge)]'>
+            <ResizablePanelGroup direction={stacked ? 'vertical' : 'horizontal'}>
+                <ResizablePanel defaultSize={50} minSize={34} maxSize={72} className='@container/tree flex min-w-0 flex-col'>
                     <div
                         data-slot='trace-pane-bar'
-                        className='flex shrink-0 items-center gap-2 border-b border-[var(--es-edge)]'
-                        style={{ height: PANE_BAR_H, paddingLeft: DETAIL_GUTTER, paddingRight: DETAIL_GUTTER }}
+                        className='flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--es-edge)] py-1'
+                        style={{ minHeight: PANE_BAR_H, paddingLeft: DETAIL_GUTTER, paddingRight: DETAIL_GUTTER }}
                     >
-                        <Segmented value={view} options={VIEWS} onChange={setView} />
+                        <div className='@max-[32rem]/tree:basis-full'>
+                            <Segmented value={view} options={VIEWS} onChange={setView} />
+                        </div>
                         {view === 'waterfall' && (
                             <>
-                                <label className='flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] text-brand-main-450 transition-colors focus-within:bg-[var(--es-control-bg)] hover:bg-[var(--es-hover)]'>
+                                <label className='flex h-7 min-w-20 flex-1 items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] text-brand-main-450 transition-colors focus-within:bg-[var(--es-control-bg)] hover:bg-[var(--es-hover)]'>
                                     <Search className='size-3.5 shrink-0' aria-hidden />
                                     <input
                                         value={searchQuery}
@@ -207,7 +219,7 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
                     )}
                 </ResizablePanel>
             </ResizablePanelGroup>
-        </TooltipProvider>
+        </div>
     )
 })
 
