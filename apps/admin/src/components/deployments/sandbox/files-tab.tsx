@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useBlocker } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { toast } from '@everstack/ui/components'
@@ -10,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
 import { CONSOLE_META, CONSOLE_SECONDARY, ConsoleConfirm, ConsolePanelHeader } from './console-panel'
+import { FileEditor } from './file-editor'
 import {
     listSandboxFs,
     readSandboxText,
@@ -22,8 +24,9 @@ import {
 
 const { Button, Input } = ui
 
-// The console's files panel: browse the sandbox filesystem from /workspace,
-// read a text file, upload into the current folder, download and delete.
+// The console's files panel: browse the whole sandbox filesystem (it opens
+// in /workspace), edit and save a text file, upload into the current folder,
+// download and delete.
 // Dotfiles (tool caches, config) stay out of the way until asked for.
 
 const filesQueryKey = (sandboxId: string, path: string) =>
@@ -47,6 +50,8 @@ function entryIsDir(e: SandboxFsEntry): boolean {
     return Boolean(e.is_dir ?? e.isDir)
 }
 
+const SAVE_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘S' : 'Ctrl+S'
+
 const join = (dir: string, name: string) => `${dir === '/' ? '' : dir}/${name}`
 
 function readShowHidden(): boolean {
@@ -69,12 +74,25 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
     const [deleting, setDeleting] = useState<SandboxFsEntry>()
     const [deletePending, setDeletePending] = useState(false)
     const [dropping, setDropping] = useState(false)
+    // Unsaved edits to the open file; undefined until the first keystroke.
+    const [draft, setDraft] = useState<string>()
+    const [saving, setSaving] = useState(false)
+    // Monaco's ⌘S and the panel's can both fire for one key press.
+    const savingRef = useRef(false)
+    const [conflict, setConflict] = useState(false)
+    const [leaving, setLeaving] = useState<() => void>()
+    const previewKey = ['sandbox-file-content', activeSandboxId, path, selected?.name] as const
     const preview = useQuery({
-        queryKey: ['sandbox-file-content', activeSandboxId, path, selected?.name],
+        queryKey: previewKey,
         enabled: !!selected && !!activeSandboxId && running,
         queryFn: ({ signal }) => readSandboxText(activeSandboxId!, join(path, selected!.name), selected!.size, signal),
         retry: false,
         gcTime: 0,
+        // The loaded text is the baseline edits are compared against; a
+        // background refetch would move it and hide a change made in the sandbox.
+        staleTime: Infinity,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
     })
     const queryClient = useQueryClient()
     const fileInputRef = useRef<HTMLInputElement>(null)
@@ -93,11 +111,68 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
         }
     }, [queryClient, activeSandboxId, path])
 
+    const dirty = draft !== undefined && preview.data !== undefined && !preview.error && draft !== preview.data
+    const dirtyRef = useRef(dirty)
+    dirtyRef.current = dirty
+
+    // Leaving through the app (another panel, sandbox or page, browser Back)
+    // or closing the tab asks too.
+    const blocker = useBlocker({
+        shouldBlockFn: () => dirtyRef.current,
+        enableBeforeUnload: () => dirtyRef.current,
+        withResolver: true,
+    })
+
+    // Anything that would close the open file asks first when it has edits.
+    const guard = (leave: () => void) => (dirty ? setLeaving(() => leave) : leave())
+
+    const closeFile = useCallback(() => {
+        selectFile(undefined)
+        setDraft(undefined)
+    }, [])
+
     const open = useCallback((next: string) => {
         selectFile(undefined)
+        setDraft(undefined)
         setNaming(false)
         setPath(next)
     }, [])
+
+    const save = async (overwrite = false) => {
+        if (!activeSandboxId || !selected || !dirty || savingRef.current || draft === undefined) return
+        const full = join(path, selected.name)
+        savingRef.current = true
+        setSaving(true)
+        try {
+            if (!overwrite) {
+                // Something in the sandbox may have written the file since it
+                // was opened; don't silently replace that.
+                // A file that can no longer be read (deleted, grown, binary)
+                // counts as changed too.
+                const current = await readSandboxText(activeSandboxId, full, undefined, new AbortController().signal).catch(() => null)
+                if (current !== preview.data) {
+                    setConflict(true)
+                    return
+                }
+            }
+            const sent = draft
+            const body = new Blob([sent])
+            await uploadSandboxFile(activeSandboxId, full, body)
+            queryClient.setQueryData(previewKey, sent)
+            selectFile({ ...selected, size: body.size })
+            // Typing during the save keeps those edits, now unsaved against
+            // the text that was written.
+            setDraft((current) => (current === sent ? undefined : current))
+            setConflict(false)
+            invalidate()
+            toast.success(`Saved ${selected.name}`)
+        } catch (e) {
+            toast.error(`Save failed: ${(e as Error).message}`)
+        } finally {
+            savingRef.current = false
+            setSaving(false)
+        }
+    }
 
     const toggleHidden = useCallback(() => {
         setShowHidden((current) => {
@@ -154,7 +229,7 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
         try {
             await deleteSandboxFs(activeSandboxId, join(path, deleting.name), entryIsDir(deleting))
             toast.success(`Deleted ${deleting.name}`)
-            if (selected?.name === deleting.name) selectFile(undefined)
+            if (selected?.name === deleting.name) closeFile()
             invalidate()
             setDeleting(undefined)
         } catch (e) {
@@ -163,7 +238,7 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
         } finally {
             setDeletePending(false)
         }
-    }, [activeSandboxId, deleting, path, selected, invalidate])
+    }, [activeSandboxId, deleting, path, selected, invalidate, closeFile])
 
     const createFolder = useCallback(
         async (event: FormEvent<HTMLFormElement>) => {
@@ -203,8 +278,15 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
             onDragOver={(event) => { if (ready) { event.preventDefault(); setDropping(true) } }}
             onDragLeave={() => setDropping(false)}
             onDrop={onDrop}
+            onKeyDown={(event) => {
+                // ⌘S / Ctrl+S anywhere in the panel saves, never the browser's "Save page".
+                if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && selected) {
+                    event.preventDefault()
+                    void save()
+                }
+            }}
         >
-            <ConsolePanelHeader title="Files" onClose={onClose}>
+            <ConsolePanelHeader title="Files" onClose={() => guard(onClose)}>
                 {ready && <>
                     <QuietIconButton
                         label={showHidden ? 'Hide hidden files' : 'Show hidden files'}
@@ -220,7 +302,7 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
                     <QuietIconButton
                         label="New folder"
                         icon={<Iconify.Icon icon="lucide:folder-plus" className="size-4" />}
-                        onClick={() => { selectFile(undefined); setNaming(true) }}
+                        onClick={() => guard(() => { closeFile(); setNaming(true) })}
                     />
                     <QuietIconButton
                         label="Upload files"
@@ -238,13 +320,23 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
             ) : <>
                 {/* The whole path, wrapping instead of truncating: the current folder is always readable. */}
                 <nav aria-label="Folder path" className={cn('flex shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 px-4 pt-3 pb-2 font-mono text-xs', CONSOLE_META)}>
-                    <button type="button" onClick={() => open('/')} className={cn(CRUMB, segments.length === 0 && !selected && 'text-brand-main-50')}>/</button>
+                    {/* The filesystem root, so /etc, /usr and the rest are one click away. */}
+                    <button
+                        type="button"
+                        aria-label="Filesystem root"
+                        title="Filesystem root"
+                        onClick={() => guard(() => open('/'))}
+                        className={cn(CRUMB, 'flex items-center gap-1', segments.length === 0 && !selected && 'text-brand-main-50')}
+                    >
+                        <Iconify.Icon icon="lucide:hard-drive" className="size-3.5" />
+                        {segments.length === 0 && <span>root</span>}
+                    </button>
                     {segments.map((seg, i) => (
                         <span key={i} className="flex min-w-0 items-center gap-1">
-                            {i > 0 && <span aria-hidden>/</span>}
+                            <span aria-hidden>/</span>
                             <button
                                 type="button"
-                                onClick={() => open('/' + segments.slice(0, i + 1).join('/'))}
+                                onClick={() => guard(() => open('/' + segments.slice(0, i + 1).join('/')))}
                                 className={cn(CRUMB, 'break-all text-left', i === segments.length - 1 && !selected && 'text-brand-main-50')}
                             >
                                 {seg}
@@ -253,7 +345,7 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
                     ))}
                     {selected && (
                         <span className="flex min-w-0 items-center gap-1">
-                            {segments.length > 0 && <span aria-hidden>/</span>}
+                            <span aria-hidden>/</span>
                             <span className="break-all text-brand-main-50">{selected.name}</span>
                         </span>
                     )}
@@ -262,11 +354,22 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
                 {selected ? (
                     <div className="flex min-h-0 flex-1 flex-col">
                         <div className="flex shrink-0 items-center gap-0.5 px-2 pb-1">
-                            <button type="button" onClick={() => selectFile(undefined)} className={cn(ROW_MAIN, 'h-7 flex-none text-[13px] hover:bg-[var(--es-hover)] hover:text-brand-main-50', CONSOLE_SECONDARY)}>
+                            <button type="button" onClick={() => guard(closeFile)} className={cn(ROW_MAIN, 'h-7 flex-none text-[13px] hover:bg-[var(--es-hover)] hover:text-brand-main-50', CONSOLE_SECONDARY)}>
                                 <Iconify.Icon icon="lucide:arrow-left" className="size-4 shrink-0" />
                                 Back
                             </button>
-                            <span className={cn('ml-auto px-1 text-xs tabular-nums', CONSOLE_META)}>{formatSize(selected.size)}</span>
+                            <span className="flex-1" />
+                            {dirty ? (
+                                <>
+                                    <QuietIconButton label="Discard changes" disabled={saving} icon={<Iconify.Icon icon="lucide:undo-2" className="size-4" />} onClick={() => setDraft(undefined)} />
+                                    <Button size="sm" className="mx-1 h-7 gap-1.5 px-2.5 text-xs" disabled={saving} onClick={() => void save()}>
+                                        {saving ? 'Saving…' : 'Save'}
+                                        {!saving && <kbd className="font-sans text-[11px] opacity-60">{SAVE_KEY}</kbd>}
+                                    </Button>
+                                </>
+                            ) : (
+                                <span className={cn('px-1 text-xs tabular-nums', CONSOLE_META)}>{formatSize(selected.size)}</span>
+                            )}
                             <QuietIconButton label="Download" icon={<Iconify.Icon icon="lucide:download" className="size-4" />} onClick={() => handleDownload(selected)} />
                             {!selected.protected && <QuietIconButton label="Delete" icon={<Iconify.Icon icon="lucide:trash-2" className="size-4" />} onClick={() => setDeleting(selected)} />}
                         </div>
@@ -277,7 +380,13 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
                         ) : preview.error ? (
                             <p role="status" className={cn('px-4 py-3 text-[13px]', CONSOLE_SECONDARY)}>{preview.error.message}</p>
                         ) : (
-                            <pre className="scrollbar-macos min-h-0 flex-1 overflow-auto px-4 pt-1 pb-4 font-mono text-xs leading-5 text-brand-main-100">{preview.data || <span className={CONSOLE_META}>This file is empty.</span>}</pre>
+                            <FileEditor
+                                sandboxId={activeSandboxId!}
+                                path={join(path, selected.name)}
+                                value={draft ?? preview.data ?? ''}
+                                onChange={setDraft}
+                                onSave={() => void save()}
+                            />
                         )}
                     </div>
                 ) : (
@@ -357,6 +466,36 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
                 )}
             </>}
 
+            <ConsoleConfirm
+                open={!!leaving || blocker.status === 'blocked'}
+                title="Discard your changes?"
+                description={selected ? `${selected.name} has edits that aren’t saved. Leaving now throws them away.` : ''}
+                confirmLabel="Discard"
+                onConfirm={() => {
+                    if (blocker.status === 'blocked') {
+                        dirtyRef.current = false
+                        blocker.proceed()
+                        return
+                    }
+                    const leave = leaving
+                    setLeaving(undefined)
+                    setDraft(undefined)
+                    leave?.()
+                }}
+                onCancel={() => {
+                    if (blocker.status === 'blocked') blocker.reset()
+                    setLeaving(undefined)
+                }}
+            />
+            <ConsoleConfirm
+                open={conflict}
+                title="This file changed in the sandbox"
+                description={selected ? `Something in the sandbox wrote ${selected.name} after you opened it. Saving replaces that version with yours.` : ''}
+                confirmLabel="Save mine"
+                pending={saving}
+                onConfirm={() => void save(true)}
+                onCancel={() => setConflict(false)}
+            />
             <ConsoleConfirm
                 open={!!deleting}
                 title={deleting && entryIsDir(deleting) ? 'Delete this folder?' : 'Delete this file?'}
