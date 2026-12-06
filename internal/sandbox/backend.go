@@ -172,6 +172,11 @@ type InstanceConfig struct {
 	// SSH toggle
 	SSHEnabled bool `json:"ssh_enabled,omitempty"`
 
+	// CodingAgent is a CodingAgentCatalog ID; see SandboxConfig.CodingAgent.
+	// Host-side only: it is never sent to the backend, and the guest learns
+	// it from CodingAgentLaunchPath when a shell opens.
+	CodingAgent string `json:"coding_agent,omitempty"`
+
 	// Browser sidecar — when set, the backend provisions a browser container
 	// (K8s: sidecar in the pod, Docker: linked container) running Chromium
 	// with CDP exposed. The agent connects via localhost:<CDPPort>.

@@ -70,3 +70,14 @@ case "${PROMPT_COMMAND:-}" in
 esac
 
 PS1='\[\e[34m\]\w\[\e[39m\]${__evs_ps_branch} ${__evs_ps_mark} '
+
+# Start the coding agent picked at sandbox create, once, in the first
+# console shell (see /etc/everstack/coding-agent.sh).
+case $- in
+  *i*)
+    if [ -r /etc/everstack/coding-agent.sh ] && [ -r /run/everstack/coding-agent ]; then
+      . /etc/everstack/coding-agent.sh
+      _evs_launch_coding_agent
+    fi
+    ;;
+esac
