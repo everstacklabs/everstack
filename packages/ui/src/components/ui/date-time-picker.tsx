@@ -312,7 +312,8 @@ export function DateTimePicker({
                             disabled={p.disabled}
                             onClick={p.onSelect}
                             className={cn(
-                                "flex h-8 items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13.5px] transition-colors",
+                                "flex items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13.5px] transition-colors",
+                                p.note ? "min-h-8 py-1" : "h-8",
                                 p.disabled
                                     ? "cursor-default text-brand-main-450"
                                     : p.active
@@ -320,12 +321,15 @@ export function DateTimePicker({
                                       : "text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50",
                             )}
                         >
-                            {p.label}
                             {p.note ? (
-                                <span className="shrink-0 text-[11.5px] text-brand-main-450">{p.note}</span>
+                                <span className="flex min-w-0 flex-col">
+                                    <span className="whitespace-nowrap">{p.label}</span>
+                                    <span className="text-[11.5px] leading-tight text-brand-main-450">{p.note}</span>
+                                </span>
                             ) : (
-                                p.active && <Check className="size-3.5" />
+                                p.label
                             )}
+                            {p.active && <Check className="size-3.5" />}
                         </button>
                     ))}
                 </div>
