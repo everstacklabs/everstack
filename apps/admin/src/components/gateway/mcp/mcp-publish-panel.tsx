@@ -34,7 +34,7 @@ export function McpPublishPanel() {
     return (
         <div className="flex flex-col gap-6 p-4">
             <div className="space-y-2">
-                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
+                <div className="text-[11px] text-brand-main-400 uppercase tracking-wider">
                     Your MCP endpoint
                 </div>
                 <CopyField value={url} />
@@ -48,7 +48,7 @@ export function McpPublishPanel() {
             </div>
 
             <div className="space-y-2">
-                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
+                <div className="text-[11px] text-brand-main-400 uppercase tracking-wider">
                     Connect a client
                 </div>
                 <Tabs value={client} onValueChange={(v) => setClient(v as McpClient)}>
@@ -65,11 +65,11 @@ export function McpPublishPanel() {
                         </TabsContent>
                     ))}
                 </Tabs>
-                <p className="text-[11px] text-white/45 light:text-black/45">Showing {activeClient.label} configuration.</p>
+                <p className="text-[11px] text-brand-main-400">Showing {activeClient.label} configuration.</p>
             </div>
 
             <div className="space-y-2">
-                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
+                <div className="text-[11px] text-brand-main-400 uppercase tracking-wider">
                     Exposed tools
                 </div>
                 <div className="space-y-2">

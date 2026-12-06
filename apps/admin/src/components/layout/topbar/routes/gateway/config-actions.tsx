@@ -1,5 +1,6 @@
-import { Button, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
+import { toast } from '@everstack/ui/components'
+import { Check, RotateCcw } from 'lucide-react'
+import { PrimaryAction, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import {
     useGatewayConfigStore,
     useSectionStates,
@@ -110,37 +111,31 @@ export function GatewayConfigSaveActions() {
         }
     }
 
+    // Quiet until something changes: the count, Reset and Save then come alive.
     return (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
             {hasAnyChanges && (
-                <span className="text-xs text-warning bg-warning-surface px-2 py-1 rounded flex items-center gap-1">
-                    <Iconify.Icon icon="mdi:circle" className="h-2 w-2" />
+                <span className="px-1 text-xs whitespace-nowrap text-warning max-md:hidden">
                     {sectionsWithChanges.length} modified
                 </span>
             )}
-            <Button
-                variant="outline"
+            <button
+                type="button"
+                className={QUIET_BUTTON}
                 onClick={handleResetAll}
                 disabled={!hasAnyChanges || isResetting || isSaving}
+                title="Reset the modified sections to their defaults"
             >
-                {isResetting ? (
-                    <Iconify.Icon icon="mdi:loading" className="h-4 w-4 animate-spin" />
-                ) : (
-                    <Iconify.Icon icon="mdi:refresh" className="h-4 w-4" />
-                )}
-                Reset
-            </Button>
-            <Button
+                <RotateCcw aria-hidden />
+                <span className="max-md:sr-only">{isResetting ? 'Resetting...' : 'Reset'}</span>
+            </button>
+            <PrimaryAction
+                label={isSaving ? 'Saving...' : 'Save config'}
+                icon={<Check aria-hidden />}
+                className="h-7"
                 onClick={handleSaveAll}
                 disabled={!hasAnyChanges || isSaving || isResetting}
-            >
-                {isSaving ? (
-                    <Iconify.Icon icon="mdi:loading" className="h-4 w-4 animate-spin" />
-                ) : (
-                    null
-                )}
-                Save Config
-            </Button>
+            />
         </div>
     )
 }
