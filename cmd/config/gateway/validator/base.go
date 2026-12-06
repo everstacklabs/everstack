@@ -267,6 +267,23 @@ func CatalogSyncConfigFromEnvironment() (CatalogSyncConfig, error) {
 	return resolved.Server.Catalog, nil
 }
 
+// SandboxLogHistoryConfigFromEnvironment loads the log history configuration
+// for the cloud gateway, whose config is otherwise assembled in code.
+func SandboxLogHistoryConfigFromEnvironment() (SandboxLogHistoryConfig, error) {
+	v := viper.New()
+	for _, key := range []string{"features.sandbox.log_history.enabled", "features.sandbox.log_history.enterprise_retention_days"} {
+		_ = v.BindEnv(key, GetEnvVarByConfigKey(key).EnvName)
+	}
+	var resolved struct {
+		Features FeaturesConfig `mapstructure:"features"`
+	}
+	if err := v.Unmarshal(&resolved); err != nil {
+		return SandboxLogHistoryConfig{}, err
+	}
+	cfg := resolved.Features.Sandbox.LogHistory
+	return cfg, validateSandboxLogHistory(cfg)
+}
+
 // LoadDefaultConfigs loads all default configuration files as raw bytes
 func LoadDefaultConfigs() (*DefaultConfigs, error) {
 	defaults := &DefaultConfigs{}

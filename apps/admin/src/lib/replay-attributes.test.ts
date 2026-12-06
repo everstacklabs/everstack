@@ -60,6 +60,8 @@ const ALLOWED: Allowed[] = [
   { file: 'components/deployments/sandbox/shell-tab-strip.tsx', attribute: 'title', expression: '`${row.attached_clients} attached`', reason: NUMBERS },
   { file: 'components/deployments/sandbox/ports-tab.tsx', attribute: 'title', expression: '`Expose port ${dp.port}`', reason: 'port number' },
   { file: 'components/deployments/sandbox/sandboxes-list.tsx', attribute: 'title', expression: 'stops.title || undefined', reason: 'timestamp' },
+  { file: 'components/deployments/sandbox/logs-tab.tsx', attribute: 'title', expression: 'row.rawTime', reason: 'timestamp' },
+  { file: 'components/common/esql-autocomplete.tsx', attribute: 'href', expression: 'docsHref', reason: 'docs URL constant; the one caller passes SEARCH_DOCS_URL' },
   { file: 'components/deployments/sandbox/empty-start.tsx', attribute: 'aria-label', expression: 'name', reason: 'value name; callers pass literals (Image, Size, CPU, Memory, Network)' },
   { file: 'components/deployments/sandbox/status-line.tsx', attribute: 'aria-label', expression: 'label', reason: 'status line name; callers pass literals (Console status, Sandbox status, Sandboxes summary)' },
   { file: 'routes/evaluations/runs_.$runId.tsx', attribute: 'title', expression: '`Open trace ${tid}`', reason: 'generated trace id' },

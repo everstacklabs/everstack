@@ -138,6 +138,7 @@ import (
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
 	sandboxlcwebhooks "github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
+	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
@@ -182,6 +183,7 @@ var (
 	globalAgentsShutdown       func(context.Context) error
 	globalFunctionsShutdown    func(context.Context) error
 	globalEventsShutdown       func(context.Context) error
+	globalSandboxLogsShutdown  func(context.Context) error
 	globalSandboxProxyShutdown func(context.Context) error
 )
 
@@ -1128,6 +1130,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
+	var sandboxLogHistoryHandler http.Handler
 	var openAIAgentsHandler http.Handler
 	var openAIAgentsService *openaiapi.Service
 	var openAIExecutorManager *openaiapiexe.Manager
@@ -1223,6 +1226,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	})
+	registerRaw("/v1/sandbox/{sandbox_id}/logs/history", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxLogHistoryHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods(http.MethodGet)
 	registerRaw("/v1/sandbox/{session_id}/stats/stream", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxStatsHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -2326,7 +2336,43 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	agentsServer.SetBrowserPool(browserPool)
 	workflowsServer.SetBrowserPool(browserPool)
+	globalSandboxLogsShutdown = nil
 	if sandboxMgr != nil {
+		if config != nil && config.Features != nil && config.Features.Sandbox.LogHistory.Enabled {
+			planDB := cookieSessionAuthDB
+			if planDB == nil {
+				planDB = agentsDB
+			}
+			historyCfg := config.Features.Sandbox.LogHistory
+			days := sandboxLogRetention(managedGateway, planDB, enterprise.LicenseMonitorFromContext(ctx), historyCfg)
+			if evalClickHouseConn == nil || retentionStore == nil {
+				logger.Warn("sandbox log history requires ClickHouse and retention policy storage")
+				agentsServer.SetSandboxLogHistory(nil, days)
+			} else if store := sandboxLogHistoryStore(ctx, evalClickHouseConn); store != nil {
+				options := loghistory.Options{
+					Allowed: func(ctx context.Context, id string) bool {
+						return !retention.Enabled(contextkeys.WithTenantID(ctx, id))
+					},
+					RetentionDays: days,
+				}
+				if !managedGateway {
+					options.DefaultRetentionDays = validator.MaxSandboxLogRetentionDays
+				}
+				recorder := loghistory.NewRecorder(store, options)
+				registerSandboxLogHistoryMetrics(recorder)
+				sandboxMgr.SetLogHistoryRecorder(recorder)
+				agentsServer.SetSandboxLogHistory(store, days)
+				globalSandboxLogsShutdown = recorder.Shutdown
+				if sharedMode {
+					context.AfterFunc(ctx, func() {
+						shutdownCtx, cancel := context.WithTimeout(context.Background(), eventsDrainTimeout)
+						defer cancel()
+						_ = recorder.Shutdown(shutdownCtx)
+					})
+				}
+			}
+		}
+
 		// Everstack-hosted compute exposes only the fixed machine catalog used
 		// by pricing. Self-hosted runtimes keep custom resource sizing because
 		// the customer owns the underlying infrastructure.
@@ -2703,6 +2749,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
 		sandboxLifecycleEventsHandler = rawTenantVerified(agentsServer.HandleSandboxEvents)
 		sandboxLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxLogsHTTP)
+		sandboxLogHistoryHandler = rawSandboxOwned(agentsServer.HandleSandboxLogHistoryHTTP)
 		sandboxStatsHandler = rawSandboxOwned(agentsServer.HandleSandboxStatsHTTP)
 		sandboxEventsHandler = rawSandboxOwned(agentsServer.HandleSandboxEventsHTTP)
 		sandboxFilesHandler = rawSandboxOwned(agentsServer.HandleSandboxFilesHTTP)
