@@ -232,11 +232,21 @@ func FuzzShellLines(f *testing.F) {
 	f.Add([]byte("\x1b[1;3r\x1b[3;1H$ ls\r\n"))
 	f.Add([]byte("\x1b[-5;10r\n\n\n"))
 	f.Add([]byte("hello\r\x1b[-1P\x1b[9@\x1b]0;t\x07"))
+	// a screen switch in, an app redraw, and back
+	f.Add([]byte("\x1b[1;3r$ x\r\n\x1b[H\x1b[K\r\n\x1b[K\r\n\x1b[K\x1b[Ha\x1b[K\x1b[H$ x\x1b[K\r\n\x1b[K\r\n\x1b[K"))
+	f.Add([]byte("a 1\r\nb 1\r\n\x1b[2Aa 2\x1b[K\r\n\x1b[5S\x1b[2J\x1bc"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		s := newShellLines()
 		s.Write(b)
 		s.Write(b)
 		s.Flush()
+		n := len(s.rows)
+		if n > maxShellRows || len(s.dirty) != n || len(s.logged) != n || len(s.live) != n {
+			t.Fatalf("grid out of shape: %d rows, %d dirty, %d logged, %d live", n, len(s.dirty), len(s.logged), len(s.live))
+		}
+		if len(s.main) > maxShellRows || len(s.sweepPre) > maxShellRows {
+			t.Fatalf("snapshots grew: main %d, sweepPre %d", len(s.main), len(s.sweepPre))
+		}
 	})
 }
 
@@ -262,4 +272,265 @@ func TestShellLinesAttachRepaintSplitAcrossFrames(t *testing.T) {
 			t.Fatalf("cut at %d: after attach got %q", cut, got)
 		}
 	}
+}
+
+type shellCapture struct {
+	Note        string   `json:"note"`
+	EndAttachAt int      `json:"endAttachAt"`
+	Frames      []string `json:"frames"`
+	Want        []string `json:"want"`
+}
+
+func loadShellCapture(t *testing.T, name string) (shellCapture, [][]byte) {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/shell_tui/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c shellCapture
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	frames := make([][]byte, len(c.Frames))
+	for i, f := range c.Frames {
+		if frames[i], err = base64.StdEncoding.DecodeString(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c, frames
+}
+
+// replayShellCapture feeds frames as the connection would: attaching, with
+// the attach ended at the first keystroke.
+func replayShellCapture(frames [][]byte, endAttachAt int) []string {
+	s := newAttachingShellLines()
+	var got []string
+	for i, f := range frames {
+		if i == endAttachAt {
+			s.EndAttach()
+		}
+		got = append(got, s.Write(f)...)
+	}
+	return append(got, s.Flush()...)
+}
+
+func diffLines(t *testing.T, got, want []string) {
+	t.Helper()
+	if reflect.DeepEqual(got, want) {
+		return
+	}
+	t.Errorf("got %d lines, want %d", len(got), len(want))
+	for i := 0; i < max(len(got), len(want)); i++ {
+		var g, w string
+		if i < len(got) {
+			g = got[i]
+		}
+		if i < len(want) {
+			w = want[i]
+		}
+		if g != w {
+			t.Errorf("line %d: got %q want %q", i, g, w)
+		}
+	}
+}
+
+// TestShellLinesFullScreenCaptures replays real tmux output (see each
+// fixture's note) of full-screen and self-redrawing programs. Their screens
+// are not logged; the command that started them, and everything after they
+// exit, is. Plain shell use logs exactly what it did before.
+func TestShellLinesFullScreenCaptures(t *testing.T) {
+	const p = "/workspace ❯"
+	cases := map[string][]string{
+		// The bug report: codex's animated logo flooded the Logs tab.
+		"codex_logo": {
+			"sandbox:/tmp/ws$ codex",
+			"sandbox:/tmp/ws$ ^C",
+			"sandbox:/tmp/ws$ clear",
+			"sandbox:/tmp/ws$ echo after", "after",
+			"sandbox:/tmp/ws$",
+			"[server exited]",
+		},
+		"codex": {
+			p + " codex",
+			// printed on the shell screen before codex switches screens
+			`WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir "/tmp" (codex_home: AbsolutePathBuf("/tmp/codexhome"))`,
+			p, p, // Ctrl-C at the prompt
+			p + " clear",
+			p + " echo after", "after",
+			p,
+			"[detached (from session s)]",
+		},
+		"vim":  {p + " seq 1 5 > f.txt; vim f.txt", p + " echo after", "after", p, "[detached (from session s)]"},
+		"htop": {p + " htop", p + " echo after", "after", p, "[detached (from session s)]"},
+		"less": {p + " seq 1 200 > g.txt; less g.txt", p + " echo after", "after", p, "[detached (from session s)]"},
+		// top clears the screen itself, so tmux shows no screen switch: its
+		// first screen is logged like command output, then each row's final
+		// state once, as it leaves, instead of every refresh.
+		"top": {
+			p + " top -d 0.5",
+			"top - 22:14:16 up 1 day,  2:31,  0 user,  load average: 1.94, 2.08, 4.02",
+			"Tasks:   6 total,   1 running,   5 sleeping,   0 stopped,   0 zombie",
+			"%Cpu(s):  0.0 us,  0.0 sy,  0.0 ni,100.0 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st",
+			"MiB Mem :  11317.2 total,   5638.1 free,   3807.1 used,   2203.8 buff/cache",
+			"MiB Swap:  12341.2 total,  11504.5 free,    836.8 used.   7510.1 avail Mem",
+			"    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND",
+			"      1 sandbox   20   0    2340   1400   1292 S   0.0   0.0   0:00.00 sh",
+			"      7 sandbox   20   0   15404  10628   5344 S   0.0   0.1   0:00.01 python3",
+			"     10 sandbox   20   0    5672   3756   2852 S   0.0   0.0   0:00.00 tmux: server",
+			"     11 sandbox   20   0    7908   5396   3428 S   0.0   0.0   0:00.33 zsh",
+			"     39 sandbox   20   0    5224   3208   2676 S   0.0   0.0   0:00.00 tmux: client",
+			"     52 sandbox   20   0    8928   4856   2656 R   0.0   0.0   0:00.01 top",
+			"top - 22:14:18 up 1 day,  2:31,  0 user,  load average: 1.94, 2.08, 4.02",
+			"%Cpu(s):  0.8 us,  0.0 sy,  0.0 ni, 98.2 id,  0.3 wa,  0.0 hi,  0.8 si,  0.0 st",
+			"     10 sandbox   20   0    5672   3772   2852 S   0.0   0.0   0:00.00 tmux: server",
+			p + " echo after", "after", p, "[detached (from session s)]",
+		},
+		"progress": {
+			p + ` for i in $(seq 1 50); do printf "\rprogress %d%%" $((i*2)); sleep 0.02; done; echo`,
+			"progress 100%",
+			p + " echo after", "after", p, "[detached (from session s)]",
+		},
+		// Two lines rewritten in place: logged as first drawn and as left.
+		"multibar": {
+			p + ` for i in 1 2 3 4 5; do printf 'a %d\nb %d\n' $i $i; sleep 0.1; printf '\033[2A'; done; printf '\n\n'; echo`,
+			"end", // the command wrapped
+			"a 1", "b 1",
+			"a 5", "b 5",
+			"end",
+			p + " echo after", "after", p, "[detached (from session s)]",
+		},
+		// As before this change, except the search line's later states,
+		// which are rewrites in place. The completion list logging ahead of
+		// its command line, and the over-long line logged in pieces (the
+		// model has no width), are as before.
+		"zshedit": {
+			"apt.conf.d/      auth.conf.d/     keyrings/        preferences.d/   sources.list.d/  trusted.gpg.d/",
+			p + " ls /etc/apt/",
+			p + " echo one", "one",
+			"bck-i-search: _",
+			p + " echo one", "one",
+			p + " echo " + strings.Repeat("x", 102),
+			strings.Repeat("x", 48),
+			strings.Repeat("x", 150),
+			p,
+			p + " echo afterctrl-l", "afterctrl-l",
+			p, "[detached (from session s)]",
+		},
+		"plain": nil, // want is in the fixture
+	}
+	for name, want := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, frames := loadShellCapture(t, name)
+			if want == nil {
+				want = c.Want
+			}
+			diffLines(t, replayShellCapture(frames, c.EndAttachAt), want)
+		})
+	}
+}
+
+// Byte shapes tmux sends to its client, on a 4-row screen.
+func TestShellLinesFullScreenRules(t *testing.T) {
+	const esc = "\x1b"
+	el := esc + "[K"
+	// tmux redrawing the whole pane from home, one row per entry, each row
+	// ending with an erase-in-line.
+	paneRedraw := func(rows ...string) string {
+		var b strings.Builder
+		b.WriteString(esc + "[H")
+		for i, r := range rows {
+			if i > 0 {
+				b.WriteString("\r\n")
+			}
+			b.WriteString(r + el)
+		}
+		return b.String()
+	}
+	start := esc + "[1;4r" + "$ vim\r\n"
+	enter := paneRedraw("", "", "", "") // tmux 3.3a: blank alternate screen
+	app := esc + "[H1" + el + "\r\n~" + el + esc + "[4;1H\"f\" 1L" +
+		esc + "[2;1Hframe one" + el + esc + "[2;1Hframe two" + el + esc + "[4;1H"
+	restore := paneRedraw("$ vim", "", "", "") + esc + "[2;1H"
+	after := "$ echo hi\r\nhi\r\n$ "
+	cases := []struct {
+		name   string
+		stream string
+		want   []string
+	}{
+		{
+			name:   "alternate screen app is not logged",
+			stream: start + enter + app + restore + after,
+			want:   []string{"$ vim", "$ echo hi", "hi", "$"},
+		},
+		{
+			// tmux 3.8 erases below the cursor before the restore redraw.
+			name:   "restore after an erase-display",
+			stream: start + enter + app + esc + "[2;1H" + esc + "[J" + restore + after,
+			want:   []string{"$ vim", "$ echo hi", "hi", "$"},
+		},
+		{
+			// The app draws its first screen in the same redraw (less).
+			name:   "app painted in the switching redraw",
+			stream: start + paneRedraw("10", "11", "12", ":") + esc + "[39S" + paneRedraw("13", "14", "15", ":") + restore + after,
+			want:   []string{"$ vim", "$ echo hi", "hi", "$"},
+		},
+		{
+			// Fast output: tmux drops what it can't keep up with, scrolls
+			// the whole screen off and redraws from home. It is all output.
+			name:   "tmux catching up with fast output",
+			stream: start + "1\r\n2\r\n" + esc + "[4S" + paneRedraw("7", "8", "9", "10") + "\r\n$ ",
+			want:   []string{"$ vim", "1", "2", "7", "8", "9", "10", "$"},
+		},
+		{
+			name:   "clear then output, as tmux sends it",
+			stream: esc + "[1;4r" + "$ clear; echo hi\r\n" + esc + "[2d" + esc + "[J" + esc + "[H" + el + "hi\r\n$ ",
+			want:   []string{"$ clear; echo hi", "hi", "$"},
+		},
+		{
+			// A resize or refresh repaints the same screen: nothing changes.
+			name:   "unchanged redraw",
+			stream: start + "out\r\n" + paneRedraw("$ vim", "out", "", "") + esc + "[3;1H" + after,
+			want:   []string{"$ vim", "out", "$ echo hi", "hi", "$"},
+		},
+		{
+			// A shell scrolls the whole screen with line feeds; an app that
+			// does is treated as gone, so app mode can't stay stuck.
+			name:   "line feed at the bottom leaves app mode",
+			stream: start + enter + app + esc + "[4;1H" + el + "$ ls\r\na.txt\r\nb.txt\r\n$ ",
+			want:   []string{"$ vim", "$ ls", "a.txt", "b.txt", "$"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			run := func(chunks ...string) []string {
+				s := newShellLines()
+				got := feed(s, chunks...)
+				return append(got, s.Flush()...)
+			}
+			diffLines(t, run(c.stream), c.want)
+			// Where frames split the stream must not matter.
+			for cut := 1; cut < len(c.stream); cut++ {
+				if got := run(c.stream[:cut], c.stream[cut:]); !reflect.DeepEqual(got, c.want) {
+					t.Fatalf("split at %d (%q | %q): got %q", cut, c.stream[max(0, cut-12):cut], c.stream[cut:min(len(c.stream), cut+12)], got)
+				}
+			}
+		})
+	}
+}
+
+// Lines rewritten in place (multi-line progress, an inline UI redrawing
+// itself) are logged as they were first finished and in their final state,
+// not every state between.
+func TestShellLinesRewriteInPlace(t *testing.T) {
+	const esc = "\x1b"
+	s := newShellLines()
+	got := feed(s,
+		esc+"[1;4r$ run\r\n",
+		"a 1\r\nb 1\r\n",
+		esc+"[2Aa 2"+esc+"[K\r\nb 2"+esc+"[K\r\n",
+		esc+"[2Aa 3"+esc+"[K\r\nb 3"+esc+"[K\r\n",
+		esc+"[2Aa 3"+esc+"[K\r\nb 3"+esc+"[K\r\n", // redrawn unchanged
+		"done\r\n$ ",
+	)
+	diffLines(t, got, []string{"$ run", "a 1", "b 1", "a 3", "b 3", "done"})
 }
