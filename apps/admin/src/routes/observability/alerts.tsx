@@ -1,4 +1,6 @@
-import { showAlertPlanError } from '@/lib/alert-plan-error'
+import { destinationFor, targetTypeLabel } from '@/components/observability/alerts/destinations'
+import { clearRefusedTargetKind, noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
+import { summarizeAddresses } from '@/lib/alert-email-addresses'
 import { Fragment, useRef, useState, useMemo, type ReactNode } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
@@ -24,6 +26,7 @@ import {
     useTestNotificationTarget,
     useAcknowledgeAlert,
     useResolveAlert,
+    useOrganizationId,
 } from '@/hooks/observability/use-alerts'
 import {
     AlertCategory,
@@ -32,7 +35,8 @@ import {
     ComparisonOperator,
 } from '@/server/alerts'
 import type { AlertRule, AlertEvent, NotificationTarget } from '@/server/alerts'
-import { AlertRuleSheet, NotificationTargetSheet } from '@/components/layout/topbar/routes/observability/alerts'
+import { NotificationTargetSheet } from '@/components/observability/alerts/destination-sheet'
+import { AlertRuleSheet } from '@/components/layout/topbar/routes/observability/alerts'
 import { useChannels } from '@/hooks/deployments/use-channels'
 import { IssueTargetsDialog, SpikeThresholdPopover } from '@/components/observability/issues/issue-rule-dialog'
 import { BuiltinRulesDialog } from '@/components/observability/alerts/builtin-rules-dialog'
@@ -85,7 +89,7 @@ const EVENT_STATUSES = ['firing', 'acknowledged', 'resolved'] as const
 type EventStatus = (typeof EVENT_STATUSES)[number]
 
 const alertsSearchSchema = z.object({
-    tab: z.enum(['rules', 'history', 'targets']).optional().default('rules').catch('rules'),
+    tab: z.enum(['rules', 'history', 'targets', 'destinations']).optional().default('rules').catch('rules'),
     /** Rules: a category label (performance, cost, provider, custom). */
     category: z.string().optional(),
     /** History: an event status. */
@@ -133,15 +137,6 @@ function severityLabel(s: number): string {
     }
 }
 
-function targetTypeLabel(t: number): string {
-    switch (t) {
-        case NotificationTargetType.CHANNEL: return 'Channel'
-        case NotificationTargetType.WEBHOOK: return 'Webhook'
-        case NotificationTargetType.EMAIL: return 'Email'
-        default: return 'Unknown'
-    }
-}
-
 function statusStr(s: number): string {
     switch (s) {
         case 1: return 'firing'
@@ -173,7 +168,7 @@ function AlertsPage() {
 
 function AlertsPageContent() {
     const search = Route.useSearch()
-    const { tab } = search
+    const tab = search.tab === 'targets' ? 'destinations' : search.tab
     const navigate = Route.useNavigate()
     const { data: summary } = useAlertsSummary()
     const { data: rules } = useAlertRules()
@@ -231,7 +226,7 @@ function AlertsPageContent() {
                             count: summary && summary.firingCount > 0 ? summary.firingCount : undefined,
                             countTone: 'alert',
                         },
-                        { key: 'targets', label: 'Targets', count: targets?.length },
+                        { key: 'destinations', label: 'Destinations', count: targets?.length },
                     ]}
                 />
                 <span className="ml-auto" />
@@ -260,7 +255,7 @@ function AlertsPageContent() {
                     />
                 )}
                 {tab === 'history' && <HistoryTab status={search.status} onClearStatus={() => update({ status: undefined })} />}
-                {tab === 'targets' && <TargetsTab />}
+                {tab === 'destinations' && <TargetsTab />}
             </div>
             <BuiltinRulesDialog open={addingBuiltins} onOpenChange={setAddingBuiltins} />
         </div>
@@ -505,9 +500,9 @@ function RulesTab({
         <TabBody>
             {noTargets && (
                 <p className="flex flex-wrap items-center gap-x-2 px-4 py-2 text-xs text-warning bg-warning-surface es-rule-b">
-                    No targets yet, so no rule sends a notification.
+                    Add a destination to receive notifications from your rules.
                     <button type="button" onClick={() => setAddingTarget(true)} className="font-medium underline-offset-2 hover:underline">
-                        Add a target
+                        Add a destination
                     </button>
                 </p>
             )}
@@ -557,7 +552,7 @@ function RulesTab({
                 open={editRule !== null}
                 onOpenChange={(open) => { if (!open) setEditRule(null) }}
             />
-            <IssueTargetsDialog rule={targetsRule} onOpenChange={(open) => { if (!open) setTargetsRule(null) }} />
+            <IssueTargetsDialog rule={rules?.find(rule => rule.id === targetsRule?.id) ?? targetsRule} onOpenChange={(open) => { if (!open) setTargetsRule(null) }} />
             <NotificationTargetSheet mode="create" open={addingTarget} onOpenChange={setAddingTarget} />
 
             <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
@@ -627,7 +622,7 @@ function RuleRow({
                         {rule.metric === 'issue.spike' && (
                             <RowMenuItem icon="lucide:sliders-horizontal" label="Edit threshold" onSelect={() => { openThreshold.current = true }} />
                         )}
-                        <RowMenuItem icon="lucide:send" label="Edit targets" onSelect={onEditTargets} />
+                        <RowMenuItem icon="lucide:send" label="Edit destinations" onSelect={onEditTargets} />
                     </>
                 ) : (
                     <>
@@ -790,12 +785,6 @@ function formatValue(n: number): string {
 
 // ─── Targets Tab ─────────────────────────────────────────────────────
 
-const TYPE_ICON: Record<number, string> = {
-    [NotificationTargetType.CHANNEL]: 'lucide:message-square',
-    [NotificationTargetType.WEBHOOK]: 'lucide:globe',
-    [NotificationTargetType.EMAIL]: 'lucide:mail',
-}
-
 function webhookHost(url: string): string {
     try {
         return new URL(url).host
@@ -805,14 +794,16 @@ function webhookHost(url: string): string {
 }
 
 function TargetsTab() {
+    const navigate = Route.useNavigate()
     const [editTarget, setEditTarget] = useState<NotificationTarget | null>(null)
     const [deleting, setDeleting] = useState<NotificationTarget | null>(null)
     const [creating, setCreating] = useState(false)
     const { data: targets, isLoading, error } = useNotificationTargets()
-    const { data: channels } = useChannels()
+    const { data: channels } = useChannels({}, targets?.some(t => t.targetType === NotificationTargetType.CHANNEL) ?? false)
     const updateTarget = useUpdateNotificationTarget()
     const deleteTargetMutation = useDeleteNotificationTarget()
     const testTarget = useTestNotificationTarget()
+    const orgId = useOrganizationId()
 
     if (isLoading) {
         return (
@@ -827,7 +818,12 @@ function TargetsTab() {
         try {
             await updateTarget.mutateAsync({ id: target.id, enabled: !target.enabled })
             toast.success(`${target.name} ${target.enabled ? 'off' : 'on'}`)
-        } catch {
+            clearRefusedTargetKind(target.targetType, orgId)
+        } catch (error) {
+            // Every update is checked against the plan, so a kind the plan
+            // dropped (after a downgrade) refuses even this toggle.
+            noteRefusedTargetKind(error, target.targetType, NotificationTargetType.EMAIL, orgId)
+            if (showAlertPlanError(error, 'target')) return
             toast.error('Failed to update notification target')
         }
     }
@@ -857,29 +853,41 @@ function TargetsTab() {
             {!targets?.length ? (
                 <EmptyCard
                     icon="lucide:send"
-                    title="No targets yet"
-                    action={<Button variant="outline" size="sm" onClick={() => setCreating(true)}>Create target</Button>}
+                    title="No destinations yet"
+                    action={<Button variant="outline" size="sm" onClick={() => setCreating(true)}>New destination</Button>}
                 >
-                    A target is where alerts go: a channel you already connected, a webhook or email.
+                    Choose a destination to receive alerts from your rules.
                 </EmptyCard>
             ) : (
                 <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
                     {targets.map(target => {
-                        const channel = target.channelConfigId ? channels?.find(c => c.id === target.channelConfigId) : undefined
+                        // A target keeps the fields of a kind it was switched away
+                        // from, so the kind decides which one names the destination.
+                        const provider = destinationFor(target.targetType)
+                        const isChannel = target.targetType === NotificationTargetType.CHANNEL
+                        const channel = isChannel && target.channelConfigId ? channels?.find(c => c.id === target.channelConfigId) : undefined
                         const plat = channel?.platform ? PLATFORM_ICONS[channel.platform] : undefined
+                        const emails = target.targetType === NotificationTargetType.EMAIL ? summarizeAddresses(target.emailAddresses ?? []) : null
                         const destination: Seg[] = channel
                             ? [plain(' to '), strong(channel.name), plain(plat ? ` on ${plat.label}` : '')]
-                            : target.webhookUrl
+                            : target.targetType === NotificationTargetType.WEBHOOK && target.webhookUrl
                                 ? [plain(' to '), strong(webhookHost(target.webhookUrl))]
-                                : target.emailAddresses?.length
-                                    ? [plain(' to '), strong(target.emailAddresses[0]!), plain(target.emailAddresses.length > 1 ? ` and ${target.emailAddresses.length - 1} more` : '')]
+                                : emails
+                                    ? [plain(' to '), strong(emails.first)]
                                     : []
                         return (
                             <li key={target.id} className="flex items-center gap-3 px-4 py-3">
-                                <RuleIcon icon={plat?.icon ?? TYPE_ICON[target.targetType] ?? 'lucide:send'} />
+                                <RuleIcon icon={plat?.icon ?? provider?.icon ?? 'lucide:send'} />
                                 <div className="min-w-0 flex-1">
-                                    <p className="text-sm">
-                                        <Sentence segs={[strong(target.name), ...destination]} />
+                                    <p className="flex min-w-0 items-baseline gap-1.5 text-sm">
+                                        <Sentence segs={[strong(target.name), ...destination]} className="min-w-0 truncate" />
+                                        {emails && emails.more > 0 && (
+                                            <span
+                                                className={cn('shrink-0 font-mono text-xs tabular-nums', MUTED_TEXT_CLASS)}
+                                            >
+                                                +{emails.more}<span className="sr-only"> recipients: {target.emailAddresses.slice(1).join(', ')}</span>
+                                            </span>
+                                        )}
                                     </p>
                                     <Meta
                                         parts={[
@@ -899,6 +907,8 @@ function TargetsTab() {
                                     <RowMenu label="Target actions">
                                         <RowMenuItem icon="lucide:pencil" label="Edit" onSelect={() => setEditTarget(target)} />
                                         <RowMenuItem icon="lucide:zap" label="Send a test" onSelect={() => handleTest(target.id)} />
+                                        {provider && !isChannel && <RowMenuItem icon="lucide:plug" label="Open in Integrations"
+                                            onSelect={() => navigate({ to: '/settings/integrations', search: { integration: provider.id } })} />}
                                         <RowMenuItem icon="lucide:trash-2" label="Delete" onSelect={() => setDeleting(target)} danger />
                                     </RowMenu>
                                 </div>

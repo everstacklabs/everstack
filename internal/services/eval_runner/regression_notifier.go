@@ -89,6 +89,7 @@ func (n *AlertRegressionNotifier) NotifyRegression(ctx context.Context, tenantID
 		fields = append(fields, alerts.DetailField{Name: "Score", Value: d})
 	}
 	delivered := n.notifier.NotifyDetails(ctx, rule, alerts.Details{
+		EventID:  event.ID,
 		Headline: "Eval scores regressed",
 		Subject:  "Run " + runID + " against baseline " + result.BaselineRunID,
 		Fields:   fields,

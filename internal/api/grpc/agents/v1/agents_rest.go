@@ -431,6 +431,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 		AllowedHosts         []string `json:"allowed_hosts"`
 		IdleRetentionSeconds int      `json:"idle_retention_seconds"`
 		TemplateID           string   `json:"template_id"`
+		CodingAgent          string   `json:"coding_agent"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, `{"error":"invalid JSON body"}`, http.StatusBadRequest)
@@ -493,6 +494,18 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	}
 	if body.Name != "" {
 		cfg.Name = body.Name
+	}
+	if body.CodingAgent != "" {
+		agent := sandbox.GetCodingAgent(body.CodingAgent)
+		if agent == nil && !sandbox.CodingAgentsEnabled() {
+			writeJSONError(w, http.StatusBadRequest, errCodingAgentsUnavailable.Error())
+			return
+		}
+		if agent == nil {
+			writeJSONError(w, http.StatusBadRequest, errUnknownCodingAgent(body.CodingAgent).Error())
+			return
+		}
+		cfg.CodingAgent = agent.ID
 	}
 
 	// Auto-include the port-exposure base domain so sandbox-hosted apps
@@ -562,6 +575,7 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 		AllowedHosts         []string `json:"allowedHosts"`
 		IdleRetentionSeconds int      `json:"idleRetentionSeconds"`
 		TemplateID           string   `json:"templateId"`
+		CodingAgent          string   `json:"codingAgent"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -630,6 +644,18 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	}
 	if body.Name != "" {
 		cfg.Name = body.Name
+	}
+	if body.CodingAgent != "" {
+		agent := sandbox.GetCodingAgent(body.CodingAgent)
+		if agent == nil && !sandbox.CodingAgentsEnabled() {
+			writeJSONError(w, http.StatusBadRequest, errCodingAgentsUnavailable.Error())
+			return
+		}
+		if agent == nil {
+			writeJSONError(w, http.StatusBadRequest, errUnknownCodingAgent(body.CodingAgent).Error())
+			return
+		}
+		cfg.CodingAgent = agent.ID
 	}
 
 	s.injectPortExposureDomain(&cfg)
@@ -814,7 +840,8 @@ func (s *Server) handleListSandboxTemplatesConnect(w http.ResponseWriter, _ *htt
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"templates": out,
+		"templates":    out,
+		"codingAgents": codingAgentsToConnectJSON(),
 	})
 }
 
@@ -854,7 +881,8 @@ func (s *Server) handleListSandboxTemplatesGateway(w http.ResponseWriter, _ *htt
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"templates": out,
+		"templates":     out,
+		"coding_agents": sandbox.ListCodingAgents(),
 	})
 }
 
@@ -873,6 +901,28 @@ func (s *Server) handleGetSandboxTemplateGateway(w http.ResponseWriter, _ *http.
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"template": templateToJSON(*t),
 	})
+}
+
+// codingAgentsToConnectJSON renders the coding-agent catalog with the
+// camelCase keys of the protobuf JSON mapping.
+func codingAgentsToConnectJSON() []map[string]interface{} {
+	agents := sandbox.ListCodingAgents()
+	out := make([]map[string]interface{}, 0, len(agents))
+	for _, a := range agents {
+		out = append(out, map[string]interface{}{
+			"id":                  a.ID,
+			"name":                a.Name,
+			"vendor":              a.Vendor,
+			"description":         a.Description,
+			"command":             a.Command,
+			"icon":                a.Icon,
+			"loginHint":           a.LoginHint,
+			"apiKeyEnv":           a.APIKeyEnv,
+			"docsUrl":             a.DocsURL,
+			"recommendedMemoryMb": a.RecommendedMemoryMB,
+		})
+	}
+	return out
 }
 
 func templateToJSON(t sandbox.Template) map[string]interface{} {

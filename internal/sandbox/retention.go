@@ -74,12 +74,16 @@ type TrooperLimitResolver interface {
 	IsBrowserHeadedEnabled(tenantID string) bool
 }
 
+// DefaultAutoStopMinutes is the default idle window for ordinary sandboxes and
+// persistent agents on plans with automatic sleep.
+const DefaultAutoStopMinutes = 15
+
 // DefaultTrooperIdleMap maps plan tiers to the idle-to-sleep timeout for
 // persistent troopers. A value of 0 means no auto-sleep (enterprise configurable).
 var DefaultTrooperIdleMap = map[string]time.Duration{
-	"free":       30 * time.Second,
-	"basic":      2 * time.Minute,
-	"pro":        5 * time.Minute,
+	"free":       DefaultAutoStopMinutes * time.Minute,
+	"basic":      DefaultAutoStopMinutes * time.Minute,
+	"pro":        DefaultAutoStopMinutes * time.Minute,
 	"enterprise": 0, // configurable, 0 = no auto-sleep
 }
 

@@ -31,19 +31,20 @@ type AlertRuleRecord struct {
 }
 
 type NotificationTargetRecord struct {
-	ID                 string         `db:"id"`
-	TenantID           string         `db:"tenant_id"`
-	Name               string         `db:"name"`
-	TargetType         string         `db:"target_type"`
-	ChannelConfigID    sql.NullString `db:"channel_config_id"`
-	PlatformChannelRef sql.NullString `db:"platform_channel_ref"`
-	WebhookURL         sql.NullString `db:"webhook_url"`
-	WebhookHeaders     []byte         `db:"webhook_headers"`
-	EmailAddresses     pq.StringArray `db:"email_addresses"`
-	MinSeverity        string         `db:"min_severity"`
-	Enabled            bool           `db:"enabled"`
-	CreatedAt          time.Time      `db:"created_at"`
-	UpdatedAt          time.Time      `db:"updated_at"`
+	DestinationCiphertext sql.NullString `db:"destination_ciphertext" json:"-"`
+	ID                    string         `db:"id"`
+	TenantID              string         `db:"tenant_id"`
+	Name                  string         `db:"name"`
+	TargetType            string         `db:"target_type"`
+	ChannelConfigID       sql.NullString `db:"channel_config_id"`
+	PlatformChannelRef    sql.NullString `db:"platform_channel_ref"`
+	WebhookURL            sql.NullString `db:"webhook_url"`
+	WebhookHeaders        []byte         `db:"webhook_headers"`
+	EmailAddresses        pq.StringArray `db:"email_addresses"`
+	MinSeverity           string         `db:"min_severity"`
+	Enabled               bool           `db:"enabled"`
+	CreatedAt             time.Time      `db:"created_at"`
+	UpdatedAt             time.Time      `db:"updated_at"`
 }
 
 type AlertEventRecord struct {
@@ -145,7 +146,7 @@ type AlertStore interface {
 	ClaimRenotify(ctx context.Context, eventID string, interval time.Duration) (claimed bool, err error)
 	// ResolveActiveEvent resolves a metric rule's active event (subject "");
 	// only the caller that resolved it sends the resolution.
-	ResolveActiveEvent(ctx context.Context, eventID string) (resolved bool, err error)
+	ResolveActiveEvent(ctx context.Context, eventID, tenantID string) (resolved bool, err error)
 	// RecordDelivery adds delivered notifications to an event.
 	RecordDelivery(ctx context.Context, eventID string, delivered int, metricValue float64) error
 	ListAlertEvents(ctx context.Context, tenantID string, ruleID *string, status *string, limit, offset int32) ([]*AlertEventWithRule, int32, error)
@@ -153,7 +154,7 @@ type AlertStore interface {
 	GetAlertEvent(ctx context.Context, id, tenantID string) (*AlertEventWithRule, error)
 
 	// Targets for a rule (for notifier)
-	GetTargetsForRule(ctx context.Context, ruleID string) ([]*NotificationTargetRecord, error)
+	GetTargetsForRule(ctx context.Context, ruleID, tenantID string) ([]*NotificationTargetRecord, error)
 
 	// Summary
 	GetAlertsSummary(ctx context.Context, tenantID string) (*AlertsSummary, error)

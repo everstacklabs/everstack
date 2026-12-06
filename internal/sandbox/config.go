@@ -99,6 +99,10 @@ type SandboxConfig struct {
 	// SSH toggle
 	SSHEnabled bool `json:"ssh_enabled"`
 
+	// CodingAgent is a CodingAgentCatalog ID. When set, the sandbox's
+	// first interactive shell starts that preinstalled agent CLI.
+	CodingAgent string `json:"coding_agent,omitempty"`
+
 	// KeepWarm keeps the sandbox alive between webhook/cron invocations.
 	// When true, the sandbox uses a longer idle timeout (DefaultKeepWarmIdleSecs)
 	// and is only reaped when no active triggers remain.

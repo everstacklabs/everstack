@@ -1,8 +1,11 @@
+import { destinations } from '@/components/observability/alerts/destinations'
+import type { NotificationTargetType } from '@/server/alerts'
 import type { IntegrationStatus } from './integration-card'
 
 export type IntegrationCatalogItem = {
   id: string
-  type: 'github' | 'placeholder'
+  type: 'github' | 'placeholder' | 'alert_destination'
+  targetType?: NotificationTargetType
   name: string
   icon: string
   category: string
@@ -13,6 +16,18 @@ export type IntegrationCatalogItem = {
 }
 
 export const integrationsCatalog: IntegrationCatalogItem[] = [
+  ...destinations.map(provider => ({
+    id: provider.id,
+    type: 'alert_destination' as const,
+    targetType: provider.type,
+    name: provider.label,
+    icon: provider.icon,
+    category: 'Alert destinations',
+    status: 'live' as const,
+    description: provider.hint,
+    capabilities: ['Alert delivery'],
+    keywords: ['alerts', 'notification', 'destination'],
+  })),
   {
     id: 'github',
     type: 'github',
