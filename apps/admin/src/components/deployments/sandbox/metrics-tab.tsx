@@ -4,9 +4,13 @@ import {
   useSandboxStatsStream,
   useSandboxExecutions,
 } from '@/hooks/deployments/use-sandbox'
-import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
+import {
+  useActiveInstance,
+  useSandboxContext,
+  SandboxSessionPicker,
+} from './sandbox-context'
+import { isSandboxRunning } from './lifecycle'
 import { Loader } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
 
 const {
   EChart,
@@ -44,7 +48,11 @@ interface ChartDataPoint {
 }
 
 export function MetricsTab() {
-  const { instances, activeSessionId: sessionId } = useSandboxContext()
+  const { activeSessionId, activeSandboxId } = useSandboxContext()
+  const { instance, loading } = useActiveInstance()
+  // A stopped sandbox keeps its session id; only stream while it runs.
+  const running = !!instance && isSandboxRunning(instance)
+  const sessionId = running ? activeSessionId : undefined
   const { stats, latestStats, isStreaming, start, stop } =
     useSandboxStatsStream(sessionId)
 
@@ -58,12 +66,10 @@ export function MetricsTab() {
     }
   }, [sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Find the sandbox ID for the selected session to load executions
-  const selectedInstance = instances.find((i) => i.sessionId === sessionId)
-  const { data: executionsData } = useSandboxExecutions(
-    selectedInstance?.id ?? '',
-    { limit: 50 },
-  )
+  // Execution history is stored, so it shows whatever state the sandbox is in.
+  const { data: executionsData } = useSandboxExecutions(activeSandboxId ?? '', {
+    limit: 50,
+  })
   const executions = executionsData?.executions ?? []
 
   const chartData = useMemo<ChartDataPoint[]>(
@@ -92,118 +98,107 @@ export function MetricsTab() {
         )}
       </div>
 
-      {!sessionId ? (
-        <div className="flex-1 flex flex-col items-center justify-center pb-16">
-          <div className="relative mb-6">
-            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-              <Iconify.Icon
-                icon="heroicons:chart-bar"
-                className="size-8 text-brand-secondary-400"
-              />
+      <div className="p-4 space-y-6">
+        {loading ? null : !sessionId ? (
+          <p className="text-sm text-white/50 light:text-black/50">
+            {instance
+              ? 'Start the sandbox to see its live metrics.'
+              : 'Sandbox not found.'}
+          </p>
+        ) : !latestStats ? (
+          isStreaming ? (
+            <Loader loaderText="Waiting for metrics..." />
+          ) : (
+            <p className="text-sm text-white/50 light:text-black/50">
+              Live metrics aren't available right now.
+            </p>
+          )
+        ) : (
+          <>
+            {/* Summary Cards */}
+            {latestStats && latestStats.cpuPercent != null && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <StatCard
+                  label="CPU Usage"
+                  value={`${(latestStats.cpuPercent ?? 0).toFixed(1)}%`}
+                />
+                <StatCard
+                  label="Memory"
+                  value={`${(latestStats.memoryPercent ?? 0).toFixed(1)}%`}
+                  subtitle={`${formatBytes(latestStats.memoryUsage ?? 0)} / ${formatBytes(latestStats.memoryLimit ?? 0)}`}
+                />
+                <StatCard label="PIDs" value={String(latestStats.pids ?? 0)} />
+                <StatCard
+                  label="Network"
+                  value={`${formatBytes(latestStats.networkRxBytes ?? 0)} / ${formatBytes(latestStats.networkTxBytes ?? 0)}`}
+                  subtitle="RX / TX"
+                />
+              </div>
+            )}
+
+            {/* Charts */}
+            {chartData.length > 0 && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <MetricsChart
+                  title="CPU Usage"
+                  data={chartData}
+                  dataKey="cpu"
+                  unit="%"
+                  domain={[0, 100]}
+                  strokeColor={BRAND_PALETTE[0]}
+                  fillColor={BRAND_PALETTE[0]}
+                  currentValue={`${(latestStats?.cpuPercent ?? 0).toFixed(2)}%`}
+                  formatTooltipValue={(v) => `${v.toFixed(1)}%`}
+                />
+                <MetricsChart
+                  title="Memory Usage"
+                  data={chartData}
+                  dataKey="memoryPercent"
+                  unit="%"
+                  domain={[0, 100]}
+                  strokeColor="#3b82f6"
+                  fillColor="#3b82f6"
+                  currentValue={`${formatBytes(latestStats?.memoryUsage ?? 0)} / ${formatBytes(latestStats?.memoryLimit ?? 0)}`}
+                  formatTooltipValue={(_, point) =>
+                    `${formatBytes(point.memoryUsage)} / ${formatBytes(point.memoryLimit)} (${point.memoryPercent.toFixed(1)}%)`
+                  }
+                />
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Execution History */}
+        {executions.length > 0 && (
+          <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-4">
+            <h3 className="text-sm font-medium text-white/80 light:text-black/80 mb-3">
+              Execution History
+            </h3>
+            <div className="space-y-2">
+              {executions.slice(0, 20).map((exec) => (
+                <div key={exec.id} className="flex items-center gap-3 text-sm">
+                  <span
+                    className={`w-2 h-2 rounded-full ${exec.exitCode === 0 ? 'bg-success-solid' : 'bg-danger-solid'}`}
+                  />
+                  <span className="font-mono text-white/70 light:text-black/70 truncate flex-1">
+                    {exec.command.length > 80
+                      ? exec.command.slice(0, 80) + '...'
+                      : exec.command}
+                  </span>
+                  <span className="text-white/40 light:text-black/40 text-xs">
+                    {exec.durationMs}ms
+                  </span>
+                  <span
+                    className={`text-xs ${exec.exitCode === 0 ? 'text-success' : 'text-danger'}`}
+                  >
+                    exit {exec.exitCode}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
-          <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
-            No session selected
-          </h3>
-          <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-            Select a running sandbox session to view metrics.
-          </p>
-        </div>
-      ) : !latestStats ? (
-        <div className="flex-1">
-          <Loader loaderText="Waiting for metrics..." />
-        </div>
-      ) : (
-        <div className="p-4 space-y-6">
-          {/* Summary Cards */}
-          {latestStats && latestStats.cpuPercent != null && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <StatCard
-                label="CPU Usage"
-                value={`${(latestStats.cpuPercent ?? 0).toFixed(1)}%`}
-              />
-              <StatCard
-                label="Memory"
-                value={`${(latestStats.memoryPercent ?? 0).toFixed(1)}%`}
-                subtitle={`${formatBytes(latestStats.memoryUsage ?? 0)} / ${formatBytes(latestStats.memoryLimit ?? 0)}`}
-              />
-              <StatCard label="PIDs" value={String(latestStats.pids ?? 0)} />
-              <StatCard
-                label="Network"
-                value={`${formatBytes(latestStats.networkRxBytes ?? 0)} / ${formatBytes(latestStats.networkTxBytes ?? 0)}`}
-                subtitle="RX / TX"
-              />
-            </div>
-          )}
-
-          {/* Charts */}
-          {chartData.length > 0 && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <MetricsChart
-                title="CPU Usage"
-                data={chartData}
-                dataKey="cpu"
-                unit="%"
-                domain={[0, 100]}
-                strokeColor={BRAND_PALETTE[0]}
-                fillColor={BRAND_PALETTE[0]}
-                currentValue={`${(latestStats?.cpuPercent ?? 0).toFixed(2)}%`}
-                formatTooltipValue={(v) => `${v.toFixed(1)}%`}
-              />
-              <MetricsChart
-                title="Memory Usage"
-                data={chartData}
-                dataKey="memoryPercent"
-                unit="%"
-                domain={[0, 100]}
-                strokeColor="#3b82f6"
-                fillColor="#3b82f6"
-                currentValue={`${formatBytes(latestStats?.memoryUsage ?? 0)} / ${formatBytes(latestStats?.memoryLimit ?? 0)}`}
-                formatTooltipValue={(_, point) =>
-                  `${formatBytes(point.memoryUsage)} / ${formatBytes(point.memoryLimit)} (${point.memoryPercent.toFixed(1)}%)`
-                }
-              />
-            </div>
-          )}
-
-          {/* Execution History */}
-          {executions.length > 0 && (
-            <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-4">
-              <h3 className="text-sm font-medium text-white/80 light:text-black/80 mb-3">
-                Execution History
-              </h3>
-              <div className="space-y-2">
-                {executions.slice(0, 20).map((exec) => (
-                  <div
-                    key={exec.id}
-                    className="flex items-center gap-3 text-sm"
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full ${exec.exitCode === 0 ? 'bg-success-solid' : 'bg-danger-solid'}`}
-                    />
-                    <span
-                      className="font-mono text-white/70 light:text-black/70 truncate flex-1"
-                    >
-                      {exec.command.length > 80
-                        ? exec.command.slice(0, 80) + '...'
-                        : exec.command}
-                    </span>
-                    <span className="text-white/40 light:text-black/40 text-xs">
-                      {exec.durationMs}ms
-                    </span>
-                    <span
-                      className={`text-xs ${exec.exitCode === 0 ? 'text-success' : 'text-danger'}`}
-                    >
-                      exit {exec.exitCode}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </div>
   )
 }

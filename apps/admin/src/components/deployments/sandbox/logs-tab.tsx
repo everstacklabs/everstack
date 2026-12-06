@@ -2,7 +2,8 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, mem
 import { ui } from '@everstack/ui'
 import { useSandboxLogs } from '@/hooks/deployments/use-sandbox'
 import { useSandboxLogHistory, useSandboxLogHistoryInfo, type HistoryError } from '@/hooks/deployments/use-sandbox-log-history'
-import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
+import { useActiveInstance, useSandboxContext, SandboxSessionPicker } from './sandbox-context'
+import { isSandboxRunning } from './lifecycle'
 import { Iconify } from '@everstack/ui/icons'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { EsqlFilterBar } from '@/components/common/esql-filter-bar'
@@ -99,7 +100,10 @@ function recentValues(rows: readonly LogRow[], read: (r: LogRow) => string | nul
 }
 
 export function LogsTab() {
-    const { activeSessionId, activeSandboxId } = useSandboxContext()
+    const { activeSessionId: pinnedSessionId, activeSandboxId } = useSandboxContext()
+    const { instance } = useActiveInstance()
+    // A stopped sandbox keeps its session id; only stream while it runs.
+    const activeSessionId = instance && isSandboxRunning(instance) ? pinnedSessionId : undefined
     const [mode, setMode] = useState<Mode>('live')
     const [query, setQuery] = useState('')
     const [range, setRange] = useState<Range>(() => presetRange('24h'))
@@ -380,7 +384,7 @@ export function LogsTab() {
                         title={!activeSessionId ? 'No sandbox session' : isStreaming ? 'Waiting for activity' : 'Not streaming'}
                         body={
                             !activeSessionId
-                                ? 'This sandbox has no running session to tail. Switch to History to see what it logged before.'
+                                ? 'This sandbox is not running, so there is nothing to follow. Switch to History to see what it logged before.'
                                 : isStreaming
                                   ? 'Commands run in the Shell tab or through the Exec API show up here, one row each, with their output.'
                                   : 'Click Stream to follow this sandbox’s logs.'

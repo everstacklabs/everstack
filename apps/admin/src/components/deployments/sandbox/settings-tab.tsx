@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react'
 import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { useSandboxContext } from './sandbox-context'
+import { useActiveInstance } from './sandbox-context'
 import { sandboxStatusLabel } from './lifecycle'
 import { useUpdateSandboxAutoIntervals } from '@/hooks/deployments/use-sandbox'
+import { usePermissions } from '@/hooks/auth/use-permissions'
 
 // SettingsTab: per-sandbox configuration (Daytona-style auto-lifecycle
 // intervals) plus the identity card. The legacy session id lives here
 // under a troubleshooting block, deliberately out of the main surfaces.
 
 const MINUTES_PER_DAY = 1440
+// One year. Longer intervals are almost always a typo.
+export const MAX_INTERVAL_MINUTES = 525600
 
 function formatInterval(mins?: number): string {
     if (mins === undefined || mins === null) return 'default'
@@ -21,8 +24,8 @@ function formatInterval(mins?: number): string {
 }
 
 export function SettingsTab() {
-    const { instances, activeSandboxId } = useSandboxContext()
-    const inst = instances.find((i) => i.id === activeSandboxId)
+    const { instance: inst, loading } = useActiveInstance()
+    const canEdit = usePermissions().can('resource:edit')
     const updateIntervals = useUpdateSandboxAutoIntervals()
 
     const [autoStop, setAutoStop] = useState('')
@@ -38,6 +41,7 @@ export function SettingsTab() {
     }, [inst?.id, inst?.autoStopInterval, inst?.autoArchiveInterval, inst?.autoDeleteInterval])
 
     if (!inst) {
+        if (loading) return null
         return (
             <div className="flex items-center justify-center h-full text-sm text-white/50 light:text-black/50">
                 Sandbox not found.
@@ -55,11 +59,14 @@ export function SettingsTab() {
         for (const [key, label, input, min] of fields) {
             if (input.trim() === '') continue
             const minutes = Number(input)
-            if (!Number.isInteger(minutes) || minutes < min || minutes > 2147483647) {
-                toast.error(`${label} must be a whole number from ${min} to 2147483647 minutes`)
+            // An untouched field keeps whatever the sandbox already has, even a
+            // value from before the one-year cap.
+            if (minutes === inst[key]) continue
+            if (!Number.isInteger(minutes) || minutes < min || minutes > MAX_INTERVAL_MINUTES) {
+                toast.error(`${label} must be a whole number of minutes from ${min} to ${MAX_INTERVAL_MINUTES} (one year)`)
                 return
             }
-            if (minutes !== inst[key]) intervals[key] = minutes
+            intervals[key] = minutes
         }
         if (Object.keys(intervals).length === 0) {
             toast.info('No interval changes to save')
@@ -91,8 +98,6 @@ export function SettingsTab() {
                     )}
                     <dt className="text-white/45 light:text-black/45">Image</dt>
                     <dd className="text-white/85 light:text-black/85 font-mono text-xs">{inst.image}</dd>
-                    <dt className="text-white/45 light:text-black/45">Backend</dt>
-                    <dd className="text-white/85 light:text-black/85">{inst.backend}</dd>
                     <dt className="text-white/45 light:text-black/45">Created</dt>
                     <dd className="text-white/85 light:text-black/85">{inst.createdAt ? new Date(inst.createdAt).toLocaleString() : ''}</dd>
                     {inst.errorReason && (
@@ -119,6 +124,8 @@ export function SettingsTab() {
                         current={formatInterval(inst.autoStopInterval)}
                         value={autoStop}
                         onChange={setAutoStop}
+                        min={0}
+                        disabled={!canEdit}
                     />
                     <IntervalField
                         label="Auto-archive"
@@ -126,6 +133,8 @@ export function SettingsTab() {
                         current={formatInterval(inst.autoArchiveInterval)}
                         value={autoArchive}
                         onChange={setAutoArchive}
+                        min={0}
+                        disabled={!canEdit}
                     />
                     <IntervalField
                         label="Auto-delete"
@@ -133,12 +142,15 @@ export function SettingsTab() {
                         current={formatInterval(inst.autoDeleteInterval)}
                         value={autoDelete}
                         onChange={setAutoDelete}
+                        min={-1}
+                        disabled={!canEdit}
                     />
                 </div>
                 <div className="mt-4 flex justify-end">
                     <button
                         onClick={handleSave}
-                        disabled={updateIntervals.isPending}
+                        disabled={updateIntervals.isPending || !canEdit}
+                        title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
                         className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded bg-brand-secondary-600/20 border border-brand-secondary-500/40 text-brand-secondary-200 hover:bg-brand-secondary-600/30 disabled:opacity-50"
                     >
                         <Iconify.Icon icon="heroicons:check" className="size-4" />
@@ -174,12 +186,16 @@ function IntervalField({
     current,
     value,
     onChange,
+    min,
+    disabled,
 }: {
     label: string
     hint: string
     current: string
     value: string
     onChange: (v: string) => void
+    min: number
+    disabled?: boolean
 }) {
     return (
         <label className="flex flex-col gap-1">
@@ -188,10 +204,14 @@ function IntervalField({
             </span>
             <input
                 type="number"
+                step={1}
+                min={min}
+                max={MAX_INTERVAL_MINUTES}
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
                 placeholder={current}
-                className="bg-brand-main-800 border border-brand-main-600 rounded px-2.5 py-1.5 text-sm text-white light:text-brand-main-50 placeholder:text-white/30 light:placeholder:text-black/30 focus:outline-none focus:border-brand-secondary-500/50"
+                disabled={disabled}
+                className="disabled:opacity-50 bg-brand-main-800 border border-brand-main-600 rounded px-2.5 py-1.5 text-sm text-white light:text-brand-main-50 placeholder:text-white/30 light:placeholder:text-black/30 focus:outline-none focus:border-brand-secondary-500/50"
             />
             <span className="text-[10px] text-white/35 light:text-black/35">current: {current}</span>
         </label>

@@ -11,37 +11,95 @@ import {
 } from '@/server/sandbox'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
+import { ConsoleConfirm } from './console-panel'
+import { usePermissions } from '@/hooks/auth/use-permissions'
 
 const { Button, Input, Label } = ui
 const GiB = 1024 ** 3
 const bytes = (n?: string) => `${(Number(n ?? 0) / GiB).toFixed(2)} GiB`
-const finished = (s?: string) =>
-  ['completed', 'running', 'failed', 'error', 'terminated'].includes(s ?? '')
+const usd = (n?: string) => `$${Number(n ?? 0).toFixed(2)}`
 
-export function RecoveryTab() {
-  const { activeSandboxId: id, instances } = useSandboxContext()
-  const instance = instances.find((i) => i.id === id)
-  const cache = useQueryClient()
-  const scope = [instance?.tenantId, id]
-  const [allSources, setAllSources] = useState(false)
-  const settings = useQuery({
-    queryKey: ['sandbox-backup-settings', ...scope],
+// A recovery operation's state is its own (queued, capturing, completed,
+// failed) until a fork or restore has a child sandbox; from then on the
+// server reports the child's lifecycle state. Any settled child state ends
+// the operation, including one that has since stopped or been deleted.
+const SETTLED_STATES = new Set([
+  'completed', 'failed', 'error', 'terminated',
+  'running', 'sleeping', 'stopped', 'archived',
+])
+export const operationFinished = (state?: string) => SETTLED_STATES.has(state ?? '')
+
+/** One plain sentence for where a recovery operation is. */
+export function operationMessage(op: Pick<RecoveryOperation, 'state' | 'kind' | 'errorCode'>): string {
+  const capture = op.kind === 'capture'
+  switch (op.state) {
+    case 'queued':
+    case 'capturing':
+      return capture ? 'Creating a recovery point…' : 'Preparing the new sandbox…'
+    case 'completed':
+      return capture ? 'Recovery point created.' : 'The new sandbox is ready.'
+    case 'running':
+      return 'The new sandbox is running.'
+    case 'sleeping':
+    case 'stopped':
+    case 'archived':
+      return 'The new sandbox was created and is now stopped.'
+    case 'terminated':
+      return 'The new sandbox was created and has since been deleted.'
+    case 'failed':
+    case 'error':
+      return capture
+        ? "Couldn't create the recovery point. Make sure the sandbox is running and try again."
+        : "Couldn't create the new sandbox. Try again, and contact support if it keeps failing."
+    default:
+      return 'Starting the new sandbox…'
+  }
+}
+
+/** Recovery settings for one sandbox; shared with the section list. */
+export function useRecoverySettings(id: string | undefined, tenantId: string | undefined) {
+  return useQuery({
+    queryKey: ['sandbox-backup-settings', tenantId, id],
     queryFn: () => sandboxRecovery.settings(id!),
     enabled: !!id,
     retry: false,
   })
+}
+
+/** Recovery is worth showing only when the server can capture or restore. */
+export const recoveryAvailable = (settings?: BackupSettings) =>
+  !!settings && (!!settings.captureEnabled || !!settings.restoreEnabled)
+
+export function RecoveryTab() {
+  const { activeSandboxId: id, instances } = useSandboxContext()
+  const instance = instances.find((i) => i.id === id)
+  const running = !!instance && isSandboxRunning(instance)
+  const { can } = usePermissions()
+  const canEdit = can('resource:edit')
+  const canDelete = can('resource:delete')
+  const cache = useQueryClient()
+  const scope = [instance?.tenantId, id]
+  const [allSources, setAllSources] = useState(false)
+  const settings = useRecoverySettings(id, instance?.tenantId)
+  const captureEnabled = !!settings.data?.captureEnabled
+  const restoreEnabled = !!settings.data?.restoreEnabled
+  const forkEnabled = !!settings.data?.filesystemForkEnabled
+  // New points only appear while captures can run against a started sandbox.
+  const livePoints = captureEnabled && running
   const points = useQuery({
     queryKey: ['sandbox-checkpoints', ...scope, allSources],
     queryFn: () => sandboxRecovery.list(allSources ? '' : id!),
     enabled: !!id,
-    refetchInterval: 15000,
+    refetchInterval: livePoints ? 15000 : false,
     retry: false,
   })
+  // Recovery billing is not active while the server reports shadow billing,
+  // so there is nothing to estimate for the customer.
   const estimate = useQuery({
     queryKey: ['sandbox-recovery-estimate', ...scope],
     queryFn: sandboxRecovery.estimate,
-    enabled: !!id && settings.isSuccess,
-    refetchInterval: 30000,
+    enabled: !!id && settings.isSuccess && !settings.data?.shadowBilling,
+    refetchInterval: livePoints ? 30000 : false,
   })
   const [operation, setOperation] = useState<RecoveryOperation>()
   const [name, setName] = useState('')
@@ -57,12 +115,12 @@ export function RecoveryTab() {
     queryFn: () => sandboxRecovery.operation(operation!.operationId),
     enabled: !!operation,
     refetchInterval: (query) =>
-      finished(query.state.data?.state) ? false : 1500,
+      operationFinished(query.state.data?.state) ? false : 1500,
     retry: false,
   })
   const current = job.data ?? operation
   useEffect(() => {
-    if (finished(job.data?.state)) {
+    if (operationFinished(job.data?.state)) {
       cache.invalidateQueries({ queryKey: ['sandbox-checkpoints'] })
       cache.invalidateQueries({ queryKey: ['sandbox-instances'] })
       cache.invalidateQueries({ queryKey: ['sandbox-recovery-estimate'] })
@@ -93,7 +151,8 @@ export function RecoveryTab() {
       requestKeys.current.delete(intent)
       return op
     },
-    onSuccess: setOperation,
+    // Not every response names its kind; keep the one that was launched.
+    onSuccess: (op, vars) => setOperation({ ...op, kind: op.kind || vars.kind }),
     onError: (error: Error) => toast.error(error.message),
   })
   const remove = useMutation({
@@ -102,20 +161,31 @@ export function RecoveryTab() {
       setDeleting(undefined)
       cache.invalidateQueries({ queryKey: ['sandbox-checkpoints'] })
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => {
+      setDeleting(undefined)
+      toast.error(error.message)
+    },
   })
-  const busy = action.isPending || (!!current && !finished(current.state))
-  if (!id)
-    return <p className="p-4">Select a sandbox to view its recovery points.</p>
+  const busy = action.isPending || (!!current && !operationFinished(current.state))
+  if (!id) return null
+  if (settings.isLoading) return null
+  if (!recoveryAvailable(settings.data))
+    return (
+      <p className="p-4 text-sm opacity-70">
+        Recovery isn't available on this deployment.
+      </p>
+    )
 }
 
 function PolicyEditor({
   id,
   settings,
+  canEdit,
   onSaved,
 }: {
   id: string
   settings: BackupSettings
+  canEdit: boolean
   onSaved: () => void
 }) {
   const [enabled, setEnabled] = useState(settings.policy?.enabled ?? false)
@@ -129,25 +199,6 @@ function PolicyEditor({
       ) / 3600,
     ),
   )
-  const [points, setPoints] = useState(
-    String(settings.policy?.maxRecoveryPoints || settings.maxRecoveryPoints),
-  )
-  const [storage, setStorage] = useState(
-    String(
-      Number(
-        settings.policy?.maxStoredBytes || settings.includedRetainedBytes,
-      ) / GiB,
-    ),
-  )
-  const [work, setWork] = useState(
-    String(
-      Number(settings.policy?.maxWorkBytes || settings.monthlyScanBytes) / GiB,
-    ),
-  )
-  const [beforeAction, setBeforeAction] = useState(
-    settings.policy?.beforeRiskyAction ?? false,
-  )
-  const [required, setRequired] = useState(settings.policy?.required ?? false)
   const save = useMutation({
     mutationFn: (policy: BackupPolicy) => sandboxRecovery.policy(id, policy),
     onSuccess: () => {
@@ -157,26 +208,33 @@ function PolicyEditor({
     onError: (error: Error) => toast.error(error.message),
   })
   const submit = () => {
-    const values = [
-      Number(retention) * 3600,
-      Number(points),
-      Number(storage) * GiB,
-      Number(work) * GiB,
-    ]
-    if (enabled && values.some((v) => !Number.isSafeInteger(v) || v <= 0)) {
-      toast.error('Enter positive limits in the fields below')
+    const hours = Number(retention)
+    const maxHours = Number(settings.maxRetentionSeconds) / 3600
+    const saved = Number(settings.policy?.retentionSeconds ?? 0)
+    const unchanged = saved > 0 && Math.round(hours * 3600) === saved
+    if (enabled && !unchanged && (!Number.isInteger(hours) || hours <= 0 || (maxHours > 0 && hours > maxHours))) {
+      toast.error(
+        maxHours > 0
+          ? `Keep recovery points for a whole number of hours, from 1 to ${maxHours}`
+          : 'Keep recovery points for a whole number of hours, at least 1',
+      )
       return
     }
+    // The server also wants per-sandbox limits. They are not something to
+    // tune here, so send the saved values or the plan's allowance.
     save.mutate({
       ...settings.policy,
       enabled,
-      beforeRiskyAction: beforeAction,
-      required: beforeAction && required,
       intervalSeconds: interval,
-      retentionSeconds: String(values[0]),
-      maxRecoveryPoints: values[1],
-      maxStoredBytes: String(values[2]),
-      maxWorkBytes: String(values[3]),
+      retentionSeconds: String(unchanged ? saved : hours * 3600),
+      maxRecoveryPoints:
+        settings.policy?.maxRecoveryPoints || settings.maxRecoveryPoints,
+      maxStoredBytes: String(
+        settings.policy?.maxStoredBytes || settings.includedRetainedBytes,
+      ),
+      maxWorkBytes: String(
+        settings.policy?.maxWorkBytes || settings.monthlyScanBytes,
+      ),
     })
   }
   const minimum = Number(settings.minimumIntervalSeconds ?? 0)
@@ -188,7 +246,7 @@ function PolicyEditor({
           type="checkbox"
           checked={enabled}
           onChange={(e) => setEnabled(e.target.checked)}
-          disabled={!settings.captureEnabled && !enabled}
+          disabled={!canEdit || (!settings.captureEnabled && !enabled)}
         />
         Use a backup policy
       </label>
@@ -199,6 +257,7 @@ function PolicyEditor({
             id="backup-cadence"
             value={interval}
             onChange={(e) => setInterval(e.target.value)}
+            disabled={!canEdit}
             className="w-full rounded border border-brand-main-600 bg-brand-main-900 p-2 text-sm"
           >
             <option value="0">Manual</option>
@@ -210,65 +269,30 @@ function PolicyEditor({
             )}
           </select>
         </div>
-        {(
-          [
-            ['Retention (hours)', retention, setRetention],
-            ['Maximum recovery points', points, setPoints],
-            ['Stored storage ceiling (GiB)', storage, setStorage],
-            ['Monthly scan ceiling (GiB)', work, setWork],
-          ] as const
-        ).map(([label, value, change], i) => (
-          <div key={label}>
-            <Label htmlFor={`backup-limit-${i}`}>{label}</Label>
-            <Input
-              id={`backup-limit-${i}`}
-              type="number"
-              min="0"
-              value={value}
-              onChange={(e) => change(e.target.value)}
-            />
-          </div>
-        ))}
+        <div>
+          <Label htmlFor="backup-retention">Keep for (hours)</Label>
+          <Input
+            id="backup-retention"
+            type="number"
+            min="1"
+            step="1"
+            value={retention}
+            disabled={!canEdit}
+            onChange={(e) => setRetention(e.target.value)}
+          />
+        </div>
       </div>
       <p className="text-xs opacity-60">
-        Schedules target an interval, not a recovery guarantee. A stopped
-        source, quota limit, or failed capture can leave protection behind
-        schedule. Full-disk scanning counts toward the internal scan ceiling
-        even when few chunks change.
+        Schedules aim for an interval, not a guarantee. A stopped sandbox or a
+        failed capture can leave the latest recovery point older than planned.
       </p>
-      {minimum > 0 && (
-        <div className="space-y-2 text-sm">
-          <label className="flex gap-2">
-            <input
-              type="checkbox"
-              checked={beforeAction}
-              onChange={(e) => setBeforeAction(e.target.checked)}
-            />
-            Capture before actions wrapped with the SDK backup-policy helper
-          </label>
-          {beforeAction && (
-            <label className="flex gap-2">
-              <input
-                type="checkbox"
-                checked={required}
-                onChange={(e) => setRequired(e.target.checked)}
-              />
-              Block the wrapped action if protection fails
-            </label>
-          )}
-          <p className="text-xs opacity-60">
-            This applies to explicit SDK hooks. Shell commands are not
-            automatically intercepted.
-          </p>
-        </div>
-      )}
       {settings.lastPolicyError && (
         <p role="alert" className="text-sm text-amber-400">
-          Last scheduled protection failed or was skipped. Check the source state and policy
-          limits.
+          The last scheduled recovery point wasn't created. Check that the
+          sandbox is running.
         </p>
       )}
-      <Button variant="outline" disabled={save.isPending} onClick={submit}>
+      <Button variant="outline" disabled={save.isPending || !canEdit} onClick={submit}>
         Save policy
       </Button>
     </section>
