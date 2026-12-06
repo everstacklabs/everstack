@@ -16,6 +16,7 @@ type alertOrgs struct {
 	mu    sync.Mutex
 	calls map[string]int
 	fail  bool
+	tier  string
 }
 
 func (r *alertOrgs) PlanTier(context.Context, string) (string, bool) { return "free", true }
@@ -25,6 +26,9 @@ func (r *alertOrgs) ResolveOrgScope(_ context.Context, tenant string) (enterpris
 	r.mu.Unlock()
 	if r.fail {
 		return enterprise.OrgScope{}, errors.New("offline")
+	}
+	if r.tier != "" {
+		return enterprise.OrgScope{Tier: r.tier}, nil
 	}
 	return enterprise.OrgScope{Tier: tenant, Exempt: tenant == "exempt"}, nil
 }

@@ -376,8 +376,8 @@ const insertAlertEvent = `
 		INSERT INTO alert_events (
 			id, tenant_id, alert_rule_id, status, metric_value, threshold,
 			fired_at, last_notified_at, notification_count, resolved_at, subject,
-			delivery_attempts
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
+			delivery_attempts, pagerduty_triggered_targets
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, '{}')`
 
 func alertEventArgs(event *AlertEventRecord) []interface{} {
 	return []interface{}{

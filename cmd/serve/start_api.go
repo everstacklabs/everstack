@@ -3417,6 +3417,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		)
 		tenantAlerts := alertpkg.GateFromCheck(alertsGate.CheckWithPlan)
 		alertEvaluator.SetGate(tenantAlerts)
+		go alertpkg.DeliverIncidentTransitions(ctx, alertStore, alertNotifier)
 		go func() {
 			if err := alertEvaluator.Start(ctx); err != nil {
 				logger.WithError(err).Error("alerts: failed to start evaluator")
