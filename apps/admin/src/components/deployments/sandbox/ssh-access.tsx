@@ -12,16 +12,20 @@ import {
 import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
+import { usePermissions } from '@/hooks/auth/use-permissions'
 import { isSandboxRunning } from './lifecycle'
-import { useSandboxContext } from './sandbox-context'
+import { useActiveInstance } from './sandbox-context'
+import { ConsoleConfirm } from './console-panel'
 
 const { Button, Input, Label } = ui
 
 /** The Settings section: SSH access for the sandbox this page is about. */
 export function SSHAccessSection() {
-  const { activeSandboxId, instances } = useSandboxContext()
-  const instance = instances.find((item) => item.id === activeSandboxId)
-  if (!instance) return null
+  const { instance, loading } = useActiveInstance()
+  if (!instance) {
+    if (loading) return null
+    return <p className={`p-4 ${QUIET}`}>Sandbox not found.</p>
+  }
   return (
     <div className="max-w-3xl p-4">
       <SSHAccessPanel sandboxId={instance.id} enabled={isSandboxRunning(instance)} />
@@ -44,6 +48,8 @@ export function SSHAccessPanel({
   )
   const createToken = useCreateSandboxSSHToken()
   const revokeToken = useRevokeSandboxSSHToken()
+  const canEdit = usePermissions().can('resource:edit')
+  const [revoking, setRevoking] = useState<string>()
   const [expiresInMinutes, setExpiresInMinutes] = useState(60)
   const [createdCommand, setCreatedCommand] = useState('')
   const [createdToken, setCreatedToken] = useState('')
@@ -155,8 +161,7 @@ export function SSHAccessPanel({
           />
         ) : (
           <p className={QUIET}>
-            {sshInfo.disabledReason ||
-              'Add an SSH key to connect with it.'}
+            {sshDisabledMessage(sshInfo.disabledReason, 'Add an SSH key to your account to connect with it.')}
           </p>
         )}
       </section>
@@ -195,15 +200,15 @@ export function SSHAccessPanel({
             <Button
               variant="outline"
               onClick={handleCreateToken}
-              disabled={createToken.isPending}
+              disabled={createToken.isPending || !canEdit}
+              title={canEdit ? undefined : 'Your role can view SSH access but not create tokens.'}
             >
               {createToken.isPending ? 'Creating…' : 'Create token'}
             </Button>
           </div>
         ) : (
           <p className={QUIET}>
-            {sshInfo.disabledReason ||
-              'Temporary tokens are unavailable for this sandbox.'}
+            {sshDisabledMessage(sshInfo.disabledReason, 'Temporary tokens are unavailable for this sandbox.')}
           </p>
         )}
 
@@ -262,32 +267,48 @@ export function SSHAccessPanel({
                       : ''}
                   </div>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={revokeToken.isPending}
-                  className="text-danger"
-                  onClick={() =>
-                    revokeToken.mutate(
-                      { sandboxId, tokenId: token.id },
-                      {
-                        onSuccess: () => {
-                          if (createdTokenId === token.id) clearCreated()
-                          toast.success('SSH token revoked')
-                        },
-                        onError: (err) =>
-                          toast.error(`Failed to revoke token: ${err.message}`),
-                      },
-                    )
-                  }
-                >
-                  Revoke
-                </Button>
+                {canEdit && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={revokeToken.isPending}
+                    className="text-danger"
+                    onClick={() => setRevoking(token.id)}
+                  >
+                    Revoke
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
         )}
       </section>
+      <ConsoleConfirm
+        open={!!revoking}
+        title="Revoke this token?"
+        description="It stops working right away, and its command can't be used to connect again."
+        confirmLabel="Revoke token"
+        pending={revokeToken.isPending}
+        onCancel={() => setRevoking(undefined)}
+        onConfirm={() => {
+          const tokenId = revoking
+          if (!tokenId) return
+          revokeToken.mutate(
+            { sandboxId, tokenId },
+            {
+              onSuccess: () => {
+                if (createdTokenId === tokenId) clearCreated()
+                setRevoking(undefined)
+                toast.success('SSH token revoked')
+              },
+              onError: (err) => {
+                setRevoking(undefined)
+                toast.error(`Failed to revoke token: ${err.message}`)
+              },
+            },
+          )
+        }}
+      />
     </div>
   )
 }
@@ -336,6 +357,19 @@ function CopyField({
       </Button>
     </div>
   )
+}
+
+/**
+ * The sentence for why SSH is off. The gateway's reasons are written for
+ * operators; known ones get a plain sentence and anything else the fallback.
+ */
+export function sshDisabledMessage(reason: string | undefined, fallback: string): string {
+  const normalized = reason?.toLowerCase() ?? ''
+  if (normalized.includes('proxy is not configured')) return "SSH isn't available on this deployment."
+  if (normalized.includes('not running')) return 'SSH unlocks when the sandbox is running.'
+  if (normalized.includes('no ssh key')) return 'Add an SSH key to your account to connect with it.'
+  if (normalized.includes('ssh access has not been granted')) return "Your SSH key doesn't have access to this sandbox yet. Use a temporary token instead."
+  return fallback
 }
 
 function isKeyBasedOnlySSHBlock(reason?: string): boolean {

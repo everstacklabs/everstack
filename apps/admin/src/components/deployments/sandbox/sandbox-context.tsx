@@ -32,6 +32,16 @@ export function useSandboxContext(): SandboxContextValue {
     return ctx
 }
 
+// useActiveInstance: the sandbox this provider is scoped to, plus whether it
+// is still loading. The list can land first without this sandbox while its
+// own read is on the way, so "not found" waits for both.
+export function useActiveInstance(): { instance: SandboxInstance | undefined; loading: boolean } {
+    const { instances, activeSandboxId, isLoading } = useSandboxContext()
+    const instance = instances.find((i) => i.id === activeSandboxId)
+    const detail = useSandboxInstance(activeSandboxId)
+    return { instance, loading: !instance && (isLoading || detail.isLoading) }
+}
+
 // ─── Provider ────────────────────────────────────────────────────────
 
 interface SandboxProviderProps {
