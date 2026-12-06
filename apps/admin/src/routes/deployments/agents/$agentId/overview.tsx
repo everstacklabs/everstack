@@ -1,5 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { SkelRows } from '@everstack/ui/rows'
+import { formatRelativeTime, formatTimestamp } from '@everstack/utils/functions/datetime'
 import { useAgent } from '@/hooks/deployments/use-agents'
+import { useSession } from '@/hooks/auth/use-auth'
 import {
   AgentLifecycleMode,
   AgentLifecycleStatus,
@@ -7,131 +11,30 @@ import {
   TaskPermissionMode,
   type AgentDefinition,
 } from '@/server/agents'
-import { LIFECYCLE_STATUS_META } from '@/components/deployments/agents/lifecycle-status-badge'
-import { Loader } from '@everstack/ui/components'
 import { getSandboxInstance } from '@/server/sandbox'
-import { useSession } from '@/hooks/auth/use-auth'
-import { formatTimestamp } from '@everstack/utils/functions/index'
-import type { ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import {
-  CheckCircle2,
-  Bot,
-  BrainCircuit,
-  Clock3,
-  FileText,
-  Gauge,
-  Hammer,
-  LoaderCircle,
-  MessageSquareText,
-  Network,
-  Server,
-  Sparkles,
-  XCircle,
-} from 'lucide-react'
+import { agentState } from '@/components/deployments/agents/agent-list'
 import { TOOL_CATALOG, WORKFLOW_RUNTIME_TOOLS } from '@/components/deployments/agents/tool-catalog'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import { SettingsGroup, SettingsNote, SettingsRow } from '@/components/deployments/sandbox/settings-rows'
+import { replayMask } from '@/lib/replay-privacy'
 
 export const Route = createFileRoute('/deployments/agents/$agentId/overview')({
   component: OverviewRoute,
 })
 
-function ConfigField({
-  label,
-  value,
-  mono,
-}: {
-  label: string
-  value: string
-  mono?: boolean
-}) {
-  return (
-    <div className="flex items-start justify-between gap-3 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2.5">
-      <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
-        {label}
-      </div>
-      <div
-        className={`text-sm text-right text-brand-main-100 ${mono ? 'font-mono' : ''}`}
-      >
-        {value}
-      </div>
-    </div>
-  )
-}
-
-function StatCard({
-  label,
-  value,
-  mono,
-}: {
-  label: string
-  value: string
-  mono?: boolean
-}) {
-  return (
-    <div className="rounded border border-brand-main-600 bg-brand-main-900/50 px-4 py-3">
-      <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
-        {label}
-      </div>
-      <div
-        className={`mt-2 text-sm text-white light:text-brand-main-50 ${mono ? 'font-mono' : 'font-medium'}`}
-      >
-        {value}
-      </div>
-    </div>
-  )
-}
-
-function SectionCard({
-  title,
-  description,
-  icon: Icon,
-  children,
-}: {
-  title: string
-  description: string
-  icon: typeof Bot
-  children: ReactNode
-}) {
-  return (
-    <section className="rounded border border-brand-main-600 bg-brand-main-900/50 p-4">
-      <div className="mb-4 flex items-start gap-3">
-        <div className="rounded border border-brand-secondary-500/30 bg-brand-secondary-600/15 p-2 text-brand-secondary-300">
-          <Icon className="h-4 w-4" />
-        </div>
-        <div>
-          <div className="text-sm font-medium text-white light:text-brand-main-50">{title}</div>
-          <div className="text-xs text-white/50 light:text-black/50">{description}</div>
-        </div>
-      </div>
-      {children}
-    </section>
-  )
-}
-
-function StatusPill({
-  className,
-  children,
-}: {
-  className: string
-  children: ReactNode
-}) {
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium ${className}`}
-    >
-      {children}
-    </span>
-  )
-}
-
-function modeLabel(mode: number | undefined) {
-  return mode === AgentMode.SUBAGENT ? 'Subagent' : 'Primary'
-}
+// The overview is one page of rows, the same grid as Sandbox settings: what
+// the agent is, its limits, its prompt, how a persistent one came online and
+// the tools a run gets. Editing lives behind Edit in the tab row.
 
 function permissionLabel(mode: number | undefined) {
   if (mode === TaskPermissionMode.ALWAYS) return 'Always allow'
   if (mode === TaskPermissionMode.DENY) return 'Always deny'
   return 'Ask first'
+}
+
+/** A limit of 0 is not enforced by the runtime, so say that rather than "0". */
+function limitLabel(value: number | undefined) {
+  return value && value > 0 ? value.toLocaleString() : 'Not set'
 }
 
 const SANDBOX_RUNTIME_TOOLS = [
@@ -239,30 +142,17 @@ function toolLabel(toolName: string) {
 
 type StepState = 'complete' | 'current' | 'pending' | 'failed'
 
-
-function stepCardClass(state: StepState) {
-  if (state === 'complete') {
-    return 'border-success-border bg-success-surface'
-  }
-  if (state === 'current') {
-    return 'border-brand-secondary-500/30 bg-brand-secondary-600/10'
-  }
-  if (state === 'failed') {
-    return 'border-danger-border bg-danger-surface'
-  }
-  return 'border-brand-main-600 bg-brand-main-900/40'
+const STEP_WORD: Record<StepState, { label: string; tone: 'ok' | 'warn' | 'bad' | 'idle'; busy?: boolean }> = {
+  complete: { label: 'Done', tone: 'ok' },
+  current: { label: 'In progress', tone: 'warn', busy: true },
+  pending: { label: 'Waiting', tone: 'idle' },
+  failed: { label: 'Failed', tone: 'bad' },
 }
 
-function getProvisionStepState(
+function getProvisionSteps(
   agent: AgentDefinition,
   sandboxStatus?: string,
-): Array<{
-  key: string
-  title: string
-  description: string
-  state: StepState
-  icon: typeof Bot
-}> {
+): Array<{ key: string; title: string; description: string; state: StepState }> {
   const lifecycle = agent.lifecycleStatus
   const normalizedSandboxStatus = sandboxStatus?.toLowerCase()
   const terminalFailure =
@@ -288,15 +178,14 @@ function getProvisionStepState(
       title: 'Agent created',
       description: 'Definition saved and persistent runtime requested.',
       state: 'complete',
-      icon: Bot,
     },
     {
       key: 'sandbox',
-      title: 'Sandbox provisioned',
+      title: 'Sandbox',
       description: sandboxReady
         ? 'Persistent sandbox is present and reachable.'
         : sandboxProvisioning
-          ? 'Creating the long-running sandbox environment.'
+          ? 'Creating the long-running sandbox.'
           : 'Waiting for the runtime environment to be created.',
       state: terminalFailure
         ? 'failed'
@@ -305,16 +194,15 @@ function getProvisionStepState(
           : sandboxProvisioning
             ? 'current'
             : 'pending',
-      icon: Server,
     },
     {
       key: 'networking',
-      title: 'Networking ready',
+      title: 'Networking',
       description: sandboxReady
         ? lifecycle === AgentLifecycleStatus.PROVISIONING
           ? 'Applying ingress and egress rules before activation.'
           : 'Ingress and egress policies are applied.'
-        : 'Networking is configured after the sandbox comes up.',
+        : 'Configured after the sandbox comes up.',
       state: terminalFailure
         ? 'failed'
         : sandboxReady
@@ -322,7 +210,6 @@ function getProvisionStepState(
             ? 'current'
             : 'complete'
           : 'pending',
-      icon: Network,
     },
   ]
 }
@@ -365,7 +252,7 @@ function groupToolsByCategory(toolNames: string[]) {
 
 function OverviewRoute() {
   const { agentId } = Route.useParams()
-  const { data: agent } = useAgent(agentId)
+  const { data: agent, isLoading, error } = useAgent(agentId)
   const { data: session } = useSession()
   const orgId = session?.user?.organizations?.[0]?.id ?? ''
   const sandboxId = agent?.sandboxId ?? ''
@@ -388,25 +275,118 @@ function OverviewRoute() {
   })
 
   if (!agent) {
-    return (
-      <div className="flex-1 flex items-center justify-center h-full">
-        <Loader loaderText="Loading overview..." />
-      </div>
-    )
+    if (!isLoading && error) {
+      return <p role="alert" className="p-4 text-[13px] text-danger">Could not load this agent. {error.message}</p>
+    }
+    return <SkelRows count={8} label="Loading overview" lines={1} meta flush className="es-rule-b" />
   }
 
   const isPersistent = agent.lifecycleMode === AgentLifecycleMode.PERSISTENT
-  const lifecycleLabel = isPersistent
-    ? (LIFECYCLE_STATUS_META[agent.lifecycleStatus]?.label ?? 'Created')
-    : 'Ephemeral'
-  const promptLineCount = agent.systemPrompt
-    ? agent.systemPrompt.split('\n').filter(Boolean).length
-    : 0
+  const state = agentState(agent)
   const runtimeTools = getPredictedRuntimeTools(agent)
   const runtimeToolGroups = groupToolsByCategory(runtimeTools)
   const configuredTools = agent.tools ?? []
-  const provisionSteps = isPersistent
-    ? getProvisionStepState(agent, sandboxInstance?.status)
-    : []
+  const provisionSteps = isPersistent ? getProvisionSteps(agent, sandboxInstance?.status) : []
+  const promptLines = agent.systemPrompt ? agent.systemPrompt.split('\n').filter(Boolean).length : 0
 
+  return (
+    <div className="h-full overflow-y-auto pb-8">
+      <SettingsGroup id="agent" title="Agent" hint={agent.description ? <span {...replayMask}>{agent.description}</span> : undefined}>
+        <SettingsRow
+          label="State"
+          note={isPersistent ? 'Persistent: keeps its sandbox between runs' : 'On demand: starts for each run'}
+        >
+          <StateWord tone={state.tone} busy={state.busy}>{state.label}</StateWord>
+        </SettingsRow>
+        <SettingsRow label="Role" note={agent.mode === AgentMode.SUBAGENT ? 'Called by other agents' : undefined}>
+          {agent.mode === AgentMode.SUBAGENT ? 'Subagent' : 'Primary'}
+          {agent.hidden && <span className="ml-2 text-brand-main-400">Hidden</span>}
+        </SettingsRow>
+        <SettingsRow label="Model">
+          <span className="break-all font-mono">{agent.model || 'Not set'}</span>
+        </SettingsRow>
+        {agent.mentionAlias && (
+          <SettingsRow label="Mention">
+            <span className="font-mono" {...replayMask}>@{agent.mentionAlias}</span>
+          </SettingsRow>
+        )}
+        <SettingsRow label="Created" note={agent.updatedAt ? `Changed ${formatRelativeTime(agent.updatedAt)}` : undefined}>
+          {agent.createdAt ? formatTimestamp(agent.createdAt) : 'Unknown'}
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup id="limits" title="Limits" hint="How far one run can go.">
+        <SettingsRow label="Max turns">{limitLabel(agent.maxTurns)}</SettingsRow>
+        <SettingsRow label="Tool calls per turn">{limitLabel(agent.maxToolCallsPerTurn)}</SettingsRow>
+        <SettingsRow label="Max steps">{limitLabel(agent.maxSteps)}</SettingsRow>
+        <SettingsRow label="Task permission">{permissionLabel(agent.taskPermissionMode)}</SettingsRow>
+        <SettingsRow label="Working directory">
+          {agent.workingDirectory ? (
+            <span className="break-all font-mono" {...replayMask}>{agent.workingDirectory}</span>
+          ) : (
+            'Default'
+          )}
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup
+        id="prompt"
+        title="System prompt"
+        hint={agent.systemPrompt ? `${promptLines.toLocaleString()} ${promptLines === 1 ? 'line' : 'lines'}` : undefined}
+      >
+        {agent.systemPrompt ? (
+          <div className="border-b border-[var(--es-edge)] px-4 py-3">
+            <pre
+              className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words font-sans text-[13px] leading-6 text-brand-main-100"
+              {...replayMask}
+            >
+              {agent.systemPrompt}
+            </pre>
+          </div>
+        ) : (
+          <SettingsNote>No system prompt. The agent runs on the model's defaults and the context each run passes in.</SettingsNote>
+        )}
+      </SettingsGroup>
+
+      {isPersistent && (
+        <SettingsGroup id="provisioning" title="Provisioning" hint="A persistent agent comes online in three steps.">
+          {provisionSteps.map((step) => {
+            const word = STEP_WORD[step.state]
+            return (
+              <SettingsRow key={step.key} label={step.title} note={step.description}>
+                <StateWord tone={word.tone} busy={word.busy}>{word.label}</StateWord>
+              </SettingsRow>
+            )
+          })}
+        </SettingsGroup>
+      )}
+
+      <SettingsGroup
+        id="tools"
+        title="Tools"
+        hint={
+          runtimeTools.length > 0
+            ? `${runtimeTools.length.toLocaleString()} predicted for a normal run, from this agent's settings. Web search, memory and messaging can join a live session when they are enabled.`
+            : undefined
+        }
+      >
+        {runtimeToolGroups.length === 0 ? (
+          <SettingsNote>No tools. This agent has no tools saved and none follow from its settings.</SettingsNote>
+        ) : (
+          runtimeToolGroups.map((group) => (
+            <SettingsRow key={group.label} label={group.label} wide>
+              <span className="text-brand-main-100">{group.tools.map(toolLabel).join(', ')}</span>
+            </SettingsRow>
+          ))
+        )}
+        <SettingsRow label="Saved on the agent" wide>
+          {configuredTools.length > 0 ? (
+            <span className="break-words font-mono text-brand-main-100">{configuredTools.join(', ')}</span>
+          ) : (
+            <span className="text-brand-main-400">None. The list above is inferred.</span>
+          )}
+        </SettingsRow>
+      </SettingsGroup>
+    </div>
+  )
 }
