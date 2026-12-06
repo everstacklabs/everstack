@@ -20,7 +20,7 @@ var (
 	ErrEmailRecipientLimit   = errors.New("Starter alerts can email one address. Upgrade to Build to email more people.")
 	ErrEmailTargetLimit      = errors.New("Starter includes one email target. Upgrade to Build for more targets.")
 	ErrTooManyRecipients     = errors.New("An email target can have at most 10 addresses.")
-	ErrTestEmailLimit        = errors.New("Too many test emails today. Try again tomorrow.")
+	ErrTestEmailLimit        = errors.New("You can send 5 test emails a day. Try again later.")
 	errDailyEmailLimit       = errors.New("daily email limit reached")
 	errEmailAlreadyRefused   = errors.New("email delivery previously refused by the daily limit")
 	errEmailQuotaUnavailable = errors.New("email delivery limit unavailable")

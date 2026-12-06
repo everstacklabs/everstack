@@ -30,7 +30,8 @@ func (n *NotificationRouter) sendIncidentTrigger(ctx context.Context, target *No
 	if target.TargetType != "pagerduty" || !ok || idErr != nil {
 		return n.sendNative(ctx, target, message, severity, "trigger", incident)
 	}
-	return database.RunWithTenant(ctx, s.db, target.TenantID, func(tx *sqlx.Tx) error {
+	var sendErr error
+	err := database.RunWithTenant(ctx, s.db, target.TenantID, func(tx *sqlx.Tx) error {
 		var status string
 		err := tx.GetContext(ctx, &status, "SELECT status FROM alert_events WHERE id=$1 AND tenant_id=$2 FOR UPDATE", eventID, target.TenantID)
 		if err != nil {
@@ -39,15 +40,22 @@ func (n *NotificationRouter) sendIncidentTrigger(ctx context.Context, target *No
 		if status != "firing" {
 			return errIncidentClosed
 		}
-		if err := n.sendNative(ctx, target, message, severity, "trigger", incident); err != nil {
-			return err
-		}
+		sendErr = n.sendNative(ctx, target, message, severity, "trigger", incident)
+		// Record the attempt even when the send fails: PagerDuty may have
+		// accepted a trigger whose response timed out. A receipt queues the
+		// resolve later, and PagerDuty ignores a resolve for an unknown dedup
+		// key, so an extra receipt is harmless while a missing one leaves the
+		// incident open.
 		_, err = tx.ExecContext(ctx, `
 			UPDATE alert_events SET pagerduty_triggered_targets = array_append(pagerduty_triggered_targets, $3::uuid)
 			WHERE id = $1 AND tenant_id = $2 AND NOT ($3::uuid = ANY(pagerduty_triggered_targets))`,
 			eventID, target.TenantID, target.ID)
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	return sendErr
 }
 
 // Each claim grants one replica a lease longer than the bounded HTTP send.
