@@ -3575,9 +3575,10 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
 
 	m.TouchActivity(sessionID, "shell_open")
-	if shellSessionID == "" {
-		m.primeCodingAgent(ctx, inst)
-	}
+	// Every open, not only id-less ones: the console mints its own tab id,
+	// so even the very first shell arrives with one. The guest launches
+	// the agent once per sandbox whatever this writes.
+	m.primeCodingAgent(ctx, inst)
 	sess, err := m.openShell(ctx, inst.ID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
@@ -3604,9 +3605,7 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
 	m.TouchActivityBySandboxID(sandboxID, "ssh_shell_open")
-	if shellSessionID == "" {
-		m.primeCodingAgent(ctx, inst)
-	}
+	m.primeCodingAgent(ctx, inst)
 	sess, err := m.openShell(ctx, sandboxID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err

@@ -497,6 +497,10 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	}
 	if body.CodingAgent != "" {
 		agent := sandbox.GetCodingAgent(body.CodingAgent)
+		if agent == nil && !sandbox.CodingAgentsEnabled() {
+			writeJSONError(w, http.StatusBadRequest, errCodingAgentsUnavailable.Error())
+			return
+		}
 		if agent == nil {
 			writeJSONError(w, http.StatusBadRequest, errUnknownCodingAgent(body.CodingAgent).Error())
 			return
@@ -643,6 +647,10 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	}
 	if body.CodingAgent != "" {
 		agent := sandbox.GetCodingAgent(body.CodingAgent)
+		if agent == nil && !sandbox.CodingAgentsEnabled() {
+			writeJSONError(w, http.StatusBadRequest, errCodingAgentsUnavailable.Error())
+			return
+		}
 		if agent == nil {
 			writeJSONError(w, http.StatusBadRequest, errUnknownCodingAgent(body.CodingAgent).Error())
 			return

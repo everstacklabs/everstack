@@ -11,6 +11,7 @@ import (
 )
 
 func TestCreateSandboxRejectsUnknownCodingAgent(t *testing.T) {
+	t.Setenv(sandbox.CodingAgentsEnvVar, "1")
 	s := &Server{sandboxMgr: &sandbox.SandboxManager{}}
 	_, err := s.CreateSandbox(verifiedTenantCtx("tenant-a"), connect.NewRequest(&agentspb.CreateSandboxRequest{
 		Name:        "agent-box",
@@ -22,6 +23,7 @@ func TestCreateSandboxRejectsUnknownCodingAgent(t *testing.T) {
 }
 
 func TestCreateSandboxAcceptsKnownCodingAgent(t *testing.T) {
+	t.Setenv(sandbox.CodingAgentsEnvVar, "1")
 	s := &Server{sandboxMgr: &sandbox.SandboxManager{}}
 	_, err := s.CreateSandbox(verifiedTenantCtx("tenant-a"), connect.NewRequest(&agentspb.CreateSandboxRequest{
 		Name:        "agent-box",
@@ -35,6 +37,7 @@ func TestCreateSandboxAcceptsKnownCodingAgent(t *testing.T) {
 }
 
 func TestListSandboxTemplatesIncludesCodingAgents(t *testing.T) {
+	t.Setenv(sandbox.CodingAgentsEnvVar, "1")
 	s := &Server{}
 	resp, err := s.ListSandboxTemplates(context.Background(), connect.NewRequest(&agentspb.ListSandboxTemplatesRequest{}))
 	if err != nil {
@@ -46,5 +49,24 @@ func TestListSandboxTemplatesIncludesCodingAgents(t *testing.T) {
 	}
 	if agents[0].GetId() != "claude" || agents[0].GetCommand() != "claude" || agents[0].GetLoginHint() == "" {
 		t.Fatalf("first agent = %+v", agents[0])
+	}
+}
+
+func TestCodingAgentsHiddenAndRefusedWhenOff(t *testing.T) {
+	t.Setenv(sandbox.CodingAgentsEnvVar, "")
+	s := &Server{sandboxMgr: &sandbox.SandboxManager{}}
+	resp, err := s.ListSandboxTemplates(context.Background(), connect.NewRequest(&agentspb.ListSandboxTemplatesRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Msg.GetCodingAgents()) != 0 {
+		t.Fatalf("listed %d coding agents while off", len(resp.Msg.GetCodingAgents()))
+	}
+	_, err = s.CreateSandbox(verifiedTenantCtx("tenant-a"), connect.NewRequest(&agentspb.CreateSandboxRequest{
+		Name:        "agent-box",
+		CodingAgent: "claude",
+	}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("CreateSandbox error = %v, want FailedPrecondition while off", err)
 	}
 }

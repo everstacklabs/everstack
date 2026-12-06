@@ -161,14 +161,35 @@ var codingAgentIndex = func() map[string]*CodingAgent {
 	return idx
 }()
 
-// GetCodingAgent returns the catalog entry for id, or nil when unknown.
-// Lookup is case-insensitive and ignores surrounding whitespace.
+// GetCodingAgent returns the catalog entry for id, or nil when unknown or
+// when CodingAgentsEnabled is false. Lookup is case-insensitive and
+// ignores surrounding whitespace.
 func GetCodingAgent(id string) *CodingAgent {
+	if !CodingAgentsEnabled() {
+		return nil
+	}
 	return codingAgentIndex[strings.ToLower(strings.TrimSpace(id))]
 }
 
-// ListCodingAgents returns a copy of the catalog in display order.
+// CodingAgentsEnvVar turns the coding-agent catalog on for this gateway.
+// It defaults off because the CLIs exist only in sandbox images that
+// install them: the Firecracker rootfs from the build that added them
+// (services/sandbox-rootfs/Dockerfile), and not yet the Docker images.
+// Turn it on in the same change that pins such a rootfs, so the create
+// flow never offers an agent the sandbox does not have.
+const CodingAgentsEnvVar = "EVS_SANDBOX_CODING_AGENTS"
+
+// CodingAgentsEnabled reports whether this gateway offers coding agents.
+func CodingAgentsEnabled() bool {
+	return envBool(CodingAgentsEnvVar, false)
+}
+
+// ListCodingAgents returns a copy of the catalog in display order, or
+// nothing when CodingAgentsEnabled is false.
 func ListCodingAgents() []CodingAgent {
+	if !CodingAgentsEnabled() {
+		return []CodingAgent{}
+	}
 	out := make([]CodingAgent, len(CodingAgentCatalog))
 	copy(out, CodingAgentCatalog)
 	return out

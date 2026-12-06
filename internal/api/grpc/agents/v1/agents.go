@@ -5991,6 +5991,11 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		"work_dir":        inst.Config.WorkDir,
 		"workDir":         inst.Config.WorkDir,
 	}
+	if inst.Config.CodingAgent != "" {
+		// Lets "start another like this" carry the picked agent over.
+		configMap["coding_agent"] = inst.Config.CodingAgent
+		configMap["codingAgent"] = inst.Config.CodingAgent
+	}
 	if cfg, err := structpb.NewStruct(configMap); err == nil {
 		pi.Config = cfg
 	}

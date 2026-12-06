@@ -122,6 +122,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		agent := sandbox.GetCodingAgent(id)
 		if agent == nil {
 			err := connect.NewError(connect.CodeInvalidArgument, errUnknownCodingAgent(id))
+			if !sandbox.CodingAgentsEnabled() {
+				err = connect.NewError(connect.CodeFailedPrecondition, errCodingAgentsUnavailable)
+			}
 			telemetry.RecordError(span, err)
 			return nil, err
 		}
@@ -921,6 +924,8 @@ var (
 func errUnknownTemplate(id string) error {
 	return fmt.Errorf("unknown template: %s", id)
 }
+
+var errCodingAgentsUnavailable = errors.New("coding agents are not available on this gateway")
 
 func errUnknownCodingAgent(id string) error {
 	return fmt.Errorf("unknown coding agent: %s", id)
