@@ -105,7 +105,7 @@ describe('matchesSandboxLogFilter', () => {
     const event: MatchableBlock = {
         streams: ['system'], source: 'lifecycle', command: null, exitCode: null, session: null, level: 'info', lines: ['sandbox created'],
     }
-    const match = (b: MatchableBlock, q: string) => matchesSandboxLogFilter(b, parseSandboxLogQuery(q).ok ? (parseSandboxLogQuery(q) as { filter: never }).filter : [])
+    const match = (b: MatchableBlock, q: string) => matchesSandboxLogFilter(b, ok(q))
 
     it('matches the way the gateway does', () => {
         expect(match(block, '@exit_code>0')).toBe(true)
