@@ -16,7 +16,15 @@ import (
 
 type logRetentionMonitor struct {
 	enterprise.LicenseMonitor
-	state enterprise.LicenseState
+	state    enterprise.LicenseState
+	unloaded bool
+}
+
+func (m logRetentionMonitor) GetLicenseState() *enterprise.LicenseState {
+	if m.unloaded {
+		return nil
+	}
+	return &m.state
 }
 
 func TestSandboxLogRetention(t *testing.T) {
@@ -27,6 +35,10 @@ func TestSandboxLogRetention(t *testing.T) {
 		want    int
 	}{
 		{name: "community", want: 1},
+		{name: "community no-op monitor", monitor: enterprise.LicenseMonitorFromContext(context.Background()), want: 1},
+		{name: "explicitly unlicensed", monitor: logRetentionMonitor{state: enterprise.LicenseState{Status: "unlicensed"}}, want: 1},
+		{name: "license not loaded", monitor: logRetentionMonitor{unloaded: true}},
+		{name: "spend limits loaded before license", monitor: logRetentionMonitor{}},
 		{name: "older Build license", monitor: logRetentionMonitor{state: enterprise.LicenseState{Active: true, Tier: "basic"}}, want: 30},
 		{
 			name: "limit delivered by the license monitor",
@@ -45,7 +57,7 @@ func TestSandboxLogRetention(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			days, known := sandboxLogRetention(false, nil, tc.monitor, tc.config)(context.Background(), "sandbox-owner")
-			if !known || days != tc.want {
+			if known != (tc.want > 0) || days != tc.want {
 				t.Fatalf("got days=%d known=%v, want %d days", days, known, tc.want)
 			}
 		})

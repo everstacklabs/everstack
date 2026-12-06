@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func newTestRecorder(t *testing.T, w Writer, opts Options) *Recorder {
@@ -269,5 +271,60 @@ func TestRecorderByteCapIncludesInFlightBatch(t *testing.T) {
 	}
 	if s := r.Stats(); s.BlocksDropped != 1 || s.RowsDropped != 1 {
 		t.Fatalf("recorder stats = %+v, want one block and row dropped while first row is in flight", s)
+	}
+}
+
+func TestRecorderStatsExport(t *testing.T) {
+	rec := newTestRecorder(t, &failingWriter{}, Options{SandboxBytesPerMinute: 1})
+	rec.DropBlock()
+	rec.RecordExec(ExecBlock{TenantID: "tenant", SandboxID: "sandbox", Stdout: "over budget"})
+	rec.Close()
+
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(rec.MetricsCollector())
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats := rec.Stats()
+	want := map[string]int64{
+		"everstack_sandbox_log_history_blocks_dropped_total": stats.BlocksDropped,
+		"everstack_sandbox_log_history_rows_dropped_total":   stats.RowsDropped,
+		"everstack_sandbox_log_history_budget_hits_total":    stats.BudgetHits,
+		"everstack_sandbox_log_history_flush_errors_total":   stats.FlushErrors,
+	}
+	for _, family := range families {
+		name := family.GetName()
+		if value, ok := want[name]; ok {
+			if value == 0 || family.Metric[0].GetCounter().GetValue() != float64(value) {
+				t.Errorf("%s did not export the exercised counter: %v, stats value %d", name, family.Metric, value)
+			}
+			delete(want, name)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("metrics missing: %v", want)
+	}
+}
+
+func TestRecorderUnknownRetentionIsNotCached(t *testing.T) {
+	calls := 0
+	rec := newTestRecorder(t, &MemStore{}, Options{
+		DefaultRetentionDays: 400,
+		RetentionDays: func(context.Context, string) (int, bool) {
+			calls++
+			if calls == 1 {
+				return 0, false
+			}
+			return 30, true
+		},
+	})
+	for i, want := range []int{400, 30, 30} {
+		if got := rec.retentionDays("tenant"); got != want {
+			t.Errorf("lookup %d used %d days, want %d", i+1, got, want)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("resolver called %d times, want 2", calls)
 	}
 }

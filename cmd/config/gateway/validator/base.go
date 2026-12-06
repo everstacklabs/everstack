@@ -277,8 +277,11 @@ func SandboxLogHistoryConfigFromEnvironment() (SandboxLogHistoryConfig, error) {
 	var resolved struct {
 		Features FeaturesConfig `mapstructure:"features"`
 	}
-	err := v.Unmarshal(&resolved)
-	return resolved.Features.Sandbox.LogHistory, err
+	if err := v.Unmarshal(&resolved); err != nil {
+		return SandboxLogHistoryConfig{}, err
+	}
+	cfg := resolved.Features.Sandbox.LogHistory
+	return cfg, validateSandboxLogHistory(cfg)
 }
 
 // LoadDefaultConfigs loads all default configuration files as raw bytes

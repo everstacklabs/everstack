@@ -2341,12 +2341,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				logger.Warn("sandbox log history requires ClickHouse and retention policy storage")
 				agentsServer.SetSandboxLogHistory(nil, days)
 			} else if store := sandboxLogHistoryStore(ctx, evalClickHouseConn); store != nil {
-				recorder := loghistory.NewRecorder(store, loghistory.Options{
+				options := loghistory.Options{
 					Allowed: func(ctx context.Context, id string) bool {
 						return !retention.Enabled(contextkeys.WithTenantID(ctx, id))
 					},
 					RetentionDays: days,
-				})
+				}
+				if !managedGateway {
+					options.DefaultRetentionDays = validator.MaxSandboxLogRetentionDays
+				}
+				recorder := loghistory.NewRecorder(store, options)
+				registerSandboxLogHistoryMetrics(recorder)
 				sandboxMgr.SetLogHistoryRecorder(recorder)
 				agentsServer.SetSandboxLogHistory(store, days)
 				globalSandboxLogsShutdown = recorder.Shutdown
