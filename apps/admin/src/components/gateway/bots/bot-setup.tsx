@@ -13,7 +13,7 @@ export const inputClass = 'bg-brand-main-900 border-brand-main-600 text-white li
 export const selectTriggerClass =
     'w-full bg-brand-main-900/60 border-brand-main-600 text-white light:text-brand-main-50'
 export const selectContentClass = 'bg-brand-main-900 border-brand-main-600 text-white light:text-brand-main-50'
-export const mutedClass = 'text-white/45 light:text-black/45'
+export const mutedClass = 'text-brand-main-400'
 
 /** Renders `code` spans in catalog prose. */
 export function Prose({ text }: { text: string }) {
