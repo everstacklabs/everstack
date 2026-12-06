@@ -465,7 +465,7 @@ function StackSection({
           ) : (
             <Link
               to="/deployments/agents"
-              search={{ createTab: 'basics' } as never}
+              search={{ tab: 'agents', createTab: 'basics' } as never}
               className="-my-1 grid size-5 place-items-center rounded text-brand-main-400 hover:bg-[var(--es-hover)] hover:text-brand-main-50"
               onClick={onNavigate}
             >

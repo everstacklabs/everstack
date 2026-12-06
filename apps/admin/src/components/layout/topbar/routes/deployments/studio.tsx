@@ -1,22 +1,12 @@
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { Button } from '@everstack/ui/components'
-import { useNavigate } from '@tanstack/react-router'
 
+// The list draws its own controls (search, New workflow) in the tab row:
+// see routes/deployments/studio/index.tsx.
 export const DeploymentsStudioActions: ActionGroup[] = [
     {
         title: 'Studio',
         actions: [],
-    },
-    {
-        actions: [
-            {
-                type: 'custom',
-                key: 'create-workflow',
-                requiredPermission: 'resource:create',
-                label: 'Create Workflow',
-                component: CreateWorkflowButton,
-            },
-        ],
     },
 ]
 
@@ -39,18 +29,6 @@ export const DeploymentsStudioEditorActions: ActionGroup[] = [
         ],
     },
 ]
-
-function CreateWorkflowButton() {
-    const navigate = useNavigate()
-    return (
-        <Button
-            variant="default"
-            onClick={() => navigate({ to: '/deployments/studio/new' })}
-        >
-            Create workflow
-        </Button>
-    )
-}
 
 function StudioEditorTitle() {
     // We import the store lazily to avoid circular dependency issues

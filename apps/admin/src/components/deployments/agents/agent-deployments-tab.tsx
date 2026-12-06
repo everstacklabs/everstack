@@ -1,9 +1,13 @@
 import { useState } from 'react'
-import { Iconify, ui } from '@everstack/ui'
+import { ui } from '@everstack/ui'
+import { SkelRows } from '@everstack/ui/rows'
+import { formatRelativeTime, formatTimestamp } from '@everstack/utils/functions/datetime'
 import { useAgentDeployments } from '@/hooks/deployments/use-agent-deployments'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import { replayMask } from '@/lib/replay-privacy'
 import { DeployAgentDialog } from './deploy-agent-dialog'
 import { DeploymentDetailSheet } from './deployment-detail-sheet'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 
 const { Button } = ui
 
@@ -12,61 +16,64 @@ interface AgentDeploymentsTabProps {
     agentName: string
 }
 
+const DEPLOYMENT_STATE: Record<string, { label: string; tone: 'ok' | 'warn' | 'idle' }> = {
+    active: { label: 'Active', tone: 'ok' },
+    paused: { label: 'Paused', tone: 'warn' },
+    retired: { label: 'Retired', tone: 'idle' },
+}
+
 export function AgentDeploymentsTab({ agentId, agentName }: AgentDeploymentsTabProps) {
     const { data: deployments = [], isLoading } = useAgentDeployments(agentId)
     const [showDeploySheet, setShowDeploySheet] = useState(false)
     const [selectedDeploymentId, setSelectedDeploymentId] = useState<string | null>(null)
 
     return (
-        <div className="flex-1 flex flex-col h-full">
+        <div className="flex h-full flex-1 flex-col">
             {isLoading ? (
-                <div className="flex-1 flex items-center justify-center text-sm text-brand-main-200">Loading deployments...</div>
+                <SkelRows count={3} label="Loading deployments" lead="dot" lines={1} meta flush className="es-rule-b" />
             ) : deployments.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center">
-                    <div className="relative mb-6">
-                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                            <Iconify.Icon icon="heroicons:rocket-launch" className="size-8 text-brand-secondary-400" />
-                        </div>
-                    </div>
-                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No API deployments</h3>
-                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed mb-4">
-                        Deploy this agent as an API endpoint to allow external clients to invoke it with their own auth and rate limits.
-                    </p>
-                    <Button onClick={() => setShowDeploySheet(true)}>
-                        Create First Deployment
-                    </Button>
-                </div>
+                <ListEmpty
+                    icon="lucide:rocket"
+                    title="No API deployments"
+                    action={<Button onClick={() => setShowDeploySheet(true)}>Deploy as API</Button>}
+                >
+                    Deploy this agent as an API endpoint so outside clients can call it with their own auth and rate limits.
+                </ListEmpty>
             ) : (
                 <>
-                    <div className="flex items-center justify-between pb-3">
-                        <div className="text-sm text-brand-main-100">
-                            {deployments.length} deployment{deployments.length !== 1 ? 's' : ''}
-                        </div>
-                        <Button onClick={() => setShowDeploySheet(true)}>
-                            Deploy New Version
+                    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-[var(--es-edge)] px-4">
+                        <span className="text-[13px] font-medium text-brand-main-50">Deployments</span>
+                        <span className="text-[13px] tabular-nums text-brand-main-400">{deployments.length.toLocaleString()}</span>
+                        <span className="flex-1" />
+                        <Button size="sm" className="h-7" onClick={() => setShowDeploySheet(true)}>
+                            Deploy new version
                         </Button>
                     </div>
-                    <div className="space-y-2">
-                        {deployments.map((dep) => (
-                            <button
-                                key={dep.id}
-                                onClick={() => setSelectedDeploymentId(dep.id)}
-                                className="w-full text-left flex items-center justify-between rounded-md bg-brand-main-800/50 px-4 py-3 border border-brand-main-700/30 hover:border-brand-main-600/50 transition-colors"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <span className="text-sm font-medium text-brand-secondary-100">{dep.name}</span>
-                                    <span className="font-mono text-xs text-brand-main-200">v{dep.version}</span>
-                                    <StatusBadge status={dep.status} />
-                                </div>
-                                <div className="flex items-center gap-4 text-xs text-brand-main-300">
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                        {deployments.map((dep) => {
+                            const state = DEPLOYMENT_STATE[dep.status] ?? { label: dep.status, tone: 'idle' as const }
+                            return (
+                                <button
+                                    key={dep.id}
+                                    type="button"
+                                    onClick={() => setSelectedDeploymentId(dep.id)}
+                                    className="flex min-h-11 w-full items-center gap-4 border-b border-[var(--es-edge)] px-4 py-2 text-left transition-colors hover:bg-[var(--es-hover)]"
+                                >
+                                    <StateWord tone={state.tone} className="w-24 shrink-0 text-sm">{state.label}</StateWord>
+                                    <span className="min-w-0 truncate text-sm font-medium text-brand-main-50" {...replayMask}>{dep.name}</span>
+                                    <span className="shrink-0 font-mono text-xs text-brand-main-300">v{dep.version}</span>
+                                    <span className="flex-1" />
                                     {dep.rateLimitRpm > 0 && (
-                                        <span>{dep.rateLimitRpm} RPM</span>
+                                        <span className="shrink-0 text-xs tabular-nums text-brand-main-300 max-md:hidden">
+                                            {dep.rateLimitRpm.toLocaleString()} req/min
+                                        </span>
                                     )}
-                                    <span>{formatTimestamp(dep.createdAt)}</span>
-                                </div>
-                            </button>
-                        ))}
+                                    <span className="w-28 shrink-0 text-right text-xs text-brand-main-400" title={formatTimestamp(dep.createdAt)}>
+                                        {formatRelativeTime(dep.createdAt)}
+                                    </span>
+                                </button>
+                            )
+                        })}
                     </div>
                 </>
             )}
@@ -86,18 +93,5 @@ export function AgentDeploymentsTab({ agentId, agentName }: AgentDeploymentsTabP
                 />
             )}
         </div>
-    )
-}
-
-function StatusBadge({ status }: { status: string }) {
-    const styles: Record<string, string> = {
-        active: 'bg-success-surface-strong text-success',
-        paused: 'bg-warning-surface-strong text-warning',
-        retired: 'bg-gray-500/20 text-gray-400 light:text-gray-600',
-    }
-    return (
-        <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${styles[status] ?? styles.retired}`}>
-            {status}
-        </span>
     )
 }

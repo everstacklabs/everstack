@@ -1,4 +1,3 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAgent } from '@/hooks/deployments/use-agents'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'
@@ -21,20 +20,25 @@ import { SandboxCronDetailSheet } from './sandbox-cron-detail-sheet'
 import { TriggerDetailSheet } from './trigger-detail-sheet'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { ui } from '@everstack/ui'
-import { Loader, toast } from '@everstack/ui/components'
+import { toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import { replayMask } from '@/lib/replay-privacy'
 import { Iconify } from '@everstack/ui/icons'
-import { Loader2, Pause, Play, PlayCircle, Trash2 } from 'lucide-react'
 import type { AgentTrigger } from '@/server/agent-triggers'
 import type { SandboxCron } from '@/server/sandbox'
 
-const { Button, Checkbox, Tabs, TabsTrigger, Tooltip, TooltipProvider } = ui
+const { Checkbox } = ui
 
-const TAB_CLASS = 'relative flex items-center gap-1.5 transition-colors py-1 text-xs'
+type AutomationView = 'all' | 'triggers' | 'schedules' | 'runs'
 
 const TRIGGER_TYPE_ICONS: Record<string, string> = {
-  cron: 'heroicons:clock',
-  webhook: 'heroicons:globe-alt',
-  event: 'heroicons:bolt',
+  cron: 'lucide:clock',
+  webhook: 'lucide:globe',
+  event: 'lucide:zap',
 }
 
 const TRIGGER_TYPE_LABELS: Record<string, string> = {
@@ -43,10 +47,10 @@ const TRIGGER_TYPE_LABELS: Record<string, string> = {
   event: 'Event',
 }
 
-const CIRCUIT_STATE_COLORS: Record<string, string> = {
-  closed: 'bg-success-surface-strong text-success border border-success-border',
-  open: 'bg-danger-surface-strong text-danger border border-danger-border',
-  half_open: 'bg-warning-surface-strong text-warning border border-warning-border',
+// A trigger's circuit breaker, said only when it is not closed.
+const CIRCUIT_STATE: Record<string, { label: string; tone: 'warn' | 'bad' }> = {
+  open: { label: 'Circuit open', tone: 'bad' },
+  half_open: { label: 'Circuit half open', tone: 'warn' },
 }
 
 function formatDate(ts?: string | null): string {
@@ -148,9 +152,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
   )
 
   const [createOpen, setCreateOpen] = useState(false)
-  const [viewFilter, setViewFilter] = useState<
-    'all' | 'triggers' | 'schedules' | 'runs'
-  >('all')
+  const [viewFilter, setViewFilter] = useState<AutomationView>('all')
   const [search, setSearch] = useState('')
 
   // Auto-switch to Runs tab when failures are first detected
@@ -178,9 +180,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
   const counts = useMemo(
     () => ({
       triggers: triggers.length,
-      activeTriggers: triggers.filter((t) => t.enabled).length,
       crons: crons.length,
-      activeCrons: crons.filter((c) => c.enabled).length,
     }),
     [crons, triggers],
   )
@@ -215,11 +215,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
   )
 
   if (triggersLoading) {
-    return (
-      <div className="h-full flex items-center justify-center text-sm text-white/50 light:text-black/50">
-        <Loader loaderText="Loading automations..." />
-      </div>
-    )
+    return <SkelRows count={5} label="Loading automations" lead="dot" lines={2} meta flush className="es-rule-b" />
   }
 
   const handleCronToggle = (cron: SandboxCron) => {
@@ -290,7 +286,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
               toggleCronSelection(String(cron.id), checked === true)
             }
             onClick={(e) => e.stopPropagation()}
-            className="border-brand-secondary-500/40"
+            aria-label="Select schedule"
           />
         </div>
       ),
@@ -298,15 +294,15 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     {
       id: 'name',
       header: 'Name',
-      width: 200,
-      minWidth: 140,
+      width: 240,
+      minWidth: 160,
       render: (cron) => (
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-white light:text-brand-main-50">
+          <div className="truncate text-sm font-medium text-brand-main-50" {...replayMask}>
             {cron.name}
           </div>
-          <div className="mt-0.5 text-[11px] text-white/40 light:text-black/40">
-            Updated {formatDate(cron.updatedAt)}
+          <div className="mt-0.5 text-xs text-brand-main-400">
+            Changed {formatDate(cron.updatedAt)}
           </div>
         </div>
       ),
@@ -317,7 +313,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
       width: 110,
       minWidth: 90,
       render: (cron) => (
-        <span className="truncate font-mono text-xs text-white/60 light:text-black/60">
+        <span className="truncate font-mono text-xs text-brand-main-200">
           {cron.schedule}
         </span>
       ),
@@ -325,11 +321,12 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     {
       id: 'command',
       header: 'Command',
-      width: 280,
-      minWidth: 120,
+      sizing: 'fluid',
+      minWidth: 140,
       render: (cron) => (
         <span
-          className="block truncate font-mono text-xs text-white/50 light:text-black/50"
+          className="block truncate font-mono text-xs text-brand-main-300"
+          {...replayMask}
         >
           {cron.command}
         </span>
@@ -337,41 +334,37 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     },
     {
       id: 'status',
-      header: 'Status',
-      width: 80,
-      minWidth: 70,
-      maxWidth: 90,
+      header: 'State',
+      width: 100,
+      minWidth: 90,
+      maxWidth: 120,
       render: (cron) => (
-        <span
-          className={`inline-flex rounded px-2 py-0.5 text-[10px] font-medium ${cron.enabled ? 'bg-success-surface-strong text-success border border-success-border' : 'bg-brand-main-500/30 text-brand-main-200'}`}
-        >
+        <StateWord tone={cron.enabled ? 'ok' : 'idle'} className="text-xs">
           {cron.enabled ? 'Enabled' : 'Disabled'}
-        </span>
+        </StateWord>
       ),
     },
     {
       id: 'runs',
       header: 'Runs',
-      width: 70,
-      minWidth: 60,
-      maxWidth: 90,
+      width: 120,
+      minWidth: 90,
       render: (cron) => (
-        <span className="text-xs text-white/55 light:text-black/55">
+        <span className="text-xs tabular-nums text-brand-main-200">
           {cron.runCount}
           {cron.errorCount > 0 && (
-            <span className="ml-1 text-danger">({cron.errorCount} err)</span>
+            <span className="ml-1 text-danger">{cron.errorCount} failed</span>
           )}
         </span>
       ),
     },
     {
       id: 'nextRun',
-      header: 'Next Run',
-      width: 120,
-      minWidth: 100,
-      maxWidth: 140,
+      header: 'Next run',
+      width: 150,
+      minWidth: 120,
       render: (cron) => (
-        <span className="text-xs text-white/50 light:text-black/50">
+        <span className="text-xs text-brand-main-300">
           {formatDate(cron.nextRunAt)}
         </span>
       ),
@@ -379,75 +372,40 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     {
       id: 'actions',
       header: '',
-      width: 60,
-      maxWidth: 80,
+      width: 56,
+      minWidth: 56,
+      maxWidth: 56,
       resizable: false,
       render: (cron) => (
-        <div data-row-actions className="flex items-center justify-end gap-0.5 pr-3">
-          <TooltipProvider>
-            <Tooltip content={cron.enabled ? 'Disable' : 'Enable'}>
-              <button
-                type="button"
-                className="rounded p-1.5 text-white/40 transition-colors hover:bg-brand-main-800/60 hover:text-white/70 disabled:opacity-50 light:text-black/40 light:hover:text-black/70"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleCronToggle(cron)
-                }}
-                disabled={updateCron.isPending}
-              >
-                {cron.enabled ? (
-                  <Pause className="size-3.5" />
-                ) : (
-                  <Play className="size-3.5" />
-                )}
-              </button>
-            </Tooltip>
-            <Tooltip
-              content={
-                runningCronId === String(cron.id) ?'Running...' : 'Run now'
-              }
-            >
-              <button
-                type="button"
-                className="rounded p-1.5 text-brand-secondary-400 transition-colors hover:bg-brand-secondary-500/10 hover:text-brand-secondary-300 disabled:opacity-50"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  const id = String(cron.id)
-                  setRunningCronId(id)
-                  runCronNow.mutate(id, {
-                    onSuccess: () => {
-                      toast.success(`Schedule "${cron.name}" started`)
-                      setRunningCronId(null)
-                    },
-                    onError: (err) => {
-                      toast.error(err.message)
-                      setRunningCronId(null)
-                    },
-                  })
-                }}
-                disabled={runningCronId === String(cron.id)}
-              >
-                {runningCronId === String(cron.id) ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <PlayCircle className="size-3.5" />
-                )}
-              </button>
-            </Tooltip>
-            <Tooltip content="Delete">
-              <button
-                type="button"
-                className="rounded p-1.5 text-danger/60 transition-colors hover:bg-danger-surface hover:text-danger disabled:opacity-50"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleCronDelete(cron)
-                }}
-                disabled={deleteCron.isPending}
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            </Tooltip>
-          </TooltipProvider>
+        // The menu renders in a portal; stop its clicks before the row opens.
+        <div data-row-actions className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+          <RowMenu label="Schedule actions">
+            <RowMenuItem
+              icon="lucide:play"
+              label={runningCronId === String(cron.id) ? 'Running' : 'Run now'}
+              onSelect={() => {
+                const id = String(cron.id)
+                if (runningCronId === id) return
+                setRunningCronId(id)
+                runCronNow.mutate(id, {
+                  onSuccess: () => {
+                    toast.success(`Schedule "${cron.name}" started`)
+                    setRunningCronId(null)
+                  },
+                  onError: (err) => {
+                    toast.error(err.message)
+                    setRunningCronId(null)
+                  },
+                })
+              }}
+            />
+            <RowMenuItem
+              icon={cron.enabled ? 'lucide:pause' : 'lucide:play-circle'}
+              label={cron.enabled ? 'Pause' : 'Resume'}
+              onSelect={() => handleCronToggle(cron)}
+            />
+            <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => handleCronDelete(cron)} />
+          </RowMenu>
         </div>
       ),
     },
@@ -511,93 +469,48 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
 
   return (
     <div className="flex flex-col h-full">
-      {/* ── Toolbar ─────────────────────────────────────────────── */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-brand-main-700/60 px-4 py-2.5">
-        <div className="flex items-center gap-3">
-          {/* Stat badges */}
-          <StatBadge
-            label="Triggers"
-            value={counts.triggers}
-            active={counts.activeTriggers}
-          />
-          <StatBadge
-            label="Schedules"
-            value={counts.crons}
-            active={counts.activeCrons}
-          />
-
-          {/* Divider */}
-          <div className="h-5 w-px bg-brand-main-700/60" />
-
-          <Tabs
-            value={viewFilter}
-            onValueChange={(v) =>
-              setViewFilter(
-                v as 'all' | 'triggers' | 'schedules' | 'runs',
-              )
-            }
-          >
-            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-              <TabsTrigger value="all" className={TAB_CLASS}>
-                All
-              </TabsTrigger>
-              <TabsTrigger value="triggers" className={TAB_CLASS}>
-                Triggers
-              </TabsTrigger>
-              <TabsTrigger value="schedules" className={TAB_CLASS}>
-                Schedules
-              </TabsTrigger>
-              <TabsTrigger value="runs" className={TAB_CLASS}>
-                Runs
-                {failedRuns.length > 0 && (
-                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger-surface-strong px-1 text-[10px] font-medium text-danger">
-                    {failedRuns.length}
-                  </span>
-                )}
-              </TabsTrigger>
-            </SlidingTabsList>
-          </Tabs>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search..."
-            className="h-8 w-48 rounded border border-brand-main-600 bg-brand-main-800/50 px-2.5 text-xs text-white placeholder:text-white/30 focus:border-brand-secondary-500/40 focus:outline-none light:text-brand-main-50 light:placeholder:text-black/30"
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setCreateOpen(true)}
-            className="h-8 text-xs border-brand-main-600 hover:border-brand-secondary-500/40"
-          >
-            + New Trigger
-          </Button>
-        </div>
+      {/* One row: the views on the left, search and New trigger on the right. */}
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-[var(--es-edge)] px-4">
+        <PageViews<AutomationView>
+          label="Automations"
+          tabs={[
+            { key: 'all', label: 'All' },
+            { key: 'triggers', label: 'Triggers', count: counts.triggers },
+            { key: 'schedules', label: 'Schedules', count: trooperSessionId && !cronsLoading ? counts.crons : undefined },
+            {
+              key: 'runs',
+              label: 'Runs',
+              count: failedRuns.length > 0 ? failedRuns.length : undefined,
+              countTone: 'alert',
+            },
+          ]}
+          value={viewFilter}
+          onChange={setViewFilter}
+        />
+        <span className="flex-1" />
+        <ToolbarSearch
+          value={search}
+          onChange={setSearch}
+          placeholder="Search automations"
+          label="Search automations"
+          className="max-md:w-28"
+        />
+        <PrimaryAction label="New trigger" className="h-7" onClick={() => setCreateOpen(true)} />
       </div>
 
       {/* ── Content ─────────────────────────────────────────────── */}
       <div className="flex-1 min-h-0 overflow-y-auto">
         {showTriggers && (
           <section>
-            <SectionHeader
-              icon="heroicons:bolt"
-              title={`Agent Triggers (${filteredTriggers.length})`}
-            />
+            <SectionHeader title="Triggers" count={filteredTriggers.length} />
 
             {filteredTriggers.length === 0 ? (
               <EmptyAutomationState
-                icon="heroicons:bolt"
-                title={
-                  triggers.length === 0
-                    ?'No triggers configured'
-                    : 'No matching triggers'
-                }
+                title={triggers.length === 0 ? 'No triggers yet' : 'No triggers match'}
                 description={
                   triggers.length === 0
-                    ? 'Create a cron schedule, webhook, or event-driven trigger to make this agent proactive.'
-                    : 'Try a different search or filter.'
+                    ? 'A trigger runs this agent on a cron schedule, a webhook call or an event.'
+                    : 'Nothing here has those words in its name, schedule or path.'
                 }
               />
             ) : (
@@ -609,108 +522,85 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                   onDisable={() => bulkUpdateTriggers(false)}
                   onDelete={bulkDeleteTriggers}
                 />
-                {filteredTriggers.map((t, i) => (
+                {filteredTriggers.map((t) => (
                   <div
                     key={t.id}
-                    className={`flex cursor-pointer items-center justify-between px-4 py-3 transition-colors hover:bg-brand-main-800/40 ${i !== filteredTriggers.length - 1 ? 'border-b border-brand-main-700/40' : ''}`}
+                    className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-2 transition-colors hover:bg-[var(--es-hover)]"
                     onClick={() => setSelectedTrigger(t)}
                   >
-                    <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
                       <Checkbox
                         checked={selectedTriggerIds.includes(t.id)}
                         onCheckedChange={(checked) =>
                           toggleTriggerSelection(t.id, checked === true)
                         }
                         onClick={(e) => e.stopPropagation()}
-                        className="border-brand-secondary-500/40"
+                        aria-label="Select trigger"
                       />
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-brand-secondary-500/30 bg-brand-secondary-600/15">
-                        <Iconify.Icon
-                          icon={
-                            TRIGGER_TYPE_ICONS[t.triggerType] ??
-                            'heroicons:cog-6-tooth'
-                          }
-                          className="size-3.5 text-brand-secondary-300"
-                        />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-white light:text-brand-main-50">
+                      <Iconify.Icon
+                        icon={TRIGGER_TYPE_ICONS[t.triggerType] ?? 'lucide:settings'}
+                        className="size-3.5 shrink-0 text-brand-main-400"
+                        aria-hidden
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-brand-main-50" {...replayMask}>
                           {t.name}
                         </div>
-                        <div className="flex items-center gap-2 text-[11px] text-white/40 light:text-black/40">
-                          <span className="uppercase">
-                            {TRIGGER_TYPE_LABELS[t.triggerType] ?? t.triggerType}
-                          </span>
+                        {/* One line that truncates: type, what fires it, what it starts. */}
+                        <div className="truncate text-xs text-brand-main-400">
+                          {TRIGGER_TYPE_LABELS[t.triggerType] ?? t.triggerType}
                           {t.triggerType === 'cron' && t.cronExpression && (
-                            <span className="font-mono">
-                              {t.cronExpression}
-                            </span>
+                            <span className="ml-2 font-mono">{t.cronExpression}</span>
                           )}
                           {t.triggerType === 'webhook' && t.webhookPath && (
-                            <span className="font-mono">/{t.webhookPath}</span>
+                            <span className="ml-2 font-mono" {...replayMask}>/{t.webhookPath}</span>
                           )}
                           {t.triggerType === 'event' && t.eventType && (
-                            <span>{t.eventType}</span>
+                            <span className="ml-2" {...replayMask}>{t.eventType}</span>
                           )}
-                          <span className="flex min-w-0 items-center gap-1">
-                              <span className="text-white/25 light:text-black/25">
-                                Target
-                              </span>
-                              {t.workflowId ? (
+                          <span className="ml-2">
+                            {t.workflowId ? (
+                              <>
+                                starts{' '}
                                 <Link
                                   to="/deployments/studio/$workflowId"
                                   params={{ workflowId: t.workflowId }}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="truncate text-brand-secondary-300 hover:text-brand-secondary-200"
+                                  className="text-brand-main-200 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50"
+                                  {...replayMask}
                                 >
-                                  Workflow:{' '}
-                                  {workflowNameById.get(t.workflowId) ||
-                                    t.workflowId}
+                                  {workflowNameById.get(t.workflowId) || t.workflowId}
                                 </Link>
-                              ) : (
-                                <span>Agent</span>
-                              )}
-                            </span>
+                              </>
+                            ) : (
+                              'starts this agent'
+                            )}
+                          </span>
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
-                      {t.circuitState && t.circuitState !== 'closed' && (
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${CIRCUIT_STATE_COLORS[t.circuitState] ?? ''}`}
-                        >
-                          {t.circuitState}
-                        </span>
+                    <div className="flex shrink-0 items-center gap-3">
+                      {t.circuitState && CIRCUIT_STATE[t.circuitState] && (
+                        <StateWord tone={CIRCUIT_STATE[t.circuitState].tone} className="text-xs">
+                          {CIRCUIT_STATE[t.circuitState].label}
+                        </StateWord>
                       )}
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${t.enabled ? 'bg-success-surface-strong text-success border border-success-border' : 'bg-brand-main-500/30 text-brand-main-200'}`}
-                      >
+                      <StateWord tone={t.enabled ? 'ok' : 'idle'} className="text-xs md:w-20">
                         {t.enabled ? 'Active' : 'Disabled'}
-                      </span>
-                      <button
-                        type="button"
-                        className="rounded px-2 py-1 text-xs text-white/50 transition-colors hover:bg-brand-main-800/60 hover:text-white/70 light:text-black/50 light:hover:text-black/70"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          updateTrigger.mutate({
-                            id: t.id,
-                            enabled: !t.enabled,
-                          })
-                        }}
-                      >
-                        {t.enabled ?'Disable' : 'Enable'}
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded px-2 py-1 text-xs text-brand-secondary-300 transition-colors hover:bg-brand-secondary-500/10 hover:text-brand-secondary-200"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          testTrigger.mutate(t.id)
-                        }}
-                      >
-                        Test
-                      </button>
+                      </StateWord>
+                      {/* The menu renders in a portal; stop its clicks before the row opens. */}
+                      <div data-row-actions onClick={(e) => e.stopPropagation()}>
+                        <RowMenu label="Trigger actions">
+                          <RowMenuItem icon="lucide:play" label="Test now" onSelect={() => testTrigger.mutate(t.id)} />
+                          <RowMenuItem
+                            icon={t.enabled ? 'lucide:pause' : 'lucide:play-circle'}
+                            label={t.enabled ? 'Disable' : 'Enable'}
+                            onSelect={() => updateTrigger.mutate({ id: t.id, enabled: !t.enabled })}
+                          />
+                          <RowMenuItem icon="lucide:panel-right-open" label="Details" onSelect={() => setSelectedTrigger(t)} />
+                        </RowMenu>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -721,37 +611,26 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
 
         {showSchedules && (
           <section>
-            <SectionHeader
-              icon="heroicons:clock"
-              title={`Sandbox Schedules (${filteredCrons.length})`}
-            />
+            <SectionHeader title="Sandbox schedules" count={trooperSessionId && !cronsLoading && !cronsError ? filteredCrons.length : undefined} />
 
             {!trooperSessionId ? (
               <EmptyAutomationState
-                icon="heroicons:clock"
-                title="Sandbox schedules need a persistent agent"
-                description="This section appears for persistent agents, where cron jobs can live inside the long-running sandbox."
+                title="Only persistent agents have sandbox schedules"
+                description="Cron jobs live inside a persistent agent's long-running sandbox."
               />
             ) : cronsLoading ? (
-              <div className="py-8 text-center text-sm text-white/50 light:text-black/50">
-                Loading schedules...
-              </div>
+              <SkelRows count={3} label="Loading schedules" lead="dot" lines={1} meta flush className="es-rule-b" />
             ) : cronsError ? (
-              <div className="mx-4 my-3 rounded border border-danger-border bg-danger-surface/60 px-4 py-3 text-sm text-danger">
-                Failed to load sandbox schedules: {cronsError.message}
-              </div>
+              <p role="alert" className="border-b border-[var(--es-edge)] px-4 py-3 text-[13px] text-danger">
+                Could not load sandbox schedules. {cronsError.message}
+              </p>
             ) : filteredCrons.length === 0 ? (
               <EmptyAutomationState
-                icon="heroicons:clock"
-                title={
-                  crons.length === 0
-                    ? 'No sandbox schedules yet'
-                    : 'No matching schedules'
-                }
+                title={crons.length === 0 ? 'No sandbox schedules yet' : 'No schedules match'}
                 description={
                   crons.length === 0
-                    ? 'Agent-created cron jobs will show up here once the sandbox creates them.'
-                    : 'Try a different search or filter.'
+                    ? 'Cron jobs the agent creates in its sandbox show up here.'
+                    : 'Nothing here has those words in its name, schedule or command.'
                 }
               />
             ) : (
@@ -769,6 +648,8 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                   minTableWidth="100%"
                   rowKey={(cron) => cron.id}
                   onRowClick={(cron) => setSelectedCron(cron)}
+                  rowClassName="min-h-11 cursor-pointer transition-colors hover:bg-[var(--es-hover)]"
+                  forceLeftAlign
                 />
               </div>
             )}
@@ -781,43 +662,33 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
             {/* Failures — always pinned at top */}
             {failedRuns.length > 0 && (
               <section>
-                <div className="flex items-center gap-2.5 border-b border-danger-border bg-danger-surface/60 px-4 py-2">
-                  <Iconify.Icon
-                    icon="heroicons:exclamation-triangle"
-                    className="size-3.5 text-danger/70"
-                  />
-                  <span className="text-xs font-medium text-danger/80">
-                    Failures ({failedRuns.length})
-                  </span>
-                </div>
-                {failedRuns.map((run, i) => (
+                <SectionHeader title="Failed" count={failedRuns.length} tone="bad" />
+                {failedRuns.map((run) => (
                   <div
                     key={run.id}
-                    className={`px-4 py-2.5 ${i !== failedRuns.length - 1 ? 'border-b border-brand-main-700/40' : 'border-b border-brand-main-700/60'}`}
+                    className="border-b border-[var(--es-edge)] px-4 py-2.5"
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm text-white/80 light:text-black/80">
+                        <div className="text-sm text-brand-main-50" {...replayMask}>
                           {run.cronName}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-brand-main-400">
                           <span>{new Date(run.createdAt).toLocaleString()}</span>
                           {run.cronSchedule && (
-                            <span className="font-mono text-white/25 light:text-black/25">{run.cronSchedule}</span>
+                            <span className="font-mono text-brand-main-400">{run.cronSchedule}</span>
                           )}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2 text-xs">
-                        <span className="rounded border border-danger-border bg-danger-surface-strong px-2 py-0.5 text-[10px] font-medium text-danger">
-                          failed
-                        </span>
-                        <span className="text-white/30 light:text-black/30">
-                          {run.durationMs}ms
+                        <StateWord tone="bad" className="text-xs">Failed</StateWord>
+                        <span className="tabular-nums text-brand-main-400">
+                          {Number(run.durationMs ?? 0).toLocaleString()} ms
                         </span>
                       </div>
                     </div>
                     {run.error && (
-                      <div className="mt-1.5 rounded border border-danger-border bg-danger-surface/60 px-2 py-1 text-xs text-danger/70 whitespace-pre-wrap break-all">
+                      <div className="mt-1.5 whitespace-pre-wrap break-all font-mono text-xs text-danger" {...replayMask}>
                         {run.error}
                       </div>
                     )}
@@ -829,22 +700,19 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
             {/* Upcoming schedules */}
             {upcomingCrons.length > 0 && (
               <section>
-                <SectionHeader
-                  icon="heroicons:calendar"
-                  title={`Upcoming (${upcomingCrons.length})`}
-                />
-                {upcomingCrons.map((cron, i) => (
+                <SectionHeader title="Up next" count={upcomingCrons.length} />
+                {upcomingCrons.map((cron) => (
                   <div
                     key={cron.id}
-                    className={`flex items-center justify-between gap-4 px-4 py-2.5 ${i !== upcomingCrons.length - 1 ? 'border-b border-brand-main-700/40' : 'border-b border-brand-main-700/60'}`}
+                    className="flex items-center justify-between gap-4 border-b border-[var(--es-edge)] px-4 py-2.5"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm text-white/80 light:text-black/80">{cron.name}</div>
-                      <div className="mt-0.5 font-mono text-[11px] text-white/35 light:text-black/35">
+                      <div className="text-sm text-brand-main-50" {...replayMask}>{cron.name}</div>
+                      <div className="mt-0.5 font-mono text-xs text-brand-main-400">
                         {cron.schedule}
                       </div>
                     </div>
-                    <span className="shrink-0 text-xs text-white/50 light:text-black/50">
+                    <span className="shrink-0 text-xs text-brand-main-300">
                       {formatRelativeTime(cron.nextRunAt!)}
                     </span>
                   </div>
@@ -854,47 +722,45 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
 
             {/* All recent runs */}
             <section>
-              <SectionHeader
-                icon="heroicons:clock"
-                title={`Recent (${allRuns.length})`}
-              />
+              <SectionHeader title="Recent runs" count={allRuns.length} />
               {allRuns.length === 0 ? (
                 <EmptyAutomationState
-                  icon="heroicons:clock"
-                  title="No run history yet"
-                  description="Execution history will appear here once your schedules start running."
+                  title="No runs yet"
+                  description="Each schedule run shows up here with its result and how long it took."
                 />
               ) : (
-                allRuns.slice(0, 30).map((run, i) => (
+                allRuns.slice(0, 30).map((run) => (
                   <div
                     key={run.id}
-                    className={`px-4 py-2.5 ${i !== Math.min(allRuns.length, 30) - 1 ? 'border-b border-brand-main-700/40' : ''}`}
+                    className="border-b border-[var(--es-edge)] px-4 py-2.5"
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm text-white/80 light:text-black/80">
+                        <div className="text-sm text-brand-main-50" {...replayMask}>
                           {run.cronName}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-brand-main-400">
                           <span>{new Date(run.createdAt).toLocaleString()}</span>
                           {run.cronSchedule && (
-                            <span className="font-mono text-white/25 light:text-black/25">{run.cronSchedule}</span>
+                            <span className="font-mono text-brand-main-400">{run.cronSchedule}</span>
                           )}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2 text-xs">
-                        <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-medium ${run.status === 'completed' ? 'border border-success-border bg-success-surface-strong text-success' : 'border border-danger-border bg-danger-surface text-danger/80'}`}
+                        <StateWord
+                          tone={run.status === 'completed' ? 'ok' : run.status === 'failed' ? 'bad' : 'warn'}
+                          busy={run.status === 'running'}
+                          className="text-xs"
                         >
-                          {run.status}
-                        </span>
-                        <span className="text-white/30 light:text-black/30">
-                          {run.durationMs}ms
+                          {run.status === 'completed' ? 'Completed' : run.status === 'failed' ? 'Failed' : run.status === 'running' ? 'Running' : run.status}
+                        </StateWord>
+                        <span className="tabular-nums text-brand-main-400">
+                          {Number(run.durationMs ?? 0).toLocaleString()} ms
                         </span>
                       </div>
                     </div>
                     {run.error && (
-                      <div className="mt-1.5 rounded border border-danger-border bg-danger-surface/60 px-2 py-1 text-xs text-danger/70 whitespace-pre-wrap break-all">
+                      <div className="mt-1.5 whitespace-pre-wrap break-all font-mono text-xs text-danger" {...replayMask}>
                         {run.error}
                       </div>
                     )}
@@ -954,56 +820,22 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
 
 // ── Sub-components ────────────────────────────────────────────────────
 
-function StatBadge({
-  label,
-  value,
-  active,
-}: {
-  label: string
-  value: number
-  active: number
-}) {
+/** A section's head: its name and how many rows it holds. */
+function SectionHeader({ title, count, tone }: { title: string; count?: number; tone?: 'bad' }) {
   return (
-    <div className="flex items-center gap-1.5 text-xs text-white/50 light:text-black/50">
-      <span className="text-white/70 font-medium light:text-black/70">{value}</span>
-      <span>{label}</span>
-      {active > 0 && (
-        <span className="text-success/70">({active} active)</span>
-      )}
+    <div className="flex h-9 items-center gap-2 border-b border-[var(--es-edge)] px-4 text-[13px]">
+      <span className={tone === 'bad' ? 'font-medium text-danger' : 'font-medium text-brand-main-50'}>{title}</span>
+      {count !== undefined && <span className="tabular-nums text-brand-main-400">{count.toLocaleString()}</span>}
     </div>
   )
 }
 
-function SectionHeader({ icon, title }: { icon: string; title: string }) {
+/** A quiet sentence in place of a section's rows. */
+function EmptyAutomationState({ title, description }: { title: string; description: string }) {
   return (
-    <div className="flex items-center gap-2.5 border-b border-brand-main-700/40 bg-brand-main-900/30 px-4 py-2">
-      <Iconify.Icon icon={icon} className="size-3.5 text-brand-secondary-400" />
-      <span className="text-xs font-medium text-white/70 light:text-black/70">{title}</span>
-    </div>
-  )
-}
-
-function EmptyAutomationState({
-  icon,
-  title,
-  description,
-}: {
-  icon: string
-  title: string
-  description: string
-}) {
-  return (
-    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-      <div className="relative mb-6">
-        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-          <Iconify.Icon icon={icon} className="size-8 text-brand-secondary-400" />
-        </div>
-      </div>
-      <h3 className="text-base font-medium text-white mb-2 light:text-brand-main-50">{title}</h3>
-      <p className="text-sm text-white/50 max-w-sm leading-relaxed light:text-black/50">
-        {description}
-      </p>
+    <div className="border-b border-[var(--es-edge)] px-4 py-3 text-[13px]">
+      <span className="text-brand-main-100">{title}.</span>{' '}
+      <span className="text-brand-main-400">{description}</span>
     </div>
   )
 }
@@ -1024,19 +856,19 @@ function BulkActionBar({
   if (count === 0) return null
 
   return (
-    <div className="flex items-center gap-2 border-b border-brand-main-700/40 bg-brand-main-800/30 px-4 py-1.5 text-xs">
-      <span className="text-white/45 light:text-black/45">{count} selected</span>
+    <div className="flex items-center gap-2 border-b border-[var(--es-edge)] bg-[var(--es-hover)] px-4 py-1.5 text-xs">
+      <span className="text-brand-main-300">{count} selected</span>
       <button
         type="button"
         onClick={onEnable}
-        className="rounded px-2 py-0.5 text-white/60 transition-colors hover:bg-brand-main-700/40 hover:text-white light:text-black/60 light:hover:text-brand-main-50"
+        className="rounded px-2 py-0.5 text-brand-main-200 transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50"
       >
         Enable {noun}
       </button>
       <button
         type="button"
         onClick={onDisable}
-        className="rounded px-2 py-0.5 text-white/60 transition-colors hover:bg-brand-main-700/40 hover:text-white light:text-black/60 light:hover:text-brand-main-50"
+        className="rounded px-2 py-0.5 text-brand-main-200 transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50"
       >
         Disable {noun}
       </button>

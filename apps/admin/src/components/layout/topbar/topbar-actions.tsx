@@ -1,7 +1,5 @@
-import { useSearch } from '@tanstack/react-router'
 import { useState, useCallback, useMemo } from 'react'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
-import { AgentFormDialog } from '@/components/deployments/agents'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
 import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
@@ -41,48 +39,9 @@ export function TopbarActions({
   toolbarClaimed?: boolean
 } = {}) {
   const pathname = useDisplayedPathname()
-  const search = useSearch({
-    strict: false,
-    structuralSharing: false,
-  }) as Record<string, unknown>
-  const isAgentsRoute = pathname === '/deployments/agents'
-  const hasCreateTab = isAgentsRoute && typeof search.createTab === 'string'
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
   const featureSet = useFeatureSet()
   const { can } = usePermissions()
-
-  const handleCreateDialogOpenChange = useCallback(
-    (open: boolean) => {
-      if (isAgentsRoute) {
-        const params = new URLSearchParams(window.location.search)
-        if (open) {
-          if (!params.has('createTab')) params.set('createTab', 'basics')
-        } else {
-          params.delete('createTab')
-        }
-        window.history.replaceState(
-          null,
-          '',
-          `${pathname}${params.size > 0 ? `?${params}` : ''}`,
-        )
-      }
-      setIsCreateDialogOpen(open)
-    },
-    [isAgentsRoute, pathname],
-  )
-
-  const handleCreateTabChange = useCallback(
-    (tab: string) => {
-      const params = new URLSearchParams(window.location.search)
-      params.set('createTab', tab)
-      window.history.replaceState(null, '', `${pathname}?${params}`)
-    },
-    [pathname],
-  )
-
-  const agentCreateOpen = isAgentsRoute
-    ? hasCreateTab || isCreateDialogOpen
-    : isCreateDialogOpen
 
   // Get action groups for current route
   const currentGroups: ActionGroup[] = useMemo(() => {
@@ -220,14 +179,6 @@ export function TopbarActions({
         />
       )}
 
-      {pathname === '/deployments/agents' && (
-        <AgentFormDialog
-          open={agentCreateOpen}
-          onOpenChange={handleCreateDialogOpenChange}
-          activeTab={search.createTab as string | undefined}
-          onActiveTabChange={handleCreateTabChange}
-        />
-      )}
 
       {pathname === '/settings/ssh-keys' && (
         <AddSSHKeyDialog

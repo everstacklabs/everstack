@@ -18,11 +18,18 @@ vi.mock('@/ui/table', () => ({
 vi.mock('@everstack/ui/components', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
-vi.mock('@everstack/ui/icons', () => ({
-  Iconify: { Icon: () => null },
-}))
-vi.mock('@everstack/utils/functions/index', () => ({
+vi.mock('@everstack/utils/functions/datetime', () => ({
   formatTimestamp: () => '',
+  formatRelativeTime: () => '',
+}))
+vi.mock('@/components/layout/shell/toolbar-controls', () => ({ QUIET_BUTTON: '' }))
+vi.mock('@/components/layout/shell/list-empty', () => ({
+  ListEmpty: ({ title, action }: { title: string; action?: React.ReactNode }) => (
+    <div data-testid="empty">
+      {title}
+      {action}
+    </div>
+  ),
 }))
 vi.mock('@/components/deployments/channels/channel-status-badge', () => ({
   PlatformSourceBadge: () => null,
@@ -45,31 +52,29 @@ const openai = {
   environment: { type: 'none' },
 } as OpenAISession
 
-describe('SessionsList runtime controls', () => {
-  it('keeps mixed-runtime controls available after the final OpenAI row disappears', () => {
+describe('SessionsList runtime filter', () => {
+  it('lists only the runtime the page filters to', () => {
     const { rerender } = render(
-      <SessionsList
-        sessions={[native]}
-        openAISessions={[openai]}
-        mixedRuntimes
-      />,
+      <SessionsList sessions={[native]} openAISessions={[openai]} runtime="openai" />,
     )
+    expect(screen.getByTestId('rows').textContent).toBe('openai-1')
 
-    fireEvent.click(screen.getByRole('button', { name: 'OpenAI' }))
-    expect(screen.getByTestId('rows').textContent).toContain('openai-1')
-
-    rerender(
-      <SessionsList sessions={[native]} openAISessions={[]} mixedRuntimes />,
-    )
-    expect(screen.getByRole('button', { name: 'All runtimes' })).not.toBeNull()
-    expect(screen.getByTestId('rows').textContent).toBe('')
-
-    fireEvent.click(screen.getByRole('button', { name: 'All runtimes' }))
-    expect(screen.getByTestId('rows').textContent).toContain('native-1')
+    rerender(<SessionsList sessions={[native]} openAISessions={[openai]} />)
+    expect(screen.getByTestId('rows').textContent).toBe('openai-1,native-1')
   })
 
-  it('keeps agent-scoped lists native-only by default', () => {
-    render(<SessionsList sessions={[native]} />)
-    expect(screen.queryByRole('button', { name: 'All runtimes' })).toBeNull()
+  it('offers every runtime back when the filter hides every session', () => {
+    const onShowAll = vi.fn()
+    render(
+      <SessionsList sessions={[native]} openAISessions={[]} runtime="openai" onShowAll={onShowAll} />,
+    )
+    expect(screen.getByTestId('empty').textContent).toContain('No OpenAI sessions')
+    fireEvent.click(screen.getByRole('button', { name: 'Show every runtime' }))
+    expect(onShowAll).toHaveBeenCalled()
+  })
+
+  it('says there are no sessions when there are none at all', () => {
+    render(<SessionsList sessions={[]} />)
+    expect(screen.getByTestId('empty').textContent).toContain('No sessions yet')
   })
 })
