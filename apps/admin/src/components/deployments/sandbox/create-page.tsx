@@ -17,13 +17,20 @@ import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
 import { PlanLimitNotice } from '@/components/billing/plan-limit-notice'
 import { usePermissions } from '@/hooks/auth/use-permissions'
-import { useCreateSandbox, useSandboxInstance, useSandboxInstances, useSandboxMachines, useSandboxTemplates } from '@/hooks/deployments/use-sandbox'
+import {
+  useCreateSandbox,
+  useSandboxCodingAgents,
+  useSandboxInstance,
+  useSandboxInstances,
+  useSandboxMachines,
+  useSandboxTemplates,
+} from '@/hooks/deployments/use-sandbox'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { isPlanLimitError } from '@/lib/plan-limit-error'
 import { cn } from '@/lib/utils'
-import type { SandboxInstance, SandboxMachineSizeOption, SandboxTemplate } from '@/server/sandbox'
+import type { SandboxCodingAgent, SandboxInstance, SandboxMachineSizeOption, SandboxTemplate } from '@/server/sandbox'
 import { CommandBox, copyLine, FAINT, LINE_TOKEN, META } from './command-box'
 import { draftName } from './command-line'
 import { CenterState } from './console-state'
@@ -32,6 +39,8 @@ import {
   createParts,
   CUSTOM_IMAGE,
   CUSTOM_SIZE,
+  agentMemoryMb,
+  findCodingAgent,
   formTemplate,
   hourlyEstimate,
   idleStopWords,
@@ -56,6 +65,7 @@ import {
 } from './create-request'
 import {
   CodeBody,
+  CodingAgentBody,
   CommandsBody,
   ImageBody,
   KeptBody,
@@ -86,6 +96,8 @@ const BACK = (
 export function SandboxCreatePage({ recreateFromSandboxId }: { recreateFromSandboxId?: string } = {}) {
   const { can, isLoading: permissionsLoading } = usePermissions()
   const templates = useSandboxTemplates()
+  // The same request as the templates, so it is ready when they are.
+  const codingAgents = useSandboxCodingAgents()
   const license = useLicenseStatus()
   const existing = useSandboxInstances()
   // The sizes a managed gateway sells this plan. The license cannot say: on
@@ -117,6 +129,7 @@ export function SandboxCreatePage({ recreateFromSandboxId }: { recreateFromSandb
       // Another sandbox to copy is another form.
       key={recreateFromSandboxId ?? 'new'}
       apiTemplates={templates.data}
+      codingAgents={codingAgents.data}
       tier={license.data?.license?.tier || 'free'}
       planSizes={machines.data?.sizes}
       billingEnabled={license.data?.license?.sandbox_billing_enabled ?? false}
@@ -237,6 +250,7 @@ const capital = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1
 /** The form itself, given everything it is built from. */
 export function SandboxCreateForm({
   apiTemplates,
+  codingAgents: listedAgents,
   tier,
   planSizes,
   billingEnabled,
@@ -244,6 +258,8 @@ export function SandboxCreateForm({
   source,
 }: {
   apiTemplates: SandboxTemplate[] | undefined
+  /** The coding agents the gateway lists; none from an older gateway, and then the row is not shown. */
+  codingAgents?: SandboxCodingAgent[]
   /** The license tier. A plan on a self-hosted gateway; "cloud", which is no plan, on a managed one. */
   tier: string
   /** The sizes a managed gateway lists for this plan; undefined when it could not say. */
@@ -262,6 +278,7 @@ export function SandboxCreateForm({
   const sandboxBillingEnabled = !managedCloud || billingEnabled
 
   const { templates, fromApi } = useMemo(() => resolveTemplates(apiTemplates), [apiTemplates])
+  const agents = useMemo(() => listedAgents ?? [], [listedAgents])
   // '' on a managed gateway, where the license names the deployment and not the plan.
   const plan = knownPlan(tier, managedCloud)
   const ttlOptions = useMemo(() => retentionOptions(plan), [plan])
@@ -281,7 +298,7 @@ export function SandboxCreateForm({
   const [picked] = useState(() => draftName(taken))
   const [form, setForm] = useState<CreateForm>(() => {
     const fresh = initialForm({ templates, managedCloud, profiles, ttlOptions, name: picked })
-    return source ? recreateForm(fresh, source) : fresh
+    return source ? recreateForm(fresh, source, agents) : fresh
   })
   const [lang, setLang] = useState<LineLang>('cli')
   const [open, setOpen] = useState<CreateField | null>(null)
@@ -338,6 +355,7 @@ export function SandboxCreateForm({
   // What each row says.
   const template = formTemplate(form, templates)
   const custom = form.image === CUSTOM_IMAGE
+  const agent = findCodingAgent(form.codingAgent, agents)
   const size = sizeId(form, profiles)
   const network = networkChoice(form)
   const repo = parseGitHubRepo(form.gitRepoUrl)

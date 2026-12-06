@@ -8,8 +8,16 @@
  * Secrets are the one exception: a line names the environment variable to
  * read, never the value typed here.
  */
-import type { CreateSandboxParams, SandboxInstance, SandboxMachineSizeOption, SandboxStorageMount, SandboxTemplate } from '@/server/sandbox'
+import type {
+  CreateSandboxParams,
+  SandboxCodingAgent,
+  SandboxInstance,
+  SandboxMachineSizeOption,
+  SandboxStorageMount,
+  SandboxTemplate,
+} from '@/server/sandbox'
 import { DEFAULT_TEMPLATE, defaultSize, GO_OPEN, NODE_IMPORT, PYTHON_OPEN } from './command-line'
+import { memoryWords } from './sandbox-model'
 
 // ─── What can be chosen ─────────────────────────────────────────────
 
@@ -187,6 +195,8 @@ export interface CreateForm {
   /** A template's id, or CUSTOM_IMAGE. */
   image: string
   customImage: string
+  /** A listed coding agent's id, started in the first terminal; '' for a plain shell. */
+  codingAgent: string
   cpu: number
   memoryMb: number
   diskMb: number
@@ -263,6 +273,7 @@ export function initialForm(opts: {
     name: opts.name,
     image: CUSTOM_IMAGE,
     customImage: '',
+    codingAgent: '',
     cpu: size?.cpu ?? 1,
     memoryMb: size?.memoryMb ?? 512,
     diskMb: size?.diskMb ?? 1024,
@@ -292,15 +303,40 @@ const flag = (config: Config, ...keys: string[]) => keys.map((key) => config[key
 const texts = (config: Config, ...keys: string[]) =>
   keys.map((key) => config[key]).find((v): v is string[] => Array.isArray(v) && v.every((item) => typeof item === 'string'))
 
+/** The listed coding agent with this id, if there is one. The gateway reads ids without case or spaces. */
+export function findCodingAgent(id: string, agents: SandboxCodingAgent[]): SandboxCodingAgent | undefined {
+  const wanted = id.trim().toLowerCase()
+  return wanted ? agents.find((agent) => agent.id.toLowerCase() === wanted) : undefined
+}
+
+/** The memory an agent asks for, in MB, or 0 when it does not say. Protobuf JSON sends an int64 as a string. */
+export function agentMemoryMb(agent: Pick<SandboxCodingAgent, 'recommendedMemoryMb'> | undefined): number {
+  const mb = Number(agent?.recommendedMemoryMb ?? 0)
+  return Number.isFinite(mb) && mb > 0 ? mb : 0
+}
+
+/**
+ * A sentence when the agent needs more memory than the size gives, or ''.
+ * Only a warning: Start still works, and the size is left as chosen.
+ */
+export function agentMemoryWarning(agent: SandboxCodingAgent | undefined, memoryMb: number): string {
+  const needs = agentMemoryMb(agent)
+  if (!agent || needs <= memoryMb) return ''
+  return `${agent.name} needs about ${memoryWords(needs)} of memory; this size has ${memoryWords(memoryMb)}.`
+}
+
 /**
  * The form filled from a sandbox that exists, to start another like it. Its
  * image comes across as a custom image, since that is the one thing known to
  * be what it runs. Labels, mounts, the tailnet key and retention are not
  * copied: the first three are not returned, the last belongs to the plan.
+ * Its coding agent comes across only if this gateway still lists it, since an
+ * id it does not know would be refused.
  */
 export function recreateForm(
   form: CreateForm,
   source: Pick<SandboxInstance, 'image' | 'name' | 'config' | 'sshEnabled' | 'gitRepoUrl' | 'gitBranch'>,
+  codingAgents: SandboxCodingAgent[] = [],
 ): CreateForm {
   const config = (source.config ?? {}) as Config
   const next = { ...form }
@@ -333,6 +369,8 @@ export function recreateForm(
   next.gitBranch = text(config, 'git_branch', 'gitBranch') || source.gitBranch || next.gitBranch
   const installation = positive(number(config, 'git_installation_id', 'gitInstallationId'))
   if (installation) next.gitInstallationId = String(installation)
+  const agent = findCodingAgent(text(config, 'coding_agent', 'codingAgent') ?? '', codingAgents)
+  if (agent) next.codingAgent = agent.id
   return next
 }
 
@@ -495,6 +533,7 @@ export function buildCreateRequest(form: CreateForm, context: CreateContext): Cr
     gitRepoUrl: form.gitRepoUrl.trim() || undefined,
     gitBranch: form.gitBranch.trim() || undefined,
     gitInstallationId: installation > 0 ? installation : undefined,
+    codingAgent: form.codingAgent.trim() || undefined,
   }
 }
 
@@ -504,6 +543,7 @@ export function buildCreateRequest(form: CreateForm, context: CreateContext): Cr
 export type CreateField =
   | 'name'
   | 'image'
+  | 'agent'
   | 'size'
   | 'network'
   | 'code'
@@ -560,6 +600,7 @@ export function createCliParts(request: CreateSandboxParams, context: CreateCont
   if (request.name) flag('--name', request.name, 'name')
   if (given.template) flag('--template', given.template.slug || given.template.id, 'image')
   else if (request.image) flag('--image', request.image, 'image')
+  if (request.codingAgent) flag('--coding-agent', request.codingAgent, 'agent')
   parts.push(
     { text: ' ' },
     {
@@ -704,6 +745,7 @@ function requestLines(request: CreateSandboxParams, d: Dialect): CreatePart[][] 
 
   line('name', [has(request.name, quoted, 'name')])
   line('image', [request.templateId ? ['template_id', quoted(request.templateId)] : has(request.image, quoted, 'image')])
+  line('agent', [has(request.codingAgent, quoted, 'coding_agent')])
   line(
     'size',
     [has(request.cpuLimit, String, 'cpu_limit'), has(request.memoryMb, d.long, 'memory_mb'), has(request.diskMb, d.long, 'disk_mb')],

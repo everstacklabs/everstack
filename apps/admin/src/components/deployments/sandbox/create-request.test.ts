@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { resolveSandboxPricing, sandboxMachineProfilesForTier, SANDBOX_MACHINE_PROFILES } from '@/lib/sandbox-pricing'
-import type { SandboxTemplate } from '@/server/sandbox'
+import type { SandboxCodingAgent, SandboxTemplate } from '@/server/sandbox'
 import { lineText } from './command-line'
 import {
   addCidr,
   addLabel,
+  agentMemoryMb,
+  agentMemoryWarning,
   applyTemplate,
   buildCreateRequest,
   chooseNetwork,
@@ -18,6 +20,7 @@ import {
   CUSTOM_SIZE,
   emptyMount,
   FALLBACK_TEMPLATES,
+  findCodingAgent,
   getTtlOptionsForTier,
   hourlyEstimate,
   idleStopWords,
@@ -626,6 +629,7 @@ describe('the evs command', () => {
       '--git-branch',
       '--git-installation-id',
       '--ssh-enabled',
+      '--coding-agent',
     ]
     const everything = cli({
       image: CUSTOM_IMAGE,
@@ -643,6 +647,7 @@ describe('the evs command', () => {
       gitBranch: 'main',
       gitInstallationId: '42',
       mounts: [{ ...emptyMount(), bucket: 'acme-data', mountPath: '/mnt/data' }],
+      codingAgent: 'claude',
     })
     const used = everything.match(/--[a-z-]+/g) ?? []
     expect(used.length).toBeGreaterThan(8)
@@ -808,5 +813,73 @@ describe('secrets', () => {
   it('has no flag for it, and says so', () => {
     expect(lineText(createCliParts(secret, context))).not.toMatch(/tailscale|tailnet/i)
     expect(lineNote(secret, 'cli')).toContain('the tailnet key')
+  })
+})
+
+describe('the coding agent', () => {
+  const agents: SandboxCodingAgent[] = [
+    { id: 'claude', name: 'Claude Code', vendor: 'Anthropic', loginHint: 'Sign in with your Claude account when it starts.', recommendedMemoryMb: 1024 },
+    // An int64 in protobuf JSON can arrive as a string.
+    { id: 'codex', name: 'Codex', vendor: 'OpenAI', loginHint: 'Run `codex login --device-auth` to sign in.', recommendedMemoryMb: '2048' },
+  ]
+
+  it('opens on none, a plain shell, and sends nothing for it', () => {
+    expect(form().codingAgent).toBe('')
+    expect(JSON.parse(JSON.stringify(request()))).not.toHaveProperty('codingAgent')
+  })
+
+  it('sends the picked agent by its id', () => {
+    expect(request({ codingAgent: 'claude' }).codingAgent).toBe('claude')
+  })
+
+  it('finds a listed agent whatever its case or spacing, and nothing for an unknown id', () => {
+    expect(findCodingAgent(' Codex ', agents)?.id).toBe('codex')
+    expect(findCodingAgent('aider', agents)).toBeUndefined()
+    expect(findCodingAgent('', agents)).toBeUndefined()
+  })
+
+  it('carries over the agent of a copied sandbox when this gateway lists it', () => {
+    expect(recreateForm(form(), { image: 'x', config: { coding_agent: 'codex' } }, agents).codingAgent).toBe('codex')
+    expect(recreateForm(form(), { image: 'x', config: { codingAgent: 'claude' } }, agents).codingAgent).toBe('claude')
+  })
+
+  it('drops an agent the gateway does not list, since it would refuse the id', () => {
+    expect(recreateForm(form(), { image: 'x', config: { coding_agent: 'aider' } }, agents).codingAgent).toBe('')
+    // An older gateway lists none, so there is nothing to carry it to.
+    expect(recreateForm(form(), { image: 'x', config: { coding_agent: 'codex' } }).codingAgent).toBe('')
+  })
+
+  it('is in each SDK call under its API name, right after the image, and points at its row', () => {
+    const picked = request({ codingAgent: 'codex' })
+    expect(lineText(createPythonParts(picked))).toContain('template_id="tpl_ubuntu",\n    coding_agent="codex",')
+    expect(lineText(createNodeParts(picked))).toContain('templateId: "tpl_ubuntu",\n  codingAgent: "codex",')
+    expect(lineText(createGoParts(picked))).toContain('"template_id": "tpl_ubuntu",\n\t"coding_agent": "codex",')
+    expect(createPythonParts(picked).find((part) => part.text === '"codex"')?.field).toBe('agent')
+    expect(lineText(createPythonParts(request()))).not.toContain('coding_agent')
+  })
+
+  it('is a flag of the evs command, right after the image, and the line says everything', () => {
+    const picked = request({ codingAgent: 'codex' })
+    expect(lineText(createCliParts(picked, context))).toContain('--template ubuntu --coding-agent codex --cpu')
+    expect(createCliParts(picked, context).find((part) => part.text === 'codex')?.field).toBe('agent')
+    expect(lineText(createCliParts(request(), context))).not.toContain('--coding-agent')
+    expect(lineGaps(picked)).toEqual([])
+    expect(lineNote(picked, 'cli')).toBe('')
+  })
+
+  it('reads the memory an agent needs as a number or a string, and nothing when it does not say', () => {
+    expect(agentMemoryMb(agents[0])).toBe(1024)
+    expect(agentMemoryMb(agents[1])).toBe(2048)
+    expect(agentMemoryMb({ recommendedMemoryMb: 'lots' })).toBe(0)
+    expect(agentMemoryMb({})).toBe(0)
+    expect(agentMemoryMb(undefined)).toBe(0)
+  })
+
+  it('warns when the agent needs more memory than the size has, and only then', () => {
+    expect(agentMemoryWarning(agents[0], 512)).toBe('Claude Code needs about 1 GB of memory; this size has 512 MB.')
+    expect(agentMemoryWarning(agents[1], 1024)).toBe('Codex needs about 2 GB of memory; this size has 1 GB.')
+    expect(agentMemoryWarning(agents[0], 1024)).toBe('')
+    expect(agentMemoryWarning({ id: 'pi', name: 'Pi' }, 512)).toBe('')
+    expect(agentMemoryWarning(undefined, 512)).toBe('')
   })
 })

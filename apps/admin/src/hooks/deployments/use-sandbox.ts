@@ -15,7 +15,7 @@ import {
   createSandbox,
   recreateSandbox,
   listSandboxExecutions,
-  listSandboxTemplates,
+  listSandboxCatalog,
   listSandboxEvents,
   exposePort,
   unexposePort,
@@ -46,6 +46,8 @@ import {
   type SandboxInstance,
   type SandboxExecution,
   type SandboxStats,
+  type SandboxCatalog,
+  type SandboxCodingAgent,
   type SandboxTemplate,
   type SandboxEvent,
   type SandboxPortMapping,
@@ -534,15 +536,33 @@ export function useUpdateSandboxAutoIntervals(): UseMutationResult<
 
 // ─── Template Hooks ─────────────────────────────────────────────────
 
+// One request answers both hooks below: they share the query and each reads
+// its own part. The catalog is code-defined on the server and rarely
+// changes, so it is cached aggressively.
+const sandboxCatalogQuery = {
+  queryKey: SANDBOX_TEMPLATES_KEY,
+  queryFn: () => listSandboxCatalog(),
+  staleTime: 5 * 60 * 1000,
+}
+
 export function useSandboxTemplates(): UseQueryResult<
   SandboxTemplate[],
   Error
 > {
   return useQuery({
-    queryKey: SANDBOX_TEMPLATES_KEY,
-    queryFn: () => listSandboxTemplates(),
-    // Templates are code-defined on the server — rarely change, cache aggressively
-    staleTime: 5 * 60 * 1000,
+    ...sandboxCatalogQuery,
+    select: (catalog: SandboxCatalog) => catalog.templates,
+  })
+}
+
+/** The coding agents a sandbox can open with; empty on an older gateway. */
+export function useSandboxCodingAgents(): UseQueryResult<
+  SandboxCodingAgent[],
+  Error
+> {
+  return useQuery({
+    ...sandboxCatalogQuery,
+    select: (catalog: SandboxCatalog) => catalog.codingAgents,
   })
 }
 

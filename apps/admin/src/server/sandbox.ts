@@ -184,6 +184,28 @@ export interface SandboxTemplate {
   tags?: string[]
 }
 
+/**
+ * A coding-agent CLI preinstalled in every sandbox. Picked at create time, it
+ * starts in the sandbox's first terminal tab. Proto3 JSON leaves out empty
+ * fields, so anything past the id and name may be missing.
+ */
+export interface SandboxCodingAgent {
+  id: string
+  name: string
+  vendor?: string
+  description?: string
+  /** The binary the first terminal starts, e.g. "claude". */
+  command?: string
+  /** An Iconify id, like the templates' icons. */
+  icon?: string
+  /** How to sign in once it is running. May hold `code` in backticks. */
+  loginHint?: string
+  apiKeyEnv?: string[]
+  docsUrl?: string
+  /** Memory it needs to run comfortably, in MB. An int64, so protobuf JSON may send it as a string. */
+  recommendedMemoryMb?: number | string
+}
+
 export interface SandboxExecution {
   id: string
   sandboxId: string
@@ -480,7 +502,9 @@ export interface CreateSandboxParams {
   /** Enable computer-use (desktop/browser automation) support. */
   computerUse?: boolean
   /** Object-storage mounts (S3/R2/GCS/Azure) to attach at creation. */
-  mounts?: SandboxStorageMount[]  /** Minutes of idleness before the sandbox stops. 0 leaves the plan default. */
+  mounts?: SandboxStorageMount[]
+  /** A coding agent's id from ListSandboxTemplates, started in the first terminal. Left out for a plain shell. */
+  codingAgent?: string  /** Minutes of idleness before the sandbox stops. 0 leaves the plan default. */
   autoStopInterval?: number
   /** Machine class from the catalog, when the gateway offers fixed sizes. */
   machineClass?: string
@@ -575,12 +599,26 @@ export async function listSandboxMachines(): Promise<SandboxMachineCatalog> {
 
 // ─── Sandbox Templates (read-only catalog) ───────────────────────────
 
-export async function listSandboxTemplates(): Promise<SandboxTemplate[]> {
+/** What a sandbox can be started from: the images, and the coding agents it can open with. */
+export interface SandboxCatalog {
+  templates: SandboxTemplate[]
+  /** Empty on a gateway too old to list them. */
+  codingAgents: SandboxCodingAgent[]
+}
+
+export async function listSandboxCatalog(): Promise<SandboxCatalog> {
   const resp = await connectRPC<
     Record<string, never>,
-    { templates?: SandboxTemplate[] }
+    { templates?: SandboxTemplate[]; codingAgents?: SandboxCodingAgent[] }
   >('ListSandboxTemplates', {})
-  return resp.templates ?? []
+  return {
+    templates: resp.templates ?? [],
+    codingAgents: (resp.codingAgents ?? []).filter((agent) => agent.id && agent.name),
+  }
+}
+
+export async function listSandboxTemplates(): Promise<SandboxTemplate[]> {
+  return (await listSandboxCatalog()).templates
 }
 
 export async function getSandboxTemplate(

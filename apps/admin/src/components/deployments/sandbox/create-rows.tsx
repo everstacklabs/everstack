@@ -6,14 +6,16 @@
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Plus, X } from 'lucide-react'
 import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
 import { useGitHubBranches, useGitHubInstallations, useGitHubRepositories } from '@/hooks/integrations/use-github'
 import type { SandboxMachineProfile } from '@/lib/sandbox-pricing'
 import { cn } from '@/lib/utils'
-import type { SandboxStorageMount, SandboxTemplate } from '@/server/sandbox'
+import type { SandboxCodingAgent, SandboxStorageMount, SandboxTemplate } from '@/server/sandbox'
 import { FAINT, META } from './command-box'
 import {
   addCidr,
   addLabel,
+  agentMemoryWarning,
   applyTemplate,
   bucketWord,
   chooseNetwork,
@@ -34,6 +36,7 @@ import {
   sizeId,
   STORAGE_MOUNT_TYPES,
   TIMEOUT_RANGE,
+  findCodingAgent,
   type CreateForm,
   type TtlOption,
 } from './create-request'
@@ -267,6 +270,76 @@ export function ImageBody({
         />
       </Choice>
     </Choices>
+  )
+}
+
+/** Text with `code` in backticks, the code set in mono. */
+export function Coded({ text }: { text: string }) {
+  return (
+    <>
+      {text.split('`').map((piece, index) =>
+        index % 2 === 1 ? (
+          <span key={index} className="font-mono">
+            {piece}
+          </span>
+        ) : (
+          piece
+        ),
+      )}
+    </>
+  )
+}
+
+/**
+ * A plain shell, or one of the coding agents every sandbox has installed,
+ * started in its first terminal. Signing in happens there, so nothing here
+ * asks for a key; the chosen one says how.
+ */
+export function CodingAgentBody({ form, onChange, agents }: BodyProps & { agents: SandboxCodingAgent[] }) {
+  const short = agentMemoryWarning(findCodingAgent(form.codingAgent, agents), form.memoryMb)
+  return (
+    <div className="flex max-h-[min(26rem,60vh)] flex-col gap-1 overflow-y-auto p-0.5">
+      <Choices label="Coding agent">
+        <Choice
+          on={!form.codingAgent}
+          onSelect={() => onChange({ ...form, codingAgent: '' })}
+          title={
+            <span className="flex min-w-0 items-center gap-2">
+              <span aria-hidden className="size-3.5 shrink-0" />
+              None
+            </span>
+          }
+          end="plain shell"
+        />
+        {agents.map((agent) => (
+          <Choice
+            key={agent.id}
+            on={form.codingAgent === agent.id}
+            onSelect={() => onChange({ ...form, codingAgent: agent.id })}
+            title={
+              <span className="flex min-w-0 items-center gap-2">
+                <span aria-hidden className="grid size-3.5 shrink-0 place-items-center">
+                  {agent.icon && <Iconify.Icon icon={agent.icon} className="size-3.5" />}
+                </span>
+                <span className="truncate">{agent.name}</span>
+              </span>
+            }
+            end={agent.vendor}
+          >
+            {agent.loginHint && (
+              <Hint>
+                <Coded text={agent.loginHint} />
+              </Hint>
+            )}
+          </Choice>
+        ))}
+      </Choices>
+      <div className="flex flex-col gap-1 px-2.5 pb-1.5 pt-1">
+        {/* Not Hint: its faint colour has a light-theme variant that would win over the warning. */}
+        {short && <p className="text-[12.5px] leading-[18px] text-warning">{short}</p>}
+        <Hint>Starts in the first terminal tab. All of them are installed either way.</Hint>
+      </div>
+    </div>
   )
 }
 
