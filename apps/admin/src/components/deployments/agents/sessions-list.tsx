@@ -32,14 +32,34 @@ const nativeStatus: Record<number, SessionState> = {
   [SessionStatus.CANCELLED]: { label: 'Cancelled', tone: 'idle' },
 }
 
+// Exact upstream values; the set is open-ended (the gateway stores what
+// OpenAI reports), so anything unknown reads as a plain, still word.
+const OPENAI_STATUS: Record<string, Omit<SessionState, 'label'>> = {
+  idle: { tone: 'idle' },
+  running: { tone: 'ok', busy: true },
+  in_progress: { tone: 'ok', busy: true },
+  queued: { tone: 'warn', busy: true },
+  pending: { tone: 'warn', busy: true },
+  creating: { tone: 'warn', busy: true },
+  recovery_pending: { tone: 'warn', busy: true },
+  requires_action: { tone: 'warn' },
+  completed: { tone: 'ok' },
+  failed: { tone: 'bad' },
+  error: { tone: 'bad' },
+  expired: { tone: 'bad' },
+  incomplete: { tone: 'warn' },
+  cancelled: { tone: 'idle' },
+  canceled: { tone: 'idle' },
+  stopped: { tone: 'idle' },
+  terminated: { tone: 'idle' },
+  deleted: { tone: 'idle' },
+}
+
 function openAIStatus(status: string): SessionState {
   const label = status.replaceAll('_', ' ')
   const word = label.charAt(0).toUpperCase() + label.slice(1)
-  if (/fail|error/.test(status)) return { label: word, tone: 'bad' }
-  if (/complete/.test(status)) return { label: word, tone: 'ok' }
-  if (/cancel|delete|idle/.test(status)) return { label: word, tone: 'idle' }
-  if (/run|progress|active|queue/.test(status)) return { label: word, tone: 'ok', busy: true }
-  return { label: word, tone: 'idle' }
+  const known = OPENAI_STATUS[status]
+  return known ? { label: word, ...known } : { label: word, tone: 'idle' }
 }
 
 export function SessionsList({

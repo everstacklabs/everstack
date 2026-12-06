@@ -28,11 +28,10 @@ import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { StateWord } from '@/components/deployments/sandbox/status-line'
 import { replayMask } from '@/lib/replay-privacy'
 import { Iconify } from '@everstack/ui/icons'
-import { Loader2, Pause, Play, PlayCircle, Trash2 } from 'lucide-react'
 import type { AgentTrigger } from '@/server/agent-triggers'
 import type { SandboxCron } from '@/server/sandbox'
 
-const { Checkbox, Tooltip, TooltipProvider } = ui
+const { Checkbox } = ui
 
 type AutomationView = 'all' | 'triggers' | 'schedules' | 'runs'
 
@@ -295,8 +294,8 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     {
       id: 'name',
       header: 'Name',
-      width: 200,
-      minWidth: 140,
+      width: 240,
+      minWidth: 160,
       render: (cron) => (
         <div className="min-w-0">
           <div className="truncate text-sm font-medium text-brand-main-50" {...replayMask}>
@@ -322,8 +321,8 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     {
       id: 'command',
       header: 'Command',
-      width: 280,
-      minWidth: 120,
+      sizing: 'fluid',
+      minWidth: 140,
       render: (cron) => (
         <span
           className="block truncate font-mono text-xs text-brand-main-300"
@@ -348,9 +347,8 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     {
       id: 'runs',
       header: 'Runs',
-      width: 70,
-      minWidth: 60,
-      maxWidth: 90,
+      width: 120,
+      minWidth: 90,
       render: (cron) => (
         <span className="text-xs tabular-nums text-brand-main-200">
           {cron.runCount}
@@ -363,9 +361,8 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     {
       id: 'nextRun',
       header: 'Next run',
-      width: 120,
-      minWidth: 100,
-      maxWidth: 140,
+      width: 150,
+      minWidth: 120,
       render: (cron) => (
         <span className="text-xs text-brand-main-300">
           {formatDate(cron.nextRunAt)}
@@ -375,75 +372,40 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     {
       id: 'actions',
       header: '',
-      width: 60,
-      maxWidth: 80,
+      width: 56,
+      minWidth: 56,
+      maxWidth: 56,
       resizable: false,
       render: (cron) => (
-        <div data-row-actions className="flex items-center justify-end gap-0.5 pr-3">
-          <TooltipProvider>
-            <Tooltip content={cron.enabled ? 'Disable' : 'Enable'}>
-              <button
-                type="button"
-                className="rounded p-1.5 text-brand-main-400 transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 disabled:opacity-50"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleCronToggle(cron)
-                }}
-                disabled={updateCron.isPending}
-              >
-                {cron.enabled ? (
-                  <Pause className="size-3.5" />
-                ) : (
-                  <Play className="size-3.5" />
-                )}
-              </button>
-            </Tooltip>
-            <Tooltip
-              content={
-                runningCronId === String(cron.id) ?'Running...' : 'Run now'
-              }
-            >
-              <button
-                type="button"
-                className="rounded p-1.5 text-brand-main-400 transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 disabled:opacity-50"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  const id = String(cron.id)
-                  setRunningCronId(id)
-                  runCronNow.mutate(id, {
-                    onSuccess: () => {
-                      toast.success(`Schedule "${cron.name}" started`)
-                      setRunningCronId(null)
-                    },
-                    onError: (err) => {
-                      toast.error(err.message)
-                      setRunningCronId(null)
-                    },
-                  })
-                }}
-                disabled={runningCronId === String(cron.id)}
-              >
-                {runningCronId === String(cron.id) ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <PlayCircle className="size-3.5" />
-                )}
-              </button>
-            </Tooltip>
-            <Tooltip content="Delete">
-              <button
-                type="button"
-                className="rounded p-1.5 text-brand-main-400 transition-colors hover:bg-[var(--es-hover)] hover:text-danger disabled:opacity-50"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleCronDelete(cron)
-                }}
-                disabled={deleteCron.isPending}
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            </Tooltip>
-          </TooltipProvider>
+        // The menu renders in a portal; stop its clicks before the row opens.
+        <div data-row-actions className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+          <RowMenu label="Schedule actions">
+            <RowMenuItem
+              icon="lucide:play"
+              label={runningCronId === String(cron.id) ? 'Running' : 'Run now'}
+              onSelect={() => {
+                const id = String(cron.id)
+                if (runningCronId === id) return
+                setRunningCronId(id)
+                runCronNow.mutate(id, {
+                  onSuccess: () => {
+                    toast.success(`Schedule "${cron.name}" started`)
+                    setRunningCronId(null)
+                  },
+                  onError: (err) => {
+                    toast.error(err.message)
+                    setRunningCronId(null)
+                  },
+                })
+              }}
+            />
+            <RowMenuItem
+              icon={cron.enabled ? 'lucide:pause' : 'lucide:play-circle'}
+              label={cron.enabled ? 'Pause' : 'Resume'}
+              onSelect={() => handleCronToggle(cron)}
+            />
+            <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => handleCronDelete(cron)} />
+          </RowMenu>
         </div>
       ),
     },
@@ -714,7 +676,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                         <div className="mt-0.5 flex items-center gap-2 text-xs text-brand-main-400">
                           <span>{new Date(run.createdAt).toLocaleString()}</span>
                           {run.cronSchedule && (
-                            <span className="font-mono text-brand-main-500">{run.cronSchedule}</span>
+                            <span className="font-mono text-brand-main-400">{run.cronSchedule}</span>
                           )}
                         </div>
                       </div>
@@ -780,7 +742,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                         <div className="mt-0.5 flex items-center gap-2 text-xs text-brand-main-400">
                           <span>{new Date(run.createdAt).toLocaleString()}</span>
                           {run.cronSchedule && (
-                            <span className="font-mono text-brand-main-500">{run.cronSchedule}</span>
+                            <span className="font-mono text-brand-main-400">{run.cronSchedule}</span>
                           )}
                         </div>
                       </div>
