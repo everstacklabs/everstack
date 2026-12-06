@@ -37,8 +37,9 @@ function openAIStatus(status: string): SessionState {
   const word = label.charAt(0).toUpperCase() + label.slice(1)
   if (/fail|error/.test(status)) return { label: word, tone: 'bad' }
   if (/complete/.test(status)) return { label: word, tone: 'ok' }
-  if (/cancel|delete/.test(status)) return { label: word, tone: 'idle' }
-  return { label: word, tone: 'ok', busy: true }
+  if (/cancel|delete|idle/.test(status)) return { label: word, tone: 'idle' }
+  if (/run|progress|active|queue/.test(status)) return { label: word, tone: 'ok', busy: true }
+  return { label: word, tone: 'idle' }
 }
 
 export function SessionsList({
@@ -209,7 +210,7 @@ export function SessionsList({
   if (rows.length === 0) {
     return (
       <ListEmpty icon="lucide:messages-square" title="No sessions yet">
-        Every chat, scheduled run and API call to an agent starts a session. They show up here as they happen.
+        Every chat, scheduled run and API call to an agent starts a session, and each one is listed here.
       </ListEmpty>
     )
   }

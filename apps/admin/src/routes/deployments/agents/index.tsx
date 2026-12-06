@@ -176,6 +176,8 @@ function AgentsPage() {
           ]}
         />
         <span className="ml-auto" />
+        {/* Filter stays even with no agents listed: hidden agents are only
+            reachable through it. */}
         {view === 'agents' && (hasAgents || !!search.search) && (
           <>
             <ToolbarSearch
@@ -187,9 +189,9 @@ function AgentsPage() {
                 navigate({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })
               }
             />
-            <FilterMenu dimensions={filters} />
           </>
         )}
+        {view === 'agents' && <FilterMenu dimensions={filters} />}
         {view === 'agents' && openCreate && (
           <PrimaryAction label="New agent" className="h-7" onClick={openCreate} />
         )}

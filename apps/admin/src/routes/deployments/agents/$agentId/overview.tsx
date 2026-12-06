@@ -143,13 +143,14 @@ function toolLabel(toolName: string) {
   return TOOL_LABELS.get(toolName) ?? toolName
 }
 
-type StepState = 'complete' | 'current' | 'pending' | 'failed'
+type StepState = 'complete' | 'current' | 'pending' | 'failed' | 'stopped'
 
 const STEP_WORD: Record<StepState, { label: string; tone: 'ok' | 'warn' | 'bad' | 'idle'; busy?: boolean }> = {
   complete: { label: 'Done', tone: 'ok' },
   current: { label: 'In progress', tone: 'warn', busy: true },
   pending: { label: 'Waiting', tone: 'idle' },
   failed: { label: 'Failed', tone: 'bad' },
+  stopped: { label: 'Stopped', tone: 'idle' },
 }
 
 function getProvisionSteps(
@@ -158,9 +159,13 @@ function getProvisionSteps(
 ): Array<{ key: string; title: string; description: string; state: StepState }> {
   const lifecycle = agent.lifecycleStatus
   const normalizedSandboxStatus = sandboxStatus?.toLowerCase()
-  const terminalFailure =
-    lifecycle === AgentLifecycleStatus.FAILED ||
-    lifecycle === AgentLifecycleStatus.TERMINATED
+  // A terminated agent was stopped on purpose; only FAILED is a failure.
+  const terminal: StepState | null =
+    lifecycle === AgentLifecycleStatus.FAILED
+      ? 'failed'
+      : lifecycle === AgentLifecycleStatus.TERMINATED
+        ? 'stopped'
+        : null
   const sandboxReady =
     normalizedSandboxStatus === 'running' ||
     ((lifecycle === AgentLifecycleStatus.IDLE ||
@@ -190,8 +195,8 @@ function getProvisionSteps(
         : sandboxProvisioning
           ? 'Creating the long-running sandbox.'
           : 'Waiting for the runtime environment to be created.',
-      state: terminalFailure
-        ? 'failed'
+      state: terminal
+        ? terminal
         : sandboxReady
           ? 'complete'
           : sandboxProvisioning
@@ -206,8 +211,8 @@ function getProvisionSteps(
           ? 'Applying ingress and egress rules before activation.'
           : 'Ingress and egress policies are applied.'
         : 'Configured after the sandbox comes up.',
-      state: terminalFailure
-        ? 'failed'
+      state: terminal
+        ? terminal
         : sandboxReady
           ? lifecycle === AgentLifecycleStatus.PROVISIONING
             ? 'current'
@@ -286,8 +291,6 @@ function OverviewRoute() {
 
   const isPersistent = agent.lifecycleMode === AgentLifecycleMode.PERSISTENT
   const state = agentState(agent)
-  // A disabled persistent agent still has a lifecycle; say both.
-  const lifecycle = !agent.enabled && isPersistent ? agentState({ ...agent, enabled: true }) : null
   const runtimeTools = getPredictedRuntimeTools(agent)
   const runtimeToolGroups = groupToolsByCategory(runtimeTools)
   const configuredTools = agent.tools ?? []
@@ -302,14 +305,14 @@ function OverviewRoute() {
           note={isPersistent ? 'Persistent: keeps its sandbox between runs' : 'Starts fresh for each run'}
         >
           <StateWord tone={state.tone} busy={state.busy}>{state.label}</StateWord>
-          {lifecycle && <span className="ml-2 text-brand-main-400">Sandbox {lifecycle.label.toLowerCase()}</span>}
+          {!agent.enabled && isPersistent && <span className="ml-2 text-brand-main-400">Disabled</span>}
         </SettingsRow>
         <SettingsRow label="Role" note={agent.mode === AgentMode.SUBAGENT ? 'Called by other agents' : undefined}>
           {agent.mode === AgentMode.SUBAGENT ? 'Subagent' : 'Primary'}
           {agent.hidden && <span className="ml-2 text-brand-main-400">Hidden</span>}
         </SettingsRow>
         <SettingsRow label="Model">
-          <span className="break-all font-mono">{agent.model || 'Not set'}</span>
+          <span className="break-all font-mono">{agent.model || 'Default'}</span>
         </SettingsRow>
         {agent.mentionAlias && (
           <SettingsRow label="Mention">
@@ -381,13 +384,13 @@ function OverviewRoute() {
         ) : (
           runtimeToolGroups.map((group) => (
             <SettingsRow key={group.label} label={group.label} wide>
-              <span className="text-brand-main-100">{group.tools.map(toolLabel).join(', ')}</span>
+              <span className="text-brand-main-100" {...replayMask}>{group.tools.map(toolLabel).join(', ')}</span>
             </SettingsRow>
           ))
         )}
         <SettingsRow label="Saved on the agent" wide>
           {configuredTools.length > 0 ? (
-            <span className="break-words font-mono text-brand-main-100">{configuredTools.join(', ')}</span>
+            <span className="break-words font-mono text-brand-main-100" {...replayMask}>{configuredTools.join(', ')}</span>
           ) : (
             <span className="text-brand-main-400">None. The list above is inferred.</span>
           )}

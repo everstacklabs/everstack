@@ -138,7 +138,7 @@ export function WorkflowsTable({ workflows }: { workflows: Workflow[] }) {
                 <DialogContent className="w-[500px]">
                     <DialogTitle>Delete workflow</DialogTitle>
                     <DialogDescription className="text-brand-main-200">
-                        Delete <strong className="font-medium text-brand-main-50" {...replayMask}>{deleteTarget?.name}</strong>? This cannot be undone.
+                        Delete <strong className="font-medium text-brand-main-50" {...replayMask}>{deleteTarget?.name || 'Untitled workflow'}</strong>? This cannot be undone.
                     </DialogDescription>
                     <div className="mt-4 flex justify-end gap-3">
                         <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleteWorkflowMutation.isPending}>

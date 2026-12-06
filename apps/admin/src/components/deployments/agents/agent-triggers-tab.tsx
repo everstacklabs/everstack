@@ -517,7 +517,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
             { key: 'schedules', label: 'Schedules', count: trooperSessionId && !cronsLoading ? counts.crons : undefined },
             {
               key: 'runs',
-              label: failedRuns.length > 0 ? 'Failed runs' : 'Runs',
+              label: 'Runs',
               count: failedRuns.length > 0 ? failedRuns.length : undefined,
               countTone: 'alert',
             },
@@ -591,10 +591,10 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                             <span className="ml-2 font-mono">{t.cronExpression}</span>
                           )}
                           {t.triggerType === 'webhook' && t.webhookPath && (
-                            <span className="ml-2 font-mono">/{t.webhookPath}</span>
+                            <span className="ml-2 font-mono" {...replayMask}>/{t.webhookPath}</span>
                           )}
                           {t.triggerType === 'event' && t.eventType && (
-                            <span className="ml-2">{t.eventType}</span>
+                            <span className="ml-2" {...replayMask}>{t.eventType}</span>
                           )}
                           <span className="ml-2">
                             {t.workflowId ? (
@@ -620,7 +620,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
 
                     <div className="flex shrink-0 items-center gap-3">
                       {t.circuitState && CIRCUIT_STATE[t.circuitState] && (
-                        <StateWord tone={CIRCUIT_STATE[t.circuitState].tone} className="text-xs max-md:hidden">
+                        <StateWord tone={CIRCUIT_STATE[t.circuitState].tone} className="text-xs">
                           {CIRCUIT_STATE[t.circuitState].label}
                         </StateWord>
                       )}
@@ -721,12 +721,12 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                       <div className="flex shrink-0 items-center gap-2 text-xs">
                         <StateWord tone="bad" className="text-xs">Failed</StateWord>
                         <span className="tabular-nums text-brand-main-400">
-                          {run.durationMs.toLocaleString()} ms
+                          {Number(run.durationMs ?? 0).toLocaleString()} ms
                         </span>
                       </div>
                     </div>
                     {run.error && (
-                      <div className="mt-1.5 whitespace-pre-wrap break-all font-mono text-xs text-danger">
+                      <div className="mt-1.5 whitespace-pre-wrap break-all font-mono text-xs text-danger" {...replayMask}>
                         {run.error}
                       </div>
                     )}
@@ -793,12 +793,12 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                           {run.status === 'completed' ? 'Completed' : run.status === 'failed' ? 'Failed' : run.status === 'running' ? 'Running' : run.status}
                         </StateWord>
                         <span className="tabular-nums text-brand-main-400">
-                          {run.durationMs.toLocaleString()} ms
+                          {Number(run.durationMs ?? 0).toLocaleString()} ms
                         </span>
                       </div>
                     </div>
                     {run.error && (
-                      <div className="mt-1.5 whitespace-pre-wrap break-all font-mono text-xs text-danger">
+                      <div className="mt-1.5 whitespace-pre-wrap break-all font-mono text-xs text-danger" {...replayMask}>
                         {run.error}
                       </div>
                     )}

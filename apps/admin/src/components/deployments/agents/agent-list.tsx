@@ -65,12 +65,16 @@ const LIFECYCLE_STATE: Record<number, AgentState> = {
     [AgentLifecycleStatus.TERMINATED]: { label: 'Terminated', tone: 'idle' },
 }
 
-/** What an agent is doing, said as one word: a persistent agent's lifecycle, or how an ephemeral one runs. */
+/**
+ * What an agent is doing, said as one word: a persistent agent's lifecycle,
+ * or how an ephemeral one runs. Disabling an agent does not stop its sandbox,
+ * so a persistent agent keeps its lifecycle word; the Enabled switch says the rest.
+ */
 export function agentState(agent: AgentDefinition): AgentState {
-    if (!agent.enabled) return { label: 'Disabled', tone: 'idle' }
     if (agent.lifecycleMode === AgentLifecycleMode.PERSISTENT) {
         return LIFECYCLE_STATE[agent.lifecycleStatus] ?? { label: 'Persistent', tone: 'idle' }
     }
+    if (!agent.enabled) return { label: 'Disabled', tone: 'idle' }
     return { label: 'On demand', tone: 'idle' }
 }
 
