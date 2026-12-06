@@ -38,9 +38,8 @@ services:
     ports:
       - "8123:8123"  # HTTP interface
       - "9000:9000"  # Native protocol
-    configs:
-      - source: clickhouse-query-masking
     volumes:
+      - ../../infra/clickhouse-query-masking.xml:/etc/clickhouse-server/config.d/everstack-query-masking.xml:ro
       - clickhouse_data:/var/lib/clickhouse
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
@@ -106,5 +105,3 @@ volumes:
 networks:
   everstack:
     driver: bridge
-
-configs:
