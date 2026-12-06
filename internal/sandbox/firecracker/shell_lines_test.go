@@ -426,6 +426,14 @@ func TestShellLinesFullScreenCaptures(t *testing.T) {
 		"less_lines": {p + " seq 1 200 > g.txt; less g.txt", p + " echo after", "after", p, "[detached (from session s)]"},
 		"vim_scroll": {p + " seq 1 300 > h.txt; vim h.txt", p + " echo after", "after", p, "[detached (from session s)]"},
 		"plain":      nil, // want is in the fixture
+
+		// The same on the Firecracker rootfs's tmux and config.
+		"rootfs_codex":        {p + " codex", `WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir "/tmp" (codex_home: AbsolutePathBuf("/tmp/codexhome"))`, p, p, p + " clear", p + " echo after", "after", p, "[detached (from session s)]"},
+		"rootfs_vim":          {p + " seq 1 5 > f.txt; vim f.txt", p + " echo after", "after", p, "[detached (from session s)]"},
+		"rootfs_htop":         {p + " htop", p + " echo after", "after", p, "[detached (from session s)]"},
+		"rootfs_less_lines":   {p + " seq 1 200 > g.txt; less g.txt", p + " echo after", "after", p, "[detached (from session s)]"},
+		"rootfs_reattach_vim": {p + " seq 1 5 > f.txt; vim f.txt", p + " echo after", "after", p, "[detached (from session s)]"},
+		"rootfs_plain":        nil,
 	}
 	for name, want := range cases {
 		t.Run(name, func(t *testing.T) {

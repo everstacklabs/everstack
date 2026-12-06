@@ -34,7 +34,7 @@ import (
 // and redraw it in place; logging their rows flooded the Logs tab with
 // animation frames. Their CSI ?1049h never reaches us: tmux consumes it and
 // instead redraws the whole pane, which is what we see (captured from tmux
-// 3.3a and 3.8, see testdata/shell_tui). A pane redraw starts at cursor home
+// 3.2a with the rootfs config, 3.3a and 3.8, see testdata/shell_tui). A pane redraw starts at cursor home
 // and visits every row in order, each ending with an erase-in-line; normal
 // output never does that, and `clear` arrives as an erase-display instead.
 // We follow such a sweep and hold its rows back until it resolves. If it
