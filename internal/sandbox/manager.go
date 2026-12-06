@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"hash/fnv"
 	"io"
@@ -72,6 +73,7 @@ type SandboxManager struct {
 	eventCh     chan eventEnvelope
 	eventCancel context.CancelFunc
 	eventDone   chan struct{}
+	logHistory  atomic.Pointer[loghistory.Recorder]
 
 	// GitHub App client for git operations (clone repos). Set via SetGitHubApp().
 	githubApp *github.App
@@ -2168,6 +2170,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	result, err := m.backend.Exec(execCtx, inst.ID, req)
 
 	durationMs := time.Since(start).Milliseconds()
+	m.recordExecHistory(inst, req, cmdStr, start, durationMs, result, err)
 	if err != nil {
 		span.SetAttributes(attribute.Int64(attrs.SandboxDurationMs, durationMs))
 		telemetry.RecordError(span, err)

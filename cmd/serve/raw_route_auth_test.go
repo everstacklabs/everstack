@@ -56,7 +56,7 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 	// The routes that were open until 2026-11-11 must stay wrapped.
 	for _, name := range []string{
 		"sandboxCommandHandler", "sandboxExecuteCodeHandler", "sandboxUploadFileHandler",
-		"sandboxDownloadFileHandler", "sandboxLogsHandler", "sandboxStatsHandler",
+		"sandboxDownloadFileHandler", "sandboxLogsHandler", "sandboxLogHistoryHandler", "sandboxStatsHandler",
 		"sandboxEventsHandler", "sandboxFilesHandler", "sandboxFileSearchHandler", "sandboxSSHInfoHandler",
 		"sandboxRestoreHandler", "sandboxRecoverHandler", "sandboxStartVerbHandler",
 		"sandboxStopVerbHandler", "sandboxArchiveVerbHandler", "sandboxDeleteVerbHandler",

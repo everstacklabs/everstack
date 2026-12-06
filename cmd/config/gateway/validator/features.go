@@ -431,6 +431,8 @@ type SandboxFeaturesConfig struct {
 	Enabled bool   `mapstructure:"enabled"`
 	Backend string `mapstructure:"backend"` // "docker", "kubernetes", or "firecracker" (runtime default varies by mode)
 
+	LogHistory SandboxLogHistoryConfig `mapstructure:"log_history"`
+
 	Docker     SandboxDockerFeaturesConfig     `mapstructure:"docker"`
 	Kubernetes SandboxKubernetesFeaturesConfig `mapstructure:"kubernetes"`
 	Pricing    SandboxPricingConfig            `mapstructure:"pricing"`
@@ -460,6 +462,12 @@ type SandboxFeaturesConfig struct {
 	DefaultKeepWarmIdleSecs int      `mapstructure:"default_keep_warm_idle_seconds"`
 	MaxConcurrentCreates    int      `mapstructure:"max_concurrent_creates"`
 	MaxSandboxes            int      `mapstructure:"max_sandboxes"`
+}
+
+// SandboxLogHistoryConfig enables ClickHouse-backed sandbox log history.
+type SandboxLogHistoryConfig struct {
+	Enabled                 bool `mapstructure:"enabled"`
+	EnterpriseRetentionDays int  `mapstructure:"enterprise_retention_days"`
 }
 
 // SandboxPricingConfig defines compute pricing rates used for sandbox cost estimates/metering.
