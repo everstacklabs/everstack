@@ -4,9 +4,12 @@ import (
 	"context"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	"github.com/everstacklabs/everstack/pkg/plans"
 	"github.com/jmoiron/sqlx"
@@ -40,4 +43,20 @@ func sandboxLogRetention(managed bool, db *sqlx.DB, monitor enterprise.LicenseMo
 		days, ok := catalog.GetPlanLimits(tier).GetUsageLimit(string(enterprise.UsageTypeSandboxLogRetention))
 		return int(days), ok && days > 0
 	}
+}
+
+func sandboxLogHistoryStore(ctx context.Context, conn driver.Conn) *loghistory.ClickHouseStore {
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	store := loghistory.NewClickHouseStore(conn)
+	ready, err := store.SchemaReady(probe)
+	if err != nil {
+		logger.Warn("sandbox log history disabled: could not check sandbox_logs in ClickHouse")
+		return nil
+	}
+	if !ready {
+		logger.Warn("sandbox log history disabled: apply the sandbox_logs ClickHouse migration before starting the gateway")
+		return nil
+	}
+	return store
 }

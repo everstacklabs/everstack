@@ -32,6 +32,13 @@ func NewClickHouseStore(conn driver.Conn) *ClickHouseStore {
 	return &ClickHouseStore{conn: conn}
 }
 
+// SchemaReady checks whether the configured database has the history table.
+func (s *ClickHouseStore) SchemaReady(ctx context.Context) (bool, error) {
+	var exists uint8
+	err := s.conn.QueryRow(ctx, "EXISTS TABLE "+table).Scan(&exists)
+	return exists == 1, err
+}
+
 // Insert writes one batch.
 func (s *ClickHouseStore) Insert(ctx context.Context, rows []Row) error {
 	if len(rows) == 0 {

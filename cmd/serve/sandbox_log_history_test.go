@@ -3,8 +3,11 @@ package serve
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strings"
 	"testing"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/enterprise"
@@ -81,5 +84,55 @@ func TestManagedSandboxLogRetentionUsesCurrentTenantTier(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type historySchemaTestConn struct {
+	driver.Conn
+	query func(context.Context, string) driver.Row
+}
+
+func (c historySchemaTestConn) QueryRow(ctx context.Context, sql string, _ ...any) driver.Row {
+	return c.query(ctx, sql)
+}
+
+type historySchemaTestRow struct {
+	driver.Row
+	exists uint8
+	err    error
+}
+
+func (r historySchemaTestRow) Scan(dest ...any) error {
+	if r.err == nil {
+		*dest[0].(*uint8) = r.exists
+	}
+	return r.err
+}
+
+func TestSandboxLogHistoryStartupRequiresSchema(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		row  historySchemaTestRow
+		want bool
+	}{
+		{name: "present", row: historySchemaTestRow{exists: 1}, want: true},
+		{name: "missing"},
+		{name: "unreachable", row: historySchemaTestRow{err: errors.New("test database unavailable")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probes := 0
+			conn := historySchemaTestConn{query: func(ctx context.Context, sql string) driver.Row {
+				probes++
+				if _, bounded := ctx.Deadline(); !bounded || !strings.Contains(sql, "sandbox_logs") {
+					t.Errorf("expected a bounded probe for sandbox_logs, got %q", sql)
+				}
+				return tc.row
+			}}
+			store := sandboxLogHistoryStore(context.Background(), conn)
+			if (store != nil) != tc.want || probes != 1 {
+				t.Errorf("history enabled=%v after %d schema probes, want enabled=%v after one probe",
+					store != nil, probes, tc.want)
+			}
+		})
 	}
 }

@@ -289,6 +289,10 @@ func TestClickHouseStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	store := NewClickHouseStore(conn)
+	if ready, err := store.SchemaReady(ctx); err != nil || ready {
+		t.Fatalf("before migration: ready=%v, err=%v", ready, err)
+	}
 	ddl, err := os.ReadFile("../../database/migrations/sql/clickhouse/sandbox_logs_20261206120000/up.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -296,8 +300,10 @@ func TestClickHouseStore(t *testing.T) {
 	if err := conn.Exec(ctx, string(ddl)); err != nil {
 		t.Fatalf("migration: %v", err)
 	}
+	if ready, err := store.SchemaReady(ctx); err != nil || !ready {
+		t.Fatalf("after migration: ready=%v, err=%v", ready, err)
+	}
 	// ClickHouse compares against its own now(); keep test rows in the past.
-	store := NewClickHouseStore(conn)
 	exerciseStore(t, store, time.Now().UTC().Add(-2*time.Second))
 
 	t.Run("search terms stay out of query log", func(t *testing.T) {

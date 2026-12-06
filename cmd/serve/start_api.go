@@ -2337,9 +2337,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 			historyCfg := config.Features.Sandbox.LogHistory
 			days := sandboxLogRetention(managedGateway, planDB, enterprise.LicenseMonitorFromContext(ctx), historyCfg)
-			var reader loghistory.Reader
-			if evalClickHouseConn != nil && retentionStore != nil {
-				store := loghistory.NewClickHouseStore(evalClickHouseConn)
+			if evalClickHouseConn == nil || retentionStore == nil {
+				logger.Warn("sandbox log history requires ClickHouse and retention policy storage")
+				agentsServer.SetSandboxLogHistory(nil, days)
+			} else if store := sandboxLogHistoryStore(ctx, evalClickHouseConn); store != nil {
 				recorder := loghistory.NewRecorder(store, loghistory.Options{
 					Allowed: func(ctx context.Context, id string) bool {
 						return !retention.Enabled(contextkeys.WithTenantID(ctx, id))
@@ -2347,7 +2348,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					RetentionDays: days,
 				})
 				sandboxMgr.SetLogHistoryRecorder(recorder)
-				reader = store
+				agentsServer.SetSandboxLogHistory(store, days)
 				globalSandboxLogsShutdown = recorder.Shutdown
 				if sharedMode {
 					context.AfterFunc(ctx, func() {
@@ -2356,10 +2357,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						_ = recorder.Shutdown(shutdownCtx)
 					})
 				}
-			} else {
-				logger.Warn("sandbox log history requires ClickHouse and retention policy storage")
 			}
-			agentsServer.SetSandboxLogHistory(reader, days)
 		}
 
 		// Everstack-hosted compute exposes only the fixed machine catalog used
