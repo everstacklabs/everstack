@@ -64,11 +64,15 @@ func TestManagedSandboxLogRetentionUsesCurrentTenantTier(t *testing.T) {
 		{"instance-a", "pro", 90},
 		{"instance-b", "basic", 30},
 		{"instance-a", "free", 1},
+		{"instance-a", "starter", 1},
+		{"instance-b", " BUILD ", 30},
+		{"instance-c", "scale", 90},
+		{"instance-d", "future-tier", 0},
 	} {
 		mock.ExpectQuery(query).WithArgs(tc.tenant).
 			WillReturnRows(sqlmock.NewRows([]string{"organization_id", "plan_tier"}).AddRow("org-for-"+tc.tenant, tc.tier))
-		if days, known := daysFor(context.Background(), tc.tenant); !known || days != tc.days {
-			t.Fatalf("%s (%s) got days=%d known=%v", tc.tenant, tc.tier, days, known)
+		if days, known := daysFor(context.Background(), tc.tenant); known != (tc.days > 0) || days != tc.days {
+			t.Errorf("%s (%s) got days=%d known=%v, want %d days", tc.tenant, tc.tier, days, known, tc.days)
 		}
 	}
 	mock.ExpectQuery(query).WithArgs("unknown").WillReturnError(sql.ErrNoRows)

@@ -30,6 +30,7 @@ func sandboxLogRetention(managed bool, db *sqlx.DB, monitor enterprise.LicenseMo
 			tier = org.Tier
 		case monitor != nil:
 		}
+		tier = plans.CanonicalTier(tier)
 		if tier == "enterprise" && cfg.EnterpriseRetentionDays > 0 {
 			return cfg.EnterpriseRetentionDays, true
 		}
