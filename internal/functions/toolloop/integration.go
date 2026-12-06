@@ -12,8 +12,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
-	"github.com/everstacklabs/everstack/internal/retention"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
 )
 
