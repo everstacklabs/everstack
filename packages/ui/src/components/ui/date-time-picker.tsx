@@ -6,7 +6,11 @@
  * an end time in the future is clamped to now when applied.
  *
  * `presets` optionally adds a column of quick ranges on the left; picking one
- * is the caller's business (it usually applies at once and closes).
+ * is the caller's business (it usually applies at once and closes). A preset
+ * can be `disabled` with a short `note` saying why ("Beyond 1 day").
+ *
+ * `minDate` optionally sets the earliest instant that can be picked: days
+ * before it are disabled, and a start before it is raised to it on Apply.
  */
 import { useMemo, useState } from "react"
 import { Check, ChevronLeft, ChevronRight } from "lucide-react"
@@ -16,6 +20,10 @@ import { Button } from "./button"
 export type DateTimePickerPreset = {
     label: string
     active?: boolean
+    /** Shown but not pickable, for example past the data's retention. */
+    disabled?: boolean
+    /** A few words under the label, such as why the preset is disabled. */
+    note?: string
     onSelect: () => void
 }
 
@@ -70,6 +78,7 @@ function Month({
     end,
     hover,
     today,
+    minDay,
     onPick,
     onHover,
     onPrev,
@@ -80,6 +89,7 @@ function Month({
     end: Date | null
     hover: Date | null
     today: Date
+    minDay: Date | null
     onPick: (d: Date) => void
     onHover: (d: Date | null) => void
     onPrev?: () => void
@@ -130,7 +140,7 @@ function Month({
                 ))}
                 {Array.from({ length: days }, (_, i) => {
                     const day = new Date(month.getFullYear(), month.getMonth(), i + 1)
-                    const future = day > today
+                    const future = day > today || (!!minDay && day < minDay)
                     const isStart = !!lo && sameDay(day, lo)
                     const isEnd = !!hi && sameDay(day, hi)
                     const inside = !!lo && !!hi && day > lo && day < startOfDay(hi)
@@ -202,7 +212,7 @@ function TimeField({
                 invalid && "shadow-[0_0_0_1px_var(--color-danger-solid)]",
             )}
         >
-            <span className="text-brand-main-400">{day ? shortDate(day) : "—"}</span>
+            <span className="text-brand-main-400">{day ? shortDate(day) : "No day"}</span>
             <input
                 aria-label={`${label} time`}
                 value={value}
@@ -220,13 +230,17 @@ export function DateTimePicker({
     onDateRangeChange,
     onOpenChange,
     presets,
+    minDate,
 }: {
     dateRange: { start: Date | undefined; end: Date | undefined } | null
     onDateRangeChange: (range: { start: Date; end: Date }) => void
     onOpenChange: (open: boolean) => void
     presets?: DateTimePickerPreset[]
+    /** The earliest pickable instant. */
+    minDate?: Date
 }) {
     const today = useMemo(() => startOfDay(new Date()), [])
+    const minDay = minDate ? startOfDay(minDate) : null
     const [start, setStart] = useState<Date | null>(dateRange?.start ? startOfDay(dateRange.start) : null)
     const [end, setEnd] = useState<Date | null>(dateRange?.end ? startOfDay(dateRange.end) : null)
     const [hover, setHover] = useState<Date | null>(null)
@@ -258,7 +272,8 @@ export function DateTimePicker({
 
     const sMin = parseTime(startTime)
     const eMin = parseTime(endTime)
-    const from = start && sMin !== null ? at(start, sMin) : null
+    const picked = start && sMin !== null ? at(start, sMin) : null
+    const from = picked && minDate && picked < minDate ? minDate : picked
     const rawTo = end && eMin !== null ? at(end, eMin) : start && !end && eMin !== null ? at(start, eMin) : null
     const now = new Date()
     const to = rawTo && rawTo > now ? now : rawTo
@@ -269,7 +284,7 @@ export function DateTimePicker({
         if (!valid || !from || !rawTo) return
         const now = new Date()
         const end = keep(rawTo > now ? now : rawTo, dateRange?.end)
-        onDateRangeChange({ start: keep(from, dateRange?.start), end })
+        onDateRangeChange({ start: from === minDate ? from : keep(from, dateRange?.start), end })
         onOpenChange(false)
     }
 
@@ -279,7 +294,7 @@ export function DateTimePicker({
           ? "Times are 24-hour, like 09:30"
           : !ordered
             ? "The end must be after the start"
-            : `${duration(to!.getTime() - from!.getTime())}${rawTo && rawTo > now ? " · ends now" : ""}`
+            : `${duration(to!.getTime() - from!.getTime())}${rawTo && rawTo > now ? " · ends now" : ""}${from !== picked ? " · starts at the earliest available" : ""}`
 
     return (
         <div className="flex max-w-[calc(100vw-2rem)] flex-row overflow-x-auto">
@@ -294,15 +309,26 @@ export function DateTimePicker({
                             key={p.label}
                             type="button"
                             aria-pressed={!!p.active}
+                            disabled={p.disabled}
                             onClick={p.onSelect}
                             className={cn(
-                                "flex h-8 items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13.5px] transition-colors",
-                                p.active
-                                    ? "bg-[var(--es-press)] text-brand-main-50"
-                                    : "text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50",
+                                "flex items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13.5px] transition-colors",
+                                p.note ? "min-h-8 py-1" : "h-8",
+                                p.disabled
+                                    ? "cursor-default text-brand-main-450"
+                                    : p.active
+                                      ? "bg-[var(--es-press)] text-brand-main-50"
+                                      : "text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50",
                             )}
                         >
-                            {p.label}
+                            {p.note ? (
+                                <span className="flex min-w-0 flex-col">
+                                    <span className="whitespace-nowrap">{p.label}</span>
+                                    <span className="text-[11.5px] leading-tight text-brand-main-450">{p.note}</span>
+                                </span>
+                            ) : (
+                                p.label
+                            )}
                             {p.active && <Check className="size-3.5" />}
                         </button>
                     ))}
@@ -316,6 +342,7 @@ export function DateTimePicker({
                         end={end}
                         hover={hover}
                         today={today}
+                        minDay={minDay}
                         onPick={pick}
                         onHover={setHover}
                         onPrev={() => setRight(addMonths(right, -1))}
@@ -326,6 +353,7 @@ export function DateTimePicker({
                         end={end}
                         hover={hover}
                         today={today}
+                        minDay={minDay}
                         onPick={pick}
                         onHover={setHover}
                         onNext={atLatest ? undefined : () => setRight(addMonths(right, 1))}

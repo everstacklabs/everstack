@@ -19,6 +19,13 @@ var (
 	noopInstMgr  InstanceManager = noopInstanceManager{}
 )
 
+// HasLicenseMonitor distinguishes active license monitoring from the
+// Community Edition and context fallback implementations.
+func HasLicenseMonitor(monitor LicenseMonitor) bool {
+	_, noop := monitor.(noopLicenseMonitor)
+	return monitor != nil && !noop
+}
+
 // ---------------------------------------------------------------------------
 // noopLicenseEnforcer
 // ---------------------------------------------------------------------------

@@ -52,6 +52,8 @@ import {
     DEFAULT_SPIKE_WINDOW,
 } from '@/components/observability/issues/issue-alerts'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { FilterChips, FilterMenu, OverflowMenu, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
@@ -59,7 +61,6 @@ import {
     InfoTip,
     MUTED_TEXT_CLASS,
     ROW_DIVIDER,
-    ROW_MENU_TRIGGER,
     RuleIcon,
     Sentence,
     SkelLine,
@@ -78,10 +79,7 @@ const {
     DialogContent,
     DialogTitle,
     DialogDescription,
-    DropdownMenu,
-    DropdownMenuContent,
     DropdownMenuItem,
-    DropdownMenuTrigger,
     Switch,
 } = ui
 
@@ -340,38 +338,6 @@ function Meta({ parts, className }: { parts: ReactNode[]; className?: string }) 
     )
 }
 
-function RowMenu({
-    label,
-    children,
-    onCloseAutoFocus,
-}: {
-    label: string
-    children: ReactNode
-    onCloseAutoFocus?: (e: Event) => void
-}) {
-    return (
-        <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-                <button type="button" aria-label={label} className={ROW_MENU_TRIGGER}>
-                    <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
-                </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={6} className="min-w-44 p-1" onCloseAutoFocus={onCloseAutoFocus}>
-                {children}
-            </DropdownMenuContent>
-        </DropdownMenu>
-    )
-}
-
-function RowMenuItem({ icon, label, onSelect, danger }: { icon: string; label: string; onSelect: () => void; danger?: boolean }) {
-    return (
-        <DropdownMenuItem onSelect={onSelect} className={cn('gap-2 text-[13px]', danger && 'text-danger focus:text-danger')}>
-            <Iconify.Icon icon={icon} className="size-3.5" />
-            {label}
-        </DropdownMenuItem>
-    )
-}
-
 /**
  * Admin lists run the full width of the frame, flush, with their rows in
  * line with the toolbar above; no card around them.
@@ -390,8 +356,7 @@ function GroupHead({ title, count, info }: { title: string; count: number; info?
 }
 
 /** An empty list, in the list's place. */
-function EmptyCard({ icon, title, children, action }: { icon: string; title: string; children?: ReactNode; action?: ReactNode }) {
-}
+const EmptyCard = ListEmpty
 
 /** The scrolling body every tab sits in. */
 function TabBody({ children }: { children: ReactNode }) {

@@ -47,6 +47,7 @@ var baseAlertMigrations = []string{
 }
 
 const subjectMigration = "alert_events_subject_*"
+const deliveryLimitsMigration = "alert_delivery_limits_*"
 
 func readMigration(t *testing.T, pattern, file string) string {
 	t.Helper()
@@ -121,6 +122,7 @@ func testSchema(t *testing.T, withSubject bool) *sqlx.DB {
 	}
 	if withSubject {
 		execMigration(t, db, subjectMigration, "up.sql")
+		execMigration(t, db, deliveryLimitsMigration, "up.sql")
 	}
 	return db
 }

@@ -1,0 +1,19 @@
+<clickhouse>
+  <query_masking_rules>
+    <rule>
+      <name>everstack_sandbox_log_history_query</name>
+      <regexp><![CDATA[(?i)\bSELECT\s+sandbox_id,\s*session_id,\s*ts,\s*block_id,\s*seq,\s*stream,\s*source,\s*command,\s*exit_code,\s*level,\s*line\s+FROM\s+(?:[\w]+\.)?sandbox_logs\b[^\r\n]*]]></regexp>
+      <replace>[sandbox log history query masked]</replace>
+    </rule>
+    <rule>
+      <name>everstack_hex_query_parameters</name>
+      <regexp><![CDATA[(?i)\bunhex\s*\(\s*'[0-9a-f]*'\s*\)]]></regexp>
+      <replace>unhex('[MASKED]')</replace>
+    </rule>
+    <rule>
+      <name>everstack_named_history_parameters</name>
+      <regexp><![CDATA[\bparam_(?:tenant|sandbox|from|to|cursor_(?:ts|block|seq)|term\d+)\s*=\s*(?:'[0-9a-fA-F]*'|-?[0-9a-fA-F]+)]]></regexp>
+      <replace>[sandbox log history parameter masked]</replace>
+    </rule>
+  </query_masking_rules>
+</clickhouse>

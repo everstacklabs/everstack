@@ -76,6 +76,7 @@ var _ interface {
 
 // Server implements the AgentsService Connect/gRPC service.
 type Server struct {
+	sandboxLogHistory        *sandboxLogHistory
 	ctx                      context.Context          // Context containing CQRS system
 	engine                   *agentrt.Engine          // Agent runtime engine
 	sessionMgr               *agentrt.SessionManager  // Process-level session registry

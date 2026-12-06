@@ -130,7 +130,7 @@ func (n *NotificationRouter) notifyFiring(ctx context.Context, rule *AlertRuleRe
 			continue
 		}
 		if err := n.sendFiring(ctx, target, rule, metricValue, incident); err != nil {
-			if errors.Is(err, errEmailNotConfigured) {
+			if emailDeliverySkipped(err) || errors.Is(err, errIncidentClosed) {
 				continue
 			}
 			logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
@@ -210,10 +210,15 @@ func (n *NotificationRouter) NotifyDetails(ctx context.Context, rule *AlertRuleR
 			case "webhook":
 				err = n.sendWebhookPayload(ctx, target, formatDetailsPlaintext(rule, d), d.Data)
 			default:
-				err = n.sendNative(ctx, target, formatDetailsPlaintext(rule, d), rule.Severity, "trigger", rule.ID+":"+d.EventID)
+				eventID := d.EventID
+				// Issue notifications are one-shot events stored as resolved.
+				if strings.HasPrefix(rule.Metric, IssueMetricPrefix) {
+					eventID = ""
+				}
+				err = n.sendIncidentTrigger(ctx, target, formatDetailsPlaintext(rule, d), rule.Severity, eventID, rule.ID+":"+d.EventID)
 			}
 			if err != nil {
-				if errors.Is(err, errEmailNotConfigured) {
+				if emailDeliverySkipped(err) || errors.Is(err, errIncidentClosed) {
 					return
 				}
 				logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
@@ -325,7 +330,7 @@ func (n *NotificationRouter) NotifyResolved(ctx context.Context, rule *AlertRule
 			continue
 		}
 		if err := n.sendResolved(ctx, target, rule); err != nil {
-			if errors.Is(err, errEmailNotConfigured) {
+			if emailDeliverySkipped(err) {
 				continue
 			}
 			logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
@@ -367,11 +372,16 @@ func (n *NotificationRouter) sendFiring(ctx context.Context, target *Notificatio
 		return n.sendViaWebhook(ctx, target, formatFiringPlaintext(rule, metricValue))
 	case "email":
 		return n.sendEmail(ctx, target, rule, "firing", Details{
+			EventID: incident,
 			Subject: fmt.Sprintf("The value of %s is %.2f, which %s the threshold of %.2f over %s.", strings.ReplaceAll(rule.Metric, "_", " "), metricValue, operatorVerb(rule.Operator), rule.Threshold, formatDuration(rule.DurationSeconds)),
 			Fields:  []DetailField{{Name: "Value", Value: fmt.Sprintf("%.2f", metricValue)}, {Name: "Threshold", Value: fmt.Sprintf("%.2f", rule.Threshold)}},
 		})
 	default:
-		return n.sendNative(ctx, target, formatFiringPlaintext(rule, metricValue), rule.Severity, "trigger", incident)
+		eventID := incident
+		if eventID == rule.ID {
+			eventID = ""
+		}
+		return n.sendIncidentTrigger(ctx, target, formatFiringPlaintext(rule, metricValue), rule.Severity, eventID, incident)
 	}
 }
 

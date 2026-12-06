@@ -2,16 +2,11 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useCallback } from 'react'
 import yaml from 'js-yaml'
 import { z } from 'zod'
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  Loader,
-  Alert,
-  AlertDescription,
-} from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { Iconify } from '@everstack/ui/icons'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import { useAuthMode } from '@/hooks/auth/use-auth'
 import {
@@ -80,12 +75,15 @@ function configToYaml<T>(config: T): T {
 }
 
 const configSearchSchema = z.object({
-  tab: z.enum(CONFIG_SECTIONS as [ConfigSectionName, ...ConfigSectionName[]]).catch('rate_limit'),
+  tab: z.enum(CONFIG_SECTIONS as [ConfigSectionName, ...ConfigSectionName[]]).optional().catch(undefined),
 })
+
+const MEMORY_KEYS = ['tab'] as const
 
 export const Route = createFileRoute('/gateway/config')({
   component: GatewayConfigPage,
   validateSearch: configSearchSchema,
+  beforeLoad: restorePageMemory('gateway-config', MEMORY_KEYS, (s) => configSearchSchema.safeParse(s).success),
 })
 
 // Sections that have a dedicated nav surface elsewhere or are not yet
@@ -96,27 +94,13 @@ const HIDDEN_SECTIONS_BASE = new Set<ConfigSectionName>(['mcp_gateway'])
 // Sections that have no effect for managed-cloud tenants and would only
 // mislead them. Sandbox backend is picked once at gateway pod boot from
 // EVS_SANDBOX_BACKEND (set in our helm values to firecracker-agent for
-// every cloud pod) — there is no per-tenant override path. Showing the
+// every cloud pod); there is no per-tenant override path. Showing the
 // tab lets a tenant click around resource limits and ports that nothing
 // reads, then hit Save and assume it took effect.
 const HIDDEN_SECTIONS_CLOUD = new Set<ConfigSectionName>([
   ...HIDDEN_SECTIONS_BASE,
   'sandbox',
 ])
-
-const SECTION_ICONS: Record<ConfigSectionName, string> = {
-  rate_limit: 'mdi:speedometer',
-  load_balancer: 'mdi:scale-balance',
-  features: 'mdi:toggle-switch',
-  agents: 'mdi:robot-outline',
-  functions: 'mdi:function-variant',
-  mcp_gateway: 'mdi:transit-connection-variant',
-  sandbox: 'mdi:cube-outline',
-  cache: 'mdi:database',
-  fastpath: 'mdi:lightning-bolt',
-  telemetry: 'mdi:chart-timeline',
-  cors: 'mdi:web',
-}
 
 // Maps UI section names to their backend API section names.
 // These tabs are UI-only splits that read/write the same `features` backend section.
@@ -235,18 +219,14 @@ function ConfigSection<T extends ConfigSectionName>({
   )
 
   if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-48">
-        <Loader loaderText="Loading configuration..." />
-      </div>
-    )
+    return <SkelRows count={3} label="Loading configuration" lines={2} trail="icon" />
   }
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-48 text-danger">
-        <Iconify.Icon icon="mdi:alert-circle" className="h-5 w-5 mr-2" />
-        Failed to load configuration
+      <div className="flex items-center gap-2 px-1 py-4 text-sm text-danger">
+        <Iconify.Icon icon="lucide:triangle-alert" className="size-4" />
+        Could not load this section&apos;s configuration.
       </div>
     )
   }
@@ -396,7 +376,7 @@ function getSectionDescription(section: ConfigSectionName): string {
     case 'fastpath':
       return 'Configure low-latency request path with auth caching, exact/semantic response caching, and connection pooling'
     case 'telemetry':
-      return 'Forwarding traces and logs to your own collector — coming soon'
+      return 'Forwarding traces and logs to your own collector. Coming soon.'
     case 'cors':
       return 'Configure Cross-Origin Resource Sharing policies'
     default:
@@ -405,16 +385,17 @@ function getSectionDescription(section: ConfigSectionName): string {
 }
 
 function GatewayConfigPage() {
-  const { tab } = Route.useSearch()
+  const search = Route.useSearch()
+  const tab: ConfigSectionName = search.tab ?? 'rate_limit'
   const navigate = Route.useNavigate()
   const sectionStates = useSectionStates()
   const { data: authMode } = useAuthMode()
   const isSelfHosted = authMode?.mode === 'self_hosted'
   const hiddenSections = isSelfHosted ? HIDDEN_SECTIONS_BASE : HIDDEN_SECTIONS_CLOUD
+  useRememberPage('gateway-config', { tab: search.tab }, MEMORY_KEYS)
 
   // Bookmarked/external links to a now-hidden tab (e.g. ?tab=sandbox in
-  // cloud) would render a blank pane because TabsContent filters out the
-  // section. Redirect once on mount to the default tab.
+  // cloud) would render a blank pane. Redirect once to the default tab.
   useEffect(() => {
     if (hiddenSections.has(tab)) {
       navigate({
@@ -425,4 +406,75 @@ function GatewayConfigPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, hiddenSections])
 
+  // The sections scroll on a narrow row; keep the open one in sight, also
+  // when the page opens on a section past the edge. The row is portalled
+  // into the shell, so on a first load it can mount a few frames later.
+  useEffect(() => {
+    let frame = 0
+    let tries = 0
+    const reveal = () => {
+      const el = document.getElementById(`config-section-${tab}`)
+      if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      else if (tries++ < 30) frame = requestAnimationFrame(reveal)
+    }
+    reveal()
+    return () => cancelAnimationFrame(frame)
+  }, [tab])
+
+  const sections = (Object.keys(CONFIG_SECTION_LABELS) as ConfigSectionName[]).filter(
+    (s) => !hiddenSections.has(s),
+  )
+
+  return (
+    <div className="flex w-full flex-col">
+      <PageToolbar>
+        <PageViews<ConfigSectionName>
+          label="Configuration sections"
+          value={tab}
+          onChange={(value) => navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true })}
+          // Ten sections outgrow the row beside Save; they scroll rather than wrap.
+          className="min-w-0 overflow-x-auto scrollbar-hide"
+          idPrefix="config-section"
+          tabs={sections.map((section) => ({
+            key: section,
+            label: (
+              <>
+                {CONFIG_SECTION_LABELS[section]}
+                {sectionStates[section].hasChanges && (
+                  <>
+                    <span aria-hidden className="size-1.5 self-center rounded-full bg-brand-secondary-400" />
+                    <span className="sr-only">(modified)</span>
+                  </>
+                )}
+              </>
+            ),
+          }))}
+        />
+      </PageToolbar>
+
+      {isSelfHosted && (
+        <p className="flex items-start gap-2 bg-brand-secondary-700/20 px-4 py-2 text-xs text-brand-secondary-300 es-rule-b">
+          <Iconify.Icon icon="lucide:info" className="mt-px size-3.5 shrink-0" />
+          <span>
+            <strong className="font-medium">CLI YAML stays the source of truth on self-hosted gateways.</strong>{' '}
+            Changes made here are overridden by the CLI configuration on restart.
+          </span>
+        </p>
+      )}
+
+      <div className="p-4">
+        {/* Every section stays mounted, so unsaved edits survive switching. */}
+        {sections.map((section) => (
+          <div
+            key={section}
+            role="tabpanel"
+            aria-labelledby={`config-section-${section}`}
+            hidden={section !== tab}
+          >
+            <ConfigSection section={section} />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }

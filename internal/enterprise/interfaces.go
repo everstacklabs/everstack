@@ -277,6 +277,7 @@ const (
 	UsageTypeChannelBindings     UsageType = "CHANNEL_BINDINGS"
 	UsageTypeSpawnDepth          UsageType = "SPAWN_DEPTH"
 	UsageTypeSessionRetention    UsageType = "SESSION_RETENTION_DAYS"
+	UsageTypeSandboxLogRetention UsageType = "SANDBOX_LOG_RETENTION_DAYS"
 )
 
 // UsageLimit represents a single usage limit configuration.

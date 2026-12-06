@@ -34,6 +34,7 @@ var CEUsageLimits = map[UsageType]int64{
 	UsageTypeChannelBindings:     -1,
 	UsageTypeSpawnDepth:          1,
 	UsageTypeSessionRetention:    7,
+	UsageTypeSandboxLogRetention: 1,
 }
 
 // ceDivergesFromFree records every CE limit that deliberately differs from the

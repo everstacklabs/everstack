@@ -50,11 +50,11 @@ export function ProvidersTable({
                         />
                     </div>
                     <div className="flex flex-col min-w-0">
-                        <span className="text-sm font-medium text-white light:text-brand-main-50 truncate">
+                        <span className="text-sm font-medium text-brand-main-50 truncate">
                             {provider.catalog?.displayName}
                         </span>
                         <div className="flex items-center gap-2">
-                            <span className="text-xs text-white/50 light:text-black/50 truncate">
+                            <span className="text-xs text-brand-main-400 truncate">
                                 {provider.catalog?.name}
                             </span>
                         </div>
@@ -101,9 +101,9 @@ export function ProvidersTable({
                 minWidth: 130,
                 render: (provider: ProviderStatus) => {
                     const date = provider.configuration?.createdAt
-                    if (!date) return <span className="text-white/30 light:text-black/30 text-xs">-</span>
+                    if (!date) return <span className="text-brand-main-450 text-xs">-</span>
                     return (
-                        <span className="text-sm text-white/70 light:text-black/70">
+                        <span className="text-sm text-brand-main-200">
                             {dayjs(date).format('MMM D, YYYY')}
                         </span>
                     )
@@ -117,9 +117,9 @@ export function ProvidersTable({
                 minWidth: 140,
                 render: (provider: ProviderStatus) => {
                     const date = (provider as any).lastUsedAt || provider.configuration?.lastUsedAt
-                    if (!date) return <span className="text-white/30 light:text-black/30 text-xs">-</span>
+                    if (!date) return <span className="text-brand-main-450 text-xs">-</span>
                     return (
-                        <span className="text-sm text-white/70 light:text-black/70">
+                        <span className="text-sm text-brand-main-200">
                             {dayjs(date).format('MMM D, YYYY LT')}
                         </span>
                     )
@@ -133,7 +133,7 @@ export function ProvidersTable({
             width: 140,
             minWidth: 120,
             render: (provider) => (
-                <span className="text-sm text-white/70 light:text-black/70">
+                <span className="text-sm text-brand-main-200">
                     {isConfiguredTable
                         ? `${provider.configuredModelsCount} enabled`
                         : `${provider.availableModelsCount} available`
@@ -149,9 +149,9 @@ export function ProvidersTable({
             minWidth: 150,
             render: (provider) => {
                 const baseUrl = provider.configuration?.customBaseUrl || provider.catalog?.baseUrl
-                if (!baseUrl) return <span className="text-white/30 light:text-black/30 text-xs">-</span>
+                if (!baseUrl) return <span className="text-brand-main-450 text-xs">-</span>
                 return (
-                    <span className="text-xs text-white/50 light:text-black/50 truncate block max-w-[200px]">
+                    <span className="text-xs text-brand-main-400 truncate block max-w-[200px]">
                         {baseUrl}
                     </span>
                 )
