@@ -235,9 +235,15 @@ RUN install -m 0644 /tmp/coding-agents /etc/everstack-coding-agents \
 # workflows aligned.
 RUN echo "sandbox" > /etc/hostname
 
-# Wheel events in tmux's alternate screen scroll the pane's own history.
+# tmux leaves the mouse to the terminal, so dragging selects text and the
+# wheel scrolls the way it does in any terminal. With mouse on, tmux took
+# drags into copy mode (its own highlight and a [1/2] counter) and the
+# browser console could not select. smcup@/rmcup@ keep tmux on the
+# terminal's normal screen, so lines that scroll off the top land in the
+# terminal's own scrollback (the console keeps 5000; so do SSH clients).
 COPY <<'TMUX' /etc/tmux.conf
-set -g mouse on
+set -g mouse off
+set -ga terminal-overrides ',*:smcup@:rmcup@'
 set -g history-limit 5000
 set -g default-terminal "tmux-256color"
 TMUX
