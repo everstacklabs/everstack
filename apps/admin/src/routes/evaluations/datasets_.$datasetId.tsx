@@ -581,7 +581,7 @@ function DatasetDetailPageContent() {
         <DetailHeading
           backTo="/evaluations/datasets"
           backLabel="Datasets"
-          title={dataset?.name ?? datasetId}
+          title={dataset?.name ?? (datasetLoading ? '' : datasetId)}
           meta={items ? `${count} ${count === 1 ? 'item' : 'items'}` : undefined}
         />
       </div>

@@ -99,7 +99,7 @@ function PromptDetailContent() {
                 <DetailHeading
                     backTo="/evaluations/prompts-library"
                     backLabel="Prompts"
-                    title={prompt?.name ?? promptId}
+                    title={prompt?.name ?? (promptLoading ? '' : promptId)}
                     meta={prompt?.description || undefined}
                 />
             </div>
