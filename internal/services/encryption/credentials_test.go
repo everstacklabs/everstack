@@ -171,3 +171,21 @@ func TestCredentialReaderRolloutBeforeEnvelopeWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNewCredentialTypeBindsOwnerDuringLegacyWrites(t *testing.T) {
+	c := testKeyring(t, "v1", map[string]string{"v1": strings.Repeat("t", 44)}, true)
+	c.writeLegacy = true
+	sealed, err := c.EncryptNewFor("org", "record", "test-value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := c.DecryptFor("org", "record", sealed); err != nil || plain != "test-value" {
+		t.Fatal("round trip", err)
+	}
+	if _, err := c.DecryptFor("other", "record", sealed); err == nil {
+		t.Fatal("wrong org decrypted new credential")
+	}
+	if c.WritesEnvelopes() {
+		t.Fatal("changed the write mode for existing credentials")
+	}
+}

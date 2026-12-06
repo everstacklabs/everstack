@@ -58,9 +58,6 @@ type GeneralPrefs = {
   landingPage: LandingPage
   tablePageSize: string
   density: InterfaceDensity
-  notifyProductUpdates: boolean
-  notifySystemAlerts: boolean
-  notifyWeeklySummary: boolean
   sessionTimeoutMinutes: string
   enforceMfa: boolean
 }
@@ -73,9 +70,6 @@ const DEFAULT_PREFS: GeneralPrefs = {
   landingPage: '/observability/logs',
   tablePageSize: '25',
   density: DEFAULT_INTERFACE_DENSITY,
-  notifyProductUpdates: true,
-  notifySystemAlerts: true,
-  notifyWeeklySummary: false,
   sessionTimeoutMinutes: '60',
   enforceMfa: false,
 }
@@ -92,6 +86,16 @@ const TIMEZONE_OPTIONS = [
 ]
 
 
+/**
+ * Keys an earlier version stored for email toggles nothing ever read. They
+ * are dropped on load so the next save clears them from storage.
+ */
+const RETIRED_PREF_KEYS = [
+  'notifyProductUpdates',
+  'notifySystemAlerts',
+  'notifyWeeklySummary',
+] as const
+
 function getStorageKey(orgId: string) {
   return `mf:general-settings:${orgId || 'default'}`
 }
@@ -102,6 +106,9 @@ function loadPrefs(orgId: string): GeneralPrefs {
     const raw = localStorage.getItem(getStorageKey(orgId))
     if (!raw) return DEFAULT_PREFS
     const parsed = JSON.parse(raw) as Partial<GeneralPrefs>
+    for (const key of RETIRED_PREF_KEYS) {
+      delete (parsed as Record<string, unknown>)[key]
+    }
     const legacyParsed = parsed as Partial<GeneralPrefs> & {
       trooperDescription?: string
     }
@@ -329,9 +336,6 @@ function GeneralSettingsPage() {
               </TabsTrigger>
               <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="interface">
                 Interface
-              </TabsTrigger>
-              <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="notifications">
-                Notifications
               </TabsTrigger>
               <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="security">
                 Security
@@ -581,61 +585,6 @@ function GeneralSettingsPage() {
                     onChange={handleDensityChange}
                   />
                 </div>
-              </div>
-            </Section>
-          </TabsContent>
-
-          <TabsContent value="notifications" className="mt-4">
-            {/* ── Notification Preferences ── */}
-            <Section
-              icon="lucide:bell"
-              title="Notification Preferences"
-              description="Control which operational updates are sent to your team."
-              footer={
-                <Button
-                  onClick={() =>
-                    handleSaveLocalPrefs('Notification preferences saved')
-                  }
-                  variant="default"
-                >
-                  Save Notifications
-                </Button>
-              }
-            >
-              <div className="space-y-1.5">
-                <ToggleRow
-                  label="Product Update Emails"
-                  description="Release notes and feature announcements."
-                  checked={prefs.notifyProductUpdates}
-                  onCheckedChange={(checked) =>
-                    setPrefs((prev) => ({
-                      ...prev,
-                      notifyProductUpdates: checked,
-                    }))
-                  }
-                />
-                <ToggleRow
-                  label="System Alert Emails"
-                  description="Critical service and platform notifications."
-                  checked={prefs.notifySystemAlerts}
-                  onCheckedChange={(checked) =>
-                    setPrefs((prev) => ({
-                      ...prev,
-                      notifySystemAlerts: checked,
-                    }))
-                  }
-                />
-                <ToggleRow
-                  label="Weekly Usage Summary"
-                  description="Usage recap delivered once per week."
-                  checked={prefs.notifyWeeklySummary}
-                  onCheckedChange={(checked) =>
-                    setPrefs((prev) => ({
-                      ...prev,
-                      notifyWeeklySummary: checked,
-                    }))
-                  }
-                />
               </div>
             </Section>
           </TabsContent>

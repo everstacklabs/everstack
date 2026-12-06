@@ -861,16 +861,25 @@ func (r *Repository) AutoRecover(ctx context.Context, id string) error {
 
 // UpdateAutoIntervals changes the Daytona-style auto-lifecycle
 // intervals on a live sandbox. Nil pointers leave the corresponding
-// column untouched. Returns ErrNotFound for unknown ids.
-func (r *Repository) UpdateAutoIntervals(ctx context.Context, id string, stop, archive, del *int32) error {
+// column untouched. The write is scoped to owner, the caller's
+// TenantInstanceScope.SandboxTenantID. A row matches when owner is its
+// tenant_id (what the scoped DB lookup compares) or its instance_id (what
+// the in-memory ownership check compares), so the predicate admits the rows
+// either ownership path already resolves for that caller and no other. An unknown
+// id, another tenant's sandbox and an empty owner all return ErrNotFound,
+// so the caller cannot tell them apart.
+func (r *Repository) UpdateAutoIntervals(ctx context.Context, id, owner string, stop, archive, del *int32) error {
+	if owner == "" {
+		return ErrNotFound
+	}
 	const q = `
 		UPDATE sandbox_instances
 		SET auto_stop_minutes    = COALESCE($2, auto_stop_minutes),
 		    auto_archive_minutes = COALESCE($3, auto_archive_minutes),
 		    auto_delete_minutes  = COALESCE($4, auto_delete_minutes),
 		    updated_at = NOW()
-		WHERE id = $1`
-	res, err := r.db.ExecContext(ctx, q, id, stop, archive, del)
+		WHERE id = $1 AND (tenant_id = $5 OR instance_id = $5)`
+	res, err := r.db.ExecContext(ctx, q, id, stop, archive, del, owner)
 	if err != nil {
 		return fmt.Errorf("UpdateAutoIntervals: %w", err)
 	}

@@ -162,6 +162,10 @@ func (h *SelfHostedAuthHandler) handleTokenExchange(w http.ResponseWriter, r *ht
 		WorkspaceID: workspaceID, WorkspaceSlug: workspaceSlug, InstanceURL: instanceURL,
 	})
 	if err != nil {
+		if errors.Is(err, errCloudSignInUnavailable) {
+			http.Error(w, "Access verification unavailable. Please retry sign-in.", http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, service.ErrNoOrganization) {
 			http.Redirect(w, r, "/login?error=no_organization", http.StatusFound)
 			return
@@ -268,13 +272,26 @@ func (h *SelfHostedAuthHandler) admitCloudSignIn(ctx context.Context, in cloudSi
 		}
 	}
 	{
+		// A sign-in mints a session and ends; no request continues from
+		// here to carry the decision. Each later request is decided again
+		// by the entry path it arrives through.
 		target := entryaccess.FromContext(ctx)
-		if !entryaccess.AllowedCloudIdentity(ctx, h.entryDB, in.ExternalID, target, "cloud_signin") {
+		decision := entryaccess.DecideCloudIdentity(ctx, h.entryDB, in.ExternalID, target, "cloud_signin")
+		if !decision.Allowed {
+			if decision.Unavailable {
+				// Not "you have no organization": the policy could not be
+				// read. Callers report it as a failed sign-in to retry.
+				return nil, errCloudSignInUnavailable
+			}
 			return nil, service.ErrNoOrganization
 		}
 	}
 	return user, nil
 }
+
+// errCloudSignInUnavailable is a sign-in refused because the access policy
+// could not be read in time. It is deliberately not ErrNoOrganization.
+var errCloudSignInUnavailable = errors.New("access verification unavailable")
 
 // SetEntryAuthorizationDB installs the authoritative platform database. A
 // cloud-connected standalone instance without platform access retains its
@@ -527,6 +544,10 @@ func (h *SelfHostedAuthHandler) handleCloudCallback(w http.ResponseWriter, r *ht
 		OrgID: exch.OrganizationID, OrgSlug: exch.OrganizationSlug, OrgRole: exch.OrganizationRole,
 	})
 	if err != nil {
+		if errors.Is(err, errCloudSignInUnavailable) {
+			http.Error(w, "Access verification unavailable. Please retry sign-in.", http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, service.ErrNoOrganization) {
 			http.Redirect(w, r, "/login?error=no_organization", http.StatusFound)
 			return

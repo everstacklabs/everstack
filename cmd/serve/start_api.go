@@ -790,6 +790,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	entryaccess.LogMode()
 	if managedGateway {
 		ctx = entryaccess.WithAuthorizationDB(ctx, retentionPolicyDB)
+		// Learn which organizations enforce before the first request, and
+		// keep the list fresh. One bounded read here; it never blocks
+		// startup for longer, and readiness does not depend on it.
+		entryaccess.WatchEnforcingOrganizations(ctx, retentionPolicyDB)
 	}
 
 	// Owner-managed policy is read from shared platform metadata. Each request
@@ -2559,11 +2563,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// reconciler — scans running rows, writes desired_state=
 			// 'sleeping' on idle ones, and lets the reconciler converge.
 			// Decoupled so policy changes don't touch the state machine.
-			idle := sandboxlc.NewIdleChecker(agentsDB, repo)
+			idle := sandboxlc.NewIdleChecker(agentsDB)
 			// Persistent troopers and keep-warm sandboxes have idle
 			// policy the SQL pass can't express (active-session and
 			// trigger checks); the manager supplies those candidates.
 			idle.SpecialCandidates = sandboxMgr.IdleSleepCandidatesSpecial
+			// A coding agent still printing in a terminal counts as work.
+			idle.KeepAwake = sandboxMgr.CodingAgentKeepsAwake
 			go func() {
 				if err := idle.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 					logger.WithError(err).Error("sandbox_idle_checker: stopped with error")
@@ -3389,6 +3395,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr, alertDashboardURL)
+		alertNotifier.SetDestinationCipher(credentialCipher)
 		alertNotifier.SetEmailSender(emailSender)
 		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
 
@@ -3412,6 +3419,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}()
 
 		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
+		alertsServer.SetDestinationCipher(credentialCipher)
 		alertsServer.SetFeatureGate(alertsGate.CheckWithPlan)
 		if channelConfigStore != nil {
 			alertsServer.SetChannelConfigs(channelConfigStore)

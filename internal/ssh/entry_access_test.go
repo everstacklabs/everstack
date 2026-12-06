@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/jmoiron/sqlx"
 	"strings"
@@ -75,6 +76,7 @@ func TestTemporarySSHTokenRechecksHumanCreator(t *testing.T) {
 				inst.InstanceID = "instance"
 				mgr.SeedInstancesForTest(map[string]*sandbox.Instance{"sandbox": inst})
 				p := NewProxy(ProxyConfig{KeyStore: NewKeyStore(sqlx.NewDb(raw, "sqlmock")), SandboxManager: mgr, AuthorizationDB: sqlx.NewDb(platform, "sqlmock")})
+				entryaccesstest.StartGateway(p.config.AuthorizationDB, policy)
 				now := time.Now()
 				// Token organization is deliberately different. Only the persisted instance
 				// may select the organization for the policy query.

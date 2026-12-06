@@ -10,6 +10,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/everstacklabs/everstack/internal/database"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -101,6 +102,7 @@ func TestValidateAPIKeyAcceptsVerifiedCLIBearerForEnabledService(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
+	interceptor.SetEntryAuthorizationDB(entryaccesstest.NewShadowPool(t))
 	interceptor.SetCLIDeviceTokenManager(manager)
 	header := http.Header{}
 	header.Set(common.Authorization, "Bearer "+token)
@@ -158,6 +160,7 @@ func TestValidateAPIKeyAcceptsSignedDeviceBearerForOpenAIAgentsService(t *testin
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(rawDB, "sqlmock"))
+	interceptor.SetEntryAuthorizationDB(entryaccesstest.NewShadowPool(t))
 	interceptor.SetCLIAuthorizationDB(sqlx.NewDb(rawDB, "sqlmock"))
 	interceptor.SetCLIDeviceTokenManager(manager)
 	header := http.Header{}
@@ -221,6 +224,7 @@ func TestValidateAPIKeyAcceptsVerifiedCLIBearerForFunctionLookup(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(rawDB, "sqlmock"))
+	interceptor.SetEntryAuthorizationDB(entryaccesstest.NewShadowPool(t))
 	interceptor.SetCLIDeviceTokenManager(manager)
 	header := http.Header{}
 	header.Set(common.Authorization, "Bearer "+token)
@@ -301,6 +305,7 @@ func TestValidateAPIKeyUsesSeparateCLIAuthorizationDB(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(sessionRawDB, "sqlmock"))
+	interceptor.SetEntryAuthorizationDB(entryaccesstest.NewShadowPool(t))
 	interceptor.SetCLIAuthorizationDB(sqlx.NewDb(authRawDB, "sqlmock"))
 	interceptor.SetCLIDeviceTokenManager(manager)
 	header := http.Header{}
@@ -410,6 +415,7 @@ func TestValidateAPIKeyResolvesPlatformUserByVerifiedCLIEmail(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
+	interceptor.SetEntryAuthorizationDB(entryaccesstest.NewShadowPool(t))
 	interceptor.SetCLIDeviceTokenManager(manager)
 	header := http.Header{}
 	header.Set(common.Authorization, "Bearer "+token)

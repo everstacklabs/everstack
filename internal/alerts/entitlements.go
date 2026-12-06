@@ -22,7 +22,7 @@ func (e *RuleCapError) Error() string {
 	return fmt.Sprintf("Your plan includes %d alert %s. Upgrade to Build for unlimited alert rules.", e.Max, noun)
 }
 
-var ErrTargetTypeUnavailable = errors.New("Webhook and channel alert delivery is on the Build plan. Starter alerts are delivered by email.")
+var ErrTargetTypeUnavailable = errors.New("This destination requires the Build plan. Starter includes email, Slack, Discord and Google Chat.")
 
 type entitlementKey struct{}
 type tenantEntitlement struct {

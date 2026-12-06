@@ -60,6 +60,12 @@ func (s *CLIServer) SetSandboxManager(mgr *sandbox.SandboxManager) {
 type apiKeyContext struct {
 	UserID string
 	OrgID  string
+	// Decision is the entry decision for a device-token principal, made for
+	// the member the token resolved to on the request's instance. The CLI
+	// handlers authenticate inside the handler, so there is no later context
+	// to attach it to: it travels on the principal instead. Zero for API-key
+	// principals and when no platform database is configured (no check ran).
+	Decision entryaccess.Decision
 }
 
 // resolveAPIKeyContext extracts user_id and org_id from the API key used to authenticate.
@@ -215,12 +221,14 @@ func (s *CLIServer) resolveJWTContext(ctx context.Context, tokenStr string) (*ap
 	}
 	// A JWT is only proof of a past membership; when the platform DB is
 	// available, require that the membership still exists.
+	var decision entryaccess.Decision
 	if s.authDB != nil {
-		if err := s.requireCurrentMembership(ctx, identity); err != nil {
+		decision, err = s.currentMembershipDecision(ctx, identity)
+		if err != nil {
 			return nil, err
 		}
 	}
-	return &apiKeyContext{UserID: identity.UserID, OrgID: identity.OrganizationID}, nil
+	return &apiKeyContext{UserID: identity.UserID, OrgID: identity.OrganizationID, Decision: decision}, nil
 }
 
 // requestOrganizationID returns the organization the middleware bound this
@@ -254,6 +262,13 @@ func (s *CLIServer) SetAuthorizationDB(db *sqlx.DB) {
 func (s *CLIServer) SetEntryAuthorizationDB(db *sqlx.DB) { s.entryDB = db }
 
 func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *deviceauth.Identity) error {
+	_, err := s.currentMembershipDecision(ctx, identity)
+	return err
+}
+
+// currentMembershipDecision is requireCurrentMembership with the entry
+// decision for the member on the request's instance.
+func (s *CLIServer) currentMembershipDecision(ctx context.Context, identity *deviceauth.Identity) (entryaccess.Decision, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var membership struct {
@@ -280,17 +295,17 @@ func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *devi
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			logger.WithError(err).Warn("cli: membership lookup failed")
 		}
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
+		return entryaccess.Decision{}, connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
 	}
 	// Refused once the account's credentials were revoked after the token
 	// was issued (an undone email change).
 	revoked, err := deviceauth.CredentialsRevoked(queryCtx, s.authDB, membership.UserID, identity.IssuedAt)
 	if err != nil {
 		logger.WithError(err).Warn("cli: credential revocation check failed")
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token could not be checked"))
+		return entryaccess.Decision{}, connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token could not be checked"))
 	}
 	if revoked {
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
+		return entryaccess.Decision{}, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
 	}
 	target := entryaccess.Target{}
 	if tc := tenant.ConfigFromContext(ctx); tc != nil {
@@ -300,10 +315,15 @@ func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *devi
 	} else {
 		target.InstanceID = identity.InstanceID
 	}
-	if !entryaccess.Allowed(queryCtx, s.entryDB, membership.UserID, target, "cli_handler") {
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
+	decision := entryaccess.Decide(queryCtx, s.entryDB, membership.UserID, target, "cli_handler")
+	if !decision.Allowed {
+		if decision.Unavailable {
+			// The policy could not be read: an outage, not a bad token.
+			return entryaccess.Decision{}, connect.NewError(connect.CodeUnavailable, errors.New("access verification unavailable, retry shortly"))
+		}
+		return entryaccess.Decision{}, connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
 	}
-	return nil
+	return decision, nil
 }
 
 // ============================================

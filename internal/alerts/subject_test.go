@@ -91,6 +91,6 @@ type targetsOnly struct {
 	targets []*NotificationTargetRecord
 }
 
-func (s *targetsOnly) GetTargetsForRule(context.Context, string) ([]*NotificationTargetRecord, error) {
+func (s *targetsOnly) GetTargetsForRule(context.Context, string, string) ([]*NotificationTargetRecord, error) {
 	return s.targets, nil
 }

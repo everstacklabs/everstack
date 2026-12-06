@@ -17,8 +17,10 @@ func TestAlertEntitlementsForTier(t *testing.T) {
 			got := cfg.AlertsForTier(tier)
 			paid := tier == "basic" || tier == "pro" || tier == "enterprise"
 			wantMax := 1
+			wantTargets := []string{"slack", "discord", "google_chat", "email"}
 			if paid {
 				wantMax = -1
+				wantTargets = append(wantTargets, "webhook", "channel", "teams", "pagerduty")
 			}
 			if got.MaxEnabledRules != wantMax || got.Unlimited() != paid || !reflect.DeepEqual(got.TargetTypes, wantTargets) {
 				t.Fatalf("entitlements = %+v, want max %d, targets %v", got, wantMax, wantTargets)

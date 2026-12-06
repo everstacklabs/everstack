@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"net/http"
 	"strings"
 
@@ -39,6 +40,8 @@ func requireTenantID(ctx context.Context) (string, error) {
 
 // Server implements the AlertsService gRPC server.
 type Server struct {
+	slackApp            *slackDestinationApp
+	destinationCipher   *encryption.CredentialCipher
 	ctx                 context.Context
 	store               alerts.AlertStore
 	evaluator           *alerts.Evaluator
@@ -55,6 +58,39 @@ type Server struct {
 // implements it.
 type ChannelConfigLookup interface {
 	GetChannelConfig(ctx context.Context, id, tenantID string) (*channels.ChannelConfigRecord, error)
+}
+
+func (s *Server) SetDestinationCipher(cipher *encryption.CredentialCipher) {
+	s.destinationCipher = cipher
+}
+
+func (s *Server) prepareDestination(record *alerts.NotificationTargetRecord, credential *string, creating bool) error {
+	if !alerts.IsNativeDestination(record.TargetType) {
+		if credential != nil {
+			return connect.NewError(connect.CodeInvalidArgument, errors.New("unexpected destination credential"))
+		}
+		return nil
+	}
+	if record.ChannelConfigID.Valid || record.PlatformChannelRef.Valid || record.WebhookURL.Valid || len(record.EmailAddresses) != 0 || string(record.WebhookHeaders) != "{}" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("use only the credential for the selected destination"))
+	}
+	// An omitted edit must preserve a concurrent credential rotation.
+	record.DestinationCiphertext = sql.NullString{}
+	if credential == nil && !creating {
+		return nil
+	}
+	if credential == nil {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("a destination credential is required"))
+	}
+	if err := alerts.ValidateDestinationCredential(record.TargetType, *credential); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	sealed, err := s.destinationCipher.EncryptNewFor(record.TenantID, record.DestinationReference(), *credential)
+	if err != nil {
+		return connect.NewError(connect.CodeUnavailable, errors.New("destination credential storage unavailable"))
+	}
+	record.DestinationCiphertext = sql.NullString{String: sealed, Valid: true}
+	return nil
 }
 
 // SetChannelConfigs sets the tenant-scoped channel config lookup used to
@@ -125,7 +161,7 @@ func (s *Server) checkGate(ctx context.Context, procedure string) error {
 
 // CreateServer creates a new alerts Server.
 func CreateServer(ctx context.Context, store alerts.AlertStore, evaluator *alerts.Evaluator) *Server {
-	return &Server{ctx: ctx, store: store, evaluator: evaluator}
+	return &Server{slackApp: configuredSlackDestinationApp(), ctx: ctx, store: store, evaluator: evaluator}
 }
 
 // WithInterceptors adds service-specific interceptors that run before the
@@ -407,6 +443,20 @@ func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Requ
 		return nil, err
 	}
 
+	credential := msg.DestinationCredential
+	if msg.SlackGrant != nil {
+		if record.TargetType != "slack" || credential != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("choose one Slack connection method"))
+		}
+		webhook, err := s.slackWebhook(ctx, tenantID, msg.SlackGrant)
+		if err != nil {
+			return nil, err
+		}
+		credential = &webhook
+	}
+	if err := s.prepareDestination(record, credential, true); err != nil {
+		return nil, err
+	}
 	if err := s.store.CreateNotificationTarget(ctx, record); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("create notification target: %w", err))
 	}
@@ -457,6 +507,9 @@ func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Requ
 	if err := alerts.CheckTargetType(ctx, tenantID, targetType); err != nil {
 		return nil, targetPolicyError(err)
 	}
+	if existing.TargetType != targetType && (alerts.IsNativeDestination(existing.TargetType) || alerts.IsNativeDestination(targetType)) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("create a new destination to change its provider"))
+	}
 	existing.TargetType = targetType
 	if msg.Name != nil {
 		existing.Name = *msg.Name
@@ -495,7 +548,13 @@ func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Requ
 		return nil, err
 	}
 
+	if err := s.prepareDestination(existing, msg.DestinationCredential, false); err != nil {
+		return nil, err
+	}
 	if err := s.store.UpdateNotificationTarget(ctx, existing); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("notification target not found"))
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -551,12 +610,27 @@ func (s *Server) TestNotificationTarget(ctx context.Context, req *connect.Reques
 	if err := s.checkGate(ctx, alertsconnect.AlertsServiceTestNotificationTargetProcedure); err != nil {
 		return nil, err
 	}
-	target, err := s.store.GetNotificationTarget(ctx, req.Msg.Id, tenantID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if target == nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("notification target not found"))
+	var target *alerts.NotificationTargetRecord
+	if req.Msg.DraftType != nil || req.Msg.DestinationCredential != nil {
+		kind := targetTypeToString(req.Msg.GetDraftType())
+		if req.Msg.Id != "" || !alerts.IsNativeDestination(kind) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("choose a native destination to test"))
+		}
+		if err := alerts.CheckTargetType(ctx, tenantID, kind); err != nil {
+			return nil, targetPolicyError(err)
+		}
+		target = &alerts.NotificationTargetRecord{ID: uuid.NewString(), TenantID: tenantID, TargetType: kind, WebhookHeaders: []byte("{}")}
+		if err := s.prepareDestination(target, req.Msg.DestinationCredential, true); err != nil {
+			return nil, err
+		}
+	} else {
+		target, err = s.store.GetNotificationTarget(ctx, req.Msg.Id, tenantID)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		if target == nil {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("notification target not found"))
+		}
 	}
 	if target.TargetType == "email" {
 		if err := alerts.AllowTestEmail(tenantID); err != nil {
@@ -564,13 +638,14 @@ func (s *Server) TestNotificationTarget(ctx context.Context, req *connect.Reques
 		}
 	}
 
-	if s.evaluator != nil {
-		if err := s.evaluator.TestNotificationTarget(ctx, target); err != nil {
-			return connect.NewResponse(&alertspb.TestNotificationTargetResponse{
-				Success: false,
-				Message: err.Error(),
-			}), nil
-		}
+	if s.evaluator == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("alert delivery unavailable"))
+	}
+	if err := s.evaluator.TestNotificationTarget(ctx, target); err != nil {
+		return connect.NewResponse(&alertspb.TestNotificationTargetResponse{
+			Success: false,
+			Message: err.Error(),
+		}), nil
 	}
 
 	return connect.NewResponse(&alertspb.TestNotificationTargetResponse{
@@ -1014,6 +1089,16 @@ func targetTypeToString(t alertspb.NotificationTargetType) string {
 		return "channel"
 	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_WEBHOOK:
 		return "webhook"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_SLACK:
+		return "slack"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_DISCORD:
+		return "discord"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_TEAMS:
+		return "teams"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_PAGERDUTY:
+		return "pagerduty"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_GOOGLE_CHAT:
+		return "google_chat"
 	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_EMAIL:
 		return "email"
 	default:
@@ -1027,6 +1112,16 @@ func stringToTargetType(s string) alertspb.NotificationTargetType {
 		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_CHANNEL
 	case "webhook":
 		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_WEBHOOK
+	case "slack":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_SLACK
+	case "discord":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_DISCORD
+	case "teams":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_TEAMS
+	case "pagerduty":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_PAGERDUTY
+	case "google_chat":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_GOOGLE_CHAT
 	case "email":
 		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_EMAIL
 	default:

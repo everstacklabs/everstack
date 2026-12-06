@@ -160,6 +160,7 @@ export interface SandboxInstance {
   errorReason?: string
   /** Auto-stop interval in minutes. 0 = disabled. */
   autoStopInterval?: number
+  autoStopConfigured?: boolean
   /** Auto-archive interval in minutes. 0 = disabled. */
   autoArchiveInterval?: number
   /** Auto-delete interval in minutes. -1 = never, 0 = ephemeral. */
@@ -182,6 +183,28 @@ export interface SandboxTemplate {
   envVars?: Record<string, string>
   workDir: string
   tags?: string[]
+}
+
+/**
+ * A coding-agent CLI preinstalled in every sandbox. Picked at create time, it
+ * starts in the sandbox's first terminal tab. Proto3 JSON leaves out empty
+ * fields, so anything past the id and name may be missing.
+ */
+export interface SandboxCodingAgent {
+  id: string
+  name: string
+  vendor?: string
+  description?: string
+  /** The binary the first terminal starts, e.g. "claude". */
+  command?: string
+  /** An Iconify id, like the templates' icons. */
+  icon?: string
+  /** How to sign in once it is running. May hold `code` in backticks. */
+  loginHint?: string
+  apiKeyEnv?: string[]
+  docsUrl?: string
+  /** Memory it needs to run comfortably, in MB. An int64, so protobuf JSON may send it as a string. */
+  recommendedMemoryMb?: number | string
 }
 
 export interface SandboxExecution {
@@ -359,6 +382,14 @@ function normalizeStatus(status: string | undefined): string {
   return status
 }
 
+function withAutoStopInterval(inst: SandboxInstance): SandboxInstance {
+  // Protobuf JSON omits scalar zero. A configured zero disables auto-stop.
+  if (inst.autoStopConfigured && inst.autoStopInterval === undefined) {
+    return { ...inst, autoStopInterval: 0 }
+  }
+  return inst
+}
+
 export async function listSandboxInstances(
   tenantId: string,
   opts?: { status?: string; limit?: number; offset?: number },
@@ -369,7 +400,7 @@ export async function listSandboxInstances(
   >('ListSandboxInstances', { tenantId, ...opts })
   // Normalize status from proto enum format
   const instances = (resp.instances ?? []).map((inst) => ({
-    ...inst,
+    ...withAutoStopInterval(inst),
     status: normalizeStatus(inst.status),
   }))
   return {
@@ -386,7 +417,7 @@ export async function getSandboxInstance(
     { tenantId?: string; sandboxId?: string },
     { instance: SandboxInstance }
   >('GetSandboxInstance', { tenantId, sandboxId })
-  return { ...resp.instance, status: normalizeStatus(resp.instance.status) }
+  return { ...withAutoStopInterval(resp.instance), status: normalizeStatus(resp.instance.status) }
 }
 
 export async function destroySandbox(
@@ -480,7 +511,9 @@ export interface CreateSandboxParams {
   /** Enable computer-use (desktop/browser automation) support. */
   computerUse?: boolean
   /** Object-storage mounts (S3/R2/GCS/Azure) to attach at creation. */
-  mounts?: SandboxStorageMount[]  /** Minutes of idleness before the sandbox stops. 0 leaves the plan default. */
+  mounts?: SandboxStorageMount[]
+  /** A coding agent's id from ListSandboxTemplates, started in the first terminal. Left out for a plain shell. */
+  codingAgent?: string  /** Minutes of idleness before the sandbox stops. 0 leaves the plan default. */
   autoStopInterval?: number
   /** Machine class from the catalog, when the gateway offers fixed sizes. */
   machineClass?: string
@@ -575,12 +608,26 @@ export async function listSandboxMachines(): Promise<SandboxMachineCatalog> {
 
 // ─── Sandbox Templates (read-only catalog) ───────────────────────────
 
-export async function listSandboxTemplates(): Promise<SandboxTemplate[]> {
+/** What a sandbox can be started from: the images, and the coding agents it can open with. */
+export interface SandboxCatalog {
+  templates: SandboxTemplate[]
+  /** Empty on a gateway too old to list them. */
+  codingAgents: SandboxCodingAgent[]
+}
+
+export async function listSandboxCatalog(): Promise<SandboxCatalog> {
   const resp = await connectRPC<
     Record<string, never>,
-    { templates?: SandboxTemplate[] }
+    { templates?: SandboxTemplate[]; codingAgents?: SandboxCodingAgent[] }
   >('ListSandboxTemplates', {})
-  return resp.templates ?? []
+  return {
+    templates: resp.templates ?? [],
+    codingAgents: (resp.codingAgents ?? []).filter((agent) => agent.id && agent.name),
+  }
+}
+
+export async function listSandboxTemplates(): Promise<SandboxTemplate[]> {
+  return (await listSandboxCatalog()).templates
 }
 
 export async function getSandboxTemplate(
@@ -1134,7 +1181,7 @@ export async function updateSandboxAutoIntervals(
     },
     { instance: SandboxInstance }
   >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals })
-  return resp.instance
+  return withAutoStopInterval(resp.instance)
 }
 
 // ─── File System API ─────────────────────────────────────────────────

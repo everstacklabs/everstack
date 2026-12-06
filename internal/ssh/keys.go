@@ -324,11 +324,20 @@ func (s *KeyStore) ListAccessBySandbox(ctx context.Context, sandboxID, tenantID 
 	return grants, nil
 }
 
-// AllowsEntry rechecks a stored human principal after the existing key/token
-// credential and sandbox scope checks. API-key principals keep their grants.
-func (s *KeyStore) AllowsEntry(ctx context.Context, platformDB *sqlx.DB, userID, instanceID, path string) bool {
+// EntryDecision rechecks a stored human principal after the existing key/token
+// credential and sandbox scope checks, and returns the full decision so the
+// caller can act on its permission set, not only on admission.
+//
+// API-key principals keep their grants, and a standalone gateway has nothing
+// to check: both get an admitted decision with Mode off, which never reads as
+// enforcing. Decision.Allowed is the answer the callers used to get as a bool.
+//
+// An SSH connection has no request context to attach the decision to, so it
+// is returned, never stored: each caller holds it at the point it admits the
+// connection.
+func (s *KeyStore) EntryDecision(ctx context.Context, platformDB *sqlx.DB, userID, instanceID, path string) entryaccess.Decision {
 	if !entryaccess.HumanPrincipal(userID) || (platformDB == nil && !entryaccess.Managed(ctx)) {
-		return true
+		return entryaccess.Decision{UserID: userID, InstanceID: instanceID, Mode: entryaccess.Off, Allowed: true}
 	}
-	return entryaccess.AllowedStoredUser(ctx, platformDB, s.db, userID, entryaccess.Target{InstanceID: instanceID}, path)
+	return entryaccess.DecideStoredUser(ctx, platformDB, s.db, userID, entryaccess.Target{InstanceID: instanceID}, path)
 }
