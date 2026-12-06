@@ -68,7 +68,17 @@ func TestCodingAgentKeepsAwakeSleepsWhenAgentQuiet(t *testing.T) {
 	}
 }
 
-func TestCodingAgentKeepsAwakeHasACeiling(t *testing.T) {
+func TestCodingAgentKeepsAwakeHasNoDefaultCeiling(t *testing.T) {
+	t.Setenv(CodingAgentsEnvVar, "1")
+	t.Setenv(CodingAgentMaxUnattendedEnvVar, "")
+	b := &codingAgentProbeBackend{stdout: guestOutput(time.Second)}
+	m := &SandboxManager{backend: b}
+	if !m.CodingAgentKeepsAwake(context.Background(), "sbx_1", time.Now().Add(-48*time.Hour), 15*time.Minute) {
+		t.Fatal("an agent that is still printing let its sandbox sleep without an operator cap")
+	}
+}
+
+func TestCodingAgentKeepsAwakeHonoursOperatorCeiling(t *testing.T) {
 	t.Setenv(CodingAgentsEnvVar, "1")
 	t.Setenv(CodingAgentMaxUnattendedEnvVar, "1h")
 	b := &codingAgentProbeBackend{stdout: guestOutput(time.Second)}
@@ -102,12 +112,16 @@ func TestCodingAgentKeepsAwakeOffWhenGateOff(t *testing.T) {
 	}
 }
 
-func TestCodingAgentMaxUnattendedDefault(t *testing.T) {
+func TestCodingAgentMaxUnattendedDefaultsToNoCap(t *testing.T) {
 	for _, v := range []string{"", "nonsense", "-1h", "0"} {
 		t.Setenv(CodingAgentMaxUnattendedEnvVar, v)
-		if got := CodingAgentMaxUnattended(); got != 4*time.Hour {
-			t.Fatalf("%q: got %s, want 4h default", v, got)
+		if got := CodingAgentMaxUnattended(); got != 0 {
+			t.Fatalf("%q: got %s, want no cap", v, got)
 		}
+	}
+	t.Setenv(CodingAgentMaxUnattendedEnvVar, "8h")
+	if got := CodingAgentMaxUnattended(); got != 8*time.Hour {
+		t.Fatalf("8h: got %s", got)
 	}
 }
 

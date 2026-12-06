@@ -20,17 +20,19 @@ import (
 // not a client is attached, so this also covers a closed browser tab and
 // agents the user started by hand.
 //
-// Output alone never keeps a sandbox up forever: once the last real use
-// (keystroke, exec, file op, request) is older than
-// CodingAgentMaxUnattended, the sandbox sleeps as before. That bounds
-// the cost of a TUI that redraws while idle.
+// The sandbox's idle window is the only limit: it stays up while an
+// agent keeps printing and sleeps one window after the agent goes quiet.
+// There is no default ceiling, because none of the nine agents print
+// while they wait for input (measured on prod 2026-12-06, every agent
+// left at its first screen for 8 to 12 minutes printed nothing).
 
-// CodingAgentMaxUnattendedEnvVar overrides the ceiling (Go duration,
-// for example "8h"). Zero or invalid values fall back to the default.
+// CodingAgentMaxUnattendedEnvVar optionally caps how long agent output
+// alone may keep a sandbox up after its last real use (keystroke, exec,
+// file op, request). Go duration, for example "8h". Unset, zero or
+// invalid means no cap.
 const CodingAgentMaxUnattendedEnvVar = "EVS_SANDBOX_CODING_AGENT_MAX_UNATTENDED"
 
 const (
-	defaultCodingAgentMaxUnattended = 4 * time.Hour
 	// codingAgentProbeTTL is how long one probe answer is reused.
 	codingAgentProbeTTL = time.Minute
 	// codingAgentProbeTimeout bounds one exec into the guest. A guest
@@ -41,15 +43,16 @@ const (
 	codingAgentTmuxSocket = "/run/everstack/tmux.sock"
 )
 
-// CodingAgentMaxUnattended returns how long agent output alone may keep
-// an otherwise idle sandbox running.
+// CodingAgentMaxUnattended returns the operator's cap on how long agent
+// output alone may keep an otherwise idle sandbox running, or 0 for no
+// cap.
 func CodingAgentMaxUnattended() time.Duration {
 	if v := strings.TrimSpace(os.Getenv(CodingAgentMaxUnattendedEnvVar)); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
 		}
 	}
-	return defaultCodingAgentMaxUnattended
+	return 0
 }
 
 type codingAgentProbe struct {
@@ -123,7 +126,7 @@ func (m *SandboxManager) CodingAgentKeepsAwake(ctx context.Context, sandboxID st
 		return false
 	}
 	now := time.Now()
-	if !lastUsedAt.IsZero() && now.Sub(lastUsedAt) > CodingAgentMaxUnattended() {
+	if limit := CodingAgentMaxUnattended(); limit > 0 && !lastUsedAt.IsZero() && now.Sub(lastUsedAt) > limit {
 		m.codingAgentProbes.Delete(sandboxID)
 		return false
 	}
