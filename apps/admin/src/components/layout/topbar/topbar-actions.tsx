@@ -14,7 +14,6 @@ import {
   CustomAction,
 } from './action-components'
 import { routeActions } from './routes'
-import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
 import { cn } from '@everstack/utils/functions/cn'
 import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
 import { useFeatureSet } from '@/hooks/use-features'
@@ -213,8 +212,6 @@ export function TopbarActions({
       )}
 
       {/* Global dialogs */}
-      {pathname === '/vault/llm-providers' && <CatalogSyncSettings />}
-
       {pathname === '/deployments/functions' && (
         <CreateFunctionDialog
           open={isCreateDialogOpen}
