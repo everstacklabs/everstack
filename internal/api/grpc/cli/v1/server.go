@@ -7,17 +7,18 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/google/uuid"
 	gwruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
+	"github.com/everstacklabs/everstack/internal/api/surfaceauth"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
@@ -66,6 +67,31 @@ type apiKeyContext struct {
 	// to attach it to: it travels on the principal instead. Zero for API-key
 	// principals and when no platform database is configured (no check ran).
 	Decision entryaccess.Decision
+}
+
+// The CLI can authenticate a second credential inside its handler. Check
+// that principal's decision even when another principal reached the interceptor.
+func (s *CLIServer) authorizeCLIRequest(ctx context.Context, header http.Header, procedure string) (*apiKeyContext, error) {
+	principal, err := s.resolveAPIKeyContext(ctx, header)
+	if err != nil {
+		return nil, err
+	}
+	permission, ok := surfaceauth.AccessFor(procedure)
+	if !ok {
+		return nil, connect.NewError(connect.CodePermissionDenied, entryaccess.ErrPermissionDenied)
+	}
+	if principal.Decision.Mode != "" {
+		err = principal.Decision.CheckPermission(procedure, permission)
+	} else {
+		err = entryaccess.CheckPermission(ctx, s.entryDB, procedure, permission)
+	}
+	if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+		return nil, connect.NewError(connect.CodeUnavailable, err)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodePermissionDenied, err)
+	}
+	return principal, nil
 }
 
 // resolveAPIKeyContext extracts user_id and org_id from the API key used to authenticate.
@@ -222,6 +248,9 @@ func (s *CLIServer) resolveJWTContext(ctx context.Context, tokenStr string) (*ap
 	// A JWT is only proof of a past membership; when the platform DB is
 	// available, require that the membership still exists.
 	var decision entryaccess.Decision
+	if s.authDB == nil && entryaccess.Managed(ctx) {
+		return nil, connect.NewError(connect.CodeUnavailable, entryaccess.ErrPolicyUnavailable)
+	}
 	if s.authDB != nil {
 		decision, err = s.currentMembershipDecision(ctx, identity)
 		if err != nil {
@@ -331,7 +360,7 @@ func (s *CLIServer) currentMembershipDecision(ctx context.Context, identity *dev
 // ============================================
 
 func (s *CLIServer) Whoami(ctx context.Context, req *connect.Request[clipb.WhoamiRequest]) (*connect.Response[clipb.WhoamiResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceWhoamiProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +395,7 @@ type worktreeConfigRow struct {
 }
 
 func (s *CLIServer) PushConfig(ctx context.Context, req *connect.Request[clipb.PushConfigRequest]) (*connect.Response[clipb.PushConfigResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServicePushConfigProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +452,7 @@ func (s *CLIServer) PushConfig(ctx context.Context, req *connect.Request[clipb.P
 }
 
 func (s *CLIServer) ListConfigs(ctx context.Context, req *connect.Request[clipb.ListConfigsRequest]) (*connect.Response[clipb.ListConfigsResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceListConfigsProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +486,7 @@ func (s *CLIServer) ListConfigs(ctx context.Context, req *connect.Request[clipb.
 }
 
 func (s *CLIServer) GetConfig(ctx context.Context, req *connect.Request[clipb.GetConfigRequest]) (*connect.Response[clipb.GetConfigResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceGetConfigProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +510,7 @@ func (s *CLIServer) GetConfig(ctx context.Context, req *connect.Request[clipb.Ge
 }
 
 func (s *CLIServer) DeleteConfig(ctx context.Context, req *connect.Request[clipb.DeleteConfigRequest]) (*connect.Response[clipb.DeleteConfigResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceDeleteConfigProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -508,7 +537,7 @@ func (s *CLIServer) CreateSandbox(ctx context.Context, req *connect.Request[clip
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox provisioning is not configured"))
 	}
 
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceCreateSandboxProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -563,7 +592,7 @@ func (s *CLIServer) ListSandboxes(ctx context.Context, req *connect.Request[clip
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox provisioning is not configured"))
 	}
 
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceListSandboxesProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -591,7 +620,7 @@ func (s *CLIServer) StopSandbox(ctx context.Context, req *connect.Request[clipb.
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox provisioning is not configured"))
 	}
 
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceStopSandboxProcedure)
 	if err != nil {
 		return nil, err
 	}

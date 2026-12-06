@@ -176,7 +176,7 @@ func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID string)
 	// The signature branch authenticates inside this handler and returns
 	// only an error, so the decision is held here rather than on a context.
 	// The permission check for this branch belongs at this point (design 3.8).
-	if !s.sshKeyStore.EntryDecision(ctx, s.entryAuthorizationDB, sshKey.UserID, tenantID, "ssh_shell_signature").Allowed {
+	if err := s.sshKeyStore.EntryDecision(ctx, s.entryAuthorizationDB, sshKey.UserID, tenantID, "ssh_shell_signature").CheckPermission("ssh_shell_signature", "sandboxes.write"); err != nil {
 		return fmt.Errorf("SSH signature verification failed")
 	}
 
