@@ -235,17 +235,33 @@ RUN install -m 0644 /tmp/coding-agents /etc/everstack-coding-agents \
 # workflows aligned.
 RUN echo "sandbox" > /etc/hostname
 
-# tmux leaves the mouse to the terminal, so dragging selects text and the
-# wheel scrolls the way it does in any terminal. With mouse on, tmux took
-# drags into copy mode (its own highlight and a [1/2] counter) and the
-# browser console could not select. smcup@/rmcup@ keep tmux on the
-# terminal's normal screen, so lines that scroll off the top land in the
-# terminal's own scrollback (the console keeps 5000; so do SSH clients).
+# Mouse on, so the wheel scrolls tmux history. smcup@/rmcup@ keep tmux on
+# the terminal's normal screen, which leaves the terminal's own scrollback
+# holding about one line, so with the mouse off (v0.1.45-7532e56) the wheel
+# could not reach history at all: coding agents and long output were stuck
+# on the visible screen in the console and over SSH.
+#
+# Dragging still selects. The web console hands primary-button drags to the
+# browser (shell-terminal.tsx), so tmux never sees them. An SSH client that
+# forwards the drag gets tmux's own selection, copied to the client's
+# clipboard over OSC 52 (set-clipboard) on release, when tmux leaves copy mode
+# again so typing reaches the shell. The terminal's own bypass (Shift-drag in
+# most, Option-drag in iTerm2) still selects natively.
+#
+# Right-click goes to programs that use the mouse and otherwise does nothing:
+# tmux's default opens its pane menu, whose one-key items (split, kill,
+# respawn) the next keystroke would hit.
+#
+# smcup@/rmcup@ stays because the shell-log parser (shell_lines.go) is tuned
+# on tmux output drawn on the normal screen.
 COPY <<'TMUX' /etc/tmux.conf
-set -g mouse off
+set -g mouse on
+set -g set-clipboard on
 set -ga terminal-overrides ',*:smcup@:rmcup@'
 set -g history-limit 5000
 set -g default-terminal "tmux-256color"
+bind -n MouseDown3Pane if -Ft= "#{mouse_any_flag}" "select-pane -t= ; send -M"
+unbind -n M-MouseDown3Pane
 TMUX
 
 # Shell command audit (Phase A of the shell-logs pipeline).

@@ -20,6 +20,7 @@ import {
     resolveTerminalTheme,
 } from './terminal-theme'
 import { scrollDragsFromFrame } from './drag-scroll'
+import { selectNativelyOnDrag } from './native-selection'
 import '@xterm/xterm/css/xterm.css'
 
 /** Failed tries in a row before the line stops saying the shell is fine. */
@@ -220,6 +221,8 @@ export function ShellTerminal({ sandboxId, instance, shellSessionId: pinnedShell
             // A selection drag scrolls only once it leaves the padded frame,
             // not as soon as it crosses into the gutter around the grid.
             scrollDragsFromFrame(terminal, host.parentElement ?? host)
+            // tmux tracks the mouse for wheel scrolling; drags still select in the page.
+            selectNativelyOnDrag(terminal)
             setOpened(true)
             observer.observe(host)
             fitVisibleTerminal()
