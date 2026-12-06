@@ -19,10 +19,12 @@ import {
   Hash,
   ListTodo,
   Play,
-  Plus,
   X,
 } from 'lucide-react'
 import { Iconify } from '@everstack/ui/icons'
+import { usePermissions } from '@/hooks/auth'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 
 export const Route = createFileRoute('/evaluations/')({
   component: EvaluationsHomePage,
@@ -42,7 +44,7 @@ function enterDelay(index: number) {
 }
 
 const cardClass =
-  'rounded border border-brand-main-700 bg-brand-main-950 light:border-brand-main-200 light:bg-brand-main-50'
+  'rounded border border-brand-main-700 bg-brand-main-950'
 
 function EvaluationsHomePage() {
   const gate = useFeatureGate(FeatureKey.EVALUATIONS)
@@ -80,6 +82,8 @@ function RunStatusIcon({ status }: { status?: string }) {
 }
 
 function EvaluationsHomeContent() {
+  const navigate = useNavigate()
+  const { can } = usePermissions()
   const { data: runs, isLoading: runsLoading } = useEvalRuns()
   const { data: datasets, isLoading: datasetsLoading } = useDatasets()
   const { data: scoreConfigs, isLoading: scorersLoading } = useScoreConfigs()
@@ -88,9 +92,18 @@ function EvaluationsHomeContent() {
   const allDatasets = datasets ?? []
   const allScorers = scoreConfigs ?? []
 
+  // A dashboard has no list to search or narrow: its one action, starting a
+  // run, sits at the end of the product tabs.
+  const actions = can('resource:create') && (
+    <PageTabsTrailing>
+      <PrimaryAction label="New run" className="h-7" onClick={() => void navigate({ to: '/evaluations/runs/new' })} />
+    </PageTabsTrailing>
+  )
+
   if (runsLoading || datasetsLoading || scorersLoading) {
     return (
-      <div className="flex h-full w-full items-center justify-center text-white/70 light:text-black/70">
+      <div className="flex h-full w-full items-center justify-center text-brand-main-200">
+        {actions}
         <Loader loaderText="Loading evaluations..." />
       </div>
     )
@@ -98,6 +111,7 @@ function EvaluationsHomeContent() {
 
   return (
     <div className="h-full w-full overflow-y-auto scrollbar-macos">
+      {actions}
       {allRuns.length === 0 ? (
         <GuidedStart
           datasetCount={allDatasets.length}
@@ -166,7 +180,7 @@ function GuidedStart({
     <div className="flex min-h-full items-center justify-center px-6 py-10">
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
         <div className={`text-center ${enterClass}`} style={enterDelay(0)}>
-          <div className="mx-auto mb-4 flex h-9 w-9 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/70 light:border-brand-main-200 light:bg-white">
+          <div className="mx-auto mb-4 flex h-9 w-9 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/70 light:bg-white">
             <Iconify.Icon
               icon="lucide:flask-conical"
               className="size-4 text-brand-secondary-300 light:text-brand-secondary-700"
@@ -190,7 +204,7 @@ function GuidedStart({
                 key={step.key}
                 className={`flex items-start gap-4 p-4 ${
                   index > 0
-                    ? 'border-t border-brand-main-700/70 light:border-brand-main-200'
+                    ? 'border-t border-brand-main-700/70'
                     : ''
                 }`}
               >
@@ -242,7 +256,7 @@ function GuidedStart({
 
         <Link
           to="/evaluations/playgrounds"
-          className={`group flex items-center gap-3 rounded border border-brand-main-700 bg-brand-main-950 p-4 transition-colors hover:border-brand-secondary-500/50 light:border-brand-main-200 light:bg-brand-main-50 ${enterClass}`}
+          className={`group flex items-center gap-3 rounded border border-brand-main-700 bg-brand-main-950 p-4 transition-colors hover:border-brand-secondary-500/50 ${enterClass}`}
           style={enterDelay(2)}
         >
           <Blocks className="h-4 w-4 shrink-0 text-brand-secondary-300 light:text-brand-secondary-700" />
@@ -277,8 +291,6 @@ function Overview({
   datasets: any[]
   scorers: any[]
 }) {
-  const navigate = useNavigate()
-
   const runningCount = useMemo(
     () =>
       runs.filter((run: any) => run.status?.toLowerCase() === 'running').length,
@@ -399,24 +411,17 @@ function Overview({
       </div>
 
       <section className={`${cardClass} ${enterClass}`} style={enterDelay(3)}>
-        <div className="flex items-center justify-between gap-3 border-b border-brand-main-700/70 px-4 py-3 light:border-brand-main-200">
+        <div className="flex items-center justify-between gap-3 border-b border-brand-main-700/70 px-4 py-3">
           <h4 className="text-sm font-semibold text-white light:text-brand-main-50">
             Recent runs
           </h4>
           <div className="flex items-center gap-2">
             <Link
               to="/evaluations/runs"
-              className="text-xs text-white/45 transition-colors hover:text-white light:text-black/45 light:hover:text-black"
+              className="text-xs text-brand-main-400 transition-colors hover:text-brand-main-50"
             >
               View all
             </Link>
-            <Button
-              size="sm"
-              onClick={() => void navigate({ to: '/evaluations/runs/new' })}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              New eval run
-            </Button>
           </div>
         </div>
         <div>
@@ -427,7 +432,7 @@ function Overview({
               params={{ runId: run.id }}
               className={`flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-brand-main-900 light:hover:bg-brand-main-100 ${
                 index > 0
-                  ? 'border-t border-brand-main-700/40 light:border-brand-main-200/70'
+                  ? 'border-t border-brand-main-700/40/70'
                   : ''
               }`}
             >
