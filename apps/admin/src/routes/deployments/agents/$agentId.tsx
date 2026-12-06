@@ -1,3 +1,5 @@
+import { SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import {
   createFileRoute,
   Link,
@@ -18,7 +20,6 @@ import {
   SessionStatus,
 } from '@/server/agents'
 import { ChatSessionSwitcher } from '@/components/deployments/agents/chat-session-switcher'
-import { Loader } from '@everstack/ui/components'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getSandboxInstance } from '@/server/sandbox'
@@ -326,35 +327,24 @@ function AgentDetailLayout() {
   }, [isProvisioning, sandboxHealth.status, queryClient, agentId])
 
   if (isLoading) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-        <Loader loaderText="Loading agent..." />
-      </div>
-    )
+    return <SkelRows count={6} label="Loading agent" lines={1} meta flush className="es-rule-b" />
   }
 
   if (error || !agent) {
+    // A missing agent is not a failure to load; say it plainly.
+    const notFound = !error || /not.?found/i.test(error.message)
     return (
-      <div className="flex-1 flex flex-col items-center justify-center">
-        <div className="relative mb-6">
-          <div className="absolute inset-0 bg-danger-surface-strong rounded-full blur-xl" />
-          <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-            <AlertTriangle className="size-8 text-danger" />
-          </div>
-        </div>
-        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
-          {error?.message ?? 'Agent not found'}
-        </h3>
-        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed mb-4">
-          The agent may have been deleted or you may not have access.
-        </p>
-        <Link
-          to="/deployments/agents"
-          className="text-sm text-brand-secondary-400 hover:text-brand-secondary-300"
-        >
-          Back to agents
-        </Link>
-      </div>
+      <ListEmpty
+        icon="lucide:triangle-alert"
+        title={notFound ? 'Agent not found' : 'Could not load this agent'}
+        action={
+          <Link to="/deployments/agents" className="text-sm text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50">
+            Back to agents
+          </Link>
+        }
+      >
+        {notFound ? 'It may have been deleted, or you may not have access to it.' : error?.message}
+      </ListEmpty>
     )
   }
 
