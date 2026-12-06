@@ -13,13 +13,13 @@ import (
 // window and last use.
 func TestPGIdleCheckerAsksKeepAwake(t *testing.T) {
 	db := pgscratch.New(t, "idle_keep_awake")
-	pgscratch.MustExec(t, db, sandboxInstancesDDL, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state,last_used_at,auto_stop_minutes) VALUES
+	pgscratch.MustExec(t, db, sandboxInstancesDDL, idleCheckerSideTables, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state,last_used_at,auto_stop_minutes) VALUES
 		('sbx_agent','s1','t','firecracker','img','running',NOW() - interval '20 minutes',NULL),
 		('sbx_idle','s2','t','firecracker','img','running',NOW() - interval '20 minutes',NULL),
 		('sbx_custom','s3','t','firecracker','img','running',NOW() - interval '40 minutes',30),
 		('sbx_fresh','s4','t','firecracker','img','running',NOW() - interval '1 minute',NULL)`)
 	repo := NewRepository(db)
-	idle := NewIdleChecker(db, repo)
+	idle := NewIdleChecker(db)
 
 	asked := map[string]time.Duration{}
 	idle.KeepAwake = func(_ context.Context, id string, lastUsedAt time.Time, window time.Duration) bool {
@@ -55,12 +55,12 @@ func TestPGIdleCheckerAsksKeepAwake(t *testing.T) {
 // stale list.
 func TestPGIdleCheckerRechecksRowAfterKeepAwake(t *testing.T) {
 	db := pgscratch.New(t, "idle_recheck")
-	pgscratch.MustExec(t, db, sandboxInstancesDDL, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state,last_used_at) VALUES
+	pgscratch.MustExec(t, db, sandboxInstancesDDL, idleCheckerSideTables, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state,last_used_at) VALUES
 		('sbx_used','s1','t','firecracker','img','running',NOW() - interval '20 minutes'),
 		('sbx_woken','s2','t','firecracker','img','running',NOW() - interval '20 minutes'),
 		('sbx_idle','s3','t','firecracker','img','running',NOW() - interval '20 minutes')`)
 	repo := NewRepository(db)
-	idle := NewIdleChecker(db, repo)
+	idle := NewIdleChecker(db)
 	idle.KeepAwake = func(_ context.Context, id string, _ time.Time, _ time.Duration) bool {
 		switch id {
 		case "sbx_used":
@@ -83,11 +83,11 @@ func TestPGIdleCheckerRechecksRowAfterKeepAwake(t *testing.T) {
 // keep a sandbox that just went idle from sleeping.
 func TestPGIdleCheckerKeptAwakeRowsDoNotStarveBatch(t *testing.T) {
 	db := pgscratch.New(t, "idle_starve")
-	pgscratch.MustExec(t, db, sandboxInstancesDDL, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state,last_used_at) VALUES
+	pgscratch.MustExec(t, db, sandboxInstancesDDL, idleCheckerSideTables, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state,last_used_at) VALUES
 		('sbx_agent','s1','t','firecracker','img','running',NOW() - interval '3 hours'),
 		('sbx_new','s2','t','firecracker','img','running',NOW() - interval '16 minutes')`)
 	repo := NewRepository(db)
-	idle := NewIdleChecker(db, repo)
+	idle := NewIdleChecker(db)
 	idle.BatchSize = 1
 	idle.KeepAwake = func(_ context.Context, id string, _ time.Time, _ time.Duration) bool { return id == "sbx_agent" }
 	for n := 0; n < 3; n++ {
@@ -98,5 +98,31 @@ func TestPGIdleCheckerKeptAwakeRowsDoNotStarveBatch(t *testing.T) {
 	}
 	if got := loadCommitted(t, repo, "sbx_agent"); got.Desired != DesireRunning {
 		t.Fatalf("sbx_agent desired_state = %q, want running", got.Desired)
+	}
+}
+
+// The tables the idle query joins for persistent and keep-warm rows.
+const idleCheckerSideTables = `CREATE TABLE agent_sessions(trooper_id uuid, agent_id uuid, tenant_id text, status text);
+CREATE TABLE sandbox_crons(sandbox_id text, enabled boolean, auto_recreate boolean);
+CREATE TABLE sandbox_webhooks(LIKE sandbox_crons)`
+
+// Rows the budget leaves unasked must not be put to sleep unasked.
+func TestPGIdleCheckerSkipsRowsPastKeepAwakeBudget(t *testing.T) {
+	db := pgscratch.New(t, "idle_budget")
+	pgscratch.MustExec(t, db, sandboxInstancesDDL, idleCheckerSideTables, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state,last_used_at) VALUES
+		('sbx_slow','s1','t','firecracker','img','running',NOW() - interval '16 minutes'),
+		('sbx_later','s2','t','firecracker','img','running',NOW() - interval '30 minutes')`)
+	repo := NewRepository(db)
+	idle := NewIdleChecker(db)
+	idle.KeepAwakeBudget = 50 * time.Millisecond
+	idle.KeepAwake = func(ctx context.Context, id string, _ time.Time, _ time.Duration) bool {
+		<-ctx.Done() // a guest that never answers
+		return false
+	}
+	idle.tick(context.Background())
+	for _, id := range []string{"sbx_slow", "sbx_later"} {
+		if got := loadCommitted(t, repo, id); got.Desired != DesireRunning {
+			t.Fatalf("%s desired_state = %q; slept without a keep-awake answer", id, got.Desired)
+		}
 	}
 }

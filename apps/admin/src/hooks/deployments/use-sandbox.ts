@@ -528,7 +528,8 @@ export function useUpdateSandboxAutoIntervals(): UseMutationResult<
   return useMutation({
     mutationFn: ({ sandboxId, ...intervals }) =>
       updateSandboxAutoIntervals(orgId, sandboxId, intervals),
-    onSuccess: () => {
+    onSuccess: (_, { sandboxId }) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
     },
   })

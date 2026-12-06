@@ -196,12 +196,23 @@ func (s *Server) UpdateSandboxAutoIntervals(ctx context.Context, req *connect.Re
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("auto_delete_interval must be >= -1 (-1 never, 0 ephemeral)"))
 	}
 
-	if err := s.lifecycleRepo.UpdateAutoIntervals(ctx, sandboxID, stop, archive, del); err != nil {
+	// The ownership interceptor already resolved sandbox_id inside the
+	// caller's scope. The write is scoped again here so the handler is
+	// safe on its own: another tenant's sandbox is NotFound, not updated.
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	owner := scope.SandboxTenantID()
+	notFound := connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	if err := s.lifecycleRepo.UpdateAutoIntervals(ctx, sandboxID, owner, stop, archive, del); err != nil {
 		if errors.Is(err, sandboxlc.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
+			return nil, notFound
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	// id is the primary key and the scoped write above matched it, so this
+	// reads the caller's own row.
 	row, err := s.lifecycleRepo.GetByID(ctx, sandboxID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
