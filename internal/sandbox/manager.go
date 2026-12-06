@@ -57,6 +57,12 @@ type SandboxManager struct {
 	instances          map[string]*Instance // sessionID → Instance
 	instancesBySandbox map[string]*Instance // sandboxID → Instance
 	mu                 sync.RWMutex
+
+	// codingAgentProbes caches the last guest probe per sandbox ID
+	// (codingAgentProbe), so the idle checker's 15s tick does not exec
+	// into the same guest every tick. See coding_agents_idle.go.
+	codingAgentProbes sync.Map
+
 	reaper             *Reaper
 	lastUsedFlushStop  context.CancelFunc // stops the standalone last_used_at flusher
 	lastTouchWrite     sync.Map           // sandboxID -> time.Time of last write-through

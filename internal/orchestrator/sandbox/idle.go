@@ -42,6 +42,14 @@ type IdleChecker struct {
 	// manager implements this (IdleSleepCandidatesSpecial); the legacy
 	// reaper's Pass 1 used to own these rows.
 	SpecialCandidates func() []string
+
+	// KeepAwake, when set, is asked about each idle row before it is
+	// marked for sleep. Returning true leaves the row running for this
+	// tick. The manager implements it (CodingAgentKeepsAwake): a coding
+	// agent still printing in a terminal is work even when nobody types.
+	// It runs after the leader transaction ends, because it may exec into
+	// the guest and must not hold the advisory lock while it waits.
+	KeepAwake func(ctx context.Context, sandboxID string, lastUsedAt time.Time, idleWindow time.Duration) bool
 }
 
 // NewIdleChecker returns an IdleChecker with sensible defaults.
@@ -116,7 +124,7 @@ func (i *IdleChecker) tick(ctx context.Context) {
 	}
 
 	const q = `
-		SELECT id, tenant_id
+		SELECT id, tenant_id, last_used_at, COALESCE(auto_stop_minutes, $3) AS idle_minutes
 		FROM sandbox_instances
 		WHERE lifecycle_state = $1
 		  AND desired_state   = $2
@@ -128,8 +136,10 @@ func (i *IdleChecker) tick(ctx context.Context) {
 		LIMIT 100`
 
 	type idleRow struct {
-		ID       string `db:"id"`
-		TenantID string `db:"tenant_id"`
+		ID          string    `db:"id"`
+		TenantID    string    `db:"tenant_id"`
+		LastUsedAt  time.Time `db:"last_used_at"`
+		IdleMinutes int       `db:"idle_minutes"`
 	}
 	var rows []idleRow
 	if err := tx.SelectContext(ctx, &rows, q,
@@ -138,12 +148,20 @@ func (i *IdleChecker) tick(ctx context.Context) {
 			Warn("sandbox_idle_checker: query failed")
 		return
 	}
+	// Release the leader lock before any per-row work. SetDesiredState
+	// only advances running rows, so a second pod repeating this pass is
+	// a no-op, and KeepAwake may wait on a guest.
+	_ = tx.Rollback()
+
 	if len(rows) > 0 {
 		logger.WithFields("count", len(rows)).
 			Info("sandbox_idle_checker: marking idle sandboxes for sleep")
 	}
 
 	for _, row := range rows {
+		if i.KeepAwake != nil && i.KeepAwake(ctx, row.ID, row.LastUsedAt, time.Duration(row.IdleMinutes)*time.Minute) {
+			continue
+		}
 		if err := i.repo.SetDesiredState(ctx, row.ID, DesireSleeping); err != nil {
 			logger.WithFields(
 				"sandbox_id", row.ID,

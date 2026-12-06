@@ -2564,6 +2564,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// policy the SQL pass can't express (active-session and
 			// trigger checks); the manager supplies those candidates.
 			idle.SpecialCandidates = sandboxMgr.IdleSleepCandidatesSpecial
+			// A coding agent still printing in a terminal counts as work.
+			idle.KeepAwake = sandboxMgr.CodingAgentKeepsAwake
 			go func() {
 				if err := idle.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 					logger.WithError(err).Error("sandbox_idle_checker: stopped with error")
