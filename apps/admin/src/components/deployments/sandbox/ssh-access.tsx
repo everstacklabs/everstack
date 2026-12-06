@@ -15,120 +15,69 @@ import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { ConsoleConfirm } from './console-panel'
-import { SETTINGS_LINK, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
+import { SETTINGS_LINK, SettingsCard, SettingsRow, friendlyTime } from './settings-rows'
 
-const { Button, Input, Label } = ui
+const { Button, Input, Label, Dialog, DialogContent, DialogHeader, DialogTitle } = ui
 
-/** The Settings group: SSH access for the sandbox this page is about. */
-export function SSHGroup({ sandboxId, running }: { sandboxId: string; running: boolean }) {
-  const ssh = useSSHAccess(sandboxId, running)
-  const {
-    sshInfo, isLoading, tokensLoading, canEdit, copied, copyText,
-    keyBasedEnabled, temporaryTokensEnabled, connStr,
-    expiresInMinutes, setExpiresInMinutes, createToken, handleCreateToken,
-    createdCommand, createdToken, activeTokens,
-    revoking, setRevoking, revokeToken, confirmRevoke,
-  } = ssh
-  let rows: ReactNode
+/**
+ * The Settings card: how to connect and how many tokens are out. Creating
+ * and revoking tokens happen in the same panel the Console's SSH dialog uses.
+ */
+export function SSHCard({ sandboxId, running }: { sandboxId: string; running: boolean }) {
+  const { sshInfo, isLoading, canEdit, copied, copyText, keyBasedEnabled, connStr, activeTokens } = useSSHAccess(sandboxId, running)
+  const [open, setOpen] = useState(false)
+  const lastUsed = activeTokens
+    .map((token) => token.lastUsedAt)
+    .filter((value): value is string => !!value)
+    .sort()
+    .at(-1)
+  let headline: ReactNode
+  let sub: ReactNode
   if (!running) {
-    rows = <SettingsNote>SSH works while the sandbox is running. Start it to connect or make a token.</SettingsNote>
+    headline = 'Available while running'
+    sub = 'Start the sandbox to connect or make a token.'
   } else if (isLoading) {
-    rows = <SettingsNote>Loading SSH access…</SettingsNote>
+    headline = 'Loading…'
   } else if (!sshInfo) {
-    rows = <SettingsNote>SSH is unavailable for this sandbox.</SettingsNote>
+    headline = 'Unavailable'
+    sub = 'SSH is not available for this sandbox.'
   } else {
-    rows = (
-      <>
-        <SettingsRow label="Your SSH key" note={keyBasedEnabled ? 'Uses the SSH keys registered to your account.' : undefined} wide={!keyBasedEnabled}>
-          {keyBasedEnabled ? (
-            <CopyField value={connStr} label="Copy SSH command" onCopy={() => copyText(connStr, 'SSH command copied')} copied={copied} />
-          ) : (
-            <span className="text-brand-main-400">
-              {sshDisabledMessage(sshInfo.disabledReason, 'Add an SSH key to your account to connect with it.')}
-            </span>
-          )}
-        </SettingsRow>
-        {temporaryTokensEnabled ? (
-          <SettingsRow
-            label={<label htmlFor={`ssh-token-expiry-${sandboxId}`}>Temporary token</label>}
-            note="A one-time command for a short session. No SSH key needed."
-            action={canEdit && (
-              <Button size="sm" variant="outline" onClick={handleCreateToken} disabled={createToken.isPending}>
-                {createToken.isPending ? 'Creating…' : 'New token'}
-              </Button>
-            )}
-          >
-            <div className="relative w-40">
-              <Input
-                id={`ssh-token-expiry-${sandboxId}`}
-                type="number"
-                min={1}
-                max={1440}
-                value={expiresInMinutes}
-                disabled={!canEdit}
-                onChange={(e) => setExpiresInMinutes(clampTokenMinutes(Number(e.target.value)))}
-                className="h-8 pr-24 font-mono text-[13px]"
-              />
-              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-brand-main-400">min to expire</span>
-            </div>
-          </SettingsRow>
-        ) : (
-          <SettingsRow label="Temporary token" wide>
-            <span className="text-brand-main-400">
-              {sshDisabledMessage(sshInfo.disabledReason, 'Temporary tokens are unavailable for this sandbox.')}
-            </span>
-          </SettingsRow>
-        )}
-        {createdCommand && (
-          <SettingsRow wide>
-            <div className="space-y-2 py-1">
-              <p className="flex gap-2 text-info">
-                <Iconify.Icon icon="lucide:info" className="mt-0.5 size-4 shrink-0" />
-                Run the command, then paste the token when SSH asks for it. You won't see the token again.
-              </p>
-              <CopyField value={createdCommand} label="Copy temporary SSH command" onCopy={() => copyText(createdCommand, 'Temporary SSH command copied')} />
-              {createdToken && (
-                <CopyField prefix="Token" value={createdToken} label="Copy temporary SSH token" onCopy={() => copyText(createdToken, 'Temporary SSH token copied')} />
-              )}
-            </div>
-          </SettingsRow>
-        )}
-        {tokensLoading ? (
-          <SettingsRow label="Active tokens" wide><span className="text-brand-main-400">Loading…</span></SettingsRow>
-        ) : activeTokens.length === 0 ? (
-          <SettingsRow label="Active tokens" wide><span className="text-brand-main-400">None.</span></SettingsRow>
-        ) : (
-          activeTokens.map((token, index) => (
-            <SettingsRow
-              key={token.id}
-              label={index === 0 ? 'Active tokens' : undefined}
-              note={`Expires ${formatTokenTime(token.expiresAt)}${token.lastUsedAt ? `, last used ${formatTokenTime(token.lastUsedAt)}` : ''}`}
-              action={canEdit && (
-                <button type="button" className={SETTINGS_LINK} disabled={revokeToken.isPending} onClick={() => setRevoking(token.id)}>
-                  Revoke
-                </button>
-              )}
-            >
-              <span className="font-mono">{token.tokenPrefix}…</span>
-            </SettingsRow>
-          ))
-        )}
-      </>
-    )
+    headline = activeTokens.length === 0 ? 'No active tokens' : `${activeTokens.length} active ${activeTokens.length === 1 ? 'token' : 'tokens'}`
+    sub = lastUsed ? `Last used ${formatTokenTime(lastUsed)}` : keyBasedEnabled ? 'Connect with the SSH keys on your account.' : undefined
   }
+  const ready = running && !!sshInfo
   return (
-    <SettingsGroup id="ssh" title="SSH access" hint="Connect from your own terminal or editor.">
-      {rows}
-      <ConsoleConfirm
-        open={!!revoking}
-        title="Revoke this token?"
-        description="It stops working right away, and its command can't be used to connect again."
-        confirmLabel="Revoke token"
-        pending={revokeToken.isPending}
-        onCancel={() => setRevoking(undefined)}
-        onConfirm={confirmRevoke}
-      />
-    </SettingsGroup>
+    <SettingsCard
+      id="ssh"
+      title="SSH access"
+      info="Connect from your own terminal or editor with the keys on your account, or with a temporary token for a short session."
+      action={ready && canEdit && <Button size="sm" variant="outline" onClick={() => setOpen(true)}>New token</Button>}
+      headline={headline}
+      sub={sub}
+    >
+      {ready && (
+        <>
+          {keyBasedEnabled ? (
+            <SettingsRow label={<code className="font-mono text-xs break-all text-brand-main-100">{connStr}</code>}>
+              <Button size="sm" variant="outline" onClick={() => copyText(connStr, 'SSH command copied')}>{copied ? 'Copied' : 'Copy'}</Button>
+            </SettingsRow>
+          ) : (
+            <SettingsRow label="Your SSH key" detail={sshDisabledMessage(sshInfo?.disabledReason, 'Add an SSH key to your account to connect with it.')} />
+          )}
+          <SettingsRow label="Tokens">
+            <button type="button" className={SETTINGS_LINK} onClick={() => setOpen(true)}>Manage</button>
+          </SettingsRow>
+        </>
+      )}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent aria-describedby={undefined} className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>SSH access</DialogTitle>
+          </DialogHeader>
+          {open && <SSHAccessPanel sandboxId={sandboxId} enabled={running} />}
+        </DialogContent>
+      </Dialog>
+    </SettingsCard>
   )
 }
 
@@ -513,10 +462,7 @@ function clampTokenMinutes(value: number): number {
 }
 
 function formatTokenTime(value?: string): string {
-  if (!value) return 'unknown'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'unknown'
-  return date.toLocaleString()
+  return friendlyTime(value)
 }
 
 function simplifySSHCommand(value: string): string {

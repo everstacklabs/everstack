@@ -52,8 +52,8 @@ vi.mock('@/server/sandbox', () => ({
     },
 }))
 
-import { SSHGroup } from './ssh-access'
-import { BackupsGroup } from './recovery-tab'
+import { SSHCard } from './ssh-access'
+import { BackupsCard } from './recovery-tab'
 import { PortsSection } from './ports-tab'
 
 function wrap(node: ReactNode) {
@@ -76,64 +76,73 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
-describe('SSHGroup', () => {
-    it('shows the command, a token row and active tokens while running', () => {
-        wrap(<SSHGroup sandboxId="sbx_1" running />)
-        expect(screen.getByRole('button', { name: 'Copy SSH command' })).toBeTruthy()
+describe('SSHCard', () => {
+    it('shows the token count, the command and Manage while running', () => {
+        wrap(<SSHCard sandboxId="sbx_1" running />)
+        expect(document.body.textContent).toContain('1 active token')
+        expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
         expect(screen.getByRole('button', { name: 'New token' })).toBeTruthy()
-        expect(document.body.textContent).toContain('evs_ab…')
+        fireEvent.click(screen.getByRole('button', { name: 'Manage' }))
+        expect(screen.getByRole('dialog').textContent).toContain('evs_ab…')
         expect(screen.getByRole('button', { name: 'Revoke' })).toBeTruthy()
     })
 
     it('says to start the sandbox while stopped', () => {
-        wrap(<SSHGroup sandboxId="sbx_1" running={false} />)
-        expect(document.body.textContent).toContain('SSH works while the sandbox is running')
+        wrap(<SSHCard sandboxId="sbx_1" running={false} />)
+        expect(document.body.textContent).toContain('Available while running')
         expect(screen.queryByRole('button', { name: 'New token' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull()
     })
 
     it('gives a read-only role no token actions', () => {
         state.perms = []
-        wrap(<SSHGroup sandboxId="sbx_1" running />)
+        wrap(<SSHCard sandboxId="sbx_1" running />)
         expect(screen.queryByRole('button', { name: 'New token' })).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Manage' }))
         expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull()
     })
 })
 
-describe('BackupsGroup', () => {
-    it('lists recovery points with their actions and offers Back up now while running', async () => {
-        wrap(<BackupsGroup />)
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Restore to new sandbox' })).toBeTruthy())
+describe('BackupsCard', () => {
+    it('summarises the points and lists them with their actions in a dialog', async () => {
+        wrap(<BackupsCard />)
+        await waitFor(() => expect(document.body.textContent).toContain('1 recovery point'))
         expect((screen.getByRole('button', { name: 'Back up now' }) as HTMLButtonElement).disabled).toBe(false)
+        expect(document.body.textContent).toContain('Daily, kept 7 days')
+        fireEvent.click(screen.getByRole('button', { name: 'View points' }))
+        expect(screen.getByRole('button', { name: 'Restore' })).toBeTruthy()
         expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy()
-        expect(screen.getByRole('combobox', { name: 'Backup schedule' }).textContent).toContain('Daily')
-        expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
     })
 
-    it('shows Save once the retention changes', async () => {
-        wrap(<BackupsGroup />)
-        const keep = await screen.findByLabelText('Keep for')
-        expect((keep as HTMLInputElement).value).toBe('168')
+    it('edits the schedule in a dialog with Save once something changes', async () => {
+        wrap(<BackupsCard />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Change' }))
+        expect(screen.getByRole('combobox', { name: 'Backup schedule' }).textContent).toContain('Daily')
+        expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+        const keep = screen.getByLabelText('Keep for') as HTMLInputElement
+        expect(keep.value).toBe('168')
         fireEvent.change(keep, { target: { value: '24' } })
         expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
     })
 
     it('disables Back up now while stopped and hides actions from a read-only role', async () => {
         state.instance = { id: 'sbx_1', running: false, tenantId: 't1' }
-        wrap(<BackupsGroup />)
+        wrap(<BackupsCard />)
         await waitFor(() => expect(screen.getByRole('button', { name: 'Back up now' })).toBeTruthy())
         expect((screen.getByRole('button', { name: 'Back up now' }) as HTMLButtonElement).disabled).toBe(true)
         cleanup()
         state.perms = []
-        wrap(<BackupsGroup />)
-        await waitFor(() => expect(document.body.textContent).toContain('Recovery points'))
+        wrap(<BackupsCard />)
+        await waitFor(() => expect(document.body.textContent).toContain('1 recovery point'))
         expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull()
-        expect(screen.queryByRole('button', { name: 'Restore to new sandbox' })).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'View points' }))
+        expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
         expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
     })
 
     it('renders nothing when the server offers no recovery', async () => {
         state.settings = { captureEnabled: false, restoreEnabled: false }
-        const { container } = wrap(<BackupsGroup />)
+        const { container } = wrap(<BackupsCard />)
         await new Promise((r) => setTimeout(r, 20))
         expect(container.textContent).toBe('')
     })

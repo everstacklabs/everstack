@@ -29,9 +29,9 @@ vi.mock('@/hooks/deployments/use-sandbox', () => {
 vi.mock('@/hooks/deployments/use-agents', () => ({ useAgent: () => ({ data: { name: 'code-reviewer' } }) }))
 vi.mock('@/hooks/auth/use-permissions', () => ({ usePermissions: () => ({ can: (p: string) => state.perms.includes(p) }) }))
 vi.mock('./sandbox-context', () => ({ useActiveInstance: () => ({ instance: state.instance, loading: state.loading }) }))
-vi.mock('./ssh-access', () => ({ SSHGroup: () => <section id="ssh"><h2>SSH access</h2></section> }))
+vi.mock('./ssh-access', () => ({ SSHCard: () => <section id="ssh"><h2>SSH access</h2></section> }))
 vi.mock('./recovery-tab', () => ({
-    BackupsGroup: () => <section id="backups"><h2>Backups</h2></section>,
+    BackupsCard: () => <section id="backups"><h2>Backups</h2></section>,
     useRecoverySettings: () => ({ data: state.recovery }),
     recoveryAvailable: (s?: { captureEnabled?: boolean; restoreEnabled?: boolean }) => !!s && (!!s.captureEnabled || !!s.restoreEnabled),
 }))
@@ -60,31 +60,28 @@ afterEach(cleanup)
 const headings = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
 
 describe('SandboxSettingsPage', () => {
-    it('is one page of groups in order, with Backups only when the server offers recovery', () => {
+    it('shows the cards in order, with Backups only when the server offers recovery', () => {
         render(<SandboxSettingsPage />)
-        expect(headings()).toEqual(['General', 'Lifecycle', 'SSH access', 'Danger zone'])
-        expect(screen.getByRole('button', { name: /Troubleshooting/ })).toBeTruthy()
+        expect(headings()).toEqual(['When idle', 'SSH access', 'Danger zone'])
+        expect(screen.getByRole('button', { name: 'Copy IDs for support' })).toBeTruthy()
         cleanup()
         state.recovery = { captureEnabled: true }
         render(<SandboxSettingsPage />)
-        expect(headings()).toEqual(['General', 'Lifecycle', 'SSH access', 'Backups', 'Danger zone'])
-        const jump = screen.getByRole('navigation', { name: 'Jump to' })
-        expect(jump.textContent).toContain('Backups')
+        expect(headings()).toEqual(['When idle', 'SSH access', 'Backups', 'Danger zone'])
     })
 
     it('shows the size by name and the lifecycle presets', () => {
         render(<SandboxSettingsPage />)
-        expect(document.body.textContent).toContain('small')
-        expect(document.body.textContent).toContain('1 vCPU, 1 GB memory, 20 GB disk')
-        expect(screen.getByRole('combobox', { name: 'Auto-stop' }).textContent).toContain('After 15 min idle')
-        expect(screen.getByRole('combobox', { name: 'Auto-delete' }).textContent).toContain('Never')
-        expect(document.body.textContent).toContain('It stays until you delete it.')
+        expect(document.body.textContent).toContain('Small, 1 vCPU, 1 GB memory, 20 GB disk')
+        expect(document.body.textContent).toContain('Stops after 15 min idle')
+        expect(screen.getByRole('combobox', { name: 'Stop when idle' }).textContent).toContain('After 15 min idle')
+        expect(screen.getByRole('combobox', { name: 'Delete when unused' }).textContent).toContain('Never')
     })
 
     it('keeps a non-preset interval as Custom instead of changing it', () => {
         state.instance = { ...running, autoStopInterval: 45 }
         render(<SandboxSettingsPage />)
-        expect(screen.getByRole('combobox', { name: 'Auto-stop' }).textContent).toContain('Custom: after 45 min idle')
+        expect(screen.getByRole('combobox', { name: 'Stop when idle' }).textContent).toContain('Custom: after 45 min idle')
         expect(updateIntervals).not.toHaveBeenCalled()
     })
 
@@ -102,7 +99,7 @@ describe('SandboxSettingsPage', () => {
     it('gives a read-only role no controls that change the sandbox', () => {
         state.perms = []
         render(<SandboxSettingsPage />)
-        expect((screen.getByRole('combobox', { name: 'Auto-stop' }) as HTMLButtonElement).disabled).toBe(true)
+        expect((screen.getByRole('combobox', { name: 'Stop when idle' }) as HTMLButtonElement).disabled).toBe(true)
         expect(screen.queryByRole('button', { name: 'Delete sandbox' })).toBeNull()
         expect(screen.queryByRole('button', { name: 'Recreate' })).toBeNull()
         expect(headings()).not.toContain('Danger zone')
@@ -111,7 +108,8 @@ describe('SandboxSettingsPage', () => {
     it('says the agent decides when an agent-kept sandbox has no auto-stop of its own', () => {
         state.instance = { ...running, persistent: true, autoStopInterval: undefined }
         render(<SandboxSettingsPage />)
-        expect(screen.getByRole('combobox', { name: 'Auto-stop' }).textContent).toContain('Set by its agent')
+        expect(screen.getByRole('combobox', { name: 'Stop when idle' }).textContent).toContain('Set by its agent')
+        expect(document.body.textContent).toContain('Kept awake by its agent')
         expect(document.body.textContent).toContain('Its agent decides when it stops.')
         cleanup()
         state.instance = { ...running, persistent: true, autoStopInterval: 30 }
@@ -122,7 +120,6 @@ describe('SandboxSettingsPage', () => {
     it('names the owning agent', () => {
         state.instance = { ...running, agentId: 'agt_1' }
         render(<SandboxSettingsPage />)
-        expect(document.body.textContent).toContain('code-reviewer')
-        expect(screen.getByRole('link', { name: 'Open agent' })).toBeTruthy()
+        expect(screen.getByRole('link', { name: 'code-reviewer' })).toBeTruthy()
     })
 })

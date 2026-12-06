@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { Bot, TriangleAlert } from 'lucide-react'
+import { Box, TriangleAlert } from 'lucide-react'
 import {
   useRecoverSandbox,
   useRecreateSandbox,
@@ -19,70 +19,50 @@ import { useActiveInstance } from './sandbox-context'
 import { isSandboxError, isSandboxRunning, isSandboxStopped } from './lifecycle'
 import { errorSentence, exactTime, keptByAgent, sandboxSpec, sandboxTitle, sizeName, specWords, timeAgo } from './sandbox-model'
 import { ConsoleConfirm } from './console-panel'
-import { intervalConsequence, intervalOptions, type IntervalKind } from './lifecycle-presets'
+import { durationLabel, intervalConsequence, intervalOptions, type IntervalKind } from './lifecycle-presets'
 import { SandboxQuestions, useSandboxQuestion } from './sandbox-row-menu'
-import { SSHGroup } from './ssh-access'
-import { BackupsGroup, recoveryAvailable, useRecoverySettings } from './recovery-tab'
-import { SETTINGS_LINK, SettingsGroup, SettingsRow, SettingsSelect } from './settings-rows'
+import { SSHCard } from './ssh-access'
+import { BackupsCard, recoveryAvailable, useRecoverySettings } from './recovery-tab'
+import { CARD, SETTINGS_LINK, SettingsCard, SettingsRow, SettingsSelect } from './settings-rows'
 
 const { Button } = ui
 
-// Settings for one sandbox, as one page of rows: what it is, what happens
-// when nobody uses it, how to reach it, its backups, the actions that cannot
-// be undone, and the identifiers support asks for. Lifecycle changes save as
-// they are made; the few fields that need typing get their own Save.
+// Settings for one sandbox: a summary of what it is, then a card per area
+// (idle, SSH, backups, the actions that can't be undone). Each card opens
+// with its state in a few words; lists and longer forms open in dialogs.
+// Lifecycle changes save as they are made.
 
 export function SandboxSettingsPage() {
   const { instance, loading } = useActiveInstance()
   const recovery = useRecoverySettings(instance?.id, instance?.tenantId)
   if (!instance) {
     if (loading) return null
-    return <p className="p-4 text-[13px] text-brand-main-400">Sandbox not found.</p>
+    return <p className="p-6 text-[13px] text-brand-main-400">Sandbox not found.</p>
   }
-  const backups = recoveryAvailable(recovery.data)
-  return <SettingsBody instance={instance} backups={backups} />
+  return <SettingsBody instance={instance} backups={recoveryAvailable(recovery.data)} />
 }
 
-/** Old links name sections that moved; they land on the closest one here. */
-const MOVED_SECTIONS: Record<string, string> = { recovery: 'backups', overview: 'general' }
+/** Old links name sections that moved or merged; they land on the closest card. */
+const MOVED_SECTIONS: Record<string, string> = { recovery: 'backups', overview: 'summary', general: 'summary', lifecycle: 'idle', troubleshooting: 'summary' }
 
 function SettingsBody({ instance, backups }: { instance: SandboxInstance; backups: boolean }) {
   const hash = useLocation({ select: (location) => location.hash })
-  // The page is one scroll, so a section in the address is scrolled to once it renders.
   useEffect(() => {
     const id = MOVED_SECTIONS[hash] ?? hash
     if (id) document.getElementById(id)?.scrollIntoView({ block: 'start' })
   }, [hash, backups])
-  const groups = [
-    { id: 'general', title: 'General' },
-    { id: 'lifecycle', title: 'Lifecycle' },
-    { id: 'ssh', title: 'SSH access' },
-    ...(backups ? [{ id: 'backups', title: 'Backups' }] : []),
-    { id: 'danger', title: 'Danger zone' },
-    { id: 'troubleshooting', title: 'Troubleshooting' },
-  ]
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-auto pb-8">
-        <ProblemBand instance={instance} />
-        <GeneralGroup instance={instance} />
-        <LifecycleGroup instance={instance} />
-        <SSHGroup sandboxId={instance.id} running={isSandboxRunning(instance)} />
-        {backups && <BackupsGroup />}
-        <DangerGroup instance={instance} />
-        <TroubleshootingGroup instance={instance} />
+    <div className="min-h-0 flex-1 overflow-auto">
+      <ProblemBand instance={instance} />
+      <div className="space-y-7 p-4 pb-10 md:p-6">
+        <SummaryCard instance={instance} />
+        <div className="grid gap-7 lg:grid-cols-2">
+          <IdleCard instance={instance} />
+          <SSHCard sandboxId={instance.id} running={isSandboxRunning(instance)} />
+          {backups && <BackupsCard />}
+          <DangerCard instance={instance} />
+        </div>
       </div>
-      <nav aria-label="Jump to" className="flex h-9 shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-t border-[var(--es-edge)] px-4 text-xs text-brand-main-400">
-        <span>Jump to</span>
-        {groups.map((group, index) => (
-          <span key={group.id} className="flex items-center gap-2">
-            {index > 0 && <span aria-hidden="true">·</span>}
-            <a href={`#${group.id}`} className="text-brand-main-200 hover:text-brand-main-50">{group.title}</a>
-          </span>
-        ))}
-        <span className="flex-1" />
-        <span className="hidden md:inline">Lifecycle changes save as you make them</span>
-      </nav>
     </div>
   )
 }
@@ -130,64 +110,56 @@ export function ProblemBand({ instance }: { instance: SandboxInstance }) {
   )
 }
 
-// ─── General ────────────────────────────────────────────────────────
+// ─── Summary ────────────────────────────────────────────────────────
 
-function GeneralGroup({ instance }: { instance: SandboxInstance }) {
+function SummaryCard({ instance }: { instance: SandboxInstance }) {
   const { data: catalog } = useSandboxMachines()
   const spec = sandboxSpec(instance)
   const size = sizeName(spec, catalog?.sizes ?? [])
   const words = specWords(spec, true)
+  const created = timeAgo(instance.createdAt)
+  const facts = [
+    instance.image,
+    [size && size.charAt(0).toUpperCase() + size.slice(1), words].filter(Boolean).join(', '),
+    created && `created ${created}`,
+  ].filter(Boolean)
+  const copyIds = () => {
+    const text = [
+      ['Sandbox ID', instance.id],
+      ['Session ID', instance.sessionId],
+      ['Container ID', instance.containerId],
+      ['Lifecycle state', instance.lifecycleState || instance.status],
+      ['Desired state', instance.desiredState],
+    ].filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join('\n')
+    navigator.clipboard.writeText(text).then(() => toast.success('IDs copied'), () => toast.error("Couldn't copy"))
+  }
   return (
-    <SettingsGroup id="general" title="General" hint="What this sandbox is.">
-      <SettingsRow label="Name" note={instance.shortCode && instance.shortCode !== instance.name ? <>Short code <span className="font-mono">{instance.shortCode}</span></> : undefined}>
-        <span {...replayMask} className="font-mono">{sandboxTitle(instance)}</span>
-      </SettingsRow>
-      <SettingsRow label="Image" note="Chosen when the sandbox was created. To use another image, create a new sandbox.">
-        <span className="break-all font-mono">{instance.image || 'Unknown'}</span>
-      </SettingsRow>
-      <SettingsRow label="Size" note={size ? words : undefined}>
-        {size ? <span className="capitalize">{size}</span> : words || <span className="text-brand-main-400">Not recorded</span>}
-      </SettingsRow>
-      <SettingsRow label="Created" note={timeAgo(instance.createdAt)}>
-        {exactTime(instance.createdAt) || <span className="text-brand-main-400">Unknown</span>}
-      </SettingsRow>
-      {instance.agentId && <OwnerRow agentId={instance.agentId} />}
-      {Object.keys(instance.labels ?? {}).length > 0 && (
-        <SettingsRow label="Labels" wide>
-          <span className="flex flex-wrap gap-1">
-            {Object.entries(instance.labels ?? {}).map(([key, value]) => (
-              <span key={key} className="rounded bg-[var(--es-control-bg)] px-1.5 py-0.5 font-mono text-xs text-brand-main-200">
-                {key}={value}
-              </span>
-            ))}
-          </span>
-        </SettingsRow>
-      )}
-    </SettingsGroup>
+    <section id="summary" aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
+        <Box className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p {...replayMask} className="truncate text-[15px] font-medium text-brand-main-50">{sandboxTitle(instance)}</p>
+        <p className="mt-0.5 text-xs text-brand-main-400" title={exactTime(instance.createdAt)}>
+          {facts.join(' · ')}
+          {instance.agentId && <> · owned by <OwnerLink agentId={instance.agentId} /></>}
+        </p>
+      </div>
+      <button type="button" className={SETTINGS_LINK} onClick={copyIds}>Copy IDs for support</button>
+    </section>
   )
 }
 
-function OwnerRow({ agentId }: { agentId: string }) {
+function OwnerLink({ agentId }: { agentId: string }) {
   const agent = useAgent(agentId)
   return (
-    <SettingsRow
-      label="Owner"
-      note="This agent created the sandbox and keeps it between its runs."
-      action={
-        <Link to="/deployments/agents/$agentId/settings" params={{ agentId }} className={SETTINGS_LINK}>
-          Open agent
-        </Link>
-      }
-    >
-      <span className="inline-flex h-6 items-center gap-1.5 rounded-md bg-[var(--es-control-bg)] px-2 font-medium text-brand-main-100">
-        <Bot className="size-3.5" aria-hidden="true" />
-        {agent.data?.name || 'Agent'}
-      </span>
-    </SettingsRow>
+    <Link to="/deployments/agents/$agentId/settings" params={{ agentId }} className="text-brand-main-200 underline decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50">
+      {agent.data?.name || 'its agent'}
+    </Link>
   )
 }
 
-// ─── Lifecycle ──────────────────────────────────────────────────────
+// ─── Idle ───────────────────────────────────────────────────────────
 
 const INTERVAL_FIELDS = {
   stop: 'autoStopInterval',
@@ -195,7 +167,7 @@ const INTERVAL_FIELDS = {
   delete: 'autoDeleteInterval',
 } as const
 
-function LifecycleGroup({ instance }: { instance: SandboxInstance }) {
+function IdleCard({ instance }: { instance: SandboxInstance }) {
   const canEdit = usePermissions().can('resource:edit')
   const update = useUpdateSandboxAutoIntervals()
   // The value being saved, shown until the sandbox reloads with it.
@@ -234,35 +206,47 @@ function LifecycleGroup({ instance }: { instance: SandboxInstance }) {
     if (kind === 'delete' && minutes >= 0 && instance.autoDeleteInterval !== minutes) setConfirmDelete(minutes)
     else save(kind, minutes)
   }
+  const value = (kind: IntervalKind) => pending[kind] ?? instance[INTERVAL_FIELDS[kind]]
   const agentKept = keptByAgent(instance)
-  const row = (kind: IntervalKind, label: string) => {
-    const current = pending[kind] ?? instance[INTERVAL_FIELDS[kind]]
-    const options = intervalOptions(kind, current)
-    let note = intervalConsequence(kind, current)
-    if (kind === 'stop' && agentKept) {
-      note = current === undefined
-        ? 'Its agent decides when it stops. Pick a value to set one yourself.'
-        : `${note} It never stops while its agent is working.`
-    }
+  const stop = value('stop')
+  const archive = value('archive')
+  const headline = stop === undefined
+    ? (agentKept ? 'Kept awake by its agent' : 'Stops on the default idle time')
+    : stop > 0 ? `Stops after ${durationLabel(stop)} idle` : 'Never stops on its own'
+  let sub = intervalConsequence('stop', stop)
+  if (agentKept) {
+    sub = stop === undefined
+      ? 'Its agent decides when it stops. Pick a time to set one yourself.'
+      : `${sub} It never stops while its agent is working.`
+  }
+  const select = (kind: IntervalKind, label: string, placeholder?: string) => {
+    const current = value(kind)
     return (
-      <SettingsRow label={label} note={note}>
-        <SettingsSelect
-          label={label}
-          value={current === undefined ? undefined : String(current)}
-          placeholder={kind === 'stop' && agentKept ? 'Set by its agent' : 'Default'}
-          options={options.map((option) => ({ value: String(option.minutes), label: option.label }))}
-          onChange={(value) => choose(kind, Number(value))}
-          disabled={!canEdit || update.isPending}
-          title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
-        />
-      </SettingsRow>
+      <SettingsSelect
+        label={label}
+        value={current === undefined ? undefined : String(current)}
+        placeholder={placeholder}
+        options={intervalOptions(kind, current).map((option) => ({ value: String(option.minutes), label: option.label }))}
+        onChange={(next) => choose(kind, Number(next))}
+        disabled={!canEdit || update.isPending}
+        title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+      />
     )
   }
   return (
-    <SettingsGroup id="lifecycle" title="Lifecycle" hint="What happens when nobody is using it. Idle means no shell input, commands or preview traffic.">
-      {row('stop', 'Auto-stop')}
-      {row('archive', 'Auto-archive')}
-      {row('delete', 'Auto-delete')}
+    <SettingsCard
+      id="idle"
+      title="When idle"
+      info="Idle means no shell input, commands or preview traffic. Changes save as you make them."
+      headline={headline}
+      sub={sub}
+    >
+      <SettingsRow label="Stop when idle">{select('stop', 'Stop when idle', agentKept ? 'Set by its agent' : 'Default')}</SettingsRow>
+      {/* Archiving is rarely set; it shows only when a sandbox has it on. */}
+      {archive !== undefined && archive > 0 && <SettingsRow label="Archive when stopped">{select('archive', 'Archive when stopped')}</SettingsRow>}
+      <SettingsRow label="Delete when unused" detail={value('delete') !== -1 ? intervalConsequence('delete', value('delete')) : undefined}>
+        {select('delete', 'Delete when unused')}
+      </SettingsRow>
       <ConsoleConfirm
         open={confirmDelete !== undefined}
         title="Delete this sandbox automatically?"
@@ -275,13 +259,13 @@ function LifecycleGroup({ instance }: { instance: SandboxInstance }) {
           setConfirmDelete(undefined)
         }}
       />
-    </SettingsGroup>
+    </SettingsCard>
   )
 }
 
 // ─── Danger zone ────────────────────────────────────────────────────
 
-function DangerGroup({ instance }: { instance: SandboxInstance }) {
+function DangerCard({ instance }: { instance: SandboxInstance }) {
   const navigate = useNavigate()
   const { can } = usePermissions()
   const recreate = useRecreateSandbox()
@@ -291,60 +275,35 @@ function DangerGroup({ instance }: { instance: SandboxInstance }) {
   const canDelete = can('resource:delete')
   if (!canCreate && (!canDelete || destroyed)) return null
   return (
-    <SettingsGroup id="danger" title="Danger zone" hint="Think before you press these.">
+    <SettingsCard id="danger" title="Danger zone">
       {canCreate && (
-        <SettingsRow
-          label="Recreate"
-          wide
-          action={
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={recreate.isPending}
-              onClick={() =>
-                recreate.mutate(
-                  { sandboxId: instance.id },
-                  {
-                    onSuccess: (created) => void navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: created.id } }),
-                    onError: (e) => toast.error(e.message),
-                  },
-                )
-              }
-            >
-              {recreate.isPending ? 'Recreating…' : 'Recreate'}
-            </Button>
-          }
-        >
-          <span className="text-brand-main-400">Makes a new, empty sandbox with the same image, size and settings. This one is left as it is.</span>
+        <SettingsRow label="Recreate" detail="A new, empty sandbox with the same image, size and settings. This one stays as it is.">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={recreate.isPending}
+            onClick={() =>
+              recreate.mutate(
+                { sandboxId: instance.id },
+                {
+                  onSuccess: (created) => void navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: created.id } }),
+                  onError: (e) => toast.error(e.message),
+                },
+              )
+            }
+          >
+            {recreate.isPending ? 'Recreating…' : 'Recreate'}
+          </Button>
         </SettingsRow>
       )}
       {canDelete && !destroyed && (
-        <SettingsRow
-          label="Delete"
-          wide
-          action={
-            <Button size="sm" variant="outline" className="text-danger" onClick={() => ask({ kind: 'delete', instance })}>
-              Delete sandbox
-            </Button>
-          }
-        >
-          <span className="text-brand-main-400">Removes the sandbox, its files and its SSH tokens. Recovery points stay until they expire.</span>
+        <SettingsRow label="Delete sandbox" detail="Removes it, its files and its SSH tokens. Recovery points stay until they expire.">
+          <Button size="sm" variant="outline" className="text-danger" onClick={() => ask({ kind: 'delete', instance })}>
+            Delete
+          </Button>
         </SettingsRow>
       )}
       <SandboxQuestions question={question} onClose={close} onDeleted={() => void navigate({ to: '/deployments/sandboxes' })} />
-    </SettingsGroup>
+    </SettingsCard>
   )
-}
-
-// ─── Troubleshooting ────────────────────────────────────────────────
-
-function TroubleshootingGroup({ instance }: { instance: SandboxInstance }) {
-  const [open, setOpen] = useState(false)
-  const ids: [string, string | undefined][] = [
-    ['Sandbox ID', instance.id],
-    ['Session ID', instance.sessionId],
-    ['Container ID', instance.containerId],
-    ['Lifecycle state', instance.lifecycleState || instance.status],
-    ['Desired state', instance.desiredState],
-  ]
 }
