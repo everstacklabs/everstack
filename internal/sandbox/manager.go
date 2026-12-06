@@ -74,7 +74,7 @@ type SandboxManager struct {
 	eventCancel         context.CancelFunc
 	eventDone           chan struct{}
 	logHistory          atomic.Pointer[loghistory.Recorder]
-	processLogObservers atomic.Int32
+	processLogObservers processLogWatchLimiter
 
 	// GitHub App client for git operations (clone repos). Set via SetGitHubApp().
 	githubApp *github.App

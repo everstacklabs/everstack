@@ -175,6 +175,8 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 	dir := processSessionDir(execSessionID)
 	commandID := newCommandID()
 	commandPath := dir + "/" + commandID
+	exitPath := commandPath + ".exit"
+	captureHistory := s.sandboxMgr.LogHistoryEnabled()
 
 	// Build the command script. State restore -> user command (output
 	// captured) -> state persist -> exit marker. The user command is a
@@ -198,6 +200,9 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 	sb.WriteString("rc=$?\n")
 	sb.WriteString("pwd > " + dir + "/cwd\n")
 	sb.WriteString("export -p > " + dir + "/env\n")
+	if !captureHistory {
+		sb.WriteString("echo $rc > " + exitPath + "\n")
+	}
 	sb.WriteString("exit $rc\n")
 
 	scriptPath := commandPath + ".sh"
@@ -209,11 +214,18 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 	// The outer shell publishes the exit code even when the command itself
 	// exits early and skips the script's state-persistence steps.
 	const runScript = `sh "$1"; rc=$?; printf '%s\n' "$rc" > "$2"; exit "$rc"`
-	exitPath := commandPath + ".exit"
 	start := time.Now()
 	if body.RunAsync {
+		launcher := "nohup sh " + scriptPath + " >/dev/null 2>&1 & echo $!"
+		if captureHistory {
+			// Return the PID of the command script. The detached supervisor
+			// waits for it and publishes its exit status even after a signal.
+			const supervise = `sh "$1" </dev/null >/dev/null 2>&1 & child=$!; printf '%s\n' "$child"; exec >/dev/null; wait "$child"; printf '%s\n' "$?" > "$2"`
+			launcher = "pid=$(nohup sh -c " + shellSingleQuote(supervise) + " sh " + scriptPath + " " + exitPath +
+				` </dev/null 2>/dev/null &); echo "$pid"`
+		}
 		res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), inst.ID, sandbox.ExecRequest{
-			Command:   []string{"sh", "-c", "nohup sh -c " + shellSingleQuote(runScript) + " sh " + scriptPath + " " + exitPath + " >/dev/null 2>&1 & echo $!"},
+			Command:   []string{"sh", "-c", launcher},
 			Timeout:   10 * time.Second,
 			SilentLog: true, // launcher plumbing; the user's command output is captured separately
 		})
@@ -221,8 +233,8 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 			writeJSONError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		if res.ExitCode == 0 && !res.TimedOut {
-			s.sandboxMgr.RecordProcessSessionExec(r.Context(), inst, body.Command, commandPath, start, nil)
+		if captureHistory && res.ExitCode == 0 && !res.TimedOut {
+			s.sandboxMgr.RecordProcessSessionExec(inst, body.Command, commandPath, "", start, nil)
 		}
 		w.WriteHeader(http.StatusAccepted)
 		writeFSOK(w, map[string]interface{}{
@@ -234,8 +246,12 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	runner := []string{"sh", scriptPath}
+	if captureHistory {
+		runner = []string{"sh", "-c", runScript, "sh", scriptPath, exitPath}
+	}
 	res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), inst.ID, sandbox.ExecRequest{
-		Command:   []string{"sh", "-c", runScript, "sh", scriptPath, exitPath},
+		Command:   runner,
 		Timeout:   timeout,
 		SilentLog: true, // runner plumbing; the user's command output is captured separately
 	})
@@ -243,14 +259,17 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	s.sandboxMgr.RecordProcessSessionExec(r.Context(), inst, body.Command, commandPath, start, res)
-	output, _ := s.sandboxMgr.ReadFileBySandboxID(r.Context(), inst.ID, commandPath+".log")
+	rawOutput, _ := s.sandboxMgr.ReadFileBySandboxID(r.Context(), inst.ID, commandPath+".log")
+	output := string(rawOutput)
+	if captureHistory {
+		s.sandboxMgr.RecordProcessSessionExec(inst, body.Command, commandPath, output, start, res)
+	}
 	writeFSOK(w, map[string]interface{}{
 		"session_id": execSessionID,
 		"command_id": commandID,
 		"exit_code":  res.ExitCode,
 		"timed_out":  res.TimedOut,
-		"output":     string(output),
+		"output":     output,
 	})
 }
 
