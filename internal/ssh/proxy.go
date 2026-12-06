@@ -919,20 +919,29 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 
 	var shellStarted bool
 	var shellSession *sandbox.ShellSession
+	var termSize ptySize
 
 	for req := range requests {
 		switch req.Type {
 		case "pty-req":
-			// Accept PTY request — dimensions are handled on shell request
+			// Remember the client's terminal size. The shell is opened
+			// later, on the "shell" request, and is sized to it then.
+			if size, ok := parsePtyReqSize(req.Payload); ok {
+				termSize = size
+				if shellSession != nil {
+					resizeShell(shellSession, termSize)
+				}
+			}
 			if req.WantReply {
 				_ = req.Reply(true, nil)
 			}
 
 		case "window-change":
-			if shellSession != nil && shellSession.Resize != nil && len(req.Payload) >= 8 {
-				cols := uint16(req.Payload[0])<<8 | uint16(req.Payload[1])
-				rows := uint16(req.Payload[2])<<8 | uint16(req.Payload[3])
-				_ = shellSession.Resize(rows, cols)
+			if size, ok := parseWindowChangeSize(req.Payload); ok {
+				termSize = size
+				if shellSession != nil {
+					resizeShell(shellSession, termSize)
+				}
 			}
 			if req.WantReply {
 				_ = req.Reply(true, nil)
@@ -960,6 +969,10 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 				return
 			}
 			shellSession = sess
+			// The backend opens every shell at 80x24. Size it to the
+			// client's terminal before the first bytes are piped, or
+			// full-screen programs draw for 80x24 inside a larger window.
+			resizeShell(shellSession, termSize)
 
 			if req.WantReply {
 				_ = req.Reply(true, nil)
@@ -982,6 +995,70 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 			}
 		}
 	}
+}
+
+// ptySize is a terminal size in character cells. The zero value means the
+// client has not sent one.
+type ptySize struct {
+	rows, cols uint16
+}
+
+// parsePtyReqSize reads the terminal size from a "pty-req" payload
+// (RFC 4254 section 6.2): string TERM, uint32 cols, uint32 rows, uint32
+// width px, uint32 height px, string modes.
+func parsePtyReqSize(payload []byte) (ptySize, bool) {
+	var msg struct {
+		Term     string
+		Cols     uint32
+		Rows     uint32
+		WidthPx  uint32
+		HeightPx uint32
+		Modes    string
+	}
+	if err := ssh.Unmarshal(payload, &msg); err != nil {
+		return ptySize{}, false
+	}
+	return toPtySize(msg.Rows, msg.Cols)
+}
+
+// parseWindowChangeSize reads the terminal size from a "window-change"
+// payload (RFC 4254 section 6.7): uint32 cols, uint32 rows, uint32 width
+// px, uint32 height px.
+func parseWindowChangeSize(payload []byte) (ptySize, bool) {
+	var msg struct {
+		Cols     uint32
+		Rows     uint32
+		WidthPx  uint32
+		HeightPx uint32
+	}
+	if err := ssh.Unmarshal(payload, &msg); err != nil {
+		return ptySize{}, false
+	}
+	return toPtySize(msg.Rows, msg.Cols)
+}
+
+// toPtySize rejects a zero dimension (a client that does not know its
+// size) and clamps the rest to what a PTY can hold.
+func toPtySize(rows, cols uint32) (ptySize, bool) {
+	if rows == 0 || cols == 0 {
+		return ptySize{}, false
+	}
+	const maxCells = 0xffff
+	if rows > maxCells {
+		rows = maxCells
+	}
+	if cols > maxCells {
+		cols = maxCells
+	}
+	return ptySize{rows: uint16(rows), cols: uint16(cols)}, true
+}
+
+// resizeShell applies size to the shell, if both are known.
+func resizeShell(sess *sandbox.ShellSession, size ptySize) {
+	if sess == nil || sess.Resize == nil || size.rows == 0 || size.cols == 0 {
+		return
+	}
+	_ = sess.Resize(size.rows, size.cols)
 }
 
 // shellGonePollInterval is how often an SSH session checks that its tmux
