@@ -12,6 +12,9 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { ArrowUpRight, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
+/** A semantic colour for a value or quick filter, from the status tokens. */
+export type EsqlTone = 'danger' | 'warning' | 'success' | 'info'
+
 export type EsqlSchemaValue = { value: string; description?: string }
 
 export type EsqlSchemaField = {
@@ -25,9 +28,11 @@ export type EsqlSchemaField = {
     values?: EsqlSchemaValue[]
     /** More values, such as ones the page has loaded; may be async. */
     suggest?: (prefix: string) => string[] | Promise<string[]>
+    /** Colour for a value with a natural meaning (stderr, a failed exit code). */
+    tone?: (value: string) => EsqlTone | undefined
 }
 
-export type EsqlQuickFilter = { label: string; term: string }
+export type EsqlQuickFilter = { label: string; term: string; tone?: EsqlTone }
 
 export type EsqlDialect = {
     /** The committed query. */
@@ -92,9 +97,31 @@ const quoteIfNeeded = (v: string) => (/[\s"']/.test(v) ? `"${v.replace(/"/g, '\\
 
 type Item =
     | { kind: 'field'; field: EsqlSchemaField }
-    | { kind: 'value'; value: string; description?: string }
+    | { kind: 'value'; value: string; description?: string; tone?: EsqlTone }
 
 const MAX_VALUES = 8
+
+/*
+ * Syntax colours, matching the ESQL editor's highlighter (esql-editor.tsx):
+ * field keys and keywords are brand-secondary-300. That step is pale lilac
+ * in the light theme, so light uses 600, the same pairing the terminal's
+ * magenta uses. Values take the status tokens the log rows use.
+ */
+const KEY = 'text-brand-secondary-300 light:text-brand-secondary-600'
+const KEY_SIGIL = 'text-brand-secondary-400 light:text-brand-secondary-500'
+const TONE_TEXT: Record<EsqlTone, string> = {
+    danger: 'text-danger',
+    warning: 'text-warning',
+    success: 'text-success',
+    info: 'text-info',
+}
+/** Quick filters keep their tone through hover and press; the fill shows the state. */
+const TONE_FILTER: Record<EsqlTone, string> = {
+    danger: 'text-danger hover:text-danger',
+    warning: 'text-warning hover:text-warning',
+    success: 'text-success hover:text-success',
+    info: 'text-info hover:text-info',
+}
 
 /**
  * `row` is a full-width band under a toolbar. `field` is a search box that
@@ -155,7 +182,7 @@ export function DialectFilterBar({ dialect, className, variant = 'row' }: { dial
             const add = (v: string, description?: string) => {
                 if (seen.has(v) || (p && !v.toLowerCase().startsWith(p) && !v.toLowerCase().includes(p))) return
                 seen.add(v)
-                out.push({ kind: 'value', value: v, description })
+                out.push({ kind: 'value', value: v, description, tone: valueField?.tone?.(v) })
             }
             for (const v of valueField?.values ?? []) add(v.value, v.description)
             if (asyncValues.key === suggestKey) for (const v of asyncValues.values) add(v)
@@ -369,7 +396,21 @@ export function DialectFilterBar({ dialect, className, variant = 'row' }: { dial
                                         i === active && 'bg-[var(--es-hover)]',
                                     )}
                                 >
-                                    <span className="w-28 shrink-0 truncate font-mono text-[12.5px] text-brand-main-50 max-sm:w-24">{label}</span>
+                                    <span
+                                        className={cn(
+                                            'w-28 shrink-0 truncate font-mono text-[12.5px] max-sm:w-24',
+                                            item.kind === 'field' ? KEY : (item.tone && TONE_TEXT[item.tone]) || 'text-brand-main-50',
+                                        )}
+                                    >
+                                        {item.kind === 'field' ? (
+                                            <>
+                                                <span className={KEY_SIGIL}>@</span>
+                                                {item.field.name}
+                                            </>
+                                        ) : (
+                                            label
+                                        )}
+                                    </span>
                                     {description && <span className="min-w-0 truncate text-[12.5px] text-brand-main-400">{description}</span>}
                                 </li>
                             )
@@ -389,7 +430,7 @@ export function DialectFilterBar({ dialect, className, variant = 'row' }: { dial
                                             key={op}
                                             type="button"
                                             onClick={() => insertOperator(op)}
-                                            className="h-6 min-w-6 rounded-md bg-[var(--es-control-bg)] px-1.5 font-mono text-[11.5px] text-brand-main-200 shadow-[inset_0_0_0_0.5px_var(--es-edge)] outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50"
+                                            className="h-6 min-w-6 rounded-md bg-[var(--es-control-bg)] px-1.5 font-mono text-[11.5px] text-brand-secondary-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)] outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-secondary-200 light:text-brand-secondary-600 light:hover:text-brand-secondary-700"
                                         >
                                             {op}
                                         </button>
@@ -410,6 +451,7 @@ export function DialectFilterBar({ dialect, className, variant = 'row' }: { dial
                                             on
                                                 ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
                                                 : 'text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50',
+                                            q.tone && TONE_FILTER[q.tone],
                                         )}
                                     >
                                         {q.label}
