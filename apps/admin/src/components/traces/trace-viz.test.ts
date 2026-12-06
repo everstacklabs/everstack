@@ -32,7 +32,8 @@ describe('trace colour key', () => {
         for (const mode of ['dark', 'light'] as const) {
             expect(categoryTimelineColors[mode].provider).toBe(meaningHex[mode].model)
             expect(categoryTimelineColors[mode].tool).toBe(meaningHex[mode].tool)
-            expect(categoryTimelineColors[mode].workflow).toBe(meaningHex[mode].neutral)
+            expect(categoryTimelineColors[mode].workflow).toBe(meaningHex[mode].tool)
+            expect(categoryTimelineColors[mode].gateway).toBe(meaningHex[mode].neutral)
         }
     })
 

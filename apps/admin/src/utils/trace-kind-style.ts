@@ -1,7 +1,8 @@
 /**
  * One icon and one tone per kind of trace or span, from the trace colour key
  * (`components/traces/trace-viz.ts`): model work in violet, tools and actions
- * in amber, data in teal, and plumbing in neutral grey. Green is kept for
+ * in amber (workflow runs and their control steps are actions), data in
+ * teal, and plumbing in neutral grey. Green is kept for
  * "finished OK", so checks (guardrails, scorers) are neutral.
  */
 import {
@@ -69,8 +70,8 @@ const KIND: Record<SpanCategory, { icon: LucideIcon; tone: KindTone; label: stri
     guardrail: { icon: ShieldCheck, tone: 'neutral', label: 'Guardrail' },
     scorer: { icon: Gauge, tone: 'neutral', label: 'Scorer' },
     gateway: { icon: Waypoints, tone: 'neutral', label: 'Gateway' },
-    workflow: { icon: Workflow, tone: 'neutral', label: 'Workflow' },
-    control: { icon: GitBranch, tone: 'neutral', label: 'Control' },
+    workflow: { icon: Workflow, tone: 'tool', label: 'Workflow' },
+    control: { icon: GitBranch, tone: 'tool', label: 'Control' },
     internal: { icon: Box, tone: 'neutral', label: 'Internal' },
     harness: { icon: Package, tone: 'neutral', label: 'Harness' },
 }
