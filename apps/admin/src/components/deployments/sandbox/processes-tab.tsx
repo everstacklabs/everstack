@@ -4,6 +4,9 @@ import { Iconify } from '@everstack/ui/icons'
 import { toast } from '@everstack/ui/components'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
+import { ConsoleConfirm } from './console-panel'
+import { pollExecCommand } from './exec-poll'
+import { usePermissions } from '@/hooks/auth/use-permissions'
 import {
     listExecSessions,
     createExecSession,
@@ -26,6 +29,8 @@ interface CommandEntry {
     output: string
     exitCode?: number | string
     running: boolean
+    /** One plain line when the console lost track of the command. */
+    note?: string
 }
 
 export function ProcessesTab() {
@@ -33,6 +38,9 @@ export function ProcessesTab() {
     const inst = instances.find((i) => i.id === activeSandboxId)
     const running = inst ? isSandboxRunning(inst) : false
     const queryClient = useQueryClient()
+    const canEdit = usePermissions().can('resource:edit')
+    const [deleting, setDeleting] = useState<string>()
+    const [deletePending, setDeletePending] = useState(false)
 
     const [activeSession, setActiveSession] = useState<string>('')
     const [command, setCommand] = useState('')
@@ -52,6 +60,15 @@ export function ProcessesTab() {
     useEffect(() => {
         setHistory([])
     }, [activeSandboxId, activeSession])
+
+    // Async command polls belong to the sandbox and session they started in.
+    // Switching either, the sandbox stopping, or leaving the page ends them.
+    const pollAbortRef = useRef<AbortController | null>(null)
+    useEffect(() => {
+        const controller = new AbortController()
+        pollAbortRef.current = controller
+        return () => controller.abort()
+    }, [activeSandboxId, activeSession, running])
 
     useEffect(() => {
         outputEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -78,12 +95,16 @@ export function ProcessesTab() {
     const handleDeleteSession = useCallback(
         async (sessionId: string) => {
             if (!activeSandboxId) return
+            setDeletePending(true)
             try {
                 await deleteExecSession(activeSandboxId, sessionId)
                 invalidateSessions()
                 if (activeSession === sessionId) setActiveSession('')
             } catch (e) {
                 toast.error(`Delete session failed: ${(e as Error).message}`)
+            } finally {
+                setDeletePending(false)
+                setDeleting(undefined)
             }
         },
         [activeSandboxId, activeSession, invalidateSessions],
@@ -93,25 +114,28 @@ export function ProcessesTab() {
     // appears, refreshing the captured log on each round.
     const pollAsyncCommand = useCallback(
         async (sessionId: string, commandId: string) => {
-            if (!activeSandboxId) return
-            for (let i = 0; i < 600; i++) {
-                await new Promise((r) => setTimeout(r, 2000))
-                try {
+            const signal = pollAbortRef.current?.signal
+            if (!activeSandboxId || !signal) return
+            const update = (patch: Partial<CommandEntry>) =>
+                setHistory((prev) =>
+                    prev.map((entry) => (entry.commandId === commandId ? { ...entry, ...patch } : entry)),
+                )
+            const result = await pollExecCommand({
+                signal,
+                read: async () => {
                     const [status, logs] = await Promise.all([
                         getExecCommandStatus(activeSandboxId, sessionId, commandId),
                         getExecCommandLogs(activeSandboxId, sessionId, commandId).catch(() => ''),
                     ])
-                    setHistory((prev) =>
-                        prev.map((entry) =>
-                            entry.commandId === commandId
-                                ? { ...entry, output: logs, running: status.running, exitCode: status.exit_code }
-                                : entry,
-                        ),
-                    )
-                    if (!status.running) return
-                } catch {
-                    // transient; keep polling
-                }
+                    return { running: status.running, exitCode: status.exit_code, output: logs }
+                },
+                onUpdate: (round) => update(round),
+            })
+            if (result === 'failed' || result === 'timeout') {
+                update({
+                    running: false,
+                    note: 'Stopped following this command. It may still be running in the sandbox.',
+                })
             }
         },
         [activeSandboxId],
@@ -119,7 +143,7 @@ export function ProcessesTab() {
 
     const handleRun = useCallback(async () => {
         const cmd = command.trim()
-        if (!cmd || !activeSandboxId || !activeSession) return
+        if (!cmd || !activeSandboxId || !activeSession || !canEdit) return
         setCommand('')
         setExecuting(true)
         try {
@@ -145,7 +169,7 @@ export function ProcessesTab() {
         } finally {
             setExecuting(false)
         }
-    }, [command, activeSandboxId, activeSession, runAsync, pollAsyncCommand])
+    }, [command, activeSandboxId, activeSession, runAsync, pollAsyncCommand, canEdit])
 
     if (!activeSandboxId) {
         return <EmptyState message="Select a sandbox to run commands." />
@@ -160,13 +184,15 @@ export function ProcessesTab() {
             <aside className="w-60 shrink-0 border-r border-brand-main-700 p-3 flex flex-col gap-2 overflow-y-auto">
                 <div className="flex items-center justify-between">
                     <h3 className="text-xs uppercase tracking-wider text-white/40 light:text-black/40">Sessions</h3>
-                    <button
-                        onClick={handleCreateSession}
-                        className="flex items-center gap-1 px-2 py-1 text-xs text-brand-secondary-300 hover:text-brand-secondary-200 hover:bg-brand-secondary-500/10 rounded"
-                    >
-                        <Iconify.Icon icon="heroicons:plus" className="size-3" />
-                        New
-                    </button>
+                    {canEdit && (
+                        <button
+                            onClick={handleCreateSession}
+                            className="flex items-center gap-1 px-2 py-1 text-xs text-brand-secondary-300 hover:text-brand-secondary-200 hover:bg-brand-secondary-500/10 rounded"
+                        >
+                            <Iconify.Icon icon="heroicons:plus" className="size-3" />
+                            New
+                        </button>
+                    )}
                 </div>
                 {isLoading ? (
                     <p className="text-xs text-white/40 light:text-black/40">Loading…</p>
@@ -186,17 +212,19 @@ export function ProcessesTab() {
                             onClick={() => setActiveSession(id)}
                         >
                             <span className="font-mono truncate">{id}</span>
-                            <button
-                                onClick={(e) => {
-                                    e.stopPropagation()
-                                    handleDeleteSession(id)
-                                }}
-                                className="p-0.5 rounded text-white/30 light:text-black/30 hover:text-danger hover:bg-danger-surface"
-                                title="Delete session"
-                                aria-label={`Delete session ${id}`}
-                            >
-                                <Iconify.Icon icon="heroicons:x-mark" className="size-3" />
-                            </button>
+                            {canEdit && (
+                                <button
+                                    onClick={(e) => {
+                                        e.stopPropagation()
+                                        setDeleting(id)
+                                    }}
+                                    className="p-0.5 rounded text-white/30 light:text-black/30 hover:text-danger hover:bg-danger-surface"
+                                    title="Delete session"
+                                    aria-label={`Delete session ${id}`}
+                                >
+                                    <Iconify.Icon icon="heroicons:x-mark" className="size-3" />
+                                </button>
+                            )}
                         </div>
                     ))
                 )}
@@ -230,6 +258,9 @@ export function ProcessesTab() {
                                     {entry.output && (
                                         <pre className="mt-1 whitespace-pre-wrap break-all text-white/75 light:text-black/75">{entry.output}</pre>
                                     )}
+                                    {entry.note && (
+                                        <p className="mt-1 font-sans text-white/45 light:text-black/45">{entry.note}</p>
+                                    )}
                                 </div>
                             ))}
                             <div ref={outputEndRef} />
@@ -245,8 +276,8 @@ export function ProcessesTab() {
                                         handleRun()
                                     }
                                 }}
-                                placeholder="Run a command in this session…"
-                                disabled={executing}
+                                placeholder={canEdit ? 'Run a command in this session…' : 'Your role can view sessions but not run commands.'}
+                                disabled={executing || !canEdit}
                                 className="flex-1 bg-brand-main-800 border border-brand-main-600 rounded px-3 py-1.5 text-sm font-mono text-white light:text-brand-main-50 placeholder:text-white/30 light:placeholder:text-black/30 focus:outline-none focus:border-brand-secondary-500/50 disabled:opacity-50"
                             />
                             <label className="flex items-center gap-1.5 text-xs text-white/55 light:text-black/55 cursor-pointer select-none">
@@ -260,7 +291,7 @@ export function ProcessesTab() {
                             </label>
                             <button
                                 onClick={handleRun}
-                                disabled={executing || !command.trim()}
+                                disabled={executing || !command.trim() || !canEdit}
                                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded bg-brand-secondary-600/20 border border-brand-secondary-500/40 text-brand-secondary-200 hover:bg-brand-secondary-600/30 disabled:opacity-50"
                             >
                                 <Iconify.Icon
@@ -273,6 +304,15 @@ export function ProcessesTab() {
                     </>
                 )}
             </div>
+            <ConsoleConfirm
+                open={!!deleting}
+                title="Delete this session?"
+                description="Its shell state (working directory and exported variables) is lost."
+                confirmLabel="Delete session"
+                pending={deletePending}
+                onCancel={() => setDeleting(undefined)}
+                onConfirm={() => deleting && handleDeleteSession(deleting)}
+            />
         </div>
     )
 }
