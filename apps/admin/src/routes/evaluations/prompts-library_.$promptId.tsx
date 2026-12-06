@@ -1,4 +1,5 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { useState, type ReactNode } from 'react'
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -13,7 +14,11 @@ import { Loader, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { ArrowLeft, GitCompare, Tag, X } from 'lucide-react'
+import { ArrowLeft, GitCompare, Play, Tag, X } from 'lucide-react'
+import { usePlaygroundStore, type PlaygroundRole } from '@/stores/playground-store'
+import { NewVersionSheet } from '@/components/evaluations/prompt-new-version-sheet'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading, PrimaryAction, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 
 const { Badge, Card } = ui
 
@@ -68,9 +73,67 @@ function PromptDetailContent() {
         ? sorted.find((v) => v.version < current.version) ?? null
         : null
 
+    const goTo = useNavigate()
+    const loadConversation = usePlaygroundStore((st) => st.loadConversation)
+    const [newVersionOpen, setNewVersionOpen] = useState(false)
+
+    const openInPlayground = () => {
+        if (!current) return
+        const config = versionConfig(current)
+        loadConversation({
+            messages: current.messages.map((m) => ({ role: (m.role as PlaygroundRole) || 'user', text: m.content })),
+            model: config.model,
+            temperature: config.temperature,
+        })
+        void goTo({ to: '/evaluations/playground' })
+        toast.success(`Loaded ${prompt?.name ?? 'prompt'} v${current.version} into the playground`)
+    }
+
+    /** The page's one row: back to Prompts, the prompt, and what to do with the open version. */
+    const toolbar: ReactNode = (
+        <PageToolbar>
+            <div className="min-w-0 flex-1 basis-0">
+                <DetailHeading
+                    backTo="/evaluations/prompts-library"
+                    backLabel="Prompts"
+                    title={prompt?.name ?? promptId}
+                    meta={prompt?.description || undefined}
+                />
+            </div>
+            {current && (
+                <button type="button" className={QUIET_BUTTON} onClick={openInPlayground}>
+                    <Play aria-hidden />
+                    <span className="max-md:hidden">Open in playground</span>
+                </button>
+            )}
+            {/* Comparing needs an earlier version to compare against. */}
+            {current && previous && (
+                <Link
+                    to="/evaluations/prompts-library/compare"
+                    search={{ lp: promptId, lv: previous.version, rp: promptId, rv: current.version }}
+                    className={cn(QUIET_BUTTON, 'max-md:hidden')}
+                >
+                    <GitCompare aria-hidden />
+                    Compare versions
+                </Link>
+            )}
+            {prompt && <PrimaryAction label="New version" className="h-7" onClick={() => setNewVersionOpen(true)} />}
+            {prompt && (
+                <NewVersionSheet
+                    open={newVersionOpen}
+                    onOpenChange={setNewVersionOpen}
+                    promptId={promptId}
+                    baseVersion={current}
+                    nextVersion={(prompt.latestVersion ?? 0) + 1}
+                />
+            )}
+        </PageToolbar>
+    )
+
     if (promptLoading || versionsLoading) {
         return (
-            <div className="flex-1 h-full flex items-center justify-center text-white/70 light:text-black/70">
+            <div className="flex-1 h-full flex items-center justify-center text-brand-main-200">
+                {toolbar}
                 <Loader loaderText="Loading prompt..." />
             </div>
         )
@@ -78,7 +141,8 @@ function PromptDetailContent() {
 
     if (!prompt) {
         return (
-            <div className="flex-1 h-full flex flex-col items-center justify-center gap-3 text-white/50 light:text-black/50 text-sm">
+            <div className="flex-1 h-full flex flex-col items-center justify-center gap-3 text-brand-main-300 text-sm">
+                {toolbar}
                 Prompt not found.
                 <Link
                     to="/evaluations/prompts-library"
@@ -92,16 +156,15 @@ function PromptDetailContent() {
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden p-4 gap-3">
-            {(prompt.description || (prompt.tags?.length ?? 0) > 0) && (
+            {toolbar}
+            {/* The description sits in the row; the tags stay here. */}
+            {(prompt.tags?.length ?? 0) > 0 && (
                 <div className="shrink-0 flex items-center gap-2 flex-wrap">
-                    {prompt.description && (
-                        <span className="text-xs text-white/50 light:text-black/50">{prompt.description}</span>
-                    )}
                     {prompt.tags?.map((tag) => (
                         <Badge
                             key={tag}
                             variant="outline"
-                            className="text-[10px] border-brand-main-500 text-white/60 light:text-black/60"
+                            className="text-[10px] border-brand-main-500 text-brand-main-300"
                         >
                             {tag}
                         </Badge>
