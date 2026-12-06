@@ -8,10 +8,11 @@ import type { EgressPolicy, SandboxTrafficRow } from '@/server/sandbox'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
 import { relative } from './activity-view'
+import { PortsSection } from './ports-tab'
 
 const { Popover, PopoverContent, PopoverTrigger } = ui
 
-// Network for one sandbox: the rule it runs under, the requests that came in
+// Network for one sandbox: the rule it runs under, the ports it serves, the requests that came in
 // through its exposed ports, the hosts it reached out to, and the bytes it
 // has moved. Counts come from the gateway, saved every few seconds.
 
@@ -41,6 +42,7 @@ export function NetworkView() {
                 agentId={instance?.agentId}
             />
             <div className="min-h-0 flex-1 overflow-auto">
+                <PortsSection />
                 <TrafficSection title="Coming in" targetLabel="Port" rows={inbound} kind="in">
                     {traffic.error && !traffic.data ? (
                         <Note tone="bad">Couldn’t load requests: {traffic.error.message}</Note>

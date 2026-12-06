@@ -1,8 +1,9 @@
 /**
  * SSH access to one sandbox: the command to connect with, and short-lived
- * tokens for it. Shown under Settings on the sandbox's page.
+ * tokens for it. Shown on the sandbox's Settings page and in the Console's
+ * SSH dialog.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   useCreateSandboxSSHToken,
   useRevokeSandboxSSHToken,
@@ -13,33 +14,126 @@ import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { usePermissions } from '@/hooks/auth/use-permissions'
-import { isSandboxRunning } from './lifecycle'
-import { useActiveInstance } from './sandbox-context'
 import { ConsoleConfirm } from './console-panel'
+import { SETTINGS_LINK, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 
 const { Button, Input, Label } = ui
 
-/** The Settings section: SSH access for the sandbox this page is about. */
-export function SSHAccessSection() {
-  const { instance, loading } = useActiveInstance()
-  if (!instance) {
-    if (loading) return null
-    return <p className={`p-4 ${QUIET}`}>Sandbox not found.</p>
+/** The Settings group: SSH access for the sandbox this page is about. */
+export function SSHGroup({ sandboxId, running }: { sandboxId: string; running: boolean }) {
+  const ssh = useSSHAccess(sandboxId, running)
+  const {
+    sshInfo, isLoading, tokensLoading, canEdit, copied, copyText,
+    keyBasedEnabled, temporaryTokensEnabled, connStr,
+    expiresInMinutes, setExpiresInMinutes, createToken, handleCreateToken,
+    createdCommand, createdToken, activeTokens,
+    revoking, setRevoking, revokeToken, confirmRevoke,
+  } = ssh
+  let rows: ReactNode
+  if (!running) {
+    rows = <SettingsNote>SSH works while the sandbox is running. Start it to connect or make a token.</SettingsNote>
+  } else if (isLoading) {
+    rows = <SettingsNote>Loading SSH access…</SettingsNote>
+  } else if (!sshInfo) {
+    rows = <SettingsNote>SSH is unavailable for this sandbox.</SettingsNote>
+  } else {
+    rows = (
+      <>
+        <SettingsRow label="Your SSH key" note={keyBasedEnabled ? 'Uses the SSH keys registered to your account.' : undefined} wide={!keyBasedEnabled}>
+          {keyBasedEnabled ? (
+            <CopyField value={connStr} label="Copy SSH command" onCopy={() => copyText(connStr, 'SSH command copied')} copied={copied} />
+          ) : (
+            <span className="text-brand-main-400">
+              {sshDisabledMessage(sshInfo.disabledReason, 'Add an SSH key to your account to connect with it.')}
+            </span>
+          )}
+        </SettingsRow>
+        {temporaryTokensEnabled ? (
+          <SettingsRow
+            label={<label htmlFor={`ssh-token-expiry-${sandboxId}`}>Temporary token</label>}
+            note="A one-time command for a short session. No SSH key needed."
+            action={canEdit && (
+              <Button size="sm" variant="outline" onClick={handleCreateToken} disabled={createToken.isPending}>
+                {createToken.isPending ? 'Creating…' : 'New token'}
+              </Button>
+            )}
+          >
+            <div className="relative w-40">
+              <Input
+                id={`ssh-token-expiry-${sandboxId}`}
+                type="number"
+                min={1}
+                max={1440}
+                value={expiresInMinutes}
+                disabled={!canEdit}
+                onChange={(e) => setExpiresInMinutes(clampTokenMinutes(Number(e.target.value)))}
+                className="h-8 pr-24 font-mono text-[13px]"
+              />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-brand-main-400">min to expire</span>
+            </div>
+          </SettingsRow>
+        ) : (
+          <SettingsRow label="Temporary token" wide>
+            <span className="text-brand-main-400">
+              {sshDisabledMessage(sshInfo.disabledReason, 'Temporary tokens are unavailable for this sandbox.')}
+            </span>
+          </SettingsRow>
+        )}
+        {createdCommand && (
+          <SettingsRow wide>
+            <div className="space-y-2 py-1">
+              <p className="flex gap-2 text-info">
+                <Iconify.Icon icon="lucide:info" className="mt-0.5 size-4 shrink-0" />
+                Run the command, then paste the token when SSH asks for it. You won't see the token again.
+              </p>
+              <CopyField value={createdCommand} label="Copy temporary SSH command" onCopy={() => copyText(createdCommand, 'Temporary SSH command copied')} />
+              {createdToken && (
+                <CopyField prefix="Token" value={createdToken} label="Copy temporary SSH token" onCopy={() => copyText(createdToken, 'Temporary SSH token copied')} />
+              )}
+            </div>
+          </SettingsRow>
+        )}
+        {tokensLoading ? (
+          <SettingsRow label="Active tokens" wide><span className="text-brand-main-400">Loading…</span></SettingsRow>
+        ) : activeTokens.length === 0 ? (
+          <SettingsRow label="Active tokens" wide><span className="text-brand-main-400">None.</span></SettingsRow>
+        ) : (
+          activeTokens.map((token, index) => (
+            <SettingsRow
+              key={token.id}
+              label={index === 0 ? 'Active tokens' : undefined}
+              note={`Expires ${formatTokenTime(token.expiresAt)}${token.lastUsedAt ? `, last used ${formatTokenTime(token.lastUsedAt)}` : ''}`}
+              action={canEdit && (
+                <button type="button" className={SETTINGS_LINK} disabled={revokeToken.isPending} onClick={() => setRevoking(token.id)}>
+                  Revoke
+                </button>
+              )}
+            >
+              <span className="font-mono">{token.tokenPrefix}…</span>
+            </SettingsRow>
+          ))
+        )}
+      </>
+    )
   }
   return (
-    <div className="max-w-3xl p-4">
-      <SSHAccessPanel sandboxId={instance.id} enabled={isSandboxRunning(instance)} />
-    </div>
+    <SettingsGroup id="ssh" title="SSH access" hint="Connect from your own terminal or editor.">
+      {rows}
+      <ConsoleConfirm
+        open={!!revoking}
+        title="Revoke this token?"
+        description="It stops working right away, and its command can't be used to connect again."
+        confirmLabel="Revoke token"
+        pending={revokeToken.isPending}
+        onCancel={() => setRevoking(undefined)}
+        onConfirm={confirmRevoke}
+      />
+    </SettingsGroup>
   )
 }
 
-export function SSHAccessPanel({
-  sandboxId,
-  enabled,
-}: {
-  sandboxId: string
-  enabled: boolean
-}) {
+/** SSH state and actions for one sandbox; the dialog and Settings both use it. */
+export function useSSHAccess(sandboxId: string, enabled: boolean) {
   const { data: sshInfo, isLoading } = useSandboxSSHInfo(
     enabled ? sandboxId : undefined,
   )
@@ -90,22 +184,10 @@ export function SSHAccessPanel({
     setCreatedTokenExpiresAt('')
   }, [createdTokenExpiresAt, createdTokenId, now, tokenData?.tokens])
 
-  if (!enabled) {
-    return <p className={QUIET}>SSH unlocks when the sandbox is running.</p>
-  }
-
-  if (isLoading) {
-    return <p className={QUIET}>Loading SSH access…</p>
-  }
-
-  if (!sshInfo) {
-    return <p className={QUIET}>SSH is unavailable for this sandbox.</p>
-  }
-
-  const keyBasedEnabled = sshInfo.enabled
+  const keyBasedEnabled = !!sshInfo?.enabled
   const temporaryTokensEnabled =
-    sshInfo.enabled || isKeyBasedOnlySSHBlock(sshInfo.disabledReason)
-  const connStr = keyBasedEnabled ? formatSafeSSHCommand(sshInfo) : ''
+    keyBasedEnabled || isKeyBasedOnlySSHBlock(sshInfo?.disabledReason)
+  const connStr = sshInfo && keyBasedEnabled ? formatSafeSSHCommand(sshInfo) : ''
 
   const copyText = (text: string, message = 'Copied to clipboard') => {
     navigator.clipboard.writeText(text)
@@ -141,6 +223,62 @@ export function SSHAccessPanel({
     setCreatedToken('')
     setCreatedTokenId('')
     setCreatedTokenExpiresAt('')
+  }
+
+
+  const confirmRevoke = () => {
+    const tokenId = revoking
+    if (!tokenId) return
+    revokeToken.mutate(
+      { sandboxId, tokenId },
+      {
+        onSuccess: () => {
+          if (createdTokenId === tokenId) clearCreated()
+          setRevoking(undefined)
+          toast.success('SSH token revoked')
+        },
+        onError: (err) => {
+          setRevoking(undefined)
+          toast.error(`Failed to revoke token: ${err.message}`)
+        },
+      },
+    )
+  }
+
+  return {
+    sshInfo, isLoading, tokensLoading, canEdit, copied, copyText,
+    keyBasedEnabled, temporaryTokensEnabled, connStr,
+    expiresInMinutes, setExpiresInMinutes, createToken, handleCreateToken,
+    createdCommand, createdToken, activeTokens,
+    revoking, setRevoking, revokeToken, confirmRevoke,
+  }
+}
+
+export function SSHAccessPanel({
+  sandboxId,
+  enabled,
+}: {
+  sandboxId: string
+  enabled: boolean
+}) {
+  const {
+    sshInfo, isLoading, tokensLoading, canEdit, copied, copyText,
+    keyBasedEnabled, temporaryTokensEnabled, connStr,
+    expiresInMinutes, setExpiresInMinutes, createToken, handleCreateToken,
+    createdCommand, createdToken, activeTokens,
+    revoking, setRevoking, revokeToken, confirmRevoke,
+  } = useSSHAccess(sandboxId, enabled)
+
+  if (!enabled) {
+    return <p className={QUIET}>SSH unlocks when the sandbox is running.</p>
+  }
+
+  if (isLoading) {
+    return <p className={QUIET}>Loading SSH access…</p>
+  }
+
+  if (!sshInfo) {
+    return <p className={QUIET}>SSH is unavailable for this sandbox.</p>
   }
 
   return (
@@ -290,24 +428,7 @@ export function SSHAccessPanel({
         confirmLabel="Revoke token"
         pending={revokeToken.isPending}
         onCancel={() => setRevoking(undefined)}
-        onConfirm={() => {
-          const tokenId = revoking
-          if (!tokenId) return
-          revokeToken.mutate(
-            { sandboxId, tokenId },
-            {
-              onSuccess: () => {
-                if (createdTokenId === tokenId) clearCreated()
-                setRevoking(undefined)
-                toast.success('SSH token revoked')
-              },
-              onError: (err) => {
-                setRevoking(undefined)
-                toast.error(`Failed to revoke token: ${err.message}`)
-              },
-            },
-          )
-        }}
+        onConfirm={confirmRevoke}
       />
     </div>
   )

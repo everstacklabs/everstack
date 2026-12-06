@@ -28,6 +28,8 @@ vi.mock('./sandbox-context', () => ({
     useSandboxContext: () => ({ activeSandboxId: 'sbx_1', activeSessionId: 'ses_1', instances: [state.instance] }),
 }))
 vi.mock('./activity-view', () => ({ relative: () => '2 min ago' }))
+// The ports list is tested in settings-groups.test.tsx; here it only has to be on the page.
+vi.mock('./ports-tab', () => ({ PortsSection: () => <section aria-label="Ports" /> }))
 vi.mock('./lifecycle', () => ({ isSandboxRunning: (i: { running?: boolean }) => !!i.running }))
 
 import { NetworkView } from './network-view'

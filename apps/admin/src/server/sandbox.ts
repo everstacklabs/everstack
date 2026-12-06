@@ -382,12 +382,21 @@ function normalizeStatus(status: string | undefined): string {
   return status
 }
 
-function withAutoStopInterval(inst: SandboxInstance): SandboxInstance {
+export function withAutoStopInterval(inst: SandboxInstance): SandboxInstance {
   // Protobuf JSON omits scalar zero. A configured zero disables auto-stop.
+  let next = inst
   if (inst.autoStopConfigured && inst.autoStopInterval === undefined) {
-    return { ...inst, autoStopInterval: 0 }
+    next = { ...next, autoStopInterval: 0 }
   }
-  return inst
+  // The server always fills auto-archive (0 = never) and auto-delete
+  // (-1 = never, 0 = on stop) next to the public state, so a missing one is
+  // a dropped zero. Without the state the instance did not come from that
+  // path, and a missing interval stays unknown.
+  if (inst.state) {
+    if (inst.autoArchiveInterval === undefined) next = { ...next, autoArchiveInterval: 0 }
+    if (inst.autoDeleteInterval === undefined) next = { ...next, autoDeleteInterval: 0 }
+  }
+  return next
 }
 
 export async function listSandboxInstances(

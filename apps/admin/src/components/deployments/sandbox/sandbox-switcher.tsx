@@ -11,7 +11,7 @@ import { listBucket, sandboxPhase } from './sandbox-model'
 export const SandboxSwitcherTarget = createContext<HTMLElement | null>(null)
 export const sandboxPages = [
   { segment: '', label: 'Console' }, { segment: 'automations', label: 'Automations' },
-  { segment: 'activity', label: 'Activity' },
+  { segment: 'activity', label: 'Activity' }, { segment: 'logs', label: 'Logs' },
   { segment: 'network', label: 'Network' }, { segment: 'settings', label: 'Settings' },
 ] as const
 
