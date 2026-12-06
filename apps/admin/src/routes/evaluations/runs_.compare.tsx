@@ -18,6 +18,9 @@ import {
 } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 import { statusBadge, statusTint, vizTrack } from '@/components/traces/trace-viz'
 import { evaluationPanelClass } from '@/components/evaluations/evaluation-form'
+import { CompareRunsButton } from '@/components/evaluations/eval-run-select-sheet'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading } from '@/components/layout/shell/toolbar-controls'
 import { diffText } from '@/utils/text-diff'
 
 const { Badge, Button, Switch, Label } = ui
@@ -176,6 +179,21 @@ function EvalRunsCompare() {
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
+            <PageToolbar>
+                <div className="min-w-0 flex-1 basis-0">
+                    <DetailHeading
+                        backTo="/evaluations/runs"
+                        backLabel="Runs"
+                        title="Compare"
+                        meta={runIds.length > 0 ? `${runIds.length} runs picked` : undefined}
+                    />
+                </div>
+                <CompareRunsButton
+                    appearance="quiet"
+                    initialRunIds={runIds}
+                    label={runIds.length < 2 ? 'Pick runs' : 'Edit selection'}
+                />
+            </PageToolbar>
             {runIds.length < 2 ? <EmptyState /> : <CompareView key={runIds.join(',')} runIds={runIds} />}
         </div>
     )

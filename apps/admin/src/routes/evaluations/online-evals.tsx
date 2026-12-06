@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { z } from 'zod'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
@@ -12,9 +13,16 @@ import {
   useRunSamplingEvalRuleNow,
 } from '@/hooks/evaluations/use-evals'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Button, Loader, Slider, toast } from '@everstack/ui/components'
+import { Button, Slider, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
-import { Activity, Pause, Play, Plus, Search, Trash2, Zap } from 'lucide-react'
+import { SkelRows } from '@everstack/ui/rows'
+import { Pause, Play, Trash2, Zap } from 'lucide-react'
+import { usePermissions } from '@/hooks/auth'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import {
   EvaluationField,
   EvaluationDisclosure,
@@ -47,8 +55,20 @@ const {
   AlertDialogTitle,
 } = ui
 
+type RuleView = 'all' | 'active' | 'paused'
+
+const onlineEvalsSearchSchema = z.object({
+  view: z.enum(['active', 'paused']).optional().catch(undefined),
+  search: z.string().optional().catch(undefined),
+})
+
+/** Only the view is remembered; a search is a one-off. */
+const MEMORY_KEYS = ['view'] as const
+
 export const Route = createFileRoute('/evaluations/online-evals')({
   component: OnlineEvalsPage,
+  validateSearch: onlineEvalsSearchSchema,
+  beforeLoad: restorePageMemory('online-evals', MEMORY_KEYS, (s) => onlineEvalsSearchSchema.safeParse(s).success),
 })
 
 function OnlineEvalsPage() {
@@ -70,14 +90,20 @@ function OnlineEvalsPage() {
 }
 
 function OnlineEvalsPageContent() {
-  const { data: rules, isLoading } = useSamplingEvalRules()
+  const search = Route.useSearch()
+  const navigateRules = Route.useNavigate()
+  useRememberPage('online-evals', { view: search.view }, MEMORY_KEYS)
+  const update = (patch: Partial<z.infer<typeof onlineEvalsSearchSchema>>) =>
+    navigateRules({ search: (prev) => ({ ...prev, ...patch }), replace: true })
+  const { can } = usePermissions()
+  const canCreate = can('resource:create')
+  const { data: rules, isLoading, error } = useSamplingEvalRules()
   const { data: scoreConfigs } = useScoreConfigs()
   const createMutation = useCreateSamplingEvalRule()
   const updateMutation = useUpdateSamplingEvalRule()
   const deleteMutation = useDeleteSamplingEvalRule()
   const runNowMutation = useRunSamplingEvalRuleNow()
 
-  const [search, setSearch] = useState('')
   const [sheetOpen, setSheetOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
   const [runningId, setRunningId] = useState<string | null>(null)
@@ -94,13 +120,17 @@ function OnlineEvalsPageContent() {
   const [advancedOpen, setAdvancedOpen] = useState(false)
 
   const allRules = (rules ?? []) as any[]
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase()
+  const view: RuleView = search.view ?? 'all'
+  const query = (search.search ?? '').trim().toLowerCase()
+  const searched = useMemo(() => {
     if (!query) return allRules
     return allRules.filter((r) =>
       [r.name, r.description].filter(Boolean).join(' ').toLowerCase().includes(query),
     )
-  }, [allRules, search])
+  }, [allRules, query])
+  const filtered = view === 'all' ? searched : searched.filter((r) => !!r.enabled === (view === 'active'))
+  const activeCount = searched.filter((r) => r.enabled).length
+  const newRule = canCreate ? () => setSheetOpen(true) : undefined
 
   const toggleScorer = (id: string) =>
     setSelectedScorers((current) =>
@@ -200,7 +230,7 @@ function OnlineEvalsPageContent() {
         width: 220,
         minWidth: 160,
         render: (row) => (
-          <span className="truncate text-xs font-medium text-white light:text-brand-main-50">
+          <span className="truncate text-xs font-medium text-brand-main-50">
             {row.name}
           </span>
         ),
@@ -215,7 +245,7 @@ function OnlineEvalsPageContent() {
             className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
               row.enabled
                 ? 'bg-success-surface-strong text-success'
-                : 'bg-white/10 text-white/45 light:bg-black/10 light:text-black/45'
+                : 'bg-[var(--es-hover)] text-brand-main-300'
             }`}
           >
             {row.enabled ? 'Active' : 'Paused'}
@@ -228,7 +258,7 @@ function OnlineEvalsPageContent() {
         width: 90,
         minWidth: 70,
         render: (row) => (
-          <span className="font-mono text-xs tabular-nums text-white/70 light:text-black/70">
+          <span className="font-mono text-xs tabular-nums text-brand-main-200">
             {Math.round((Number(row.sampleRate) || 0) * 100)}%
           </span>
         ),
@@ -239,7 +269,7 @@ function OnlineEvalsPageContent() {
         width: 110,
         minWidth: 90,
         render: (row) => (
-          <span className="text-xs text-white/60 light:text-black/60">
+          <span className="text-xs text-brand-main-200">
             {Number(row.intervalSeconds) > 0 ? `${row.intervalSeconds}s` : 'Manual'}
           </span>
         ),
@@ -250,7 +280,7 @@ function OnlineEvalsPageContent() {
         width: 90,
         minWidth: 70,
         render: (row) => (
-          <span className="text-xs text-white/55 light:text-black/55">
+          <span className="text-xs text-brand-main-300">
             {row.scorerConfigIds?.length ?? 0}
           </span>
         ),
@@ -261,7 +291,7 @@ function OnlineEvalsPageContent() {
         width: 160,
         minWidth: 120,
         render: (row) => (
-          <span className="text-xs text-white/50 light:text-black/55">
+          <span className="text-xs text-brand-main-300">
             {Number(row.lastRunTraceCount) > 0
               ? `${row.lastRunTraceCount} traces`
               : row.lastRunError
@@ -276,47 +306,57 @@ function OnlineEvalsPageContent() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <div className="shrink-0 border-b border-brand-main-700/70 bg-brand-main-950 light:border-brand-main-200 light:bg-white">
-        <div className="flex flex-wrap items-center gap-3 px-4 py-2">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30 light:text-black/35" />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search rules..."
-              className={`${evaluationInputClass} pl-7`}
-            />
-          </div>
-          <Button size="sm" onClick={() => setSheetOpen(true)}>
-            <Plus className="h-4 w-4" />
-            New
-          </Button>
-        </div>
-      </div>
+      <PageToolbar>
+        {allRules.length > 0 && (
+          <PageViews<RuleView>
+            label="Rule views"
+            value={view}
+            onChange={(value) => update({ view: value === 'all' ? undefined : value })}
+            tabs={[
+              { key: 'all', label: 'All', count: searched.length },
+              { key: 'active', label: 'Active', count: activeCount },
+              { key: 'paused', label: 'Paused', count: searched.length - activeCount },
+            ]}
+          />
+        )}
+        <span className="ml-auto" />
+        {(allRules.length > 0 || !!search.search) && (
+          <ToolbarSearch
+            label="Search rules"
+            placeholder="Search rules"
+            value={search.search ?? ''}
+            onChange={(q) => update({ search: q || undefined })}
+            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+          />
+        )}
+        {newRule && <PrimaryAction label="New rule" className="h-7" onClick={newRule} />}
+      </PageToolbar>
 
       {isLoading ? (
-        <div className="flex flex-1 items-center justify-center text-white/70 light:text-black/70">
-          <Loader loaderText="Loading rules..." />
-        </div>
+        <SkelRows count={6} label="Loading rules" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
+      ) : error ? (
+        <ListEmpty icon="lucide:triangle-alert" title="Could not load rules">
+          {(error as Error).message}
+        </ListEmpty>
       ) : allRules.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center px-6 py-8">
-          <div className="mx-auto max-w-md text-center">
-            <div className="mx-auto mb-4 flex h-9 w-9 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/70 light:border-brand-main-200 light:bg-white">
-              <Activity className="size-4 text-brand-secondary-300 light:text-brand-secondary-700" />
-            </div>
-            <h3 className="mb-2 text-base font-medium text-white light:text-brand-main-50">
-              Score production, continuously
-            </h3>
-            <p className="mb-5 text-sm leading-relaxed text-white/45 light:text-black/50">
-              Sample a slice of live traces and run your scorers on them
-              automatically. Quality trends show up where users actually are.
-            </p>
-            <Button onClick={() => setSheetOpen(true)}>
-              <Plus className="h-4 w-4" />
-              New Rule
+        <ListEmpty
+          icon="lucide:activity"
+          title="No online eval rules yet"
+          action={newRule ? <Button onClick={newRule}>New rule</Button> : undefined}
+        >
+          Sample a slice of live traces and run your scorers on them automatically, so quality trends show up where
+          users actually are.
+        </ListEmpty>
+      ) : filtered.length === 0 ? (
+        <ListEmpty
+          icon="lucide:search"
+          title="No rules match"
+          action={
+            <Button variant="outline" onClick={() => update({ search: undefined, view: undefined })}>
+              Clear search and view
             </Button>
-          </div>
-        </div>
+          }
+        />
       ) : (
         <ResponsiveTable
           tableId="evaluations-online-evals"

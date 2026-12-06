@@ -8,9 +8,11 @@ import {
   useEvalRunItems,
   useEvalRunSummary,
   useSetBaseline,
+  useCancelEvalRun,
+  useRetryEvalRun,
 } from '@/hooks/evaluations/use-evals'
 import { ui } from '@everstack/ui'
-import { Button, Loader, toast } from '@everstack/ui/components'
+import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import {
   Activity,
@@ -25,7 +27,13 @@ import {
   Flag,
   TrendingDown,
   ArrowDown,
+  RotateCcw,
+  Square,
 } from 'lucide-react'
+import { usePermissions } from '@/hooks/auth'
+import { CompareRunsButton } from '@/components/evaluations/eval-run-select-sheet'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading, OverflowMenu, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { EvalItemSheet } from '@/components/evaluations/eval-item-sheet'
 import { useFileUpload } from '@/hooks/storage/use-file-upload'
@@ -37,10 +45,6 @@ const {
   CardTitle,
   CardContent,
   Progress,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
 } = ui
 
 export const Route = createFileRoute('/evaluations/runs_/$runId')({
@@ -123,6 +127,10 @@ function EvalRunDetailPageContent() {
   const { upload: uploadToStorage, isUploading: isExportingToStorage } =
     useFileUpload()
   const setBaselineMutation = useSetBaseline()
+  const cancelMutation = useCancelEvalRun()
+  const retryMutation = useRetryEvalRun()
+  const { can } = usePermissions()
+  const canEdit = can('resource:edit')
 
   const exportResults = useCallback(
     (mode: 'csv' | 'json' | 'storage') => {
@@ -355,6 +363,9 @@ function EvalRunDetailPageContent() {
   if (runLoading) {
     return (
       <div className="flex-1 flex items-center justify-center">
+        <PageToolbar>
+          <DetailHeading backTo="/evaluations/runs" backLabel="Runs" title={runId} mono />
+        </PageToolbar>
         <Loader loaderText="Loading eval run..." />
       </div>
     )
@@ -380,18 +391,30 @@ function EvalRunDetailPageContent() {
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
-      {/* Fixed header section */}
-      <div className="flex-shrink-0 p-3 space-y-3">
-        {/* Actions */}
-        <div className="flex items-center justify-end gap-2">
-          {isBaseline && (
-            <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-warning-surface-strong text-warning border border-warning-border">
-              <Flag className="h-3 w-3" /> Baseline
-            </span>
-          )}
-          {isCompleted && !isBaseline && (
-            <Button
-              variant="outline"
+      <PageToolbar>
+        {/* The heading gives way first, so the actions keep one line on a phone. */}
+        <div className="min-w-0 flex-1 basis-0">
+          <DetailHeading
+            backTo="/evaluations/runs"
+            backLabel="Runs"
+            title={(run as any).name || runId}
+            meta={(run as any).datasetName ?? undefined}
+          />
+        </div>
+        {isBaseline ? (
+          <span
+            title="Baseline run"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-[5px] bg-warning-surface-strong px-2 text-xs font-medium text-warning"
+          >
+            <Flag className="h-3 w-3" aria-hidden />
+            <span className="max-md:sr-only">Baseline</span>
+          </span>
+        ) : (
+          isCompleted &&
+          canEdit && (
+            <button
+              type="button"
+              className={QUIET_BUTTON}
               disabled={setBaselineMutation.isPending}
               onClick={() => {
                 setBaselineMutation.mutate(runId, {
@@ -400,34 +423,84 @@ function EvalRunDetailPageContent() {
                 })
               }}
             >
-              <Flag className="w-3.5 h-3.5 mr-1.5" />
-              {setBaselineMutation.isPending ? 'Setting...' : 'Set as Baseline'}
-            </Button>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="outline"
-                disabled={!items?.length || isExportingToStorage}
-              >
-                <Download className="w-3.5 h-3.5 mr-1.5" />
-                {isExportingToStorage ? 'Exporting...' : 'Export Results'}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuItem onClick={() => exportResults('csv')}>
-                Download as CSV
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => exportResults('json')}>
-                Download as JSON
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => exportResults('storage')}>
-                Export to Storage
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+              <Flag aria-hidden />
+              <span className="max-md:hidden">{setBaselineMutation.isPending ? 'Setting...' : 'Set as baseline'}</span>
+            </button>
+          )
+        )}
+        {(isRunning || isPending) && canEdit && (
+          <button
+            type="button"
+            className={QUIET_BUTTON}
+            disabled={cancelMutation.isPending}
+            onClick={() => {
+              if (!confirm('Stop this evaluation run?')) return
+              cancelMutation.mutate(runId, {
+                onError: () => toast.error('Failed to stop the run'),
+              })
+            }}
+          >
+            <Square aria-hidden />
+            {cancelMutation.isPending ? 'Stopping...' : 'Stop'}
+          </button>
+        )}
+        <CompareRunsButton appearance="quiet" initialRunIds={[runId]} />
+        <OverflowMenu
+          actions={[
+            ...(canEdit && !isRunning && !isPending
+              ? [
+                  {
+                    key: 'retry-failed',
+                    label: 'Retry failed items',
+                    icon: <RotateCcw />,
+                    disabled: retryMutation.isPending || failedItems === 0,
+                    onSelect: () =>
+                      retryMutation.mutate(
+                        { id: runId, retryAll: false },
+                        { onError: () => toast.error('Failed to retry the run') },
+                      ),
+                  },
+                  {
+                    key: 'retry-all',
+                    label: 'Retry all items',
+                    icon: <RotateCcw />,
+                    disabled: retryMutation.isPending,
+                    onSelect: () =>
+                      retryMutation.mutate(
+                        { id: runId, retryAll: true },
+                        { onError: () => toast.error('Failed to retry the run') },
+                      ),
+                  },
+                  'separator' as const,
+                ]
+              : []),
+            {
+              key: 'export-csv',
+              label: 'Download as CSV',
+              icon: <Download />,
+              disabled: !items?.length,
+              onSelect: () => exportResults('csv'),
+            },
+            {
+              key: 'export-json',
+              label: 'Download as JSON',
+              icon: <Download />,
+              disabled: !items?.length,
+              onSelect: () => exportResults('json'),
+            },
+            {
+              key: 'export-storage',
+              label: isExportingToStorage ? 'Exporting...' : 'Export to Storage',
+              icon: <Download />,
+              disabled: !items?.length || isExportingToStorage,
+              onSelect: () => exportResults('storage'),
+            },
+          ]}
+        />
+      </PageToolbar>
 
+      {/* Fixed header section */}
+      <div className="flex-shrink-0 p-3 space-y-3">
         {/* Metric cards */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
           <MetricCard

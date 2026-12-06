@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { z } from 'zod'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
@@ -7,11 +8,17 @@ import {
   useDeleteScoreConfig,
   useScoreConfigs,
 } from '@/hooks/evaluations/use-score-configs'
-import { Button, Loader, toast } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
+import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
-import { evaluationInputClass } from '@/components/evaluations/evaluation-form'
+import { Pencil, Trash2 } from 'lucide-react'
+import { usePermissions } from '@/hooks/auth'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews, type PageView } from '@/components/layout/shell/page-views'
+import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const {
   AlertDialog,
@@ -22,20 +29,31 @@ const {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Input,
 } = ui
+
+const scoreConfigsSearchSchema = z.object({
+  type: z.string().optional().catch(undefined),
+  search: z.string().optional().catch(undefined),
+})
+
+/** Only the type view is remembered; a search is a one-off. */
+const MEMORY_KEYS = ['type'] as const
 
 export const Route = createFileRoute('/evaluations/score-configs')({
   component: ScoreConfigsPage,
+  validateSearch: scoreConfigsSearchSchema,
+  beforeLoad: restorePageMemory('score-configs', MEMORY_KEYS, (s) => scoreConfigsSearchSchema.safeParse(s).success),
 })
 
-const typeFilters = [
-  { value: 'all', label: 'All' },
-  { value: 'numeric', label: 'Numeric' },
-  { value: 'boolean', label: 'Boolean' },
-  { value: 'llm_judge', label: 'LLM Judge' },
-  { value: 'code_scorer', label: 'Code' },
-]
+/** The score types, in the order their views are listed. */
+const TYPE_LABELS: Record<string, string> = {
+  numeric: 'Numeric',
+  boolean: 'Boolean',
+  categorical: 'Categorical',
+  llm_judge: 'LLM judge',
+  code_scorer: 'Code',
+}
+const TYPE_ORDER = Object.keys(TYPE_LABELS)
 
 function ScoreConfigsPage() {
   const gate = useFeatureGate(FeatureKey.EVALUATIONS)
@@ -67,7 +85,7 @@ function dataTypeBadge(type: string) {
 
   return (
     <span
-      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[normalized] ?? 'bg-white/10 text-white/45 light:bg-black/10 light:text-black/45'}`}
+      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[normalized] ?? 'bg-[var(--es-hover)] text-brand-main-300'}`}
     >
       {type}
     </span>
@@ -85,31 +103,52 @@ function rangeLabel(row: any) {
 
 function ScoreConfigsPageContent() {
   const navigate = useNavigate()
-  const { data: configs, isLoading } = useScoreConfigs()
+  const search = Route.useSearch()
+  const navigateConfigs = Route.useNavigate()
+  useRememberPage('score-configs', { type: search.type }, MEMORY_KEYS)
+  const update = (patch: Partial<z.infer<typeof scoreConfigsSearchSchema>>) =>
+    navigateConfigs({ search: (prev) => ({ ...prev, ...patch }), replace: true })
+  const { can } = usePermissions()
+  const canCreate = can('resource:create')
+  const { data: configs, isLoading, error } = useScoreConfigs()
   const deleteMutation = useDeleteScoreConfig()
-
-  const [search, setSearch] = useState('')
-  const [typeFilter, setTypeFilter] = useState('all')
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string
     name: string
   } | null>(null)
 
   const allConfigs = configs ?? []
-  const filteredConfigs = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    return allConfigs.filter((config: any) => {
-      const matchesType =
-        typeFilter === 'all' || config.dataType?.toLowerCase() === typeFilter
-      if (!matchesType) return false
-      if (!query) return true
+  const typeView = search.type ?? 'all'
+  const query = (search.search ?? '').trim().toLowerCase()
+  const searched = useMemo(
+    () =>
+      allConfigs.filter((config: any) => {
+        if (!query) return true
       return [config.name, config.description, config.dataType, config.id]
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
         .includes(query)
-    })
-  }, [allConfigs, search, typeFilter])
+      }),
+    [allConfigs, query],
+  )
+  const filteredConfigs = useMemo(
+    () => (typeView === 'all' ? searched : searched.filter((c: any) => c.dataType?.toLowerCase() === typeView)),
+    [searched, typeView],
+  )
+
+  // One view per type the library actually holds, plus the open one.
+  const typeCount = (t: string) => searched.filter((c: any) => c.dataType?.toLowerCase() === t).length
+  const presentTypes = [...new Set(allConfigs.map((c: any) => String(c.dataType ?? '').toLowerCase()).filter(Boolean))]
+  if (typeView !== 'all' && !presentTypes.includes(typeView)) presentTypes.push(typeView)
+  // Known types in their order, then any the API adds later, by name.
+  const rank = (t: string) => (TYPE_ORDER.includes(t) ? TYPE_ORDER.indexOf(t) : TYPE_ORDER.length)
+  presentTypes.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+  const typeTabs: PageView<string>[] = [
+    { key: 'all', label: 'All', count: searched.length },
+    ...presentTypes.map((t) => ({ key: t, label: TYPE_LABELS[t] ?? t, count: typeCount(t) })),
+  ]
+  const newConfig = canCreate ? () => void navigate({ to: '/evaluations/score-configs/new' }) : undefined
 
   const handleDelete = async () => {
     if (!deleteTarget) return
@@ -148,7 +187,7 @@ function ScoreConfigsPageContent() {
         width: 340,
         minWidth: 180,
         render: (row: any) => (
-          <span className="truncate text-xs text-white/55 light:text-black/55">
+          <span className="truncate text-xs text-brand-main-300">
             {row.description || '-'}
           </span>
         ),
@@ -159,7 +198,7 @@ function ScoreConfigsPageContent() {
         width: 120,
         minWidth: 90,
         render: (row: any) => (
-          <span className="font-mono text-xs tabular-nums text-white/70 light:text-black/70">
+          <span className="font-mono text-xs tabular-nums text-brand-main-200">
             {rangeLabel(row)}
           </span>
         ),
@@ -170,7 +209,7 @@ function ScoreConfigsPageContent() {
         width: 130,
         minWidth: 110,
         render: (row: any) => (
-          <span className="truncate text-xs text-white/50 light:text-black/55">
+          <span className="truncate text-xs text-brand-main-300">
             {row.useSandbox ? 'Sandbox' : row.evalModel || '-'}
           </span>
         ),
@@ -181,115 +220,53 @@ function ScoreConfigsPageContent() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <div className="shrink-0 border-b border-brand-main-700/70 bg-brand-main-950 light:border-brand-main-200 light:bg-white">
-        <div className="flex flex-wrap items-center gap-3 px-4 py-2">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30 light:text-black/35" />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search score configs..."
-              className={`${evaluationInputClass} pl-7`}
-            />
-          </div>
-          <div className="flex rounded border border-brand-main-700 bg-brand-main-900 p-0.5 light:border-brand-main-200 light:bg-white">
-            {typeFilters.map((filter) => (
-              <button
-                key={filter.value}
-                type="button"
-                onClick={() => setTypeFilter(filter.value)}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                  typeFilter === filter.value
-                    ? 'bg-brand-main-700 text-white light:bg-brand-main-100 light:text-brand-main-950'
-                    : 'text-white/45 hover:text-white light:text-black/45 light:hover:text-black'
-                }`}
-              >
-                {filter.label}
-              </button>
-            ))}
-          </div>
-          <Button
-            size="sm"
-            onClick={() => void navigate({ to: '/evaluations/score-configs/new' })}
-          >
-            <Plus className="h-4 w-4" />
-            New
-          </Button>
-        </div>
-      </div>
+      <PageToolbar>
+        {allConfigs.length > 0 && (
+          <PageViews<string>
+            label="Score types"
+            value={typeView}
+            onChange={(value) => update({ type: value === 'all' ? undefined : value })}
+            tabs={typeTabs}
+          />
+        )}
+        <span className="ml-auto" />
+        {(allConfigs.length > 0 || !!search.search) && (
+          <ToolbarSearch
+            label="Search score configs"
+            placeholder="Search configs"
+            value={search.search ?? ''}
+            onChange={(q) => update({ search: q || undefined })}
+            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+          />
+        )}
+        {newConfig && <PrimaryAction label="New score config" className="h-7" onClick={newConfig} />}
+      </PageToolbar>
 
       {isLoading ? (
-        <div className="flex flex-1 items-center justify-center text-white/70 light:text-black/70">
-          <Loader loaderText="Loading score configs..." />
-        </div>
+        <SkelRows count={6} label="Loading score configs" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
+      ) : error ? (
+        <ListEmpty icon="lucide:triangle-alert" title="Could not load score configs">
+          {(error as Error).message}
+        </ListEmpty>
       ) : allConfigs.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center overflow-y-auto px-6 py-8 scrollbar-macos">
-          <div className="mx-auto flex max-w-6xl flex-col gap-6">
-            <div className="mx-auto max-w-xl text-center">
-              <div className="mx-auto mb-4 flex h-9 w-9 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/70 light:border-brand-main-200 light:bg-white">
-                <Sparkles className="size-4 text-brand-secondary-300 light:text-brand-secondary-700" />
-              </div>
-              <h3 className="mb-2 text-base font-medium text-white light:text-brand-main-50">
-                Build your scoring library
-              </h3>
-              <p className="text-sm leading-relaxed text-white/45 light:text-black/50">
-                Start with a built-in evaluator or define a custom score for the
-                checks your team cares about.
-              </p>
-            </div>
-
-            <div className="grid gap-4 lg:grid-cols-2">
-              <section className="rounded border border-brand-main-700 bg-brand-main-950 p-5 light:border-brand-main-200 light:bg-brand-main-50">
-                <div className="mb-4 flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-brand-secondary-300 light:text-brand-secondary-700" />
-                  <h4 className="text-sm font-semibold text-white light:text-brand-main-50">
-                    Built-in metrics
-                  </h4>
-                </div>
-                <p className="mb-5 text-sm leading-relaxed text-white/45 light:text-black/50">
-                  Use prebuilt rubric prompts for common quality, safety, and
-                  RAG checks, then tune the prompt before saving.
-                </p>
-                <Button
-                  onClick={() =>
-                    void navigate({ to: '/evaluations/score-configs/new' })
-                  }
-                >
-                  <Sparkles className="h-4 w-4" />
-                  Add Built-in Metric
-                </Button>
-              </section>
-
-              <section className="rounded border border-brand-main-700 bg-brand-main-950 p-5 light:border-brand-main-200 light:bg-brand-main-50">
-                <div className="mb-4 flex items-center gap-2">
-                  <Plus className="h-4 w-4 text-brand-secondary-300 light:text-brand-secondary-700" />
-                  <h4 className="text-sm font-semibold text-white light:text-brand-main-50">
-                    Custom scorer
-                  </h4>
-                </div>
-                <div className="mb-5 flex flex-wrap gap-1.5">
-                  {typeFilters.slice(1).map((filter) => (
-                    <span
-                      key={filter.value}
-                      className="rounded border border-brand-main-700 bg-brand-main-900 px-2 py-1 text-xs text-white/55 light:border-brand-main-200 light:bg-white light:text-black/55"
-                    >
-                      {filter.label}
-                    </span>
-                  ))}
-                </div>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    void navigate({ to: '/evaluations/score-configs/new' })
-                  }
-                >
-                  <Plus className="h-4 w-4" />
-                  Create Custom Config
-                </Button>
-              </section>
-            </div>
-          </div>
-        </div>
+        <ListEmpty
+          icon="mynaui:hash-hexagon"
+          title="No score configs yet"
+          action={newConfig ? <Button onClick={newConfig}>New score config</Button> : undefined}
+        >
+          Start from a built-in metric for quality, safety or RAG checks, or define a numeric, boolean, LLM judge or code
+          score of your own.
+        </ListEmpty>
+      ) : filteredConfigs.length === 0 ? (
+        <ListEmpty
+          icon="lucide:search"
+          title="No score configs match"
+          action={
+            <Button variant="outline" onClick={() => update({ search: undefined, type: undefined })}>
+              Clear search and filters
+            </Button>
+          }
+        />
       ) : (
         <ResponsiveTable
           tableId="evaluations-score-configs"

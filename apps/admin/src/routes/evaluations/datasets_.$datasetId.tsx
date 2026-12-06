@@ -38,6 +38,10 @@ import {
   UploadCloud,
 } from 'lucide-react'
 import { highlightCode } from '@/lib/shiki'
+import { z } from 'zod'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { AddItemButton, ImportFromTracesButton } from '@/components/evaluations/dataset-item-actions'
 
 const { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetBody } =
   ui
@@ -146,6 +150,9 @@ if err != nil {
 
 export const Route = createFileRoute('/evaluations/datasets_/$datasetId')({
   component: DatasetDetailPage,
+  validateSearch: z.object({
+    search: z.string().optional().catch(undefined),
+  }),
 })
 
 function hasJsonContent(value: unknown): boolean {
@@ -428,7 +435,18 @@ function DatasetDetailPageContent() {
   const navigate = useNavigate()
   const loadConversation = usePlaygroundStore((s) => s.loadConversation)
 
-  const itemList = items ?? []
+  const search = Route.useSearch()
+  const setSearch = Route.useNavigate()
+  const query = (search.search ?? '').trim().toLowerCase()
+  const allItems = items ?? []
+  // Search matches the item's input and expected output as text.
+  const itemList = query
+    ? allItems.filter((item: any) =>
+        `${jsonText(item.input)} ${jsonText(item.expectedOutput)}`
+          .toLowerCase()
+          .includes(query),
+      )
+    : allItems
 
   const openInPlayground = (item: any) => {
     const input = item.input ?? {}
@@ -469,7 +487,7 @@ function DatasetDetailPageContent() {
         minWidth: 70,
         render: (item: any) => {
           const index =
-            itemList.findIndex((candidate: any) => candidate.id === item.id) + 1
+            allItems.findIndex((candidate: any) => candidate.id === item.id) + 1
           return (
             <span className="font-mono text-xs tabular-nums text-white/45 light:text-black/45">
               #{index || '-'}
@@ -534,7 +552,7 @@ function DatasetDetailPageContent() {
         ),
       },
     ],
-    [itemList],
+    [allItems],
   )
 
   const rowActions: RowAction<any>[] = [
@@ -555,9 +573,43 @@ function DatasetDetailPageContent() {
       : []),
   ]
 
+  // The item list loads one page; the dataset knows its real size.
+  const count = Number(dataset?.itemCount ?? allItems.length)
+  const partial = count > allItems.length
+  /** The page's one row: back to Datasets, the dataset, item search and the two ways in. */
+  const toolbar = (
+    <PageToolbar>
+      <div className="min-w-0 flex-1 basis-0">
+        <DetailHeading
+          backTo="/evaluations/datasets"
+          backLabel="Datasets"
+          title={dataset?.name ?? (datasetLoading ? '' : datasetId)}
+          meta={items || dataset ? `${count} ${count === 1 ? 'item' : 'items'}` : undefined}
+        />
+      </div>
+      {count > 0 && (
+        <ToolbarSearch
+          value={search.search ?? ''}
+          onChange={(value) =>
+            setSearch({
+              search: (prev) => ({ ...prev, search: value || undefined }),
+              replace: true,
+            })
+          }
+          placeholder={partial ? `Search first ${allItems.length} items` : 'Search items'}
+          label="Search items"
+          className="max-md:order-last max-md:w-full max-md:basis-full"
+        />
+      )}
+      {dataset && <ImportFromTracesButton />}
+      {dataset && <AddItemButton />}
+    </PageToolbar>
+  )
+
   if (datasetLoading) {
     return (
       <div className="flex flex-1 items-center justify-center">
+        {toolbar}
         <Loader loaderText="Loading dataset..." />
       </div>
     )
@@ -568,18 +620,23 @@ function DatasetDetailPageContent() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
+      {toolbar}
       {itemsLoading ? (
         <div className="flex flex-1 items-center justify-center">
           <Loader loaderText="Loading items..." />
         </div>
-      ) : itemList.length === 0 && canEdit ? (
+      ) : allItems.length === 0 && canEdit ? (
         <EmptyDatasetDropzone
           datasetId={datasetId}
           onAddItem={() => setAddItemOpen(true)}
         />
-      ) : itemList.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center text-sm text-white/45 light:text-black/45">
+      ) : allItems.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center text-sm text-brand-main-300">
           No items yet.
+        </div>
+      ) : itemList.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center text-sm text-brand-main-300">
+          No items match this search.
         </div>
       ) : (
         <ResponsiveTable
@@ -599,7 +656,7 @@ function DatasetDetailPageContent() {
                   className="size-8 text-brand-secondary-700"
                 />
               </span>
-              <p className="text-sm text-white/40 light:text-black/40">
+              <p className="text-sm text-brand-main-300">
                 No items yet. Add items manually or import from traces.
               </p>
             </div>

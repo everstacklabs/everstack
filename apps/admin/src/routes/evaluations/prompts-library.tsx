@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { z } from 'zod'
+import { cn } from '@everstack/utils/functions/cn'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
@@ -9,21 +11,29 @@ import {
     usePrompts,
 } from '@/hooks/evaluations/use-prompts'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Iconify } from '@everstack/ui/icons'
-import { Button, Loader, toast } from '@everstack/ui/components'
-import { Trash2 } from 'lucide-react'
+import { Button, toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
+import { GitCompare, Trash2 } from 'lucide-react'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { ui } from '@everstack/ui'
 import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
 import type { Prompt } from '@/server/prompts'
-import { Trophy } from 'lucide-react'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { TimeScopePill } from '@/components/layout/shell/time-scope-pill'
+import {
+    FilterChips,
+    FilterMenu,
+    PrimaryAction,
+    QUIET_BUTTON,
+    ToolbarSearch,
+    type FilterDimension,
+} from '@/components/layout/shell/toolbar-controls'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const {
     Badge,
-    Card,
-    CardContent,
-    CardHeader,
-    CardTitle,
     Input,
     Label,
     Sheet,
@@ -32,23 +42,47 @@ const {
     SheetHeader,
     SheetTitle,
     SheetBody,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
     Textarea,
 } = ui
 
-const VERDICT_RANGE_OPTIONS = [
-    { label: 'Last 24 h', valueMs: 24 * 60 * 60 * 1000 },
-    { label: 'Last 7 d', valueMs: 7 * 24 * 60 * 60 * 1000 },
-    { label: 'Last 30 d', valueMs: 30 * 24 * 60 * 60 * 1000 },
-]
+const HOUR = 60 * 60 * 1000
+const VERDICT_RANGES = [
+    { key: '24h', label: 'Last 24 hours', ms: 24 * HOUR },
+    { key: '7d', label: 'Last 7 days', ms: 7 * 24 * HOUR },
+    { key: '30d', label: 'Last 30 days', ms: 30 * 24 * HOUR },
+] as const
+
+type PromptsView = 'prompts' | 'verdicts'
+
+const promptsSearchSchema = z.object({
+    view: z.enum(['verdicts']).optional().catch(undefined),
+    search: z.string().optional().catch(undefined),
+    tag: z.string().optional().catch(undefined),
+    range: z.enum(['24h', '7d', '30d', 'custom']).optional().catch(undefined),
+    from: z.string().optional().catch(undefined),
+    to: z.string().optional().catch(undefined),
+})
+
+/** The view and the verdict window are remembered; a search or a tag is a one-off. */
+const MEMORY_KEYS = ['view', 'range'] as const
 
 export const Route = createFileRoute('/evaluations/prompts-library')({
     component: EvaluationsPromptsLibraryPage,
+    validateSearch: promptsSearchSchema,
+    beforeLoad: restorePageMemory('prompts-library', MEMORY_KEYS, (s) => promptsSearchSchema.safeParse(s).success),
 })
+
+/** The verdict window: a preset, or a custom range when both ends parse. */
+function verdictWindow(search: z.infer<typeof promptsSearchSchema>): { start: Date; end: Date; custom: boolean } {
+    if (search.range === 'custom' && search.from && search.to) {
+        const start = new Date(search.from)
+        const end = new Date(search.to)
+        if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) return { start, end, custom: true }
+    }
+    const preset = VERDICT_RANGES.find((r) => r.key === search.range) ?? VERDICT_RANGES[2]
+    const end = new Date()
+    return { start: new Date(end.getTime() - preset.ms), end, custom: false }
+}
 
 function EvaluationsPromptsLibraryPage() {
     const gate = useFeatureGate(FeatureKey.PROMPT_MANAGEMENT)
@@ -70,7 +104,13 @@ function EvaluationsPromptsLibraryPage() {
 
 function PromptsLibraryContent() {
     const navigate = useNavigate()
-    const { data: prompts, isLoading } = usePrompts()
+    const search = Route.useSearch()
+    const navigatePrompts = Route.useNavigate()
+    useRememberPage('prompts-library', { view: search.view, range: search.range }, MEMORY_KEYS)
+    const update = (patch: Partial<z.infer<typeof promptsSearchSchema>>) =>
+        navigatePrompts({ search: (prev) => ({ ...prev, ...patch }), replace: true })
+    const view: PromptsView = search.view ?? 'prompts'
+    const { data: prompts, isLoading, error } = usePrompts()
     const createMutation = useCreatePrompt()
     const deleteMutation = useDeletePrompt()
 
@@ -111,6 +151,44 @@ function PromptsLibraryContent() {
             toast.error('Failed to delete prompt')
         }
     }
+
+    const allPrompts = prompts ?? []
+    const query = (search.search ?? '').trim().toLowerCase()
+    const shown = useMemo(
+        () =>
+            allPrompts.filter((p) => {
+                if (search.tag && !(p.tags ?? []).includes(search.tag)) return false
+                if (!query) return true
+                return [p.name, p.description, ...(p.tags ?? [])].filter(Boolean).join(' ').toLowerCase().includes(query)
+            }),
+        [allPrompts, search.tag, query],
+    )
+
+    // Tags are the one dimension prompts carry; offered once any has one.
+    const tagCounts = new Map<string, number>()
+    for (const p of allPrompts) for (const t of p.tags ?? []) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1)
+    const filters: FilterDimension[] =
+        view === 'prompts' && (tagCounts.size > 0 || search.tag)
+            ? [
+                  {
+                      key: 'tag',
+                      label: 'Tag',
+                      value: search.tag,
+                      options: [...tagCounts]
+                          .sort(([a], [b]) => a.localeCompare(b))
+                          .map(([value, count]) => ({ value, label: value, count })),
+                      onChange: (v) => update({ tag: v }),
+                  },
+              ]
+            : []
+
+    // A preset window is fixed when picked, not on every render, so the
+    // verdict query keeps one key until the scope changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const verdictRange = useMemo(() => verdictWindow(search), [search.range, search.from, search.to])
+    const rangeLabel = verdictRange.custom
+        ? `${verdictRange.start.toLocaleDateString()} to ${verdictRange.end.toLocaleDateString()}`
+        : (VERDICT_RANGES.find((r) => r.key === search.range) ?? VERDICT_RANGES[2]).label
 
     const columns: ColumnConfig<Prompt>[] = [
         {
@@ -154,7 +232,7 @@ function PromptsLibraryContent() {
             render: (prompt) => {
                 const entries = Object.entries(prompt.labels ?? {})
                 if (entries.length === 0) {
-                    return <span className="text-xs text-white/30 light:text-black/30">-</span>
+                    return <span className="text-xs text-brand-main-450">-</span>
                 }
                 return (
                     <div className="flex items-center gap-1 overflow-hidden">
@@ -183,14 +261,14 @@ function PromptsLibraryContent() {
                             <Badge
                                 key={tag}
                                 variant="outline"
-                                className="text-[10px] border-brand-main-500 text-white/60 light:text-black/60 shrink-0"
+                                className="text-[10px] border-brand-main-500 text-brand-main-300 shrink-0"
                             >
                                 {tag}
                             </Badge>
                         ))}
                     </div>
                 ) : (
-                    <span className="text-xs text-white/30 light:text-black/30">-</span>
+                    <span className="text-xs text-brand-main-450">-</span>
                 ),
         },
         {
@@ -242,47 +320,23 @@ type PromptVerdictBreakdown = {
     }>
 }
 
-function PromptVerdictPanel() {
-    const [rangeMs, setRangeMs] = useState(VERDICT_RANGE_OPTIONS[2].valueMs)
-    const filters = useMemo(() => {
-        const now = Date.now()
-        return {
-            startTime: new Date(now - rangeMs).toISOString(),
-            endTime: new Date(now).toISOString(),
-            groupBy: ['prompt_template_id', 'prompt_version'],
-        }
-    }, [rangeMs])
+/** Verdict rates by prompt version and template, over the row's time scope. */
+function PromptVerdictPanel({ start, end }: { start: Date; end: Date }) {
+    const startIso = start.toISOString()
+    const endIso = end.toISOString()
+    const filters = useMemo(
+        () => ({ startTime: startIso, endTime: endIso, groupBy: ['prompt_template_id', 'prompt_version'] }),
+        [startIso, endIso],
+    )
     const { data, isLoading } = useOutcomeDashboard(filters)
     const breakdowns = data?.verdictBreakdowns ?? []
 
     return (
-        <Card className="m-3 mb-0 shrink-0 border-brand-main-600 bg-brand-main-900/50">
-            <CardHeader className="!pb-2">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <CardTitle className="flex items-center gap-2 text-sm font-medium text-white">
-                            <Trophy className="h-4 w-4" />
-                            Verdict rates by prompt
-                        </CardTitle>
-                        <p className="mt-1 text-xs text-white/50">
-                            Compare win, fail, draw, and no-change rates by prompt template and version.
-                        </p>
-                    </div>
-                    <Select value={String(rangeMs)} onValueChange={(value) => setRangeMs(Number(value))}>
-                        <SelectTrigger className="w-32">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {VERDICT_RANGE_OPTIONS.map((option) => (
-                                <SelectItem key={option.valueMs} value={String(option.valueMs)}>
-                                    {option.label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
-            </CardHeader>
-            <CardContent className="grid gap-4 !pt-0 lg:grid-cols-2">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+            <p className="px-4 pt-3 pb-1 text-xs text-brand-main-300">
+                Win, fail, draw and no-change rates by prompt template and version.
+            </p>
+            <div className="grid gap-x-8 gap-y-6 px-4 py-3 lg:grid-cols-2">
                 <VerdictBreakdownTable
                     title="By prompt version"
                     breakdown={breakdowns.find((item) => item.dimension === 'prompt_version')}
@@ -293,8 +347,8 @@ function PromptVerdictPanel() {
                     breakdown={breakdowns.find((item) => item.dimension === 'prompt_template_id')}
                     isLoading={isLoading}
                 />
-            </CardContent>
-        </Card>
+            </div>
+        </div>
     )
 }
 
@@ -308,22 +362,22 @@ function VerdictBreakdownTable({
     isLoading: boolean
 }) {
     if (isLoading) {
-        return <div className="text-xs text-white/40">Loading verdicts...</div>
+        return <div className="text-xs text-brand-main-400">Loading verdicts...</div>
     }
     const entries = breakdown?.entries ?? []
     if (entries.length === 0) {
         return (
-            <div className="text-xs text-white/40">
-                <span className="font-medium text-white/60">{title}:</span> no labeled verdicts in this window.
+            <div className="text-xs text-brand-main-400">
+                <span className="font-medium text-brand-main-200">{title}:</span> no labeled verdicts in this window.
             </div>
         )
     }
     return (
         <div className="overflow-x-auto">
-            <div className="mb-2 text-xs font-medium text-white/60">{title}</div>
+            <div className="mb-2 text-xs font-medium text-brand-main-200">{title}</div>
             <table className="w-full text-xs">
                 <thead>
-                    <tr className="text-left text-white/40">
+                    <tr className="text-left text-brand-main-400">
                         <th className="py-1 pr-3 font-medium">Key</th>
                         <th className="py-1 pr-3 text-right font-medium">Win</th>
                         <th className="py-1 pr-3 text-right font-medium">Fail</th>
@@ -336,11 +390,11 @@ function VerdictBreakdownTable({
                     {entries.map((entry) => (
                         <tr key={entry.groupKey} className="border-t border-brand-main-700/40">
                             <td className="py-1.5 pr-3"><Badge variant="secondary">{entry.groupKey}</Badge></td>
-                            <td className="py-1.5 pr-3 text-right text-white">{formatVerdictRate(entry.rates?.winRate)}</td>
-                            <td className="py-1.5 pr-3 text-right text-white/80">{formatVerdictRate(entry.rates?.failRate)}</td>
-                            <td className="py-1.5 pr-3 text-right text-white/80">{formatVerdictRate(entry.rates?.drawRate)}</td>
-                            <td className="py-1.5 pr-3 text-right text-white/80">{formatVerdictRate(entry.rates?.noChangeRate)}</td>
-                            <td className="py-1.5 pl-3 text-right text-white/40">{Number(entry.rates?.sampleSize ?? 0).toLocaleString()}</td>
+                            <td className="py-1.5 pr-3 text-right text-brand-main-50">{formatVerdictRate(entry.rates?.winRate)}</td>
+                            <td className="py-1.5 pr-3 text-right text-brand-main-100">{formatVerdictRate(entry.rates?.failRate)}</td>
+                            <td className="py-1.5 pr-3 text-right text-brand-main-100">{formatVerdictRate(entry.rates?.drawRate)}</td>
+                            <td className="py-1.5 pr-3 text-right text-brand-main-100">{formatVerdictRate(entry.rates?.noChangeRate)}</td>
+                            <td className="py-1.5 pl-3 text-right text-brand-main-400">{Number(entry.rates?.sampleSize ?? 0).toLocaleString()}</td>
                         </tr>
                     ))}
                 </tbody>
