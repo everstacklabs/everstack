@@ -118,6 +118,20 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.Enabled = true
 	}
 
+	if id := msg.GetCodingAgent(); id != "" {
+		agent := sandbox.GetCodingAgent(id)
+		if agent == nil {
+			err := connect.NewError(connect.CodeInvalidArgument, errUnknownCodingAgent(id))
+			if !sandbox.CodingAgentsEnabled() {
+				err = connect.NewError(connect.CodeFailedPrecondition, errCodingAgentsUnavailable)
+			}
+			telemetry.RecordError(span, err)
+			return nil, err
+		}
+		cfg.CodingAgent = agent.ID
+		span.SetAttributes(attribute.String("sandbox.coding_agent", agent.ID))
+	}
+
 	// Override template defaults with explicit request fields
 	if msg.GetImage() != "" {
 		cfg.Image = msg.GetImage()
@@ -474,6 +488,7 @@ func (s *Server) createSandboxAsync(
 		GitBranch:         cfg.GitBranch,
 		GitInstallationID: cfg.GitInstallationID,
 		SSHEnabled:        cfg.SSHEnabled,
+		CodingAgent:       cfg.CodingAgent,
 		BrowserSidecar:    cfg.BrowserSidecar,
 	}
 	configJSON, err := json.Marshal(instCfg)
@@ -813,8 +828,14 @@ func (s *Server) ListSandboxTemplates(_ context.Context, _ *connect.Request[agen
 	for _, t := range templates {
 		out = append(out, sandboxTemplateToProto(t))
 	}
+	agents := sandbox.ListCodingAgents()
+	agentsOut := make([]*agentspb.SandboxCodingAgent, 0, len(agents))
+	for _, a := range agents {
+		agentsOut = append(agentsOut, sandboxCodingAgentToProto(a))
+	}
 	return connect.NewResponse(&agentspb.ListSandboxTemplatesResponse{
-		Templates: out,
+		Templates:    out,
+		CodingAgents: agentsOut,
 	}), nil
 }
 
@@ -902,4 +923,25 @@ var (
 
 func errUnknownTemplate(id string) error {
 	return fmt.Errorf("unknown template: %s", id)
+}
+
+var errCodingAgentsUnavailable = errors.New("coding agents are not available on this gateway")
+
+func errUnknownCodingAgent(id string) error {
+	return fmt.Errorf("unknown coding agent: %s", id)
+}
+
+func sandboxCodingAgentToProto(a sandbox.CodingAgent) *agentspb.SandboxCodingAgent {
+	return &agentspb.SandboxCodingAgent{
+		Id:                  a.ID,
+		Name:                a.Name,
+		Vendor:              a.Vendor,
+		Description:         a.Description,
+		Command:             a.Command,
+		Icon:                a.Icon,
+		LoginHint:           a.LoginHint,
+		ApiKeyEnv:           a.APIKeyEnv,
+		DocsUrl:             a.DocsURL,
+		RecommendedMemoryMb: a.RecommendedMemoryMB,
+	}
 }
