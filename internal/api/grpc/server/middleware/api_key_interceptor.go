@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/enterprise"
-	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +12,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
@@ -729,7 +729,16 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	if entryDB == nil && !i.entryDBSet {
 		entryDB = authDB
 	}
-	if !entryaccess.Allowed(queryCtx, entryDB, membership.UserID, target, "connect_cli") {
+	decision := entryaccess.Decide(queryCtx, entryDB, membership.UserID, target, "connect_cli")
+	if !decision.Allowed {
+		if decision.Unavailable {
+			// The policy could not be read: an outage, not a bad token.
+			return ctx, i.errorWithCorrelation(
+				connect.CodeUnavailable,
+				mferrors.CreateEverstackError(nil, "access verification unavailable, retry shortly", ""),
+				correlationID,
+			)
+		}
 		return reject()
 	}
 	// The token is valid and the user is a member. Credential and routing
@@ -748,6 +757,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	}
 
 	ctx = contextkeys.WithUserID(ctx, membership.UserID)
+	ctx = entryaccess.WithDecision(ctx, decision)
 	ctx = contextkeys.WithTenantID(ctx, tenantID)
 	ctx = database.WithTenantSchema(ctx, tenantID)
 	if role := strings.TrimSpace(membership.Role); role != "" {
@@ -771,6 +781,9 @@ func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, toke
 	if auth.userID != "" {
 		ctx = contextkeys.WithUserID(ctx, auth.userID)
 	}
+	// This request's own entry decision, made for auth.userID on the target
+	// lookupSession resolved. It is not part of the cached session.
+	ctx = entryaccess.WithDecision(ctx, auth.decision)
 	if auth.tenantID != "" {
 		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
 		ctx = database.WithTenantSchema(ctx, auth.tenantID)
@@ -792,9 +805,16 @@ type sessionAuth struct {
 	tenantID  string
 	role      string // caller's role in the active org (owner/admin/member/viewer)
 	expiresAt time.Time
-	// unavailable marks a lookup that could not reach the session store.
-	// Such a result is a deny and is never cached.
+	// unavailable marks a lookup that could not reach the session store, or
+	// an entry decision that could not be read. Such a result is a deny and
+	// is never cached.
 	unavailable bool
+	// decision is the entry decision for the request this value was returned
+	// to. lookupSession sets it on the returned copy only, after the cache
+	// read or write, from the entry check it runs on every request. It is
+	// never stored in sessionCache: a cached session is shared by every
+	// request that presents the cookie, a decision belongs to one.
+	decision entryaccess.Decision
 }
 
 // errorWithCorrelation creates a connect error with correlation ID
@@ -802,6 +822,24 @@ func (i *APIKeyConnectInterceptor) errorWithCorrelation(code connect.Code, err e
 	connErr := connect.NewError(code, err)
 	connErr.Meta().Set(correlation.CorrelationIDHeader, correlationID)
 	return connErr
+}
+
+func (i *APIKeyConnectInterceptor) authorizeProcedure(ctx context.Context, procedure string) error {
+	if err := orgAdminWriteAllowed(ctx, procedure); err != nil {
+		return err
+	}
+	permission, ok := surfaceauth.AccessFor(procedure)
+	if !ok {
+		procedure, permission = "unclassified procedure", "unclassified"
+	}
+	err := entryaccess.CheckPermission(ctx, i.entryDB, procedure, permission)
+	if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+		return connect.NewError(connect.CodeUnavailable, err)
+	}
+	if err != nil {
+		return connect.NewError(connect.CodePermissionDenied, err)
+	}
+	return nil
 }
 
 // WrapUnary implements connect.Interceptor for unary RPCs.
@@ -816,7 +854,7 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		if err != nil {
 			return nil, err
 		}
-		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+		if err := i.authorizeProcedure(newCtx, proc); err != nil {
 			return nil, err
 		}
 		ctx = newCtx
@@ -859,7 +897,7 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 		if err != nil {
 			return err
 		}
-		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+		if err := i.authorizeProcedure(newCtx, proc); err != nil {
 			return err
 		}
 		return next(newCtx, conn)
@@ -889,7 +927,7 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 		if err != nil {
 			return err
 		}
-		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+		if err := i.authorizeProcedure(newCtx, proc); err != nil {
 			return err
 		}
 
@@ -911,9 +949,15 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 		} else if authResult.instance {
 			target.InstanceID = authResult.tenantID
 		}
-		if !entryaccess.AllowedLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "connect_cookie") {
-			authResult = sessionAuth{}
+		decision := entryaccess.DecideLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "connect_cookie")
+		if !decision.Allowed {
+			// An unreadable policy is an outage, like an unreachable
+			// session store; a refusal is "no session here".
+			authResult = sessionAuth{unavailable: decision.Unavailable}
+			return
 		}
+		// authResult is this call's copy; the cache entry is untouched.
+		authResult.decision = decision
 	}()
 	// A hostname-selected instance changes the answer, so it is part of the
 	// cache key: the same cookie on tenant B's host must not reuse tenant A.

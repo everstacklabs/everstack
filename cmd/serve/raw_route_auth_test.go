@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 
@@ -145,6 +146,7 @@ func TestRawSandboxOwnedAcceptsDeviceTokenForOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := sqlx.NewDb(raw, "sqlmock")
+	entryaccesstest.StartGateway(db, mock)
 	t.Cleanup(func() { _ = db.Close() })
 	mock.ExpectQuery("SELECT COALESCE\\(role,''\\) AS role, user_id::text AS user_id").
 		WithArgs("user-a", orgID).

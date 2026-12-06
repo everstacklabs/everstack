@@ -160,3 +160,39 @@ func TestRESTGatewayTransportFollowsTheOperatorsChoice(t *testing.T) {
 		})
 	}
 }
+
+// The REST hop starts a new request. A dashboard cookie is not an inner
+// credential, while a device bearer is available for fresh authentication.
+func TestRESTGatewayHumanCredentialsAtConnect(t *testing.T) {
+	for _, transport := range []string{"", "memory"} {
+		t.Run(transport, func(t *testing.T) {
+			t.Setenv(loopbackTransportEnv, transport)
+			ctx, cancel := context.WithCancel(WithLoopback(context.Background()))
+			defer cancel()
+			rest, err := NewGRPCJSONGateway(ctx, "gateway.invalid", 1, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := make(chan http.Header, 1)
+			var host string
+			next := connectTree(&modelsStub{}, &host)
+			stop := LoopbackFromContext(ctx).Serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen <- r.Header.Clone()
+				next.ServeHTTP(w, r)
+			}))
+			defer stop()
+			req := httptest.NewRequest(http.MethodGet, "/v1/gateway/models", nil)
+			req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "fixture-cookie"})
+			req.Header.Set("Authorization", "Bearer fixture-device-token")
+			rec := httptest.NewRecorder()
+			rest.ServeHTTP(rec, req)
+			if rec.Code != 200 {
+				t.Fatalf("HTTP %d", rec.Code)
+			}
+			headers := <-seen
+			if headers.Get("Cookie") != "" || headers.Get("Authorization") != "Bearer fixture-device-token" {
+				t.Fatal("inner Connect request did not preserve the expected credential boundary")
+			}
+		})
+	}
+}

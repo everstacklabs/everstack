@@ -792,6 +792,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	entryaccess.LogMode()
 	if managedGateway {
 		ctx = entryaccess.WithAuthorizationDB(ctx, retentionPolicyDB)
+		// Learn which organizations enforce before the first request, and
+		// keep the list fresh. One bounded read here; it never blocks
+		// startup for longer, and readiness does not depend on it.
+		entryaccess.WatchEnforcingOrganizations(ctx, retentionPolicyDB)
 	}
 
 	// Owner-managed policy is read from shared platform metadata. Each request
@@ -1147,24 +1151,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var lcWebhookListHandler, lcWebhookCreateHandler, lcWebhookDeleteHandler, lcWebhookDeliveriesHandler, lcWebhookTestHandler http.Handler
 	var imageBuildHandler http.Handler
 	// Image build endpoint (POR-86)
-	router.HandleFunc("/v1/images/build", func(w http.ResponseWriter, r *http.Request) {
+	router.HandleFunc("/api/access/pages/{resource}", pageAccess(retentionPolicyDB)).Methods(http.MethodGet)
+	registerRaw := func(template, permission string, h http.HandlerFunc) *mux.Route {
+		return router.Handle(template, withRawPermission(retentionPolicyDB, template, permission, h))
+	}
+	registerRaw("/v1/images/build", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := imageBuildHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
 	// OTLP export config (POR-90)
 	var otlpGetHandler, otlpUpsertHandler, otlpTestHandler http.Handler
-	router.HandleFunc("/v1/settings/otlp", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/settings/otlp", "settings.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := otlpGetHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/settings/otlp", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/settings/otlp", "settings.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := otlpUpsertHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("PUT")
-	router.HandleFunc("/v1/settings/otlp/test", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/settings/otlp/test", "settings.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := otlpTestHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
@@ -1173,7 +1181,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Computer Use + LSP are served via ConnectRPC (see agents_service.proto).
 	// MCP setup endpoint (POR-95): GET /v1/mcp/config?client=claude
 	var mcpConfigHandler http.Handler
-	router.HandleFunc("/v1/mcp/config", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/mcp/config", "mcp.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := mcpConfigHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
@@ -1204,35 +1212,35 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Computer Use (POR-91-94) is served by the gRPC Gateway via the ComputerUse /
 	// ComputerUseInfo RPCs (POST /v1/sandbox/instances/{sandbox_id}/computer/{op=**},
 	// GET .../computer), behind the AgentsService interceptor chain.
-	router.HandleFunc("/v1/sandbox/{session_id}/shell", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{session_id}/shell", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxShellHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	})
-	router.HandleFunc("/v1/sandbox/{session_id}/logs/stream", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{session_id}/logs/stream", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxLogsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	})
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/logs/history", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/logs/history", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxLogHistoryHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods(http.MethodGet)
-	router.HandleFunc("/v1/sandbox/{session_id}/stats/stream", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{session_id}/stats/stream", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxStatsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	})
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/events/stream", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/events/stream", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxEventsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1241,21 +1249,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	})
 	// Tenant-wide lifecycle SSE — replaces 1.5–5s polling on the
 	// admin sandboxes page with NOTIFY-driven push updates.
-	router.HandleFunc("/v1/sandboxes/events", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandboxes/events", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxLifecycleEventsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			http.Error(w, `{"error":"sandbox lifecycle events not configured"}`, http.StatusServiceUnavailable)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{session_id}/files/search", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{session_id}/files/search", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxFileSearchHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{session_id}/files", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{session_id}/files", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxFilesHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1263,14 +1271,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("GET")
 
-	router.HandleFunc("/v1/sandbox/{session_id}/shell-sessions", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{session_id}/shell-sessions", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxShellSessionsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{session_id}/shell-sessions/{shell_session_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{session_id}/shell-sessions/{shell_session_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxKillShellSessionHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1278,14 +1286,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("DELETE")
 
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell-sessions", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/shell-sessions", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxShellSessionsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell-sessions/{shell_session_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/shell-sessions/{shell_session_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxKillShellSessionHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1294,33 +1302,33 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}).Methods("DELETE")
 
 	// Customer-facing outgoing lifecycle webhooks.
-	router.HandleFunc("/v1/sandbox-webhooks", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookListHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox-webhooks", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookCreateHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox-webhooks/{webhook_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks/{webhook_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookDeleteHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox-webhooks/{webhook_id}/deliveries", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks/{webhook_id}/deliveries", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookDeliveriesHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox-webhooks/{webhook_id}/test", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks/{webhook_id}/test", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookTestHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
 
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/ssh-info", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/ssh-info", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxSSHInfoHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1329,14 +1337,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}).Methods("GET")
 
 	// Named sandbox snapshots.
-	router.HandleFunc("/v1/snapshots", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/snapshots", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
 		if h := snapshotListHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/snapshots", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/snapshots", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := snapshotCreateHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1344,7 +1352,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 	// Restore a sandbox from archive (archived→running).
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/restore", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/restore", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxRestoreHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1353,7 +1361,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}).Methods("POST")
 	// Recover a sandbox from the error state (re-enter convergence
 	// toward its desired state; Daytona's recover()).
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/recover", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/recover", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxRecoverHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1362,28 +1370,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}).Methods("POST")
 	// Daytona-style lifecycle verbs (aliases over desired-state):
 	// start, stop, archive, and DELETE on the instance itself.
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/start", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/start", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxStartVerbHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/stop", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/stop", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxStopVerbHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/archive", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/archive", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxArchiveVerbHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxDeleteVerbHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1392,8 +1400,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}).Methods("DELETE")
 	// File system API (Daytona parity): list/upload/download/mkdir/
 	// delete/move/permissions inside the sandbox.
-	registerOptionalRoute := func(pattern, method string, h *http.Handler) {
-		router.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
+		registerRaw(pattern, permission, func(w http.ResponseWriter, r *http.Request) {
 			if handler := *h; handler != nil {
 				handler.ServeHTTP(w, r)
 			} else {
@@ -1401,27 +1409,27 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}).Methods(method)
 	}
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/list", "GET", &sandboxFSListHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/upload", "POST", &sandboxFSUploadHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/download", "GET", &sandboxFSDownloadHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/mkdir", "POST", &sandboxFSMkdirHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/delete", "POST", &sandboxFSDeleteHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/move", "POST", &sandboxFSMoveHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/permissions", "POST", &sandboxFSPermissionsHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "POST", &sandboxProcessSessionsHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "GET", &sandboxProcessSessionsHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}", "DELETE", &sandboxProcessSessionHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/exec", "POST", &sandboxProcessExecHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}", "GET", &sandboxProcessCommandHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}/logs", "GET", &sandboxProcessLogsHandler)
-	router.HandleFunc("/v1/snapshots/{snapshot_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/list", "GET", "sandboxes.view", &sandboxFSListHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/upload", "POST", "sandboxes.write", &sandboxFSUploadHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/download", "GET", "sandboxes.read", &sandboxFSDownloadHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/mkdir", "POST", "sandboxes.write", &sandboxFSMkdirHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/delete", "POST", "sandboxes.delete", &sandboxFSDeleteHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/move", "POST", "sandboxes.write", &sandboxFSMoveHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/permissions", "POST", "sandboxes.write", &sandboxFSPermissionsHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "POST", "sandboxes.write", &sandboxProcessSessionsHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "GET", "sandboxes.view", &sandboxProcessSessionsHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}", "DELETE", "sandboxes.delete", &sandboxProcessSessionHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/exec", "POST", "sandboxes.write", &sandboxProcessExecHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}", "GET", "sandboxes.read", &sandboxProcessCommandHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}/logs", "GET", "sandboxes.read", &sandboxProcessLogsHandler)
+	registerRaw("/v1/snapshots/{snapshot_id}", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := snapshotGetHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/snapshots/{snapshot_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/snapshots/{snapshot_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := snapshotDeleteHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1435,7 +1443,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Sandbox shell by sandbox ID or name — allows CLI WebSocket shell access
 	// without needing to resolve a session ID first.
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/shell", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxShellByIDHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1444,14 +1452,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	})
 
 	// Browser stream — WebSocket relay to the browser-streamer sidecar for live viewport streaming.
-	router.HandleFunc("/v1/sandbox/{session_id}/browser/stream", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{session_id}/browser/stream", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := browserStreamHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	})
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/browser/stream", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/instances/{sandbox_id}/browser/stream", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := browserStreamByIDHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1460,21 +1468,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	})
 
 	// Sandbox Execution API — SSE streaming routes (pre-middleware, same pattern as stats/logs).
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/command", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/command", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxCommandHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/code", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxExecuteCodeHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/metrics/watch", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/metrics/watch", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxMetricsWatchHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1483,98 +1491,98 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}).Methods("GET")
 
 	// Sandbox Execution API — JSON routes (pre-middleware for simplicity; they use sandbox-id-based auth).
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/ping", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/ping", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxPingHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/command", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/command", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxCommandInterruptHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/command/status/{cmd_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/command/status/{cmd_id}", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxCommandStatusHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/command/{cmd_id}/logs", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/command/{cmd_id}/logs", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxCommandLogsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/context", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/code/context", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxCreateCodeCtxHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/code/contexts", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxListCodeCtxHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxGetCodeCtxHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxDeleteCodeCtxHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/code/contexts", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxDeleteCodeCtxByLangHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/code", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxInterruptCodeHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/info", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/files/info", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxFileInfoHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/files", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxDeleteFilesHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/permissions", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/files/permissions", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxFilePermissionsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/mv", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/files/mv", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxMoveFilesHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1585,7 +1593,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// SandboxLSP / SandboxLSPInfo RPCs (POST /v1/sandbox/instances/{sandbox_id}/lsp/{lang}/{op},
 	// GET .../lsp), behind the AgentsService interceptor chain.
 
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/search", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/files/search", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxSearchFilesExecdHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1596,49 +1604,49 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// ContentSearch / GlobalReplace RPCs (POST /v1/sandbox/instances/{sandbox_id}/files/...,
 	// agents_service.proto) — auth + ownership via the AgentsService interceptor.
 	// Bulk upload stays a raw handler (multipart, not expressible as ConnectRPC).
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/bulk-upload", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/files/bulk-upload", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxBulkUploadHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/replace", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/files/replace", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxReplaceFileHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/upload", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/files/upload", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxUploadFileHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/download", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/files/download", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxDownloadFileHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/directories", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/directories", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxCreateDirsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/directories", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/directories", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxDeleteDirsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/metrics", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/metrics", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxMetricsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1649,7 +1657,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// SandboxMetricsHistory / SandboxMetricsBatch RPCs (agents_service.proto),
 	// behind the AgentsService interceptor chain. The point-in-time /metrics and
 	// the SSE /metrics/watch stream stay raw (streaming).
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/renew-expiration", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox/{sandbox_id}/renew-expiration", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxRenewExpirationHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1659,7 +1667,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// User input (ask_user) endpoint — registered directly on the gorilla mux
 	// to bypass API key validation (admin UI doesn't send API key headers).
-	router.HandleFunc("/v1/agents/sessions/{session_id}/user-input", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/agents/sessions/{session_id}/user-input", "agents.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := userInputHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1667,7 +1675,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 	// Turn stop endpoint — registered directly for admin UI compatibility.
-	router.HandleFunc("/v1/agents/sessions/{session_id}/turns/stop", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/agents/sessions/{session_id}/turns/stop", "agents.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := stopTurnHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -1675,7 +1683,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 	// Agent capabilities endpoint — registered directly for admin UI compatibility.
-	router.HandleFunc("/v1/agents/capabilities", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/agents/capabilities", "agents.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := agentCapabilitiesHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -3120,8 +3128,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if manifestAuthDB == nil {
 				manifestAuthDB = agentsDB
 			}
-			manifestStart := middleware.NewAPIKeyInterceptorWithSessionDB(false, manifestAuthDB).
-				WithAPIKeyValidation(http.HandlerFunc(manifestHandler.Start))
+			manifestAuth := middleware.NewAPIKeyInterceptorWithSessionDB(false, manifestAuthDB)
+			manifestAuth.SetEntryAuthorizationDB(retentionPolicyDB)
+			manifestStart := manifestAuth.WithAPIKeyValidation(withRawPermission(retentionPolicyDB, "/integrations/github/manifest/start", "settings.write", http.HandlerFunc(manifestHandler.Start)))
 			router.Handle("/integrations/github/manifest/start", manifestStart).Methods("GET")
 			router.HandleFunc("/integrations/github/callback", manifestHandler.Callback).Methods("GET")
 
@@ -3733,7 +3742,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}(mcpServer, ctx)
 		// Register OAuth REST endpoints via the API router for correct priority
-		apis.HandleFunc("/mcp/oauth/initiate", mcpServer.HandleOAuthInitiate())
+		apis.HandleFunc("/mcp/oauth/initiate", withRawPermission(retentionPolicyDB, "/mcp/oauth/initiate", "mcp.write", mcpServer.HandleOAuthInitiate()).ServeHTTP)
 		apis.HandleFunc("/mcp/oauth/callback", mcpServer.HandleOAuthCallback())
 		logger.Info("mcp: service registered")
 
@@ -4065,13 +4074,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		storageAPIKeyInterceptor := middleware.NewAPIKeyInterceptorWithSessionDB(false, initRes.Primary.RW)
 		withStorageHTTPAuth = storageAPIKeyInterceptor.WithAPIKeyValidation
+		storageAPIKeyInterceptor.SetEntryAuthorizationDB(retentionPolicyDB)
 	} else {
 		withStorageHTTPAuth = func(handler http.Handler) http.Handler {
 			return middleware.WithAPIKeyValidation(handler, false)
 		}
 	}
 	// HTTP upload proxy — bypasses presigned URLs to avoid browser CORS issues with R2/S3
-	apis.HandleFunc("/api/v1/storage/upload", withStorageHTTPAuth(storageServer.UploadProxyHandler()).ServeHTTP)
+	apis.HandleFunc("/api/v1/storage/upload", withStorageHTTPAuth(withRawPermission(retentionPolicyDB, "/api/v1/storage/upload", "storage.write", storageServer.UploadProxyHandler())).ServeHTTP)
+	// HTTP sync endpoint — imports existing bucket objects into the database
+	apis.HandleFunc("/api/v1/storage/sync", withStorageHTTPAuth(withRawPermission(retentionPolicyDB, "/api/v1/storage/sync", "storage.write", storageServer.SyncHandler())).ServeHTTP)
 
 	// Register Datasets gRPC service (Connect) - gated by evaluations feature
 	datasetServer := datasets.CreateDatasetServerWithContext(ctx)
@@ -4239,7 +4251,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
 			return
 		}
-		sseChat.ServeHTTP(w, r)
+		if entryaccess.PermitHTTP(w, r, retentionPolicyDB, "streaming chat", "inference.write") {
+			sseChat.ServeHTTP(w, r)
+		}
 	})
 	apis.RegisterHandlerOnPrefix(path, h)
 	router.Handle(path, h)

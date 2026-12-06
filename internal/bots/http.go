@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/interop"
 	"github.com/everstacklabs/everstack/internal/lib/access"
@@ -72,6 +73,9 @@ func (h *Handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 		default:
 			need = "bots.write"
 		}
+		if !entryaccess.PermitHTTP(w, r, nil, "bots management", need) {
+			return
+		}
 		if !callerPermissions(ctx).Has(need) {
 			denyPermission(w, need)
 			return
@@ -90,14 +94,12 @@ func (h *Handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// callerPermissions is the signed-in person's permission set on this
-// instance. Until per-request decisions land (Controls phase 4,
-// docs/design/controls-phase4-enforcement.md) it is the built-in set of
-// their organization role, so custom roles do not apply here yet. A person
-// with no recorded role gets the full set only on a self-hosted gateway,
-// where older single-operator installs have members without a role; on a
-// managed gateway they get nothing.
+// Enforcing gateways use the bound decision for bot actions and delegated key
+// surfaces. Shadow and standalone gateways retain their organization-role rules.
 func callerPermissions(ctx context.Context) access.Set {
+	if d, ok := entryaccess.RequestDecision(ctx); ok && d.Enforcing() {
+		return d.Perms
+	}
 	role := strings.TrimSpace(contextkeys.GetUserRole(ctx))
 	if role == "" {
 		if enterprise.ManagedGateway() {
@@ -127,6 +129,9 @@ func keyPermissions(surfaces []string) []string {
 func allowKey(w http.ResponseWriter, r *http.Request, surfaces []string) bool {
 	held := callerPermissions(r.Context())
 	for _, p := range keyPermissions(surfaces) {
+		if !entryaccess.PermitHTTP(w, r, nil, "bot key surfaces", p) {
+			return false
+		}
 		if !held.Has(p) {
 			denyPermission(w, p)
 			return false

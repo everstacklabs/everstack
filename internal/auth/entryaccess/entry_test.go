@@ -383,14 +383,12 @@ func TestManagedEmptyTargetAndStandalone(t *testing.T) {
 	if c.allowed(context.Background(), nil, "user", Target{}, "connect_cli", Enforce) {
 		t.Fatal("managed empty target admitted")
 	}
-	if !c.allowed(context.Background(), nil, "user", Target{}, "cli_handler", Shadow) {
-		t.Fatal("shadow denied")
+	if c.allowed(context.Background(), nil, "user", Target{}, "cli_handler", Shadow) {
+		t.Fatal("managed gateway admitted without target or policy")
 	}
 	if calls.Load() != 0 {
 		t.Fatal("queried without target")
 	}
-	// Join the asynchronous shadow load before the test returns.
-	c.allowed(context.Background(), nil, "user", Target{}, "cli_handler", Enforce)
 }
 
 func TestTenantConfigurationAloneMakesMissingTargetDeny(t *testing.T) {

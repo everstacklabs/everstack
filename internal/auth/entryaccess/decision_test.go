@@ -414,6 +414,14 @@ func TestDecisionFromIsBoundToUserAndInstance(t *testing.T) {
 	if _, ok := DecisionFrom(standaloneCtx, "user-a", "inst-a"); ok {
 		t.Fatal("standalone decision used on an instance")
 	}
+	// Two empty instances are not a match while anything is being checked: a
+	// decision made for no instance authorizes no request.
+	for _, mode := range []Mode{Shadow, Enforce, ""} {
+		noInstance := WithDecision(context.Background(), Decision{UserID: "user-a", Allowed: true, Known: true, Mode: mode, Perms: access.Set{"agents.read": {}}})
+		if got, ok := DecisionFrom(noInstance, "user-a", ""); ok || got.Allowed || got.Perms != nil {
+			t.Fatalf("mode %q: a decision with no instance matched a request with no instance: %+v", mode, got)
+		}
+	}
 }
 
 type recorded struct {
@@ -449,6 +457,8 @@ func TestRecordKeepsThreeStatesApart(t *testing.T) {
 	known := Decision{UserID: "local-id", PlatformUserID: "platform-id", OrgID: "org", InstanceID: "inst", WorkspaceID: "ws", Role: "viewer", Perms: viewer, Known: true, Allowed: true, Mode: Shadow}
 	enforced := known
 	enforced.Mode = Enforce
+	refused := enforced
+	refused.Allowed = false
 	tests := []struct {
 		name       string
 		d          Decision
@@ -466,6 +476,10 @@ func TestRecordKeepsThreeStatesApart(t *testing.T) {
 		{"known, nothing needed", known, true, "", StateKnown, true, [4]string{proc, "known", "allow", "shadow"}, "", ""},
 		{"shadow would deny", known, true, "agents.delete", StateKnown, false, [4]string{proc, "known", "would_deny", "shadow"}, "access check: user would be denied", ""},
 		{"enforce denies", enforced, true, "agents.delete", StateKnown, false, [4]string{proc, "known", "deny", "enforce"}, "access check: user denied", ""},
+		// A person the entry check refused is never permitted: not for a
+		// permission the stale set happens to hold, and not for "nothing".
+		{"refused, nothing needed", refused, true, "", StateKnown, false, [4]string{proc, "known", "deny", "enforce"}, "access check: user denied", ""},
+		{"refused, permission in the set", refused, true, "agents.read", StateKnown, false, [4]string{proc, "known", "deny", "enforce"}, "access check: user denied", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

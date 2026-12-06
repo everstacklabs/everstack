@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -14,6 +15,9 @@ import (
 // flowCookieName holds the in-flight state/nonce/verifier between login and
 // callback. HttpOnly + short-lived; cleared on callback.
 const flowCookieName = "evs_oidc_flow"
+
+// ErrSessionUnavailable indicates a retryable outage during instance admission.
+var ErrSessionUnavailable = errors.New("session verification unavailable")
 
 // SessionMinter creates the instance-local session once the id_token is
 // verified. The instance owns this: it sets its OWN session cookie (instance
@@ -104,6 +108,10 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.minter.Mint(w, r, claims); err != nil {
+		if errors.Is(err, ErrSessionUnavailable) {
+			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		http.Error(w, "session creation failed", http.StatusInternalServerError)
 		return
 	}

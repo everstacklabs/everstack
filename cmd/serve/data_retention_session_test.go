@@ -13,6 +13,7 @@ import (
 	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
 	grpcmiddleware "github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	"github.com/everstacklabs/everstack/internal/retention"
 	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
@@ -48,6 +49,7 @@ func TestDataRetentionSettingsLoadForManagedDashboardSession(t *testing.T) {
 			}
 			defer db.Close()
 			xdb := sqlx.NewDb(db, "sqlmock")
+			entryaccesstest.StartGateway(xdb, mock)
 
 			// Cookie middleware: session, host instance, host membership.
 			mock.ExpectQuery(sessionlivetest.QueryPattern).
