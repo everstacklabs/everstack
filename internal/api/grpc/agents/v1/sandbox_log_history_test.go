@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/retention"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 )
 
@@ -82,5 +84,88 @@ func TestSandboxHistoryHTTP(t *testing.T) {
 		"&filter=" + url.QueryEscape(`[[{"field":"stream","op":"=","value":"stdout"}]]`))
 	if newer.HasMore || len(newer.Rows) != 1 || newer.Rows[0].Line != output {
 		t.Fatalf("newer page: %+v", newer)
+	}
+}
+
+type blockingHistoryReader struct {
+	entered chan loghistory.Query
+	release chan struct{}
+}
+
+func (r blockingHistoryReader) Query(ctx context.Context, q loghistory.Query) (*loghistory.Page, error) {
+	r.entered <- q
+	select {
+	case <-r.release:
+		return &loghistory.Page{Rows: []loghistory.Row{}}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestSandboxHistoryHTTPConcurrencyLimits(t *testing.T) {
+	reader := blockingHistoryReader{entered: make(chan loghistory.Query, 8), release: make(chan struct{})}
+	t.Cleanup(func() {
+		select {
+		case <-reader.release:
+		default:
+			close(reader.release)
+		}
+	})
+	s := &Server{}
+	s.SetSandboxLogHistory(reader, func(context.Context, string) (int, bool) { return 30, true })
+	request := func(tenant string) int {
+		ctx := verifiedTenantCtx(tenant)
+		inst := &sandbox.Instance{ID: "sandbox", Config: sandbox.InstanceConfig{TenantID: tenant}}
+		ctx = context.WithValue(ctx, resolvedSandboxCtxKey{}, inst)
+		req := httptest.NewRequest(http.MethodGet, "/logs/history", nil).WithContext(ctx)
+		res := httptest.NewRecorder()
+		s.HandleSandboxLogHistoryHTTP(res, req)
+		return res.Code
+	}
+	start := func(tenant string) <-chan int {
+		result := make(chan int, 1)
+		go func() { result <- request(tenant) }()
+		return result
+	}
+	expectEntry := func(tenant string) <-chan int {
+		t.Helper()
+		result := start(tenant)
+		select {
+		case q := <-reader.entered:
+			if q.TenantID != tenant {
+				t.Fatalf("reader received tenant %q, want %q", q.TenantID, tenant)
+			}
+		case code := <-result:
+			t.Fatalf("tenant %s returned %d before entering the reader", tenant, code)
+		case <-time.After(2 * time.Second):
+			t.Fatal("request never entered the reader")
+		}
+		return result
+	}
+	expectLimited := func(tenant string) {
+		t.Helper()
+		select {
+		case code := <-start(tenant):
+			if code != http.StatusTooManyRequests {
+				t.Errorf("tenant %s returned %d, want 429", tenant, code)
+			}
+		case <-reader.entered:
+			t.Errorf("tenant %s reached the reader beyond the concurrency limit", tenant)
+		case <-time.After(2 * time.Second):
+			t.Error("over-limit request waited")
+		}
+	}
+	first := expectEntry("tenant-a")
+	expectLimited("tenant-a")
+	second := expectEntry("tenant-b")
+	expectLimited("tenant-c")
+	close(reader.release)
+	for _, result := range []<-chan int{first, second} {
+		if code := <-result; code != http.StatusOK {
+			t.Errorf("admitted request returned %d", code)
+		}
+	}
+	if code := request("tenant-a"); code != http.StatusOK {
+		t.Errorf("retry after release returned %d", code)
 	}
 }

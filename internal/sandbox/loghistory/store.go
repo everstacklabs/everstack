@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
@@ -65,6 +66,16 @@ func (s *ClickHouseStore) Query(ctx context.Context, q Query) (*Page, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
+		"max_execution_time":            3,
+		"timeout_overflow_mode":         "throw",
+		"max_rows_to_read":              1_000_000,
+		"max_bytes_to_read":             128 << 20,
+		"read_overflow_mode":            "throw",
+		"max_memory_usage":              128 << 20,
+		"max_threads":                   2,
+		"optimize_aggregation_in_order": 1,
+	}))
 	rows, err := s.conn.Query(ctx, sqlText, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query sandbox logs: %w", err)
@@ -107,7 +118,10 @@ func normalize(q Query, now time.Time) (Query, error) {
 	if q.To.IsZero() || q.To.After(now) {
 		q.To = now
 	}
-	if q.From.IsZero() || (!q.NotBefore.IsZero() && q.From.Before(q.NotBefore)) {
+	if q.From.IsZero() {
+		q.From = q.To.Add(-24 * time.Hour)
+	}
+	if q.From.Before(q.NotBefore) {
 		q.From = q.NotBefore
 	}
 	if err := q.Filter.Validate(); err != nil {
@@ -120,40 +134,55 @@ func normalize(q Query, now time.Time) (Query, error) {
 // first two predicates, as bound parameters, in both the outer query and the
 // block filter subquery.
 func buildQuery(q Query) (string, []any, error) {
-	scope := "tenant_id = ? AND sandbox_id = ? AND expires_at > now() AND ts <= fromUnixTimestamp64Nano(?)"
-	scopeArgs := []any{q.TenantID, q.SandboxID, q.To.UnixNano()}
-	if !q.From.IsZero() {
-		scope += " AND ts >= fromUnixTimestamp64Nano(?)"
-		scopeArgs = append(scopeArgs, q.From.UnixNano())
+	scope := "tenant_id = ? AND sandbox_id = ? AND expires_at > now() AND ts <= fromUnixTimestamp64Nano(?) AND ts >= fromUnixTimestamp64Nano(?)"
+	scopeArgs := []any{q.TenantID, q.SandboxID, q.To.UnixNano(), q.From.UnixNano()}
+	order, cmp := "DESC", "<"
+	if q.Direction == Newer {
+		order, cmp = "ASC", ">"
 	}
 
 	var b strings.Builder
 	args := append([]any{}, scopeArgs...)
 	b.WriteString("SELECT sandbox_id, session_id, ts, block_id, seq, stream, source, command, exit_code, level, line FROM " + table + " WHERE " + scope)
-
 	if q.Cursor != nil {
-		cmp := "<"
-		if q.Direction == Newer {
-			cmp = ">"
-		}
 		b.WriteString(" AND (ts, block_id, seq) " + cmp + " (fromUnixTimestamp64Nano(?), ?, ?)")
 		args = append(args, q.Cursor.TS.UnixNano(), q.Cursor.BlockID, q.Cursor.Seq)
 	}
 
 	if len(q.Filter) > 0 {
-		having, havingArgs, err := q.Filter.havingSQL()
-		if err != nil {
-			return "", nil, err
-		}
-		b.WriteString(" AND block_id IN (SELECT block_id FROM " + table + " WHERE " + scope + " GROUP BY block_id HAVING " + having + ")")
+		b.WriteString(" AND (ts, block_id) IN (SELECT ts, block_id FROM " + table + " WHERE " + scope)
 		args = append(args, scopeArgs...)
-		args = append(args, havingArgs...)
+		blockLimit := q.Limit + 1
+		if q.Cursor != nil {
+			// Keep the cursor block's full contents available to the filter.
+			// It can qualify even when none of its rows remain on this page.
+			b.WriteString(" AND (ts, block_id) " + cmp + "= (fromUnixTimestamp64Nano(?), ?)")
+			args = append(args, q.Cursor.TS.UnixNano(), q.Cursor.BlockID)
+			blockLimit++
+		}
+		if len(q.Filter) == 1 && len(q.Filter[0]) == 1 && !q.Filter[0][0].negated() {
+			predicate, values, err := q.Filter[0][0].predicate()
+			if err != nil {
+				return "", nil, err
+			}
+			// One positive predicate only needs the first matching row per
+			// block. Read in sort-key order and stop after enough blocks.
+			b.WriteString(" AND " + predicate)
+			fmt.Fprintf(&b, " ORDER BY ts %s, block_id %s LIMIT 1 BY ts, block_id LIMIT %d)", order, order, blockLimit)
+			args = append(args, values...)
+		} else {
+			having, values, err := q.Filter.havingSQL()
+			if err != nil {
+				return "", nil, err
+			}
+			// Group on the sort-key prefix so ClickHouse can finalize
+			// aggregates in order, with only a page of matching block keys.
+			b.WriteString(" GROUP BY tenant_id, sandbox_id, ts, block_id HAVING " + having)
+			fmt.Fprintf(&b, " ORDER BY ts %s, block_id %s LIMIT %d)", order, order, blockLimit)
+			args = append(args, values...)
+		}
 	}
 
-	order := "DESC"
-	if q.Direction == Newer {
-		order = "ASC"
-	}
 	fmt.Fprintf(&b, " ORDER BY ts %s, block_id %s, seq %s LIMIT %d", order, order, order, q.Limit+1)
 	return b.String(), args, nil
 }

@@ -7,20 +7,51 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 )
 
+const (
+	maxConcurrentHistoryQueries = 2
+	maxHistoryQueriesPerTenant  = 1
+)
+
 type sandboxLogHistory struct {
 	reader    loghistory.Reader
 	retention loghistory.RetentionResolver
+
+	mu       sync.Mutex
+	inFlight int
+	byTenant map[string]int
+}
+
+func (h *sandboxLogHistory) tryAcquire(tenantID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.inFlight >= maxConcurrentHistoryQueries || h.byTenant[tenantID] >= maxHistoryQueriesPerTenant {
+		return false
+	}
+	h.inFlight++
+	h.byTenant[tenantID]++
+	return true
+}
+
+func (h *sandboxLogHistory) release(tenantID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.inFlight--
+	h.byTenant[tenantID]--
+	if h.byTenant[tenantID] == 0 {
+		delete(h.byTenant, tenantID)
+	}
 }
 
 // SetSandboxLogHistory enables history during gateway startup. A nil reader
 // means that the feature is on but its database is unavailable.
 func (s *Server) SetSandboxLogHistory(reader loghistory.Reader, days loghistory.RetentionResolver) {
-	s.sandboxLogHistory = &sandboxLogHistory{reader: reader, retention: days}
+	s.sandboxLogHistory = &sandboxLogHistory{reader: reader, retention: days, byTenant: make(map[string]int)}
 }
 
 type sandboxLogHistoryResponse struct {
@@ -60,6 +91,13 @@ func (s *Server) HandleSandboxLogHistoryHTTP(w http.ResponseWriter, r *http.Requ
 			writeJSONError(w, http.StatusServiceUnavailable, "sandbox log history unavailable")
 			return
 		}
+
+		if !history.tryAcquire(tenantID) {
+			w.Header().Set("Retry-After", "1")
+			writeJSONError(w, http.StatusTooManyRequests, "too many sandbox log history requests")
+			return
+		}
+		defer history.release(tenantID)
 
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()

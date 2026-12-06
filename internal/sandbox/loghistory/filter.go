@@ -9,7 +9,7 @@ import (
 // Limits on what a client may send.
 const (
 	MaxFilterGroups  = 8
-	MaxGroupClauses  = 16
+	MaxFilterClauses = 16
 	MaxClauseValue   = 512
 	DefaultPageLimit = 500
 	MaxPageLimit     = 1000
@@ -46,12 +46,14 @@ func (f Filter) Validate() error {
 	if len(f) > MaxFilterGroups {
 		return fmt.Errorf("filter: at most %d OR groups", MaxFilterGroups)
 	}
+	terms := 0
 	for _, group := range f {
 		if len(group) == 0 {
 			return fmt.Errorf("filter: empty group")
 		}
-		if len(group) > MaxGroupClauses {
-			return fmt.Errorf("filter: at most %d terms per group", MaxGroupClauses)
+		terms += len(group)
+		if terms > MaxFilterClauses {
+			return fmt.Errorf("filter: at most %d terms", MaxFilterClauses)
 		}
 		for _, c := range group {
 			if _, _, err := c.predicate(); err != nil {

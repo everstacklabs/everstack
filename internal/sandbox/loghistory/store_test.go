@@ -209,6 +209,39 @@ func exerciseStore(t *testing.T, store Store, now time.Time) {
 		}
 	})
 
+	t.Run("filtered paging qualifies the full cursor block", func(t *testing.T) {
+		for _, direction := range []Direction{Older, Newer} {
+			var cursor *Cursor
+			var rows []Row
+			for i := 0; i < 18; i++ {
+				p, err := store.Query(ctx, Query{
+					TenantID: "t1", SandboxID: "sb1", Direction: direction, Cursor: cursor, Limit: 1,
+					Filter: Filter{{{Field: "text", Op: "contains", Value: "timeout"}}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows = append(rows, p.Rows...)
+				cursor = p.NextCursor
+				if !p.HasMore {
+					break
+				}
+			}
+			if len(rows) != 18 {
+				t.Fatalf("%s returned %d rows, want 18", direction, len(rows))
+			}
+			for i, row := range rows {
+				want := i % 3
+				if direction == Older {
+					want = 2 - want
+				}
+				if int(row.Seq) != want {
+					t.Fatalf("%s row %d has sequence %d, want %d", direction, i, row.Seq, want)
+				}
+			}
+		}
+	})
+
 	t.Run("bad filters rejected", func(t *testing.T) {
 		for _, f := range []Filter{
 			{{{Field: "tenant_id", Op: "=", Value: "x"}}},
@@ -276,4 +309,41 @@ func TestCursorRoundTrip(t *testing.T) {
 	if _, err := DecodeCursor("not-a-cursor!"); err == nil {
 		t.Fatal("garbage cursor accepted")
 	}
+}
+
+func TestHistoryDefaultWindowAndPredicateCap(t *testing.T) {
+	now := time.Now().UTC()
+	s := &MemStore{Now: func() time.Time { return now }}
+	ctx := context.Background()
+	if err := s.Insert(ctx, []Row{{
+		TenantID: "tenant", SandboxID: "sandbox", BlockID: "two-days-old",
+		TS: now.Add(-48 * time.Hour), ExpiresAt: now.Add(time.Hour),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	q := Query{TenantID: "tenant", SandboxID: "sandbox", Limit: 1, NotBefore: now.AddDate(0, 0, -30)}
+	t.Run("default is bounded and explicit history remains available", func(t *testing.T) {
+		p, err := s.Query(ctx, q)
+		if err != nil || len(p.Rows) != 0 {
+			t.Fatalf("default page = %+v, err=%v", p, err)
+		}
+		q := q
+		q.From = now.Add(-72 * time.Hour)
+		p, err = s.Query(ctx, q)
+		if err != nil || len(p.Rows) != 1 {
+			t.Fatalf("explicit page = %+v, err=%v", p, err)
+		}
+	})
+	t.Run("seventeen terms across groups are rejected at limit one", func(t *testing.T) {
+		q := q
+		q.Filter = Filter{make([]Clause, 9), make([]Clause, 8)}
+		for _, group := range q.Filter {
+			for i := range group {
+				group[i] = Clause{Field: "text", Op: "contains", Value: "needle"}
+			}
+		}
+		if _, err := s.Query(ctx, q); err == nil {
+			t.Fatal("query accepted 17 filter terms")
+		}
+	})
 }
