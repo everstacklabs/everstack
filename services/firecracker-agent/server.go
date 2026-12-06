@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -716,7 +717,12 @@ func (s *AgentServer) KillSession(ctx context.Context, req *fcpb.KillSessionRequ
 // fcagent's cgroup is sized for one archive in flight at a time.
 
 const (
-	snapshotChunkBytes        = 1 << 20 // 1 MiB
+	snapshotChunkBytes = 1 << 20 // 1 MiB
+	// The guest agent's read_file and exec output both stop at 1 MiB.
+	// Archives up to that size use read_file; larger ones are read in
+	// slices whose base64 (4/3 of the slice) stays under the exec cap.
+	snapshotReadFileMax       = 1 << 20
+	snapshotSliceBytes        = 512 << 10
 	snapshotInVMArchivePath   = "/tmp/everstack_snapshot.tar.gz"
 	restoreInVMArchivePath    = "/tmp/everstack_restore.tar.gz"
 	snapshotDefaultSourcePath = "/workspace"
@@ -763,45 +769,102 @@ func (s *AgentServer) Snapshot(req *fcpb.SnapshotRequest, stream grpc.ServerStre
 	if res.ExitCode != 0 {
 		return fmt.Errorf("snapshot: tar exited %d: %s", res.ExitCode, res.Stderr)
 	}
-	if maxBytes := req.GetMaxBytes(); maxBytes > 0 {
-		// Best-effort cap: the archive is already on the VM's
-		// /tmp at this point; we just refuse to ship it across.
-		// Cleanup of the in-VM archive happens in the deferred
-		// goroutine below regardless of whether we shipped it.
-		var sz int64
-		fmt.Sscanf(res.Stdout, "%d", &sz)
-		if sz > maxBytes {
-			s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath)
-			return fmt.Errorf("snapshot: archive %d bytes exceeds cap %d", sz, maxBytes)
-		}
+	var archiveSize int64
+	sizeKnown := false
+	// stat prints last; a login shell may print before it.
+	if _, scanErr := fmt.Sscanf(lastLine(res.Stdout), "%d", &archiveSize); scanErr == nil && archiveSize >= 0 {
+		sizeKnown = true
 	}
-
-	// Pull the archive out of the VM. This is the one buffer in
-	// fcagent memory; it's bounded by the per-VM workspace size and
-	// fcagent's 24 GiB cgroup limit (helm value).
-	data, err := s.backend.ReadFile(ctx, sandboxID, snapshotInVMArchivePath)
-	if err != nil {
+	if maxBytes := req.GetMaxBytes(); maxBytes > 0 && sizeKnown && archiveSize > maxBytes {
+		// Best-effort cap: the archive is already on the VM's /tmp at this
+		// point; we just refuse to ship it across.
 		s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath)
-		return fmt.Errorf("snapshot: readfile archive: %w", err)
+		return fmt.Errorf("snapshot: archive %d bytes exceeds cap %d", archiveSize, maxBytes)
+	}
+	// Best-effort cleanup of the in-VM archive once it is out (or failed),
+	// detached so a slow rm doesn't hold up the reply.
+	defer func() { go s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath) }()
+
+	send := func(data []byte) error {
+		// The gateway writes each frame straight to disk and never
+		// accumulates the full archive in heap.
+		for offset := 0; offset < len(data); offset += snapshotChunkBytes {
+			end := offset + snapshotChunkBytes
+			if end > len(data) {
+				end = len(data)
+			}
+			if err := stream.Send(&fcpb.SnapshotChunk{Data: data[offset:end]}); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
-	// Best-effort cleanup of the in-VM archive — runs detached so a
-	// slow rm doesn't block the streaming reply.
-	go s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath)
-
-	// Stream out in chunkSize-byte frames. The gateway writes each
-	// frame straight to disk and never accumulates the full archive
-	// in heap.
-	for offset := 0; offset < len(data); offset += snapshotChunkBytes {
-		end := offset + snapshotChunkBytes
-		if end > len(data) {
-			end = len(data)
+	// The guest agent's read_file refuses files over 1 MiB, so anything
+	// larger (most real workspaces) is pulled out in slices through exec.
+	// That works on every guest already running; no rootfs change needed.
+	if !sizeKnown || archiveSize <= snapshotReadFileMax {
+		data, err := s.backend.ReadFile(ctx, sandboxID, snapshotInVMArchivePath)
+		if err != nil {
+			return fmt.Errorf("snapshot: readfile archive: %w", err)
 		}
-		if err := stream.Send(&fcpb.SnapshotChunk{Data: data[offset:end]}); err != nil {
+		return send(data)
+	}
+	readSlice := func(offset, n int64) ([]byte, error) {
+		return s.readInVMSlice(ctx, sandboxID, snapshotInVMArchivePath, offset, n)
+	}
+	return streamSlices(archiveSize, snapshotSliceBytes, readSlice, send)
+}
+
+// streamSlices reads size bytes in slices of at most slice bytes and hands
+// each to send, checking every slice comes back whole.
+func streamSlices(size, slice int64, read func(offset, n int64) ([]byte, error), send func([]byte) error) error {
+	for offset := int64(0); offset < size; offset += slice {
+		want := size - offset
+		if want > slice {
+			want = slice
+		}
+		data, err := read(offset, want)
+		if err != nil {
+			return err
+		}
+		if int64(len(data)) != want {
+			return fmt.Errorf("snapshot: archive slice at %d: got %d bytes, want %d", offset, len(data), want)
+		}
+		if err := send(data); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// readInVMSlice reads n bytes at offset of path inside the VM through exec
+// (dd | base64), since the guest's read_file stops at 1 MiB.
+func (s *AgentServer) readInVMSlice(ctx context.Context, sandboxID, path string, offset, n int64) ([]byte, error) {
+	res, err := s.backend.Exec(ctx, sandboxID, sandbox.ExecRequest{
+		Command: []string{"sh", "-c", sliceCommand(path, offset, n)},
+		Timeout: snapshotTarTimeout,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("snapshot: read archive at %d: %w", offset, err)
+	}
+	if res.ExitCode != 0 {
+		return nil, fmt.Errorf("snapshot: read archive at %d: exit %d: %s", offset, res.ExitCode, res.Stderr)
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(res.Stdout))
+	if err != nil {
+		return nil, fmt.Errorf("snapshot: decode archive slice at %d: %w", offset, err)
+	}
+	return data, nil
+}
+
+func sliceCommand(path string, offset, n int64) string {
+	return fmt.Sprintf("dd if=%s iflag=skip_bytes,count_bytes skip=%d count=%d bs=65536 status=none | base64 -w0", path, offset, n)
+}
+
+func lastLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // Restore extracts a streamed tar.gz into dest_path inside the microVM.

@@ -68,7 +68,7 @@ func TestShellBySandboxIDRecoversPersistedInstance(t *testing.T) {
 	waitForWrites()
 	// Input on the standalone proxy must keep the sandbox alive even though
 	// the session has never been in this process's in-memory registry.
-	m.lastTouchWrite.Delete(id)
+	m.lastTouchWrite.Delete("id:" + id)
 	expectTouch()
 	if _, err := io.WriteString(sess.Conn, "echo hello\n"); err != nil {
 		t.Fatal(err)

@@ -24,7 +24,6 @@ import (
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/semaphore"
 )
@@ -66,7 +65,8 @@ type SandboxManager struct {
 
 	reaper             *Reaper
 	lastUsedFlushStop  context.CancelFunc // stops the standalone last_used_at flusher
-	lastTouchWrite     sync.Map           // sandboxID -> time.Time of last write-through
+	lastTouchWrite     sync.Map           // "id:<sandbox>" or "session_id:<session>" -> time of last write-through
+	accessOnly         bool               // see SetAccessOnly
 	db                 *sqlx.DB           // optional; when set, instances are persisted to the DB
 	retentionResolver  RetentionResolver
 	maxPortsPerSandbox int // max exposed ports per sandbox; 0 = unlimited
@@ -276,11 +276,31 @@ func (m *SandboxManager) registryLinkSession(parent context.Context, sessionID, 
 	}
 }
 
+// SetAccessOnly makes this manager a client of sandboxes that another
+// process owns (the SSH proxy). It stops the legacy reaper and the
+// last_used_at flusher, and SetDB then skips everything that writes
+// lifecycle state: re-persisting rows, closing port mappings, the instance
+// cache and keep-warm recreation. Lookups go to the database. Call it
+// before SetDB.
+func (m *SandboxManager) SetAccessOnly() {
+	m.accessOnly = true
+	if m.reaper != nil {
+		m.reaper.Stop()
+		m.reaper = nil
+	}
+	if m.lastUsedFlushStop != nil {
+		m.lastUsedFlushStop()
+	}
+}
+
 // SetDB sets the database connection for persisting sandbox instance records.
 // Also syncs any previously restored in-memory instances to the DB and
 // proactively recreates keep-warm sandboxes that may have been lost.
 func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	m.db = db
+	if m.accessOnly {
+		return
+	}
 	m.hydrateRestoredInstanceMetadataFromDB()
 	m.cleanupDeferredLegacyShadows()
 
@@ -302,11 +322,14 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 		m.persistInstance(inst)
 	}
 
+	// Load the sandboxes the database says are alive first, so the port
+	// restore below can tell them apart from gone ones. In the other order
+	// the map was still empty and every boot closed every preview mapping.
+	m.warmInstanceCache()
+
 	// Restore in-memory TCP proxies for port mappings whose sandboxes survived
 	// the restart. Close any that belong to sandboxes that are gone.
 	m.restoreOrCloseStalePortMappings()
-
-	m.warmInstanceCache()
 
 	// Warm-on-boot: proactively recreate keep-warm sandboxes in the background.
 	go m.warmKeepAliveSandboxes()
@@ -2559,43 +2582,16 @@ func sandboxInstanceMatchesPrefix(inst *Instance, sessionID, prefix string) bool
 		strings.HasPrefix(inst.Config.Name, prefix)
 }
 
-// shutdownInstances excludes classified remote VMs. The runner and reconciler
-// own their lifetime, including when this gateway is replaced mid-wake.
-// Instances recovered from runner inventory can have a partial config.
-func (m *SandboxManager) shutdownInstances(ctx context.Context, instances []*Instance) ([]*Instance, error) {
+// shutdownInstances returns the sandboxes this process must tear down on
+// shutdown. When the reconciler owns the lifecycle and VMs run on the
+// firecracker agent, none: the VMs live on the node, not in this process,
+// and the next gateway finds them in the database. Tearing them down made
+// every gateway roll stop or delete users' running sandboxes.
+func (m *SandboxManager) shutdownInstances(_ context.Context, instances []*Instance) ([]*Instance, error) {
 	if len(instances) == 0 || !m.delegateLifecycleToReconciler() || m.BackendName() != "firecracker-agent" {
 		return instances, nil
 	}
-	candidates := make([]*Instance, 0, len(instances))
-	ids := make([]string, 0, len(instances))
-	for _, inst := range instances {
-		if inst.Config.MachineClass != LinuxCPUClass {
-			candidates = append(candidates, inst)
-			ids = append(ids, inst.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return candidates, nil
-	}
-
-	var assigned []string
-	err := m.db.SelectContext(ctx, &assigned, `SELECT id FROM sandbox_instances
-		WHERE id = ANY($1::text[]) AND backend = 'firecracker-agent' AND config->>'machine_class' = $2`,
-		pq.Array(ids), LinuxCPUClass)
-	if err != nil {
-		return nil, fmt.Errorf("check remote sandbox ownership during shutdown: %w", err)
-	}
-	preserve := make(map[string]bool, len(assigned))
-	for _, id := range assigned {
-		preserve[id] = true
-	}
-	cleanup := candidates[:0]
-	for _, inst := range candidates {
-		if !preserve[inst.ID] {
-			cleanup = append(cleanup, inst)
-		}
-	}
-	return cleanup, nil
+	return nil, nil
 }
 
 // DestroyAll drains gateway-local state and releases the sandboxes it owns.
@@ -2732,6 +2728,12 @@ func (m *SandboxManager) TouchActivity(sessionID, reason string) {
 		sandboxID = inst.ID
 	}
 	m.mu.Unlock()
+	if sandboxID == "" {
+		// Not cached here (created on another pod, or reached through a DB
+		// fallback such as the web shell): the activity still counts.
+		m.writeThroughLastUsedWhere("session_id", sessionID)
+		return
+	}
 	m.writeThroughLastUsed(sandboxID)
 }
 
@@ -2751,24 +2753,31 @@ func (m *SandboxManager) TouchActivityBySandboxID(sandboxID, reason string) {
 // cross-pod backstop). Asynchronous and best-effort: the batch flusher
 // still runs every 30s.
 func (m *SandboxManager) writeThroughLastUsed(sandboxID string) {
-	if m.db == nil || sandboxID == "" {
+	m.writeThroughLastUsedWhere("id", sandboxID)
+}
+
+// writeThroughLastUsedWhere is writeThroughLastUsed keyed by id or
+// session_id, rate-limited per key.
+func (m *SandboxManager) writeThroughLastUsedWhere(column, key string) {
+	if m.db == nil || key == "" || (column != "id" && column != "session_id") {
 		return
 	}
-	if v, ok := m.lastTouchWrite.Load(sandboxID); ok {
+	limitKey := column + ":" + key
+	if v, ok := m.lastTouchWrite.Load(limitKey); ok {
 		if t, ok := v.(time.Time); ok && time.Since(t) < 15*time.Second {
 			return
 		}
 	}
-	m.lastTouchWrite.Store(sandboxID, time.Now())
+	m.lastTouchWrite.Store(limitKey, time.Now())
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_, _ = m.db.ExecContext(ctx, `
 			UPDATE sandbox_instances
 			SET last_used_at = NOW()
-			WHERE id = $1
+			WHERE `+column+` = $1
 			  AND lifecycle_state = 'running'
-			  AND (last_used_at IS NULL OR last_used_at < NOW() - interval '15 seconds')`, sandboxID)
+			  AND (last_used_at IS NULL OR last_used_at < NOW() - interval '15 seconds')`, key)
 	}()
 }
 
