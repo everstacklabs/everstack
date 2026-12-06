@@ -212,7 +212,7 @@ function TimeField({
                 invalid && "shadow-[0_0_0_1px_var(--color-danger-solid)]",
             )}
         >
-            <span className="text-brand-main-400">{day ? shortDate(day) : "—"}</span>
+            <span className="text-brand-main-400">{day ? shortDate(day) : "No day"}</span>
             <input
                 aria-label={`${label} time`}
                 value={value}
