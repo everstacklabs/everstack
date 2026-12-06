@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { XTERM_DRAG_SCROLL_HOOK, frameDragScrollAmount } from './drag-scroll'
+import { XTERM_DRAG_SCROLL_HOOK, frameDragScrollAmount, frameEdges } from './drag-scroll'
 
 describe('frameDragScrollAmount', () => {
   const top = 100
@@ -26,6 +26,19 @@ describe('frameDragScrollAmount', () => {
   })
 })
 
+describe('frameEdges', () => {
+  it('uses the frame edges when the frame sits inside the window', () => {
+    expect(frameEdges(100, 700, 900)).toEqual([100, 700])
+  })
+
+  it('keeps a scroll zone where a full-screen frame meets the window edge', () => {
+    const [top, bottom] = frameEdges(0, 900, 900)
+    expect(frameDragScrollAmount(3, top, bottom)).toBe(-1)
+    expect(frameDragScrollAmount(897, top, bottom)).toBe(1)
+    expect(frameDragScrollAmount(450, top, bottom)).toBe(0)
+  })
+})
+
 describe('the xterm hook', () => {
   // The fix replaces a private SelectionService method. If an xterm upgrade
   // renames it, scrollDragsFromFrame quietly does nothing; fail here instead.
@@ -33,5 +46,6 @@ describe('the xterm hook', () => {
     const require = createRequire(import.meta.url)
     const bundle = readFileSync(require.resolve('@xterm/xterm'), 'utf8')
     expect(bundle).toContain(`${XTERM_DRAG_SCROLL_HOOK}(`)
+    expect(bundle).toContain('_selectionService')
   })
 })

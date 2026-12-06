@@ -41,7 +41,19 @@ export function scrollDragsFromFrame(terminal: Terminal, frame: HTMLElement): bo
   if (!selection || typeof selection[XTERM_DRAG_SCROLL_HOOK] !== 'function') return false
   selection[XTERM_DRAG_SCROLL_HOOK] = (event: MouseEvent) => {
     const { top, bottom } = frame.getBoundingClientRect()
-    return frameDragScrollAmount(event.clientY, top, bottom)
+    const viewportHeight = frame.ownerDocument.defaultView?.innerHeight ?? Infinity
+    return frameDragScrollAmount(event.clientY, ...frameEdges(top, bottom, viewportHeight))
   }
   return true
 }
+
+/**
+ * Where scrolling starts: the frame's edges, pulled a few pixels inside the
+ * window wherever the frame meets it (the full-screen console), since a
+ * pointer in a full-screen browser cannot go past the screen edge.
+ */
+export function frameEdges(frameTop: number, frameBottom: number, viewportHeight: number): [number, number] {
+  return [Math.max(frameTop, WINDOW_EDGE_PX), Math.min(frameBottom, viewportHeight - WINDOW_EDGE_PX)]
+}
+
+const WINDOW_EDGE_PX = 4
