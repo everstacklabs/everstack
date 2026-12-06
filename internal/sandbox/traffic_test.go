@@ -3,17 +3,19 @@ package sandbox
 import "testing"
 
 func TestRecordSSHCountsAsInboundSSH(t *testing.T) {
-	r := &TrafficRecorder{pending: map[trafficKey]*trafficCount{}}
+	r := &TrafficRecorder{pending: map[minuteKey]*trafficCount{}}
 	r.RecordSSH("ten", "sbx_1")
 	r.RecordSSH("ten", "sbx_1")
 	r.RecordSSH("ten", "") // no sandbox: ignored
 
-	if len(r.pending) != 1 {
-		t.Fatalf("pending = %d keys, want 1", len(r.pending))
+	var count int64
+	for k, v := range r.pending {
+		if k.trafficKey == (trafficKey{"ten", "sbx_1", TrafficInbound, TrafficTargetSSH, "2xx"}) {
+			count += v.count
+		}
 	}
-	c := r.pending[trafficKey{"ten", "sbx_1", TrafficInbound, TrafficTargetSSH, "2xx"}]
-	if c == nil || c.count != 2 {
-		t.Fatalf("ssh count = %+v, want 2", c)
+	if count != 2 {
+		t.Fatalf("ssh count = %d, want 2", count)
 	}
 
 	var nilRec *TrafficRecorder

@@ -2,16 +2,18 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { EgressPolicy, SandboxTrafficRow } from '@/server/sandbox'
+import type { EgressPolicy, NetworkBucket, SandboxTrafficRow } from '@/server/sandbox'
 
 const state: {
     policy: { data?: EgressPolicy; isLoading: boolean; error: (Error & { status?: number }) | null }
     instance: Record<string, unknown>
     agent: { data?: { name: string }; isError: boolean }
     stats?: { networkRxBytes: number; networkTxBytes: number }
+    series?: NetworkBucket[]
     traffic?: SandboxTrafficRow[]
 } = { policy: { isLoading: false, error: null }, instance: {}, agent: { isError: false } }
 const start = vi.fn()
+const requests = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({
     Link: ({ children, params, to, ...rest }: { children: React.ReactNode; params: { agentId: string }; to: string }) => (
@@ -20,7 +22,11 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@/hooks/deployments/use-sandbox', () => ({
     useEgressPolicy: () => state.policy,
-    useSandboxTraffic: () => ({ data: state.traffic, isLoading: false, error: null }),
+    useLifetimeIngress: () => ({ data: [], isLoading: false, error: null }),
+    useSandboxTraffic: (...args: unknown[]) => {
+        requests(...args)
+        return { data: { traffic: state.traffic, series: state.series ?? [], end: '2026-12-07T01:00:00Z' }, isLoading: false, error: null }
+    },
     useSandboxStatsStream: () => ({ latestStats: state.stats, isStreaming: !!state.stats, start, stop: vi.fn() }),
 }))
 vi.mock('@/hooks/deployments/use-agents', () => ({ useAgent: () => state.agent }))
@@ -40,6 +46,7 @@ beforeEach(() => {
     state.agent = { isError: false }
     state.stats = undefined
     state.traffic = []
+    state.series = []
     start.mockClear()
 })
 afterEach(cleanup)
@@ -52,8 +59,8 @@ describe('NetworkView', () => {
         render(<NetworkView />)
         expect(text()).toContain('Open internet')
         expect(text()).toContain('Set when the sandbox was created.')
-        expect(text()).toContain('SSH connections and requests to its exposed ports')
-        expect(text()).toContain('Which hosts it reaches isn’t recorded yet')
+        expect(text()).toContain('No SSH connections or exposed-port requests')
+        expect(text()).toContain('No DNS decisions recorded')
     })
 
     it('lists each exposed port with its requests and failures', () => {
@@ -91,11 +98,26 @@ describe('NetworkView', () => {
         expect(document.querySelectorAll('li[aria-label^="Port"]')).toHaveLength(1)
     })
 
+    it('filters the history query by chart interval and clears it on range change', () => {
+        state.instance = { id: 'sbx_1', running: false }
+        const bucket = '2026-12-07T00:00:00Z'
+        state.series = [{ start: bucket, rx: 0, tx: 30720, seconds: 30 },
+            { start: '2026-12-07T00:01:00Z', rx: null, tx: null, seconds: 0 }]
+        state.traffic = [{ direction: 'out', target: 'example.org', outcome: 'blocked', count: 2, firstSeen: bucket, lastSeen: bucket }]
+        render(<NetworkView />)
+        expect(screen.getByLabelText('Host example.org').textContent).toContain('blocked')
+        expect(screen.getByRole('button', { name: /No sample/ })).toBeTruthy()
+        fireEvent.click(screen.getByRole('button', { name: /Received 0 B.s, sent 1 KiB.s/ }))
+        expect(requests).toHaveBeenLastCalledWith('sbx_1', 1, { bucket, end: '2026-12-07T01:00:00Z' })
+        fireEvent.click(screen.getByRole('button', { name: '6h' }))
+        expect(requests).toHaveBeenLastCalledWith('sbx_1', 6, undefined)
+    })
+
     it('says no internet for deny', () => {
         state.policy.data = { mode: 'deny', allowedHosts: [] }
         render(<NetworkView />)
         expect(text()).toContain('No internet')
-        expect(text()).toContain('It can’t reach the network, so nothing goes out.')
+        expect(text()).toContain('No DNS decisions recorded in this interval.')
     })
 
     it('collapses an allowlist to a count that opens a searchable, wildcard-first list', async () => {

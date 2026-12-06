@@ -28,6 +28,11 @@ const (
 	trafficMaxPending = 5_000
 )
 
+type minuteKey struct {
+	trafficKey
+	minute int64
+}
+
 type trafficKey struct {
 	tenantID, sandboxID, direction, target, outcome string
 }
@@ -44,7 +49,7 @@ type TrafficRecorder struct {
 	db *sqlx.DB
 
 	mu      sync.Mutex
-	pending map[trafficKey]*trafficCount
+	pending map[minuteKey]*trafficCount
 
 	stopOnce sync.Once
 	stop     chan struct{}
@@ -56,7 +61,7 @@ type TrafficRecorder struct {
 func NewTrafficRecorder(db *sqlx.DB) *TrafficRecorder {
 	r := &TrafficRecorder{
 		db:      db,
-		pending: make(map[trafficKey]*trafficCount),
+		pending: make(map[minuteKey]*trafficCount),
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -102,15 +107,21 @@ func statusClass(status int) string {
 func (r *TrafficRecorder) add(k trafficKey, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if c, ok := r.pending[k]; ok {
+	key := minuteKey{k, now.Unix() / 60}
+	if c, ok := r.pending[key]; ok {
 		c.count++
-		c.last = now
+		if now.After(c.last) {
+			c.last = now
+		}
+		if now.Before(c.first) {
+			c.first = now
+		}
 		return
 	}
 	if len(r.pending) >= trafficMaxPending {
 		return
 	}
-	r.pending[k] = &trafficCount{count: 1, first: now, last: now}
+	r.pending[key] = &trafficCount{count: 1, first: now, last: now}
 }
 
 func (r *TrafficRecorder) run() {
@@ -140,7 +151,7 @@ func (r *TrafficRecorder) Stop() {
 func (r *TrafficRecorder) flush() {
 	r.mu.Lock()
 	batch := r.pending
-	r.pending = make(map[trafficKey]*trafficCount, len(batch))
+	r.pending = make(map[minuteKey]*trafficCount, len(batch))
 	r.mu.Unlock()
 	if len(batch) == 0 || r.db == nil {
 		return
@@ -148,7 +159,7 @@ func (r *TrafficRecorder) flush() {
 
 	// A fixed key order keeps concurrent flushes from two gateways locking
 	// the same rows in opposite orders.
-	keys := make([]trafficKey, 0, len(batch))
+	keys := make([]minuteKey, 0, len(batch))
 	for k := range batch {
 		keys = append(keys, k)
 	}
@@ -166,7 +177,10 @@ func (r *TrafficRecorder) flush() {
 		if a.target != b.target {
 			return a.target < b.target
 		}
-		return a.outcome < b.outcome
+		if a.outcome != b.outcome {
+			return a.outcome < b.outcome
+		}
+		return a.minute < b.minute
 	})
 
 	const cols = 8
@@ -182,8 +196,22 @@ func (r *TrafficRecorder) flush() {
 		rows = append(rows, "("+strings.Join(ph, ",")+")")
 		args = append(args, k.tenantID, k.sandboxID, k.direction, k.target, k.outcome, c.count, c.first, c.last)
 	}
-	q := `INSERT INTO sandbox_traffic (tenant_id, sandbox_id, direction, target, outcome, count, first_seen, last_seen)
-		VALUES ` + strings.Join(rows, ",") + `
+	q := `WITH input AS (
+        SELECT tenant_id::text, sandbox_id::text, direction::text, target::text, outcome::text,
+               count::bigint, first_seen::timestamptz, last_seen::timestamptz
+        FROM (VALUES ` + strings.Join(rows, ",") + `) AS v(tenant_id,sandbox_id,direction,target,outcome,count,first_seen,last_seen)
+    ), history AS (
+        INSERT INTO sandbox_network_activity (tenant_id,sandbox_id,minute,direction,target,outcome,source,count,first_seen,last_seen)
+        SELECT tenant_id,sandbox_id,date_trunc('minute',first_seen),direction,target,outcome,'gateway',count,first_seen,last_seen
+        FROM input ORDER BY tenant_id,sandbox_id,direction,target,outcome,first_seen
+        ON CONFLICT (tenant_id,sandbox_id,minute,direction,target,outcome,source) DO UPDATE SET
+            count=sandbox_network_activity.count+EXCLUDED.count,
+            first_seen=LEAST(sandbox_network_activity.first_seen,EXCLUDED.first_seen),
+            last_seen=GREATEST(sandbox_network_activity.last_seen,EXCLUDED.last_seen)
+    )
+    INSERT INTO sandbox_traffic (tenant_id,sandbox_id,direction,target,outcome,count,first_seen,last_seen)
+    SELECT tenant_id,sandbox_id,direction,target,outcome,SUM(count),MIN(first_seen),MAX(last_seen)
+    FROM input GROUP BY tenant_id,sandbox_id,direction,target,outcome ORDER BY tenant_id,sandbox_id,direction,target,outcome
 		ON CONFLICT (tenant_id, sandbox_id, direction, target, outcome) DO UPDATE SET
 			count = sandbox_traffic.count + EXCLUDED.count,
 			first_seen = LEAST(sandbox_traffic.first_seen, EXCLUDED.first_seen),

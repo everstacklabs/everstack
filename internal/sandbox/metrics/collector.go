@@ -2,12 +2,12 @@
 // per-sandbox resource usage (CPU %, memory, disk).
 //
 // The Collector runs as a background goroutine, polls Stats() for every
-// running sandbox every 30s, writes a row to sandbox_metrics_history,
-// and prunes rows older than 2 hours to cap table growth.
+// running sandbox every 30s, and prunes the resource and network histories.
 package metrics
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -41,8 +41,8 @@ type Collector struct {
 
 // SandboxStater is the minimal interface the Collector needs from SandboxManager.
 type SandboxStater interface {
-	ListInstances() []*sandbox.Instance
-	Stats(ctx context.Context, sessionID string) (*sandbox.ContainerStats, error)
+	RunningMetricInstances() []*sandbox.Instance
+	CollectStats(ctx context.Context, inst *sandbox.Instance) (*sandbox.ContainerStats, error)
 }
 
 // NewCollector creates a Collector.
@@ -67,28 +67,47 @@ func (c *Collector) Run(ctx context.Context) {
 }
 
 func (c *Collector) collect(ctx context.Context) {
-	instances := c.mgr.ListInstances()
-	for _, inst := range instances {
-		if inst == nil || inst.Status != sandbox.StatusRunning {
-			continue
+	var workers sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	for _, inst := range c.mgr.RunningMetricInstances() {
+		select {
+		case slots <- struct{}{}:
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				defer func() { <-slots }()
+				c.collectInstance(ctx, inst)
+			}()
+		case <-ctx.Done():
+			workers.Wait()
+			return
 		}
-		collectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		stats, err := c.mgr.Stats(collectCtx, inst.Config.SessionID)
-		cancel()
-		if err != nil || stats == nil {
-			continue
-		}
-		_, _ = c.db.ExecContext(ctx,
-			`INSERT INTO sandbox_metrics_history (sandbox_id, tenant_id, cpu_percent, memory_usage, memory_limit, disk_used_mb, collected_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
-			inst.ID, inst.Config.TenantID,
-			stats.CPUPercent, stats.MemoryUsage, stats.MemoryLimit,
-			0, // disk not yet populated by all backends
-		)
 	}
+	workers.Wait()
+}
+
+func (c *Collector) collectInstance(ctx context.Context, inst *sandbox.Instance) {
+	collectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stats, err := c.mgr.CollectStats(collectCtx, inst)
+	if err != nil || stats == nil {
+		return
+	}
+	_, _ = c.db.ExecContext(collectCtx,
+		`INSERT INTO sandbox_metrics_history (sandbox_id, tenant_id, cpu_percent, memory_usage, memory_limit, disk_used_mb, collected_at)
+         VALUES ($1,$2,$3,$4,$5,0,NOW())`,
+		inst.ID, inst.Config.TenantID, stats.CPUPercent, stats.MemoryUsage, stats.MemoryLimit)
 }
 
 func (c *Collector) prune(ctx context.Context) {
+	for _, q := range []string{
+		`DELETE FROM sandbox_network_samples WHERE collected_at < now()-interval '25 hours'`,
+		`DELETE FROM sandbox_network_activity WHERE minute < now()-interval '25 hours'`,
+	} {
+		if _, err := c.db.ExecContext(ctx, q); err != nil {
+			logger.WithError(err).Warn("could not prune sandbox network history")
+		}
+	}
 	// Keep last 2h worth of data to bound table growth.
 	_, _ = c.db.ExecContext(ctx,
 		`DELETE FROM sandbox_metrics_history WHERE collected_at < NOW() - INTERVAL '2 hours'`)

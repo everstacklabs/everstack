@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Search, ShieldCheck, ShieldOff, Globe } from 'lucide-react'
-import { useEgressPolicy, useSandboxStatsStream, useSandboxTraffic } from '@/hooks/deployments/use-sandbox'
+import { useEgressPolicy, useSandboxStatsStream, useSandboxTraffic, useLifetimeIngress } from '@/hooks/deployments/use-sandbox'
 import { useAgent } from '@/hooks/deployments/use-agents'
-import type { EgressPolicy, SandboxTrafficRow } from '@/server/sandbox'
+import type { EgressPolicy, NetworkHours, SandboxTrafficRow } from '@/server/sandbox'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
 import { relative } from './activity-view'
+import { NetworkChart } from './network-chart'
 import { PortsSection } from './ports-tab'
 
 const { Popover, PopoverContent, PopoverTrigger } = ui
@@ -20,12 +21,15 @@ export function NetworkView() {
     const { activeSandboxId, activeSessionId, instances } = useSandboxContext()
     const instance = instances.find((item) => item.id === activeSandboxId)
     const policy = useEgressPolicy(activeSandboxId)
-    const traffic = useSandboxTraffic(activeSandboxId)
-    const inbound = useMemo(() => byTarget(traffic.data, 'in'), [traffic.data])
-    const outbound = useMemo(() => byTarget(traffic.data, 'out'), [traffic.data])
+    const [hours, setHours] = useState<NetworkHours>(1)
+    const [selection, setSelection] = useState<{ id: string; bucket: string; end: string }>()
+    const selected = selection?.id === activeSandboxId ? selection : undefined
+    const traffic = useSandboxTraffic(activeSandboxId, hours, selected && { bucket: selected.bucket, end: selected.end })
+    const inbound = useMemo(() => byTarget(traffic.data?.traffic, 'in'), [traffic.data])
+    const outbound = useMemo(() => byTarget(traffic.data?.traffic, 'out'), [traffic.data])
     // A stopped sandbox keeps its session id; only stream while it runs.
     const running = !!instance && isSandboxRunning(instance)
-    const statsSession = running ? activeSessionId : undefined
+    const statsSession = running && instance?.backend !== 'kubernetes' ? activeSessionId : undefined
 
     const { latestStats, isStreaming, start, stop } = useSandboxStatsStream(statsSession)
     useEffect(() => {
@@ -42,6 +46,11 @@ export function NetworkView() {
                 agentId={instance?.agentId}
             />
             <div className="min-h-0 flex-1 overflow-auto">
+                <NetworkChart hours={hours} data={traffic.data} error={traffic.error} selected={selected?.bucket}
+                    onRange={(next) => { setHours(next); setSelection(undefined) }}
+                    onSelect={(bucket) => setSelection(bucket && activeSandboxId && traffic.data
+                        ? { id: activeSandboxId, bucket, end: traffic.data.end } : undefined)}
+                />
                 <PortsSection />
                 <TrafficSection title="Coming in" targetLabel="Port" rows={inbound} kind="in">
                     {traffic.error && !traffic.data ? (
@@ -49,16 +58,16 @@ export function NetworkView() {
                     ) : traffic.isLoading ? (
                         <Note>Loading…</Note>
                     ) : (
-                        <Note>Nothing yet. SSH connections and requests to its exposed ports show up here within a few seconds.</Note>
+                        <Note>No SSH connections or exposed-port requests recorded in this interval.</Note>
                     )}
                 </TrafficSection>
-                <TrafficSection title="Going out" targetLabel="Host" rows={outbound} kind="out">
-                    <Note>
-                        {policy.data?.mode === 'deny'
-                            ? 'It can’t reach the network, so nothing goes out.'
-                            : 'Which hosts it reaches isn’t recorded yet. The rule above is what applies.'}
-                    </Note>
+                <TrafficSection title="Outbound DNS" targetLabel="Host" rows={outbound} kind="out">
+                    <Note>{traffic.error && !traffic.data ? 'DNS history unavailable.' : traffic.isLoading ? 'Loading…'
+                        : 'No DNS decisions recorded in this interval.'}</Note>
                 </TrafficSection>
+                <p className="px-4 py-2 text-xs text-brand-main-400">DNS decisions cover lookups through the Firecracker resolver. Direct IP connections bypass DNS.</p>
+                <LifetimeIngress sandboxId={activeSandboxId} />
+                {traffic.data?.truncated && <Note>Showing the most active targets in this interval.</Note>}
             </div>
             <div className="flex h-9 shrink-0 items-center gap-2 border-t border-[var(--es-edge)] px-4 text-xs text-brand-main-400">
                 <span>Traffic since it started</span>
@@ -75,10 +84,23 @@ export function NetworkView() {
                         </span>
                     </>
                 ) : (
-                    <span>{statsSession ? 'Waiting for the first reading…' : 'Shown while the sandbox runs'}</span>
+                    <span>{statsSession ? 'Waiting for the first reading…' : instance?.backend === 'kubernetes' ? 'Network counters unavailable' : 'Shown while the sandbox runs'}</span>
                 )}
             </div>
         </div>
+    )
+}
+
+function LifetimeIngress({ sandboxId }: { sandboxId?: string }) {
+    const [open, setOpen] = useState(false)
+    const query = useLifetimeIngress(open ? sandboxId : undefined)
+    return (
+        <details className="border-t border-[var(--es-edge)]" onToggle={e => setOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer px-4 py-2 text-xs text-brand-main-300">Lifetime ingress totals</summary>
+            {open && <TrafficSection title="Lifetime ingress" targetLabel="Port" kind="in" rows={byTarget(query.data, 'in')}>
+                <Note>{query.isLoading ? 'Loading…' : query.error ? 'Couldn’t load lifetime totals.' : 'No ingress recorded.'}</Note>
+            </TrafficSection>}
+        </details>
     )
 }
 
@@ -284,7 +306,7 @@ function TrafficRow({ row, kind, targetLabel }: { row: TargetTotals; kind: 'in' 
     const problems = kind === 'in'
         ? [row.failed > 0 && `${row.failed} failed`, row.refused > 0 && `${row.refused} refused`].filter(Boolean).join(', ')
         : row.blocked > 0 ? (row.blocked === row.count ? 'blocked' : `${row.blocked} blocked`) : 'allowed'
-    const bad = kind === 'in' ? row.failed > 0 : row.blocked > 0
+    const bad = kind === 'in' ? row.failed + row.refused > 0 : row.blocked > 0
     return (
         <li className={`${ROW} min-h-10 border-b border-[var(--es-edge)] py-2`} aria-label={row.target === 'ssh' ? 'SSH' : `${targetLabel} ${row.target}`}>
             <span className="truncate font-mono text-[13px] font-semibold text-brand-main-50">
@@ -292,6 +314,7 @@ function TrafficRow({ row, kind, targetLabel }: { row: TargetTotals; kind: 'in' 
             </span>
             <span className="text-[13px] tabular-nums text-brand-main-100">
                 {row.count.toLocaleString()} <span className="text-brand-main-400 md:hidden">{kind === 'out' ? 'lookups' : row.target === 'ssh' ? 'connections' : 'requests'}</span>
+                {problems && <span className={`block md:hidden ${bad ? 'text-danger' : 'text-brand-main-400'}`}>{problems}</span>}
             </span>
             <span className={`hidden truncate text-[13px] md:block ${bad ? 'text-danger' : 'text-brand-main-400'}`}>
                 {problems || 'none'}
