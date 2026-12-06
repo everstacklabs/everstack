@@ -4,6 +4,7 @@ import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
 import { GitCompare } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
+import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { useEvalRuns } from '@/hooks/evaluations/use-evals'
 import { FeatureKey } from '@/config/features'
@@ -23,6 +24,8 @@ type CompareRunsButtonProps = {
   initialRunIds?: string[]
   label?: string
   variant?: string
+  /** `quiet` draws the toolbar row's borderless text button instead. */
+  appearance?: 'button' | 'quiet'
 }
 
 /**
@@ -33,6 +36,7 @@ export function CompareRunsButton({
   initialRunIds = [],
   label = 'Compare',
   variant = 'outline',
+  appearance = 'button',
 }: CompareRunsButtonProps) {
   const gate = useFeatureGate(FeatureKey.EVALUATIONS)
   const navigate = useNavigate()
@@ -46,6 +50,11 @@ export function CompareRunsButton({
     setSelected((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     )
+
+  const openSheet = () => {
+    setSelected(initialRunIds)
+    setOpen(true)
+  }
 
   const go = () => {
     if (selected.length < 2) {
@@ -61,16 +70,18 @@ export function CompareRunsButton({
 
   return (
     <>
-      <Button
-        variant={variant}
-        onClick={() => {
-          setSelected(initialRunIds)
-          setOpen(true)
-        }}
-      >
-        <GitCompare className="h-3.5 w-3.5 mr-1.5" />
-        {label}
-      </Button>
+      {appearance === 'quiet' ? (
+        <button type="button" onClick={openSheet} aria-label={label} className={QUIET_BUTTON}>
+          <GitCompare aria-hidden />
+          {/* A phone keeps the mark; the name stays as the accessible label. */}
+          <span className="max-md:hidden">{label}</span>
+        </button>
+      ) : (
+        <Button variant={variant} onClick={openSheet}>
+          <GitCompare className="h-3.5 w-3.5 mr-1.5" />
+          {label}
+        </Button>
+      )}
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
           side="right"
