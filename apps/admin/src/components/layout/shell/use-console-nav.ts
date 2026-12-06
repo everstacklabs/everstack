@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react'
-import { useLocation } from '@tanstack/react-router'
+import { useDisplayedPathname } from './use-displayed-pathname'
 import { useQueryClient } from '@tanstack/react-query'
 import { useFeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
@@ -68,7 +68,7 @@ function useLicenseRefresh() {
 /** Products, the one open, its tab, and the page kinds the shell treats differently. */
 export function useConsoleNav() {
   useLicenseRefresh()
-  const { pathname } = useLocation()
+  const pathname = useDisplayedPathname()
   const featureSet = useFeatureSet()
   const { can } = usePermissions()
   const badge = useTierBadge()

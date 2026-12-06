@@ -1,4 +1,4 @@
-import { useLocation, useSearch } from '@tanstack/react-router'
+import { useSearch } from '@tanstack/react-router'
 import { useState, useCallback, useMemo } from 'react'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
 import { AgentFormDialog } from '@/components/deployments/agents'
@@ -14,6 +14,7 @@ import {
   CustomAction,
 } from './action-components'
 import { routeActions } from './routes'
+import { useDisplayedPathname } from '../shell/use-displayed-pathname'
 import { cn } from '@everstack/utils/functions/cn'
 import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
 import { useFeatureSet } from '@/hooks/use-features'
@@ -39,7 +40,7 @@ export function TopbarActions({
   /** A page has put its switcher in the slot: draw the row even without actions. */
   toolbarClaimed?: boolean
 } = {}) {
-  const { pathname } = useLocation()
+  const pathname = useDisplayedPathname()
   const search = useSearch({
     strict: false,
     structuralSharing: false,
