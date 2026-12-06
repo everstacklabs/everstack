@@ -77,6 +77,9 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 	if sandboxMgr == nil {
 		return fmt.Errorf("ssh-proxy: sandbox manager is not available")
 	}
+	// The gateway owns sandbox lifecycle. A restart of this proxy must not
+	// stop, persist or close anything.
+	sandboxMgr.SetAccessOnly()
 	sandboxMgr.SetDB(db)
 
 	sshCfg := resolveSSHRuntimeConfig(sandboxCfg)
