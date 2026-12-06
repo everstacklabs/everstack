@@ -8,9 +8,6 @@ export const EvaluationsScoreConfigsActions: ActionGroup[] = [
   },
 ]
 
-export const EvaluationsScoreConfigsNewActions: ActionGroup[] = [
-  {
-    title: 'New Score Config',
-    actions: [],
-  },
-]
+// The page draws its own row (back link and title): see
+// routes/evaluations/score-configs_.new.tsx.
+export const EvaluationsScoreConfigsNewActions: ActionGroup[] = []
