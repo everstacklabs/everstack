@@ -195,8 +195,8 @@ export function CreateEvalRunPage() {
   return (
     <div className="flex h-full w-full justify-center overflow-y-auto px-6 py-8 scrollbar-macos">
       <div className="grid w-full max-w-6xl gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
-        <section className="rounded border border-brand-main-700 bg-brand-main-950 light:border-brand-main-200 light:bg-brand-main-50">
-          <div className="border-b border-brand-main-700 px-5 py-4 light:border-brand-main-200">
+        <section className="rounded border border-brand-main-700 bg-brand-main-950">
+          <div className="border-b border-brand-main-700 px-5 py-4">
             <h3 className="text-sm font-semibold text-white light:text-brand-main-50">
               Create evaluation run
             </h3>
@@ -399,7 +399,7 @@ export function CreateEvalRunPage() {
               </div>
             </EvaluationDisclosure>
 
-            <div className="flex items-center justify-between gap-3 border-t border-brand-main-700 pt-5 light:border-brand-main-200">
+            <div className="flex items-center justify-between gap-3 border-t border-brand-main-700 pt-5">
               <Button
                 type="button"
                 variant="outline"
@@ -420,7 +420,7 @@ export function CreateEvalRunPage() {
         </section>
 
         <aside className="flex flex-col gap-4">
-          <section className="rounded border border-brand-main-700 bg-brand-main-950 p-5 light:border-brand-main-200 light:bg-brand-main-50">
+          <section className="rounded border border-brand-main-700 bg-brand-main-950 p-5">
             <div className="mb-4 flex items-center gap-2">
               <Flag className="h-4 w-4 text-brand-secondary-300 light:text-brand-secondary-700" />
               <h3 className="text-sm font-semibold text-white light:text-brand-main-50">
@@ -428,7 +428,7 @@ export function CreateEvalRunPage() {
               </h3>
             </div>
             <div className="grid gap-3 text-xs">
-              <div className="rounded border border-brand-main-700 bg-brand-main-900 p-3 light:border-brand-main-200 light:bg-white">
+              <div className="rounded border border-brand-main-700 bg-brand-main-900 p-3 light:bg-white">
                 <div className="mb-1 text-white/35 light:text-black/40">
                   Dataset
                 </div>
@@ -439,7 +439,7 @@ export function CreateEvalRunPage() {
                   </span>
                 </div>
               </div>
-              <div className="rounded border border-brand-main-700 bg-brand-main-900 p-3 light:border-brand-main-200 light:bg-white">
+              <div className="rounded border border-brand-main-700 bg-brand-main-900 p-3 light:bg-white">
                 <div className="mb-2 text-white/35 light:text-black/40">
                   Scorers
                 </div>
@@ -463,8 +463,8 @@ export function CreateEvalRunPage() {
             </div>
           </section>
 
-          <section className="flex min-h-0 flex-col rounded border border-brand-main-700 bg-brand-main-950 light:border-brand-main-200 light:bg-brand-main-50">
-            <div className="flex items-center justify-between gap-3 border-b border-brand-main-700 px-4 py-3 light:border-brand-main-200">
+          <section className="flex min-h-0 flex-col rounded border border-brand-main-700 bg-brand-main-950">
+            <div className="flex items-center justify-between gap-3 border-b border-brand-main-700 px-4 py-3">
               <div className="flex min-w-0 items-center gap-2">
                 <Code2 className="h-3.5 w-3.5 text-brand-secondary-300 light:text-brand-secondary-700" />
                 <span className="truncate text-xs font-medium text-white light:text-brand-main-50">
@@ -476,7 +476,7 @@ export function CreateEvalRunPage() {
                   href={EVAL_RUNS_DOCS_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-7 items-center gap-1 rounded border border-brand-main-700 px-2 text-xs text-white/65 transition-colors hover:border-brand-main-500 hover:text-white light:border-brand-main-200 light:text-black/60 light:hover:text-black"
+                  className="inline-flex h-7 items-center gap-1 rounded border border-brand-main-700 px-2 text-xs text-white/65 transition-colors hover:border-brand-main-500 hover:text-white light:text-black/60 light:hover:text-black"
                 >
                   <ExternalLink className="h-3 w-3" />
                   Docs
@@ -488,7 +488,7 @@ export function CreateEvalRunPage() {
               </div>
             </div>
             <div className="space-y-4 p-4">
-              <div className="flex rounded border border-brand-main-700 bg-brand-main-900 p-0.5 light:border-brand-main-200 light:bg-white">
+              <div className="flex rounded border border-brand-main-700 bg-brand-main-900 p-0.5 light:bg-white">
                 {sdkExamples.map((example) => (
                   <button
                     key={example.id}
@@ -496,15 +496,15 @@ export function CreateEvalRunPage() {
                     onClick={() => setSelectedSdk(example.id)}
                     className={`flex-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
                       selectedSdk === example.id
-                        ? 'bg-brand-main-700 text-white light:bg-brand-main-100 light:text-brand-main-950'
-                        : 'text-white/45 hover:text-white light:text-black/45 light:hover:text-black'
+                        ? 'bg-brand-main-700 text-white light:text-brand-main-50'
+                        : 'text-brand-main-300 hover:text-white light:hover:text-brand-main-50'
                     }`}
                   >
                     {example.label}
                   </button>
                 ))}
               </div>
-              <pre className="max-h-[260px] overflow-auto rounded border border-brand-main-700 bg-brand-main-900 p-4 text-xs leading-relaxed text-white/65 light:border-brand-main-200 light:bg-white light:text-black/65">
+              <pre className="max-h-[260px] overflow-auto rounded border border-brand-main-700 bg-brand-main-900 p-4 text-xs leading-relaxed text-white/65 light:bg-white light:text-black/65">
                 <code className={`language-${selectedExample.language}`}>
                   {selectedExample.code}
                 </code>

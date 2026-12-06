@@ -7,9 +7,6 @@ export const EvaluationsRunsActions: ActionGroup[] = [
   },
 ]
 
-export const EvaluationsRunsNewActions: ActionGroup[] = [
-  {
-    title: 'New Eval Run',
-    actions: [],
-  },
-]
+// The page draws its own row (back link and title): see
+// routes/evaluations/runs_.new.tsx.
+export const EvaluationsRunsNewActions: ActionGroup[] = []
