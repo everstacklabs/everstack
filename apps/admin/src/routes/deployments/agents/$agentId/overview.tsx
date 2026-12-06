@@ -32,9 +32,12 @@ function permissionLabel(mode: number | undefined) {
   return 'Ask first'
 }
 
-/** A limit of 0 is not enforced by the runtime, so say that rather than "0". */
-function limitLabel(value: number | undefined) {
-  return value && value > 0 ? value.toLocaleString() : 'Not set'
+/**
+ * 0 means unset. An unset turn or step limit falls back to a default that
+ * depends on how the run starts; an unset tool-call budget is not enforced.
+ */
+function limitLabel(value: number | undefined, unset: string) {
+  return value && value > 0 ? value.toLocaleString() : unset
 }
 
 const SANDBOX_RUNTIME_TOOLS = [
@@ -283,6 +286,8 @@ function OverviewRoute() {
 
   const isPersistent = agent.lifecycleMode === AgentLifecycleMode.PERSISTENT
   const state = agentState(agent)
+  // A disabled persistent agent still has a lifecycle; say both.
+  const lifecycle = !agent.enabled && isPersistent ? agentState({ ...agent, enabled: true }) : null
   const runtimeTools = getPredictedRuntimeTools(agent)
   const runtimeToolGroups = groupToolsByCategory(runtimeTools)
   const configuredTools = agent.tools ?? []
@@ -294,9 +299,10 @@ function OverviewRoute() {
       <SettingsGroup id="agent" title="Agent" hint={agent.description ? <span {...replayMask}>{agent.description}</span> : undefined}>
         <SettingsRow
           label="State"
-          note={isPersistent ? 'Persistent: keeps its sandbox between runs' : 'On demand: starts for each run'}
+          note={isPersistent ? 'Persistent: keeps its sandbox between runs' : 'Starts fresh for each run'}
         >
           <StateWord tone={state.tone} busy={state.busy}>{state.label}</StateWord>
+          {lifecycle && <span className="ml-2 text-brand-main-400">Sandbox {lifecycle.label.toLowerCase()}</span>}
         </SettingsRow>
         <SettingsRow label="Role" note={agent.mode === AgentMode.SUBAGENT ? 'Called by other agents' : undefined}>
           {agent.mode === AgentMode.SUBAGENT ? 'Subagent' : 'Primary'}
@@ -316,9 +322,9 @@ function OverviewRoute() {
       </SettingsGroup>
 
       <SettingsGroup id="limits" title="Limits" hint="How far one run can go.">
-        <SettingsRow label="Max turns">{limitLabel(agent.maxTurns)}</SettingsRow>
-        <SettingsRow label="Tool calls per turn">{limitLabel(agent.maxToolCallsPerTurn)}</SettingsRow>
-        <SettingsRow label="Max steps">{limitLabel(agent.maxSteps)}</SettingsRow>
+        <SettingsRow label="Max turns">{limitLabel(agent.maxTurns, 'Default')}</SettingsRow>
+        <SettingsRow label="Tool calls per turn">{limitLabel(agent.maxToolCallsPerTurn, 'No limit')}</SettingsRow>
+        <SettingsRow label="Max steps">{limitLabel(agent.maxSteps, 'Default')}</SettingsRow>
         <SettingsRow label="Task permission">{permissionLabel(agent.taskPermissionMode)}</SettingsRow>
         <SettingsRow label="Working directory">
           {agent.workingDirectory ? (
