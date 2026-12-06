@@ -53,6 +53,7 @@ const ALLOWED: Allowed[] = [
   { file: 'components/deployments/agents/agent-form.tsx', attribute: 'title', expression: 'c.label', reason: 'colour name from AGENT_COLORS' },
   { file: 'components/deployments/agents/agent-list.tsx', attribute: 'title', expression: 'formatTimestamp(agent.createdAt)', reason: 'creation time' },
   { file: 'components/deployments/agents/sessions-list.tsx', attribute: 'title', expression: 'formatTimestamp(at)', reason: 'creation time' },
+  { file: 'components/deployments/agents/agent-deployments-tab.tsx', attribute: 'title', expression: 'formatTimestamp(dep.createdAt)', reason: 'creation time' },
   { file: 'components/deployments/studio/list/workflows-table.tsx', attribute: 'title', expression: 'formatTimestamp(at)', reason: 'last change time' },
   { file: 'components/deployments/troopers/trooper-form-sheet.tsx', attribute: 'title', expression: 'c.label', reason: 'colour name from a constant palette' },
   { file: 'components/deployments/agents/deployment-detail-sheet.tsx', attribute: 'title', expression: 'label', reason: 'copy button label; callers pass literals' },

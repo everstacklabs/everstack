@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { Brain, Plus, Trash2, Eye, EyeOff, ChevronDown, Check, X, Pencil, LayoutList, Network } from 'lucide-react'
+import { SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Plus, Trash2, Eye, EyeOff, ChevronDown, Check, X, Pencil, LayoutList, Network } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import {
@@ -98,10 +100,7 @@ export function AgentMemoryTab({ agentId, memoryEnabled }: AgentMemoryTabProps) 
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-zinc-400">
-                <Brain className="w-5 h-5 animate-pulse mr-2" />
-                Loading memories...
-            </div>
+            <SkelRows count={5} label="Loading memories" lead="dot" lines={2} meta flush className="es-rule-b" />
         )
     }
 
@@ -267,24 +266,11 @@ function sortByAccess(memories: AgentMemoryEntry[]): AgentMemoryEntry[] {
 
 function EmptyState({ memoryEnabled }: { memoryEnabled?: boolean }) {
     return (
-        <div className="flex-1 flex flex-col items-center justify-center py-12">
-            <div className="relative mb-6">
-                <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                    <Brain className="size-8 text-brand-secondary-400" />
-                </div>
-            </div>
-            <h3 className="text-base font-medium text-white mb-2 light:text-brand-main-50">No memories yet</h3>
-            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed light:text-black/50">
-                Memories are automatically extracted from agent conversations.
-                {memoryEnabled === false && (
-                    <> Auto-extract is currently disabled — enable it in the agent's Memory config.</>
-                )}
-                {memoryEnabled === true && (
-                    <> Run a session to start building your agent's memory.</>
-                )}
-            </p>
-        </div>
+        <ListEmpty icon="lucide:brain" title="No memories yet">
+            Memories are extracted from this agent's conversations.
+            {memoryEnabled === false && <> Auto-extract is off; turn it on in the agent's Memory settings.</>}
+            {memoryEnabled === true && <> Run a session to start building them.</>}
+        </ListEmpty>
     )
 }
 
