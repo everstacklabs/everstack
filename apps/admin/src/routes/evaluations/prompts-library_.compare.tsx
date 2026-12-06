@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
 import { Loader } from '@everstack/ui/components'
-import { GitCompare } from 'lucide-react'
+import { ArrowLeftRight, GitCompare } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -11,6 +11,8 @@ import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { usePrompts, usePromptVersions } from '@/hooks/evaluations/use-prompts'
 import { versionConfig, type PromptVersion } from '@/server/prompts'
 import { diffWords, type DiffOp } from '@/lib/diff'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 
 const {
     Card,
@@ -71,10 +73,34 @@ function PromptCompareContent() {
     const left = pickVersion(leftVersions, search.lv)
     const right = pickVersion(rightVersions, search.rv)
 
+    const both = Boolean(search.lp && search.rp)
+
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
+            {/* One row: back to Prompts, and swapping sides once both are picked. */}
+            <PageToolbar>
+                <div className="min-w-0 flex-1 basis-0">
+                    <DetailHeading backTo="/evaluations/prompts-library" backLabel="Prompts" title="Compare" />
+                </div>
+                {both && (
+                    <button
+                        type="button"
+                        className={QUIET_BUTTON}
+                        aria-label="Swap sides"
+                        onClick={() =>
+                            navigate({
+                                search: (p) => ({ ...p, lp: p.rp, lv: p.rv, rp: p.lp, rv: p.lv }),
+                                replace: true,
+                            })
+                        }
+                    >
+                        <ArrowLeftRight aria-hidden />
+                        <span className="max-md:hidden">Swap sides</span>
+                    </button>
+                )}
+            </PageToolbar>
             {/* Selectors */}
-            <div className="shrink-0 px-4 py-2 border-b border-brand-main-700 grid grid-cols-2 gap-3">
+            <div className="shrink-0 px-4 py-2 border-b border-brand-main-700 grid grid-cols-2 max-md:grid-cols-1 gap-3">
                 <SideSelector
                     label="A"
                     accent="text-brand-secondary-300"
@@ -97,18 +123,18 @@ function PromptCompareContent() {
                 />
             </div>
 
-            {!search.lp || !search.rp ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-white/40 light:text-black/40 gap-2">
-                    <GitCompare className="size-8 opacity-30" />
+            {!both ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-brand-main-300 gap-2">
+                    <GitCompare className="size-8 text-brand-main-400" />
                     <div className="text-sm">Pick a prompt version on each side to compare</div>
-                    <div className="text-xs text-white/30 light:text-black/30">Message-by-message word diff · config diff</div>
+                    <div className="text-xs text-brand-main-400">Message-by-message word diff · config diff</div>
                 </div>
             ) : !leftVersions || !rightVersions ? (
-                <div className="flex-1 flex items-center justify-center text-white/40 light:text-black/40 text-xs">
+                <div className="flex-1 flex items-center justify-center text-brand-main-300 text-xs">
                     <Loader loaderText="Loading versions..." />
                 </div>
             ) : !left || !right ? (
-                <div className="flex-1 flex items-center justify-center text-white/40 light:text-black/40 text-xs">
+                <div className="flex-1 flex items-center justify-center text-brand-main-300 text-xs">
                     One side has no versions yet.
                 </div>
             ) : (
