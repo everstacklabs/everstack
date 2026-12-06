@@ -66,6 +66,7 @@ func newCreateCmd() *cobra.Command {
 		gitBranch         string
 		gitInstallationID int64
 		sshEnabled        bool
+		codingAgent       string
 	)
 
 	cmd := &cobra.Command{
@@ -87,6 +88,9 @@ func newCreateCmd() *cobra.Command {
 			}
 			if templateID != "" {
 				payload["template_id"] = templateID
+			}
+			if codingAgent != "" {
+				payload["coding_agent"] = codingAgent
 			}
 			if image != "" {
 				payload["image"] = image
@@ -150,6 +154,7 @@ func newCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "session ID (auto-generated when omitted)")
 	cmd.Flags().StringVar(&name, "name", "", "friendly sandbox name")
 	cmd.Flags().StringVar(&templateID, "template", "", "sandbox template id/slug")
+	cmd.Flags().StringVar(&codingAgent, "coding-agent", "", "coding agent CLI to start in the first shell (claude, codex, opencode, pi, cursor, kilo, droid, gemini, amp)")
 	cmd.Flags().StringVar(&image, "image", "", "container image")
 	cmd.Flags().Float64Var(&cpuLimit, "cpu", 0, "CPU limit")
 	cmd.Flags().Int64Var(&memoryMB, "memory-mb", 0, "memory in MB")

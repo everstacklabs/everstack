@@ -863,6 +863,10 @@ message CreateSandboxRequest {
   string machine_class = 43;
   // UUID for retrying a create on a reconciled gateway. Omit session_id when set.
   string request_id = 44;
+  // Optional coding agent ID from ListSandboxTemplatesResponse.coding_agents
+  // (for example "claude" or "codex"). The sandbox's first interactive shell
+  // starts that preinstalled CLI. Unknown IDs are rejected.
+  string coding_agent = 45;
 }
 
 // StorageMount configures a FUSE-based external storage mount inside a sandbox.
@@ -1055,6 +1059,27 @@ message ListSandboxTemplatesRequest {}
 
 message ListSandboxTemplatesResponse {
   repeated SandboxTemplate templates = 1;
+  // Coding-agent CLIs preinstalled in every sandbox. Pass an id as
+  // CreateSandboxRequest.coding_agent to start it in the first shell.
+  repeated SandboxCodingAgent coding_agents = 2;
+}
+
+// SandboxCodingAgent is a coding-agent CLI preinstalled in the sandbox image.
+message SandboxCodingAgent {
+  string id = 1;
+  string name = 2;
+  string vendor = 3;
+  string description = 4;
+  // Binary started in the first shell, e.g. "claude".
+  string command = 5;
+  string icon = 6;
+  // How to authenticate inside the sandbox.
+  string login_hint = 7;
+  // Environment variables the CLI reads an API key from.
+  repeated string api_key_env = 8;
+  string docs_url = 9;
+  // Smallest sandbox memory the agent runs comfortably in. Advisory.
+  int64 recommended_memory_mb = 10;
 }
 
 message GetSandboxTemplateRequest {

@@ -57,6 +57,12 @@ type SandboxManager struct {
 	instances          map[string]*Instance // sessionID → Instance
 	instancesBySandbox map[string]*Instance // sandboxID → Instance
 	mu                 sync.RWMutex
+
+	// codingAgentProbes caches the last guest probe per sandbox ID
+	// (codingAgentProbe), so the idle checker's 15s tick does not exec
+	// into the same guest every tick. See coding_agents_idle.go.
+	codingAgentProbes sync.Map
+
 	reaper             *Reaper
 	lastUsedFlushStop  context.CancelFunc // stops the standalone last_used_at flusher
 	lastTouchWrite     sync.Map           // sandboxID -> time.Time of last write-through
@@ -993,6 +999,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		Name:           name,
 		DNSServers:     m.globalConfig.DNSServers,
 		SSHEnabled:     config.SSHEnabled,
+		CodingAgent:    config.CodingAgent,
 		AgentID:        agentID,
 		BrowserSidecar: config.BrowserSidecar,
 		Metered:        meteredCeiling,
@@ -1709,6 +1716,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		GitBranch:         config.GitBranch,
 		GitInstallationID: config.GitInstallationID,
 		SSHEnabled:        config.SSHEnabled,
+		CodingAgent:       config.CodingAgent,
 		BrowserSidecar:    config.BrowserSidecar,
 	}
 
@@ -3573,6 +3581,10 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
 
 	m.TouchActivity(sessionID, "shell_open")
+	// Every open, not only id-less ones: the console mints its own tab id,
+	// so even the very first shell arrives with one. The guest launches
+	// the agent once per sandbox whatever this writes.
+	m.primeCodingAgent(ctx, inst)
 	sess, err := m.openShell(ctx, inst.ID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
@@ -3599,6 +3611,7 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
 	m.TouchActivityBySandboxID(sandboxID, "ssh_shell_open")
+	m.primeCodingAgent(ctx, inst)
 	sess, err := m.openShell(ctx, sandboxID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
