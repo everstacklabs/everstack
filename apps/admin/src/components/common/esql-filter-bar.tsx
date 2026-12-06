@@ -6,7 +6,7 @@ import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import { LOG_FIELDS, LOG_PRESETS, logQuerySource, parseLogEsql } from '@/utils/esql/logs'
 import { EsqlEditor } from './esql-editor'
-import { DialectFilterBar, type EsqlDialect } from './esql-autocomplete'
+import { DialectFilterBar, type DialectFilterBarVariant, type EsqlDialect } from './esql-autocomplete'
 import { useEsqlQueriesStore } from '@/stores/esql-queries-store'
 import type { PickedModel } from '@/utils/model-picker'
 import { filterCompletion, getFilterModel } from '@/server/filter-assistant'
@@ -199,8 +199,8 @@ type UrlFilterBarProps = {
  * field with the `@` field list, value suggestions, operator chips, quick
  * filters and a docs link, with the page owning the query and its parser.
  */
-export function EsqlFilterBar(props: UrlFilterBarProps | { dialect: EsqlDialect; className?: string }) {
-    if (props.dialect) return <DialectFilterBar dialect={props.dialect} className={props.className} />
+export function EsqlFilterBar(props: UrlFilterBarProps | { dialect: EsqlDialect; className?: string; variant?: DialectFilterBarVariant }) {
+    if (props.dialect) return <DialectFilterBar dialect={props.dialect} className={props.className} variant={(props as { variant?: DialectFilterBarVariant }).variant} />
     return <UrlEsqlFilterBar {...(props as UrlFilterBarProps)} />
 }
 

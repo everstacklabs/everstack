@@ -96,7 +96,15 @@ type Item =
 
 const MAX_VALUES = 8
 
-export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect; className?: string }) {
+/**
+ * `row` is a full-width band under a toolbar. `field` is a search box that
+ * sits inside a toolbar row next to other controls; its menus open under
+ * the box instead of the page gutter.
+ */
+export type DialectFilterBarVariant = 'row' | 'field'
+
+export function DialectFilterBar({ dialect, className, variant = 'row' }: { dialect: EsqlDialect; className?: string; variant?: DialectFilterBarVariant }) {
+    const field = variant === 'field'
     const { value, onApply, fields, operators, quickFilters = [], isTermOn, onToggleTerm, docsHref, placeholder, trailing } = dialect
     const [draft, setDraft] = useState(value)
     const [caret, setCaret] = useState(0)
@@ -228,9 +236,14 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
     const activeId = active >= 0 ? `${listId}-opt-${active}` : undefined
 
     return (
-        <div className={cn('relative shrink-0 border-b border-[var(--es-edge)]', className)}>
+        <div className={cn('relative shrink-0', !field && 'border-b border-[var(--es-edge)]', className)}>
             <div
-                className="flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 px-4 py-1 text-sm"
+                className={cn(
+                    'flex min-w-0 items-center gap-1.5 text-sm',
+                    field
+                        ? 'h-9 rounded-md bg-[var(--es-control-bg)] pr-1 pl-2.5 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] transition-shadow focus-within:shadow-[inset_0_0_0_1px_var(--es-focus)]'
+                        : 'min-h-11 flex-wrap px-4 py-1',
+                )}
                 onClick={() => inputRef.current?.focus()}
             >
                 <Search aria-hidden className="mr-1 size-3.5 shrink-0 text-brand-main-450" />
@@ -298,7 +311,10 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
                             } else inputRef.current?.blur()
                         }
                     }}
-                    className="h-9 min-w-[140px] flex-1 bg-transparent px-1 font-mono text-[13px] text-brand-main-50 outline-none placeholder:font-sans placeholder:text-brand-main-450"
+                    className={cn(
+                        'min-w-0 flex-1 bg-transparent px-1 font-mono text-[13px] text-brand-main-50 outline-none placeholder:font-sans placeholder:text-brand-main-450',
+                        field ? 'h-full placeholder:text-brand-main-400' : 'h-9 min-w-[140px]',
+                    )}
                 />
                 {dirty && !error && (
                     <span className="hidden shrink-0 text-xs text-brand-main-450 sm:inline">
@@ -327,7 +343,10 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
 
             {open && (
                 <div
-                    className="absolute top-full left-4 z-30 mt-1.5 w-[min(560px,calc(100%-2rem))] overflow-hidden rounded-lg bg-[var(--es-raised-bg)] shadow-[var(--es-shadow-floating)]"
+                    className={cn(
+                        'absolute top-full z-30 mt-1.5 overflow-hidden rounded-lg bg-[var(--es-raised-bg)] shadow-[var(--es-shadow-floating)]',
+                        field ? 'left-0 w-[min(560px,calc(100vw-2rem))]' : 'left-4 w-[min(560px,calc(100%-2rem))]',
+                    )}
                     onMouseDown={(e) => e.preventDefault()}
                 >
                     <div className="px-2.5 pt-2 pb-1 text-[11.5px] font-medium text-brand-main-450">
@@ -414,7 +433,7 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
             )}
 
             {error && !open && (
-                <div role="alert" className="absolute top-full left-4 z-20 mt-1 rounded border border-danger-border bg-danger-surface px-2.5 py-1.5 text-[12px] text-danger shadow-xl">
+                <div role="alert" className={cn('absolute top-full z-20 mt-1 rounded border border-danger-border bg-danger-surface px-2.5 py-1.5 text-[12px] text-danger shadow-xl', field ? 'left-0' : 'left-4')}>
                     {error}
                 </div>
             )}
