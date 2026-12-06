@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/google/uuid"
 
@@ -19,9 +20,10 @@ type Options struct {
 	MaxBatch int
 	// FlushInterval bounds how long a row waits when traffic is light.
 	FlushInterval time.Duration
-	// MaxPendingRows caps rows buffered for the next flush; beyond it new
-	// blocks are dropped and counted.
-	MaxPendingRows int
+	// MaxPendingRows and MaxPendingBytes cap rendered rows, including the
+	// batch in flight. Blocks that exceed either limit are dropped and counted.
+	MaxPendingRows  int
+	MaxPendingBytes int
 	// QueueSize caps blocks waiting to be rendered.
 	QueueSize int
 	// Workers render blocks (policy check, redaction, caps).
@@ -55,6 +57,7 @@ const (
 	defaultRecorderBatch     = 1000
 	defaultRecorderFlush     = time.Second
 	defaultRecorderPending   = 50000
+	defaultPendingBytes      = 64 << 20
 	defaultRecorderQueue     = 4096
 	maxInputBytes            = 16 << 20
 	defaultRecorderWorkers   = 4
@@ -125,6 +128,7 @@ type Recorder struct {
 	pending      [][]Row
 	pendingRows  int
 	flushingRows int
+	bufferBytes  int // includes the current insert batch
 
 	budgetMu sync.Mutex
 	budgets  map[[2]string]*bucket
@@ -146,6 +150,9 @@ func NewRecorder(w Writer, opts Options) *Recorder {
 	}
 	if opts.MaxPendingRows <= 0 {
 		opts.MaxPendingRows = defaultRecorderPending
+	}
+	if opts.MaxPendingBytes <= 0 {
+		opts.MaxPendingBytes = defaultPendingBytes
 	}
 	if opts.QueueSize <= 0 {
 		opts.QueueSize = defaultRecorderQueue
@@ -299,9 +306,22 @@ func (r *Recorder) allowed(tenantID string) bool {
 	return false
 }
 
+func rowBytes(rows []Row) int {
+	// Account for the rendered row and the copy assembled for each insert.
+	// Count column values per row, even when Go strings share backing bytes.
+	size := len(rows) * 2 * int(unsafe.Sizeof(Row{}))
+	for _, row := range rows {
+		size += len(row.TenantID) + len(row.SandboxID) + len(row.SessionID) + len(row.BlockID) +
+			len(row.Stream) + len(row.Source) + len(row.Command) + len(row.Level) + len(row.Line)
+	}
+	return size
+}
+
 func (r *Recorder) add(rows []Row) {
+	size := rowBytes(rows)
 	r.mu.Lock()
-	if r.pendingRows+r.flushingRows+len(rows) > r.opts.MaxPendingRows {
+	if r.pendingRows+r.flushingRows+len(rows) > r.opts.MaxPendingRows ||
+		size > r.opts.MaxPendingBytes-r.bufferBytes {
 		r.mu.Unlock()
 		r.blocksDropped.Add(1)
 		r.rowsDropped.Add(int64(len(rows)))
@@ -309,6 +329,7 @@ func (r *Recorder) add(rows []Row) {
 	}
 	r.pending = append(r.pending, rows)
 	r.pendingRows += len(rows)
+	r.bufferBytes += size
 	full := r.pendingRows >= r.opts.MaxBatch
 	r.mu.Unlock()
 	if full {
@@ -363,7 +384,12 @@ func (r *Recorder) flushBatch() int {
 
 	r.writeBlocks(blocks, count)
 
+	size := 0
+	for _, block := range blocks {
+		size += rowBytes(block)
+	}
 	r.mu.Lock()
+	r.bufferBytes -= size
 	r.flushingRows = 0
 	r.mu.Unlock()
 	return count
@@ -463,7 +489,7 @@ func (r *Recorder) renderEvent(e Event) []Row {
 		Stream:    StreamSystem,
 		Source:    SourceLifecycle,
 		Level:     level,
-		Line:      truncate(line, r.opts.LineMaxBytes),
+		Line:      strings.Clone(truncate(line, r.opts.LineMaxBytes)),
 		ExpiresAt: r.expiry(e.TenantID, at),
 	}}
 }
@@ -560,7 +586,7 @@ func (r *Recorder) renderOutput(stdout, stderr string) ([]outLine, int) {
 				}
 				return append(out, outLine{StreamSystem, marker}), size + len(marker)
 			}
-			out = append(out, outLine{input.stream, line})
+			out = append(out, outLine{input.stream, strings.Clone(line)})
 			size += len(line)
 		}
 	}

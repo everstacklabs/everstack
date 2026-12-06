@@ -218,3 +218,56 @@ func TestRecorderRechecksPolicyBeforeFlush(t *testing.T) {
 		t.Fatalf("policy changed before insert, got %d checks and %+v", policyChecks, r.Stats())
 	}
 }
+
+type stalledHistoryWriter struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (w stalledHistoryWriter) Insert(ctx context.Context, _ []Row) error {
+	select {
+	case w.started <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-w.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestRecorderByteCapIncludesInFlightBatch(t *testing.T) {
+	writer := stalledHistoryWriter{make(chan struct{}, 4), make(chan struct{})}
+	barrier := make(chan struct{})
+	r := NewRecorder(writer, Options{
+		MaxBatch: 1, MaxPendingRows: 100, MaxPendingBytes: 1300, Workers: 1,
+		Allowed: func(_ context.Context, tenant string) bool {
+			if tenant == "barrier" {
+				close(barrier)
+				return false
+			}
+			return true
+		},
+	})
+	defer r.Close()
+	defer close(writer.release)
+	event := Event{TenantID: "tenant", SandboxID: "sandbox", Message: strings.Repeat("x", 400)}
+	r.RecordEvent(event)
+	select {
+	case <-writer.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first event did not reach the writer")
+	}
+	r.RecordEvent(event)
+	r.RecordEvent(Event{TenantID: "barrier", SandboxID: "sandbox"})
+	select {
+	case <-barrier:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second event did not finish rendering")
+	}
+	if s := r.Stats(); s.BlocksDropped != 1 || s.RowsDropped != 1 {
+		t.Fatalf("recorder stats = %+v, want one block and row dropped while first row is in flight", s)
+	}
+}
