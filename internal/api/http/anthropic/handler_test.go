@@ -138,3 +138,49 @@ func TestBodyCap(t *testing.T) {
 		})
 	}
 }
+
+// A chat reply carrying provider-native content (an upstream's thinking block
+// or the OpenAI Responses output sequence, under the provider_content
+// extension) reaches a Messages client as text and tool_use blocks only,
+// unary and streamed.
+func TestProviderNativeContentNeverReachesMessagesClients(t *testing.T) {
+	const native = `[{"type":"thinking","thinking":"secret plan","signature":"s"},[{"type":"reasoning","encrypted_content":"opaque"}]]`
+	check := func(t *testing.T, body string) {
+		t.Helper()
+		for _, leaked := range []string{"secret plan", "opaque", "provider_content", "openai_responses_output", `"thinking"`} {
+			if strings.Contains(body, leaked) {
+				t.Fatalf("client body carries %s:\n%s", leaked, body)
+			}
+		}
+	}
+	t.Run("unary", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{"id":"c","model":"m","choices":[{"message":{"content":"pong","provider_content":`+native+`},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`)
+		})
+		New(inner).ServeHTTP(w, httptest.NewRequest("POST", "/v1/messages", strings.NewReader(validRequest)))
+		out := decode(t, w.Body.Bytes())
+		content := out["content"].([]any)
+		if w.Code != 200 || len(content) != 1 || content[0].(map[string]any)["type"] != "text" || content[0].(map[string]any)["text"] != "pong" {
+			t.Fatal(w.Body.String())
+		}
+		check(t, w.Body.String())
+	})
+	t.Run("stream", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		inner := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			rw.Header().Set("Content-Type", "text/event-stream")
+			rw.WriteHeader(200)
+			fmt.Fprint(rw, `data: {"choices":[{"index":0,"delta":{"role":"assistant","provider_content":`+native+`}}]}`+"\n\n")
+			fmt.Fprint(rw, `data: {"choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":"stop"}]}`+"\n\n")
+			fmt.Fprint(rw, "data: [DONE]\n\n")
+		})
+		raw := strings.TrimSuffix(validRequest, "}") + `,"stream":true}`
+		New(inner).ServeHTTP(w, httptest.NewRequest("POST", "/v1/messages", strings.NewReader(raw)))
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, `"text_delta"`) || !strings.Contains(body, "pong") {
+			t.Fatal(body)
+		}
+		check(t, body)
+	})
+}

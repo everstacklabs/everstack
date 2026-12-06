@@ -685,20 +685,6 @@ func withOpenAIStreamDefault(ctx context.Context) context.Context {
 	return context.WithValue(ctx, openAIStreamDefaultKey{}, true)
 }
 
-// chatRequestOffersTools reports whether a decoded chat request gives the
-// model tools to call. Anything other than an absent, null or empty `tools`
-// counts, so a malformed value leaves the request's routing as it was.
-func chatRequestOffersTools(body map[string]interface{}) bool {
-	switch tools := body["tools"].(type) {
-	case nil:
-		return false
-	case []interface{}:
-		return len(tools) > 0
-	default:
-		return true
-	}
-}
-
 // openAIStreamDefault reports whether transformChatCompletionRequest should
 // write the OpenAI default (`stream: false`) into the request it forwards.
 func openAIStreamDefault(ctx context.Context) bool {
@@ -935,6 +921,7 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 
 	// Read the body once to learn whether the caller wants a stream.
 	streamWanted := false
+	var responsesNames *httpmw.ResponsesToolNames
 	if (isChat || isResponses) && r2.Body != nil {
 		if b, err := io.ReadAll(r2.Body); err == nil {
 			_ = r2.Body.Close()
@@ -943,20 +930,27 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 				if s, ok := m["stream"].(bool); ok && s {
 					streamWanted = true
 				}
+				if isResponses {
+					// One mapping for both directions: the request
+					// transform offers the tools through it and the
+					// response conversion maps the calls back.
+					responsesNames = httpmw.BuildResponsesToolNames(m["tools"])
+					r2 = r2.WithContext(httpmw.WithResponsesToolNames(r2.Context(), responsesNames))
+				}
 				// OpenAI defines an absent (or null) `stream` as false. The
 				// native handler instead falls back to the instance's
 				// streaming default, which turns this buffered request into a
 				// streamed upstream call that is then re-aggregated frame by
 				// frame. Pin the OpenAI meaning so the upstream call is unary.
 				//
-				// Not for a request that offers tools. The handler's unary
-				// branch runs the server-side tool loop on any tool call the
-				// model makes, including calls to tools the client declared
-				// and means to run itself; routing those requests there would
-				// change what they get back and how many upstream calls they
-				// cost. They keep the instance default until that loop only
-				// claims tools the gateway owns.
-				if v, present := m["stream"]; isChat && (!present || v == nil) && !chatRequestOffersTools(m) {
+				// That holds for a request that offers tools too. The unary
+				// branch is where the server-side tool loop lives, and the
+				// loop claims a tool call only when every call in the reply
+				// is an enabled function of the request's tenant (see
+				// toolloop.CanExecuteToolLoop). Calls to tools the client
+				// declared and runs itself come back as the provider produced
+				// them, after one upstream call.
+				if v, present := m["stream"]; isChat && (!present || v == nil) {
 					r2 = r2.WithContext(withOpenAIStreamDefault(r2.Context()))
 				}
 			}
@@ -979,7 +973,7 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 			// Same path for the Responses API, in its own event format
 			// (the chat chunk format cannot carry a response object).
 			r2.Header.Set("X-SSE-Format", httpmw.SSEFormatOpenAIResponses)
-			sniff.convert = protoResponseStreamToOpenAI
+			sniff.convert = func(body []byte) ([]byte, bool) { return protoResponseStreamToOpenAI(body, responsesNames) }
 			sniff.convertErr = protoResponseStreamErrorToOpenAI
 		}
 		next.ServeHTTP(sniff, r2)
@@ -1010,7 +1004,7 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 				body, status = conv, mapped
 			}
 		case isResponses:
-			if conv, ok := protoResponseStreamToOpenAI(body); ok {
+			if conv, ok := protoResponseStreamToOpenAI(body, responsesNames); ok {
 				body = conv
 			} else if conv, mapped, ok := protoResponseStreamErrorToOpenAI(body, status); ok {
 				body, status = conv, mapped
@@ -1056,6 +1050,7 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 		Message struct {
 			ToolCalls []map[string]interface{} `json:"tool_calls"`
 			Content   []struct {
+				Type              string `json:"type"`
 				Text              string `json:"text"`
 				ProviderJSON      string `json:"provider_json"`
 				ProviderJSONCamel string `json:"providerJson"`
@@ -1128,7 +1123,12 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 				texts[i] = &strings.Builder{}
 			}
 			for _, part := range c.Message.Content {
-				texts[i].WriteString(part.Text)
+				// Only a text part is the message's text. Any other part
+				// (a provider-native thinking block, even one with readable
+				// text) goes out under provider_content only.
+				if chatTextPartType(part.Type) {
+					texts[i].WriteString(part.Text)
+				}
 				raw := part.ProviderJSON
 				if raw == "" {
 					raw = part.ProviderJSONCamel
@@ -1203,6 +1203,16 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return b, true
+}
+
+// chatTextPartType reports whether a proto content part type is text, the
+// only content an OpenAI chat client is given. An untyped part is text.
+func chatTextPartType(typ string) bool {
+	switch typ {
+	case "", "text", "output_text":
+		return true
+	}
+	return false
 }
 
 func decodeProviderJSON(raw string) (interface{}, bool) {
@@ -1502,7 +1512,9 @@ func transformChatCompletionRequestChecked(r *http.Request) (*http.Request, stri
 //     system message): its proto enum name;
 //   - content as a string: one text part;
 //   - input_text and output_text parts: text parts;
-//   - a function tool with its name on the tool itself: the nested form.
+//   - a function tool with its name on the tool itself: the nested form;
+//   - tool_choice as a string ("auto", "none", "required") or as an OpenAI
+//     object naming a function: the proto ToolChoice message.
 //
 // Anything already in proto shape, and every other input item, is left as
 // it is. instructions is a plain string field and needs nothing.
@@ -1524,7 +1536,14 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 	if err := json.Unmarshal(bodyBytes, &reqData); err != nil {
 		return restore(bodyBytes)
 	}
-	modified := normalizeToolChoice(reqData)
+	modified := false
+	// On the OpenAI-compatible surface, namespace and custom tools and the
+	// items that replay their calls become the functions the model is
+	// offered (see httpmw.ResponsesToolNames). This runs first, so what it
+	// produces is normalized below like any other function tool or item.
+	if httpmw.ResponsesToolNamesFrom(r.Context()).RewriteRequest(reqData) {
+		modified = true
+	}
 	switch input := reqData["input"].(type) {
 	case string:
 		reqData["input"] = []interface{}{map[string]interface{}{
@@ -1546,6 +1565,9 @@ func transformResponsesRequest(r *http.Request) *http.Request {
 				modified = true
 			}
 		}
+	}
+	if normalizeResponsesToolChoice(reqData) {
+		modified = true
 	}
 	if !modified {
 		return restore(bodyBytes)
@@ -1603,6 +1625,61 @@ func normalizeResponsesTool(tool map[string]interface{}) bool {
 	return true
 }
 
+// normalizeResponsesToolChoice rewrites, in place, the OpenAI forms of
+// tool_choice into the proto ToolChoice message and reports whether it
+// changed anything. The proto field is a message, so the string an OpenAI
+// client sends ("auto") cannot be decoded as it is.
+//
+//   - "auto", "none", "required" (any string): {"mode": ...};
+//   - {"type":"function","name":"f"} (Responses) and
+//     {"type":"function","function":{"name":"f"}} (Chat Completions):
+//     {"specific_tool":{"type":"function","function":{"name":"f"}}};
+//   - {"type":"allowed_tools","mode":"auto"|"required","tools":[...]}:
+//     {"mode": ...}. The restriction to the listed tools is not applied.
+//
+// An object without a string "type" is taken to be the proto message already
+// ({"mode":...}, {"specific_tool":...}) and is left alone. So is an object
+// naming a tool the gateway does not run ({"type":"web_search"}, "mcp",
+// "custom", ...): its fields are unknown to the proto and discarded on
+// decode, which leaves the choice unset, as it did before this function
+// existed. The tool it names is not offered to the model either.
+func normalizeResponsesToolChoice(reqData map[string]interface{}) bool {
+	switch choice := reqData["tool_choice"].(type) {
+	case string:
+		reqData["tool_choice"] = map[string]interface{}{"mode": choice}
+		return true
+	case map[string]interface{}:
+		typ, ok := choice["type"].(string)
+		if !ok {
+			return false
+		}
+		switch typ {
+		case "function":
+			name, _ := choice["name"].(string)
+			if fn, nested := choice["function"].(map[string]interface{}); nested {
+				if nestedName, _ := fn["name"].(string); nestedName != "" {
+					name = nestedName
+				}
+			}
+			reqData["tool_choice"] = map[string]interface{}{
+				"specific_tool": map[string]interface{}{
+					"type":     "function",
+					"function": map[string]interface{}{"name": name},
+				},
+			}
+			return true
+		case "allowed_tools":
+			mode, _ := choice["mode"].(string)
+			if mode == "" {
+				mode = "auto"
+			}
+			reqData["tool_choice"] = map[string]interface{}{"mode": mode}
+			return true
+		}
+	}
+	return false
+}
+
 // normalizeResponsesInputItem rewrites one OpenAI input message in place
 // into the proto shape and reports whether it changed anything.
 func normalizeResponsesInputItem(item map[string]interface{}) bool {
@@ -1610,6 +1687,9 @@ func normalizeResponsesInputItem(item map[string]interface{}) bool {
 	role, hasRole := item["role"].(string)
 	if !hasType && !hasRole {
 		return false
+	}
+	if hasType && (typ == "function_call_output" || typ == "custom_tool_call_output") {
+		return normalizeResponsesToolOutput(item)
 	}
 	if hasType && typ != "message" {
 		return false
@@ -1648,6 +1728,49 @@ func normalizeResponsesInputItem(item map[string]interface{}) bool {
 		}
 	}
 	return changed
+}
+
+// normalizeResponsesToolOutput rewrites a tool output item whose output is
+// an array of content parts into the string the proto field holds, and
+// reports whether it changed anything. The Responses API and the Codex CLI
+// (FunctionCallOutputPayload) send output either as a string or as an array
+// of input_text, input_image and input_file parts; the chat-backed loop hands
+// a tool result to the model as text, so the text parts are joined with a
+// newline. A part that is not text cannot be carried there: it becomes a
+// short marker naming its type, so the model knows something was left out,
+// and only the count and types are logged, never the content.
+func normalizeResponsesToolOutput(item map[string]interface{}) bool {
+	parts, ok := item["output"].([]interface{})
+	if !ok {
+		return false
+	}
+	texts := make([]string, 0, len(parts))
+	omitted := map[string]int{}
+	for _, raw := range parts {
+		part, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		typ, _ := part["type"].(string)
+		switch typ {
+		case "input_text", "output_text", "text":
+			if text, ok := part["text"].(string); ok {
+				texts = append(texts, text)
+			}
+		default:
+			if typ == "" {
+				typ = "unknown"
+			}
+			omitted[typ]++
+			texts = append(texts, "["+typ+" omitted: the gateway passes tool output to the model as text]")
+		}
+	}
+	if len(omitted) > 0 {
+		logger.WithFields("item_type", item["type"], "omitted_parts", omitted).
+			Info("responses: tool output parts that are not text were replaced by a marker")
+	}
+	item["output"] = strings.Join(texts, "\n")
+	return true
 }
 
 func mapRoleToProtoEnum(role string) string {

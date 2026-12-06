@@ -24,11 +24,16 @@ type responsesStreamState struct {
 	created  bool
 	terminal bool
 	items    []*responsesItemState
+	// names maps the request's flattened and wrapped tools back to what the
+	// client declared (see ResponsesToolNames); nil leaves items as they are.
+	names *ResponsesToolNames
 }
 
 type responsesItemState struct {
 	added bool
 	done  bool
+	// itemType is the item's type as the client was first shown it.
+	itemType string
 	// sent is the text (message content parts) or arguments (function
 	// calls) already delivered as deltas, per content index.
 	sent     map[int]string
@@ -79,6 +84,7 @@ func (st *responsesStreamState) events(line string) []responsesEvent {
 	}
 
 	resp := ProtoResponseToOpenAI(obj)
+	st.names.MapResponse(resp)
 	status, _ := resp["status"].(string)
 	terminal := status != "" && status != "in_progress" && status != "queued"
 
@@ -129,6 +135,7 @@ func (st *responsesStreamState) itemEvents(out []responsesEvent, idx int, item m
 
 	if !is.added {
 		is.added = true
+		is.itemType = itemType
 		opening := cloneMap(item)
 		opening["status"] = "in_progress"
 		switch itemType {
@@ -136,6 +143,10 @@ func (st *responsesStreamState) itemEvents(out []responsesEvent, idx int, item m
 			opening["content"] = []interface{}{}
 		case "function_call":
 			opening["arguments"] = ""
+		case "custom_tool_call":
+			// Required by clients that parse it (Codex); the text comes
+			// whole with the done events.
+			opening["input"] = ""
 		}
 		out = st.emit(out, "response.output_item.added", map[string]interface{}{
 			"output_index": idx,
@@ -225,6 +236,13 @@ func (st *responsesStreamState) itemEvents(out []responsesEvent, idx int, item m
 			"name":         name,
 			"arguments":    args,
 		})
+	case "custom_tool_call":
+		input, _ := item["input"].(string)
+		out = st.emit(out, "response.custom_tool_call_input.done", map[string]interface{}{
+			"item_id":      itemID,
+			"output_index": idx,
+			"input":        input,
+		})
 	}
 	return st.emit(out, "response.output_item.done", map[string]interface{}{
 		"output_index": idx,
@@ -262,7 +280,10 @@ func (st *responsesStreamState) deltaEvents(out []responsesEvent, d map[string]i
 			"logprobs":      []interface{}{},
 		})
 	}
-	if args, _ := d["arguments_delta"].(string); args != "" {
+	// A custom tool call's arguments are the wrapper object the model was
+	// asked for, not the client's input: its text goes out whole when the
+	// call is done.
+	if args, _ := d["arguments_delta"].(string); args != "" && is.itemType != "custom_tool_call" {
 		is.sent[0] += args
 		out = st.emit(out, "response.function_call_arguments.delta", map[string]interface{}{
 			"item_id":      itemID,
@@ -364,6 +385,14 @@ func protoOutputItemToOpenAI(item map[string]interface{}) map[string]interface{}
 	out := cloneMap(item)
 	if r, ok := item["role"]; ok {
 		out["role"] = roleName(r)
+	}
+	if t, _ := item["type"].(string); t == "function_call" {
+		// The REST gateway omits empty fields, so a call with no arguments
+		// arrives without the key. OpenAI always sends it, and clients
+		// require it; the chat path restores it the same way.
+		if _, ok := out["arguments"].(string); !ok {
+			out["arguments"] = ""
+		}
 	}
 	if t, _ := item["type"].(string); t == "message" {
 		if _, ok := out["role"]; !ok {

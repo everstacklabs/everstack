@@ -9,14 +9,19 @@ import (
 
 // A Responses request may carry a tool with no function block (the flat
 // OpenAI Responses tool shape decodes that way). Converting it must not panic.
+// CreateResponse refuses such a tool first (validateResponseTools), so the
+// conversion offers the model nothing for it.
 func TestConvertProtoToResponseRequestToolWithoutFunction(t *testing.T) {
 	t.Parallel()
 	req := convertProtoToResponseRequest(&gatewaypb.CreateResponseRequest{
 		Model: "gpt-5.5",
 		Tools: []*gatewaypb.Tool{{Type: "function"}},
 	})
-	if len(req.Tools) != 1 || req.Tools[0].Type != "function" || req.Tools[0].Function.Name != "" {
-		t.Fatalf("tools = %+v", req.Tools)
+	if len(req.Tools) != 0 {
+		t.Fatalf("tools = %+v, want none offered", req.Tools)
+	}
+	if err := validateResponseTools(&gatewaypb.CreateResponseRequest{Tools: []*gatewaypb.Tool{{Type: "function"}}}); err == nil {
+		t.Fatal("a nameless function tool was not refused")
 	}
 }
 

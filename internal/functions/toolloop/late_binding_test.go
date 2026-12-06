@@ -65,11 +65,11 @@ func (l *lateBindingLookup) GetFunctionByID(context.Context, string, string) (*f
 	return l.fn, nil
 }
 
-func (l *lateBindingLookup) GetFunctionByName(context.Context, string, string, bool) (*functionsquery.FunctionReadModel, error) {
+func (l *lateBindingLookup) GetFunctionByName(context.Context, string, string) (*functionsquery.FunctionReadModel, error) {
 	return l.fn, nil
 }
 
-func (*lateBindingLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]string, error) {
+func (*lateBindingLookup) ListEnabledFunctionNames(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 

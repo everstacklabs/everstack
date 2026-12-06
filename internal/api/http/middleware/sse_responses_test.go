@@ -163,3 +163,60 @@ func TestResponsesStreamStateDeltaFrames(t *testing.T) {
 		t.Fatalf("deltas: text %q args %q", text, args)
 	}
 }
+
+// A function call whose arguments are the empty string reaches this layer
+// without an "arguments" key: the REST gateway omits empty fields. OpenAI
+// clients require the key on a function_call item (the Codex CLI fails to
+// decode the item without it), so it is restored, in the final response
+// object and in every streamed event that carries the item.
+func TestResponsesFunctionCallKeepsEmptyArguments(t *testing.T) {
+	const frame = `{"id":"r","object":"response","status":"completed","output":[{"id":"fc","type":"function_call","status":"completed","call_id":"c","name":"f"}]}`
+	var obj map[string]interface{}
+	if err := json.Unmarshal([]byte(frame), &obj); err != nil {
+		t.Fatal(err)
+	}
+	final := ProtoResponseToOpenAI(obj)
+	item := final["output"].([]interface{})[0].(map[string]interface{})
+	if args, ok := item["arguments"]; !ok || args != "" {
+		t.Fatalf("final function_call item = %v, want arguments \"\"", item)
+	}
+	if item["call_id"] != "c" || item["name"] != "f" || item["type"] != "function_call" {
+		t.Fatalf("final function_call item = %v", item)
+	}
+
+	st := &responsesStreamState{}
+	evs := st.events(`{"result":` + frame + `}`)
+	want := []string{"response.created", "response.in_progress", "response.output_item.added",
+		"response.function_call_arguments.done", "response.output_item.done", "response.completed"}
+	if got := eventNames(evs); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("events:\n got %v\nwant %v", got, want)
+	}
+	for _, e := range evs {
+		var m map[string]interface{}
+		if err := json.Unmarshal(e.data, &m); err != nil {
+			t.Fatalf("%s not JSON: %s", e.name, e.data)
+		}
+		switch e.name {
+		case "response.output_item.added", "response.output_item.done":
+			it := m["item"].(map[string]interface{})
+			if args, ok := it["arguments"]; !ok || args != "" {
+				t.Fatalf("%s item = %v, want arguments \"\"", e.name, it)
+			}
+		case "response.function_call_arguments.done":
+			if args, ok := m["arguments"]; !ok || args != "" {
+				t.Fatalf("%s = %v, want arguments \"\"", e.name, m)
+			}
+		case "response.completed":
+			it := m["response"].(map[string]interface{})["output"].([]interface{})[0].(map[string]interface{})
+			if args, ok := it["arguments"]; !ok || args != "" {
+				t.Fatalf("%s item = %v, want arguments \"\"", e.name, it)
+			}
+		}
+	}
+
+	// A message item gains no arguments key.
+	msg := protoOutputItemToOpenAI(map[string]interface{}{"id": "m", "type": "message", "content": []interface{}{}})
+	if _, ok := msg["arguments"]; ok {
+		t.Fatalf("message item = %v, want no arguments", msg)
+	}
+}

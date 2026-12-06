@@ -3,6 +3,7 @@ package toolloop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -22,8 +23,6 @@ type Handler struct {
 	maxIterations   int
 	parallelExecute bool
 }
-
-func SetSingleTenant(single bool) { functioninvoker.SetSingleTenant(single) }
 
 // Config holds handler configuration.
 type Config struct {
@@ -81,6 +80,10 @@ type ExecutionContext struct {
 	CorrelationID string
 	TraceID       string
 }
+
+// errInvalidToolArguments is returned for a call whose arguments do not parse.
+// It deliberately says nothing about them.
+var errInvalidToolArguments = errors.New("tool call arguments are not valid JSON")
 
 // ExecuteToolCalls executes the given tool calls and returns tool result messages.
 func (h *Handler) ExecuteToolCalls(ctx context.Context, execCtx *ExecutionContext, toolCalls []ToolCallMessage) ([]ToolResultMessage, error) {
@@ -150,7 +153,7 @@ func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext
 		return ToolResultMessage{
 			Role:       "tool",
 			ToolCallID: toolCall.ID,
-			Content:    fmt.Sprintf(`{"error": "%s"}`, err),
+			Content:    toolErrorContent(err),
 		}
 	}
 
@@ -175,12 +178,16 @@ func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext
 		return errorResult(fmt.Sprintf("function '%s' not found or not enabled", toolCall.Function.Name)), err
 	}
 	if errors.Is(err, functioninvoker.ErrInvalidArguments) {
+		// Neither the arguments nor the parse error are logged: the error
+		// quotes the start of the arguments, which are the caller's data.
 		logger.WithFields(
 			"function_name", toolCall.Function.Name,
-			"error", err.Error(),
+			"arguments_bytes", len(toolCall.Function.Arguments),
 			"correlation_id", execCtx.CorrelationID,
 		).Warn("failed to parse tool call arguments")
-		return errorResult(fmt.Sprintf("invalid arguments: %v", err)), err
+		// The model is told what was wrong with its arguments; the caller,
+		// which logs the error it gets, is not handed them.
+		return errorResult(fmt.Sprintf("invalid arguments: %v", err)), errInvalidToolArguments
 	}
 	if err != nil {
 		logger.WithFields(
@@ -219,4 +226,16 @@ func HasToolCalls(finishReason string, toolCalls []ToolCallMessage) bool {
 // GenerateToolCallID generates a unique tool call ID.
 func GenerateToolCallID() string {
 	return "call_" + uuid.New().String()[:8]
+}
+
+// toolErrorContent is the tool result the model is given for a call that
+// failed: {"error": message} as JSON, whatever the message contains. It used
+// to be formatted by hand, so a message with a quote, a backslash or a
+// newline gave the model invalid JSON.
+func toolErrorContent(message string) string {
+	out, err := json.Marshal(map[string]string{"error": message})
+	if err != nil {
+		return `{"error":"tool call failed"}`
+	}
+	return string(out)
 }

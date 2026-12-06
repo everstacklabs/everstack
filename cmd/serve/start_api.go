@@ -100,7 +100,6 @@ import (
 	internalevents "github.com/everstacklabs/everstack/internal/events"
 	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/sandboxenv"
-	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/interop"

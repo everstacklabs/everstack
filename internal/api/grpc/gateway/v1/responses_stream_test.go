@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,6 +183,12 @@ type streamHarness struct {
 	// inflight counts running handlers: Wait returns once every request
 	// has finished, metering included.
 	inflight *sync.WaitGroup
+	// srv is the gateway server behind the handler, for tests that give it
+	// a tool loop.
+	srv *Server
+	// tenant, when set, is the authenticated tenant every request arrives
+	// with, as the auth middleware would have put it on the context.
+	tenant atomic.Pointer[string]
 }
 
 func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
@@ -206,9 +213,13 @@ func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
 	// disconnected.
 	inflight := &sync.WaitGroup{}
 	t.Cleanup(inflight.Wait)
+	h := &streamHarness{sink: sink, mon: mon, inflight: inflight, srv: s}
 	mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inflight.Add(1)
 		defer inflight.Done()
+		if tenant := h.tenant.Load(); tenant != nil {
+			r = r.WithContext(contextkeys.WithTenantID(r.Context(), *tenant))
+		}
 		handler.ServeHTTP(w, r)
 	}))
 	backend := httptest.NewUnstartedServer(mux)
@@ -233,7 +244,8 @@ func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
 		return "proto"
 	}))
 	t.Cleanup(front.Close)
-	return &streamHarness{url: front.URL, sink: sink, mon: mon, backend: backend, inflight: inflight}
+	h.url, h.backend = front.URL, backend
+	return h
 }
 
 func responsesBody(stream bool) string {

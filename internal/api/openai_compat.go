@@ -356,7 +356,7 @@ func (s *sseSniffWriter) finishBuffered() {
 // each a snapshot of the response) to the final snapshot, as an OpenAI
 // Responses API response object. Returns ok=false when the stream holds no
 // response, or ends in an error frame, so the error conversion handles it.
-func protoResponseStreamToOpenAI(body []byte) ([]byte, bool) {
+func protoResponseStreamToOpenAI(body []byte, names *httpmw.ResponsesToolNames) ([]byte, bool) {
 	var last map[string]interface{}
 	for _, line := range bytes.Split(body, []byte("\n")) {
 		line = bytes.TrimSpace(line)
@@ -383,7 +383,9 @@ func protoResponseStreamToOpenAI(body []byte) ([]byte, bool) {
 	if last == nil {
 		return nil, false
 	}
-	out, err := json.Marshal(httpmw.ProtoResponseToOpenAI(last))
+	resp := httpmw.ProtoResponseToOpenAI(last)
+	names.MapResponse(resp)
+	out, err := json.Marshal(resp)
 	if err != nil {
 		return nil, false
 	}
