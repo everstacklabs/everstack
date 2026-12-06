@@ -45,8 +45,12 @@ import (
 // lines already logged, is the program exiting: the restored screen counts
 // as history and logging resumes. A sweep right after an erase-display or a
 // scroll of the whole region (tmux catching up with fast output) never
-// enters app mode, and a line feed that scrolls the whole screen always
-// leaves it, so a missed exit cannot keep suppressing real output for long.
+// enters app mode, and a few line feeds in a row that scroll the whole
+// screen leave it, so a missed exit cannot keep suppressing real output
+// for long (less and vim scrolling by a line move the cursor up between
+// line feeds, so they stay in app mode). The screen a sweep replaced counts
+// as known when deciding, also as substrings, so a resize redrawing the
+// same lines moved or re-wrapped does not look like a program starting.
 // Telling the gateway about the alternate screen from the guest (tmux's
 // alternate_on) would be exact, but needs a protocol change, and guests
 // already deployed (self-hosted ones don't auto-upgrade) would not send it.
@@ -63,16 +67,17 @@ import (
 // The guest is untrusted: it can send any bytes. Every numeric parameter is
 // clamped, rows are capped at maxShellLineRunes, the grid at maxShellRows,
 // and an escape sequence still unterminated after maxShellPending bytes is
-// dropped, so no input can panic, grow memory without bound, or spin. The
-// screen snapshots app mode keeps are copies of that bounded grid.
+// dropped, so no input can panic, grow memory without bound, or spin. A
+// sweep saves a row only when it first changes it, so a cursor-home costs
+// nothing, and the rewrap search in knownRows is capped (maxWrapSearch).
 //
 // Not modelled: wide (CJK) cells, origin mode, tab stops other than every 8
 // columns, and the screen width (a line tmux wraps is one row here). Known
 // gaps of the full-screen rules: a program that clears the screen itself
 // before tmux redraws (top) is logged once as drawn and then per row as it
-// changes; reattaching while a program runs, or a program killed without
-// restoring the screen, leaves the rules guessing until the next pane
-// redraw or full-screen scroll.
+// changes. A program killed without restoring the screen keeps app mode on
+// until line output scrolls the screen (appExitScrolls), and the lines
+// before that are lost.
 type shellLines struct {
 	rows    [][]rune
 	dirty   []bool
@@ -106,19 +111,24 @@ type shellLines struct {
 	// cursor-home of a `clear` does not start a sweep.
 	clearing bool
 	// sweep tracks a possible full-pane redraw: cursor home, then each
-	// row in order down to the last. sweepFresh records that the cursor
-	// sat at the start of a blank row (a program just started), and
-	// sweepPre the screen before it, kept only outside app mode.
+	// row in order down to the last. sweepFrom is where the cursor was
+	// before it. sweepPre holds what the rows the sweep changed held
+	// before, trimmed, saved as each is first changed (outside app mode),
+	// so a cursor-home costs nothing.
 	sweep        bool
 	sweepChanged bool
-	sweepFresh   bool
 	sweepAt      int
-	sweepPre     [][]rune
+	sweepFromRow int
+	sweepFromCol int
+	sweepPre     map[int]string
 
 	// app is set while a full-screen program owns the screen (see the
-	// type comment); main is the shell screen it replaced.
+	// type comment); main is the shell screen it replaced, trimmed rows.
 	app  bool
-	main [][]rune
+	main []string
+	// appScrolls counts line feeds in a row that scrolled the whole screen
+	// in app mode, with no cursor movement between (see lineFeed).
+	appScrolls int
 }
 
 const (
@@ -136,6 +146,14 @@ const (
 	// sweepSlack is how many rows short of the bottom a pane redraw may
 	// end and still count as one (see sweepStep).
 	sweepSlack = 3
+	// minWrapMatch and maxWrapSearch bound the re-wrapped line match in
+	// knownRows: short rows ("~", "1") match only whole, and the search
+	// stays cheap whatever the guest sends.
+	minWrapMatch  = 8
+	maxWrapSearch = 4 << 20
+	// appExitScrolls is how many whole-screen line-feed scrolls in a row
+	// end app mode (see lineFeed).
+	appExitScrolls = 3
 )
 
 func newShellLines() *shellLines {
@@ -289,15 +307,12 @@ func (s *shellLines) Flush() []string {
 // logged. A live row is logged only if it ended up different from what was
 // logged for it.
 func (s *shellLines) emitRow(r int) {
-	if r < 0 || r >= len(s.rows) || !s.dirty[r] {
+	if r < 0 || r >= len(s.rows) || !s.dirty[r] || s.app {
 		return
 	}
 	s.dirty[r] = false
 	wasLive := s.live[r]
 	s.live[r] = false
-	if s.app {
-		return
-	}
 	l := trimRow(s.rows[r])
 	if l == "" {
 		s.logged[r] = ""
@@ -333,6 +348,8 @@ func (s *shellLines) put(r rune) {
 		s.clearing = false
 		return
 	}
+	s.saveRow()
+	row = s.rows[s.row]
 	for len(row) < s.col {
 		row = append(row, ' ')
 	}
@@ -371,13 +388,29 @@ func (s *shellLines) startSweep() {
 	s.sweep = true
 	s.sweepChanged = false
 	s.sweepAt = 0
-	s.sweepFresh = s.col == 0 && trimRow(s.rows[s.row]) == ""
-	if !s.app {
-		s.sweepPre = make([][]rune, len(s.rows))
-		for r, row := range s.rows {
-			s.sweepPre[r] = append([]rune(nil), row...)
-		}
+	s.sweepFromRow, s.sweepFromCol = s.row, s.col
+}
+
+// saveRow records the cursor row's text before a sweep first changes it.
+// Every write that changes a row calls it first.
+func (s *shellLines) saveRow() {
+	if !s.sweep || s.app {
+		return
 	}
+	if s.sweepPre == nil {
+		s.sweepPre = make(map[int]string)
+	}
+	if _, ok := s.sweepPre[s.row]; !ok {
+		s.sweepPre[s.row] = trimRow(s.rows[s.row])
+	}
+}
+
+// preRow is row r's text from before the current sweep.
+func (s *shellLines) preRow(r int) string {
+	if l, ok := s.sweepPre[r]; ok {
+		return l
+	}
+	return trimRow(s.rows[r])
 }
 
 // sweepStep follows the cursor from row s.row to r during a sweep. A pane
@@ -415,21 +448,27 @@ func (s *shellLines) endSweep() {
 // as main. In app mode, a redraw back to main, or to a screen mostly of
 // lines main or the log already hold, is the program exiting.
 func (s *shellLines) completeSweep() {
-	pre := s.sweepPre
-	s.endSweep()
 	if !s.sweepChanged {
+		s.endSweep()
 		return
 	}
 	n := min(s.sweepAt, len(s.rows)-1)
 	if !s.app {
-		if !s.sweepFresh {
-			return
+		fresh := s.sweepFromCol == 0 && s.preRow(s.sweepFromRow) == ""
+		var pre []string
+		if fresh {
+			pre = make([]string, len(s.rows))
+			for r := range s.rows {
+				pre[r] = s.preRow(r)
+			}
 		}
-		if !hasText(pre) {
-			return // nothing was replaced: an attach or a cleared screen
+		s.endSweep()
+		if !fresh || !hasText(pre) {
+			return // not after a line ended, or nothing replaced (attach, clear)
 		}
-		known, total := s.knownRows(n, nil)
-		if total == 0 || 2*known < total {
+		// The screen it replaced counts as known, also re-wrapped: a resize
+		// redraws the same lines, moved or split differently.
+		if known, total := s.knownRows(n, pre); total == 0 || 2*known < total {
 			s.app = true
 			s.main = pre
 			for r := range s.rows {
@@ -439,52 +478,58 @@ func (s *shellLines) completeSweep() {
 		}
 		return
 	}
+	s.endSweep()
 	if s.main != nil && sameRows(s.main, s.rows, n) {
 		s.leaveApp()
 		return
 	}
-	inMain := make(map[string]bool, len(s.main))
-	for _, row := range s.main {
-		if l := trimRow(row); l != "" {
-			inMain[l] = true
-		}
-	}
-	if known, total := s.knownRows(n, inMain); total > 0 && 2*known >= total {
+	if known, total := s.knownRows(n, s.main); total > 0 && 2*known >= total {
 		s.leaveApp()
 	}
 }
 
-// knownRows counts the non-blank rows above row n, and how many of them hold
-// a recently logged line or one in also.
-func (s *shellLines) knownRows(n int, also map[string]bool) (known, total int) {
+// knownRows counts the non-blank rows above row n, and how many of them are
+// a recently logged line or one of rows, or (if at least minWrapMatch long)
+// part of rows' text, as when a resize wraps a line differently. The
+// substring search is skipped when it would cost more than maxWrapSearch.
+func (s *shellLines) knownRows(n int, rows []string) (known, total int) {
+	set := make(map[string]bool, len(rows))
+	for _, l := range rows {
+		if l != "" {
+			set[l] = true
+		}
+	}
+	joined := strings.Join(rows, "")
+	search := len(joined)*n <= maxWrapSearch
 	for r := 0; r < n && r < len(s.rows); r++ {
 		l := trimRow(s.rows[r])
 		if l == "" {
 			continue
 		}
 		total++
-		if s.recentN[l] > 0 || also[l] {
+		if s.recentN[l] > 0 || set[l] ||
+			(search && utf8.RuneCountInString(l) >= minWrapMatch && strings.Contains(joined, l)) {
 			known++
 		}
 	}
 	return known, total
 }
 
-func hasText(rows [][]rune) bool {
-	for _, row := range rows {
-		if trimRow(row) != "" {
+func hasText(rows []string) bool {
+	for _, l := range rows {
+		if l != "" {
 			return true
 		}
 	}
 	return false
 }
 
-func sameRows(a, b [][]rune, n int) bool {
+func sameRows(a []string, b [][]rune, n int) bool {
 	if len(a) < n || len(b) < n {
 		return false
 	}
 	for r := 0; r < n; r++ {
-		if trimRow(a[r]) != trimRow(b[r]) {
+		if a[r] != trimRow(b[r]) {
 			return false
 		}
 	}
@@ -499,6 +544,7 @@ func (s *shellLines) leaveApp() {
 	}
 	s.app = false
 	s.main = nil
+	s.appScrolls = 0
 	s.markHistory()
 }
 
@@ -572,12 +618,20 @@ func (s *shellLines) settle() {
 func (s *shellLines) lineFeed() {
 	if s.row == s.bottom {
 		if s.app && s.top == 0 && s.bottom == len(s.rows)-1 {
-			// Full-screen programs don't scroll the whole screen with
-			// line feeds; a shell does. Never stay stuck suppressing:
-			// the screen is history, but the line just ended is new.
-			typed := s.dirty[s.row]
-			s.leaveApp()
-			s.dirty[s.row] = typed
+			// Line output scrolls the whole screen line after line; a
+			// full-screen program (less scrolling by a line) moves the
+			// cursor back up to draw. After a few such line feeds in a
+			// row, leave app mode so a missed exit cannot keep
+			// suppressing output: the screen is history, the lines
+			// ending now are new.
+			if s.appScrolls++; s.appScrolls >= appExitScrolls {
+				// The rows those line feeds ended sit just above the
+				// cursor, about to scroll; they stay unlogged.
+				lo := max(s.top, s.row-appExitScrolls+1)
+				ended := append([]bool(nil), s.dirty[lo:s.row+1]...)
+				s.leaveApp()
+				copy(s.dirty[lo:s.row+1], ended)
+			}
 		}
 		s.scrollUp(1)
 		return
@@ -658,6 +712,7 @@ func (s *shellLines) escape(b []byte) (used int, ok bool) {
 		s.col = 0
 		s.lineFeed()
 	case 'M': // reverse index
+		s.appScrolls = 0
 		if s.row == s.top {
 			s.scrollDown(1)
 		} else {
@@ -680,6 +735,10 @@ func (s *shellLines) csi(params string, final byte) {
 		return // private modes: cursor visibility, mouse, bracketed paste, ...
 	}
 	n := csiArg(params, 0, 1)
+	switch final {
+	case 'A', 'B', 'e', 'E', 'F', 'd', 'H', 'f':
+		s.appScrolls = 0
+	}
 	switch final {
 	case 'A': // cursor up
 		s.moveTo(s.row - n)
@@ -735,6 +794,7 @@ func (s *shellLines) csi(params string, final byte) {
 	case 'P': // delete characters
 		row := s.rows[s.row]
 		if s.col < len(row) {
+			s.saveRow()
 			end := min(s.col+n, len(row))
 			s.rows[s.row] = append(row[:s.col], row[end:]...)
 			s.touch()
@@ -742,6 +802,7 @@ func (s *shellLines) csi(params string, final byte) {
 	case '@': // insert blanks
 		row := s.rows[s.row]
 		if s.col < len(row) {
+			s.saveRow()
 			blanks := []rune(strings.Repeat(" ", min(n, maxShellLineRunes-s.col)))
 			row = append(row[:s.col], append(blanks, row[s.col:]...)...)
 			s.rows[s.row] = row[:min(len(row), maxShellLineRunes)]
@@ -751,6 +812,7 @@ func (s *shellLines) csi(params string, final byte) {
 		row := s.rows[s.row]
 		for k := s.col; k < s.col+n && k < len(row); k++ {
 			if row[k] != ' ' {
+				s.saveRow()
 				row[k] = ' '
 				s.touch()
 			}
@@ -804,16 +866,19 @@ func (s *shellLines) eraseLine(mode int) {
 	switch mode {
 	case 0:
 		if s.col < len(row) {
+			s.saveRow()
 			s.rows[s.row] = row[:s.col]
 			s.touch()
 		}
 	case 1:
+		s.saveRow()
 		for k := 0; k <= s.col && k < len(row); k++ {
 			row[k] = ' '
 		}
 		s.touch()
 	default:
 		if len(row) > 0 {
+			s.saveRow()
 			s.rows[s.row] = row[:0]
 			s.touch()
 		}

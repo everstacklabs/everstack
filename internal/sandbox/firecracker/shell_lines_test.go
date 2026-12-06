@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -416,7 +417,15 @@ func TestShellLinesFullScreenCaptures(t *testing.T) {
 			p + " echo afterctrl-l", "afterctrl-l",
 			p, "[detached (from session s)]",
 		},
-		"plain": nil, // want is in the fixture
+		// A reopened tab attaching while vim runs: vim's screen is
+		// history. The command line on the shell screen tmux restores when
+		// vim exits was never logged by this connection, so it is, once.
+		"reattach_vim": {p + " seq 1 5 > f.txt; vim f.txt", p + " echo after", "after", p, "[detached (from session s)]"},
+		// less and vim scrolling by a line line-feed at the bottom of the
+		// screen, as a shell does; they must not end app mode.
+		"less_lines": {p + " seq 1 200 > g.txt; less g.txt", p + " echo after", "after", p, "[detached (from session s)]"},
+		"vim_scroll": {p + " seq 1 300 > h.txt; vim h.txt", p + " echo after", "after", p, "[detached (from session s)]"},
+		"plain":      nil, // want is in the fixture
 	}
 	for name, want := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -493,6 +502,16 @@ func TestShellLinesFullScreenRules(t *testing.T) {
 			want:   []string{"$ vim", "out", "$ echo hi", "hi", "$"},
 		},
 		{
+			// A resize redraws the same lines, moved or wrapped differently,
+			// often while the cursor waits at the start of a blank row. That
+			// is not a program starting: output after it is logged. (The
+			// re-wrapped pieces are logged too, as before; the model has no
+			// width to know them.)
+			name:   "resize redraw of the same lines",
+			stream: start + "a fairly long output line\r\nnext\r\n" + paneRedraw("a fairly long", " output line", "next", "") + esc + "[4;1H" + "more\r\n$ ",
+			want:   []string{"$ vim", "a fairly long output line", "next", "a fairly long", " output line", "more", "$"},
+		},
+		{
 			// A shell scrolls the whole screen with line feeds; an app that
 			// does is treated as gone, so app mode can't stay stuck.
 			name:   "line feed at the bottom leaves app mode",
@@ -533,4 +552,46 @@ func TestShellLinesRewriteInPlace(t *testing.T) {
 		"done\r\n$ ",
 	)
 	diffLines(t, got, []string{"$ run", "a 1", "b 1", "a 3", "b 3", "done"})
+}
+
+// The coding agent can start in a new shell before the attach redraw is
+// over: its screen switch must still be seen.
+func TestShellLinesAppStartsWhileAttaching(t *testing.T) {
+	const esc = "\x1b"
+	el := esc + "[K"
+	s := newAttachingShellLines()
+	got := feed(s,
+		esc+"[1;4r"+esc+"[H$ "+el+"\r\n"+el+"\r\n"+el+"\r\n"+el+esc+"[1;3H", // attach redraw
+		"\r\nStarting codex.\r\n",
+		esc+"[H"+el+"\r\n"+el+"\r\n"+el+"\r\n"+el, // codex switches screens
+		esc+"[Hlogo frame 1"+el+esc+"[Hlogo frame 2"+el,
+	)
+	s.EndAttach() // the user types into codex
+	got = append(got, feed(s, esc+"[2;1Hhello"+el, esc+"[3;1Hthinking"+el+"\r\n")...)
+	got = append(got, s.Flush()...)
+	if len(got) != 0 {
+		t.Fatalf("logged %q, want nothing from the app", got)
+	}
+}
+
+// A cursor-home costs nothing however big the screen: the guest can send
+// one every three bytes.
+func TestShellLinesCursorHomeIsCheap(t *testing.T) {
+	s := newShellLines()
+	var b strings.Builder
+	b.WriteString("\x1b[1;500r")
+	for r := 0; r < 500; r++ {
+		b.WriteString("x\r\x1b[4000@\x1b[4095Gy\r\n")
+	}
+	s.Write([]byte(b.String()))
+	homes := []byte(strings.Repeat("\x1b[H", 100_000))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	s.Write(homes)
+	runtime.ReadMemStats(&after)
+	// Parsing allocates a little per sequence; copying the grid would be
+	// megabytes per home.
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 16<<20 {
+		t.Fatalf("100k cursor-homes on a full grid allocated %d bytes", alloc)
+	}
 }
