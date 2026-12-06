@@ -65,6 +65,7 @@ function McpGatewayPage() {
                     <ToolbarSearch
                         label={tab === 'servers' ? 'Search servers' : 'Search tools'}
                         placeholder={tab === 'servers' ? 'Search servers' : 'Search tools'}
+                        className="max-md:w-28"
                         value={search.search ?? ''}
                         onChange={(q) => navigate({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })}
                     />

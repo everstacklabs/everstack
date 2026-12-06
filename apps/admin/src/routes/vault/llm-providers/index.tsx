@@ -203,10 +203,10 @@ function LLMProvidersPage() {
                 {(inView.length > 0 || !!search.search) && (
                     <ToolbarSearch
                         label='Search providers'
-                        placeholder='Search providers'
+                        placeholder='Search'
                         value={search.search ?? ''}
                         onChange={(q) => update({ search: q || undefined })}
-                        className='max-md:w-36'
+                        className='max-md:w-28'
                     />
                 )}
                 <FilterMenu dimensions={filters} />
