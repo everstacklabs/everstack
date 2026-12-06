@@ -325,11 +325,16 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	// Load the sandboxes the database says are alive first, so the port
 	// restore below can tell them apart from gone ones. In the other order
 	// the map was still empty and every boot closed every preview mapping.
-	m.warmInstanceCache()
+	warmed := m.warmInstanceCache()
 
 	// Restore in-memory TCP proxies for port mappings whose sandboxes survived
-	// the restart. Close any that belong to sandboxes that are gone.
-	m.restoreOrCloseStalePortMappings()
+	// the restart. Close any that belong to sandboxes that are gone. If the
+	// cache could not load, nothing is known to be gone: leave the mappings.
+	if warmed {
+		m.restoreOrCloseStalePortMappings()
+	} else {
+		logger.Warn("sandbox_manager: skipped port mapping restore; sandbox cache did not load")
+	}
 
 	// Warm-on-boot: proactively recreate keep-warm sandboxes in the background.
 	go m.warmKeepAliveSandboxes()
@@ -343,9 +348,9 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 // warmInstanceCache loads active sandbox instances from the database into
 // the in-memory cache so the first shell reconnect after a gateway restart
 // doesn't fall through to a slow DB lookup with a 3-second timeout.
-func (m *SandboxManager) warmInstanceCache() {
+func (m *SandboxManager) warmInstanceCache() bool {
 	if m.db == nil {
-		return
+		return false
 	}
 	type row struct {
 		ID             string         `db:"id"`
@@ -366,13 +371,14 @@ func (m *SandboxManager) warmInstanceCache() {
 		Image          string         `db:"image"`
 		ShortCode      sql.NullString `db:"short_code"`
 		AgentTarget    sql.NullString `db:"agent_target"`
+		KeepWarm       sql.NullBool   `db:"keep_warm"`
 	}
 	var rows []row
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := m.db.SelectContext(ctx, &rows, q); err != nil {
 		logger.WithFields("error", err.Error()).Warn("sandbox_manager: warmInstanceCache query failed")
-		return
+		return false
 	}
 
 	var seeded int
@@ -415,6 +421,7 @@ func (m *SandboxManager) warmInstanceCache() {
 			Persistent:       r.Persistent.Bool,
 			ShortCode:        r.ShortCode.String,
 			AgentTarget:      r.AgentTarget.String,
+			KeepWarm:         r.KeepWarm.Bool,
 		}
 		m.instances[r.SessionID] = inst
 		m.instancesBySandbox[r.ID] = inst
@@ -431,6 +438,7 @@ func (m *SandboxManager) warmInstanceCache() {
 	if seeded > 0 {
 		logger.WithFields("count", seeded).Info("sandbox_manager: warmed instance cache from DB")
 	}
+	return true
 }
 
 // warmImages pre-pulls each entry in globalConfig.WarmImages. Runs serially

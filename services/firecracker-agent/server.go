@@ -844,6 +844,8 @@ func (s *AgentServer) readInVMSlice(ctx context.Context, sandboxID, path string,
 	res, err := s.backend.Exec(ctx, sandboxID, sandbox.ExecRequest{
 		Command: []string{"sh", "-c", sliceCommand(path, offset, n)},
 		Timeout: snapshotTarTimeout,
+		// ~700 KB of base64 per slice would fill the VM's log buffer.
+		SilentLog: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("snapshot: read archive at %d: %w", offset, err)

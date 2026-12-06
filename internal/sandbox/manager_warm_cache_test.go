@@ -16,16 +16,27 @@ func TestWarmInstanceCacheNormalizesStoppedLifecycleDrift(t *testing.T) {
 	}
 	defer db.Close()
 
+	columns := []string{
+		"id", "session_id", "instance_id", "container_id", "backend", "status", "lifecycle_state",
+		"created_at", "billing_started_at", "billing_ended_at", "last_used_at", "name", "agent_id", "persistent", "config", "image", "short_code", "agent_target", "keep_warm",
+	}
+
 	m := &SandboxManager{
 		db:                 sqlx.NewDb(db, "sqlmock"),
 		instances:          make(map[string]*Instance),
 		instancesBySandbox: make(map[string]*Instance),
 	}
-	m.warmInstanceCache()
+	if !m.warmInstanceCache() {
+		t.Fatal("warmInstanceCache reported a failed load")
+	}
 
 	inst := m.instances["sess-a"]
 	if inst == nil {
 		t.Fatal("expected warmed instance")
+	}
+	// A roll keeps keep-warm sandboxes; the idle checker needs the flag.
+	if !inst.KeepWarm {
+		t.Fatal("KeepWarm was dropped by the cache")
 	}
 	if inst.LifecycleState != LifecycleStopped {
 		t.Fatalf("LifecycleState = %q, want %q", inst.LifecycleState, LifecycleStopped)
