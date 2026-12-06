@@ -91,20 +91,11 @@ function SessionBreadcrumb() {
   )
 }
 
+// The list draws its own row (views, search, filters, New agent): see
+// routes/deployments/agents/index.tsx.
 export const DeploymentsAgentsActions: ActionGroup[] = [
   {
     title: 'Agents',
-    actions: [
-      {
-        type: 'button',
-        key: 'create-agent',
-        requiredPermission: 'resource:create',
-        label: 'Create Agent',
-        variant: 'default',
-        onClick: (setDialogOpen: (open: boolean) => void) => () =>
-          setDialogOpen(true),
-      },
-    ],
   },
 ]
 

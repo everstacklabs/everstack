@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useAgents, useCancelSession } from '@/hooks/deployments/use-agents'
 import type { AgentSession } from '@/server/agents'
@@ -6,66 +6,55 @@ import { SessionStatus } from '@/server/agents'
 import type { OpenAISession } from '@/server/openai-agents'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { formatRelativeTime, formatTimestamp } from '@everstack/utils/functions/datetime'
 import { PlatformSourceBadge } from '@/components/deployments/channels/channel-status-badge'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import type { SandboxTone } from '@/components/deployments/sandbox/sandbox-model'
+import { replayMask } from '@/lib/replay-privacy'
 
 export type SessionRow =
   | { runtime: 'everstack'; id: string; native: AgentSession; created: number }
   | { runtime: 'openai'; id: string; openai: OpenAISession; created: number }
 
-const nativeStatus: Record<number, { label: string; className: string }> = {
-  [SessionStatus.CREATED]: {
-    label: 'Created',
-    className: 'bg-brand-main-700/40 text-brand-main-200',
-  },
-  [SessionStatus.RUNNING]: {
-    label: 'Running',
-    className: 'bg-brand-secondary-600/20 text-brand-secondary-300',
-  },
-  [SessionStatus.WAITING_FOR_INPUT]: {
-    label: 'Waiting',
-    className: 'bg-brand-secondary-500/15 text-brand-secondary-200',
-  },
-  [SessionStatus.WAITING_FOR_APPROVAL]: {
-    label: 'Approval',
-    className: 'bg-brand-secondary-700/25 text-brand-secondary-300',
-  },
-  [SessionStatus.COMPLETED]: {
-    label: 'Completed',
-    className: 'bg-brand-secondary-400 text-brand-secondary-800',
-  },
-  [SessionStatus.FAILED]: {
-    label: 'Failed',
-    className: 'bg-danger-surface-strong text-danger',
-  },
-  [SessionStatus.CANCELLED]: {
-    label: 'Cancelled',
-    className: 'bg-brand-main-700/30 text-brand-main-300',
-  },
+export type SessionRuntime = 'all' | SessionRow['runtime']
+
+type SessionState = { label: string; tone: SandboxTone; busy?: boolean }
+
+const nativeStatus: Record<number, SessionState> = {
+  [SessionStatus.CREATED]: { label: 'Created', tone: 'idle' },
+  [SessionStatus.RUNNING]: { label: 'Running', tone: 'ok', busy: true },
+  [SessionStatus.WAITING_FOR_INPUT]: { label: 'Waiting', tone: 'warn' },
+  [SessionStatus.WAITING_FOR_APPROVAL]: { label: 'Needs approval', tone: 'warn' },
+  [SessionStatus.COMPLETED]: { label: 'Completed', tone: 'ok' },
+  [SessionStatus.FAILED]: { label: 'Failed', tone: 'bad' },
+  [SessionStatus.CANCELLED]: { label: 'Cancelled', tone: 'idle' },
 }
-const openAIStatus = (status: string) => ({
-  label: status.replaceAll('_', ' '),
-  className: /fail|error/.test(status)
-    ? 'bg-danger-surface-strong text-danger'
-    : /complete/.test(status)
-      ? 'bg-brand-secondary-400 text-brand-secondary-800'
-      : /cancel|delete/.test(status)
-        ? 'bg-brand-main-700/30 text-brand-main-300'
-        : 'bg-brand-secondary-600/20 text-brand-secondary-300',
-})
+
+function openAIStatus(status: string): SessionState {
+  const label = status.replaceAll('_', ' ')
+  const word = label.charAt(0).toUpperCase() + label.slice(1)
+  if (/fail|error/.test(status)) return { label: word, tone: 'bad' }
+  if (/complete/.test(status)) return { label: word, tone: 'ok' }
+  if (/cancel|delete/.test(status)) return { label: word, tone: 'idle' }
+  return { label: word, tone: 'ok', busy: true }
+}
 
 export function SessionsList({
   sessions,
   openAISessions = [],
-  mixedRuntimes = false,
+  runtime = 'all',
+  onShowAll,
 }: {
   sessions: AgentSession[]
   openAISessions?: OpenAISession[]
-  mixedRuntimes?: boolean
+  /** Which runtime's sessions to list; the page's Runtime filter sets it. */
+  runtime?: SessionRuntime
+  /** Clears the runtime filter, offered when it hides every session. */
+  onShowAll?: () => void
 }) {
   const cancelMutation = useCancelSession()
-  const [runtime, setRuntime] = useState<'all' | SessionRow['runtime']>('all')
   const { data: agents = [] } = useAgents()
   const navigate = useNavigate()
   const names = useMemo(
@@ -88,89 +77,68 @@ export function SessionsList({
   }
   const columns: ColumnConfig<SessionRow>[] = [
     {
-      id: 'id',
-      header: 'Session ID',
-      width: 160,
-      minWidth: 140,
+      id: 'status',
+      header: 'State',
+      width: 150,
+      minWidth: 124,
+      render: (row) => {
+        const state =
+          row.runtime === 'openai'
+            ? openAIStatus(row.openai.status)
+            : (nativeStatus[row.native.status] ?? { label: 'Unknown', tone: 'idle' as const })
+        return (
+          <StateWord tone={state.tone} busy={state.busy} className="text-sm">
+            {state.label}
+          </StateWord>
+        )
+      },
+    },
+    {
+      id: 'agent',
+      header: 'Agent or model',
+      sizing: 'fluid',
+      minWidth: 180,
       render: (row) => (
-        <span className="font-mono text-xs text-brand-secondary-400">
-          {row.id.slice(0, 12)}…
-        </span>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="truncate text-sm font-medium text-brand-main-50" {...replayMask}>
+            {row.runtime === 'openai'
+              ? row.openai.model
+              : (names.get(row.native.agentId) ?? `${row.native.agentId.slice(0, 12)}...`)}
+          </span>
+          <span className="shrink-0 font-mono text-xs text-brand-main-450">{row.id.slice(0, 12)}</span>
+        </div>
       ),
     },
     {
       id: 'runtime',
       header: 'Runtime',
-      width: 105,
-      minWidth: 90,
-      render: (row) => (
-        <span
-          className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${row.runtime === 'openai' ? 'bg-brand-secondary-600/20 text-brand-secondary-300 light:text-brand-secondary-700' : 'bg-brand-main-700/50 text-brand-main-200'}`}
-        >
-          {row.runtime === 'openai' ? 'OpenAI' : 'Everstack'}
-        </span>
-      ),
-    },
-    {
-      id: 'agent',
-      header: 'Agent / model',
-      width: 190,
-      minWidth: 130,
-      render: (row) => (
-        <span className="text-sm text-white/90 light:text-black/90">
-          {row.runtime === 'openai'
-            ? row.openai.model
-            : (names.get(row.native.agentId) ??
-              `${row.native.agentId.slice(0, 12)}…`)}
-        </span>
-      ),
-    },
-    {
-      id: 'status',
-      header: 'Status',
       width: 110,
-      minWidth: 90,
-      render: (row) => {
-        const style =
-          row.runtime === 'openai'
-            ? openAIStatus(row.openai.status)
-            : (nativeStatus[row.native.status] ?? {
-                label: 'Unknown',
-                className: 'bg-brand-main-700/30 text-brand-main-300',
-              })
-        return (
-          <span
-            className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-medium capitalize ${style.className}`}
-          >
-            {style.label}
-          </span>
-        )
-      },
+      minWidth: 96,
+      render: (row) => (
+        <span className="text-brand-main-200">{row.runtime === 'openai' ? 'OpenAI' : 'Everstack'}</span>
+      ),
     },
     {
       id: 'source',
       header: 'Source',
-      width: 105,
-      minWidth: 85,
+      width: 120,
+      minWidth: 96,
       render: (row) =>
         row.runtime === 'openai' ? (
-          <span className="text-xs text-white/55">Agents API</span>
+          <span className="text-brand-main-200">Agents API</span>
         ) : (
           <PlatformSourceBadge
-            source={
-              (row.native as AgentSession & { source?: string }).source ??
-              'admin_ui'
-            }
+            source={(row.native as AgentSession & { source?: string }).source ?? 'admin_ui'}
           />
         ),
     },
     {
       id: 'activity',
       header: 'Activity',
-      width: 120,
-      minWidth: 100,
+      width: 110,
+      minWidth: 96,
       render: (row) => (
-        <span className="text-xs text-white/55 light:text-black/55">
+        <span className="text-brand-main-200">
           {row.runtime === 'openai'
             ? row.openai.environment.type === 'self_hosted'
               ? 'Sandbox'
@@ -182,37 +150,35 @@ export function SessionsList({
     {
       id: 'tokens',
       header: 'Tokens',
-      width: 90,
-      minWidth: 75,
-      render: (row) => (
-        <span className="text-sm tabular-nums text-white/60 light:text-black/60">
-          {row.runtime === 'everstack'
-            ? row.native.totalTokens.toLocaleString()
-            : 'Unavailable'}
-        </span>
-      ),
+      width: 100,
+      minWidth: 84,
+      render: (row) =>
+        row.runtime === 'everstack' ? (
+          <span className="tabular-nums text-brand-main-200">{row.native.totalTokens.toLocaleString()}</span>
+        ) : (
+          <span className="text-brand-main-450">Not reported</span>
+        ),
     },
     {
       id: 'created',
       header: 'Created',
-      width: 170,
-      minWidth: 140,
-      render: (row) => (
-        <span className="text-sm text-white/50 light:text-black/50">
-          {row.runtime === 'openai'
-            ? row.openai.created_at
-              ? formatTimestamp(row.openai.created_at)
-              : '—'
-            : formatTimestamp(row.native.createdAt)}
-        </span>
-      ),
+      width: 120,
+      minWidth: 104,
+      render: (row) => {
+        const at = row.runtime === 'openai' ? row.openai.created_at : row.native.createdAt
+        return at ? (
+          <span className="truncate text-brand-main-400" title={formatTimestamp(at)}>
+            {formatRelativeTime(at)}
+          </span>
+        ) : null
+      },
     },
     {
       id: 'actions',
       header: '',
-      width: 80,
-      minWidth: 80,
-      maxWidth: 80,
+      width: 88,
+      minWidth: 88,
+      maxWidth: 88,
       resizable: false,
       render: (row) => {
         if (
@@ -225,10 +191,10 @@ export function SessionsList({
         )
           return null
         return (
-          <div data-row-actions>
+          <div data-row-actions className="flex justify-end">
             <button
               type="button"
-              className="rounded px-2 py-1 text-xs text-danger hover:bg-danger-surface"
+              className={QUIET_BUTTON}
               onClick={(event) => cancel(event, row.id)}
               disabled={cancelMutation.isPending}
             >
@@ -239,50 +205,42 @@ export function SessionsList({
       },
     },
   ]
+
+  if (rows.length === 0) {
+    return (
+      <ListEmpty icon="lucide:messages-square" title="No sessions yet">
+        Every chat, scheduled run and API call to an agent starts a session. They show up here as they happen.
+      </ListEmpty>
+    )
+  }
+
+  if (visibleRows.length === 0) {
+    return (
+      <ListEmpty
+        icon="lucide:messages-square"
+        title={runtime === 'openai' ? 'No OpenAI sessions' : 'No Everstack sessions'}
+        action={
+          onShowAll && (
+            <button type="button" className={QUIET_BUTTON} onClick={onShowAll}>
+              Show every runtime
+            </button>
+          )
+        }
+      >
+        There are sessions on the other runtime.
+      </ListEmpty>
+    )
+  }
+
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
-      {mixedRuntimes && (
-        <div className="flex shrink-0 items-center gap-1 border-b border-brand-main-800/40 px-3 py-2">
-          {(['all', 'everstack', 'openai'] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setRuntime(value)}
-              className={`rounded px-2 py-1 text-xs capitalize ${runtime === value ? 'bg-brand-secondary-600/20 text-brand-secondary-300 light:text-brand-secondary-700' : 'text-white/50 hover:bg-brand-main-800/60 hover:text-white light:text-black/50 light:hover:text-black'}`}
-            >
-              {value === 'all'
-                ? 'All runtimes'
-                : value === 'openai'
-                  ? 'OpenAI'
-                  : 'Everstack'}
-            </button>
-          ))}
-        </div>
-      )}
       <ResponsiveTable
+        tableId="deployments.agents.sessions"
         columns={columns}
         data={visibleRows}
-        enableResizing
         minTableWidth="100%"
-        emptyMessage={
-          <div className="flex flex-col items-center justify-center py-12">
-            <div className="relative mb-6">
-              <div className="absolute inset-0 rounded-full bg-brand-secondary-500/20 blur-xl" />
-              <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                <Iconify.Icon
-                  icon="heroicons:chat-bubble-left-right"
-                  className="size-8 text-brand-secondary-400"
-                />
-              </div>
-            </div>
-            <h3 className="mb-2 text-base font-medium text-white light:text-brand-main-50">
-              No sessions found
-            </h3>
-            <p className="max-w-sm text-center text-sm text-white/50 light:text-black/50">
-              Sessions from Everstack and connected runtimes will appear here.
-            </p>
-          </div>
-        }
+        forceLeftAlign
+        rowClassName="group min-h-11 cursor-pointer transition-colors hover:bg-[var(--es-hover)]"
         onRowClick={(row) => navigate(sessionDestination(row))}
         rowKey={(row) => `${row.runtime}:${row.id}`}
       />

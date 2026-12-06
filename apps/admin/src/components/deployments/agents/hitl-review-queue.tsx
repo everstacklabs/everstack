@@ -1,6 +1,7 @@
 import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useSession } from '@/hooks/auth/use-auth'
 import {
   useAgents,
@@ -21,7 +22,6 @@ import {
 } from '@/server/agents'
 import { ui } from '@everstack/ui'
 import { Loader, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 
 const {
@@ -235,6 +235,11 @@ export function HitlReviewQueue() {
   }
 
   if (reviews.length === 0) {
+    return (
+      <ListEmpty icon="lucide:clipboard-check" title="No approvals yet">
+        An approval shows up here when an agent reaches a human-in-the-loop rule. Add one to risky tools, such as deploys, deletes, billing actions or outside messages.
+      </ListEmpty>
+    )
   }
 
   return (
@@ -453,20 +458,9 @@ function ReviewWorkspace({
 }: ReviewWorkspaceProps) {
   if (reviews.length === 0) {
     return (
-      <Card className="flex h-full items-center justify-center border-brand-main-800/50 bg-brand-main-900/40">
-        <CardContent className="flex flex-col items-center px-6 py-10 text-center">
-          <div className="relative mb-5">
-            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-              <Iconify.Icon icon="heroicons:clipboard-document-check" className="size-6 text-brand-secondary-400" />
-            </div>
-          </div>
-          <div className="text-sm font-medium text-white light:text-brand-main-50">{emptyTitle}</div>
-          <div className="mt-2 max-w-md text-sm leading-relaxed text-white/50 light:text-black/50">
-            {emptyDescription}
-          </div>
-        </CardContent>
-      </Card>
+      <ListEmpty icon="lucide:clipboard-check" title={emptyTitle}>
+        {emptyDescription}
+      </ListEmpty>
     )
   }
 

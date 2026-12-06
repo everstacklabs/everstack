@@ -1,8 +1,7 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useSessions } from '@/hooks/deployments/use-agents'
+import { useAgents, useSessions } from '@/hooks/deployments/use-agents'
 import {
   AgentList,
   AgentFormDialog,
@@ -10,9 +9,10 @@ import {
   HitlReviewQueue,
   AgentWorkspace,
 } from '@/components/deployments/agents'
-import { Loader } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
+import { SkelRows } from '@everstack/ui/rows'
 import type { AgentDefinition } from '@/server/agents'
+import type { SessionRuntime } from '@/components/deployments/agents/sessions-list'
 import { z } from 'zod'
 import {
   OpenAIStartSessionDialog,
@@ -21,8 +21,16 @@ import {
 import { openAIRequest, type OpenAISession } from '@/server/openai-agents'
 import { OpenAIPendingApprovals } from '@/components/deployments/agents/openai-pending-approvals'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
-
-const { Tabs, TabsContent, TabsTrigger } = ui
+import { PageViews } from '@/components/layout/shell/page-views'
+import {
+  FilterChips,
+  FilterMenu,
+  PrimaryAction,
+  ToolbarSearch,
+  type FilterDimension,
+} from '@/components/layout/shell/toolbar-controls'
+import { usePermissions } from '@/hooks/auth'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const CREATE_TABS = [
   'basics',
@@ -36,146 +44,241 @@ const CREATE_TABS = [
   'peers',
 ] as const
 
+const AGENT_VIEWS = ['agents', 'runtime', 'sessions', 'approvals'] as const
+type AgentView = (typeof AGENT_VIEWS)[number]
+
 const agentsSearchSchema = z.object({
   tab: z
-    .enum(['agents', 'runtime', 'sessions', 'approvals', 'openai'])
+    .enum([...AGENT_VIEWS, 'openai'])
     .optional()
     .default('agents'),
+  // `mode` is the runtime filter; older links say mode=all.
   mode: z.enum(['all', 'ephemeral', 'persistent']).optional().default('all'),
+  role: z.enum(['primary', 'subagent']).optional().catch(undefined),
+  hidden: z.enum(['shown']).optional().catch(undefined),
+  search: z.string().optional(),
+  runtime: z.enum(['everstack', 'openai']).optional().catch(undefined),
   createTab: z.enum(CREATE_TABS).optional(),
 })
+
+/** Only the view is remembered; search and filters are one-offs. */
+const MEMORY_KEYS = ['tab'] as const
 
 export const Route = createFileRoute('/deployments/agents/')({
   component: AgentsPage,
   validateSearch: agentsSearchSchema,
+  beforeLoad: restorePageMemory('agents', MEMORY_KEYS, (s) => agentsSearchSchema.safeParse(s).success),
 })
 
 function AgentsPage() {
-  const { tab, mode } = Route.useSearch()
+  const search = Route.useSearch()
+  const { tab, mode, role, hidden, createTab, runtime: sessionRuntime } = search
   const navigate = Route.useNavigate()
-  const lifecycleMode =
-    mode === 'persistent'
-      ? ('persistent' as const)
-      : mode === 'ephemeral'
-        ? ('ephemeral' as const)
-        : undefined
-  const [editDialogOpen, setEditDialogOpen] = useState(false)
+  const { can } = usePermissions()
+  const canCreate = can('resource:create')
+  const view: AgentView = tab === 'openai' ? 'sessions' : tab
+  const runtime = mode === 'all' ? undefined : mode
   const [editingAgent, setEditingAgent] = useState<AgentDefinition | null>(null)
+  const [startSessionOpen, setStartSessionOpen] = useState(false)
+  const allAgents = useAgents()
+  useRememberPage('agents', { tab: view }, MEMORY_KEYS)
 
   useEffect(() => {
     if (tab === 'openai')
-      navigate({ replace: true, search: { tab: 'sessions', mode } })
-  }, [mode, navigate, tab])
+      navigate({ replace: true, search: (prev) => ({ ...prev, tab: 'sessions' }) })
+  }, [navigate, tab])
 
-  const handleEdit = (agent: AgentDefinition) => {
-    setEditingAgent(agent)
-    setEditDialogOpen(true)
-  }
+  const openCreate = canCreate
+    ? () => navigate({ search: (prev) => ({ ...prev, createTab: 'basics' }), replace: true })
+    : undefined
 
-  const handleEditDialogClose = (open: boolean) => {
-    setEditDialogOpen(open)
-    if (!open) {
-      setEditingAgent(null)
-    }
-  }
+  const filters: FilterDimension[] = [
+    {
+      key: 'runtime',
+      label: 'Runtime',
+      value: runtime,
+      options: [
+        { value: 'ephemeral', label: 'On demand' },
+        { value: 'persistent', label: 'Persistent' },
+      ],
+      onChange: (value) =>
+        navigate({
+          search: (prev) => ({ ...prev, mode: (value as 'ephemeral' | 'persistent' | undefined) ?? 'all' }),
+          replace: true,
+        }),
+    },
+    {
+      key: 'role',
+      label: 'Role',
+      value: role,
+      options: [
+        { value: 'primary', label: 'Primary' },
+        { value: 'subagent', label: 'Subagent' },
+      ],
+      onChange: (value) =>
+        navigate({
+          search: (prev) => ({ ...prev, role: value as 'primary' | 'subagent' | undefined }),
+          replace: true,
+        }),
+    },
+    {
+      key: 'hidden',
+      label: 'Hidden agents',
+      value: hidden,
+      options: [{ value: 'shown', label: 'Shown' }],
+      onChange: (value) =>
+        navigate({
+          search: (prev) => ({ ...prev, hidden: value as 'shown' | undefined }),
+          replace: true,
+        }),
+    },
+  ]
+
+  const sessionFilters: FilterDimension[] = [
+    {
+      key: 'runtime',
+      label: 'Runtime',
+      value: sessionRuntime,
+      options: [
+        { value: 'everstack', label: 'Everstack' },
+        { value: 'openai', label: 'OpenAI' },
+      ],
+      onChange: (value) =>
+        navigate({
+          search: (prev) => ({ ...prev, runtime: value as 'everstack' | 'openai' | undefined }),
+          replace: true,
+        }),
+    },
+  ]
+
+  const clearFilters = () =>
+    navigate({
+      search: (prev) => ({ ...prev, search: undefined, mode: 'all', role: undefined, hidden: undefined }),
+      replace: true,
+    })
+
+  const hasAgents = (allAgents.data?.length ?? 0) > 0
 
   return (
-    <div className="flex flex-col h-full w-full">
-      <Tabs
-        value={tab}
-        onValueChange={(value) =>
-          navigate({
-            search: {
-              tab: value as 'agents' | 'runtime' | 'sessions' | 'approvals',
-              mode,
-            },
-          })
-        }
-        className="flex-1 flex flex-col overflow-hidden "
-      >
-        <PageToolbar>
-          <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-            <TabsTrigger
-              className={SEGMENTED_TRIGGER_CLASS}
-              value="agents"
-            >
-              Agents
-            </TabsTrigger>
-            <TabsTrigger
-              className={SEGMENTED_TRIGGER_CLASS}
-              value="runtime"
-            >
-              Runtime
-            </TabsTrigger>
-            <TabsTrigger
-              className={SEGMENTED_TRIGGER_CLASS}
-              value="sessions"
-            >
-              Sessions
-            </TabsTrigger>
-            <TabsTrigger
-              className={SEGMENTED_TRIGGER_CLASS}
-              value="approvals"
-            >
-              Approvals
-            </TabsTrigger>
-          </SlidingTabsList>
-        </PageToolbar>
+    <div className="flex h-full w-full flex-col">
+      <PageToolbar>
+        <PageViews<AgentView>
+          label="Agent views"
+          value={view}
+          onChange={(value) =>
+            navigate({ search: { tab: value, mode: 'all' }, replace: true })
+          }
+          tabs={[
+            { key: 'agents', label: 'Agents', count: allAgents.data?.length },
+            { key: 'runtime', label: 'Runtime' },
+            { key: 'sessions', label: 'Sessions' },
+            { key: 'approvals', label: 'Approvals' },
+          ]}
+        />
+        <span className="ml-auto" />
+        {view === 'agents' && (hasAgents || !!search.search) && (
+          <>
+            <ToolbarSearch
+              label="Search agents"
+              placeholder="Search agents"
+              className="max-md:w-28"
+              value={search.search ?? ''}
+              onChange={(q) =>
+                navigate({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })
+              }
+            />
+            <FilterMenu dimensions={filters} />
+          </>
+        )}
+        {view === 'agents' && openCreate && (
+          <PrimaryAction label="New agent" className="h-7" onClick={openCreate} />
+        )}
+        {view === 'sessions' && <FilterMenu dimensions={sessionFilters} />}
+        {view === 'sessions' && (
+          <PrimaryAction label="Start session" className="h-7" onClick={() => setStartSessionOpen(true)} />
+        )}
+      </PageToolbar>
 
-        <div className="flex-1 overflow-hidden">
-          <TabsContent
-            value="agents"
-            className="h-full overflow-hidden flex flex-col"
-          >
-            <AgentsTab onEdit={handleEdit} lifecycleMode={lifecycleMode} />
-          </TabsContent>
-          <TabsContent
-            value="runtime"
-            className="h-full overflow-hidden flex flex-col"
-          >
-            <AgentWorkspace />
-          </TabsContent>
-          <TabsContent
-            value="sessions"
-            className="h-full overflow-hidden flex flex-col"
-          >
-            <SessionsTab />
-          </TabsContent>
-          <TabsContent
-            value="approvals"
-            className="h-full overflow-hidden flex flex-col"
-          >
+      {view === 'agents' && (
+        <FilterChips dimensions={filters} onClearAll={clearFilters} className="shrink-0 px-4 py-1.5 es-rule-b" />
+      )}
+      {view === 'sessions' && (
+        <FilterChips dimensions={sessionFilters} className="shrink-0 px-4 py-1.5 es-rule-b" />
+      )}
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {view === 'agents' && (
+          <AgentList
+            onEdit={setEditingAgent}
+            onCreate={openCreate}
+            onClearFilters={clearFilters}
+            search={search.search}
+            role={role}
+            runtime={runtime}
+            includeHidden={hidden === 'shown'}
+          />
+        )}
+        {view === 'runtime' && <AgentWorkspace />}
+        {view === 'sessions' && (
+          <SessionsView
+            runtime={sessionRuntime ?? 'all'}
+            onShowAll={() => sessionFilters[0].onChange(undefined)}
+            startOpen={startSessionOpen}
+            onStartOpenChange={setStartSessionOpen}
+            onPickEverstack={() => navigate({ search: { tab: 'agents', mode: 'all' } })}
+          />
+        )}
+        {view === 'approvals' && (
+          <>
             <OpenAIPendingApprovals />
             <div className="min-h-0 flex-1">
               <HitlReviewQueue />
             </div>
-          </TabsContent>
-        </div>
-      </Tabs>
+          </>
+        )}
+      </div>
 
+      {/* Create: opened by New agent or a link that carries ?createTab. */}
       <AgentFormDialog
-        open={editDialogOpen}
-        onOpenChange={handleEditDialogClose}
+        open={createTab !== undefined}
+        onOpenChange={(open) =>
+          navigate({
+            search: (prev) => ({ ...prev, createTab: open ? (prev.createTab ?? 'basics') : undefined }),
+            replace: true,
+          })
+        }
+        activeTab={createTab}
+        onActiveTabChange={(next) =>
+          navigate({
+            search: (prev) => ({ ...prev, createTab: next as (typeof CREATE_TABS)[number] }),
+            replace: true,
+          })
+        }
+      />
+      <AgentFormDialog
+        open={editingAgent !== null}
+        onOpenChange={(open) => !open && setEditingAgent(null)}
         agent={editingAgent}
       />
     </div>
   )
 }
 
-function AgentsTab({
-  onEdit,
-  lifecycleMode,
+function SessionsView({
+  runtime,
+  onShowAll,
+  startOpen,
+  onStartOpenChange,
+  onPickEverstack,
 }: {
-  onEdit: (agent: AgentDefinition) => void
-  lifecycleMode?: 'ephemeral' | 'persistent'
+  runtime: SessionRuntime
+  onShowAll: () => void
+  startOpen: boolean
+  onStartOpenChange: (open: boolean) => void
+  onPickEverstack: () => void
 }) {
-  return <AgentList onEdit={onEdit} lifecycleMode={lifecycleMode} />
-}
-
-function SessionsTab() {
   const navigate = Route.useNavigate()
   const { authenticated, scope } = useOpenAIAgentsScope()
-  const [runtimeOpen, setRuntimeOpen] = useState(false)
   const [openAIFormOpen, setOpenAIFormOpen] = useState(false)
   const { data: sessions = [], isLoading, error } = useSessions()
   const openAI = useQuery({
@@ -186,91 +289,50 @@ function SessionsTab() {
     retry: false,
   })
 
-  if (isLoading) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-        <Loader loaderText="Loading sessions..." />
-      </div>
-    )
-  }
-
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-brand-main-800/40 bg-brand-main-900/20 px-3 py-2">
-        <div>
-          <div className="text-xs font-medium text-white/80 light:text-black/80">
-            Agent sessions
-          </div>
-          <div className="text-[11px] text-white/45 light:text-black/45">
-            Everstack and connected agent runtimes
-          </div>
-        </div>
-        <ui.Button size="sm" onClick={() => setRuntimeOpen(true)}>
-          Start session
-        </ui.Button>
-      </div>
       {error && (
-        <div
-          role="alert"
-          className="border-b border-danger-border bg-danger-surface px-3 py-2 text-xs text-danger"
-        >
+        <div role="alert" className="shrink-0 px-4 py-2 text-xs text-danger es-rule-b">
           Everstack sessions could not load: {error.message}
         </div>
       )}
       {openAI.error && (
-        <div
-          role="alert"
-          className="border-b border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning"
-        >
-          OpenAI sessions are temporarily unavailable. Everstack sessions are
-          still shown.
+        <div role="alert" className="shrink-0 px-4 py-2 text-xs text-warning es-rule-b">
+          OpenAI sessions are unavailable right now. Everstack sessions are still shown.
         </div>
       )}
-      <SessionsList
-        sessions={sessions}
-        openAISessions={openAI.data?.data ?? []}
-        mixedRuntimes
-      />
-      <ui.Dialog open={runtimeOpen} onOpenChange={setRuntimeOpen}>
-        <ui.DialogContent className="border-brand-main-700 bg-brand-main-900 text-brand-main-100 sm:max-w-lg">
+      {isLoading ? (
+        <SkelRows count={5} label="Loading sessions" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
+      ) : (
+        <SessionsList sessions={sessions} openAISessions={openAI.data?.data ?? []} runtime={runtime} onShowAll={onShowAll} />
+      )}
+      <ui.Dialog open={startOpen} onOpenChange={onStartOpenChange}>
+        <ui.DialogContent className="sm:max-w-lg">
           <ui.DialogHeader>
             <ui.DialogTitle>Start a session</ui.DialogTitle>
             <ui.DialogDescription>
-              Choose who manages the agent runtime. All resulting sessions
-              appear together here.
+              Choose who runs the agent. Every session shows up here either way.
             </ui.DialogDescription>
           </ui.DialogHeader>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              className="rounded-md border border-brand-main-700 bg-brand-main-950/40 p-4 text-left hover:border-brand-secondary-500/50 hover:bg-brand-main-800/60"
-              onClick={() => {
-                setRuntimeOpen(false)
-                navigate({ search: { tab: 'agents', mode: 'all' } })
+          <div className="grid gap-2 sm:grid-cols-2">
+            <RuntimeChoice
+              title="Everstack agent"
+              onSelect={() => {
+                onStartOpenChange(false)
+                onPickEverstack()
               }}
             >
-              <span className="block text-sm font-medium">Everstack Agent</span>
-              <span className="mt-1 block text-xs text-white/50 light:text-black/50">
-                Choose a saved agent with Everstack tools, memory, skills, and
-                lifecycle.
-              </span>
-            </button>
-            <button
-              type="button"
-              className="rounded-md border border-brand-main-700 bg-brand-main-950/40 p-4 text-left hover:border-brand-secondary-500/50 hover:bg-brand-main-800/60"
-              onClick={() => {
-                setRuntimeOpen(false)
+              A saved agent with Everstack tools, memory, skills and lifecycle.
+            </RuntimeChoice>
+            <RuntimeChoice
+              title="OpenAI Agents API"
+              onSelect={() => {
+                onStartOpenChange(false)
                 setOpenAIFormOpen(true)
               }}
             >
-              <span className="block text-sm font-medium">
-                OpenAI Agents API
-              </span>
-              <span className="mt-1 block text-xs text-white/50 light:text-black/50">
-                Start an OpenAI-managed session with optional Everstack compute
-                and tools.
-              </span>
-            </button>
+              An OpenAI-managed session, with Everstack compute and tools if you want them.
+            </RuntimeChoice>
           </div>
         </ui.DialogContent>
       </ui.Dialog>
@@ -285,5 +347,26 @@ function SessionsTab() {
         }
       />
     </div>
+  )
+}
+
+function RuntimeChoice({
+  title,
+  children,
+  onSelect,
+}: {
+  title: string
+  children: string
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="rounded-lg bg-[var(--es-control-bg)] p-3 text-left shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+    >
+      <span className="block text-sm font-medium text-brand-main-50">{title}</span>
+      <span className="mt-1 block text-xs text-brand-main-400">{children}</span>
+    </button>
   )
 }
