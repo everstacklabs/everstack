@@ -59,11 +59,14 @@ export function SettingsTab() {
         for (const [key, label, input, min] of fields) {
             if (input.trim() === '') continue
             const minutes = Number(input)
+            // An untouched field keeps whatever the sandbox already has, even a
+            // value from before the one-year cap.
+            if (minutes === inst[key]) continue
             if (!Number.isInteger(minutes) || minutes < min || minutes > MAX_INTERVAL_MINUTES) {
                 toast.error(`${label} must be a whole number of minutes from ${min} to ${MAX_INTERVAL_MINUTES} (one year)`)
                 return
             }
-            if (minutes !== inst[key]) intervals[key] = minutes
+            intervals[key] = minutes
         }
         if (Object.keys(intervals).length === 0) {
             toast.info('No interval changes to save')

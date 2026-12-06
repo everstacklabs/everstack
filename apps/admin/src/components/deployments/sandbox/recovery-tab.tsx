@@ -151,7 +151,8 @@ export function RecoveryTab() {
       requestKeys.current.delete(intent)
       return op
     },
-    onSuccess: setOperation,
+    // Not every response names its kind; keep the one that was launched.
+    onSuccess: (op, vars) => setOperation({ ...op, kind: op.kind || vars.kind }),
     onError: (error: Error) => toast.error(error.message),
   })
   const remove = useMutation({
@@ -209,7 +210,9 @@ function PolicyEditor({
   const submit = () => {
     const hours = Number(retention)
     const maxHours = Number(settings.maxRetentionSeconds) / 3600
-    if (enabled && (!Number.isInteger(hours) || hours <= 0 || (maxHours > 0 && hours > maxHours))) {
+    const saved = Number(settings.policy?.retentionSeconds ?? 0)
+    const unchanged = saved > 0 && Math.round(hours * 3600) === saved
+    if (enabled && !unchanged && (!Number.isInteger(hours) || hours <= 0 || (maxHours > 0 && hours > maxHours))) {
       toast.error(
         maxHours > 0
           ? `Keep recovery points for a whole number of hours, from 1 to ${maxHours}`
@@ -223,7 +226,7 @@ function PolicyEditor({
       ...settings.policy,
       enabled,
       intervalSeconds: interval,
-      retentionSeconds: String(hours * 3600),
+      retentionSeconds: String(unchanged ? saved : hours * 3600),
       maxRecoveryPoints:
         settings.policy?.maxRecoveryPoints || settings.maxRecoveryPoints,
       maxStoredBytes: String(

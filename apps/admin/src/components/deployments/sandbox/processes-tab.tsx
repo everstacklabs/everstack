@@ -56,10 +56,11 @@ export function ProcessesTab() {
         refetchInterval: 15_000,
     })
 
-    // Reset console when the sandbox or session changes.
+    // Reset console when the sandbox or session changes, or the sandbox
+    // stops (its polls end, so entries would otherwise stay "running").
     useEffect(() => {
         setHistory([])
-    }, [activeSandboxId, activeSession])
+    }, [activeSandboxId, activeSession, running])
 
     // Async command polls belong to the sandbox and session they started in.
     // Switching either, the sandbox stopping, or leaving the page ends them.

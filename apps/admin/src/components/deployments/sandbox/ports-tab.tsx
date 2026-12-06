@@ -59,7 +59,7 @@ async function exposePort(sessionId: string, port: number, protocol: string): Pr
         credentials: 'include',
         body: JSON.stringify({ port, protocol }),
     })
-    if (!res.ok) throw new Error(`Couldn't open port ${port}. Check that the sandbox is running and try again.`)
+    if (!res.ok) throw new Error(`Couldn't expose port ${port}. Try again, and contact support if it keeps failing.`)
     return res.json()
 }
 
@@ -231,6 +231,10 @@ export function PortsTab() {
         .sort((a, b) => comparePreviewPorts(a.port, b.port))
 
     const handleExpose = () => {
+        if (!sessionId) {
+            toast.error('Start the sandbox to expose a port.')
+            return
+        }
         const portNum = parseInt(newPort, 10)
         if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
             toast.error('Port must be between 1 and 65535')
@@ -250,6 +254,7 @@ export function PortsTab() {
     }
 
     const handleQuickExpose = (port: number) => {
+        if (!sessionId) return
         exposeMutation.mutate(
             { port, protocol: 'tcp' },
             {
@@ -260,6 +265,10 @@ export function PortsTab() {
     }
 
     const handleUnexpose = (port: number, protocol: string) => {
+        if (!sessionId) {
+            setClosing(undefined)
+            return
+        }
         unexposeMutation.mutate(
             { port, protocol },
             {
