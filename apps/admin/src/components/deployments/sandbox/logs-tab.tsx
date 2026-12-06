@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react'
 import { useSandboxLogs } from '@/hooks/deployments/use-sandbox'
-import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
+import { useActiveInstance, useSandboxContext, SandboxSessionPicker } from './sandbox-context'
+import { isSandboxRunning } from './lifecycle'
 import { Iconify } from '@everstack/ui/icons'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import {
@@ -48,7 +49,11 @@ export function LogsTab() {
     const logsEndRef = useRef<HTMLDivElement>(null)
     const containerRef = useRef<HTMLDivElement>(null)
 
-    const { activeSessionId } = useSandboxContext()
+    const { activeSessionId: pinnedSessionId } = useSandboxContext()
+    const { instance, loading } = useActiveInstance()
+    // A stopped sandbox keeps its session id; only stream while it runs.
+    const running = !!instance && isSandboxRunning(instance)
+    const activeSessionId = running ? pinnedSessionId : undefined
     const { logs, isStreaming, startStreaming, stopStreaming, clearLogs } =
         useSandboxLogs(activeSessionId)
 
@@ -191,10 +196,13 @@ export function LogsTab() {
                 className="flex-1 min-h-0 overflow-y-auto bg-brand-main-900"
             >
                 {rows.length === 0 ? (
-                    <EmptyState
-                        hasSession={!!activeSessionId}
-                        isStreaming={isStreaming}
-                    />
+                    loading ? null : (
+                        <EmptyState
+                            hasSession={!!activeSessionId}
+                            found={!!instance}
+                            isStreaming={isStreaming}
+                        />
+                    )
                 ) : visibleRows.length === 0 ? (
                     <div className="px-4 py-10 text-center text-sm text-brand-main-400">
                         No rows match.{' '}
@@ -516,11 +524,20 @@ function CopyText({ label, text }: { label: string; text: string }) {
 
 function EmptyState({
     hasSession,
+    found,
     isStreaming,
 }: {
     hasSession: boolean
+    found: boolean
     isStreaming: boolean
 }) {
+    if (!hasSession) {
+        return (
+            <p className="p-4 text-sm text-brand-main-400">
+                {found ? 'Start the sandbox to see its logs.' : 'Sandbox not found.'}
+            </p>
+        )
+    }
     return (
         <div className="flex flex-col items-center justify-center h-full px-6 pb-16 pt-12">
             <div className="mb-4 rounded-xl border border-brand-main-600 bg-brand-main-800 p-3">
@@ -530,16 +547,10 @@ function EmptyState({
                 />
             </div>
             <h3 className="mb-1.5 text-sm font-medium text-brand-main-50">
-                {!hasSession
-                    ? 'No sandbox selected'
-                    : isStreaming
-                      ? 'Waiting for activity'
-                      : 'Not streaming'}
+                {isStreaming ? 'Waiting for activity' : 'Not streaming'}
             </h3>
             <p className="max-w-md text-center text-xs leading-relaxed text-brand-main-400">
-                {!hasSession
-                    ? 'Select a sandbox to see its logs.'
-                    : isStreaming
+                {isStreaming
                       ? 'Commands run in the Shell tab or through the Exec API show up here, one row each, with their output.'
                       : 'Click Stream to follow this sandbox’s logs.'}
             </p>

@@ -1164,9 +1164,18 @@ export function useSandboxLogs(sessionId: string | undefined) {
 
   // Auto-start streaming when a sessionId becomes available so logs
   // appear immediately without requiring the user to click "Stream".
+  // When the session goes away (the sandbox stopped) or changes, close the
+  // old stream so the browser stops reconnecting to it.
   useEffect(() => {
     if (sessionId && !eventSourceRef.current) {
       startStreaming()
+    }
+    return () => {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close()
+        eventSourceRef.current = null
+        setIsStreaming(false)
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId])
