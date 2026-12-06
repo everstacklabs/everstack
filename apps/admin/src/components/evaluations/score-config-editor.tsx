@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Button, Loader, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import {
-  ChevronRight,
+  Check,
   FlaskConical,
   Play,
   Plus,
@@ -21,6 +21,8 @@ import { scoreOutput, type ScoreMap } from '@/server/scoring'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { CodeEditor } from '@/components/deployments/functions/code-editor'
 import { MustacheTextarea } from './mustache-textarea'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading, PrimaryAction, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import {
   EvaluationField,
   evaluationErrorClass,
@@ -433,14 +435,55 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
       return { ...cur, messages }
     })
 
+  // The page's one row: back to Score configs, the scorer, Cancel and save.
+  // The save sits outside the form in the DOM, so it submits through the ref.
+  const formRef = useRef<HTMLFormElement>(null)
+  const saveLabel = mutation.isPending
+    ? isEdit
+      ? 'Saving...'
+      : 'Creating...'
+    : isEdit
+      ? 'Save scorer'
+      : 'Create scorer'
+  const toolbar = (
+    <PageToolbar>
+      <div className="min-w-0 flex-1 basis-0">
+        <DetailHeading
+          backTo="/evaluations/score-configs"
+          backLabel="Score configs"
+          title={draft.name || existing?.name || (isEdit ? 'Score config' : 'New scorer')}
+          meta={draft.slug && draft.slug !== draft.name ? draft.slug : undefined}
+        />
+      </div>
+      <button
+        type="button"
+        className={QUIET_BUTTON}
+        onClick={() => void navigate({ to: '/evaluations/score-configs' })}
+        disabled={mutation.isPending}
+      >
+        Cancel
+      </button>
+      {(!isEdit || hydrated) && (
+        <PrimaryAction
+          label={saveLabel}
+          icon={<Check aria-hidden />}
+          className="h-7"
+          disabled={mutation.isPending}
+          onClick={() => formRef.current?.requestSubmit()}
+        />
+      )}
+    </PageToolbar>
+  )
+
   // In edit mode, never render the form against emptyDraft — that would let a
   // Save clobber the config with blank values. Wait for hydration; if the
   // config isn't in the list at all, say so instead of showing a blank form.
   if (isEdit && !hydrated) {
     return (
       <div className="flex h-full w-full items-center justify-center">
+        {toolbar}
         {configs && !existing ? (
-          <div className="text-sm text-white/50 light:text-black/50">
+          <div className="text-sm text-brand-main-300">
             Score config not found.
           </div>
         ) : (
@@ -451,48 +494,8 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex h-full w-full flex-col">
-      {/* header / action bar */}
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-brand-main-700 bg-brand-main-950 px-5 py-3 light:border-brand-main-200 light:bg-white">
-        <div className="flex min-w-0 items-center gap-2 text-sm text-white/50 light:text-black/50">
-          <button
-            type="button"
-            onClick={() => void navigate({ to: '/evaluations/score-configs' })}
-            className="hover:text-white light:hover:text-black"
-          >
-            Score configs
-          </button>
-          <ChevronRight className="h-3.5 w-3.5 text-white/25 light:text-black/25" />
-          <span className="truncate font-medium text-white light:text-brand-main-50">
-            {draft.name || 'New scorer'}
-          </span>
-          {draft.slug && (
-            <span className="hidden rounded border border-brand-main-700 bg-brand-main-900 px-1.5 py-0.5 font-mono text-[11px] text-white/40 sm:inline light:border-brand-main-200 light:bg-brand-main-50 light:text-black/45">
-              {draft.slug}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => void navigate({ to: '/evaluations/score-configs' })}
-            disabled={mutation.isPending}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" size="sm" disabled={mutation.isPending}>
-            {mutation.isPending
-              ? isEdit
-                ? 'Saving...'
-                : 'Creating...'
-              : isEdit
-                ? 'Save scorer'
-                : 'Create scorer'}
-          </Button>
-        </div>
-      </header>
+    <form ref={formRef} onSubmit={handleSubmit} className="flex h-full w-full flex-col">
+      {toolbar}
 
       <div className="flex min-h-0 flex-1">
         {/* LEFT — definition */}
@@ -513,8 +516,8 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                     onClick={() => update('scorerType', opt.value)}
                     className={`rounded px-2.5 py-1.5 text-xs font-medium transition-[color,background-color,transform] duration-150 ease-out-strong active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${
                       draft.scorerType === opt.value
-                        ? 'bg-brand-main-700 text-white light:bg-brand-main-100 light:text-brand-main-950'
-                        : 'text-white/45 hover:text-white light:text-black/45 light:hover:text-black'
+                        ? 'bg-brand-main-700 text-white light:text-brand-main-50'
+                        : 'text-brand-main-300 hover:text-white light:hover:text-brand-main-50'
                     }`}
                   >
                     {opt.label}
