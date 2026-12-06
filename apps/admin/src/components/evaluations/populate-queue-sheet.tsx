@@ -1,0 +1,284 @@
+/**
+ * Adds items to an annotation queue: sampled traces (by model, provider
+ * and status) or a dataset's items with linked traces. The queue page opens
+ * it from its row.
+ */
+import { useMemo, useState } from 'react'
+import { Button, toast } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
+import { usePopulateFromDataset, usePopulateFromTraces } from '@/hooks/evaluations/use-annotations'
+import { useDatasets } from '@/hooks/evaluations/use-datasets'
+import { useMetricsDimensionOptions } from '@/hooks/observability/use-metrics'
+import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
+import {
+  EvaluationField,
+  evaluationInputClass,
+  evaluationSelectContentClass,
+  evaluationSelectTriggerClass,
+  evaluationSheetBodyClass,
+  evaluationSheetContentClass,
+  evaluationSheetFooterClass,
+} from '@/components/evaluations/evaluation-form'
+
+const {
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  Tabs,
+  TabsContent,
+  TabsTrigger,
+} = ui
+
+export function PopulateQueueSheet({
+  queueId,
+  open,
+  onOpenChange: setOpen,
+}: {
+  queueId: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const [tab, setTab] = useState<string>('traces')
+  const [model, setModel] = useState('')
+  const [provider, setProvider] = useState('')
+  const [statusCode, setStatusCode] = useState('')
+  const [maxItems, setMaxItems] = useState(100)
+  const [datasetId, setDatasetId] = useState('')
+  const [datasetMaxItems, setDatasetMaxItems] = useState(1000)
+
+  const populateTraces = usePopulateFromTraces()
+  const populateDataset = usePopulateFromDataset()
+  const { data: datasets } = useDatasets()
+  const { data: modelOptionsResp } = useMetricsDimensionOptions({}, 'model')
+  const { data: providerOptionsResp } = useMetricsDimensionOptions(
+    {},
+    'provider',
+  )
+
+  const modelOptions = useMemo(() => {
+    const options = modelOptionsResp?.series?.map((series) => series.metricName)
+    return (options ?? [])
+      .filter((option) => option && option !== 'unknown')
+      .sort()
+  }, [modelOptionsResp])
+
+  const providerOptions = useMemo(() => {
+    const options = providerOptionsResp?.series?.map(
+      (series) => series.metricName,
+    )
+    return (options ?? [])
+      .filter((option) => option && option !== 'unknown')
+      .sort()
+  }, [providerOptionsResp])
+
+  const isPending = populateTraces.isPending || populateDataset.isPending
+
+  const resetForm = () => {
+    setModel('')
+    setProvider('')
+    setStatusCode('')
+    setMaxItems(100)
+    setDatasetId('')
+    setDatasetMaxItems(1000)
+  }
+
+  const handleSubmitTraces = async () => {
+    const filter: Record<string, unknown> = {}
+    if (model && model !== 'all') filter.model = model
+    if (provider && provider !== 'all') filter.provider = provider
+    if (statusCode && statusCode !== 'all') filter.status_code = statusCode
+
+    try {
+      const result = await populateTraces.mutateAsync({
+        queueId,
+        traceFilter:
+          Object.keys(filter).length > 0 ? JSON.stringify(filter) : undefined,
+        maxItems,
+      })
+      const count = (result as any)?.addedCount ?? 0
+      toast.success(`Added ${count} trace${count !== 1 ? 's' : ''}`)
+      setOpen(false)
+      resetForm()
+    } catch {
+      toast.error('Failed to populate from traces')
+    }
+  }
+
+  const handleSubmitDataset = async () => {
+    if (!datasetId) {
+      toast.error('Please select a dataset')
+      return
+    }
+
+    try {
+      const result = await populateDataset.mutateAsync({
+        queueId,
+        datasetId,
+        maxItems: datasetMaxItems,
+      })
+      if (result.addedCount === 0) {
+        toast.warning('No items with linked traces found in this dataset')
+      } else {
+        toast.success(
+          `Added ${result.addedCount} item${result.addedCount !== 1 ? 's' : ''}`,
+        )
+      }
+      setOpen(false)
+      resetForm()
+    } catch {
+      toast.error('Failed to populate from dataset')
+    }
+  }
+
+  const actionDisabled =
+    isPending || (tab === 'dataset' && !datasetId) || !queueId
+  const actionLabel =
+    tab === 'traces'
+      ? populateTraces.isPending
+        ? 'Adding...'
+        : 'Add Traces'
+      : populateDataset.isPending
+        ? 'Adding...'
+        : 'Add from Dataset'
+
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent
+          side="right"
+          className={`${evaluationSheetContentClass} sm:max-w-[500px]`}
+        >
+          <SheetHeader>
+            <SheetTitle>Populate Queue</SheetTitle>
+          </SheetHeader>
+
+          <SheetBody className={evaluationSheetBodyClass}>
+            <Tabs value={tab} onValueChange={setTab}>
+              <SlidingTabsList className="grid h-9 w-full grid-cols-2 rounded p-0.5">
+                <TabsTrigger value="traces" className="text-xs">
+                  From Traces
+                </TabsTrigger>
+                <TabsTrigger value="dataset" className="text-xs">
+                  From Dataset
+                </TabsTrigger>
+              </SlidingTabsList>
+
+              <TabsContent value="traces" className="mt-5 space-y-5">
+                <EvaluationField label="Model">
+                  <Select value={model} onValueChange={setModel}>
+                    <SelectTrigger className={evaluationSelectTriggerClass}>
+                      <SelectValue placeholder="All models" />
+                    </SelectTrigger>
+                    <SelectContent className={evaluationSelectContentClass}>
+                      <SelectItem value="all">All models</SelectItem>
+                      {modelOptions.map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </EvaluationField>
+
+                <EvaluationField label="Provider">
+                  <Select value={provider} onValueChange={setProvider}>
+                    <SelectTrigger className={evaluationSelectTriggerClass}>
+                      <SelectValue placeholder="All providers" />
+                    </SelectTrigger>
+                    <SelectContent className={evaluationSelectContentClass}>
+                      <SelectItem value="all">All providers</SelectItem>
+                      {providerOptions.map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </EvaluationField>
+
+                <EvaluationField label="Status">
+                  <Select value={statusCode} onValueChange={setStatusCode}>
+                    <SelectTrigger className={evaluationSelectTriggerClass}>
+                      <SelectValue placeholder="Any status" />
+                    </SelectTrigger>
+                    <SelectContent className={evaluationSelectContentClass}>
+                      <SelectItem value="all">Any status</SelectItem>
+                      <SelectItem value="OK">OK</SelectItem>
+                      <SelectItem value="ERROR">Error</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </EvaluationField>
+
+                <EvaluationField label="Max items" htmlFor="trace-max-items">
+                  <Input
+                    id="trace-max-items"
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={maxItems}
+                    onChange={(event) =>
+                      setMaxItems(Number(event.target.value) || 100)
+                    }
+                    className={evaluationInputClass}
+                  />
+                </EvaluationField>
+              </TabsContent>
+
+              <TabsContent value="dataset" className="mt-5 space-y-5">
+                <EvaluationField label="Dataset">
+                  <Select value={datasetId} onValueChange={setDatasetId}>
+                    <SelectTrigger className={evaluationSelectTriggerClass}>
+                      <SelectValue placeholder="Select a dataset" />
+                    </SelectTrigger>
+                    <SelectContent className={evaluationSelectContentClass}>
+                      {(datasets ?? []).map((dataset: any) => (
+                        <SelectItem key={dataset.id} value={dataset.id}>
+                          {dataset.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </EvaluationField>
+
+                <EvaluationField label="Max items" htmlFor="dataset-max-items">
+                  <Input
+                    id="dataset-max-items"
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={datasetMaxItems}
+                    onChange={(event) =>
+                      setDatasetMaxItems(Number(event.target.value) || 1000)
+                    }
+                    className={evaluationInputClass}
+                  />
+                </EvaluationField>
+              </TabsContent>
+            </Tabs>
+          </SheetBody>
+
+          <SheetFooter className={evaluationSheetFooterClass}>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={
+                tab === 'traces' ? handleSubmitTraces : handleSubmitDataset
+              }
+              disabled={actionDisabled}
+            >
+              {actionLabel}
+            </Button>
+          </SheetFooter>
+        </SheetContent>
+    </Sheet>
+  )
+}

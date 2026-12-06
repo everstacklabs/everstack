@@ -1,5 +1,5 @@
-import { useMemo } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { useMemo, useState, type ReactNode } from 'react'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
@@ -9,6 +9,11 @@ import { Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ClipboardList, Clock, CheckCircle, SkipForward } from 'lucide-react'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { usePermissions } from '@/hooks/auth'
+import { PopulateQueueSheet } from '@/components/evaluations/populate-queue-sheet'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading, PrimaryAction, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { ListPlus, PenLine } from 'lucide-react'
 
 const {
     Card,
@@ -155,9 +160,44 @@ function AnnotationQueueDetailPageContent() {
         },
     ], [])
 
+    const navigate = useNavigate()
+    const { can } = usePermissions()
+    const [populating, setPopulating] = useState(false)
+
+    /** The page's one row: back to the queues, the queue, and its two actions. */
+    const toolbar = (pending?: number): ReactNode => (
+        <PageToolbar>
+            <div className="min-w-0 flex-1 basis-0">
+                <DetailHeading
+                    backTo="/evaluations/annotation-queues"
+                    backLabel="Queues"
+                    title={(queue as any)?.name ?? queueId}
+                    meta={pending !== undefined ? `${pending.toLocaleString()} to review` : undefined}
+                />
+            </div>
+            {queue && can('resource:edit') && (
+                <button type="button" className={QUIET_BUTTON} onClick={() => setPopulating(true)}>
+                    <ListPlus aria-hidden />
+                    <span className="max-md:hidden">Populate</span>
+                </button>
+            )}
+            {queue && (
+                <PrimaryAction
+                    label="Start annotating"
+                    icon={<PenLine aria-hidden />}
+                    className="h-7"
+                    onClick={() =>
+                        navigate({ to: '/evaluations/annotation-queues/$queueId/annotate', params: { queueId } })
+                    }
+                />
+            )}
+        </PageToolbar>
+    )
+
     if (queueLoading) {
         return (
             <div className="flex-1 flex items-center justify-center">
+                {toolbar()}
                 <Loader loaderText="Loading annotation queue..." />
             </div>
         )
@@ -165,7 +205,8 @@ function AnnotationQueueDetailPageContent() {
 
     if (!queue) {
         return (
-            <div className="flex flex-col flex-1 items-center justify-center text-white/70 light:text-black/70 gap-4">
+            <div className="flex flex-col flex-1 items-center justify-center text-brand-main-200 gap-4">
+                {toolbar()}
                 <div className="text-center flex flex-col justify-center items-center space-y-2">
                     <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
                         <Iconify.Icon icon="heroicons:clipboard-document-check" className="size-10 text-brand-secondary-700" />
@@ -186,7 +227,8 @@ function AnnotationQueueDetailPageContent() {
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
-            {/* Metric cards */}
+            {toolbar(pendingItems)}
+            <PopulateQueueSheet queueId={queueId} open={populating} onOpenChange={setPopulating} />
             <div className="flex-shrink-0 p-3 space-y-3">
                 {/* Metric cards */}
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
