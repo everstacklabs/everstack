@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
-	"time"
 )
 
 // Email targets send Everstack-branded mail to addresses the tenant types in,
@@ -14,14 +12,18 @@ const (
 	cappedMaxEmailTargets    = 1  // email targets per tenant on a capped (Starter) plan
 	cappedMaxEmailRecipients = 1  // addresses per email target on a capped plan
 	maxEmailRecipients       = 10 // addresses per email target on every other plan
-	testEmailsPerDay         = 5  // test sends to email targets per tenant per day
+	testEmailsPerDay         = 5  // test sends per tenant in a rolling 24 hours
+	emailRecipientsPerDay    = 500
 )
 
 var (
-	ErrEmailRecipientLimit = errors.New("Starter alerts can email one address. Upgrade to Build to email more people.")
-	ErrEmailTargetLimit    = errors.New("Starter includes one email target. Upgrade to Build for more targets.")
-	ErrTooManyRecipients   = errors.New("An email target can have at most 10 addresses.")
-	ErrTestEmailLimit      = errors.New("Too many test emails today. Try again tomorrow.")
+	ErrEmailRecipientLimit   = errors.New("Starter alerts can email one address. Upgrade to Build to email more people.")
+	ErrEmailTargetLimit      = errors.New("Starter includes one email target. Upgrade to Build for more targets.")
+	ErrTooManyRecipients     = errors.New("An email target can have at most 10 addresses.")
+	ErrTestEmailLimit        = errors.New("Too many test emails today. Try again tomorrow.")
+	errDailyEmailLimit       = errors.New("daily email limit reached")
+	errEmailAlreadyRefused   = errors.New("email delivery previously refused by the daily limit")
+	errEmailQuotaUnavailable = errors.New("email delivery limit unavailable")
 )
 
 // TargetLister lists a tenant's notification targets.
@@ -72,38 +74,6 @@ func CheckEmailTargetCapacity(ctx context.Context, store TargetLister, tenantID 
 	if int(count) >= cappedMaxEmailTargets {
 		return ErrEmailTargetLimit
 	}
-	return nil
-}
-
-// testEmailLimiter counts test sends per tenant on this replica. It is a
-// coarse guard against relay abuse, not an exact quota.
-type testEmailLimiter struct {
-	mu    sync.Mutex
-	sends map[string][]time.Time
-}
-
-var testEmails = &testEmailLimiter{sends: map[string][]time.Time{}}
-
-// AllowTestEmail records one test send for the tenant, or refuses it.
-func AllowTestEmail(tenantID string) error {
-	return testEmails.allow(tenantID, time.Now())
-}
-
-func (l *testEmailLimiter) allow(tenantID string, now time.Time) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	cutoff := now.Add(-24 * time.Hour)
-	kept := l.sends[tenantID][:0]
-	for _, t := range l.sends[tenantID] {
-		if t.After(cutoff) {
-			kept = append(kept, t)
-		}
-	}
-	if len(kept) >= testEmailsPerDay {
-		l.sends[tenantID] = kept
-		return ErrTestEmailLimit
-	}
-	l.sends[tenantID] = append(kept, now)
 	return nil
 }
 
