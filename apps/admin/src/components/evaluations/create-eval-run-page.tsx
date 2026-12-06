@@ -476,7 +476,7 @@ export function CreateEvalRunPage() {
                   href={EVAL_RUNS_DOCS_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-7 items-center gap-1 rounded border border-brand-main-700 px-2 text-xs text-white/65 transition-colors hover:border-brand-main-500 hover:text-white light:text-black/60 light:hover:text-black"
+                  className="inline-flex h-7 items-center gap-1 rounded border border-brand-main-700 px-2 text-xs text-brand-main-200 transition-colors hover:border-brand-main-500 hover:text-white light:hover:text-brand-main-50"
                 >
                   <ExternalLink className="h-3 w-3" />
                   Docs
@@ -504,7 +504,7 @@ export function CreateEvalRunPage() {
                   </button>
                 ))}
               </div>
-              <pre className="max-h-[260px] overflow-auto rounded border border-brand-main-700 bg-brand-main-900 p-4 text-xs leading-relaxed text-white/65 light:bg-white light:text-black/65">
+              <pre className="max-h-[260px] overflow-auto rounded border border-brand-main-700 bg-brand-main-900 p-4 text-xs leading-relaxed text-brand-main-200 light:bg-white">
                 <code className={`language-${selectedExample.language}`}>
                   {selectedExample.code}
                 </code>

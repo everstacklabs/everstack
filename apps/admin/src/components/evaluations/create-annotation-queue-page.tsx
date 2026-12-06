@@ -229,7 +229,7 @@ export function CreateAnnotationQueuePage() {
               {['Populate', 'Annotate', 'Export signal'].map((step) => (
                 <div
                   key={step}
-                  className="rounded border border-brand-main-700 bg-brand-main-900 px-3 py-2 text-xs text-white/60 light:bg-white light:text-black/60"
+                  className="rounded border border-brand-main-700 bg-brand-main-900 px-3 py-2 text-xs text-brand-main-200 light:bg-white"
                 >
                   {step}
                 </div>
