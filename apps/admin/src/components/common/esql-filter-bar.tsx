@@ -6,6 +6,7 @@ import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import { LOG_FIELDS, LOG_PRESETS, logQuerySource, parseLogEsql } from '@/utils/esql/logs'
 import { EsqlEditor } from './esql-editor'
+import { DialectFilterBar, type EsqlDialect } from './esql-autocomplete'
 import { useEsqlQueriesStore } from '@/stores/esql-queries-store'
 import type { PickedModel } from '@/utils/model-picker'
 import { filterCompletion, getFilterModel } from '@/server/filter-assistant'
@@ -172,16 +173,8 @@ export function useEsqlQuery(search: Record<string, any>, navigate: (options: an
     return { committed, parsed, source, apply, hasPreset, togglePreset }
 }
 
-export function EsqlFilterBar({
-    search,
-    navigate,
-    placeholder,
-    className,
-    variant = 'boxed',
-    resource = 'traces',
-    quickFilters = [],
-    aiFilters,
-}: {
+type UrlFilterBarProps = {
+    dialect?: undefined
     search: Record<string, any>
     navigate: (options: any) => void
     placeholder?: string
@@ -197,7 +190,30 @@ export function EsqlFilterBar({
      * at generate time only.
      */
     aiFilters?: { context?: () => AiFilterContext }
-}) {
+}
+
+/**
+ * The shared ESQL filter bar. By default it is bound to the page's URL
+ * (Traces, Logs): committed filters show as chips and the query lives in
+ * `?q=`. Passing a `dialect` opts into the schema-driven bar instead: one text
+ * field with the `@` field list, value suggestions, operator chips, quick
+ * filters and a docs link, with the page owning the query and its parser.
+ */
+export function EsqlFilterBar(props: UrlFilterBarProps | { dialect: EsqlDialect; className?: string }) {
+    if (props.dialect) return <DialectFilterBar dialect={props.dialect} className={props.className} />
+    return <UrlEsqlFilterBar {...(props as UrlFilterBarProps)} />
+}
+
+function UrlEsqlFilterBar({
+    search,
+    navigate,
+    placeholder,
+    className,
+    variant = 'boxed',
+    resource = 'traces',
+    quickFilters = [],
+    aiFilters,
+}: UrlFilterBarProps) {
     const row = variant === 'row'
     const logs = resource === 'logs'
     const emptyHint = placeholder ?? (row
