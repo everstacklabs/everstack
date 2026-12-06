@@ -1,20 +1,27 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { z } from 'zod'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { usePlaygrounds, useCreatePlayground } from '@/hooks/evaluations/use-playgrounds'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Button, Loader, toast } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { Blocks, Plus, Search } from 'lucide-react'
-import { ui } from '@everstack/ui'
+import { Blocks, Plus } from 'lucide-react'
 import type { PlaygroundConfig } from '@/server/playgrounds'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { OverflowMenu, PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 
-const { Input } = ui
+const playgroundsSearchSchema = z.object({
+    search: z.string().optional().catch(undefined),
+})
 
 export const Route = createFileRoute('/evaluations/playgrounds')({
     component: PlaygroundsPage,
+    validateSearch: playgroundsSearchSchema,
 })
 
 /**
@@ -83,16 +90,19 @@ function PlaygroundsPage() {
 
 function PlaygroundsPageContent() {
     const navigate = useNavigate()
-    const { data: playgrounds, isLoading } = usePlaygrounds()
+    const search = Route.useSearch()
+    const navigatePlaygrounds = Route.useNavigate()
+    const { data: playgrounds, isLoading, error } = usePlaygrounds()
     const createMutation = useCreatePlayground()
-    const [search, setSearch] = useState('')
 
     const all = playgrounds ?? []
+    const query = (search.search ?? '').trim().toLowerCase()
     const filtered = useMemo(() => {
-        const q = search.trim().toLowerCase()
-        if (!q) return all
-        return all.filter((p) => (p.name ?? '').toLowerCase().includes(q))
-    }, [all, search])
+        if (!query) return all
+        return all.filter((p) => (p.name ?? '').toLowerCase().includes(query))
+    }, [all, query])
+    const setQuery = (q: string) =>
+        navigatePlaygrounds({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })
 
     const open = (id: string) => navigate({ to: '/evaluations/playground', search: { id } })
 
@@ -113,7 +123,7 @@ function PlaygroundsPageContent() {
             width: 320,
             minWidth: 200,
             render: (p: any) => (
-                <span className="truncate text-xs font-medium text-white light:text-brand-main-50">
+                <span className="truncate text-xs font-medium text-brand-main-50">
                     {p.name || 'Untitled playground'}
                 </span>
             ),
@@ -124,8 +134,8 @@ function PlaygroundsPageContent() {
             width: 200,
             minWidth: 140,
             render: (p: any) => (
-                <span className="truncate text-xs text-white/55 light:text-black/55">
-                    {p.createdBy ? String(p.createdBy).slice(0, 12) : '—'}
+                <span className="truncate text-xs text-brand-main-300">
+                    {p.createdBy ? String(p.createdBy).slice(0, 12) : '-'}
                 </span>
             ),
         },
@@ -136,13 +146,13 @@ function PlaygroundsPageContent() {
             minWidth: 150,
             render: (p: any) => (
                 <span className="truncate text-xs text-brand-main-100">
-                    {p.createdAt ? formatTimestamp(p.createdAt) : '—'}
+                    {p.createdAt ? formatTimestamp(p.createdAt) : '-'}
                 </span>
             ),
         },
     ]
 
-    if (!isLoading && all.length === 0) {
+    if (!isLoading && !error && all.length === 0) {
         return (
             <div className="flex h-full w-full flex-col items-center justify-center px-6 py-10">
                 <div className="relative mb-5">
@@ -194,33 +204,51 @@ function PlaygroundsPageContent() {
 
     return (
         <div className="flex h-full w-full flex-col overflow-hidden">
-            <div className="shrink-0 border-b border-brand-main-700/70 bg-brand-main-950 light:bg-white light:border-brand-main-200">
-                <div className="flex items-center gap-3 px-4 py-2">
-                    <div className="relative min-w-0 flex-1">
-                        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30 light:text-black/35" />
-                        <Input
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Search playgrounds..."
-                            className="h-8 border-brand-main-700 bg-brand-main-900/60 pl-7 text-xs light:bg-white light:border-brand-main-200"
-                        />
-                    </div>
-                    <Button
-                        variant="default"
-                        size="sm"
-                        onClick={() => create('Untitled playground', {})}
+            {/* One list and no views: its controls sit at the end of the product tabs. */}
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1 max-md:w-full">
+                    <ToolbarSearch
+                        label="Search playgrounds"
+                        placeholder="Search playgrounds"
+                        value={search.search ?? ''}
+                        onChange={setQuery}
+                        className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+                    />
+                    {/* The starters were only reachable before the first playground. */}
+                    <OverflowMenu
+                        label="Start from an example"
+                        actions={STARTERS.map((st) => ({
+                            key: st.key,
+                            label: `${st.title} starter`,
+                            disabled: createMutation.isPending,
+                            onSelect: () => void create(st.name, st.config),
+                        }))}
+                    />
+                    <PrimaryAction
+                        label="New playground"
+                        className="h-7"
                         disabled={createMutation.isPending}
-                    >
-                        <Plus className="h-3.5 w-3.5" />
-                        Playground
-                    </Button>
+                        onClick={() => void create('Untitled playground', {})}
+                    />
                 </div>
-            </div>
+            </PageTabsTrailing>
 
             {isLoading ? (
-                <div className="flex flex-1 items-center justify-center text-white/70 light:text-black/70">
-                    <Loader loaderText="Loading playgrounds..." />
-                </div>
+                <SkelRows count={6} label="Loading playgrounds" lead="none" lines={1} meta flush className="es-rule-b" />
+            ) : error ? (
+                <ListEmpty icon="lucide:triangle-alert" title="Could not load playgrounds">
+                    {(error as Error).message}
+                </ListEmpty>
+            ) : filtered.length === 0 ? (
+                <ListEmpty
+                    icon="lucide:search"
+                    title="No playgrounds match"
+                    action={
+                        <Button variant="outline" onClick={() => setQuery('')}>
+                            Clear search
+                        </Button>
+                    }
+                />
             ) : (
                 <ResponsiveTable
                     tableId="evaluations-playgrounds"
