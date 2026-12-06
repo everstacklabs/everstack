@@ -35,6 +35,7 @@ type IdleChecker struct {
 	// Tunables.
 	Interval           time.Duration // how often to scan
 	DefaultIdleMinutes int           // tier fallback when row's auto_stop_minutes is NULL
+	BatchSize          int           // idle rows read per tick
 
 	// SpecialCandidates returns sandbox IDs whose idle policy the SQL
 	// pass cannot express: persistent troopers (active-session check +
@@ -63,6 +64,7 @@ func NewIdleChecker(db *sqlx.DB, repo *Repository) *IdleChecker {
 		leaderKey:          "sandbox-idle-checker",
 		Interval:           15 * time.Second,
 		DefaultIdleMinutes: DefaultAutoStopMinutes,
+		BatchSize:          100,
 	}
 }
 
@@ -133,7 +135,8 @@ func (i *IdleChecker) tick(ctx context.Context) {
 		  AND last_used_at IS NOT NULL
 		  AND COALESCE(auto_stop_minutes, $3) > 0
 		  AND last_used_at < NOW() - make_interval(mins => COALESCE(auto_stop_minutes, $3))
-		LIMIT 100`
+		ORDER BY last_used_at DESC
+		LIMIT $4`
 
 	type idleRow struct {
 		ID          string    `db:"id"`
@@ -142,15 +145,25 @@ func (i *IdleChecker) tick(ctx context.Context) {
 		IdleMinutes int       `db:"idle_minutes"`
 	}
 	var rows []idleRow
+	// Newest idle first. Rows KeepAwake vouches for are left unchanged and
+	// so stay idle in the table for hours; they are also the oldest, so
+	// this order keeps them from filling the batch and starving rows that
+	// just went idle.
+	batch := i.BatchSize
+	if batch <= 0 {
+		batch = 100
+	}
 	if err := tx.SelectContext(ctx, &rows, q,
-		StateRunning, DesireRunning, i.DefaultIdleMinutes); err != nil {
+		StateRunning, DesireRunning, i.DefaultIdleMinutes, batch); err != nil {
 		logger.WithFields("error", err.Error()).
 			Warn("sandbox_idle_checker: query failed")
 		return
 	}
-	// Release the leader lock before any per-row work. SetDesiredState
-	// only advances running rows, so a second pod repeating this pass is
-	// a no-op, and KeepAwake may wait on a guest.
+	// Release the leader lock before any per-row work: KeepAwake may wait
+	// on a guest. The list can then go stale (the user comes back, or
+	// another pod sleeps and the user wakes the row), and SetDesiredState
+	// writes desired_state whatever the row's state, so each row is
+	// checked again just before it is marked.
 	_ = tx.Rollback()
 
 	if len(rows) > 0 {
@@ -159,8 +172,13 @@ func (i *IdleChecker) tick(ctx context.Context) {
 	}
 
 	for _, row := range rows {
-		if i.KeepAwake != nil && i.KeepAwake(ctx, row.ID, row.LastUsedAt, time.Duration(row.IdleMinutes)*time.Minute) {
-			continue
+		if i.KeepAwake != nil {
+			if i.KeepAwake(ctx, row.ID, row.LastUsedAt, time.Duration(row.IdleMinutes)*time.Minute) {
+				continue
+			}
+			if !i.stillIdle(ctx, row.ID, row.IdleMinutes) {
+				continue
+			}
 		}
 		if err := i.repo.SetDesiredState(ctx, row.ID, DesireSleeping); err != nil {
 			logger.WithFields(
@@ -190,6 +208,26 @@ func (i *IdleChecker) tick(ctx context.Context) {
 				Info("sandbox_idle_checker: trooper/keep-warm idle → desired_state=sleeping")
 		}
 	}
+}
+
+// stillIdle reports whether the row is still running, still meant to run,
+// and still idle past its window, read fresh from the table.
+func (i *IdleChecker) stillIdle(ctx context.Context, id string, idleMinutes int) bool {
+	var idle bool
+	err := i.db.GetContext(ctx, &idle, `
+		SELECT EXISTS (
+			SELECT 1 FROM sandbox_instances
+			WHERE id = $1
+			  AND lifecycle_state = $2
+			  AND desired_state   = $3
+			  AND last_used_at < NOW() - make_interval(mins => $4)
+		)`, id, StateRunning, DesireRunning, idleMinutes)
+	if err != nil {
+		logger.WithFields("sandbox_id", id, "error", err.Error()).
+			Warn("sandbox_idle_checker: recheck failed; leaving row running this tick")
+		return false
+	}
+	return idle
 }
 
 // SetIdleWindow lets callers override the default idle window for
