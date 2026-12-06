@@ -22,7 +22,7 @@ export type DateTimePickerPreset = {
     active?: boolean
     /** Shown but not pickable, for example past the data's retention. */
     disabled?: boolean
-    /** A few words on the right, such as why the preset is disabled. */
+    /** A few words under the label, such as why the preset is disabled. */
     note?: string
     onSelect: () => void
 }
