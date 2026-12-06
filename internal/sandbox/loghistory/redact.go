@@ -12,8 +12,6 @@ const Redacted = "[REDACTED]"
 // command lines and output (headers, key=value pairs, provider key formats,
 // credentials in URLs, PEM blocks). It runs before truncation so a secret is
 // never cut in half and missed.
-const secretValue = `(?:"[^"]*"|'[^']*'|[^\s"'&,;]+)`
-
 var (
 	reAuthHeader = regexp.MustCompile(`(?i)\b(bearer|basic)\s+([a-z0-9._~+/=-]+)`)
 	reURLCreds   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@`)
@@ -28,6 +26,10 @@ type Redactor struct {
 }
 
 func (r *Redactor) Line(s string) string {
+	return redactLine(r.redactPEM(s))
+}
+
+func (r *Redactor) redactPEM(s string) string {
 	if r.inPEM {
 		if rePEMEnd.MatchString(s) {
 			r.inPEM = false
@@ -36,9 +38,9 @@ func (r *Redactor) Line(s string) string {
 	}
 	if loc := rePEMBegin.FindStringIndex(s); loc != nil {
 		r.inPEM = !rePEMEnd.MatchString(s[loc[1]:])
-		return redactLine(s[:loc[0]]) + Redacted
+		return s[:loc[0]] + Redacted
 	}
-	return redactLine(s)
+	return s
 }
 
 // RedactString redacts a command or lifecycle message, including multiline PEM.
@@ -50,30 +52,79 @@ func RedactString(s string) string {
 	var out strings.Builder
 	for line, found := "", true; found; {
 		line, s, found = strings.Cut(s, "\n")
-		out.WriteString(red.Line(line))
+		out.WriteString(red.redactPEM(line))
 		if found {
 			out.WriteByte('\n')
 		}
 	}
-	return out.String()
+	return redactLine(out.String())
 }
 
 func redactLine(s string) string {
 	s = reURLCreds.ReplaceAllString(s, "${1}"+Redacted+"@")
 	s = reAuthHeader.ReplaceAllString(s, "${1} "+Redacted)
-	s = replaceSecretValue(reSecretFlag, s)
-	s = replaceSecretValue(reSecretPair, s)
+	s = redactSecretValues(s)
 	s = reKeyShapes.ReplaceAllString(s, Redacted)
 	return reJWT.ReplaceAllString(s, Redacted)
 }
 
-func replaceSecretValue(re *regexp.Regexp, s string) string {
-	return re.ReplaceAllStringFunc(s, func(match string) string {
-		parts := re.FindStringSubmatch(match)
-		value := strings.TrimPrefix(match, parts[1])
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
-			return parts[1] + value[:1] + Redacted + value[len(value)-1:]
+func redactSecretValues(s string) string {
+	var out strings.Builder
+	last := 0
+	for _, match := range reSecretPrefix.FindAllStringIndex(s, -1) {
+		start, value := match[0], match[1]
+		if start < last || value == len(s) {
+			continue
 		}
-		return parts[1] + Redacted
-	})
+		prefix := s[start:value]
+		quote := s[value]
+		quoted := quote == '"' || quote == '\''
+		// The short flag is ambiguous. Recognize an attached quoted value.
+		if strings.HasSuffix(strings.ToLower(prefix), "-p") && !quoted {
+			continue
+		}
+		end, closed := secretValueEnd(s, value, strings.ContainsAny(prefix, "\"'"))
+		if end == value {
+			continue
+		}
+		out.WriteString(s[last:value])
+		if quoted {
+			out.WriteByte(quote)
+		}
+		out.WriteString(Redacted)
+		if quoted && closed {
+			out.WriteByte(quote)
+		}
+		last = end
+	}
+	out.WriteString(s[last:])
+	return out.String()
+}
+
+// secretValueEnd reads one value. Shell arguments can concatenate quoted and
+// unquoted segments. A single-quoted shell segment treats backslashes literally.
+func secretValueEnd(s string, start int, structured bool) (end int, closed bool) {
+	var quote byte
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\' && quote != '\'':
+			if i+1 < len(s) {
+				i++
+			}
+		case quote != 0:
+			if c == quote {
+				quote = 0
+				if structured {
+					return i + 1, true
+				}
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case strings.IndexByte(" \t\r\n;&|<>()", c) >= 0 ||
+			(structured && strings.IndexByte(",}]", c) >= 0):
+			return i, true
+		}
+	}
+	return len(s), quote == 0
 }
