@@ -49,6 +49,7 @@ export default defineConfig(({ mode }) => {
         protocol: 'ws',
       },
       proxy: {
+        '/api/access/me': { target: gatewayUrl, changeOrigin: false },
         // Auth service (ConnectRPC) - instance connect flow
         '/everstack.auth.v1.AuthService': {
           target: authServiceUrl,
