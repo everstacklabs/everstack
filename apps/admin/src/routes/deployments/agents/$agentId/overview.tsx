@@ -1,7 +1,7 @@
+import type { ReactNode } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { SkelRows } from '@everstack/ui/rows'
-import { formatRelativeTime, formatTimestamp } from '@everstack/utils/functions/datetime'
 import { useAgent } from '@/hooks/deployments/use-agents'
 import { useSession } from '@/hooks/auth/use-auth'
 import {
@@ -15,16 +15,28 @@ import { getSandboxInstance } from '@/server/sandbox'
 import { agentState } from '@/components/deployments/agents/agent-list'
 import { TOOL_CATALOG, WORKFLOW_RUNTIME_TOOLS } from '@/components/deployments/agents/tool-catalog'
 import { StateWord } from '@/components/deployments/sandbox/status-line'
-import { SettingsGroup, SettingsNote, SettingsRow } from '@/components/deployments/sandbox/settings-rows'
+import { CARD, SettingsCard, SettingsNote, SettingsRow, friendlyTime } from '@/components/deployments/sandbox/settings-rows'
+import { Bot } from 'lucide-react'
 import { replayMask } from '@/lib/replay-privacy'
 
 export const Route = createFileRoute('/deployments/agents/$agentId/overview')({
   component: OverviewRoute,
 })
 
-// The overview is one page of rows, the same grid as Sandbox settings: what
-// the agent is, its limits, its prompt, how a persistent one came online and
-// the tools a run gets. Editing lives behind Edit in the tab row.
+// The overview reads like Sandbox settings: a summary card, then a titled
+// card per area (runtime and limits, prompt, provisioning, tools), each
+// opening with its state in a few words. Editing lives behind Edit in the
+// tab row.
+
+/** A protobuf timestamp as a Date. */
+function timestampDate(ts: { seconds: bigint | number | string; nanos?: number }) {
+  return new Date(Number(ts.seconds) * 1000 + Math.floor((ts.nanos ?? 0) / 1e6))
+}
+
+/** A read-only value on the right of a settings row. */
+function Value({ children }: { children: ReactNode }) {
+  return <span className="text-[13px] text-brand-main-50">{children}</span>
+}
 
 function permissionLabel(mode: number | undefined) {
   if (mode === TaskPermissionMode.ALWAYS) return 'Always allow'
@@ -297,105 +309,117 @@ function OverviewRoute() {
   const provisionSteps = isPersistent ? getProvisionSteps(agent, sandboxInstance?.status) : []
   const promptLines = agent.systemPrompt ? agent.systemPrompt.split('\n').filter(Boolean).length : 0
 
+  const facts = [
+    agent.mode === AgentMode.SUBAGENT ? 'Subagent' : 'Primary',
+    isPersistent ? 'Persistent' : null,
+    agent.hidden ? 'Hidden' : null,
+    agent.createdAt ? `created ${friendlyTime(timestampDate(agent.createdAt))}` : null,
+  ].filter(Boolean)
+  const provisioned = provisionSteps.every((step) => step.state === 'complete')
+  const currentStep = provisionSteps.find((step) => step.state !== 'complete')
+
   return (
-    <div className="h-full overflow-y-auto pb-8">
-      <SettingsGroup id="agent" title="Agent" hint={agent.description ? <span {...replayMask}>{agent.description}</span> : undefined}>
-        <SettingsRow
-          label="State"
-          note={isPersistent ? 'Persistent: keeps its sandbox between runs' : 'Starts fresh for each run'}
-        >
-          <StateWord tone={state.tone} busy={state.busy}>{state.label}</StateWord>
-          {!agent.enabled && isPersistent && <span className="ml-2 text-brand-main-400">Disabled</span>}
-        </SettingsRow>
-        <SettingsRow label="Role" note={agent.mode === AgentMode.SUBAGENT ? 'Called by other agents' : undefined}>
-          {agent.mode === AgentMode.SUBAGENT ? 'Subagent' : 'Primary'}
-          {agent.hidden && <span className="ml-2 text-brand-main-400">Hidden</span>}
-        </SettingsRow>
-        <SettingsRow label="Model">
-          <span className="break-all font-mono">{agent.model || 'Default'}</span>
-        </SettingsRow>
-        {agent.mentionAlias && (
-          <SettingsRow label="Mention">
-            <span className="font-mono" {...replayMask}>@{agent.mentionAlias}</span>
-          </SettingsRow>
-        )}
-        <SettingsRow label="Created" note={agent.updatedAt ? `Changed ${formatRelativeTime(agent.updatedAt)}` : undefined}>
-          {agent.createdAt ? formatTimestamp(agent.createdAt) : 'Unknown'}
-        </SettingsRow>
-      </SettingsGroup>
-
-      <SettingsGroup id="limits" title="Limits" hint="How far one run can go.">
-        <SettingsRow label="Max turns">{limitLabel(agent.maxTurns, 'Default')}</SettingsRow>
-        <SettingsRow label="Tool calls per turn">{limitLabel(agent.maxToolCallsPerTurn, 'No limit')}</SettingsRow>
-        <SettingsRow label="Max steps">{limitLabel(agent.maxSteps, 'Default')}</SettingsRow>
-        <SettingsRow label="Task permission">{permissionLabel(agent.taskPermissionMode)}</SettingsRow>
-        <SettingsRow label="Working directory">
-          {agent.workingDirectory ? (
-            <span className="break-all font-mono" {...replayMask}>{agent.workingDirectory}</span>
-          ) : (
-            'Default'
-          )}
-        </SettingsRow>
-      </SettingsGroup>
-
-      <SettingsGroup
-        id="prompt"
-        title="System prompt"
-        hint={agent.systemPrompt ? `${promptLines.toLocaleString()} ${promptLines === 1 ? 'line' : 'lines'}` : undefined}
-      >
-        {agent.systemPrompt ? (
-          <div className="border-b border-[var(--es-edge)] px-4 py-3">
-            <pre
-              className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words font-sans text-[13px] leading-6 text-brand-main-100"
-              {...replayMask}
-            >
-              {agent.systemPrompt}
-            </pre>
+    <div className="h-full overflow-y-auto">
+      <div className="space-y-7 p-4 pb-10 md:p-6">
+        <section aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
+            <Bot className="size-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] font-medium text-brand-main-50" {...replayMask}>{agent.name}</p>
+            <p className="mt-0.5 text-xs text-brand-main-400">
+              {agent.description ? <span {...replayMask}>{agent.description}</span> : facts.join(' · ')}
+            </p>
+            {agent.description && <p className="mt-0.5 text-xs text-brand-main-400">{facts.join(' · ')}</p>}
           </div>
-        ) : (
-          <SettingsNote>No system prompt. The agent runs on the model's defaults and the context each run passes in.</SettingsNote>
-        )}
-      </SettingsGroup>
+          <StateWord tone={state.tone} busy={state.busy} className="text-[13px]">{state.label}</StateWord>
+          {!agent.enabled && isPersistent && <span className="text-[13px] text-brand-main-400">Disabled</span>}
+        </section>
 
-      {isPersistent && (
-        <SettingsGroup id="provisioning" title="Provisioning" hint="A persistent agent comes online in three steps.">
-          {provisionSteps.map((step) => {
-            const word = STEP_WORD[step.state]
-            return (
-              <SettingsRow key={step.key} label={step.title} note={step.description}>
-                <StateWord tone={word.tone} busy={word.busy}>{word.label}</StateWord>
-              </SettingsRow>
-            )
-          })}
-        </SettingsGroup>
-      )}
-
-      <SettingsGroup
-        id="tools"
-        title="Tools"
-        hint={
-          runtimeTools.length > 0
-            ? `${runtimeTools.length.toLocaleString()} predicted for a normal run, from this agent's settings. Web search, memory and messaging can join a live session when they are enabled.`
-            : undefined
-        }
-      >
-        {runtimeToolGroups.length === 0 ? (
-          <SettingsNote>No tools. This agent has no tools saved and none follow from its settings.</SettingsNote>
-        ) : (
-          runtimeToolGroups.map((group) => (
-            <SettingsRow key={group.label} label={group.label} wide>
-              <span className="text-brand-main-100" {...replayMask}>{group.tools.map(toolLabel).join(', ')}</span>
+        <div className="grid gap-7 lg:grid-cols-2">
+          <SettingsCard
+            id="runtime"
+            title="Runtime"
+            info="An unset turn or step limit falls back to a default that depends on how the run starts. An unset tool-call budget is not enforced."
+            headline={<span className="font-mono text-[14px]">{agent.model || 'Default model'}</span>}
+            sub={isPersistent ? 'Keeps its sandbox between runs' : 'Starts fresh for each run'}
+          >
+            <SettingsRow label="Max turns"><Value>{limitLabel(agent.maxTurns, 'Default')}</Value></SettingsRow>
+            <SettingsRow label="Tool calls per turn"><Value>{limitLabel(agent.maxToolCallsPerTurn, 'No limit')}</Value></SettingsRow>
+            <SettingsRow label="Max steps"><Value>{limitLabel(agent.maxSteps, 'Default')}</Value></SettingsRow>
+            <SettingsRow label="Task permission"><Value>{permissionLabel(agent.taskPermissionMode)}</Value></SettingsRow>
+            <SettingsRow label="Working directory">
+              {agent.workingDirectory ? (
+                <span className="break-all font-mono text-xs" {...replayMask}>{agent.workingDirectory}</span>
+              ) : (
+                <Value>Default</Value>
+              )}
             </SettingsRow>
-          ))
-        )}
-        <SettingsRow label="Saved on the agent" wide>
-          {configuredTools.length > 0 ? (
-            <span className="break-words font-mono text-brand-main-100" {...replayMask}>{configuredTools.join(', ')}</span>
-          ) : (
-            <span className="text-brand-main-400">None. The list above is inferred.</span>
+            {agent.mentionAlias && (
+              <SettingsRow label="Mention">
+                <span className="font-mono text-xs" {...replayMask}>@{agent.mentionAlias}</span>
+              </SettingsRow>
+            )}
+          </SettingsCard>
+
+          <SettingsCard
+            id="prompt"
+            title="System prompt"
+            headline={agent.systemPrompt ? `${promptLines.toLocaleString()} ${promptLines === 1 ? 'line' : 'lines'}` : 'No system prompt'}
+            sub={agent.systemPrompt ? undefined : "The agent runs on the model's defaults and the context each run passes in."}
+          >
+            {agent.systemPrompt && (
+              <pre
+                className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words border-t border-[var(--es-edge)] py-3 font-sans text-[13px] leading-6 text-brand-main-100"
+                {...replayMask}
+              >
+                {agent.systemPrompt}
+              </pre>
+            )}
+          </SettingsCard>
+
+          {isPersistent && (
+            <SettingsCard
+              id="provisioning"
+              title="Provisioning"
+              info="A persistent agent comes online in three steps: the record, its sandbox, then networking."
+              headline={provisioned ? 'Online' : currentStep ? `${currentStep.title}: ${STEP_WORD[currentStep.state].label.toLowerCase()}` : undefined}
+            >
+              {provisionSteps.map((step) => {
+                const word = STEP_WORD[step.state]
+                return (
+                  <SettingsRow key={step.key} label={step.title} detail={step.description}>
+                    <StateWord tone={word.tone} busy={word.busy} className="text-[13px]">{word.label}</StateWord>
+                  </SettingsRow>
+                )
+              })}
+            </SettingsCard>
           )}
-        </SettingsRow>
-      </SettingsGroup>
+
+          <SettingsCard
+            id="tools"
+            title="Tools"
+            info="Predicted for a normal run, from this agent's settings. Web search, memory and messaging can join a live session when they are enabled."
+            headline={runtimeTools.length > 0 ? `${runtimeTools.length.toLocaleString()} ${runtimeTools.length === 1 ? 'tool' : 'tools'}` : 'No tools'}
+            sub={configuredTools.length > 0 ? `${configuredTools.length.toLocaleString()} saved on the agent, the rest follow from its settings` : 'None saved on the agent; all follow from its settings'}
+          >
+            {runtimeToolGroups.length === 0 ? (
+              <SettingsNote>This agent has no tools saved and none follow from its settings.</SettingsNote>
+            ) : (
+              runtimeToolGroups.map((group) => (
+                <SettingsRow
+                  key={group.label}
+                  label={group.label}
+                  detail={<span {...replayMask}>{group.tools.map(toolLabel).join(', ')}</span>}
+                >
+                  <span className="tabular-nums text-xs text-brand-main-400">{group.tools.length.toLocaleString()}</span>
+                </SettingsRow>
+              ))
+            )}
+          </SettingsCard>
+        </div>
+      </div>
     </div>
   )
+
 }
