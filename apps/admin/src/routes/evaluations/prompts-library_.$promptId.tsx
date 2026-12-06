@@ -89,7 +89,10 @@ function PromptDetailContent() {
         toast.success(`Loaded ${prompt?.name ?? 'prompt'} v${current.version} into the playground`)
     }
 
-    /** The page's one row: back to Prompts, the prompt, and what to do with the open version. */
+    /**
+     * The page's one row: back to Prompts, the prompt, and what to do with the
+     * open version. Comparing lives on the version card (Diff vs vN).
+     */
     const toolbar: ReactNode = (
         <PageToolbar>
             <div className="min-w-0 flex-1 basis-0">
@@ -105,17 +108,6 @@ function PromptDetailContent() {
                     <Play aria-hidden />
                     <span className="max-md:hidden">Open in playground</span>
                 </button>
-            )}
-            {/* Comparing needs an earlier version to compare against. */}
-            {current && previous && (
-                <Link
-                    to="/evaluations/prompts-library/compare"
-                    search={{ lp: promptId, lv: previous.version, rp: promptId, rv: current.version }}
-                    className={cn(QUIET_BUTTON, 'max-md:hidden')}
-                >
-                    <GitCompare aria-hidden />
-                    Compare versions
-                </Link>
             )}
             {prompt && <PrimaryAction label="New version" className="h-7" onClick={() => setNewVersionOpen(true)} />}
             {prompt && (
