@@ -1,32 +1,42 @@
-import { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo, type ReactNode } from 'react'
+import { ui } from '@everstack/ui'
 import { useSandboxLogs } from '@/hooks/deployments/use-sandbox'
+import { useSandboxLogHistory, useSandboxLogHistoryInfo, type HistoryError } from '@/hooks/deployments/use-sandbox-log-history'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Iconify } from '@everstack/ui/icons'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
+import { EsqlFilterBar } from '@/components/common/esql-filter-bar'
+import type { EsqlSchemaField } from '@/components/common/esql-autocomplete'
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { TimeScopePill, type TimeScopePreset } from '@/components/layout/shell/time-scope-pill'
+import {
+    hasQueryTerm,
+    matchesSandboxLogFilter,
+    parseSandboxLogQuery,
+    SANDBOX_LOG_FIELDS,
+    toggleQueryTerm,
+} from '@/utils/esql/sandbox-logs'
 import {
     buildLogRows,
-    filterRows,
     formatClock,
     formatDuration,
+    historyToLogRows,
+    matchableRow,
     parseLogLines,
     type LogRow,
-    type RowFilter,
 } from './log-rows'
 
-const FILTERS: { value: RowFilter; label: string }[] = [
-    { value: 'all', label: 'All' },
-    { value: 'commands', label: 'Commands' },
-    { value: 'errors', label: 'Errors' },
-    { value: 'system', label: 'System' },
-]
+const { Tabs, TabsTrigger } = ui
 
 // Rows rendered at once. A busy sandbox can log tens of thousands of lines;
 // the latest rows are what a live tail is for, and earlier ones are a click
 // away.
 const RENDER_LIMIT = 1000
 
+const SEARCH_DOCS_URL = 'https://docs.everstack.ai/getting-started/observability/search/'
+
 const SOURCE_LABEL: Record<LogRow['source'], string> = {
-    system: 'System',
+    system: 'Event',
     shell: 'Shell',
     api: 'API',
 }
@@ -37,35 +47,115 @@ const SOURCE_CLASS: Record<LogRow['source'], string> = {
     api: 'bg-warning-surface text-warning',
 }
 
+type Mode = 'live' | 'history'
+
+const DAY = 86_400_000
+const RANGE_PRESETS = [
+    { key: '15m', label: 'Last 15 minutes', ms: 15 * 60_000 },
+    { key: '1h', label: 'Last hour', ms: 3_600_000 },
+    { key: '6h', label: 'Last 6 hours', ms: 6 * 3_600_000 },
+    { key: '24h', label: 'Last 24 hours', ms: DAY },
+    { key: '7d', label: 'Last 7 days', ms: 7 * DAY },
+    { key: '30d', label: 'Last 30 days', ms: 30 * DAY },
+    { key: '90d', label: 'Last 90 days', ms: 90 * DAY },
+] as const
+
+type Range = { key: string; from: Date; to: Date }
+
+/** A relative preset, resolved now and then frozen so pages line up. */
+function presetRange(key: string): Range {
+    const preset = RANGE_PRESETS.find((p) => p.key === key) ?? RANGE_PRESETS[3]
+    const to = new Date()
+    return { key: preset.key, from: new Date(to.getTime() - preset.ms), to }
+}
+
+function rangeLabel(range: Range): string {
+    const preset = RANGE_PRESETS.find((p) => p.key === range.key)
+    if (preset) return preset.label
+    const fmt = (d: Date) => d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+    return `${fmt(range.from)} to ${fmt(range.to)}`
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+const QUICK_FILTERS = [
+    { label: 'stderr', term: '@stream:stderr' },
+    { label: 'Errors', term: '@level:error' },
+    { label: 'Exit code > 0', term: '@exit_code>0' },
+]
+
+/** Distinct values, most recent first, for the value suggester. */
+function recentValues(rows: readonly LogRow[], read: (r: LogRow) => string | null | undefined, prefix: string): string[] {
+    const p = prefix.toLowerCase()
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (let i = rows.length - 1; i >= 0 && out.length < 20; i--) {
+        const v = read(rows[i])
+        if (!v || seen.has(v) || (p && !v.toLowerCase().includes(p))) continue
+        seen.add(v)
+        out.push(v)
+    }
+    return out
+}
+
 export function LogsTab() {
-    const [filter, setFilter] = useState<RowFilter>('all')
+    const { activeSessionId, activeSandboxId } = useSandboxContext()
+    const [mode, setMode] = useState<Mode>('live')
     const [query, setQuery] = useState('')
-    const [expanded, setExpanded] = useState<ReadonlySet<number>>(
-        () => new Set(),
-    )
+    const [range, setRange] = useState<Range>(() => presetRange('24h'))
+    const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
     const [autoScroll, setAutoScroll] = useState(true)
     const [showAll, setShowAll] = useState(false)
     const logsEndRef = useRef<HTMLDivElement>(null)
     const containerRef = useRef<HTMLDivElement>(null)
 
-    const { activeSessionId } = useSandboxContext()
-    const { logs, isStreaming, startStreaming, stopStreaming, clearLogs } =
-        useSandboxLogs(activeSessionId)
+    const parsed = useMemo(() => parseSandboxLogQuery(query), [query])
+    const filter = useMemo(() => (parsed.ok ? parsed.filter : []), [parsed])
 
-    const rows = useMemo(() => buildLogRows(parseLogLines(logs)), [logs])
+    // ── Live ─────────────────────────────────────────────────────────
+    const { logs, isStreaming, startStreaming, stopStreaming, clearLogs } = useSandboxLogs(activeSessionId)
+    const liveRows = useMemo(() => buildLogRows(parseLogLines(logs)), [logs])
+
+    // ── History ──────────────────────────────────────────────────────
+    const info = useSandboxLogHistoryInfo(activeSandboxId)
+    const historyOff = info.data?.enabled === false
+    const history = useSandboxLogHistory(activeSandboxId, {
+        from: range.from,
+        to: range.to,
+        filter,
+        active: mode === 'history' && !historyOff,
+    })
+    const retentionDays = history.retentionDays ?? info.data?.retentionDays ?? null
+    const enabled = history.enabled ?? info.data?.enabled ?? null
+
+    // Block ids to stable row ids, so expanded rows survive "Load older".
+    const blockIds = useRef(new Map<string, number>())
+    const idFor = useCallback((key: string) => {
+        const m = blockIds.current
+        let id = m.get(key)
+        if (id === undefined) {
+            id = m.size + 1
+            m.set(key, id)
+        }
+        return id
+    }, [])
+    const historyRows = useMemo(() => historyToLogRows(history.rows, idFor), [history.rows, idFor])
+
+    const rows = mode === 'live' ? liveRows : historyRows
+    // The gateway already filtered history (it returns whole blocks); live
+    // rows are filtered here with the same rules.
     const visibleRows = useMemo(
-        () => filterRows(rows, filter, query),
-        [rows, filter, query],
+        () => (mode === 'live' && filter.length > 0 ? rows.filter((r) => matchesSandboxLogFilter(matchableRow(r, activeSessionId ?? null), filter)) : rows),
+        [mode, rows, filter, activeSessionId],
     )
-    const errorCount = useMemo(
-        () => rows.filter((r) => r.failed).length,
-        [rows],
-    )
-    const hiddenCount = showAll
-        ? 0
-        : Math.max(0, visibleRows.length - RENDER_LIMIT)
-    const renderedRows =
-        hiddenCount > 0 ? visibleRows.slice(hiddenCount) : visibleRows
+    const hiddenCount = mode === 'live' && !showAll ? Math.max(0, visibleRows.length - RENDER_LIMIT) : 0
+    const renderedRows = hiddenCount > 0 ? visibleRows.slice(hiddenCount) : visibleRows
+
+    const switchMode = useCallback((next: Mode) => {
+        setMode(next)
+        setExpanded(new Set())
+        setAutoScroll(true)
+    }, [])
 
     const toggle = useCallback((id: number) => {
         setExpanded((prev) => {
@@ -82,18 +172,43 @@ export function LogsTab() {
         setShowAll(false)
     }, [clearLogs])
 
+    /** Live's "Load older": history up to where the live buffer starts. */
+    const loadOlderFromLive = useCallback(() => {
+        const first = liveRows.find((r) => r.time)?.time
+        const to = first ?? new Date()
+        const floor = retentionDays ? Date.now() - retentionDays * DAY : 0
+        setRange({ key: 'custom', from: new Date(Math.max(to.getTime() - DAY, floor)), to })
+        switchMode('history')
+    }, [liveRows, retentionDays, switchMode])
+
     // Follow the tail while the user is at the bottom. Keyed on the last
     // row's id and output length so output folding into an open command row
     // also scrolls.
     const last = visibleRows[visibleRows.length - 1]
-    const tailKey = last
-        ? `${last.id}:${last.output.length}:${visibleRows.length}`
-        : ''
+    const tailKey = last ? `${mode}:${last.id}:${last.output.length}:${visibleRows.length}` : ''
     useEffect(() => {
         if (autoScroll && logsEndRef.current) {
             logsEndRef.current.scrollIntoView({ block: 'end' })
         }
     }, [tailKey, autoScroll])
+
+    // "Load older" prepends rows: keep the rows the reader was looking at
+    // where they were.
+    const firstKey = mode === 'history' ? historyRows[0]?.id : undefined
+    const scrollAnchor = useRef<{ height: number; top: number } | null>(null)
+    const beginLoadOlder = useCallback(() => {
+        const el = containerRef.current
+        if (el) scrollAnchor.current = { height: el.scrollHeight, top: el.scrollTop }
+        setAutoScroll(false)
+        history.loadOlder()
+    }, [history])
+    useLayoutEffect(() => {
+        const el = containerRef.current
+        const anchor = scrollAnchor.current
+        if (!el || !anchor || history.loadingOlder) return
+        el.scrollTop = anchor.top + (el.scrollHeight - anchor.height)
+        scrollAnchor.current = null
+    }, [firstKey, history.loadingOlder])
 
     const handleScroll = useCallback(() => {
         if (!containerRef.current) return
@@ -101,133 +216,211 @@ export function LogsTab() {
         setAutoScroll(scrollHeight - scrollTop - clientHeight < 50)
     }, [])
 
+    // ── Filter bar ───────────────────────────────────────────────────
+    const fields: EsqlSchemaField[] = useMemo(() => {
+        const suggest: Record<string, (prefix: string) => string[]> = {
+            command: (p) => recentValues(rows, (r) => (r.kind === 'command' ? r.title.split('\n', 1)[0] : null), p),
+            session: (p) => recentValues(rows, (r) => r.session ?? (mode === 'live' ? activeSessionId : null), p),
+            exit_code: (p) => {
+                const codes = recentValues(rows, (r) => (r.exit ? String(r.exit.code) : null), p)
+                return codes.includes('0') || (p && !'0'.startsWith(p)) ? codes : ['0', ...codes]
+            },
+        }
+        return SANDBOX_LOG_FIELDS.map((f) => ({
+            name: f.name,
+            description: f.description,
+            values: f.values,
+            suggest: suggest[f.name],
+        }))
+    }, [rows, mode, activeSessionId])
+
+    const applyQuery = useCallback((next: string) => {
+        const result = parseSandboxLogQuery(next)
+        if (!result.ok) return result.error
+        setQuery(next)
+        setAutoScroll(true)
+        return null
+    }, [])
+
+    const presets: TimeScopePreset[] = RANGE_PRESETS.map((p) => {
+        const beyond = retentionDays != null && p.ms > retentionDays * DAY
+        return { key: p.key, label: p.label, disabled: beyond, note: beyond ? `Beyond ${plural(retentionDays, 'day')}` : undefined }
+    })
+    const minDate = retentionDays != null ? new Date(Date.now() - retentionDays * DAY) : undefined
+
+    const filtering = filter.length > 0
+    const atRetentionFloor = retentionDays != null && range.from.getTime() <= Date.now() - retentionDays * DAY + 60_000
+
     return (
-        <div className="relative flex flex-col h-full min-h-0">
+        <div className="relative flex h-full min-h-0 flex-col">
             {/* Controls */}
-            <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-brand-main-600">
+            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--es-edge)] px-4 py-2">
                 <SandboxSessionPicker />
 
-                <div
-                    role="radiogroup"
-                    aria-label="Show"
-                    className="flex items-center gap-1 sm:ml-2"
-                >
-                    {FILTERS.map((f) => (
-                        <button
-                            key={f.value}
-                            role="radio"
-                            aria-checked={filter === f.value}
-                            onClick={() => setFilter(f.value)}
-                            className={`h-7 rounded-md px-2.5 text-xs transition-colors ${
-                                filter === f.value
-                                    ? 'bg-brand-main-700 text-brand-main-50'
-                                    : 'text-brand-main-400 hover:bg-brand-main-800 hover:text-brand-main-200'
-                            }`}
-                        >
-                            {f.label}
-                            {f.value === 'errors' && errorCount > 0 && (
-                                <span className="ml-1.5 tabular-nums text-danger">
-                                    {errorCount}
-                                </span>
-                            )}
-                        </button>
-                    ))}
-                </div>
+                <Tabs value={mode} onValueChange={(v) => switchMode(v as Mode)}>
+                    <SlidingTabsList className={SEGMENTED_LIST_CLASS} aria-label="Logs view">
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="live">
+                            Live
+                        </TabsTrigger>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="history">
+                            History
+                        </TabsTrigger>
+                    </SlidingTabsList>
+                </Tabs>
 
-                <div className="relative flex-1 min-w-[140px] max-w-xs">
-                    <Iconify.Icon
-                        icon="heroicons:magnifying-glass"
-                        className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-brand-main-450"
-                    />
-                    <input
-                        type="search"
-                        placeholder="Search commands and output"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        className="h-7 w-full rounded-md border border-brand-main-600 bg-brand-main-900 pl-7 pr-2 text-xs text-brand-main-50 placeholder:text-brand-main-450 focus:outline-none focus:border-brand-main-500"
-                    />
-                </div>
+                {mode === 'history' && !historyOff && (
+                    <>
+                        <TimeScopePill
+                            label={rangeLabel(range)}
+                            presets={presets}
+                            active={range.key}
+                            custom={range.key === 'custom' ? { start: range.from, end: range.to } : null}
+                            onPreset={(key) => setRange(presetRange(key))}
+                            onCustom={({ start, end }) => setRange({ key: 'custom', from: start, to: end })}
+                            minDate={minDate}
+                        >
+                            {retentionDays != null && (
+                                <p className="max-w-72 text-[11.5px] leading-snug text-brand-main-400">
+                                    This plan keeps sandbox logs for {plural(retentionDays, 'day')}. Older logs are not available.
+                                </p>
+                            )}
+                        </TimeScopePill>
+                        <button
+                            type="button"
+                            onClick={() => (range.key === 'custom' ? history.retry() : setRange(presetRange(range.key)))}
+                            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-100"
+                        >
+                            <Iconify.Icon icon="heroicons:arrow-path" className="size-3.5" />
+                            Refresh
+                        </button>
+                    </>
+                )}
 
                 <div className="flex-1" />
 
-                {isStreaming ? (
+                {mode === 'live' &&
+                    (isStreaming ? (
+                        <button
+                            onClick={stopStreaming}
+                            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-brand-main-300 hover:bg-[var(--es-hover)]"
+                            title="Stop following new logs"
+                        >
+                            <span className="relative flex size-2">
+                                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success-solid opacity-60 motion-reduce:hidden" />
+                                <span className="relative inline-flex size-2 rounded-full bg-success-solid" />
+                            </span>
+                            Following
+                        </button>
+                    ) : (
+                        <button
+                            onClick={startStreaming}
+                            disabled={!activeSessionId}
+                            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] disabled:opacity-50"
+                        >
+                            <Iconify.Icon icon="heroicons:play-solid" className="size-3" />
+                            Stream
+                        </button>
+                    ))}
+
+                {mode === 'live' && (
                     <button
-                        onClick={stopStreaming}
-                        className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-brand-main-300 hover:bg-brand-main-800"
-                        title="Stop following new logs"
+                        onClick={handleClear}
+                        className="h-7 rounded-md px-2 text-xs text-brand-main-400 hover:bg-[var(--es-hover)] hover:text-brand-main-200"
                     >
-                        <span className="relative flex size-2">
-                            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success-solid opacity-60 motion-reduce:hidden" />
-                            <span className="relative inline-flex size-2 rounded-full bg-success-solid" />
-                        </span>
-                        Live
-                    </button>
-                ) : (
-                    <button
-                        onClick={startStreaming}
-                        disabled={!activeSessionId}
-                        className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-brand-main-300 hover:bg-brand-main-800 disabled:opacity-50"
-                    >
-                        <Iconify.Icon
-                            icon="heroicons:play-solid"
-                            className="size-3"
-                        />
-                        Stream
+                        Clear
                     </button>
                 )}
-
-                <button
-                    onClick={handleClear}
-                    className="h-7 rounded-md px-2 text-xs text-brand-main-400 hover:bg-brand-main-800 hover:text-brand-main-200"
-                >
-                    Clear
-                </button>
             </div>
 
+            <EsqlFilterBar
+                dialect={{
+                    value: query,
+                    onApply: applyQuery,
+                    fields,
+                    operators: true,
+                    quickFilters: QUICK_FILTERS,
+                    isTermOn: (term) => hasQueryTerm(query, term),
+                    onToggleTerm: (term) => applyQuery(toggleQueryTerm(query, term)),
+                    docsHref: SEARCH_DOCS_URL,
+                    placeholder: 'Filter: type @ for fields, or search the output',
+                }}
+            />
+
             {/* Rows */}
-            <div
-                ref={containerRef}
-                onScroll={handleScroll}
-                className="flex-1 min-h-0 overflow-y-auto bg-brand-main-900"
-            >
-                {rows.length === 0 ? (
+            <div ref={containerRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto bg-brand-main-900">
+                {mode === 'history' ? (
+                    <HistoryBody
+                        off={historyOff || enabled === false}
+                        status={history.status}
+                        error={history.error}
+                        rows={renderedRows}
+                        expanded={expanded}
+                        onToggle={toggle}
+                        hasMore={history.hasMore}
+                        loadingOlder={history.loadingOlder}
+                        olderError={history.olderError}
+                        onLoadOlder={beginLoadOlder}
+                        onRetry={history.retry}
+                        filtering={filtering}
+                        onClearFilter={() => setQuery('')}
+                        retentionDays={retentionDays}
+                        atRetentionFloor={atRetentionFloor}
+                        onWiden={
+                            retentionDays != null && !atRetentionFloor
+                                ? () => {
+                                      const widest = [...RANGE_PRESETS].reverse().find((p) => p.ms <= retentionDays * DAY)
+                                      setRange(widest ? presetRange(widest.key) : { key: 'custom', from: new Date(Date.now() - retentionDays * DAY), to: new Date() })
+                                  }
+                                : undefined
+                        }
+                    />
+                ) : liveRows.length === 0 ? (
                     <EmptyState
-                        hasSession={!!activeSessionId}
-                        isStreaming={isStreaming}
+                        icon="heroicons:document-text"
+                        title={!activeSessionId ? 'No sandbox session' : isStreaming ? 'Waiting for activity' : 'Not streaming'}
+                        body={
+                            !activeSessionId
+                                ? 'This sandbox has no running session to tail. Switch to History to see what it logged before.'
+                                : isStreaming
+                                  ? 'Commands run in the Shell tab or through the Exec API show up here, one row each, with their output.'
+                                  : 'Click Stream to follow this sandbox’s logs.'
+                        }
+                        action={!activeSessionId && enabled ? { label: 'Open history', onClick: () => switchMode('history') } : undefined}
                     />
                 ) : visibleRows.length === 0 ? (
-                    <div className="px-4 py-10 text-center text-sm text-brand-main-400">
-                        No rows match.{' '}
-                        <button
-                            onClick={() => {
-                                setFilter('all')
-                                setQuery('')
-                            }}
-                            className="text-brand-main-200 underline underline-offset-2"
-                        >
-                            Show everything
-                        </button>
-                    </div>
+                    <EmptyState
+                        icon="heroicons:funnel"
+                        title="No live rows match this filter"
+                        body="The live tail only holds recent output. History searches everything this plan keeps."
+                        action={{ label: 'Clear filter', onClick: () => setQuery('') }}
+                        secondary={enabled ? { label: 'Search history', onClick: () => switchMode('history') } : undefined}
+                    />
                 ) : (
-                    <ul className="divide-y divide-brand-main-700">
-                        {hiddenCount > 0 && (
+                    <ul className="divide-y divide-[var(--es-edge)]">
+                        {hiddenCount > 0 ? (
                             <li className="px-3 py-2 text-center">
-                                <button
-                                    onClick={() => setShowAll(true)}
-                                    className="text-xs text-brand-main-400 hover:text-brand-main-200"
-                                >
-                                    Show {hiddenCount.toLocaleString()} earlier{' '}
-                                    {hiddenCount === 1 ? 'row' : 'rows'}
+                                <button onClick={() => setShowAll(true)} className="text-xs text-brand-main-400 hover:text-brand-main-200">
+                                    Show {hiddenCount.toLocaleString()} earlier {hiddenCount === 1 ? 'row' : 'rows'}
                                 </button>
                             </li>
-                        )}
+                        ) : enabled ? (
+                            <TopRow>
+                                <button
+                                    type="button"
+                                    onClick={loadOlderFromLive}
+                                    className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50"
+                                >
+                                    <Iconify.Icon icon="heroicons:arrow-up" className="size-3" />
+                                    Load older from history
+                                </button>
+                            </TopRow>
+                        ) : enabled === false ? (
+                            <TopRow>
+                                <span className="text-xs text-brand-main-400">The live tail holds recent output only. Log history isn’t on for this instance.</span>
+                            </TopRow>
+                        ) : null}
                         {renderedRows.map((row) => (
-                            <LogRowItem
-                                key={row.id}
-                                row={row}
-                                open={expanded.has(row.id)}
-                                onToggle={toggle}
-                            />
+                            <LogRowItem key={row.id} row={row} open={expanded.has(row.id)} onToggle={toggle} />
                         ))}
                     </ul>
                 )}
@@ -238,21 +431,189 @@ export function LogsTab() {
                 <button
                     onClick={() => {
                         setAutoScroll(true)
-                        logsEndRef.current?.scrollIntoView({
-                            behavior: 'smooth',
-                            block: 'end',
-                        })
+                        logsEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
                     }}
-                    className="absolute bottom-4 right-4 flex items-center gap-1 rounded-full border border-brand-main-600 bg-brand-main-800 px-3 py-1 text-xs text-brand-main-100 shadow-lg hover:bg-brand-main-700"
+                    className="absolute bottom-4 right-4 flex items-center gap-1 rounded-full border border-[var(--es-edge-strong)] bg-[var(--es-raised-bg)] px-3 py-1 text-xs text-brand-main-100 shadow-[var(--es-shadow-floating)] hover:bg-[var(--es-hover)]"
                 >
-                    <Iconify.Icon
-                        icon="heroicons:arrow-down"
-                        className="size-3"
-                    />
+                    <Iconify.Icon icon="heroicons:arrow-down" className="size-3" />
                     Jump to latest
                 </button>
             )}
         </div>
+    )
+}
+
+function TopRow({ children }: { children: ReactNode }) {
+    return <li className="flex min-h-9 items-center justify-center px-3 py-1.5">{children}</li>
+}
+
+// ─── History ────────────────────────────────────────────────────────
+
+const dayKey = (d: Date | null) => (d ? `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}` : '')
+const dayLabel = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+
+function HistoryBody({
+    off,
+    status,
+    error,
+    rows,
+    expanded,
+    onToggle,
+    hasMore,
+    loadingOlder,
+    olderError,
+    onLoadOlder,
+    onRetry,
+    filtering,
+    onClearFilter,
+    retentionDays,
+    atRetentionFloor,
+    onWiden,
+}: {
+    off: boolean
+    status: 'idle' | 'loading' | 'ready' | 'error'
+    error: HistoryError | null
+    rows: LogRow[]
+    expanded: ReadonlySet<number>
+    onToggle: (id: number) => void
+    hasMore: boolean
+    loadingOlder: boolean
+    olderError: HistoryError | null
+    onLoadOlder: () => void
+    onRetry: () => void
+    filtering: boolean
+    onClearFilter: () => void
+    retentionDays: number | null
+    atRetentionFloor: boolean
+    onWiden?: () => void
+}) {
+    if (off) {
+        return (
+            <EmptyState
+                icon="heroicons:archive-box"
+                title="Log history isn’t on for this instance"
+                body="Only the live tail is available. When history is turned on, commands, their output and sandbox events are kept for your plan’s retention and can be searched here."
+            />
+        )
+    }
+    if (status === 'loading' || status === 'idle') return <SkeletonRows count={10} />
+    if (status === 'error' && error) return <HistoryErrorState error={error} onRetry={onRetry} />
+    if (rows.length === 0) {
+        return filtering ? (
+            <EmptyState
+                icon="heroicons:funnel"
+                title="No logs match this filter"
+                body="Nothing in this range matches. Try a wider range, or loosen the filter."
+                action={{ label: 'Clear filter', onClick: onClearFilter }}
+                secondary={onWiden ? { label: 'Widen the range', onClick: onWiden } : undefined}
+            />
+        ) : (
+            <EmptyState
+                icon="heroicons:clock"
+                title="Nothing logged in this range"
+                body={
+                    atRetentionFloor && retentionDays != null
+                        ? `No commands or events in the last ${plural(retentionDays, 'day')}, which is everything this plan keeps.`
+                        : 'No commands or events were recorded between these times.'
+                }
+                action={onWiden ? { label: 'Widen the range', onClick: onWiden } : undefined}
+            />
+        )
+    }
+
+    const items: ReactNode[] = []
+    let lastDay = ''
+    for (const row of rows) {
+        const key = dayKey(row.time)
+        if (row.time && key !== lastDay) {
+            lastDay = key
+            items.push(
+                <li key={`day-${key}`} className="sticky top-0 z-[1] bg-brand-main-900 px-3 py-1 text-[11px] font-medium text-brand-main-400">
+                    {dayLabel(row.time)}
+                </li>,
+            )
+        }
+        items.push(<LogRowItem key={row.id} row={row} open={expanded.has(row.id)} onToggle={onToggle} />)
+    }
+
+    return (
+        <ul className="divide-y divide-[var(--es-edge)]">
+            {loadingOlder ? (
+                <SkeletonRows count={3} bare />
+            ) : olderError ? (
+                <TopRow>
+                    <span className="text-xs text-brand-main-400">{olderError.kind === 'busy' ? 'History is busy.' : olderError.message}</span>
+                    <button type="button" onClick={onLoadOlder} className="ml-2 h-6 rounded-md px-2 text-xs text-brand-main-200 hover:bg-[var(--es-hover)]">
+                        Retry
+                    </button>
+                </TopRow>
+            ) : hasMore ? (
+                <TopRow>
+                    <button
+                        type="button"
+                        onClick={onLoadOlder}
+                        className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50"
+                    >
+                        <Iconify.Icon icon="heroicons:arrow-up" className="size-3" />
+                        Load older
+                    </button>
+                </TopRow>
+            ) : (
+                <TopRow>
+                    <span className="text-xs text-brand-main-400">
+                        {atRetentionFloor && retentionDays != null
+                            ? `Start of history. This plan keeps ${plural(retentionDays, 'day')}; older logs are not available.`
+                            : 'Start of the selected range.'}
+                    </span>
+                </TopRow>
+            )}
+            {items}
+        </ul>
+    )
+}
+
+function HistoryErrorState({ error, onRetry }: { error: HistoryError; onRetry: () => void }) {
+    const copy: Record<HistoryError['kind'], { title: string; body: string; retry: boolean }> = {
+        busy: { title: 'History is busy', body: 'Another history search for this organization is still running. Try again in a moment.', retry: true },
+        unavailable: { title: 'History is unavailable right now', body: 'The log store did not answer. The live tail still works.', retry: true },
+        forbidden: { title: 'No history for this instance', body: error.message, retry: false },
+        'not-found': { title: 'Sandbox not found', body: error.message, retry: false },
+        invalid: { title: 'The gateway did not accept this search', body: error.message, retry: false },
+        failed: { title: 'Could not load history', body: 'Check your connection and try again.', retry: true },
+    }
+    const c = copy[error.kind]
+    return (
+        <EmptyState
+            icon={error.kind === 'busy' ? 'heroicons:clock' : 'heroicons:exclamation-circle'}
+            title={c.title}
+            body={c.body}
+            action={c.retry ? { label: 'Retry', onClick: onRetry } : undefined}
+        />
+    )
+}
+
+// Placeholders shaped like log rows: chevron, time, source, text, status.
+const SKELETON_WIDTHS = ['w-2/3', 'w-1/2', 'w-3/4', 'w-2/5', 'w-3/5', 'w-1/3', 'w-4/5', 'w-1/2', 'w-2/3', 'w-2/5']
+
+function SkeletonRows({ count, bare }: { count: number; bare?: boolean }) {
+    const rows = Array.from({ length: count }, (_, i) => (
+        <li
+            key={i}
+            aria-hidden
+            className="grid grid-cols-[12px_minmax(0,auto)_1fr_auto] items-center gap-x-2.5 px-3 py-2 sm:grid-cols-[12px_92px_52px_1fr_auto]"
+        >
+            <span className="size-3 rounded-sm bg-[var(--es-control-bg)]" />
+            <span className="h-3 w-[78px] rounded bg-[var(--es-control-bg)] motion-safe:animate-pulse" />
+            <span className="hidden h-4 w-10 rounded bg-[var(--es-control-bg)] motion-safe:animate-pulse sm:block" />
+            <span className={`h-3 rounded bg-[var(--es-control-bg)] motion-safe:animate-pulse ${SKELETON_WIDTHS[i % SKELETON_WIDTHS.length]}`} />
+            <span className="h-3 w-12 rounded bg-[var(--es-control-bg)] motion-safe:animate-pulse" />
+        </li>
+    ))
+    if (bare) return <>{rows}</>
+    return (
+        <ul aria-busy="true" aria-label="Loading logs" className="divide-y divide-[var(--es-edge)]">
+            {rows}
+        </ul>
     )
 }
 
@@ -293,8 +654,8 @@ const LogRowItem = memo(
                     aria-expanded={open}
                     aria-controls={bodyId}
                     onClick={() => onToggle(row.id)}
-                    className={`grid w-full grid-cols-[12px_minmax(0,auto)_1fr_auto] sm:grid-cols-[12px_92px_52px_1fr_auto] items-center gap-x-2.5 px-3 py-1.5 text-left hover:bg-brand-main-800 focus-visible:outline-none focus-visible:bg-brand-main-800 ${
-                        open ? 'bg-brand-main-800/60' : ''
+                    className={`grid w-full grid-cols-[12px_minmax(0,auto)_1fr_auto] sm:grid-cols-[12px_92px_52px_1fr_auto] items-center gap-x-2.5 px-3 py-1.5 text-left hover:bg-[var(--es-hover)] focus-visible:outline-none focus-visible:bg-[var(--es-hover)] ${
+                        open ? 'bg-[var(--es-press)]' : ''
                     }`}
                 >
                     <Iconify.Icon
@@ -313,15 +674,26 @@ const LogRowItem = memo(
                         {SOURCE_LABEL[row.source]}
                     </span>
                     <span
-                        className={`truncate text-[13px] ${isCommand || row.kind === 'output' ? 'font-mono text-xs' : ''} ${
+                        className={`flex min-w-0 items-center gap-2 text-[13px] ${isCommand || row.kind === 'output' ? 'font-mono text-xs' : ''} ${
                             row.failed && !isCommand
                                 ? 'text-danger'
-                                : 'text-brand-main-50'
+                                : row.kind === 'event'
+                                  ? 'text-brand-main-200'
+                                  : 'text-brand-main-50'
                         }`}
                     >
-                        {row.title.split('\n', 1)[0] || (
-                            <span className="text-brand-main-450">(empty)</span>
+                        {/* Sandbox events read as markers in the timeline, not output. */}
+                        {row.kind === 'event' && (
+                            <span
+                                aria-hidden
+                                className={`size-1.5 shrink-0 rounded-full ${row.failed ? 'bg-danger-solid' : 'bg-info-solid'}`}
+                            />
                         )}
+                        <span className="truncate">
+                            {row.title.split('\n', 1)[0] || (
+                                <span className="text-brand-main-450">(empty)</span>
+                            )}
+                        </span>
                     </span>
                     <RowStatus row={row} />
                 </button>
@@ -386,22 +758,31 @@ function RowDetails({ row }: { row: LogRow }) {
     return (
         <div className="space-y-3">
             {showOutput && (
-                <pre className="max-h-96 overflow-auto rounded-md border border-brand-main-700 bg-brand-main-950 px-3 py-2 font-mono text-xs leading-relaxed text-brand-main-100 whitespace-pre-wrap break-words">
+                <pre className="max-h-96 overflow-auto rounded-md bg-[var(--es-control-bg)] px-3 py-2 font-mono text-xs leading-relaxed text-brand-main-100 shadow-[inset_0_0_0_0.5px_var(--es-edge)] whitespace-pre-wrap break-words">
                     {multilineTitle && row.output.length === 0
                         ? row.title
                         : row.output.map((o, i) => (
+                              // stderr: red and ruled, so it reads without colour too.
                               <div
                                   key={i}
                                   className={
                                       o.stream === 'stderr'
-                                          ? 'text-danger'
-                                          : undefined
+                                          ? '-ml-2 border-l-2 border-danger-border pl-1.5 text-danger'
+                                          : o.stream === 'system'
+                                            ? 'text-brand-main-400'
+                                            : undefined
                                   }
                               >
                                   {o.text || ' '}
                               </div>
                           ))}
                 </pre>
+            )}
+            {row.output.some((o) => o.stream === 'stderr') && (
+                <p className="flex items-center gap-1.5 text-[11px] text-brand-main-400">
+                    <span aria-hidden className="h-3 w-0.5 rounded-full bg-danger-solid" />
+                    Ruled lines are stderr
+                </p>
             )}
 
             <dl className="grid grid-cols-[96px_1fr] gap-x-3 gap-y-1 text-xs">
@@ -499,7 +880,7 @@ function CopyText({ label, text }: { label: string; text: string }) {
                     ?.writeText(text)
                     .then(() => setCopied(true))
             }}
-            className="flex h-6 items-center gap-1 rounded-md border border-brand-main-600 px-2 text-[11px] text-brand-main-300 hover:bg-brand-main-800 hover:text-brand-main-100"
+            className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] hover:bg-[var(--es-hover)] hover:text-brand-main-100"
         >
             <Iconify.Icon
                 icon={
@@ -514,35 +895,50 @@ function CopyText({ label, text }: { label: string; text: string }) {
 
 // ─── Empty state ────────────────────────────────────────────────────
 
+type EmptyAction = { label: string; onClick: () => void }
+
 function EmptyState({
-    hasSession,
-    isStreaming,
+    icon,
+    title,
+    body,
+    action,
+    secondary,
 }: {
-    hasSession: boolean
-    isStreaming: boolean
+    icon: string
+    title: string
+    body: string
+    action?: EmptyAction
+    secondary?: EmptyAction
 }) {
     return (
-        <div className="flex flex-col items-center justify-center h-full px-6 pb-16 pt-12">
-            <div className="mb-4 rounded-xl border border-brand-main-600 bg-brand-main-800 p-3">
-                <Iconify.Icon
-                    icon="heroicons:document-text"
-                    className="size-6 text-brand-main-400"
-                />
+        <div className="flex h-full flex-col items-center justify-center px-6 pb-16 pt-12">
+            <div className="mb-4 rounded-xl bg-[var(--es-control-bg)] p-3 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
+                <Iconify.Icon icon={icon} className="size-6 text-brand-main-400" />
             </div>
-            <h3 className="mb-1.5 text-sm font-medium text-brand-main-50">
-                {!hasSession
-                    ? 'No sandbox selected'
-                    : isStreaming
-                      ? 'Waiting for activity'
-                      : 'Not streaming'}
-            </h3>
-            <p className="max-w-md text-center text-xs leading-relaxed text-brand-main-400">
-                {!hasSession
-                    ? 'Select a sandbox to see its logs.'
-                    : isStreaming
-                      ? 'Commands run in the Shell tab or through the Exec API show up here, one row each, with their output.'
-                      : 'Click Stream to follow this sandbox’s logs.'}
-            </p>
+            <h3 className="mb-1.5 text-center text-sm font-medium text-brand-main-50">{title}</h3>
+            <p className="max-w-md text-center text-xs leading-relaxed text-brand-main-400">{body}</p>
+            {(action || secondary) && (
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    {action && (
+                        <button
+                            type="button"
+                            onClick={action.onClick}
+                            className="h-7 rounded-md bg-[var(--es-control-bg)] px-2.5 text-xs text-brand-main-100 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] hover:bg-[var(--es-hover)]"
+                        >
+                            {action.label}
+                        </button>
+                    )}
+                    {secondary && (
+                        <button
+                            type="button"
+                            onClick={secondary.onClick}
+                            className="h-7 rounded-md px-2.5 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-100"
+                        >
+                            {secondary.label}
+                        </button>
+                    )}
+                </div>
+            )}
         </div>
     )
 }
