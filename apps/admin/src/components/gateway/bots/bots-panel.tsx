@@ -394,7 +394,7 @@ export const BotsPanel = forwardRef<
                                 <Button variant="ghost" size="sm" onClick={() => setSetup({ bot })} aria-label={`Setup ${bot.name}`}>
                                     Setup
                                 </Button>
-                                <RowMenu label={`Actions for ${bot.name}`}>
+                                <RowMenu label="Bot actions">
                                     <RowMenuItem
                                         icon="lucide:pencil"
                                         label="Edit"

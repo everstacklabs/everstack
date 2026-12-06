@@ -70,7 +70,7 @@ const ALLOWED: Allowed[] = [
   { file: 'components/layout/shell/page-views.tsx', attribute: 'aria-label', expression: 'label', reason: 'tab list name; every caller passes a literal (Status, Metrics views, Alerts views)' },
   { file: 'components/layout/shell/toolbar-controls.tsx', attribute: 'aria-label', expression: 'label', reason: 'icon button, overflow menu and search names; callers pass literals' },
   { file: 'components/layout/shell/time-scope-pill.tsx', attribute: 'aria-label', expression: 'label', reason: 'option group name; callers pass literals (Bucket size)' },
-  { file: 'routes/observability/alerts.tsx', attribute: 'aria-label', expression: 'label', reason: 'row menu name; callers pass literals (Rule actions, Alert actions, Target actions)' },
+  { file: 'components/layout/shell/row-menu.tsx', attribute: 'aria-label', expression: 'label', reason: 'row menu name; callers pass literals (Rule actions, Alert actions, Target actions, Bot actions)' },
   { file: 'components/evaluations/create-eval-run-page.tsx', attribute: 'href', expression: 'EVAL_RUNS_DOCS_URL', reason: 'docs URL constant' },
   { file: 'routes/deployments/sandboxes/index.tsx', attribute: 'href', expression: 'SANDBOX_DOCS_URL', reason: 'docs URL constant' },
   { file: 'components/ee/feature-gate-banner.tsx', attribute: 'href', expression: 'upgradeUrl', reason: 'plan upgrade URL from the feature gate response' },
