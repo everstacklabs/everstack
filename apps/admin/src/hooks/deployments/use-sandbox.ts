@@ -638,12 +638,13 @@ export function useUnexposePort(): UseMutationResult<
 
 export function useSandboxCrons(
   sessionId: string | undefined,
+  sandboxId?: string,
 ): UseQueryResult<{ crons: SandboxCron[] }, Error> {
   const orgId = useOrganizationId()
 
   return useQuery({
-    queryKey: [...SANDBOX_CRONS_KEY, orgId, sessionId],
-    queryFn: () => listCrons(orgId, sessionId!),
+    queryKey: [...SANDBOX_CRONS_KEY, orgId, sessionId, sandboxId],
+    queryFn: () => listCrons(orgId, sessionId!, sandboxId),
     enabled: !!orgId && !!sessionId,
     refetchInterval: 5000,
   })

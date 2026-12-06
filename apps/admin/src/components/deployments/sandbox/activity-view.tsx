@@ -16,7 +16,7 @@ export function ActivityView() {
     const { activeSandboxId, activeSessionId, instances } = useSandboxContext()
     const instance = instances.find((item) => item.id === activeSandboxId)
     const activity = useActivityEvents(activeSandboxId)
-    const crons = useSandboxCrons(activeSessionId)
+    const crons = useSandboxCrons(activeSessionId, activeSandboxId)
     const webhooks = useSandboxWebhooks(activeSessionId)
     const automations = (crons.data?.crons?.length ?? 0) + (webhooks.data?.webhooks?.length ?? 0)
 

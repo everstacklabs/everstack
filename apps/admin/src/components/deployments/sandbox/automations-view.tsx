@@ -45,8 +45,8 @@ const KINDS = {
 type Kind = keyof typeof KINDS
 
 export function AutomationsView() {
-    const { activeSessionId } = useSandboxContext()
-    const crons = useSandboxCrons(activeSessionId)
+    const { activeSessionId, activeSandboxId } = useSandboxContext()
+    const crons = useSandboxCrons(activeSessionId, activeSandboxId)
     const webhooks = useSandboxWebhooks(activeSessionId)
     const [creating, setCreating] = useState<Kind | null>(null)
 
