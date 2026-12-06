@@ -12,6 +12,9 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { ArrowUpRight, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
+/** A semantic colour for a value or quick filter, from the status tokens. */
+export type EsqlTone = 'danger' | 'warning' | 'success' | 'info'
+
 export type EsqlSchemaValue = { value: string; description?: string }
 
 export type EsqlSchemaField = {
@@ -25,9 +28,11 @@ export type EsqlSchemaField = {
     values?: EsqlSchemaValue[]
     /** More values, such as ones the page has loaded; may be async. */
     suggest?: (prefix: string) => string[] | Promise<string[]>
+    /** Colour for a value with a natural meaning (stderr, a failed exit code). */
+    tone?: (value: string) => EsqlTone | undefined
 }
 
-export type EsqlQuickFilter = { label: string; term: string }
+export type EsqlQuickFilter = { label: string; term: string; tone?: EsqlTone }
 
 export type EsqlDialect = {
     /** The committed query. */
@@ -92,11 +97,41 @@ const quoteIfNeeded = (v: string) => (/[\s"']/.test(v) ? `"${v.replace(/"/g, '\\
 
 type Item =
     | { kind: 'field'; field: EsqlSchemaField }
-    | { kind: 'value'; value: string; description?: string }
+    | { kind: 'value'; value: string; description?: string; tone?: EsqlTone }
 
 const MAX_VALUES = 8
 
-export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect; className?: string }) {
+/*
+ * Syntax colours, matching the ESQL editor's highlighter (esql-editor.tsx):
+ * field keys and keywords are brand-secondary-300. That step is pale lilac
+ * in the light theme, so light uses 600, the same pairing the terminal's
+ * magenta uses. Values take the status tokens the log rows use.
+ */
+const KEY = 'text-brand-secondary-300 light:text-brand-secondary-600'
+const KEY_SIGIL = 'text-brand-secondary-400 light:text-brand-secondary-500'
+const TONE_TEXT: Record<EsqlTone, string> = {
+    danger: 'text-danger',
+    warning: 'text-warning',
+    success: 'text-success',
+    info: 'text-info',
+}
+/** Quick filters keep their tone through hover and press; the fill shows the state. */
+const TONE_FILTER: Record<EsqlTone, string> = {
+    danger: 'text-danger hover:text-danger',
+    warning: 'text-warning hover:text-warning',
+    success: 'text-success hover:text-success',
+    info: 'text-info hover:text-info',
+}
+
+/**
+ * `row` is a full-width band under a toolbar. `field` is a search box that
+ * sits inside a toolbar row next to other controls; its menus open under
+ * the box instead of the page gutter.
+ */
+export type DialectFilterBarVariant = 'row' | 'field'
+
+export function DialectFilterBar({ dialect, className, variant = 'row' }: { dialect: EsqlDialect; className?: string; variant?: DialectFilterBarVariant }) {
+    const field = variant === 'field'
     const { value, onApply, fields, operators, quickFilters = [], isTermOn, onToggleTerm, docsHref, placeholder, trailing } = dialect
     const [draft, setDraft] = useState(value)
     const [caret, setCaret] = useState(0)
@@ -147,7 +182,7 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
             const add = (v: string, description?: string) => {
                 if (seen.has(v) || (p && !v.toLowerCase().startsWith(p) && !v.toLowerCase().includes(p))) return
                 seen.add(v)
-                out.push({ kind: 'value', value: v, description })
+                out.push({ kind: 'value', value: v, description, tone: valueField?.tone?.(v) })
             }
             for (const v of valueField?.values ?? []) add(v.value, v.description)
             if (asyncValues.key === suggestKey) for (const v of asyncValues.values) add(v)
@@ -228,9 +263,14 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
     const activeId = active >= 0 ? `${listId}-opt-${active}` : undefined
 
     return (
-        <div className={cn('relative shrink-0 border-b border-[var(--es-edge)]', className)}>
+        <div className={cn('relative shrink-0', !field && 'border-b border-[var(--es-edge)]', className)}>
             <div
-                className="flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 px-4 py-1 text-sm"
+                className={cn(
+                    'flex min-w-0 items-center gap-1.5 text-sm',
+                    field
+                        ? 'h-9 rounded-md bg-[var(--es-control-bg)] pr-1 pl-2.5 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] transition-shadow focus-within:shadow-[inset_0_0_0_1px_var(--es-focus)]'
+                        : 'min-h-11 flex-wrap px-4 py-1',
+                )}
                 onClick={() => inputRef.current?.focus()}
             >
                 <Search aria-hidden className="mr-1 size-3.5 shrink-0 text-brand-main-450" />
@@ -298,7 +338,10 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
                             } else inputRef.current?.blur()
                         }
                     }}
-                    className="h-9 min-w-[140px] flex-1 bg-transparent px-1 font-mono text-[13px] text-brand-main-50 outline-none placeholder:font-sans placeholder:text-brand-main-450"
+                    className={cn(
+                        'min-w-0 flex-1 bg-transparent px-1 font-mono text-[13px] text-brand-main-50 outline-none placeholder:font-sans placeholder:text-brand-main-450',
+                        field ? 'h-full placeholder:text-brand-main-400' : 'h-9 min-w-[140px]',
+                    )}
                 />
                 {dirty && !error && (
                     <span className="hidden shrink-0 text-xs text-brand-main-450 sm:inline">
@@ -327,7 +370,10 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
 
             {open && (
                 <div
-                    className="absolute top-full left-4 z-30 mt-1.5 w-[min(560px,calc(100%-2rem))] overflow-hidden rounded-lg bg-[var(--es-raised-bg)] shadow-[var(--es-shadow-floating)]"
+                    className={cn(
+                        'absolute top-full z-30 mt-1.5 overflow-hidden rounded-lg bg-[var(--es-raised-bg)] shadow-[var(--es-shadow-floating)]',
+                        field ? 'left-0 w-[min(560px,calc(100vw-2rem))]' : 'left-4 w-[min(560px,calc(100%-2rem))]',
+                    )}
                     onMouseDown={(e) => e.preventDefault()}
                 >
                     <div className="px-2.5 pt-2 pb-1 text-[11.5px] font-medium text-brand-main-450">
@@ -350,7 +396,21 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
                                         i === active && 'bg-[var(--es-hover)]',
                                     )}
                                 >
-                                    <span className="w-28 shrink-0 truncate font-mono text-[12.5px] text-brand-main-50 max-sm:w-24">{label}</span>
+                                    <span
+                                        className={cn(
+                                            'w-28 shrink-0 truncate font-mono text-[12.5px] max-sm:w-24',
+                                            item.kind === 'field' ? KEY : (item.tone && TONE_TEXT[item.tone]) || 'text-brand-main-50',
+                                        )}
+                                    >
+                                        {item.kind === 'field' ? (
+                                            <>
+                                                <span className={KEY_SIGIL}>@</span>
+                                                {item.field.name}
+                                            </>
+                                        ) : (
+                                            label
+                                        )}
+                                    </span>
                                     {description && <span className="min-w-0 truncate text-[12.5px] text-brand-main-400">{description}</span>}
                                 </li>
                             )
@@ -370,7 +430,7 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
                                             key={op}
                                             type="button"
                                             onClick={() => insertOperator(op)}
-                                            className="h-6 min-w-6 rounded-md bg-[var(--es-control-bg)] px-1.5 font-mono text-[11.5px] text-brand-main-200 shadow-[inset_0_0_0_0.5px_var(--es-edge)] outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50"
+                                            className="h-6 min-w-6 rounded-md bg-[var(--es-control-bg)] px-1.5 font-mono text-[11.5px] text-brand-secondary-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)] outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-secondary-200 light:text-brand-secondary-600 light:hover:text-brand-secondary-700"
                                         >
                                             {op}
                                         </button>
@@ -391,6 +451,7 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
                                             on
                                                 ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
                                                 : 'text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50',
+                                            q.tone && TONE_FILTER[q.tone],
                                         )}
                                     >
                                         {q.label}
@@ -414,7 +475,7 @@ export function DialectFilterBar({ dialect, className }: { dialect: EsqlDialect;
             )}
 
             {error && !open && (
-                <div role="alert" className="absolute top-full left-4 z-20 mt-1 rounded border border-danger-border bg-danger-surface px-2.5 py-1.5 text-[12px] text-danger shadow-xl">
+                <div role="alert" className={cn('absolute top-full z-20 mt-1 rounded border border-danger-border bg-danger-surface px-2.5 py-1.5 text-[12px] text-danger shadow-xl', field ? 'left-0' : 'left-4')}>
                     {error}
                 </div>
             )}

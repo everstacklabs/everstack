@@ -31,6 +31,26 @@ export type SandboxLogField = {
     values?: { value: string; description: string }[]
 }
 
+/**
+ * The status tone a value suggestion is drawn in, matching the log rows:
+ * stderr, errors and failed exits in danger, a clean exit in success, events
+ * in info and API rows in warning (the row badges). Others stay neutral.
+ */
+export function sandboxLogValueTone(field: string, value: string): 'danger' | 'warning' | 'success' | 'info' | undefined {
+    switch (field) {
+        case 'stream':
+            return value === 'stderr' ? 'danger' : value === 'system' ? 'info' : undefined
+        case 'source':
+            return value === 'exec' ? 'warning' : value === 'lifecycle' ? 'info' : undefined
+        case 'level':
+            return value === 'error' ? 'danger' : value === 'info' ? 'info' : undefined
+        case 'exit_code':
+            if (!/^-?\d+$/.test(value)) return undefined
+            return Number(value) === 0 ? 'success' : 'danger'
+    }
+    return undefined
+}
+
 export const SANDBOX_LOG_FIELDS: SandboxLogField[] = [
     {
         name: 'stream',
