@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
@@ -26,6 +27,7 @@ func newSessionMock(t *testing.T) (*APIKeyConnectInterceptor, sqlmock.Sqlmock) {
 	}
 	t.Cleanup(func() { rawDB.Close() })
 	i := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(rawDB, "sqlmock"))
+	entryaccesstest.StartGateway(i.entryDB, mock)
 	mock.ExpectQuery(sessionlivetest.QueryPattern).
 		WithArgs("cookie").
 		WillReturnRows(sessionlivetest.LegacyRows("user-1", time.Now().Add(time.Hour)))

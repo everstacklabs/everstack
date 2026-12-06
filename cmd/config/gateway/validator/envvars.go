@@ -120,6 +120,19 @@ var EnvVarRegistry = []EnvVar{
 		Description: "ClickHouse connection DSN (e.g., clickhouse://user:pass@host:9000/dbname)",
 	},
 
+	{
+		ConfigKey:    "features.sandbox.log_history.enabled",
+		EnvName:      "EVS_FEATURES_SANDBOX_LOG_HISTORY_ENABLED",
+		Description:  "Capture sandbox command output and lifecycle events to ClickHouse",
+		DefaultValue: "false",
+	},
+	{
+		ConfigKey:    "features.sandbox.log_history.enterprise_retention_days",
+		EnvName:      "EVS_FEATURES_SANDBOX_LOG_HISTORY_ENTERPRISE_RETENTION_DAYS",
+		Description:  "Override the Enterprise sandbox log retention window in days",
+		DefaultValue: "90",
+	},
+
 	// ==========================================================================
 	// Server Configuration
 	// ==========================================================================

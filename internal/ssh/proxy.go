@@ -653,7 +653,8 @@ func (p *Proxy) authorizePublicKeySandbox(
 
 	// API-key principals have a separate grant model. Their historical
 	// hash-derived aliases and stable IDs are not human user identities.
-	if !p.config.KeyStore.AllowsEntry(ctx, p.config.AuthorizationDB, sshKey.UserID, tenantID, "ssh_user_key") {
+	// SSH has one answer for every refusal, outage included: "auth failed".
+	if err := p.config.KeyStore.EntryDecision(ctx, p.config.AuthorizationDB, sshKey.UserID, tenantID, "ssh_user_key").CheckPermission("ssh_user_key", "sandboxes.write"); err != nil {
 		return nil, fmt.Errorf("auth failed")
 	}
 	go p.config.KeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
@@ -798,7 +799,7 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 	if entryInstanceID == "" {
 		entryInstanceID = inst.Config.TenantID
 	}
-	if !p.config.KeyStore.AllowsEntry(ctx, p.config.AuthorizationDB, token.CreatedBy, entryInstanceID, "ssh_temporary_token") {
+	if err := p.config.KeyStore.EntryDecision(ctx, p.config.AuthorizationDB, token.CreatedBy, entryInstanceID, "ssh_temporary_token").CheckPermission("ssh_temporary_token", "sandboxes.write"); err != nil {
 		return nil, fmt.Errorf("auth failed")
 	}
 	remoteIP, _, _ := net.SplitHostPort(connMeta.RemoteAddr().String())

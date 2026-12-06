@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"hash/fnv"
 	"io"
@@ -57,6 +58,12 @@ type SandboxManager struct {
 	instances          map[string]*Instance // sessionID → Instance
 	instancesBySandbox map[string]*Instance // sandboxID → Instance
 	mu                 sync.RWMutex
+
+	// codingAgentProbes caches the last guest probe per sandbox ID
+	// (codingAgentProbe), so the idle checker's 15s tick does not exec
+	// into the same guest every tick. See coding_agents_idle.go.
+	codingAgentProbes sync.Map
+
 	reaper             *Reaper
 	lastUsedFlushStop  context.CancelFunc // stops the standalone last_used_at flusher
 	lastTouchWrite     sync.Map           // sandboxID -> time.Time of last write-through
@@ -69,9 +76,11 @@ type SandboxManager struct {
 	repoLocks          map[string]*sync.Mutex
 
 	// Buffered event writer (replaces per-call goroutines).
-	eventCh     chan eventEnvelope
-	eventCancel context.CancelFunc
-	eventDone   chan struct{}
+	eventCh             chan eventEnvelope
+	eventCancel         context.CancelFunc
+	eventDone           chan struct{}
+	logHistory          atomic.Pointer[loghistory.Recorder]
+	processLogObservers processLogWatchLimiter
 
 	// GitHub App client for git operations (clone repos). Set via SetGitHubApp().
 	githubApp *github.App
@@ -993,6 +1002,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		Name:           name,
 		DNSServers:     m.globalConfig.DNSServers,
 		SSHEnabled:     config.SSHEnabled,
+		CodingAgent:    config.CodingAgent,
 		AgentID:        agentID,
 		BrowserSidecar: config.BrowserSidecar,
 		Metered:        meteredCeiling,
@@ -1709,6 +1719,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		GitBranch:         config.GitBranch,
 		GitInstallationID: config.GitInstallationID,
 		SSHEnabled:        config.SSHEnabled,
+		CodingAgent:       config.CodingAgent,
 		BrowserSidecar:    config.BrowserSidecar,
 	}
 
@@ -2168,6 +2179,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	result, err := m.backend.Exec(execCtx, inst.ID, req)
 
 	durationMs := time.Since(start).Milliseconds()
+	m.recordExecHistory(inst, req, cmdStr, start, durationMs, result, err)
 	if err != nil {
 		span.SetAttributes(attribute.Int64(attrs.SandboxDurationMs, durationMs))
 		telemetry.RecordError(span, err)
@@ -2897,7 +2909,7 @@ func (m *SandboxManager) flushLastUsedTimestamps() {
 	const q = `
 		UPDATE sandbox_instances
 		SET last_used_at = $1
-		WHERE id = $2
+		WHERE id = $2 AND (last_used_at IS NULL OR last_used_at < $1)
 		  AND status = 'running'
 		  AND COALESCE(NULLIF(lifecycle_state, ''), 'running') = 'running'`
 	for _, e := range entries {
@@ -3573,6 +3585,10 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
 
 	m.TouchActivity(sessionID, "shell_open")
+	// Every open, not only id-less ones: the console mints its own tab id,
+	// so even the very first shell arrives with one. The guest launches
+	// the agent once per sandbox whatever this writes.
+	m.primeCodingAgent(ctx, inst)
 	sess, err := m.openShell(ctx, inst.ID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
@@ -3599,6 +3615,7 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
 	m.TouchActivityBySandboxID(sandboxID, "ssh_shell_open")
+	m.primeCodingAgent(ctx, inst)
 	sess, err := m.openShell(ctx, sandboxID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
@@ -4328,19 +4345,26 @@ func (m *SandboxManager) aggregateStats(ctx context.Context, tenantID string) *C
 //
 // Keep-warm sandboxes (KeepWarm=true) use DefaultKeepWarmIdleSecs as their
 // idle timeout and are skipped entirely when they still have active triggers.
-// IdleSleepCandidatesSpecial returns sandbox IDs for the rows the
+// IdleSleepCandidate carries the tier or keep-warm cutoff so the checker
+// can reject a stale manager decision when the database has newer activity.
+type IdleSleepCandidate struct {
+	ID         string
+	IdleBefore time.Time
+}
+
+// IdleSleepCandidatesSpecial returns candidates for the rows the
 // reconciler IdleChecker's SQL pass intentionally excludes: persistent
 // troopers (tier-resolved idle window, never while a turn is active)
 // and keep-warm sandboxes (longer window, skipped while triggers
 // exist). The IdleChecker calls this hook each tick and writes
 // desired_state='sleeping' for the returned IDs; SetDesiredState only
 // advances running rows, so a stale candidate is a harmless no-op.
-func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
+func (m *SandboxManager) IdleSleepCandidatesSpecial() []IdleSleepCandidate {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	now := time.Now()
-	var out []string
+	var out []IdleSleepCandidate
 	for _, inst := range m.instances {
 		if inst.LifecycleState != "" && inst.LifecycleState != LifecycleRunning {
 			continue
@@ -4362,7 +4386,7 @@ func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
 				continue
 			}
 			if !inst.LastUsedAt.IsZero() && now.After(inst.LastUsedAt.Add(idleTimeout)) {
-				out = append(out, inst.ID)
+				out = append(out, IdleSleepCandidate{ID: inst.ID, IdleBefore: now.Add(-idleTimeout)})
 			}
 		case inst.KeepWarm:
 			keepWarmSecs := m.globalConfig.DefaultKeepWarmIdleSecs
@@ -4375,7 +4399,7 @@ func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
 			if m.hasActiveTriggers(inst.ID) {
 				continue
 			}
-			out = append(out, inst.ID)
+			out = append(out, IdleSleepCandidate{ID: inst.ID, IdleBefore: now.Add(-time.Duration(keepWarmSecs) * time.Second)})
 		}
 	}
 	return out
@@ -4409,7 +4433,7 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 				continue
 			}
 
-			tier := "free" // dev mode default: 30s idle-to-sleep
+			tier := "free"
 			if m.trooperLimitResolver != nil {
 				tier = m.trooperLimitResolver.ResolvePlanTier(inst.Config.TenantID)
 			}

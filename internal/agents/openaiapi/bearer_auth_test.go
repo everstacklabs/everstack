@@ -11,6 +11,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
 )
@@ -146,6 +147,9 @@ func newBearerAuthMock(t *testing.T) (*sqlx.DB, sqlmock.Sqlmock) {
 		}
 		_ = raw.Close()
 	})
+	db := sqlx.NewDb(raw, "sqlmock")
+	entryaccesstest.StartGateway(db, mock)
+	return db, mock
 }
 
 func serveBearer(t *testing.T, db *sqlx.DB, identity deviceauth.Identity) (int, string) {

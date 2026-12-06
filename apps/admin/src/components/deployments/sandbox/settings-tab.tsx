@@ -46,28 +46,26 @@ export function SettingsTab() {
     }
 
     const handleSave = () => {
-        const parse = (v: string, min: number): number | undefined => {
-            const trimmed = v.trim()
-            if (trimmed === '') return undefined
-            const n = Number(trimmed)
-            if (!Number.isInteger(n) || n < min) return undefined
-            return n
+        const intervals: { autoStopInterval?: number; autoArchiveInterval?: number; autoDeleteInterval?: number } = {}
+        const fields = [
+            ['autoStopInterval', 'Auto-stop', autoStop, 0],
+            ['autoArchiveInterval', 'Auto-archive', autoArchive, 0],
+            ['autoDeleteInterval', 'Auto-delete', autoDelete, -1],
+        ] as const
+        for (const [key, label, input, min] of fields) {
+            if (input.trim() === '') continue
+            const minutes = Number(input)
+            if (!Number.isInteger(minutes) || minutes < min || minutes > 2147483647) {
+                toast.error(`${label} must be a whole number from ${min} to 2147483647 minutes`)
+                return
+            }
+            if (minutes !== inst[key]) intervals[key] = minutes
         }
-        const payload = {
-            sandboxId: inst.id,
-            autoStopInterval: parse(autoStop, 0),
-            autoArchiveInterval: parse(autoArchive, 0),
-            autoDeleteInterval: parse(autoDelete, -1),
-        }
-        if (
-            payload.autoStopInterval === undefined &&
-            payload.autoArchiveInterval === undefined &&
-            payload.autoDeleteInterval === undefined
-        ) {
-            toast.error('Nothing to save (values must be whole minutes)')
+        if (Object.keys(intervals).length === 0) {
+            toast.info('No interval changes to save')
             return
         }
-        updateIntervals.mutate(payload, {
+        updateIntervals.mutate({ sandboxId: inst.id, ...intervals }, {
             onSuccess: () => toast.success('Auto-lifecycle intervals updated'),
             onError: (e) => toast.error(`Update failed: ${e.message}`),
         })

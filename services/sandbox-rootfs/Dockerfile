@@ -171,6 +171,61 @@ RUN install -d -o sandbox -g sandbox -m 0755 /home/sandbox/.npm-global \
   && printf '\n# Everstack: user-writable npm global prefix (no sudo for `npm i -g`)\nexport NPM_CONFIG_PREFIX="$HOME/.npm-global"\nexport PATH="$HOME/.npm-global/bin:$PATH"\n' \
        >> /home/sandbox/.bashrc
 
+# Coding agents: Claude Code, Codex, OpenCode, Pi, Cursor CLI, Kilo Code,
+# Droid, Gemini CLI and Amp, ready on PATH like Railway and Daytona ship
+# them. A sandbox created with `coding_agent` starts one of them in its
+# first console shell (internal/sandbox/coding_agents.go and the hook in
+# internal/sandbox/docker/common/shell/coding-agent.sh).
+#
+# Installed as the sandbox user into its home (~/.local/bin, ~/.npm-global,
+# ~/.opencode/bin, ~/.amp/bin) with each vendor's own installer, so every
+# CLI can update itself without sudo. npm packages and Claude Code are
+# pinned; the other native installers take no version and fetch their
+# latest release, so /etc/everstack-coding-agents records what landed.
+# Measured 2026-12-06 on linux/amd64: about 2.9 GiB in total, which is why
+# rootfsConverter.sizeMB must grow with the digest pin that ships this.
+#
+# The --version calls create per-user state (Claude Code writes a machineID
+# and userID to ~/.claude.json). That state is deleted at the end so no two
+# sandboxes share an identity and each agent starts fresh.
+ARG CLAUDE_CODE_VERSION=2.1.337
+ARG CODEX_VERSION=0.174.0
+ARG PI_VERSION=1.8.0
+ARG KILO_VERSION=7.8.40
+ARG GEMINI_CLI_VERSION=0.72.0
+USER sandbox
+RUN set -eux; \
+    export HOME=/home/sandbox NPM_CONFIG_PREFIX=/home/sandbox/.npm-global; \
+    export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.opencode/bin:$HOME/.amp/bin:$PATH"; \
+    cd "$HOME"; \
+    curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}"; \
+    npm install -g --no-fund --no-audit \
+      "@openai/codex@${CODEX_VERSION}" \
+      "@kilocode/cli@${KILO_VERSION}" \
+      "@google/gemini-cli@${GEMINI_CLI_VERSION}"; \
+    npm install -g --no-fund --no-audit --ignore-scripts \
+      "@earendil-works/pi-coding-agent@${PI_VERSION}"; \
+    curl -fsSL https://opencode.ai/install | bash; \
+    curl -fsS https://cursor.com/install | bash; \
+    curl -fsSL https://app.factory.ai/cli | sh; \
+    curl -fsSL https://ampcode.com/install.sh | bash; \
+    for bin in claude codex opencode pi cursor-agent kilo droid gemini amp; do \
+      printf '%s\t%s\n' "$bin" "$("$bin" --version 2>/dev/null | tail -n 1)"; \
+    done > /tmp/coding-agents; \
+    cut -f2 /tmp/coding-agents | grep -qx '' && { cat /tmp/coding-agents; echo "a coding agent did not report a version" >&2; exit 1; }; \
+    rm -rf "$HOME/.claude" "$HOME/.claude.json" "$HOME/.codex" "$HOME/.gemini" \
+      "$HOME/.cursor" "$HOME/.config/kilo" "$HOME/.config/opencode" \
+      "$HOME/.local/share/kilo" "$HOME/.local/share/opencode" \
+      "$HOME/.local/state" "$HOME/.cache" "$HOME/.npm"
+USER root
+RUN install -m 0644 /tmp/coding-agents /etc/everstack-coding-agents \
+  && rm -f /tmp/coding-agents \
+  && printf 'export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.amp/bin:$PATH"\n' \
+       > /etc/profile.d/91-coding-agents.sh \
+  && chmod 0644 /etc/profile.d/91-coding-agents.sh \
+  && printf '\n# Everstack: coding agent CLIs installed in the home directory\nexport PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.amp/bin:$PATH"\n' \
+       >> /home/sandbox/.bashrc
+
 # Stable guest-side hostname. kubelet overwrites /etc/hostname at
 # container-start time with the pod's name (e.g.
 # "firecracker-agent-xxxxx"), which would otherwise leak through to

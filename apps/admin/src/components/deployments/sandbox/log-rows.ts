@@ -1,3 +1,5 @@
+import type { MatchableBlock } from '@/utils/esql/sandbox-logs'
+
 /**
  * Turns the sandbox log stream into the rows the Logs tab shows.
  *
@@ -72,6 +74,8 @@ export interface LogRow {
      * is known, otherwise any stderr; or an error event.
      */
     failed: boolean
+    /** Session the row ran in, when known (history rows carry it). */
+    session?: string | null
 }
 
 const ENTRY_RE =
@@ -267,6 +271,113 @@ export function buildLogRows(entries: readonly LogEntry[]): LogRow[] {
         rows.push(row)
     }
     return rows
+}
+
+/** One stored line from GET /v1/sandbox/{id}/logs/history. */
+export interface HistoryRow {
+    sandbox_id: string
+    session_id: string
+    /** RFC 3339 with up to nanosecond precision. Every row of a block shares it. */
+    ts: string
+    block_id: string
+    seq: number
+    stream: LogStream
+    source: 'exec' | 'lifecycle' | 'shell' | (string & {})
+    level: 'info' | 'error' | (string & {})
+    line: string
+    command?: string
+    exit_code?: number
+}
+
+/**
+ * Groups history rows (oldest first, as the page merge keeps them) into the
+ * same rows the live tail shows: one per exec block with its output folded
+ * in, one per lifecycle event. Rows are grouped by block_id, not by
+ * position, so a block split across two pages joins up once both are loaded.
+ * `idFor` must return the same id for the same block across calls.
+ */
+export function historyToLogRows(rows: readonly HistoryRow[], idFor: (blockId: string) => number): LogRow[] {
+    const out: LogRow[] = []
+    const byBlock = new Map<string, LogRow>()
+    for (const r of rows) {
+        const time = new Date(r.ts)
+        const entry: LogEntry = {
+            seq: idFor(r.block_id),
+            rawTime: r.ts,
+            time: Number.isNaN(time.getTime()) ? null : time,
+            stream: r.stream,
+            text: r.line,
+        }
+        const existing = byBlock.get(r.block_id)
+
+        if (r.source === 'exec') {
+            let row = existing
+            if (!row) {
+                // The `$ command` head may sit on a page not loaded yet; the
+                // command column carries it on every row.
+                row = newRow(entry, 'command', 'api', r.command ?? (r.line.startsWith('$ ') ? r.line.slice(2) : r.line))
+                row.session = r.session_id || null
+                byBlock.set(r.block_id, row)
+                out.push(row)
+            }
+            if (r.stream === 'system' && r.line.startsWith('$ ') && r.seq === 0) continue
+            if (r.stream === 'exit') {
+                const info = parseExit(r.line) ?? (r.exit_code != null ? { code: r.exit_code, durationMs: null, timedOut: false } : null)
+                if (info) {
+                    row.exit = info
+                    row.failed = info.code !== 0 || info.timedOut
+                }
+                continue
+            }
+            row.output.push({ stream: r.stream, text: r.line })
+            if (r.level === 'error' && !row.exit) row.failed = true
+            continue
+        }
+
+        if (r.source === 'lifecycle') {
+            if (existing) {
+                existing.output.push({ stream: r.stream, text: r.line })
+                continue
+            }
+            const { title, meta } = describeEvent(r.line)
+            const row = newRow(entry, 'event', 'system', title)
+            row.meta = meta
+            row.session = r.session_id || null
+            row.failed = r.level === 'error'
+            byBlock.set(r.block_id, row)
+            out.push(row)
+            continue
+        }
+
+        // Shell rows (Phase 2): one row per line, like the live fallback.
+        const row = newRow(entry, 'output', 'shell', r.line)
+        row.id = idFor(`${r.block_id}:${r.seq}`)
+        row.session = r.session_id || null
+        row.failed = r.stream === 'stderr' || r.level === 'error'
+        out.push(row)
+    }
+    return out
+}
+
+/** What a filter clause can see of a row (see matchesSandboxLogFilter). */
+export function matchableRow(row: LogRow, fallbackSession: string | null): MatchableBlock {
+    const streams = new Set<string>()
+    if (row.kind === 'event') streams.add('system')
+    if (row.kind === 'command' && row.source === 'api') streams.add('system')
+    if (row.source === 'shell' && row.kind !== 'output') streams.add('shell')
+    if (row.kind === 'output') streams.add(row.failed ? 'stderr' : 'stdout')
+    for (const o of row.output) streams.add(o.stream)
+    if (row.exit) streams.add('exit')
+    const stderr = row.output.some((o) => o.stream === 'stderr')
+    return {
+        streams: [...streams],
+        source: row.source === 'api' ? 'exec' : row.source === 'system' ? 'lifecycle' : 'shell',
+        command: row.kind === 'command' ? row.title : null,
+        exitCode: row.exit?.code ?? null,
+        session: row.session ?? fallbackSession,
+        level: row.failed || stderr ? 'error' : 'info',
+        lines: [row.title, ...(row.meta ? [row.meta] : []), ...row.output.map((o) => o.text)],
+    }
 }
 
 export type RowFilter = 'all' | 'commands' | 'errors' | 'system'

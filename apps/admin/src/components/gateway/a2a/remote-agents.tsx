@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { forwardRef, useImperativeHandle, useState } from 'react'
 import { ui } from '@everstack/ui'
+import { SkelRows } from '@everstack/ui/rows'
 import {
   describeInteropError,
   useDeleteRemoteAgent,
@@ -40,9 +41,18 @@ const selectTriggerClass =
   'w-full bg-brand-main-900/60 border-brand-main-600 text-white light:text-brand-main-50'
 const selectContentClass =
   'bg-brand-main-900 border-brand-main-600 text-white light:text-brand-main-50'
-const mutedClass = 'text-white/45 light:text-black/45'
+const mutedClass = 'text-brand-main-400'
 
-export function RemoteAgents() {
+/** Lets a page toolbar open the Add form. */
+export type RemoteAgentsHandle = { add: () => void }
+
+export const RemoteAgents = forwardRef<
+  RemoteAgentsHandle,
+  {
+    /** Draws Add remote agent in the section head; off when the page toolbar has it. */
+    inlineAdd?: boolean
+  }
+>(function RemoteAgents({ inlineAdd = true }, ref) {
   const remotes = useRemoteAgents()
   const upsert = useUpsertRemoteAgent()
   const del = useDeleteRemoteAgent()
@@ -105,6 +115,7 @@ export function RemoteAgents() {
     )
   }
   const list = remotes.data ?? []
+  useImperativeHandle(ref, () => ({ add: () => edit(null) }))
 
   return (
     <div className="space-y-6 p-4">
@@ -119,12 +130,14 @@ export function RemoteAgents() {
             restart.
           </p>
         </div>
-        <Button variant="outline" onClick={() => edit(null)}>
-          Add remote agent
-        </Button>
+        {inlineAdd && (
+          <Button variant="outline" onClick={() => edit(null)}>
+            Add remote agent
+          </Button>
+        )}
       </div>
       {remotes.isLoading && (
-        <p className={`text-sm ${mutedClass}`}>Loading connections…</p>
+        <SkelRows count={3} label="Loading connections" lines={2} trail="button" />
       )}
       {remotes.isError && (
         <p role="alert" className="text-sm text-danger">
@@ -360,4 +373,4 @@ export function RemoteAgents() {
       </Dialog>
     </div>
   )
-}
+})

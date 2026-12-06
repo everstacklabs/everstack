@@ -7,6 +7,8 @@ import {
     parseExit,
     parseLogLines,
     splitPrompt,
+    historyToLogRows,
+    type HistoryRow,
 } from './log-rows'
 
 const rows = (lines: string[]) => buildLogRows(parseLogLines(lines))
@@ -224,5 +226,54 @@ describe('helpers', () => {
         expect(filterRows(r, 'all', 'vitest').map((x) => x.title)).toEqual([
             'npm test',
         ])
+    })
+})
+
+describe('historyToLogRows', () => {
+    const base = { sandbox_id: 'sb', session_id: 's1', level: 'info' }
+    const exec = (seq: number, stream: string, line: string, extra: Partial<HistoryRow> = {}): HistoryRow => ({
+        ...base, ts: '2026-12-06T10:00:00.123456789Z', block_id: 'b1', seq, stream, source: 'exec', line, command: 'npm test', exit_code: 1, ...extra,
+    })
+    const ids = () => {
+        const m = new Map<string, number>()
+        return (k: string) => {
+            if (!m.has(k)) m.set(k, m.size + 1)
+            return m.get(k)!
+        }
+    }
+
+    it('folds an exec block into one command row', () => {
+        const rows = historyToLogRows([
+            exec(0, 'system', '$ npm test'),
+            exec(1, 'stdout', 'running'),
+            exec(2, 'stderr', 'FAIL', { level: 'error' }),
+            exec(3, 'exit', 'exit_code=1 duration_ms=40', { level: 'error' }),
+        ], ids())
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toMatchObject({ kind: 'command', source: 'api', title: 'npm test', failed: true, session: 's1' })
+        expect(rows[0].output).toEqual([{ stream: 'stdout', text: 'running' }, { stream: 'stderr', text: 'FAIL' }])
+        expect(rows[0].exit).toEqual({ code: 1, durationMs: 40, timedOut: false })
+    })
+
+    it('titles a block from its command when the head is on an unloaded page', () => {
+        const rows = historyToLogRows([exec(2, 'stdout', 'tail line'), exec(3, 'exit', 'exit_code=0 duration_ms=5', { exit_code: 0 })], ids())
+        expect(rows[0]).toMatchObject({ title: 'npm test', failed: false })
+        expect(rows[0].output).toEqual([{ stream: 'stdout', text: 'tail line' }])
+    })
+
+    it('renders lifecycle events as event rows', () => {
+        const rows = historyToLogRows([
+            { ...base, ts: '2026-12-06T09:00:00Z', block_id: 'e1', seq: 0, stream: 'system', source: 'lifecycle', line: 'sandbox created (backend=firecracker, vcpus=1)' },
+            { ...base, ts: '2026-12-06T09:01:00Z', block_id: 'e2', seq: 0, stream: 'system', source: 'lifecycle', level: 'error', line: 'sandbox errored' },
+        ], ids())
+        expect(rows.map((r) => [r.kind, r.title, r.failed])).toEqual([['event', 'Sandbox created', false], ['event', 'Sandbox errored', true]])
+        expect(rows[0].meta).toBe('firecracker · 1 vCPU')
+    })
+
+    it('keeps the same id for a block across calls', () => {
+        const idFor = ids()
+        const first = historyToLogRows([exec(3, 'exit', 'exit_code=1 duration_ms=40')], idFor)
+        const second = historyToLogRows([exec(0, 'system', '$ npm test'), exec(3, 'exit', 'exit_code=1 duration_ms=40')], idFor)
+        expect(second[0].id).toBe(first[0].id)
     })
 })

@@ -246,6 +246,7 @@ func TestModeLookupFailureUnderShadowFloorProceeds(t *testing.T) {
 	for name, s := range map[string]snapshot{"owner": {member: true, role: "owner"}, "refused by policy": excludedMember, "non-member": {}} {
 		t.Run(name, func(t *testing.T) {
 			c, db, _, modeReads := modeChecker(s, func(Target) (string, Mode, error) { return "", "", failing })
+			withList(t, c, db, listOf(nil))
 			now := time.Now()
 			c.now = func() time.Time { return now }
 			target := Target{OrganizationID: "org", InstanceID: "inst"}
@@ -277,6 +278,7 @@ func TestModeLookupFailureUnderShadowFloorProceeds(t *testing.T) {
 func TestSlowModeLookupFallsBackWithinBudget(t *testing.T) {
 	release := make(chan struct{})
 	c, db, _, _ := modeChecker(snapshot{member: true, role: "owner"}, nil)
+	withList(t, c, db, listOf(nil))
 	c.modeBudget = 30 * time.Millisecond
 	c.loadMode = func(ctx context.Context, _ *sqlx.DB, _ Target) (string, Mode, error) {
 		select {
@@ -303,6 +305,7 @@ func TestSlowModeLookupFallsBackWithinBudget(t *testing.T) {
 // outlives the caller that started it, so the next request sees the setting.
 func TestSlowModeReadStillFillsTheCache(t *testing.T) {
 	c, db, _, modeReads := modeChecker(excludedMember, nil)
+	withList(t, c, db, listOf(nil))
 	c.modeBudget, c.modeReadBudget = 20*time.Millisecond, 5*time.Second
 	c.loadMode = func(ctx context.Context, _ *sqlx.DB, _ Target) (string, Mode, error) {
 		modeReads.Add(1)
@@ -481,8 +484,8 @@ func TestResolverBranchUnknownHostsAreNotStoredOrStarved(t *testing.T) {
 		}
 	}
 	joinLoads(c)
-	if len(c.modes) != 0 || modeReads.Load() != 0 || loads.Load() != 0 {
-		t.Fatalf("random hosts stored %d mode entries, %d mode reads, %d policy loads", len(c.modes), modeReads.Load(), loads.Load())
+	if len(c.modes) != 0 || len(c.hosts) != 0 || modeReads.Load() != 0 || loads.Load() != 0 {
+		t.Fatalf("random hosts stored %d mode entries, %d host entries, %d mode reads, %d policy loads", len(c.modes), len(c.hosts), modeReads.Load(), loads.Load())
 	}
 	if notes.Load() != 0 {
 		t.Fatalf("an unknown host is an answer, not a failed lookup (%d notes)", notes.Load())
@@ -493,7 +496,7 @@ func TestResolverBranchUnknownHostsAreNotStoredOrStarved(t *testing.T) {
 		c.allowed(bad, db, "user", Target{}, "local_session", Shadow)
 	}
 	joinLoads(c)
-	if len(c.resolverModeSlowUntil) != 0 || len(c.modes) != 0 {
+	if len(c.resolverModeSlowUntil) != 0 || len(c.modes) != 0 || len(c.hosts) != 0 {
 		t.Fatal("a fast resolver error paused or stored host lookups")
 	}
 
@@ -503,7 +506,7 @@ func TestResolverBranchUnknownHostsAreNotStoredOrStarved(t *testing.T) {
 	defer close(release)
 	c, db, _, _ = modeChecker(excludedMember, func(Target) (string, Mode, error) { return "org", Enforce, nil })
 	c.modeBudget = 5 * time.Millisecond
-	for i := 0; i < maxResolverModeLoads+20; i++ {
+	for i := 0; i < maxHostLoads+20; i++ {
 		ctx := WithTargetResolver(context.Background(), fmt.Sprintf("slow%d.example", i), func(loadCtx context.Context) (Target, error) {
 			select {
 			case <-release:
@@ -523,6 +526,7 @@ func TestResolverBranchUnknownHostsAreNotStoredOrStarved(t *testing.T) {
 // on that branch pause instead of adding the budget to every request.
 func TestResolverBranchPausesAfterTimeout(t *testing.T) {
 	c, db, _, _ := modeChecker(snapshot{}, func(Target) (string, Mode, error) { return "", "", nil })
+	withList(t, c, db, listOf(nil))
 	c.modeBudget = 20 * time.Millisecond
 	var resolves atomic.Int64
 	hang := func(key string) context.Context {
@@ -539,7 +543,7 @@ func TestResolverBranchPausesAfterTimeout(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for {
 		c.mu.Lock()
-		paused := len(c.resolverModeSlowUntil) == 1 && len(c.modeFlights) == 0
+		paused := len(c.resolverModeSlowUntil) == 1 && len(c.hostFlights) == 0
 		c.mu.Unlock()
 		if paused {
 			break

@@ -54,6 +54,8 @@ enum UsageLimitsType {
   USAGE_LIMITS_TYPE_BROWSER_SESSION_MAX_SECONDS = 24;
   USAGE_LIMITS_TYPE_CHANNELS = 25;
   USAGE_LIMITS_TYPE_PERSISTENT_TROOPERS = 26;
+  // Days captured sandbox command output stays queryable in the Logs tab.
+  USAGE_LIMITS_TYPE_SANDBOX_LOG_RETENTION_DAYS = 27;
 }
 
 message UsageLimits {

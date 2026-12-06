@@ -169,6 +169,7 @@ func (m *SandboxManager) stopEventWriter() {
 // recordEvent enqueues a lifecycle event for async DB insertion.
 // Fire-and-forget: if the buffer is full the event is dropped and logged.
 func (m *SandboxManager) recordEvent(sandboxID, sessionID, tenantID string, eventType EventType, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
+	m.recordLifecycleHistory(sandboxID, sessionID, tenantID, eventType, message, errStr != "")
 	env := eventEnvelope{
 		sandboxID:  sandboxID,
 		sessionID:  sessionID,

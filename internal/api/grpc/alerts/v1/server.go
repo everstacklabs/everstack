@@ -632,12 +632,6 @@ func (s *Server) TestNotificationTarget(ctx context.Context, req *connect.Reques
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("notification target not found"))
 		}
 	}
-	if target.TargetType == "email" {
-		if err := alerts.AllowTestEmail(tenantID); err != nil {
-			return connect.NewResponse(&alertspb.TestNotificationTargetResponse{Success: false, Message: err.Error()}), nil
-		}
-	}
-
 	if s.evaluator == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("alert delivery unavailable"))
 	}

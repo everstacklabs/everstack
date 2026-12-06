@@ -114,9 +114,17 @@ func WithDecision(ctx context.Context, d Decision) context.Context {
 // (what the handler is about to act as and on). A missing decision, an empty
 // user, or any mismatch is "no decision": a decision made for someone else,
 // or for another instance, must never authorize this request.
+//
+// Two empty instance ids are not a match. A decision with no instance was
+// made for no instance, so it can speak only where nothing is checked (mode
+// off: the kill switch, or a standalone gateway). Under shadow or enforce a
+// request with no instance in its context has no decision.
 func DecisionFrom(ctx context.Context, userID, instanceID string) (Decision, bool) {
 	d, ok := ctx.Value(decisionKey{}).(Decision)
 	if !ok || userID == "" || d.UserID != userID || d.InstanceID != instanceID {
+		return Decision{}, false
+	}
+	if instanceID == "" && d.Mode != Off {
 		return Decision{}, false
 	}
 	return d, true
@@ -196,12 +204,14 @@ var checks = newRecorder()
 //     EffectiveMode for the target.
 //   - unknown: counted only. Under shadow this is a cache miss and the
 //     request proceeds; under enforce the decision is already a refusal.
-//   - known: permitted reports whether the set holds the permission. A miss
-//     is logged with the identifier as "would be denied" under shadow and
-//     "denied" under enforce.
+//   - known: permitted reports whether the person was admitted and the set
+//     holds the permission. A miss is logged with the identifier as "would
+//     be denied" under shadow and "denied" under enforce.
 //
-// permitted is true only for a known decision that holds the permission.
-// Record never decides the response; the caller applies d.Mode.
+// permitted is true only for a known decision that admitted the person and
+// holds the permission. A known refusal (Allowed false) is never permitted,
+// whatever is asked, including nothing. Record never decides the response;
+// the caller applies d.Mode.
 func Record(d Decision, ok bool, identifier, permission string) (state State, permitted bool) {
 	return checks.record(d, ok, identifier, permission)
 }
@@ -224,7 +234,7 @@ func (r *recorder) record(d Decision, ok bool, identifier, permission string) (S
 		r.count(label, string(StateUnknown), outcome, mode)
 		return StateUnknown, false
 	}
-	if permission == "" || d.Perms.Has(permission) {
+	if d.Allowed && (permission == "" || d.Perms.Has(permission)) {
 		r.count(label, string(StateKnown), "allow", mode)
 		return StateKnown, true
 	}

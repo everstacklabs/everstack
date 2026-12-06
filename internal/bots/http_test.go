@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/interop"
 	"github.com/everstacklabs/everstack/internal/lib/access"
@@ -383,7 +384,7 @@ func TestBotRoutesNeedBotsPermissionOnManagedGateway(t *testing.T) {
 		if role != "" {
 			ctx = contextkeys.WithUserRole(ctx, role)
 		}
-		return ctx
+		return entryaccess.WithDecision(ctx, entryaccess.Decision{Mode: entryaccess.Shadow, UserID: "session-user", InstanceID: "tenant-a"})
 	}
 
 	created := map[string]Bot{}
@@ -446,4 +447,15 @@ func TestEveryBotSurfaceIsAPermission(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestBotKeySurfacesLimitedByCustomRole(t *testing.T) {
+	h := newHarness()
+	ctx := contextkeys.WithUserRole(session("tenant-a"), "member")
+	decision := entryaccess.Decision{Mode: entryaccess.Enforce, Known: true, Allowed: true, UserID: "session-user", InstanceID: "tenant-a", Perms: access.Set{"bots.write": {}, "mcp.write": {}}}
+	ctx = entryaccess.WithDecision(ctx, decision)
+	if response := h.request(ctx, "POST", "/api/bots", `{"name":"wide","kind":"custom","surfaces":["mcp","inference"]}`, "application/json"); response.Code != 403 || len(h.keys.live) != 0 {
+		t.Fatalf("status %d, live keys %d", response.Code, len(h.keys.live))
+	}
+	checkCode(t, h.request(ctx, "POST", "/api/bots", `{"name":"limited","kind":"custom","surfaces":["mcp"]}`, "application/json"), 201, "")
 }

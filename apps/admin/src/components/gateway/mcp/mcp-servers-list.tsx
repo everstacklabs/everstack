@@ -4,8 +4,9 @@ import type { McpServer } from '@/server/mcp'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Pencil, RefreshCw, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
+import { SkelRows } from '@everstack/ui/rows'
 import { useSearch } from '@tanstack/react-router'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { EditMcpServerDialog } from './edit-mcp-server-dialog'
 
 const {
@@ -42,11 +43,12 @@ function healthColor(status: string) {
     }
 }
 
-export function McpServersList() {
+/** The registered servers; `onRegister` is offered from the empty list. */
+export function McpServersList({ onRegister }: { onRegister?: () => void }) {
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
     const [editServer, setEditServer] = useState<McpServer | null>(null)
-    const { data: servers } = useMcpServers()
+    const { data: servers, isLoading, error } = useMcpServers()
     const deleteMutation = useDeleteMcpServer()
     const updateMutation = useUpdateMcpServer()
     const discoverMutation = useDiscoverTools()
@@ -148,7 +150,7 @@ export function McpServersList() {
             width: 80,
             minWidth: 60,
             render: (server: McpServer) => (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-300 light:text-purple-600">
+                <span className="font-mono text-xs tabular-nums text-brand-main-100">
                     {server.toolCount}
                 </span>
             ),
@@ -234,34 +236,34 @@ export function McpServersList() {
         },
     ]
 
+    if (isLoading) {
+        return <SkelRows count={5} label="Loading MCP servers" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
+    }
+
     return (
         <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
-            <ResponsiveTable
-                columns={columns}
-                data={filteredServers}
-                enableResizing={true}
-                minTableWidth="100%"
-                emptyMessage={sourceServers.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon
-                                    icon="octicon:mcp-16"
-                                    className="size-8 text-brand-secondary-400"
-                                />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
-                            No MCP servers registered
-                        </h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Register an MCP server to expose its tools through the gateway.
-                        </p>
-                    </div>
-                ) : 'No servers match your search.'}
-                rowKey={(server) => server.id}
-            />
+            {error ? (
+                <ListEmpty icon="lucide:triangle-alert" title="Could not load MCP servers">
+                    {error.message}
+                </ListEmpty>
+            ) : sourceServers.length === 0 ? (
+                <ListEmpty
+                    icon="octicon:mcp-16"
+                    title="No MCP servers registered"
+                    action={onRegister && <Button onClick={onRegister}>Register server</Button>}
+                >
+                    Register an MCP server to expose its tools through the gateway.
+                </ListEmpty>
+            ) : (
+                <ResponsiveTable
+                    columns={columns}
+                    data={filteredServers}
+                    enableResizing={true}
+                    minTableWidth="100%"
+                    emptyMessage="No servers match your search."
+                    rowKey={(server) => server.id}
+                />
+            )}
 
             <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
                 <DialogContent className="w-[500px]">

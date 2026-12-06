@@ -118,10 +118,16 @@ func WithDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, db,
 		if hasHostScope {
 			target.OrganizationID = hostScope.OrganizationID
 		}
-		if !entryaccess.Allowed(ctx, policyDB, member.UserID, target, "openai_bearer") {
+		decision := entryaccess.Decide(ctx, policyDB, member.UserID, target, "openai_bearer")
+		if !decision.Allowed {
+			if decision.Unavailable {
+				http.Error(w, "Authorization unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
+		requestCtx = entryaccess.WithDecision(requestCtx, decision)
 		requestCtx = contextkeys.WithUserID(requestCtx, member.UserID)
 		requestCtx = contextkeys.WithCloudUserID(requestCtx, member.UserID)
 		requestCtx = contextkeys.WithUserRole(requestCtx, member.Role)

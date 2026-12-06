@@ -362,6 +362,22 @@ func (pc *PlansConfig) GetAllPlans() []Plan {
 	return result
 }
 
+// CanonicalTier maps public plan names to their catalog keys. Unrecognized
+// tiers are preserved after normalization so catalog lookups still fail closed.
+func CanonicalTier(tier string) string {
+	tier = strings.ToLower(strings.TrimSpace(tier))
+	switch tier {
+	case "starter":
+		return "free"
+	case "build":
+		return "basic"
+	case "scale":
+		return "pro"
+	default:
+		return tier
+	}
+}
+
 // GetPlanLimits returns all usage and top-level limits for tier.
 func (pc *PlansConfig) GetPlanLimits(tier string) *PlanLimits {
 	plan, ok := pc.GetPlan(tier)

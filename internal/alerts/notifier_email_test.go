@@ -24,6 +24,10 @@ type alertMailer struct {
 	err  error
 }
 
+func (*policyStore) reserveEmail(context.Context, string, string, string, int, bool) error {
+	return nil
+}
+
 func (m *alertMailer) SendAlert(_ context.Context, p email.AlertParams) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

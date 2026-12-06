@@ -255,6 +255,10 @@ const LIMIT_LABELS: Record<string, { label: string; tooltip: string }> = {
     label: "Days of session history",
     tooltip: "Days sessions are retained before expiry",
   },
+  SANDBOX_LOG_RETENTION_DAYS: {
+    label: "Days of sandbox logs",
+    tooltip: "Days sandbox command output stays searchable in the Logs tab",
+  },
   SANDBOX_VCPU_HOURS: {
     label: "vCPU-hours/month",
     tooltip:
