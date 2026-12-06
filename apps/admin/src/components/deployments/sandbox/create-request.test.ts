@@ -876,8 +876,8 @@ describe('the coding agent', () => {
   })
 
   it('warns when the agent needs more memory than the size has, and only then', () => {
-    expect(agentMemoryWarning(agents[0], 512)).toBe('Claude Code needs about 1 GB of memory; this size has 512 MB.')
-    expect(agentMemoryWarning(agents[1], 1024)).toBe('Codex needs about 2 GB of memory; this size has 1 GB.')
+    expect(agentMemoryWarning(agents[0], 512)).toBe('Claude Code needs about 1\u00a0GB of memory; this size has 512\u00a0MB.')
+    expect(agentMemoryWarning(agents[1], 1024)).toBe('Codex needs about 2\u00a0GB of memory; this size has 1\u00a0GB.')
     expect(agentMemoryWarning(agents[0], 1024)).toBe('')
     expect(agentMemoryWarning({ id: 'pi', name: 'Pi' }, 512)).toBe('')
     expect(agentMemoryWarning(undefined, 512)).toBe('')
