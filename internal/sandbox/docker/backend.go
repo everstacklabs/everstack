@@ -1010,16 +1010,17 @@ func (b *DockerBackend) Stats(ctx context.Context, id string) (*sandbox.Containe
 	}
 
 	return &sandbox.ContainerStats{
-		CPUPercent:     cpuPercent,
-		MemoryUsage:    raw.MemoryStats.Usage,
-		MemoryLimit:    raw.MemoryStats.Limit,
-		MemoryPercent:  memPercent,
-		NetworkRxBytes: rxBytes,
-		NetworkTxBytes: txBytes,
-		BlockRead:      blockRead,
-		BlockWrite:     blockWrite,
-		PIDs:           raw.PIDs.Current,
-		Timestamp:      time.Now(),
+		CPUPercent:               cpuPercent,
+		MemoryUsage:              raw.MemoryStats.Usage,
+		MemoryLimit:              raw.MemoryStats.Limit,
+		MemoryPercent:            memPercent,
+		NetworkCountersAvailable: len(raw.Networks) != 0,
+		NetworkRxBytes:           rxBytes,
+		NetworkTxBytes:           txBytes,
+		BlockRead:                blockRead,
+		BlockWrite:               blockWrite,
+		PIDs:                     raw.PIDs.Current,
+		Timestamp:                time.Now(),
 	}, nil
 }
 

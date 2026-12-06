@@ -3544,6 +3544,23 @@ func (m *SandboxManager) Logs(ctx context.Context, sessionID string, opts LogsOp
 	return m.backend.Logs(ctx, inst.ID, opts)
 }
 
+// RunningMetricInstances copies the identity and run boundary under the manager lock.
+// Sandboxes may share a session, so enumerate them by sandbox ID.
+func (m *SandboxManager) RunningMetricInstances() []*Instance {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]*Instance, 0, len(m.instancesBySandbox))
+	for _, inst := range m.instancesBySandbox {
+		if inst != nil && inst.Status == StatusRunning {
+			out = append(out, &Instance{
+				ID: inst.ID, CreatedAt: inst.CreatedAt, BillingStartedAt: inst.BillingStartedAt,
+				Config: InstanceConfig{TenantID: inst.Config.TenantID},
+			})
+		}
+	}
+	return out
+}
+
 // Stats returns a resource usage snapshot for the sandbox in the given session.
 func (m *SandboxManager) Stats(ctx context.Context, sessionID string) (*ContainerStats, error) {
 	m.mu.RLock()

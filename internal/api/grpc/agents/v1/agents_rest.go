@@ -1664,6 +1664,67 @@ func (s *Server) handleListSandboxTraffic(w http.ResponseWriter, r *http.Request
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if r.URL.Query().Has("hours") {
+		hours, err := strconv.Atoi(r.URL.Query().Get("hours"))
+		if err != nil || (hours != 1 && hours != 6 && hours != 24) {
+			writeJSONError(w, http.StatusBadRequest, "hours must be 1, 6, or 24")
+			return
+		}
+		width := time.Duration(hours) * time.Minute
+		now := time.Now().UTC()
+		end := now.Truncate(width).Add(width)
+		if raw := r.URL.Query().Get("end"); raw != "" {
+			requested, err := time.Parse(time.RFC3339, raw)
+			if err != nil || requested.After(end) || requested.Before(end.Add(-24*time.Hour+time.Duration(hours)*time.Hour-width)) || !requested.Equal(requested.Truncate(width)) {
+				writeJSONError(w, http.StatusBadRequest, "invalid history end")
+				return
+			}
+			end = requested
+		}
+		start := end.Add(-time.Duration(hours) * time.Hour)
+		detailStart, detailEnd := start, end
+		if raw := r.URL.Query().Get("bucket"); raw != "" {
+			t, err := time.Parse(time.RFC3339, raw)
+			if err != nil || t.Before(start) || !t.Before(end) || !t.Equal(t.Truncate(width)) {
+				writeJSONError(w, http.StatusBadRequest, "invalid traffic interval")
+				return
+			}
+			detailStart, detailEnd = t, t.Add(width)
+		}
+		db := s.sandboxMgr.DB()
+		series, err := sandbox.NetworkHistory(ctx, db, inst.Config.TenantID, inst.ID, start, end, int(width.Seconds()))
+		if err != nil {
+			logger.WithError(err).Warn("sandbox network history unavailable")
+			writeJSONError(w, 500, "could not load network history")
+			return
+		}
+		activity, err := sandbox.NetworkActivity(ctx, db, inst.Config.TenantID, inst.ID, detailStart, detailEnd)
+		if err != nil {
+			logger.WithError(err).Warn("sandbox traffic details unavailable")
+			writeJSONError(w, 500, "could not load traffic details")
+			return
+		}
+		// Keep every outcome for the top 100 targets in each direction.
+		targets := map[string]map[string]bool{}
+		top := activity[:0]
+		truncated := false
+		for _, row := range activity {
+			seen := targets[row.Direction]
+			if seen == nil {
+				seen = map[string]bool{}
+				targets[row.Direction] = seen
+			}
+			if !seen[row.Target] && len(seen) == 100 {
+				truncated = true
+				continue
+			}
+			seen[row.Target] = true
+			top = append(top, row)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"traffic": top, "series": series, "end": end, "truncated": truncated})
+		return
+	}
 	rows, err := sandbox.ListSandboxTraffic(ctx, s.sandboxMgr.DB(), inst.Config.TenantID, inst.ID)
 	if err != nil {
 		logger.WithError(err).WithField("sandbox_id", inst.ID).Warn("handleListSandboxTraffic: query failed")

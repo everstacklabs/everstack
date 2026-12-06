@@ -253,6 +253,7 @@ message FileInfo {
 
 message StatsRequest {
   string sandbox_id = 1;
+  bool include_dns_history = 2;
 }
 
 message SandboxStats {
@@ -266,6 +267,17 @@ message SandboxStats {
   int64 block_write = 8;
   int32 pids = 9;
   int64 timestamp_unix = 10;
+  optional bool network_counters_available = 11;
+  string dns_source = 12;
+  repeated DNSLookupCount dns_counts = 13;
+}
+
+message DNSLookupCount {
+  string domain = 1;
+  string action = 2;
+  int64 count = 3;
+  int64 first_unix = 4;
+  int64 last_unix = 5;
 }
 
 // --- Port exposure ---

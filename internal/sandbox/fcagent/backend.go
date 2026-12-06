@@ -17,6 +17,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
@@ -762,26 +763,33 @@ func (b *FCAgentBackend) Logs(ctx context.Context, id string, opts sandbox.LogsO
 
 func (b *FCAgentBackend) Stats(ctx context.Context, id string) (*sandbox.ContainerStats, error) {
 	resp, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.SandboxStats, error) {
-		return cli.Stats(ctx, &fcpb.StatsRequest{SandboxId: id})
+		return cli.Stats(ctx, &fcpb.StatsRequest{SandboxId: id, IncludeDnsHistory: sandbox.DNSHistoryRequested(ctx)})
 	})
 	if err != nil {
 		return nil, err
+	}
+	var counts []egress.LookupCount
+	for _, c := range resp.DnsCounts {
+		counts = append(counts, egress.LookupCount{Domain: c.Domain, Action: c.Action, Count: c.Count, FirstUnix: c.FirstUnix, LastUnix: c.LastUnix})
 	}
 	ts := time.Now()
 	if resp.TimestampUnix > 0 {
 		ts = time.Unix(resp.TimestampUnix, 0)
 	}
 	return &sandbox.ContainerStats{
-		CPUPercent:     resp.CpuPercent,
-		MemoryUsage:    resp.MemoryUsage,
-		MemoryLimit:    resp.MemoryLimit,
-		MemoryPercent:  resp.MemoryPercent,
-		NetworkRxBytes: resp.NetworkRxBytes,
-		NetworkTxBytes: resp.NetworkTxBytes,
-		BlockRead:      resp.BlockRead,
-		BlockWrite:     resp.BlockWrite,
-		PIDs:           int(resp.Pids),
-		Timestamp:      ts,
+		CPUPercent:               resp.CpuPercent,
+		MemoryUsage:              resp.MemoryUsage,
+		MemoryLimit:              resp.MemoryLimit,
+		MemoryPercent:            resp.MemoryPercent,
+		NetworkCountersAvailable: resp.GetNetworkCountersAvailable(),
+		DNSSource:                resp.DnsSource,
+		DNSCounts:                counts,
+		NetworkRxBytes:           resp.NetworkRxBytes,
+		NetworkTxBytes:           resp.NetworkTxBytes,
+		BlockRead:                resp.BlockRead,
+		BlockWrite:               resp.BlockWrite,
+		PIDs:                     int(resp.Pids),
+		Timestamp:                ts,
 	}, nil
 }
 

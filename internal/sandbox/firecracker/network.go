@@ -360,6 +360,7 @@ func startVMDNSProxy(vmID, hostIP string, mode sandbox.NetworkMode, allowedHosts
 		Upstream:         upstream,
 		ListenAddr:       hostIP + ":53",
 		SandboxID:        vmID,
+		Audit:            egress.NewLookupHistory(),
 		EnforceAllowlist: mode == sandbox.NetworkWhitelist,
 		// Operator-level only. Cluster-internal names are refused in
 		// every mode unless this is set; tenant allowlists cannot.

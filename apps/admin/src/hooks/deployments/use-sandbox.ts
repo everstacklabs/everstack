@@ -41,6 +41,7 @@ import {
   listEgressEvents,
   getEgressPolicy,
   getSandboxTraffic,
+  getSandboxLifetimeTraffic,
   snakeToCamel,
   type SandboxOverview,
   type SandboxInstance,
@@ -58,7 +59,8 @@ import {
   type GatewayStatus,
   type EgressEvent,
   type EgressPolicy,
-  type SandboxTrafficRow,
+  type SandboxNetworkHistory,
+  type NetworkHours,
   type CreateSandboxParams,
   type CreateSandboxResponse,
   type RecreateSandboxParams,
@@ -867,17 +869,27 @@ export function useEgressEvents(
   })
 }
 
+export function useLifetimeIngress(sandboxId?: string) {
+  const orgId = useOrganizationId()
+  return useQuery({
+    queryKey: ['sandbox-lifetime-traffic', orgId, sandboxId],
+    queryFn: () => getSandboxLifetimeTraffic(orgId, sandboxId!),
+    enabled: !!orgId && !!sandboxId,
+  })
+}
+
 export function useSandboxTraffic(
   sandboxId: string | undefined,
-): UseQueryResult<SandboxTrafficRow[], Error> {
+  hours: NetworkHours,
+  interval?: { bucket: string; end: string },
+): UseQueryResult<SandboxNetworkHistory, Error> {
   const orgId = useOrganizationId()
 
   return useQuery({
-    queryKey: ['sandbox-traffic', orgId, sandboxId],
-    queryFn: () => getSandboxTraffic(orgId, sandboxId!),
+    queryKey: ['sandbox-traffic', orgId, sandboxId, hours, interval],
+    queryFn: () => getSandboxTraffic(orgId, sandboxId!, hours, interval),
     enabled: !!orgId && !!sandboxId,
-    // Counts are saved every 5 s on the gateway.
-    refetchInterval: 5000,
+    refetchInterval: interval ? false : 30000,
   })
 }
 

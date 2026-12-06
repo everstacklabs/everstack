@@ -1088,18 +1088,31 @@ export interface SandboxTrafficRow {
   lastSeen: string
 }
 
-export async function getSandboxTraffic(
-  tenantId: string,
-  sandboxId: string,
-): Promise<SandboxTrafficRow[]> {
-  const params = new URLSearchParams({ tenant_id: tenantId, sandbox_id: sandboxId })
+export type NetworkHours = 1 | 6 | 24
+export interface NetworkBucket {
+  start: string
+  rx: number | null
+  tx: number | null
+  seconds: number
+}
+export interface SandboxNetworkHistory {
+  series: NetworkBucket[]
+  traffic: SandboxTrafficRow[]
+  end: string
+  truncated: boolean
+}
+
+async function fetchTraffic(params: URLSearchParams) {
   const res = await fetch(`${baseUrl}/v1/sandbox/traffic?${params}`, { credentials: 'include' })
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
     throw Object.assign(new Error(data?.error ?? `Failed to get sandbox traffic: ${res.status}`), { status: res.status })
   }
-  const data = (await res.json()) as { traffic?: Array<Record<string, unknown>> }
-  return (data.traffic ?? []).map((r) => ({
+  return (await res.json()) as Partial<Omit<SandboxNetworkHistory, 'traffic'>> & { traffic?: Array<Record<string, unknown>> }
+}
+
+function trafficRows(data: Array<Record<string, unknown>> = []): SandboxTrafficRow[] {
+  return data.map((r) => ({
     direction: r.direction === 'out' ? 'out' : 'in',
     target: String(r.target ?? ''),
     outcome: String(r.outcome ?? ''),
@@ -1107,6 +1120,23 @@ export async function getSandboxTraffic(
     firstSeen: String(r.first_seen ?? ''),
     lastSeen: String(r.last_seen ?? ''),
   }))
+}
+
+export async function getSandboxLifetimeTraffic(tenantId: string, sandboxId: string) {
+  const data = await fetchTraffic(new URLSearchParams({ tenant_id: tenantId, sandbox_id: sandboxId }))
+  return trafficRows(data.traffic)
+}
+
+export async function getSandboxTraffic(
+  tenantId: string,
+  sandboxId: string,
+  hours: NetworkHours,
+  interval?: { bucket: string; end: string },
+): Promise<SandboxNetworkHistory> {
+  const params = new URLSearchParams({ tenant_id: tenantId, sandbox_id: sandboxId, hours: String(hours), ...interval })
+  const data = await fetchTraffic(params)
+  if (!Array.isArray(data.series) || !data.end) throw new Error('Network history is unavailable on this gateway.')
+  return { series: data.series, traffic: trafficRows(data.traffic), end: data.end, truncated: !!data.truncated }
 }
 
 // ─── Sandbox Lifecycle (Phase 3) ────────────────────────────────────

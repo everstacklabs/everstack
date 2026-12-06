@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 )
 
@@ -338,16 +339,19 @@ type LogsOptions struct {
 
 // ContainerStats holds a point-in-time resource usage snapshot.
 type ContainerStats struct {
-	CPUPercent     float64   `json:"cpu_percent"`
-	MemoryUsage    int64     `json:"memory_usage"`
-	MemoryLimit    int64     `json:"memory_limit"`
-	MemoryPercent  float64   `json:"memory_percent"`
-	NetworkRxBytes int64     `json:"network_rx_bytes"`
-	NetworkTxBytes int64     `json:"network_tx_bytes"`
-	BlockRead      int64     `json:"block_read"`
-	BlockWrite     int64     `json:"block_write"`
-	PIDs           int       `json:"pids"`
-	Timestamp      time.Time `json:"timestamp"`
+	NetworkCountersAvailable bool                 `json:"-"`
+	DNSSource                string               `json:"-"`
+	DNSCounts                []egress.LookupCount `json:"-"`
+	CPUPercent               float64              `json:"cpu_percent"`
+	MemoryUsage              int64                `json:"memory_usage"`
+	MemoryLimit              int64                `json:"memory_limit"`
+	MemoryPercent            float64              `json:"memory_percent"`
+	NetworkRxBytes           int64                `json:"network_rx_bytes"`
+	NetworkTxBytes           int64                `json:"network_tx_bytes"`
+	BlockRead                int64                `json:"block_read"`
+	BlockWrite               int64                `json:"block_write"`
+	PIDs                     int                  `json:"pids"`
+	Timestamp                time.Time            `json:"timestamp"`
 }
 
 // ShellSession represents an interactive shell attached to a sandbox.

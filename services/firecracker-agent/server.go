@@ -320,21 +320,31 @@ func (s *AgentServer) Stats(ctx context.Context, req *fcpb.StatsRequest) (*fcpb.
 	if req == nil {
 		return nil, fmt.Errorf("stats: request is nil")
 	}
+	if req.IncludeDnsHistory {
+		ctx = sandbox.WithDNSHistory(ctx)
+	}
 	st, err := s.backend.Stats(ctx, req.SandboxId)
 	if err != nil {
 		return nil, err
 	}
+	var counts []*fcpb.DNSLookupCount
+	for _, c := range st.DNSCounts {
+		counts = append(counts, &fcpb.DNSLookupCount{Domain: c.Domain, Action: c.Action, Count: c.Count, FirstUnix: c.FirstUnix, LastUnix: c.LastUnix})
+	}
 	return &fcpb.SandboxStats{
-		CpuPercent:     st.CPUPercent,
-		MemoryUsage:    st.MemoryUsage,
-		MemoryLimit:    st.MemoryLimit,
-		MemoryPercent:  st.MemoryPercent,
-		NetworkRxBytes: st.NetworkRxBytes,
-		NetworkTxBytes: st.NetworkTxBytes,
-		BlockRead:      st.BlockRead,
-		BlockWrite:     st.BlockWrite,
-		Pids:           int32(st.PIDs),
-		TimestampUnix:  st.Timestamp.Unix(),
+		NetworkCountersAvailable: &st.NetworkCountersAvailable,
+		DnsSource:                st.DNSSource,
+		DnsCounts:                counts,
+		CpuPercent:               st.CPUPercent,
+		MemoryUsage:              st.MemoryUsage,
+		MemoryLimit:              st.MemoryLimit,
+		MemoryPercent:            st.MemoryPercent,
+		NetworkRxBytes:           st.NetworkRxBytes,
+		NetworkTxBytes:           st.NetworkTxBytes,
+		BlockRead:                st.BlockRead,
+		BlockWrite:               st.BlockWrite,
+		Pids:                     int32(st.PIDs),
+		TimestampUnix:            st.Timestamp.Unix(),
 	}, nil
 }
 

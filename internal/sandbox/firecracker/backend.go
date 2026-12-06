@@ -19,6 +19,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
 	"github.com/google/uuid"
 )
@@ -53,15 +54,15 @@ type firecrackerPortMapping struct {
 }
 
 type guestStats struct {
-	CPUTotal       uint64 `json:"cpu_total"`
-	CPUIdle        uint64 `json:"cpu_idle"`
-	MemTotalKB     uint64 `json:"mem_total_kb"`
-	MemAvailableKB uint64 `json:"mem_available_kb"`
-	PIDs           int    `json:"pids"`
-	NetRX          uint64 `json:"net_rx"`
-	NetTX          uint64 `json:"net_tx"`
-	BlockRead      uint64 `json:"blk_read"`
-	BlockWrite     uint64 `json:"blk_write"`
+	CPUTotal       uint64  `json:"cpu_total"`
+	CPUIdle        uint64  `json:"cpu_idle"`
+	MemTotalKB     uint64  `json:"mem_total_kb"`
+	MemAvailableKB uint64  `json:"mem_available_kb"`
+	PIDs           int     `json:"pids"`
+	NetRX          *uint64 `json:"net_rx"`
+	NetTX          *uint64 `json:"net_tx"`
+	BlockRead      uint64  `json:"blk_read"`
+	BlockWrite     uint64  `json:"blk_write"`
 }
 
 // FirecrackerConfig holds configuration for the Firecracker backend.
@@ -747,17 +748,30 @@ func (b *FirecrackerBackend) Stats(ctx context.Context, id string) (*sandbox.Con
 	}
 	b.statsMu.Unlock()
 
+	var source string
+	var counts []egress.LookupCount
+	if sandbox.DNSHistoryRequested(ctx) && vm.Network != nil {
+		source, counts = vm.Network.DNSProxy.LookupSnapshot()
+	}
+	available := gs.NetRX != nil && gs.NetTX != nil
+	var rx, tx int64
+	if available {
+		rx, tx = int64(*gs.NetRX), int64(*gs.NetTX)
+	}
 	return &sandbox.ContainerStats{
-		CPUPercent:     cpuPercent,
-		MemoryUsage:    memUsage,
-		MemoryLimit:    memLimit,
-		MemoryPercent:  memPercent,
-		NetworkRxBytes: int64(gs.NetRX),
-		NetworkTxBytes: int64(gs.NetTX),
-		BlockRead:      int64(gs.BlockRead),
-		BlockWrite:     int64(gs.BlockWrite),
-		PIDs:           gs.PIDs,
-		Timestamp:      time.Now(),
+		DNSSource:                source,
+		DNSCounts:                counts,
+		NetworkCountersAvailable: available,
+		CPUPercent:               cpuPercent,
+		MemoryUsage:              memUsage,
+		MemoryLimit:              memLimit,
+		MemoryPercent:            memPercent,
+		NetworkRxBytes:           rx,
+		NetworkTxBytes:           tx,
+		BlockRead:                int64(gs.BlockRead),
+		BlockWrite:               int64(gs.BlockWrite),
+		PIDs:                     gs.PIDs,
+		Timestamp:                time.Now(),
 	}, nil
 }
 
@@ -1067,8 +1081,8 @@ cpu_idle=${5:-0};
 mem_total_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0);
 mem_available_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null || echo 0);
 pids=$(awk '{split($4,a,"/"); print a[2]}' /proc/loadavg 2>/dev/null || echo 0);
-net_rx=$(awk -F'[: ]+' 'NR>2{rx+=$3} END{print rx+0}' /proc/net/dev 2>/dev/null || echo 0);
-net_tx=$(awk -F'[: ]+' 'NR>2{tx+=$11} END{print tx+0}' /proc/net/dev 2>/dev/null || echo 0);
+net_rx=$(awk 'NR>2 {sub(/^[[:space:]]*/, ""); split($0,a,":"); if (a[1]=="lo") next; sub(/^[^:]*:/,""); total+=$1; found=1} END{if(found) printf "%.0f",total; else print "null"}' /proc/net/dev 2>/dev/null || echo null);
+net_tx=$(awk 'NR>2 {sub(/^[[:space:]]*/, ""); split($0,a,":"); if (a[1]=="lo") next; sub(/^[^:]*:/,""); total+=$9; found=1} END{if(found) printf "%.0f",total; else print "null"}' /proc/net/dev 2>/dev/null || echo null);
 blk_read=$(awk '$3 ~ /^(vd|sd|xvd|nvme)/ {r+=$6} END{print (r+0)*512}' /proc/diskstats 2>/dev/null || echo 0);
 blk_write=$(awk '$3 ~ /^(vd|sd|xvd|nvme)/ {w+=$10} END{print (w+0)*512}' /proc/diskstats 2>/dev/null || echo 0);
 printf '{"cpu_total":%s,"cpu_idle":%s,"mem_total_kb":%s,"mem_available_kb":%s,"pids":%s,"net_rx":%s,"net_tx":%s,"blk_read":%s,"blk_write":%s}' \

@@ -88,6 +88,7 @@ func (m *SandboxManager) captureNetworkBytes(ctx context.Context, inst *Instance
 	if m == nil || inst == nil || m.backend == nil {
 		return
 	}
+	stats, err := m.CollectStats(ctx, inst)
 	if err != nil || stats == nil {
 		return
 	}
