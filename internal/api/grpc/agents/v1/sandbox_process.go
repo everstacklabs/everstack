@@ -63,19 +63,19 @@ func processSessionDir(execSessionID string) string {
 
 // resolveProcessRequest validates the route vars shared by the session
 // endpoints. Returns ok=false after writing the error response.
-func (s *Server) resolveProcessRequest(w http.ResponseWriter, r *http.Request, needSession bool) (sandboxID, execSessionID string, ok bool) {
-	sandboxID, ok = s.fsRequestContext(w, r)
+func (s *Server) resolveProcessRequest(w http.ResponseWriter, r *http.Request, needSession bool) (inst *sandbox.Instance, execSessionID string, ok bool) {
+	inst, ok = s.fsRequestInstance(w, r)
 	if !ok {
-		return "", "", false
+		return nil, "", false
 	}
 	if needSession {
 		execSessionID = mux.Vars(r)["exec_session_id"]
 		if !execSessionIDRe.MatchString(execSessionID) {
 			writeJSONError(w, http.StatusBadRequest, "invalid session id (alphanumeric, dash, underscore; max 64)")
-			return "", "", false
+			return nil, "", false
 		}
 	}
-	return sandboxID, execSessionID, true
+	return inst, execSessionID, true
 }
 
 // HandleProcessSessions creates (POST) or lists (GET) exec sessions.
@@ -84,7 +84,7 @@ func (s *Server) HandleProcessSessions(w http.ResponseWriter, r *http.Request) {
 		s.handleProcessSessionList(w, r)
 		return
 	}
-	sandboxID, _, ok := s.resolveProcessRequest(w, r, false)
+	inst, _, ok := s.resolveProcessRequest(w, r, false)
 	if !ok {
 		return
 	}
@@ -101,7 +101,7 @@ func (s *Server) HandleProcessSessions(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid session id (alphanumeric, dash, underscore; max 64)")
 		return
 	}
-	if !s.fsExec(w, r, sandboxID, "mkdir", "-p", processSessionDir(execSessionID)) {
+	if !s.fsExec(w, r, inst.ID, "mkdir", "-p", processSessionDir(execSessionID)) {
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
@@ -109,11 +109,11 @@ func (s *Server) HandleProcessSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProcessSessionList(w http.ResponseWriter, r *http.Request) {
-	sandboxID, _, ok := s.resolveProcessRequest(w, r, false)
+	inst, _, ok := s.resolveProcessRequest(w, r, false)
 	if !ok {
 		return
 	}
-	res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), sandboxID, sandbox.ExecRequest{
+	res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), inst.ID, sandbox.ExecRequest{
 		Command:   []string{"sh", "-c", "ls -1 " + processSessionRoot + " 2>/dev/null || true"},
 		SilentLog: true, // process-session bookkeeping; not user activity
 	})
@@ -137,11 +137,11 @@ func (s *Server) handleProcessSessionList(w http.ResponseWriter, r *http.Request
 // are unlinked but the processes are not chased (matching the
 // best-effort semantics of Daytona's delete_session).
 func (s *Server) HandleProcessSessionDelete(w http.ResponseWriter, r *http.Request) {
-	sandboxID, execSessionID, ok := s.resolveProcessRequest(w, r, true)
+	inst, execSessionID, ok := s.resolveProcessRequest(w, r, true)
 	if !ok {
 		return
 	}
-	if !s.fsExec(w, r, sandboxID, "rm", "-rf", "--", processSessionDir(execSessionID)) {
+	if !s.fsExec(w, r, inst.ID, "rm", "-rf", "--", processSessionDir(execSessionID)) {
 		return
 	}
 	writeFSOK(w, map[string]interface{}{"session_id": execSessionID, "deleted": true})
@@ -149,7 +149,7 @@ func (s *Server) HandleProcessSessionDelete(w http.ResponseWriter, r *http.Reque
 
 // HandleProcessSessionExec runs a command inside a session.
 func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request) {
-	sandboxID, execSessionID, ok := s.resolveProcessRequest(w, r, true)
+	inst, execSessionID, ok := s.resolveProcessRequest(w, r, true)
 	if !ok {
 		return
 	}
@@ -174,6 +174,7 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 
 	dir := processSessionDir(execSessionID)
 	commandID := newCommandID()
+	commandPath := dir + "/" + commandID
 
 	// Build the command script. State restore -> user command (output
 	// captured) -> state persist -> exit marker. The user command is a
@@ -193,28 +194,35 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 		}
 		sb.WriteString("export " + k + "=" + shellSingleQuote(v) + "\n")
 	}
-	sb.WriteString("{\n" + body.Command + "\n} > " + dir + "/" + commandID + ".log 2>&1\n")
+	sb.WriteString("{\n" + body.Command + "\n} > " + commandPath + ".log 2>&1\n")
 	sb.WriteString("rc=$?\n")
 	sb.WriteString("pwd > " + dir + "/cwd\n")
 	sb.WriteString("export -p > " + dir + "/env\n")
-	sb.WriteString("echo $rc > " + dir + "/" + commandID + ".exit\n")
 	sb.WriteString("exit $rc\n")
 
-	scriptPath := dir + "/" + commandID + ".sh"
-	if err := s.sandboxMgr.WriteFileBySandboxID(r.Context(), sandboxID, scriptPath, []byte(sb.String())); err != nil {
+	scriptPath := commandPath + ".sh"
+	if err := s.sandboxMgr.WriteFileBySandboxID(r.Context(), inst.ID, scriptPath, []byte(sb.String())); err != nil {
 		writeJSONError(w, http.StatusBadGateway, "stage command script: "+err.Error())
 		return
 	}
 
+	// The outer shell publishes the exit code even when the command itself
+	// exits early and skips the script's state-persistence steps.
+	const runScript = `sh "$1"; rc=$?; printf '%s\n' "$rc" > "$2"; exit "$rc"`
+	exitPath := commandPath + ".exit"
+	start := time.Now()
 	if body.RunAsync {
-		res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), sandboxID, sandbox.ExecRequest{
-			Command:   []string{"sh", "-c", "nohup sh " + scriptPath + " >/dev/null 2>&1 & echo $!"},
+		res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), inst.ID, sandbox.ExecRequest{
+			Command:   []string{"sh", "-c", "nohup sh -c " + shellSingleQuote(runScript) + " sh " + scriptPath + " " + exitPath + " >/dev/null 2>&1 & echo $!"},
 			Timeout:   10 * time.Second,
 			SilentLog: true, // launcher plumbing; the user's command output is captured separately
 		})
 		if err != nil {
 			writeJSONError(w, http.StatusBadGateway, err.Error())
 			return
+		}
+		if res.ExitCode == 0 && !res.TimedOut {
+			s.sandboxMgr.RecordProcessSessionExec(r.Context(), inst, body.Command, commandPath, start, nil)
 		}
 		w.WriteHeader(http.StatusAccepted)
 		writeFSOK(w, map[string]interface{}{
@@ -226,8 +234,8 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), sandboxID, sandbox.ExecRequest{
-		Command:   []string{"sh", scriptPath},
+	res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), inst.ID, sandbox.ExecRequest{
+		Command:   []string{"sh", "-c", runScript, "sh", scriptPath, exitPath},
 		Timeout:   timeout,
 		SilentLog: true, // runner plumbing; the user's command output is captured separately
 	})
@@ -235,7 +243,8 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	output, _ := s.sandboxMgr.ReadFileBySandboxID(r.Context(), sandboxID, dir+"/"+commandID+".log")
+	s.sandboxMgr.RecordProcessSessionExec(r.Context(), inst, body.Command, commandPath, start, res)
+	output, _ := s.sandboxMgr.ReadFileBySandboxID(r.Context(), inst.ID, commandPath+".log")
 	writeFSOK(w, map[string]interface{}{
 		"session_id": execSessionID,
 		"command_id": commandID,
@@ -248,7 +257,7 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 // HandleProcessCommandStatus reports whether a command finished and
 // its exit code.
 func (s *Server) HandleProcessCommandStatus(w http.ResponseWriter, r *http.Request) {
-	sandboxID, execSessionID, ok := s.resolveProcessRequest(w, r, true)
+	inst, execSessionID, ok := s.resolveProcessRequest(w, r, true)
 	if !ok {
 		return
 	}
@@ -257,7 +266,7 @@ func (s *Server) HandleProcessCommandStatus(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusBadRequest, "invalid command id")
 		return
 	}
-	exitRaw, err := s.sandboxMgr.ReadFileBySandboxID(r.Context(), sandboxID,
+	exitRaw, err := s.sandboxMgr.ReadFileBySandboxID(r.Context(), inst.ID,
 		processSessionDir(execSessionID)+"/"+commandID+".exit")
 	if err != nil {
 		// No exit marker yet: still running (or unknown command; the
@@ -280,7 +289,7 @@ func (s *Server) HandleProcessCommandStatus(w http.ResponseWriter, r *http.Reque
 // HandleProcessCommandLogs returns the combined stdout+stderr captured
 // for a command so far.
 func (s *Server) HandleProcessCommandLogs(w http.ResponseWriter, r *http.Request) {
-	sandboxID, execSessionID, ok := s.resolveProcessRequest(w, r, true)
+	inst, execSessionID, ok := s.resolveProcessRequest(w, r, true)
 	if !ok {
 		return
 	}
@@ -289,7 +298,7 @@ func (s *Server) HandleProcessCommandLogs(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusBadRequest, "invalid command id")
 		return
 	}
-	data, err := s.sandboxMgr.ReadFileBySandboxID(r.Context(), sandboxID,
+	data, err := s.sandboxMgr.ReadFileBySandboxID(r.Context(), inst.ID,
 		processSessionDir(execSessionID)+"/"+commandID+".log")
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "no logs yet for this command")

@@ -70,10 +70,11 @@ type SandboxManager struct {
 	repoLocks          map[string]*sync.Mutex
 
 	// Buffered event writer (replaces per-call goroutines).
-	eventCh     chan eventEnvelope
-	eventCancel context.CancelFunc
-	eventDone   chan struct{}
-	logHistory  atomic.Pointer[loghistory.Recorder]
+	eventCh             chan eventEnvelope
+	eventCancel         context.CancelFunc
+	eventDone           chan struct{}
+	logHistory          atomic.Pointer[loghistory.Recorder]
+	processLogObservers atomic.Int32
 
 	// GitHub App client for git operations (clone repos). Set via SetGitHubApp().
 	githubApp *github.App

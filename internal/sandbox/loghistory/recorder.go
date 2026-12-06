@@ -232,6 +232,22 @@ func (r *Recorder) enqueue(j job) {
 	r.blocksDropped.Add(1)
 }
 
+// DropBlock counts a capture that was dropped before it could be enqueued.
+func (r *Recorder) DropBlock() {
+	r.blocksDropped.Add(1)
+}
+
+// Done is closed when the recorder stops, including pending flushes.
+func (r *Recorder) Done() <-chan struct{} {
+	return r.done
+}
+
+// RedactCommand prepares command text for bounded storage while an exec is
+// still running. The recorder also redacts commands before rendering rows.
+func RedactCommand(command string) string {
+	return strings.Clone(truncate(RedactString(command), defaultLineMaxBytes-2))
+}
+
 // Stats returns counters.
 func (r *Recorder) Stats() Stats {
 	return Stats{
