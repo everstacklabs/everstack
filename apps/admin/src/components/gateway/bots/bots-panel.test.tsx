@@ -134,6 +134,14 @@ beforeEach(() => {
         return json(404, { error: 'not_found' })
     })
 })
+/** Opens a bot's row menu and picks one of its actions. */
+async function rowAction(name: string, action: string) {
+    const row = (await screen.findByText(name)).closest('li') as HTMLElement
+    const trigger = within(row).getByRole('button', { name: 'Bot actions' })
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: action }))
+}
+
 afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
@@ -376,7 +384,7 @@ describe('row actions', () => {
     it('makes a new key after confirming and shows it once', async () => {
         bots = [bot({ id: 'b1', name: 'home-claw' })]
         renderPage()
-        fireEvent.click(await screen.findByRole('button', { name: 'New key for home-claw' }))
+        await rowAction('home-claw', 'New key')
         const confirm = await screen.findByRole('alertdialog')
         expect(confirm.textContent).toMatch(/current key stops working within 30 seconds/)
         await act(async () => {
@@ -418,7 +426,7 @@ describe('row actions', () => {
     it('removes a bot after confirming that its key is revoked', async () => {
         bots = [bot({ id: 'b1', name: 'home-claw' })]
         renderPage()
-        fireEvent.click(await screen.findByRole('button', { name: 'Remove home-claw' }))
+        await rowAction('home-claw', 'Remove')
         const confirm = await screen.findByRole('alertdialog')
         expect(confirm.textContent).toMatch(/key is revoked/)
         await act(async () => {
@@ -436,7 +444,7 @@ describe('edit', () => {
         remotes = [{ id: 'r1', name: 'claw-a2a' }]
         bots = [bot({ id: 'b1', name: 'home-claw', remote_agent: 'claw-a2a' })]
         renderPage()
-        fireEvent.click(await screen.findByRole('button', { name: 'Edit home-claw' }))
+        await rowAction('home-claw', 'Edit')
         let dialog = await screen.findByRole('dialog')
         await within(dialog).findByRole('combobox', { name: /Remote agent/ })
         fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'house-claw' } })
@@ -446,7 +454,7 @@ describe('edit', () => {
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
         expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([{ name: 'house-claw' }])
 
-        fireEvent.click(await screen.findByRole('button', { name: 'Edit home-claw' }))
+        await rowAction('home-claw', 'Edit')
         dialog = await screen.findByRole('dialog')
         expect((within(dialog).getByLabelText('Name') as HTMLInputElement).value).toBe('home-claw')
         const native = dialog.querySelector('select') as HTMLSelectElement
@@ -465,7 +473,7 @@ describe('edit', () => {
         bots = [bot({ id: 'b1', name: 'home-claw', rate_limit_rpm: 60 })]
         renderPage()
         const editAndSave = async (value?: string) => {
-            fireEvent.click(await screen.findByRole('button', { name: 'Edit home-claw' }))
+            await rowAction('home-claw', 'Edit')
             const dialog = await screen.findByRole('dialog')
             const field = within(dialog).getByLabelText('Rate limit (optional)') as HTMLInputElement
             expect(field.value).toBe(String(bots[0].rate_limit_rpm ?? ''))
@@ -488,7 +496,7 @@ describe('edit', () => {
         await editAndSave('')
         expect(patches()[1]).toEqual({ rate_limit_rpm: null })
 
-        fireEvent.click(await screen.findByRole('button', { name: 'Edit home-claw' }))
+        await rowAction('home-claw', 'Edit')
         const dialog = await screen.findByRole('dialog')
         fireEvent.change(within(dialog).getByLabelText('Rate limit (optional)'), { target: { value: '0' } })
         expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)

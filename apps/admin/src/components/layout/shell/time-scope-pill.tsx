@@ -14,7 +14,13 @@ import { cn } from '@everstack/utils/functions/cn'
 
 const { DateTimePicker, Popover, PopoverContent, PopoverTrigger, Switch } = ui
 
-export type TimeScopePreset = { key: string; label: string }
+export type TimeScopePreset = {
+  key: string
+  label: string
+  /** Shown but not pickable; `note` says why ("Beyond 1 day"). */
+  disabled?: boolean
+  note?: string
+}
 
 export function TimeScopePill({
   label,
@@ -23,6 +29,7 @@ export function TimeScopePill({
   custom,
   onPreset,
   onCustom,
+  minDate,
   children,
 }: {
   /** What the pill says: the window, and the bucket size when there is one. */
@@ -33,6 +40,8 @@ export function TimeScopePill({
   custom: { start: Date; end: Date } | null
   onPreset: (key: string) => void
   onCustom: (range: { start: Date; end: Date }) => void
+  /** The earliest instant a custom range may start at. */
+  minDate?: Date
   /** More scope under the calendar: TimeScopeOptions, TimeScopeToggle. */
   children?: ReactNode
 }) {
@@ -57,9 +66,12 @@ export function TimeScopePill({
             setOpen(false)
           }}
           onOpenChange={setOpen}
+          minDate={minDate}
           presets={presets.map((p) => ({
             label: p.label,
             active: p.key === active,
+            disabled: p.disabled,
+            note: p.note,
             onSelect: () => {
               onPreset(p.key)
               setOpen(false)

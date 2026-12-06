@@ -1,7 +1,6 @@
 package surfaceauth
 
-// rule separates the future member vocabulary from the unchanged API key scopes.
-// Access is classification only. No runtime decision reads it in phase 0.
+// Member permissions and API key scopes are independent.
 type rule struct {
 	Access string // resource.view, resource.read, resource.write or resource.delete; empty only for Exempt
 	Key    string // Legacy API key scope; empty means denied to scoped keys
@@ -458,7 +457,7 @@ var procedureRules = map[string]rule{
 	"/everstack.modelmetrics.v1.PublicModelMetricsService/GetProviderModelBreakdown": {Exempt: "Public aggregate model metrics, with no tenant data."},
 
 	// everstack.onboarding.v1.OnboardingService (see proto/everstack/onboarding/v1/onboarding_service.proto).
-	"/everstack.onboarding.v1.OnboardingService/GetOnboardingState":    {Access: "settings.read"},
+	"/everstack.onboarding.v1.OnboardingService/GetOnboardingState":    {Exempt: "Caller-scoped console bootstrap."},
 	"/everstack.onboarding.v1.OnboardingService/UpdateOnboardingState": {Access: "settings.write"},
 
 	// everstack.openai_agents.v1.OpenAIAgentsService (see proto/everstack/openai_agents/v1/openai_agents_service.proto).
@@ -488,9 +487,9 @@ var procedureRules = map[string]rule{
 
 	// everstack.org.v1.OrganizationService (see proto/everstack/org/v1/org_service.proto).
 	"/everstack.org.v1.OrganizationService/CreateOrganization":                   {Access: "members.write"},
-	"/everstack.org.v1.OrganizationService/GetOrganization":                      {Access: "members.read"},
-	"/everstack.org.v1.OrganizationService/ListOrganizations":                    {Access: "members.read"},
-	"/everstack.org.v1.OrganizationService/CheckOrganizationAccess":              {Access: "members.read"},
+	"/everstack.org.v1.OrganizationService/GetOrganization":                      {Exempt: "Caller-scoped console bootstrap."},
+	"/everstack.org.v1.OrganizationService/ListOrganizations":                    {Exempt: "Caller-scoped console bootstrap."},
+	"/everstack.org.v1.OrganizationService/CheckOrganizationAccess":              {Exempt: "Caller-scoped console bootstrap."},
 	"/everstack.org.v1.OrganizationService/GetOrganizationIdentitySettings":      {Access: "members.read"},
 	"/everstack.org.v1.OrganizationService/UpdateOrganizationIdentityPolicy":     {Access: "members.write"},
 	"/everstack.org.v1.OrganizationService/GetOrganizationDataPolicy":            {Access: "members.read"},
@@ -516,7 +515,7 @@ var procedureRules = map[string]rule{
 	"/everstack.org.v1.OrganizationService/ListAvailableWorkspaceMembers":        {Access: "members.read"},
 	// Controls (roles, access, audit) is cloud-only; the gateway answers Unimplemented.
 	"/everstack.org.v1.OrganizationService/ListRoles":          {Access: "members.read"},
-	"/everstack.org.v1.OrganizationService/GetMyAccess":        {Access: "members.read"},
+	"/everstack.org.v1.OrganizationService/GetMyAccess":        {Exempt: "Caller-scoped console bootstrap."},
 	"/everstack.org.v1.OrganizationService/ListAccess":         {Access: "members.read"},
 	"/everstack.org.v1.OrganizationService/ListAuditEvents":    {Access: "members.read"},
 	"/everstack.org.v1.OrganizationService/CreateRole":         {Access: "members.write"},
@@ -657,4 +656,11 @@ var procedureRules = map[string]rule{
 	"/everstack.workflows.v1.WorkflowsService/ListWorkflowExecutions":    {Access: "workflows.read", Key: "workflows.read"},
 	"/everstack.workflows.v1.WorkflowsService/GetWorkflowExecution":      {Access: "workflows.read", Key: "workflows.read"},
 	"/everstack.workflows.v1.WorkflowsService/ReplayWorkflowExecution":   {Access: "workflows.write", Key: "workflows.write"},
+}
+
+// AccessFor returns the permission a human needs on a gateway procedure.
+// A classified exemption requires only entry. Unknown procedures never match.
+func AccessFor(procedure string) (string, bool) {
+	r, ok := procedureRules[procedure]
+	return r.Access, ok
 }

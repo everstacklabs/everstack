@@ -591,6 +591,7 @@ func (m *SandboxManager) ExecBySandboxID(ctx context.Context, sandboxID string, 
 	result, execErr := m.backend.Exec(ctx, sandboxID, req)
 	durationMs := time.Since(start).Milliseconds()
 	cmdStr := strings.Join(req.Command, " ")
+	m.recordExecHistory(inst, req, cmdStr, start, durationMs, result, execErr)
 	if execErr != nil {
 		m.recordEvent(sandboxID, inst.Config.SessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": execErr.Error()}, &durationMs, execErr.Error())
 		return nil, execErr

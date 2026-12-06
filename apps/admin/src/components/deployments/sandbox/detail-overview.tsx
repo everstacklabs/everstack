@@ -1,5 +1,5 @@
 import { Iconify } from '@everstack/ui/icons'
-import { useSandboxContext } from './sandbox-context'
+import { useActiveInstance, useSandboxContext } from './sandbox-context'
 import { sandboxStatusLabel } from './lifecycle'
 import { useSandboxEvents } from '@/hooks/deployments/use-sandbox'
 
@@ -31,11 +31,12 @@ function formatUsd(value = 0): string {
 }
 
 export function DetailOverview() {
-  const { instances, activeSandboxId } = useSandboxContext()
-  const inst = instances.find((i) => i.id === activeSandboxId)
+  const { activeSandboxId } = useSandboxContext()
+  const { instance: inst, loading } = useActiveInstance()
   const { data: eventsData } = useSandboxEvents(activeSandboxId, { limit: 12 })
 
   if (!inst) {
+    if (loading) return null
     return (
       <div className="flex items-center justify-center h-full text-sm text-white/50 light:text-black/50">
         Sandbox not found.

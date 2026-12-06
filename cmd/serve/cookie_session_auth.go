@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -186,8 +185,14 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 				}
 				request := r.WithContext(ctx)
 				if entryaccess.Managed(ctx) {
-					// Host resolution is part of the detached Controls load.
-					// Shadow must not add a synchronous DB read on this branch.
+					// Host resolution is deferred to the entry check, which
+					// owns its cost. Under a shadow floor that check runs
+					// this resolver once per host per cache period, within a
+					// short budget, to learn which organization the host
+					// belongs to (an organization that enforces must be
+					// enforced on this branch too), and again inside the
+					// detached policy load. With no platform pool it runs
+					// only in the detached load.
 					host := r.Host
 					request = request.WithContext(entryaccess.WithTargetResolver(request.Context(), host, func(loadCtx context.Context) (entryaccess.Target, error) {
 						scope, err := resolveInstanceFromHost(loadCtx, db, host)
@@ -207,6 +212,11 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 			var userRole string
 			var tenantOK bool
 			var requestInstance contextkeys.RequestInstanceScope
+			// The entry decision for userID on the host's instance. It is
+			// attached below, where the authenticated context is built, and
+			// only on the branch that verified this instance.
+			var entryDecision entryaccess.Decision
+			var entryUnavailable bool
 
 			hostResolved := false
 			var hostInstance contextkeys.RequestInstanceScope
@@ -223,7 +233,13 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 						`SELECT COALESCE(role, '') FROM everstack.organization_members
 						 WHERE user_id = $1 AND organization_id = $2::uuid
 						 LIMIT 1`, userID, resolvedInstance.OrganizationID)
-					if membershipErr == nil && entryaccess.Allowed(lookupCtx, policyDBFn(), userID, entryaccess.Target{OrganizationID: resolvedInstance.OrganizationID, InstanceID: resolvedInstance.InstanceID}, "gateway_cookie") {
+					var decision entryaccess.Decision
+					if membershipErr == nil {
+						decision = entryaccess.Decide(lookupCtx, policyDBFn(), userID, entryaccess.Target{OrganizationID: resolvedInstance.OrganizationID, InstanceID: resolvedInstance.InstanceID}, "gateway_cookie")
+						entryUnavailable = decision.Unavailable
+					}
+					if membershipErr == nil && decision.Allowed {
+						entryDecision = decision
 						// Only a verified member gets the host's instance
 						// scope. Stamping it before this check handed a
 						// non-member the victim's org/instance ids, which
@@ -254,6 +270,12 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 					"reason", "not a member of the host instance's organization",
 				).Info("cookie_session_auth: host membership rejected")
 				ctx := contextkeys.WithTenantAuthRejected(r.Context())
+				if entryUnavailable {
+					// The member's access policy could not be read. Still no
+					// identity, but an authenticated route answers 503
+					// rather than 401: an outage must not read as a sign-out.
+					ctx = contextkeys.WithSessionUnavailable(ctx)
+				}
 				// The shell still learns the host is a managed instance (from
 				// the row resolved above), so the visit is recorded anonymously.
 				if isAnonymousShellLoad(r) && hostInstance.OrganizationID != "" {
@@ -329,6 +351,12 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 			}
 			ctx = contextkeys.WithCloudUserID(ctx, userID)
 			ctx = contextkeys.WithTenantAuthenticated(ctx)
+			if requestInstance.InstanceID != "" {
+				// Made for this user on this host's instance. The
+				// self-hosted fallback below it has no instance and no
+				// entry check, so it carries none.
+				ctx = entryaccess.WithDecision(ctx, entryDecision)
+			}
 			if tenantID != "" {
 				ctx = contextkeys.WithTenantID(ctx, tenantID)
 				ctx = database.WithTenantSchema(ctx, tenantID)
@@ -535,13 +563,12 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 // trailing dot. Every host comparison must go through the same
 // normalization or an uppercased spelling of a real tenant misses the lookup
 // and lands in a different code path than the canonical spelling.
+//
+// The entry check keys its host lookups by the same function, so this is the
+// one definition: two spellings share an entry-check key exactly when this
+// lookup treats them as one host.
 func normalizeRequestHost(host string) string {
-	host = strings.TrimSpace(host)
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.TrimSuffix(host, ".")
-	return strings.ToLower(host)
+	return entryaccess.NormalizeHost(host)
 }
 
 // readSessionTokens returns every session-cookie value presented, in alias

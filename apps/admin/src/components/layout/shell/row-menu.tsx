@@ -1,0 +1,44 @@
+/**
+ * A row's "..." menu: the actions for one record in an admin list (Edit,
+ * Remove). First built for Alerts; shared so every list's rows read the same.
+ * The menu's trigger is the quiet square the rows package draws.
+ */
+import type { ReactNode } from 'react'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
+import { ROW_MENU_TRIGGER } from '@everstack/ui/rows'
+import { cn } from '@everstack/utils/functions/cn'
+
+const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
+
+export function RowMenu({
+    label,
+    children,
+    onCloseAutoFocus,
+}: {
+    label: string
+    children: ReactNode
+    onCloseAutoFocus?: (e: Event) => void
+}) {
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <button type="button" aria-label={label} className={ROW_MENU_TRIGGER}>
+                    <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
+                </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={6} className="min-w-44 p-1" onCloseAutoFocus={onCloseAutoFocus}>
+                {children}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    )
+}
+
+export function RowMenuItem({ icon, label, onSelect, danger }: { icon: string; label: string; onSelect: () => void; danger?: boolean }) {
+    return (
+        <DropdownMenuItem onSelect={onSelect} className={cn('gap-2 text-[13px]', danger && 'text-danger focus:text-danger')}>
+            <Iconify.Icon icon={icon} className="size-3.5" />
+            {label}
+        </DropdownMenuItem>
+    )
+}

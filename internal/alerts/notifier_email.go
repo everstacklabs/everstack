@@ -17,6 +17,10 @@ import (
 var errEmailNotConfigured = errors.New("Email delivery is not configured on this server")
 var errNoEmailRecipients = errors.New("No email addresses are configured for this target")
 
+func emailDeliverySkipped(err error) bool {
+	return errors.Is(err, errEmailNotConfigured) || errors.Is(err, errDailyEmailLimit) || errors.Is(err, errEmailAlreadyRefused)
+}
+
 func (n *NotificationRouter) ruleEffective(ctx context.Context, rule *AlertRuleRecord) bool {
 	ok, err := RuleEffective(ctx, n.store, rule)
 	if err != nil {
@@ -32,6 +36,30 @@ func (n *NotificationRouter) sendEmail(ctx context.Context, target *Notification
 		}
 		return errEmailNotConfigured
 	}
+	recipients := countRecipients(target.EmailAddresses)
+	if recipients == 0 {
+		return errNoEmailRecipients
+	}
+	quota, ok := n.store.(emailQuotaStore)
+	if !ok {
+		return errEmailQuotaUnavailable
+	}
+	test := variant == "test"
+	if err := quota.reserveEmail(ctx, rule.TenantID, d.EventID, target.ID, recipients, test); err != nil {
+		switch err {
+		case errDailyEmailLimit:
+			ruleID := rule.ID
+			if test {
+				ruleID = ""
+			}
+			logger.WithFields("tenant_id", rule.TenantID, "rule_id", ruleID, "target_id", target.ID).Warn(err.Error())
+			return err
+		case errEmailAlreadyRefused, ErrTestEmailLimit:
+			return err
+		default:
+			return errEmailQuotaUnavailable
+		}
+	}
 	fields := make([]email.AlertField, 0, len(d.Fields))
 	for _, f := range d.Fields {
 		fields = append(fields, email.AlertField{Name: f.Name, Value: f.Value})
@@ -46,6 +74,10 @@ func (n *NotificationRouter) sendEmail(ctx context.Context, target *Notification
 	}
 	// Include the event facts for details so distinct issues or regressions in
 	// the same bucket do not collide. Each recipient has its own provider key.
+	// Keep the original firing email keys across gateway versions.
+	if variant == "firing" {
+		d.EventID = ""
+	}
 	event, _ := json.Marshal(d)
 	sent := false
 	var sendErr error
@@ -75,9 +107,6 @@ func (n *NotificationRouter) sendEmail(ctx context.Context, target *Notification
 			return nil
 		}
 		return sendErr
-	}
-	if !sent {
-		return errNoEmailRecipients
 	}
 	return nil
 }

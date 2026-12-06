@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -88,6 +89,9 @@ func newExchangeTestEnv(t *testing.T, managed bool) *exchangeTestEnv {
 		repository.NewAuthConfigRepository(xdb),
 	)
 	env.handler = NewSelfHostedAuthHandler(cfg, svc, 0, nil)
+	if managed {
+		env.handler.SetEntryAuthorizationDB(entryaccesstest.NewShadowPool(t))
+	}
 	return env
 }
 
@@ -240,6 +244,24 @@ func TestTokenExchangeCorrectInstanceCreatesSessionWithoutSharedWrites(t *testin
 	}
 	if !sessionInserted || !modeMarked {
 		t.Fatalf("session inserted=%t cloud mode marked=%t; statements: %v", sessionInserted, modeMarked, stmts)
+	}
+}
+
+func TestTokenExchangeUnavailableReturns503WithoutSession(t *testing.T) {
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
+	env := newExchangeTestEnv(t, true)
+	env.handler.SetEntryAuthorizationDB(nil)
+	env.expectLogin(uuid.New(), "ext-alice")
+	env.mock.ExpectExec(`UPDATE auth_config`).WillReturnResult(sqlmock.NewResult(0, 0))
+	org := exchangeOrgA
+	rec := env.exchange(exchangeHostA, env.token("https://"+exchangeHostA, org, "ext-alice"), &org)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Location") != "" {
+		t.Fatalf("status=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "everstack_session" && c.Value != "" {
+			t.Fatal("issued a session during an access policy outage")
+		}
 	}
 }
 

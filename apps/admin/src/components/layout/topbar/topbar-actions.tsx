@@ -3,7 +3,6 @@ import { useState, useCallback, useMemo } from 'react'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
 import { AgentFormDialog } from '@/components/deployments/agents'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
-import { RegisterMcpServerDialog } from '@/components/gateway/mcp/register-mcp-server-dialog'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
 import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
 import { TrooperFormSheet } from '@/components/deployments/troopers/trooper-form-sheet'
@@ -15,7 +14,6 @@ import {
   CustomAction,
 } from './action-components'
 import { routeActions } from './routes'
-import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
 import { cn } from '@everstack/utils/functions/cn'
 import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
 import { useFeatureSet } from '@/hooks/use-features'
@@ -214,8 +212,6 @@ export function TopbarActions({
       )}
 
       {/* Global dialogs */}
-      {pathname === '/vault/llm-providers' && <CatalogSyncSettings />}
-
       {pathname === '/deployments/functions' && (
         <CreateFunctionDialog
           open={isCreateDialogOpen}
@@ -234,13 +230,6 @@ export function TopbarActions({
 
       {pathname === '/settings/ssh-keys' && (
         <AddSSHKeyDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {pathname === '/gateway/mcp' && (
-        <RegisterMcpServerDialog
           open={isCreateDialogOpen}
           onOpenChange={setIsCreateDialogOpen}
         />

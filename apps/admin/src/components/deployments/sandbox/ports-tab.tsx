@@ -2,13 +2,15 @@ import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { replayBlock } from '@/lib/replay-privacy'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
+import { useActiveInstance, useSandboxContext, SandboxSessionPicker } from './sandbox-context'
+import { isSandboxRunning } from './lifecycle'
+import { ConsoleConfirm } from './console-panel'
+import { usePermissions } from '@/hooks/auth/use-permissions'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { getSandboxPreviewUrl } from '@/server/sandbox'
-import { useSession } from '@/hooks/auth/use-auth'
 
 const { Button, Input, Label, Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } = ui
 
@@ -38,7 +40,7 @@ const baseUrl = getApiBaseUrl()
 
 async function fetchPorts(sessionId: string): Promise<SandboxPort[]> {
     const res = await fetch(`${baseUrl}/v1/sandbox/${sessionId}/ports`, { credentials: 'include' })
-    if (!res.ok) throw new Error(`Failed to fetch ports: ${res.status}`)
+    if (!res.ok) throw new Error("Couldn't load this sandbox's ports. Try again in a moment.")
     const data = await res.json()
     return data.ports ?? []
 }
@@ -57,10 +59,7 @@ async function exposePort(sessionId: string, port: number, protocol: string): Pr
         credentials: 'include',
         body: JSON.stringify({ port, protocol }),
     })
-    if (!res.ok) {
-        const text = await res.text()
-        throw new Error(`Failed to expose port: ${text}`)
-    }
+    if (!res.ok) throw new Error(`Couldn't expose port ${port}. Try again, and contact support if it keeps failing.`)
     return res.json()
 }
 
@@ -81,10 +80,7 @@ async function unexposePort(sessionId: string, port: number, protocol: string): 
         method: 'DELETE',
         credentials: 'include',
     })
-    if (!res.ok) {
-        const text = await res.text()
-        throw new Error(`Failed to unexpose port: ${text}`)
-    }
+    if (!res.ok) throw new Error(`Couldn't close port ${port}. Try again in a moment.`)
 }
 
 // ─── Hooks ──────────────────────────────────────────────────────────
@@ -175,6 +171,19 @@ const STATUS_DOT_COLORS: Record<string, string> = {
     error: 'bg-danger-solid',
 }
 
+const STATUS_LABELS: Record<string, string> = {
+    active: 'Open',
+    listening: 'Open',
+    pending: 'Opening',
+    closed: 'Closed',
+    error: 'Not reachable',
+}
+
+/** The word a port's status badge shows; raw values never reach the page. */
+export function portStatusLabel(status: string): string {
+    return STATUS_LABELS[status] ?? 'Unknown'
+}
+
 function copyToClipboard(text: string) {
     navigator.clipboard.writeText(text).then(
         () => toast.success('URL copied to clipboard'),
@@ -196,10 +205,14 @@ export function PortsTab() {
     const newProtocol = 'tcp'
 
     const queryClient = useQueryClient()
-    const { activeSessionId: sessionId, activeSandboxId: sandboxId } = useSandboxContext()
+    const { activeSessionId, activeSandboxId: sandboxId } = useSandboxContext()
+    const { instance, loading } = useActiveInstance()
+    // A stopped sandbox keeps its session id; only talk to it while it runs.
+    const running = !!instance && isSandboxRunning(instance)
+    const sessionId = running ? activeSessionId : undefined
+    const canEdit = usePermissions().can('resource:edit')
+    const [closing, setClosing] = useState<{ port: number; protocol: string }>()
     const [sharingPort, setSharingPort] = useState<number | null>(null)
-    const { data: session } = useSession()
-    const orgId = session?.user?.organizations?.[0]?.id ?? ''
 
     const { data: ports, isLoading, error } = useSandboxPorts(sessionId)
     const { data: detectedPorts, isLoading: detectedLoading } = useDetectedPorts(sessionId)
@@ -218,6 +231,10 @@ export function PortsTab() {
         .sort((a, b) => comparePreviewPorts(a.port, b.port))
 
     const handleExpose = () => {
+        if (!sessionId) {
+            toast.error('Start the sandbox to expose a port.')
+            return
+        }
         const portNum = parseInt(newPort, 10)
         if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
             toast.error('Port must be between 1 and 65535')
@@ -237,6 +254,7 @@ export function PortsTab() {
     }
 
     const handleQuickExpose = (port: number) => {
+        if (!sessionId) return
         exposeMutation.mutate(
             { port, protocol: 'tcp' },
             {
@@ -247,11 +265,21 @@ export function PortsTab() {
     }
 
     const handleUnexpose = (port: number, protocol: string) => {
+        if (!sessionId) {
+            setClosing(undefined)
+            return
+        }
         unexposeMutation.mutate(
             { port, protocol },
             {
-                onSuccess: () => toast.success(`Port ${port} closed`),
-                onError: (err) => toast.error(err.message),
+                onSuccess: () => {
+                    setClosing(undefined)
+                    toast.success(`Port ${port} closed`)
+                },
+                onError: (err) => {
+                    setClosing(undefined)
+                    toast.error(err.message)
+                },
             }
         )
     }
@@ -274,38 +302,31 @@ export function PortsTab() {
                     Refresh
                 </button>
 
-                <button
+                {canEdit && <button
                     onClick={() => setDialogOpen(true)}
                     disabled={!sessionId}
                     className="flex items-center gap-1 text-xs bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500/30 rounded px-2.5 py-1 hover:bg-brand-secondary-600/30 disabled:opacity-50"
                 >
                     <Iconify.Icon icon="heroicons:plus" className="size-3" />
                     Expose Port
-                </button>
+                </button>}
             </div>
 
             {/* Content */}
             <div className="flex-1 overflow-y-auto">
                 {!sessionId ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:globe-alt" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No session selected</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Select a running session to manage ports.
+                    loading ? null : (
+                        <p className="p-4 text-sm text-white/50 light:text-black/50">
+                            {instance ? 'Start the sandbox to see its ports.' : 'Sandbox not found.'}
                         </p>
-                    </div>
+                    )
                 ) : isLoading ? (
                     <div className="flex-1 flex items-center justify-center h-full">
                         <Loader loaderText="Loading ports..." />
                     </div>
                 ) : error ? (
                     <div className="flex items-center justify-center h-full text-danger text-sm">
-                        Error loading ports: {error.message}
+                        {error.message}
                     </div>
                 ) : (
                     <div className="p-4 space-y-4">
@@ -321,7 +342,7 @@ export function PortsTab() {
                                         <div key={`${dp.address}-${dp.port}-${dp.protocol}`} className="inline-flex items-center gap-1">
                                             <button
                                                 onClick={() => handleQuickExpose(dp.port)}
-                                                disabled={exposeMutation.isPending}
+                                                disabled={exposeMutation.isPending || !canEdit}
                                                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-brand-main-600 bg-brand-main-800/50 hover:bg-brand-main-700/50 hover:border-brand-secondary-500/40 transition-colors text-xs disabled:opacity-50"
                                                 title={`Expose port ${dp.port}`}
                                             >
@@ -443,7 +464,7 @@ export function PortsTab() {
                                                                     onClick={async () => {
                                                                         setSharingPort(p.port)
                                                                         try {
-                                                                            const url = await generateSignedPreviewURL(orgId, sandboxId, p.port)
+                                                                            const url = await generateSignedPreviewURL(instance?.tenantId ?? '', sandboxId, p.port)
                                                                             await navigator.clipboard.writeText(url)
                                                                             toast.success('Signed preview URL copied (1h)')
                                                                         } catch (e) {
@@ -466,21 +487,21 @@ export function PortsTab() {
                                                 <td className="py-2.5 px-3">
                                                     <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium border ${STATUS_STYLES[p.status] ?? STATUS_STYLES.closed}`}>
                                                         <span className={`size-1.5 rounded-full ${STATUS_DOT_COLORS[p.status] ?? STATUS_DOT_COLORS.closed}`} />
-                                                        {p.status}
+                                                        {portStatusLabel(p.status)}
                                                     </span>
                                                 </td>
                                                 <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">
                                                     {p.createdAt ? new Date(p.createdAt).toLocaleString() : '--'}
                                                 </td>
                                                 <td className="py-2.5 px-3 text-right">
-                                                    <button
-                                                        onClick={() => handleUnexpose(p.port, p.protocol)}
+                                                    {canEdit && <button
+                                                        onClick={() => setClosing({ port: p.port, protocol: p.protocol })}
                                                         disabled={unexposeMutation.isPending}
                                                         className="p-1 rounded text-danger hover:bg-danger-surface transition-colors disabled:opacity-50"
                                                         title="Close port"
                                                     >
                                                         <Iconify.Icon icon="heroicons:x-mark" className="size-4" />
-                                                    </button>
+                                                    </button>}
                                                 </td>
                                             </tr>
                                         ))}
@@ -491,6 +512,16 @@ export function PortsTab() {
                     </div>
                 )}
             </div>
+
+            <ConsoleConfirm
+                open={!!closing}
+                title={`Close port ${closing?.port ?? ''}?`}
+                description="Its public URL and any shared links stop working. You can expose the port again later."
+                confirmLabel="Close port"
+                pending={unexposeMutation.isPending}
+                onCancel={() => setClosing(undefined)}
+                onConfirm={() => closing && handleUnexpose(closing.port, closing.protocol)}
+            />
 
             {/* Expose Port Dialog */}
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

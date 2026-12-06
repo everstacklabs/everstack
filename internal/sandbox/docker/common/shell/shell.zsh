@@ -118,4 +118,14 @@ ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
   source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 [[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] &&
   source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+# Start the coding agent picked at sandbox create, once, on the first prompt
+# of the first console shell (see /etc/everstack/coding-agent.sh).
+if [[ -o interactive && -r /etc/everstack/coding-agent.sh && -r /run/everstack/coding-agent ]]; then
+  emulate sh -c 'source /etc/everstack/coding-agent.sh'
+  _evs_coding_agent_precmd() {
+    add-zsh-hook -d precmd _evs_coding_agent_precmd
+    _evs_launch_coding_agent
+  }
+  add-zsh-hook precmd _evs_coding_agent_precmd
+fi
 true

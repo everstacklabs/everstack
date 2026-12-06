@@ -19,12 +19,27 @@ import (
 // session secret when auth.mode=builtin but no secret is configured, or
 // normalising the case of auth.mode).
 func ValidateAndFix(cfg *Config) error {
+	if cfg.Features != nil {
+		if err := validateSandboxLogHistory(cfg.Features.Sandbox.LogHistory); err != nil {
+			return err
+		}
+	}
 	validateDatabase(cfg)
 	if err := validateAuth(cfg); err != nil {
 		return err
 	}
 	validateCache(cfg)
 	validateSecurity()
+	return nil
+}
+
+// MaxSandboxLogRetentionDays caps the configurable Enterprise history window.
+const MaxSandboxLogRetentionDays = 400
+
+func validateSandboxLogHistory(cfg SandboxLogHistoryConfig) error {
+	if cfg.EnterpriseRetentionDays < 0 || cfg.EnterpriseRetentionDays > MaxSandboxLogRetentionDays {
+		return fmt.Errorf("features.sandbox.log_history.enterprise_retention_days must be between 0 and %d", MaxSandboxLogRetentionDays)
+	}
 	return nil
 }
 

@@ -1,81 +1,76 @@
 import { ui } from '@everstack/ui'
+import { ROW_DIVIDER, RuleIcon, SkelRows } from '@everstack/ui/rows'
+import { Link } from '@tanstack/react-router'
+import { cn } from '@everstack/utils/functions/cn'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deployments'
 import { useA2aPublished, useSetA2aPublished } from '@/hooks/gateway/use-interop'
 import { CopyField } from '@/components/gateway/interop/copy-field'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { a2aAgentCardUrl } from '@/lib/interop/client-config'
 
-const { Switch, Badge } = ui
+const { Button, Switch } = ui
 
 /** Central A2A publish management: a row per agent with a publish toggle and,
  *  for published agents, the Agent Card URL clients connect to. */
 export function A2aPublishTable() {
-    const { data: agents } = useAgents()
+    const agents = useAgents()
     const { data: published } = useA2aPublished()
     const setPublished = useSetA2aPublished()
     const activeIds = useActiveDeploymentAgentIds()
 
-    const rows = agents ?? []
+    if (agents.isLoading) {
+        return <SkelRows count={4} label="Loading agents" lead="tile" lines={2} trail="icon" flush className="es-rule-b" />
+    }
+    if (agents.error) {
+        return (
+            <ListEmpty icon="lucide:triangle-alert" title="Could not load agents">
+                {agents.error.message}
+            </ListEmpty>
+        )
+    }
+
+    const rows = agents.data ?? []
+    if (rows.length === 0) {
+        return (
+            <ListEmpty
+                icon="lucide:bot"
+                title="No agents to publish"
+                action={
+                    <Button variant="outline" asChild>
+                        <Link to="/deployments/agents">Go to agents</Link>
+                    </Button>
+                }
+            >
+                Publish an agent over A2A so external A2A clients, such as Google ADK, can use it as a remote sub-agent.
+            </ListEmpty>
+        )
+    }
+
     const publishedRows = rows.filter((a) => published?.[a.id])
 
     return (
-        <div className="space-y-4 p-4">
-            <p className="text-xs leading-5 text-brand-main-300">
-                Publish agents over A2A so external A2A clients (Google ADK, …) can use them as remote sub-agents.
+        <div>
+            <p className="px-4 py-3 text-xs leading-5 text-brand-main-300 es-rule-b">
+                Publish agents over A2A so external A2A clients, such as Google ADK, can use them as remote sub-agents.
             </p>
-
-            {rows.length === 0 ? (
-                <p className="text-xs text-white/45 light:text-black/45">No agents yet.</p>
-            ) : (
-                <div className="space-y-2">
-                    {rows.map((a) => {
-                        const on = published?.[a.id] ?? false
-                        const deployed = activeIds.has(a.id)
-                        return (
-                            <div
-                                key={a.id}
-                                className="flex items-center justify-between gap-4 rounded bg-brand-main-800/40 px-3 py-2 border border-brand-main-600/40"
-                            >
-                                <div className="flex min-w-0 flex-col">
-                                    <span className="truncate text-sm text-brand-secondary-100">{a.name}</span>
-                                    {a.description ? (
-                                        <span className="truncate text-[11px] text-brand-main-300">{a.description}</span>
-                                    ) : null}
-                                    {!deployed ? (
-                                        <span className="mt-0.5 text-[11px] text-warning/80">
-                                            {on
-                                                ? 'Published but has no active deployment — A2A calls will fail until you deploy it.'
-                                                : 'Needs an active deployment before it can be published over A2A.'}
-                                        </span>
-                                    ) : null}
-                                </div>
-                                <div className="flex shrink-0 items-center gap-2">
-                                    {on ? <Badge variant="success">Published</Badge> : null}
-                                    {!deployed ? <Badge variant="secondary">Not deployed</Badge> : null}
-                                    <Switch
-                                        checked={on}
-                                        disabled={!deployed && !on}
-                                        onCheckedChange={(c) => setPublished.mutate({ agentId: a.id, enabled: c })}
-                                    />
-                                </div>
-                            </div>
-                        )
-                    })}
-                </div>
-            )}
+            <ul className={cn(ROW_DIVIDER, 'es-rule-b')} aria-label="Agents">
+                {rows.map((a) => {
+                    const on = published?.[a.id] ?? false
+                    const deployed = activeIds.has(a.id)
+                })}
+            </ul>
 
             {publishedRows.length > 0 ? (
-                <div className="space-y-3">
-                    <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
-                        Agent Card URLs
-                    </div>
+                <section className="space-y-3 px-4 py-4" aria-label="Agent Card URLs">
+                    <h2 className="text-xs font-medium text-brand-main-300">Agent Card URLs</h2>
                     {publishedRows.map((a) => (
                         <div key={a.id} className="space-y-1">
-                            <span className="text-[11px] text-brand-main-300">{a.name}</span>
+                            <span className="text-xs text-brand-main-400">{a.name}</span>
                             <CopyField value={a2aAgentCardUrl(a.id)} />
                         </div>
                     ))}
-                </div>
+                </section>
             ) : null}
         </div>
     )

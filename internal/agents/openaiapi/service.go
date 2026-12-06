@@ -16,6 +16,8 @@ import (
 
 	usagepkg "github.com/everstacklabs/everstack/internal/agents/openaiapi/observability"
 	upstreampkg "github.com/everstacklabs/everstack/internal/agents/openaiapi/upstream"
+	"github.com/everstacklabs/everstack/internal/api/surfaceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
@@ -73,7 +75,7 @@ func (s *Service) SetArtifacts(artifacts ArtifactController)           { s.artif
 func (s *Service) SetRecoveryAuthorizer(authorizer RecoveryAuthorizer) { s.recoveryAuth = authorizer }
 
 func (s *Service) UploadSessionInput(ctx context.Context, o Ownership, id, name, contentType string, content []byte, destination string) (*ArtifactDTO, error) {
-	if err := authorize(o, "session:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "UploadSessionInput", "session:write"); err != nil {
 		return nil, err
 	}
 	if s.artifacts == nil {
@@ -82,7 +84,7 @@ func (s *Service) UploadSessionInput(ctx context.Context, o Ownership, id, name,
 	return s.artifacts.Upload(ctx, o, id, name, contentType, content, destination)
 }
 func (s *Service) ListSessionArtifacts(ctx context.Context, o Ownership, id string) ([]ArtifactDTO, error) {
-	if err := authorize(o, "session:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "ListSessionArtifacts", "session:read"); err != nil {
 		return nil, err
 	}
 	if s.artifacts == nil {
@@ -91,7 +93,7 @@ func (s *Service) ListSessionArtifacts(ctx context.Context, o Ownership, id stri
 	return s.artifacts.List(ctx, o, id)
 }
 func (s *Service) ExportSessionArtifact(ctx context.Context, o Ownership, id, path string) (*ArtifactDTO, error) {
-	if err := authorize(o, "session:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "ExportSessionArtifact", "session:write"); err != nil {
 		return nil, err
 	}
 	if s.artifacts == nil {
@@ -100,7 +102,7 @@ func (s *Service) ExportSessionArtifact(ctx context.Context, o Ownership, id, pa
 	return s.artifacts.Export(ctx, o, id, path)
 }
 func (s *Service) GetArtifactDownload(ctx context.Context, o Ownership, id, objectID string) (*ArtifactDownload, error) {
-	if err := authorize(o, "session:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "GetArtifactDownload", "session:read"); err != nil {
 		return nil, err
 	}
 	if s.artifacts == nil {
@@ -109,7 +111,7 @@ func (s *Service) GetArtifactDownload(ctx context.Context, o Ownership, id, obje
 	return s.artifacts.Download(ctx, o, id, objectID)
 }
 func (s *Service) DeleteSessionArtifact(ctx context.Context, o Ownership, id, objectID string) error {
-	if err := authorize(o, "session:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "DeleteSessionArtifact", "session:write"); err != nil {
 		return err
 	}
 	if s.artifacts == nil {
@@ -133,6 +135,27 @@ func (s *Service) Close(ctx context.Context) error {
 	}
 }
 
+// The HTTP and Connect APIs share these service methods. Background recovery
+// calls authorize directly with its separately refreshed ownership.
+func authorizeRequest(ctx context.Context, o Ownership, method, action string) error {
+	if err := authorize(o, action); err != nil {
+		return err
+	}
+	procedure := "/everstack.openai_agents.v1.OpenAIAgentsService/" + method
+	permission, classified := surfaceauth.AccessFor(procedure)
+	if !classified {
+		return ErrForbidden
+	}
+	err := entryaccess.CheckPermission(ctx, nil, procedure, permission)
+	if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+		return ErrUnavailable
+	}
+	if err != nil {
+		return ErrForbidden
+	}
+	return nil
+}
+
 func authorize(o Ownership, action string) error {
 	if strings.TrimSpace(o.OrganizationID) == "" || strings.TrimSpace(o.InstanceID) == "" || strings.TrimSpace(o.PrincipalID) == "" {
 		return ErrForbidden
@@ -154,7 +177,7 @@ func authorize(o Ownership, action string) error {
 	return nil
 }
 func (s *Service) ListApprovals(ctx context.Context, o Ownership) ([]Approval, error) {
-	if err := authorize(o, "session:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "ListApprovals", "session:read"); err != nil {
 		return nil, err
 	}
 	if s.approvals == nil {
@@ -163,7 +186,7 @@ func (s *Service) ListApprovals(ctx context.Context, o Ownership) ([]Approval, e
 	return s.approvals.ListPending(ctx, o)
 }
 func (s *Service) ResolveApproval(ctx context.Context, o Ownership, id, decision string) error {
-	if err := authorize(o, "approval:resolve"); err != nil {
+	if err := authorizeRequest(ctx, o, "ResolveApproval", "approval:resolve"); err != nil {
 		return err
 	}
 	if s.approvals == nil {
@@ -275,7 +298,7 @@ func (s *Service) persistToolResult(ctx context.Context, o Ownership, localID st
 }
 
 func (s *Service) Capabilities(ctx context.Context, o Ownership) (Capabilities, error) {
-	if err := authorize(o, "session:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "GetCapabilities", "session:read"); err != nil {
 		return Capabilities{}, err
 	}
 	modes := []string{"none"}
@@ -299,11 +322,15 @@ func (s *Service) Capabilities(ctx context.Context, o Ownership) (Capabilities, 
 			}
 		}
 	}
-	return Capabilities{Enabled: true, Provider: Provider, EnvironmentModes: modes, ToolTypes: tools, FileOperations: files, ExecutorVersion: s.config.ExecutorVersion, Readiness: readiness, CanManageConnections: authorize(o, "connection:write") == nil, CanRunSessions: authorize(o, "session:write") == nil, CanResolveApprovals: authorize(o, "approval:resolve") == nil}, nil
+	allowWrites := true
+	if d, ok := entryaccess.RequestDecision(ctx); ok && d.Enforcing() {
+		allowWrites = d.Perms.Has("agents.write")
+	}
+	return Capabilities{Enabled: true, Provider: Provider, EnvironmentModes: modes, ToolTypes: tools, FileOperations: files, ExecutorVersion: s.config.ExecutorVersion, Readiness: readiness, CanManageConnections: allowWrites && authorize(o, "connection:write") == nil, CanRunSessions: allowWrites && authorize(o, "session:write") == nil, CanResolveApprovals: allowWrites && authorize(o, "approval:resolve") == nil}, nil
 }
 
 func (s *Service) CreateConnection(ctx context.Context, o Ownership, r CreateConnectionRequest) (*Connection, error) {
-	if err := authorize(o, "connection:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "CreateConnection", "connection:write"); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(r.Name) == "" || strings.TrimSpace(r.APIKey) == "" {
@@ -356,19 +383,19 @@ func (s *Service) CreateConnection(ctx context.Context, o Ownership, r CreateCon
 	return s.store.GetConnection(ctx, o, c.ID)
 }
 func (s *Service) ListConnections(ctx context.Context, o Ownership) ([]Connection, error) {
-	if err := authorize(o, "connection:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "ListConnections", "connection:read"); err != nil {
 		return nil, err
 	}
 	return s.store.ListConnections(ctx, o)
 }
 func (s *Service) GetConnection(ctx context.Context, o Ownership, id string) (*Connection, error) {
-	if err := authorize(o, "connection:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "GetConnection", "connection:read"); err != nil {
 		return nil, err
 	}
 	return s.store.GetConnection(ctx, o, id)
 }
 func (s *Service) UpdateConnection(ctx context.Context, o Ownership, id string, r UpdateConnectionRequest) (*Connection, error) {
-	if err := authorize(o, "connection:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "UpdateConnection", "connection:write"); err != nil {
 		return nil, err
 	}
 	for attempt := 0; attempt < 3; attempt++ {
@@ -471,14 +498,14 @@ func (s *Service) updateConnection(ctx context.Context, o Ownership, id string, 
 	return s.store.GetConnection(ctx, o, id)
 }
 func (s *Service) DeleteConnection(ctx context.Context, o Ownership, id string) error {
-	if err := authorize(o, "connection:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "DeleteConnection", "connection:write"); err != nil {
 		return err
 	}
 	return s.store.DeleteConnection(ctx, o, id)
 }
 
 func (s *Service) CreateSession(ctx context.Context, o Ownership, r CreateSessionRequest) (*Session, error) {
-	if err := authorize(o, "session:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "CreateSession", "session:write"); err != nil {
 		return nil, err
 	}
 	if s.upstream == nil {
@@ -638,13 +665,13 @@ func (s *Service) recoverCreate(ctx context.Context, o Ownership, c *Connection,
 	return s.store.CompleteSessionCreate(ctx, o, x.ID, *u)
 }
 func (s *Service) ListSessions(ctx context.Context, o Ownership) ([]Session, error) {
-	if err := authorize(o, "session:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "ListSessions", "session:read"); err != nil {
 		return nil, err
 	}
 	return s.store.ListSessions(ctx, o)
 }
 func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Session, error) {
-	if err := authorize(o, "session:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "GetSession", "session:read"); err != nil {
 		return nil, err
 	}
 	x, err := s.store.GetSession(ctx, o, id)
@@ -732,7 +759,7 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	return s.store.GetSession(ctx, o, id)
 }
 func (s *Service) SendInput(ctx context.Context, o Ownership, id string, r InputRequest) error {
-	if err := authorize(o, "session:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "SendInput", "session:write"); err != nil {
 		return err
 	}
 	if strings.TrimSpace(r.IdempotencyKey) == "" || len(r.Input) == 0 {
@@ -777,7 +804,7 @@ func (s *Service) SendInput(ctx context.Context, o Ownership, id string, r Input
 	return s.store.CompleteInput(ctx, o, id, r.IdempotencyKey, "sent")
 }
 func (s *Service) Cancel(ctx context.Context, o Ownership, id string) error {
-	if err := authorize(o, "session:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "CancelSession", "session:write"); err != nil {
 		return err
 	}
 	x, secret, err := s.sessionSecret(ctx, o, id)
@@ -790,7 +817,7 @@ func (s *Service) Cancel(ctx context.Context, o Ownership, id string) error {
 	return s.store.UpdateSessionState(ctx, o, id, "canceling", x.Readiness, "")
 }
 func (s *Service) DeleteSession(ctx context.Context, o Ownership, id string) error {
-	if err := authorize(o, "session:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "DeleteSession", "session:write"); err != nil {
 		return err
 	}
 	x, secret, err := s.sessionSecret(ctx, o, id)
@@ -913,7 +940,7 @@ func upstreamSessionDeletable(session *UpstreamSession) bool {
 	return status == "idle" || status == "failed"
 }
 func (s *Service) RecordEvent(ctx context.Context, o Ownership, id string, e UpstreamEvent) (*Event, bool, error) {
-	if err := authorize(o, "session:write"); err != nil {
+	if err := authorizeRequest(ctx, o, "SendInput", "session:write"); err != nil {
 		return nil, false, err
 	}
 	if e.ID == "" || e.Type == "" {
@@ -926,7 +953,7 @@ func (s *Service) RecordEvent(ctx context.Context, o Ownership, id string, e Ups
 	return stored, inserted, err
 }
 func (s *Service) Usage(ctx context.Context, o Ownership, id string) (usagepkg.UsageSnapshot, error) {
-	if err := authorize(o, "session:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "GetSessionUsage", "session:read"); err != nil {
 		return usagepkg.UsageSnapshot{}, err
 	}
 	if _, err := s.store.GetSession(ctx, o, id); err != nil {
@@ -949,7 +976,7 @@ func (s *Service) observeUsage(ctx context.Context, o Ownership, id string, stor
 	return err
 }
 func (s *Service) ListEvents(ctx context.Context, o Ownership, id string, after int64, limit int) ([]Event, error) {
-	if err := authorize(o, "session:read"); err != nil {
+	if err := authorizeRequest(ctx, o, "ListSessionEvents", "session:read"); err != nil {
 		return nil, err
 	}
 	if _, err := s.store.GetSession(ctx, o, id); err != nil {

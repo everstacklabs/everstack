@@ -1,9 +1,11 @@
 package serve
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/jmoiron/sqlx"
 
 	openaiapi "github.com/everstacklabs/everstack/internal/agents/openaiapi"
@@ -27,7 +29,17 @@ func withRawDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, 
 	if tokens == nil || db == nil {
 		return next
 	}
-	device := openaiapi.WithDeviceTokenAuth(next, tokens, db, policyDB)
+	device := openaiapi.WithDeviceTokenAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The credential was authenticated inside the raw handler. Apply the
+		// same declaration as a cookie authenticated before router dispatch.
+		rule, ok := r.Context().Value(rawPermissionKey{}).(rawPermission)
+		if !ok {
+			rule = rawPermission{"unclassified raw route", "unclassified"}
+		}
+		if entryaccess.PermitHTTP(w, r, policyDB, rule.identifier, rule.permission) {
+			next.ServeHTTP(w, r)
+		}
+	}), tokens, db, policyDB)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if contextkeys.HasVerifiedTenantPrincipal(r.Context()) {
 			next.ServeHTTP(w, r)
@@ -40,5 +52,23 @@ func withRawDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, 
 			return
 		}
 		device.ServeHTTP(w, r)
+	})
+}
+
+type rawPermissionKey struct{}
+type rawPermission struct{ identifier, permission string }
+
+func withRawPermission(db *sqlx.DB, template, permission string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := r.Method
+		switch method {
+		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions:
+		default:
+			method = "other"
+		}
+		rule := rawPermission{method + " " + template, permission}
+		if entryaccess.PermitHTTP(w, r, db, rule.identifier, permission) {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), rawPermissionKey{}, rule)))
+		}
 	})
 }

@@ -15,6 +15,7 @@ src=$(cd "$(dirname "$0")" && pwd)
 install -d -m 0755 /etc/everstack
 install -m 0644 "$src/shell.zsh" /etc/everstack/shell.zsh
 install -m 0644 "$src/shell.bash" /etc/everstack/shell.bash
+install -m 0644 "$src/coding-agent.sh" /etc/everstack/coding-agent.sh
 
 if [ -d /etc/zsh ]; then
 	# System-wide, so it applies even when $HOME is an empty tmpfs (Docker

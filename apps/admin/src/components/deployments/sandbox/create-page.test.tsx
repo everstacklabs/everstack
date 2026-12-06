@@ -23,6 +23,11 @@ const ALL_SIZES = [
 type Machines = { data?: { sizes: typeof BASIC_SIZES; customSizes: boolean; machineClass: string }; isLoading: boolean; isError?: boolean }
 const listed = (sizes: typeof BASIC_SIZES): Machines => ({ data: { sizes, customSizes: false, machineClass: 'linux-cpu' }, isLoading: false })
 
+const AGENTS = [
+  { id: 'claude', name: 'Claude Code', vendor: 'Anthropic', icon: 'simple-icons:claude', loginHint: 'Sign in with your Claude account when it starts.', recommendedMemoryMb: '1024' },
+  { id: 'codex', name: 'Codex', vendor: 'OpenAI', icon: 'simple-icons:openai', loginHint: 'Run `codex login --device-auth` to sign in.', recommendedMemoryMb: '2048' },
+]
+
 // A managed gateway says "cloud" for every tenant, whatever plan it is on.
 const CLOUD = { tier: 'cloud', sandbox_billing_enabled: true }
 const state = {
@@ -31,6 +36,7 @@ const state = {
   license: CLOUD,
   machines: listed(BASIC_SIZES),
   source: undefined as Record<string, unknown> | undefined,
+  agents: [] as typeof AGENTS,
 }
 
 vi.mock('@tanstack/react-router', () => ({
@@ -43,6 +49,7 @@ vi.mock('@/hooks/deployments/use-sandbox', () => ({
   useSandboxInstance: (id: string | undefined) => ({ data: id ? state.source : undefined, isLoading: false }),
   useSandboxInstances: () => ({ data: { instances: [{ name: 'bold-bee' }], total: 1 }, isLoading: false }),
   useSandboxMachines: () => state.machines,
+  useSandboxCodingAgents: () => ({ data: state.agents, isLoading: false }),
   useSandboxTemplates: () => ({
     data: [
       {
@@ -61,6 +68,7 @@ vi.mock('@/hooks/deployments/use-sandbox', () => ({
     isLoading: false,
   }),
 }))
+vi.mock('@iconify/react', () => ({ Icon: () => null }))
 vi.mock('@/hooks/gateway/use-runtime-config', () => ({ useRuntimeConfigSection: () => ({ data: undefined }) }))
 vi.mock('@/hooks/license/use-license-status', () => ({ useLicenseStatus: () => ({ data: { license: state.license }, isLoading: false }) }))
 vi.mock('@/hooks/integrations/use-github', () => ({
@@ -99,6 +107,7 @@ const SECRET = 'tskey-auth-kTESTSECRET-do-not-leak'
 beforeEach(() => {
   // "bold-bee" is taken above, so the picked name is the next one.
   vi.spyOn(Math, 'random').mockReturnValue(0)
+  Object.assign(state, { can: true, managed: true, license: CLOUD, machines: listed(BASIC_SIZES), source: undefined, agents: [] })
 })
 afterEach(() => {
   cleanup()
@@ -422,6 +431,67 @@ describe('SandboxCreatePage', () => {
     expect(memory.value).toBe('8192')
     fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
     expect(sent()).toMatchObject({ cpuLimit: 8, memoryMb: 8192 })
+  })
+
+  it('has no coding agent row on a gateway that lists none', () => {
+    render(<SandboxCreatePage />)
+    expect(screen.queryByText('Coding agent')).toBeNull()
+    expect(screen.queryByRole('button', { name: /coding agent/i })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
+    expect(JSON.parse(JSON.stringify(sent()))).not.toHaveProperty('codingAgent')
+  })
+
+  it('starts on a plain shell, and sends the coding agent that is picked', () => {
+    state.agents = AGENTS
+    render(<SandboxCreatePage />)
+    expect(screen.getByText('Coding agent')).toBeTruthy()
+    expect(screen.getByText('plain shell')).toBeTruthy()
+    open('Add coding agent')
+    expect(screen.getAllByRole('radio').map((radio) => radio.textContent)).toEqual([
+      expect.stringContaining('None'),
+      expect.stringContaining('Claude Code'),
+      expect.stringContaining('Codex'),
+    ])
+    expect(screen.getByRole('radio', { name: /None/ }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('textbox')).toBeNull()
+
+    fireEvent.click(screen.getByRole('radio', { name: /Codex/ }))
+    expect(screen.getByRole('radio', { name: /Codex/ }).getAttribute('aria-checked')).toBe('true')
+    // How to sign in, with the command in mono; no key is asked for here.
+    expect(screen.getByText('codex login --device-auth').className).toContain('font-mono')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(code().textContent).toContain('--coding-agent codex')
+    expect(screen.queryByText(/The CLI can't set/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
+    expect(sent()).toMatchObject({ codingAgent: 'codex' })
+  })
+
+  it('warns, without blocking Start or changing the size, when the agent needs more memory than the size has', () => {
+    state.agents = AGENTS
+    render(<SandboxCreatePage />)
+    open('Add coding agent')
+    // small has 1 GB: enough for Claude Code, not for Codex.
+    fireEvent.click(screen.getByRole('radio', { name: /Claude Code/ }))
+    expect(screen.queryByText(/needs about/)).toBeNull()
+    expect(screen.getByText('starts in the first terminal')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: /Codex/ }))
+    expect(screen.getByText(/^Codex needs about 2.GB of memory; this size has 1.GB\.$/)).toBeTruthy()
+    expect(screen.getByText('needs 2 GB')).toBeTruthy()
+    expect(screen.getByText('small')).toBeTruthy()
+    expect((screen.getByRole('button', { name: /^Start/ }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
+    expect(sent()).toMatchObject({ codingAgent: 'codex', memoryMb: 1024 })
+  })
+
+  it('carries the coding agent of a copied sandbox when it is still listed', () => {
+    state.agents = AGENTS
+    state.source = { id: 'sbx_keen', name: 'keen-owl', image: 'ghcr.io/acme/app:1.4', config: { coding_agent: 'claude' } }
+    render(<SandboxCreatePage recreateFromSandboxId="sbx_keen" />)
+    expect(screen.getByText('Claude Code')).toBeTruthy()
+    expect(screen.getByText('starts in the first terminal')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
+    expect(sent()).toMatchObject({ codingAgent: 'claude' })
   })
 
   it('tells a role that cannot create that it cannot', () => {

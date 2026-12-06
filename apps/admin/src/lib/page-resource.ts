@@ -1,0 +1,65 @@
+// The gateway uses resource.view for the page and checks every operation independently.
+const sectionResources: Record<string, string> = {
+  'deployments/agents': 'agents',
+  'deployments/troopers': 'agents',
+  'deployments/voice': 'agents',
+  'deployments/channels': 'channels',
+  'deployments/functions': 'functions',
+  'deployments/memory': 'memory',
+  'deployments/models': 'models',
+  'deployments/sandboxes': 'sandboxes',
+  'deployments/studio': 'workflows',
+  'evaluations/annotation-queues': 'annotations',
+  'evaluations/datasets': 'datasets',
+  'evaluations/online-evals': 'evals',
+  'evaluations/playground': 'inference',
+  'evaluations/playgrounds': 'inference',
+  'evaluations/prompt-partials': 'prompts',
+  'evaluations/prompts-library': 'prompts',
+  'evaluations/runs': 'evals',
+  'evaluations/score-configs': 'evals',
+  'gateway/a2a': 'a2a',
+  'gateway/bots': 'bots',
+  'gateway/config': 'settings',
+  'gateway/guardrails': 'settings',
+  'gateway/mcp': 'mcp',
+  'license/status-and-usage': 'settings',
+  'observability/alerts': 'alerts',
+  'observability/issues': 'issues',
+  'observability/logs': 'observability',
+  'observability/metrics': 'observability',
+  'observability/outcomes': 'observability',
+  'observability/saved-queries': 'observability',
+  'observability/sessions': 'observability',
+  'observability/traces': 'observability',
+  'observability/users': 'observability',
+  'settings/billing': 'settings',
+  'settings/catalog': 'models',
+  'settings/domain': 'settings',
+  'settings/events': 'settings',
+  'settings/gateway': 'settings',
+  'settings/general': 'settings',
+  'settings/integrations': 'settings',
+  'settings/members': 'members',
+  'settings/team': 'members',
+  'storage/overview': 'storage',
+  'vault/api-keys': 'api_keys',
+  'vault/config': 'settings',
+  'vault/llm-providers': 'providers',
+}
+
+export function pageResource(pathname: string): string | null {
+  const [section, page] = pathname.split('/').filter(Boolean)
+  // Home, account settings and onboarding operate on the signed-in person.
+  if (!section || section === 'start' || (section === 'account' && page === 'profile') ||
+      (section === 'settings' && page === 'ssh-keys')) return null
+  if (section === 'chat') return 'inference'
+  if (section === 'sites') return 'sites'
+  if (!page) {
+    if (section === 'evaluations') return 'evals'
+    if (section === 'observability') return 'observability'
+    if (section === 'gateway') return 'settings'
+    if (section === 'deployments') return 'workflows'
+  }
+  return sectionResources[[section, page].join('/')] ?? 'unclassified'
+}
