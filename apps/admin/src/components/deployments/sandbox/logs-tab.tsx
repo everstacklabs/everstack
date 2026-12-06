@@ -244,7 +244,7 @@ export function LogsTab() {
 
     const presets: TimeScopePreset[] = RANGE_PRESETS.map((p) => {
         const beyond = retentionDays != null && p.ms > retentionDays * DAY
-        return { key: p.key, label: p.label, disabled: beyond, note: beyond ? `Beyond ${plural(retentionDays, 'day')}` : undefined }
+        return { key: p.key, label: p.label, disabled: beyond, note: beyond ? `Past this plan’s ${plural(retentionDays, 'day')}` : undefined }
     })
     const minDate = retentionDays != null ? new Date(Date.now() - retentionDays * DAY) : undefined
 
@@ -521,20 +521,29 @@ function HistoryBody({
         )
     }
 
-    const items: ReactNode[] = []
-    let lastDay = ''
+    // One group per day, so each day's sticky heading pushes the last one
+    // out instead of stacking on it.
+    const days: { key: string; label: string; rows: LogRow[] }[] = []
     for (const row of rows) {
         const key = dayKey(row.time)
-        if (row.time && key !== lastDay) {
-            lastDay = key
-            items.push(
-                <li key={`day-${key}`} className="sticky top-0 z-[1] bg-brand-main-900 px-3 py-1 text-[11px] font-medium text-brand-main-400">
-                    {dayLabel(row.time)}
-                </li>,
-            )
-        }
-        items.push(<LogRowItem key={row.id} row={row} open={expanded.has(row.id)} onToggle={onToggle} />)
+        const last = days[days.length - 1]
+        if (last && last.key === key) last.rows.push(row)
+        else days.push({ key, label: row.time ? dayLabel(row.time) : '', rows: [row] })
     }
+    const items: ReactNode = days.map((day) => (
+        <li key={`day-${day.key}`}>
+            {day.label && (
+                <div className="sticky top-0 z-[1] border-b border-[var(--es-edge)] bg-brand-main-900 px-3 py-1 text-[11px] font-medium text-brand-main-400">
+                    {day.label}
+                </div>
+            )}
+            <ul className="divide-y divide-[var(--es-edge)]">
+                {day.rows.map((row) => (
+                    <LogRowItem key={row.id} row={row} open={expanded.has(row.id)} onToggle={onToggle} />
+                ))}
+            </ul>
+        </li>
+    ))
 
     return (
         <ul className="divide-y divide-[var(--es-edge)]">
