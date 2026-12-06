@@ -10,7 +10,7 @@
  * the page works without it.
  */
 import { redirect } from '@tanstack/react-router'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
 const PREFIX = 'everstack.page-memory.'
 
@@ -102,8 +102,15 @@ export function restorePageMemory(
 export function useRememberPage(page: string, search: Record<string, unknown>, keys: readonly string[]) {
   const memory = pageMemoryOf(search, keys)
   const sig = JSON.stringify(memory)
+  const opened = useRef<string | null>(null)
   useEffect(() => {
-    // Nothing chosen yet (a page opened on its defaults) keeps what is stored.
-    if (sig !== '{}') writePageMemory(page, JSON.parse(sig) as PageMemory)
+    // A page that opens on its defaults keeps what is stored. Going back to
+    // the defaults after choosing something else is a choice too, so it is
+    // written (otherwise the old view would come back on the next visit).
+    if (opened.current !== page) {
+      opened.current = page
+      if (sig === '{}') return
+    }
+    writePageMemory(page, JSON.parse(sig) as PageMemory)
   }, [page, sig])
 }

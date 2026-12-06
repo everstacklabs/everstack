@@ -54,8 +54,8 @@ export const Route = createFileRoute('/evaluations/annotation-queues')({
  * annotated is done. A queue with no items yet is neither, so only All lists it.
  */
 function queueState(queue: any): Exclude<QueueView, 'all'> | 'empty' {
-  if (Number(queue.pendingCount ?? 0) > 0) return 'pending'
-  return Number(queue.completedCount ?? 0) > 0 ? 'done' : 'empty'
+  if (Number(queue.itemsPending ?? 0) > 0) return 'pending'
+  return Number(queue.itemsCompleted ?? 0) > 0 ? 'done' : 'empty'
 }
 
 function AnnotationQueuesPage() {
@@ -106,8 +106,8 @@ function AnnotationQueuesPageContent() {
         queue.name,
         queue.description,
         queue.id,
-        String(queue.pendingCount ?? ''),
-        String(queue.completedCount ?? ''),
+        String(queue.itemsPending ?? ''),
+        String(queue.itemsCompleted ?? ''),
       ]
         .filter(Boolean)
         .join(' ')
@@ -173,10 +173,10 @@ function AnnotationQueuesPageContent() {
         render: (row: any) => (
           <div className="flex gap-1.5">
             <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-warning-surface-strong text-warning">
-              {countLabel(row.pendingCount, 'pending')}
+              {countLabel(row.itemsPending, 'pending')}
             </span>
             <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-success-surface-strong text-success">
-              {countLabel(row.completedCount, 'done')}
+              {countLabel(row.itemsCompleted, 'done')}
             </span>
           </div>
         ),

@@ -573,7 +573,9 @@ function DatasetDetailPageContent() {
       : []),
   ]
 
-  const count = allItems.length
+  // The item list loads one page; the dataset knows its real size.
+  const count = Number(dataset?.itemCount ?? allItems.length)
+  const partial = count > allItems.length
   /** The page's one row: back to Datasets, the dataset, item search and the two ways in. */
   const toolbar = (
     <PageToolbar>
@@ -582,7 +584,7 @@ function DatasetDetailPageContent() {
           backTo="/evaluations/datasets"
           backLabel="Datasets"
           title={dataset?.name ?? (datasetLoading ? '' : datasetId)}
-          meta={items ? `${count} ${count === 1 ? 'item' : 'items'}` : undefined}
+          meta={items || dataset ? `${count} ${count === 1 ? 'item' : 'items'}` : undefined}
         />
       </div>
       {count > 0 && (
@@ -594,7 +596,7 @@ function DatasetDetailPageContent() {
               replace: true,
             })
           }
-          placeholder="Search items"
+          placeholder={partial ? `Search first ${allItems.length} items` : 'Search items'}
           label="Search items"
           className="max-md:order-last max-md:w-full max-md:basis-full"
         />

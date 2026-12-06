@@ -496,6 +496,9 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
   return (
     <form ref={formRef} onSubmit={handleSubmit} className="flex h-full w-full flex-col">
       {toolbar}
+      {/* Save lives in the shell row, outside this form. This hidden submit
+          keeps Enter in a field saving the scorer, as it did before. */}
+      <button type="submit" tabIndex={-1} aria-hidden className="sr-only" disabled={mutation.isPending} />
 
       <div className="flex min-h-0 flex-1">
         {/* LEFT — definition */}
