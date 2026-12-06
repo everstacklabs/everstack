@@ -15,6 +15,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { Loader, Button } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import {
   Clock,
   CheckCircle,
@@ -129,7 +131,7 @@ function AnnotateTrooperPageContent() {
 
   // Wall-clock tick for the time-on-item indicator. Annotators care
   // about "how long am I spending on this item" more than any absolute
-  // SLA — the number shows up in the metric strip.
+  // SLA; the number shows up in the metric strip.
   useEffect(() => {
     if (!currentItem) return
     const id = setInterval(
