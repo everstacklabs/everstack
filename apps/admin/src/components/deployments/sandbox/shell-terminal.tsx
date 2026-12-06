@@ -19,6 +19,7 @@ import {
     onTerminalFontsLoaded,
     resolveTerminalTheme,
 } from './terminal-theme'
+import { scrollDragsFromFrame } from './drag-scroll'
 import '@xterm/xterm/css/xterm.css'
 
 /** Failed tries in a row before the line stops saying the shell is fine. */
@@ -216,6 +217,9 @@ export function ShellTerminal({ sandboxId, instance, shellSessionId: pinnedShell
         void loadTerminalFonts().then(() => {
             if (disposed) return
             terminal.open(host)
+            // A selection drag scrolls only once it leaves the padded frame,
+            // not as soon as it crosses into the gutter around the grid.
+            scrollDragsFromFrame(terminal, host.parentElement ?? host)
             setOpened(true)
             observer.observe(host)
             fitVisibleTerminal()
