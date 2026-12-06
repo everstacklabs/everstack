@@ -18,6 +18,26 @@ import (
 // remembering a WHERE clause.
 var ErrUnscoped = errors.New("loghistory: tenant and sandbox are required")
 
+// ClickHouseErrorCode returns the server exception code without exposing its
+// message, which may contain the query or connection details.
+func ClickHouseErrorCode(err error) int32 {
+	var exception *clickhouse.Exception
+	if errors.As(err, &exception) {
+		return exception.Code
+	}
+	return 0
+}
+
+// IsRangeTooLarge reports whether ClickHouse hit a read, memory, or time limit.
+func IsRangeTooLarge(err error) bool {
+	switch ClickHouseErrorCode(err) {
+	case 158, 307, 241, 159:
+		return true
+	default:
+		return false
+	}
+}
+
 const table = "sandbox_logs"
 
 const columns = "tenant_id, sandbox_id, session_id, ts, block_id, seq, stream, source, command, exit_code, level, line, ingested_at, expires_at"
@@ -124,6 +144,17 @@ func normalize(q Query, now time.Time) (Query, error) {
 	if q.From.Before(q.NotBefore) {
 		q.From = q.NotBefore
 	}
+	// ClickHouse 24.8 does not use the tuple cursor comparison to prune
+	// marks by ts. Bound it explicitly and keep the cursor timestamp
+	// inclusive so the remaining rows at that timestamp stay visible.
+	if q.Cursor != nil {
+		if q.Direction == Older && q.Cursor.TS.Before(q.To) {
+			q.To = q.Cursor.TS
+		}
+		if q.Direction == Newer && q.Cursor.TS.After(q.From) {
+			q.From = q.Cursor.TS
+		}
+	}
 	if err := q.Filter.Validate(); err != nil {
 		return q, err
 	}
@@ -189,8 +220,7 @@ func buildQuery(q Query) (string, clickhouse.Parameters, error) {
 	fmt.Fprintf(&b, " ORDER BY ts %s, block_id %s, seq %s LIMIT %d", order, order, order, q.Limit+1)
 	// The native driver derives max_execution_time from the caller's context
 	// deadline. SQL SETTINGS take precedence over those driver settings.
-	b.WriteString(" SETTINGS max_execution_time = 3, timeout_overflow_mode = 'throw', max_rows_to_read = 1000000," +
-		" max_bytes_to_read = 134217728, read_overflow_mode = 'throw', max_memory_usage = 134217728," +
+	b.WriteString(" SETTINGS max_execution_time = 3, timeout_overflow_mode = 'throw', max_memory_usage = 536870912," +
 		" max_threads = 2, optimize_aggregation_in_order = 1, log_queries = 0")
 	return b.String(), params, nil
 }

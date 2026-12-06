@@ -3,15 +3,20 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
+	dto "github.com/prometheus/client_model/go"
 )
 
 func TestSandboxHistoryHTTP(t *testing.T) {
@@ -103,7 +108,7 @@ func (r blockingHistoryReader) Query(ctx context.Context, q loghistory.Query) (*
 }
 
 func TestSandboxHistoryHTTPConcurrencyLimits(t *testing.T) {
-	reader := blockingHistoryReader{entered: make(chan loghistory.Query, 8), release: make(chan struct{})}
+	reader := blockingHistoryReader{entered: make(chan loghistory.Query, 32), release: make(chan struct{})}
 	t.Cleanup(func() {
 		select {
 		case <-reader.release:
@@ -151,21 +156,118 @@ func TestSandboxHistoryHTTPConcurrencyLimits(t *testing.T) {
 			}
 		case <-reader.entered:
 			t.Errorf("tenant %s reached the reader beyond the concurrency limit", tenant)
-		case <-time.After(2 * time.Second):
-			t.Error("over-limit request waited")
+		case <-time.After(3 * time.Second):
+			t.Error("over-limit request exceeded the wait limit")
 		}
 	}
-	first := expectEntry("tenant-a")
+	results := []<-chan int{expectEntry("tenant-a"), expectEntry("tenant-a")}
 	expectLimited("tenant-a")
-	second := expectEntry("tenant-b")
-	expectLimited("tenant-c")
+	for i := 0; i < 10; i++ {
+		results = append(results, expectEntry(fmt.Sprintf("tenant-%d", i)))
+	}
+	expectLimited("overflow")
+	waiting := start("waiting")
+	select {
+	case <-reader.entered:
+		t.Fatal("waiting tenant exceeded the global limit")
+	case code := <-waiting:
+		t.Fatalf("waiting tenant returned %d without waiting for capacity", code)
+	case <-time.After(100 * time.Millisecond):
+	}
 	close(reader.release)
-	for _, result := range []<-chan int{first, second} {
+	for _, result := range append(results, waiting) {
 		if code := <-result; code != http.StatusOK {
 			t.Errorf("admitted request returned %d", code)
 		}
 	}
 	if code := request("tenant-a"); code != http.StatusOK {
 		t.Errorf("retry after release returned %d", code)
+	}
+}
+
+type historyReaderFunc func(context.Context, loghistory.Query) (*loghistory.Page, error)
+
+func (f historyReaderFunc) Query(ctx context.Context, q loghistory.Query) (*loghistory.Page, error) {
+	return f(ctx, q)
+}
+
+func TestSandboxHistoryHTTPReaderErrors(t *testing.T) {
+	for _, code := range []int32{158, 307, 241, 159, 999, 0} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			err := errors.New("synthetic private filter")
+			if code != 0 {
+				err = fmt.Errorf("wrapped: %w", &clickhouse.Exception{Code: code, Message: err.Error()})
+			}
+			s := &Server{sandboxMgr: ownershipTestManager()}
+			s.SetSandboxLogHistory(historyReaderFunc(func(context.Context, loghistory.Query) (*loghistory.Page, error) {
+				return nil, err
+			}), func(context.Context, string) (int, bool) { return 30, true })
+			reason := "range_too_large"
+			if code == 0 || code == 999 {
+				reason = "unavailable"
+			}
+			counter := sandboxHistoryReaderErrors.WithLabelValues(reason)
+			var before, after dto.Metric
+			if err := counter.Write(&before); err != nil {
+				t.Fatal(err)
+			}
+			h := s.RequireSandboxOwnership(http.HandlerFunc(s.HandleSandboxLogHistoryHTTP))
+			w := serveRaw(t, "/v1/sandbox/{sandbox_id}/logs/history", h, http.MethodGet,
+				"/v1/sandbox/sbx-a/logs/history", verifiedTenantCtx("tenant-a"))
+			if err := counter.Write(&after); err != nil {
+				t.Fatal(err)
+			}
+			if got := after.GetCounter().GetValue() - before.GetCounter().GetValue(); got != 1 {
+				t.Fatalf("reader error counter increased by %v, want 1", got)
+			}
+			var body map[string]string
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			want := http.StatusUnprocessableEntity
+			wantCode := "range_too_large"
+			if code == 0 || code == 999 {
+				want, wantCode = http.StatusServiceUnavailable, ""
+			}
+			if w.Code != want || body["code"] != wantCode || body["error"] == "" ||
+				strings.Contains(w.Body.String(), "synthetic private filter") {
+				t.Fatalf("unexpected response: %d %v", w.Code, body)
+			}
+		})
+	}
+}
+
+func TestSandboxHistoryHTTPRetentionDoesNotUseQuerySlots(t *testing.T) {
+	started := make(chan struct{}, 2)
+	unblock := make(chan struct{})
+	defer close(unblock)
+	s := &Server{sandboxMgr: ownershipTestManager()}
+	s.SetSandboxLogHistory(&loghistory.MemStore{}, func(ctx context.Context, _ string) (int, bool) {
+		started <- struct{}{}
+		select {
+		case <-unblock:
+			return 30, true
+		case <-ctx.Done():
+			return 0, false
+		}
+	})
+	for i := 0; i < 2; i++ {
+		go serveRaw(t, "/v1/sandbox/{sandbox_id}/logs/history",
+			s.RequireSandboxOwnership(http.HandlerFunc(s.HandleSandboxLogHistoryHTTP)),
+			http.MethodGet, "/v1/sandbox/sbx-a/logs/history", verifiedTenantCtx("tenant-a"))
+	}
+	deadline := time.After(time.Second)
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-deadline:
+			t.Fatal("retention lookup blocked on query capacity")
+		}
+	}
+	s.sandboxLogHistory.mu.Lock()
+	inFlight := s.sandboxLogHistory.inFlight
+	s.sandboxLogHistory.mu.Unlock()
+	if inFlight != 0 {
+		t.Fatalf("blocked retention checks occupy %d query slots", inFlight)
 	}
 }

@@ -306,6 +306,57 @@ func TestClickHouseStore(t *testing.T) {
 	// ClickHouse compares against its own now(); keep test rows in the past.
 	exerciseStore(t, store, time.Now().UTC().Add(-2*time.Second))
 
+	t.Run("Build plan window over one million rows", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Second)
+		from := now.Add(-30 * 24 * time.Hour)
+		// Create fixed-size blocks over the entire window. The matching
+		// block is close to the oldest edge, so the filtered query scans
+		// most of the window before finding it.
+		const count = 1_200_000
+		if err := conn.Exec(ctx, `INSERT INTO sandbox_logs
+			(tenant_id, sandbox_id, ts, block_id, seq, stream, source, level, line, ingested_at, expires_at)
+			SELECT 'large-tenant', 'large-sandbox',
+				fromUnixTimestamp64Nano(?) + toIntervalSecond(intDiv(number, 3) * 6),
+				toString(intDiv(number, 3)), number % 3, 'stdout', 'exec', 'info',
+				if(number = 13, 'rare sentinel', concat('routine output ', toString(number), repeat('x', 120))),
+				now(), now() + INTERVAL 1 DAY FROM numbers(?)`, from.UnixNano(), count); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name      string
+			direction Direction
+			cursor    *Cursor
+			term      string
+			first     string
+			rows      int
+			more      bool
+		}{
+			{name: "older preset", direction: Older, first: "399999", rows: 3, more: true},
+			{name: "load older", direction: Older, cursor: &Cursor{TS: from.Add(399999 * 6 * time.Second), BlockID: "399999"}, first: "399998", rows: 3, more: true},
+			{name: "newer", direction: Newer, cursor: &Cursor{TS: from, BlockID: "0", Seq: 2}, first: "1", rows: 3, more: true},
+			{name: "filtered", direction: Older, term: "rare sentinel", first: "4", rows: 3},
+			{name: "no match", direction: Newer, term: "absent sentinel"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				q := Query{TenantID: "large-tenant", SandboxID: "large-sandbox", From: from, To: now,
+					Direction: tc.direction, Cursor: tc.cursor, Limit: 3}
+				if tc.term != "" {
+					q.Filter = Filter{{{Field: "text", Op: "contains", Value: tc.term}}}
+				}
+				start := time.Now()
+				page, err := store.Query(ctx, q)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("queried the 1.2M-row fixture in %s", time.Since(start).Round(time.Millisecond))
+				if len(page.Rows) != tc.rows || page.HasMore != tc.more ||
+					(tc.rows > 0 && page.Rows[0].BlockID != tc.first) {
+					t.Fatalf("unexpected page: %+v", page)
+				}
+			})
+		}
+	})
+
 	t.Run("search terms stay out of query log", func(t *testing.T) {
 		id := fmt.Sprintf("sandbox-history-privacy-%d", time.Now().UnixNano())
 		secret := id + "-synthetic-secret"
@@ -395,4 +446,29 @@ func TestHistoryDefaultWindowAndPredicateCap(t *testing.T) {
 			t.Fatal("query accepted 17 filter terms")
 		}
 	})
+}
+
+func TestHistoryCursorNarrowsScanRange(t *testing.T) {
+	now := time.Now().UTC()
+	from := now.Add(-30 * 24 * time.Hour)
+	cursor := &Cursor{TS: now.Add(-2 * time.Hour), BlockID: "block", Seq: 10}
+	for _, tc := range []struct {
+		direction Direction
+		from, to  time.Time
+	}{
+		{Older, from, cursor.TS},
+		{Newer, cursor.TS, now},
+	} {
+		q, err := normalize(Query{
+			TenantID: "tenant", SandboxID: "sandbox", From: from, To: now,
+			Direction: tc.direction, Cursor: cursor,
+		}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !q.From.Equal(tc.from) || !q.To.Equal(tc.to) || q.Cursor != cursor {
+			t.Errorf("%s scan range is [%s, %s], want [%s, %s] with the original keyset cursor",
+				tc.direction, q.From, q.To, tc.from, tc.to)
+		}
+	}
 }
