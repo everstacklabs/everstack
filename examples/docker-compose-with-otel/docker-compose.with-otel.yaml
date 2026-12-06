@@ -41,6 +41,8 @@ services:
     ports:
       - "8123:8123"  # HTTP interface
       - "9000:9000"  # Native protocol
+    configs:
+      - source: clickhouse-query-masking
     volumes:
       - clickhouse_data:/var/lib/clickhouse
     healthcheck:
@@ -143,3 +145,5 @@ volumes:
 networks:
   everstack:
     driver: bridge
+
+configs:
