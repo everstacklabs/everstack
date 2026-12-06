@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useFeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
 import { usePermissions } from '@/hooks/auth'
+import { canViewPath, useMyAccess, type MyAccess } from '@/hooks/auth/use-my-access'
 import {
   licenseKeys,
   useIsCommunityEdition,
@@ -16,6 +17,7 @@ import {
   buildProducts,
   isStudioEditor,
   productForPath,
+  type Product,
 } from './products'
 
 /**
@@ -65,6 +67,26 @@ function useLicenseRefresh() {
   }, [queryClient])
 }
 
+/**
+ * Drops the pages a role cannot view, and products left with none, once the
+ * instance enforces role permissions. Until then everything shows.
+ */
+function hideUnviewable<T extends { products: Product[]; settings: Product }>(
+  access: MyAccess | undefined,
+  nav: T,
+): T {
+  if (!access?.enforced) return nav
+  const keep = (p: Product): Product => ({
+    ...p,
+    pages: p.pages.filter((page) => canViewPath(access, page.href)),
+  })
+  return {
+    ...nav,
+    products: nav.products.map(keep).filter((p) => p.pages.length > 0),
+    settings: keep(nav.settings),
+  }
+}
+
 /** Products, the one open, its tab, and the page kinds the shell treats differently. */
 export function useConsoleNav() {
   useLicenseRefresh()
@@ -74,9 +96,10 @@ export function useConsoleNav() {
   const badge = useTierBadge()
   const canManageBilling = can('org:manage_billing')
 
+  const { data: access } = useMyAccess()
   const { products, settings } = useMemo(
     () =>
-      buildProducts({
+      hideUnviewable(access, buildProducts({
         guardrails: !!featureSet?.has(FeatureKey.GUARDRAILS),
         promptsLibrary: !!featureSet?.has(FeatureKey.PROMPT_PLAYGROUND),
         customDomain: !!featureSet?.has(FeatureKey.CUSTOM_DOMAIN),
@@ -91,7 +114,7 @@ export function useConsoleNav() {
           team: badge(FeatureKey.TEAM_MANAGEMENT, 'Basic'),
           auditLogs: badge(FeatureKey.AUDIT_LOGS, 'Pro'),
         },
-      }),
+      })),
   )
 
   const all = useMemo(() => [...products, settings], [products, settings])

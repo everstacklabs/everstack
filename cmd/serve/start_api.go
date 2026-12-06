@@ -1151,7 +1151,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var lcWebhookListHandler, lcWebhookCreateHandler, lcWebhookDeleteHandler, lcWebhookDeliveriesHandler, lcWebhookTestHandler http.Handler
 	var imageBuildHandler http.Handler
 	// Image build endpoint (POR-86)
-	router.HandleFunc("/api/access/pages/{resource}", pageAccess(retentionPolicyDB)).Methods(http.MethodGet)
+	router.HandleFunc("/api/access/me", myAccess()).Methods(http.MethodGet)
 	registerRaw := func(template, permission string, h http.HandlerFunc) *mux.Route {
 		return router.Handle(template, withRawPermission(retentionPolicyDB, template, permission, h))
 	}

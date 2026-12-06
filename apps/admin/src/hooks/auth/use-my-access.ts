@@ -1,0 +1,40 @@
+import { useQuery } from '@tanstack/react-query'
+import { pageResource } from '@/lib/page-resource'
+
+/**
+ * The signed-in person's role permissions on this instance, loaded once per
+ * session. A display hint only: it hides navigation the role cannot use.
+ * Every data request is still checked on the server, so nothing here is a
+ * security boundary and nothing waits on it.
+ */
+export type MyAccess = { enforced: boolean; permissions: string[] }
+
+export const myAccessKey = ['access', 'me'] as const
+
+async function fetchMyAccess(): Promise<MyAccess> {
+  const response = await fetch('/api/access/me', { credentials: 'same-origin', cache: 'no-store' })
+  if (!response.ok) return { enforced: false, permissions: [] }
+  const body = (await response.json()) as Partial<MyAccess>
+  return { enforced: body.enforced === true, permissions: body.permissions ?? [] }
+}
+
+export function useMyAccess() {
+  return useQuery({
+    queryKey: myAccessKey,
+    queryFn: fetchMyAccess,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+}
+
+/**
+ * True unless the instance enforces role permissions and the person's role
+ * lacks view on the page's resource. Unknown, loading and failed all show
+ * the page, so navigation never waits on this.
+ */
+export function canViewPath(access: MyAccess | undefined, pathname: string): boolean {
+  if (!access?.enforced) return true
+  const resource = pageResource(pathname)
+  if (resource === null || resource === 'unclassified') return true
+  return access.permissions.includes(`${resource}.view`)
+}
