@@ -3,7 +3,6 @@ import { useState, useCallback, useMemo } from 'react'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
 import { AgentFormDialog } from '@/components/deployments/agents'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
-import { RegisterMcpServerDialog } from '@/components/gateway/mcp/register-mcp-server-dialog'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
 import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
 import { TrooperFormSheet } from '@/components/deployments/troopers/trooper-form-sheet'
@@ -234,13 +233,6 @@ export function TopbarActions({
 
       {pathname === '/settings/ssh-keys' && (
         <AddSSHKeyDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {pathname === '/gateway/mcp' && (
-        <RegisterMcpServerDialog
           open={isCreateDialogOpen}
           onOpenChange={setIsCreateDialogOpen}
         />
