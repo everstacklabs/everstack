@@ -7,7 +7,7 @@ import { isSandboxRunning } from './lifecycle'
 import { Iconify } from '@everstack/ui/icons'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { EsqlFilterBar } from '@/components/common/esql-filter-bar'
-import type { EsqlSchemaField } from '@/components/common/esql-autocomplete'
+import type { EsqlQuickFilter, EsqlSchemaField } from '@/components/common/esql-autocomplete'
 import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { TimeScopePill, type TimeScopePreset } from '@/components/layout/shell/time-scope-pill'
 import {
@@ -15,6 +15,7 @@ import {
     matchesSandboxLogFilter,
     parseSandboxLogQuery,
     SANDBOX_LOG_FIELDS,
+    sandboxLogValueTone,
     toggleQueryTerm,
 } from '@/utils/esql/sandbox-logs'
 import {
@@ -80,10 +81,10 @@ function rangeLabel(range: Range): string {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 const QUICK_FILTERS = [
-    { label: 'stderr', term: '@stream:stderr' },
-    { label: 'Errors', term: '@level:error' },
-    { label: 'Exit code > 0', term: '@exit_code>0' },
-]
+    { label: 'stderr', term: '@stream:stderr', tone: 'danger' },
+    { label: 'Errors', term: '@level:error', tone: 'danger' },
+    { label: 'Exit code > 0', term: '@exit_code>0', tone: 'danger' },
+] satisfies EsqlQuickFilter[]
 
 /** Distinct values, most recent first, for the value suggester. */
 function recentValues(rows: readonly LogRow[], read: (r: LogRow) => string | null | undefined, prefix: string): string[] {
@@ -235,6 +236,7 @@ export function LogsTab() {
             description: f.description,
             values: f.values,
             suggest: suggest[f.name],
+            tone: (v: string) => sandboxLogValueTone(f.name, v),
         }))
     }, [rows, mode, activeSessionId])
 
