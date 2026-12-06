@@ -8,9 +8,6 @@ export const EvaluationsAnnotationQueuesActions: ActionGroup[] = [
   },
 ]
 
-export const EvaluationsAnnotationQueuesNewActions: ActionGroup[] = [
-  {
-    title: 'New Queue',
-    actions: [],
-  },
-]
+// The page draws its own row (back link and title): see
+// routes/evaluations/annotation-queues_.new.tsx.
+export const EvaluationsAnnotationQueuesNewActions: ActionGroup[] = []
