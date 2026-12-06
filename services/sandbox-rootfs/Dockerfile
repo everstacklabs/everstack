@@ -215,7 +215,8 @@ RUN set -eux; \
     cut -f2 /tmp/coding-agents | grep -qx '' && { cat /tmp/coding-agents; echo "a coding agent did not report a version" >&2; exit 1; }; \
     rm -rf "$HOME/.claude" "$HOME/.claude.json" "$HOME/.codex" "$HOME/.gemini" \
       "$HOME/.cursor" "$HOME/.config/kilo" "$HOME/.config/opencode" \
-      "$HOME/.cache" "$HOME/.npm"
+      "$HOME/.local/share/kilo" "$HOME/.local/share/opencode" \
+      "$HOME/.local/state" "$HOME/.cache" "$HOME/.npm"
 USER root
 RUN install -m 0644 /tmp/coding-agents /etc/everstack-coding-agents \
   && rm -f /tmp/coding-agents \
