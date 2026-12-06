@@ -23,9 +23,9 @@ const STATUS_STYLES: Record<string, string> = {
 export function CronsTab() {
     const [dialogOpen, setDialogOpen] = useState(false)
 
-    const { activeSessionId: sessionId } = useSandboxContext()
+    const { activeSessionId: sessionId, activeSandboxId } = useSandboxContext()
 
-    const { data: cronData, isLoading, error } = useSandboxCrons(sessionId)
+    const { data: cronData, isLoading, error } = useSandboxCrons(sessionId, activeSandboxId)
     const crons = cronData?.crons ?? []
     const updateMutation = useUpdateCron()
     const deleteMutation = useDeleteCron()

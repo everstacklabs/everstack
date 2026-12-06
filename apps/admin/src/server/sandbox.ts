@@ -811,7 +811,9 @@ export async function updateCron(params: {
   enabled?: boolean
   autoRecreate?: boolean
 }): Promise<{ cron: SandboxCron }> {
-  return connectRPC<typeof params, { cron: SandboxCron }>('UpdateCron', params)
+  const { tenantId, cronId: id, name, schedule, command, timeoutSeconds, enabled } = params
+  const request = { tenantId, id, name, schedule, command, timeoutSeconds, enabled }
+  return connectRPC<typeof request, { cron: SandboxCron }>('UpdateCron', request)
 }
 
 export async function deleteCron(
@@ -819,9 +821,9 @@ export async function deleteCron(
   cronId: string,
 ): Promise<{ success: boolean }> {
   return connectRPC<
-    { tenantId?: string; cronId?: string },
+    { tenantId: string; id: string },
     { success: boolean }
-  >('DeleteCron', { tenantId, cronId })
+  >('DeleteCron', { tenantId, id: cronId })
 }
 
 export async function runCronNow(
@@ -842,12 +844,15 @@ export async function runCronNow(
 export async function listCrons(
   tenantId: string,
   sessionId: string,
+  sandboxId?: string,
 ): Promise<{ crons: SandboxCron[] }> {
   const resp = await connectRPC<
-    { tenantId?: string; sessionId?: string },
+    { tenantId: string; sandboxId?: string },
     { crons?: SandboxCron[] }
-  >('ListCrons', { tenantId, sessionId })
-  return { crons: resp.crons ?? [] }
+  >('ListCrons', { tenantId, sandboxId })
+  const crons = resp.crons ?? []
+  // The agent view has only a session ID. ListCrons supports filtering by sandbox.
+  return { crons: sandboxId ? crons : crons.filter((cron) => cron.sessionId === sessionId) }
 }
 
 // ─── Webhooks ───────────────────────────────────────────────────────
