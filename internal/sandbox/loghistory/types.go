@@ -114,8 +114,8 @@ type Filter [][]Clause
 type Query struct {
 	TenantID  string
 	SandboxID string
-	// From and To bound TS. Zero From means the plan window start, zero To
-	// means now.
+	// From and To bound TS. Zero From defaults to 24 hours before To.
+	// Zero To means now.
 	From time.Time
 	To   time.Time
 	// NotBefore clamps From to the tenant's current plan window.

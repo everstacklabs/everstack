@@ -1,6 +1,7 @@
 package loghistory
 
 import (
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -56,7 +57,7 @@ func (f Filter) Validate() error {
 			return fmt.Errorf("filter: at most %d terms", MaxFilterClauses)
 		}
 		for _, c := range group {
-			if _, _, err := c.predicate(); err != nil {
+			if _, _, err := c.predicate("value"); err != nil {
 				return err
 			}
 		}
@@ -67,45 +68,58 @@ func (f Filter) Validate() error {
 // predicate compiles one clause to a row-level SQL condition with one bound
 // argument, plus whether the clause is negated. Negated clauses are applied
 // at block level ("the block has no row where ...").
-func (c Clause) predicate() (string, []any, error) {
+func (c Clause) predicate(parameter string) (string, string, error) {
 	def, ok := fields[c.Field]
 	if !ok {
-		return "", nil, fmt.Errorf("filter: unknown field %q", c.Field)
+		return "", "", fmt.Errorf("filter: unknown field %q", c.Field)
 	}
 	if len(c.Value) > MaxClauseValue {
-		return "", nil, fmt.Errorf("filter: value for %s is too long", c.Field)
+		return "", "", fmt.Errorf("filter: value for %s is too long", c.Field)
 	}
+	// Hex transports arbitrary string bytes through ClickHouse's parameter
+	// text decoding without interpreting whitespace or backslash escapes.
+	str := "unhex({" + parameter + ":String})"
 	switch def.kind {
 	case kindKeyword:
 		switch c.Op {
 		case "=", "!=":
-			return def.column + " = ?", []any{strings.ToLower(strings.TrimSpace(c.Value))}, nil
+			return def.column + " = " + str, hex.EncodeToString([]byte(strings.ToLower(strings.TrimSpace(c.Value)))), nil
 		}
 	case kindString:
 		switch c.Op {
 		case "=", "!=":
-			return def.column + " = ?", []any{c.Value}, nil
+			return def.column + " = " + str, hex.EncodeToString([]byte(c.Value)), nil
 		case "contains", "not_contains":
-			return "positionCaseInsensitiveUTF8(" + def.column + ", ?) > 0", []any{c.Value}, nil
+			return "positionCaseInsensitiveUTF8(" + def.column + ", " + str + ") > 0", hex.EncodeToString([]byte(c.Value)), nil
 		}
 	case kindText:
 		switch c.Op {
 		case "contains", "not_contains", "=", "!=":
-			return "positionCaseInsensitiveUTF8(" + def.column + ", ?) > 0", []any{c.Value}, nil
+			return "positionCaseInsensitiveUTF8(" + def.column + ", " + str + ") > 0", hex.EncodeToString([]byte(c.Value)), nil
 		}
 	case kindNumber:
 		n, err := strconv.ParseInt(strings.TrimSpace(c.Value), 10, 32)
 		if err != nil {
-			return "", nil, fmt.Errorf("filter: %s needs a whole number", c.Field)
+			return "", "", fmt.Errorf("filter: %s needs a whole number", c.Field)
 		}
+		number := "{" + parameter + ":Int32}"
 		switch c.Op {
 		case "=", "!=":
-			return def.column + " = ?", []any{int32(n)}, nil
+			return def.column + " = " + number, strconv.FormatInt(n, 10), nil
 		case ">", ">=", "<", "<=":
-			return def.column + " " + c.Op + " ?", []any{int32(n)}, nil
+			return def.column + " " + c.Op + " " + number, strconv.FormatInt(n, 10), nil
 		}
 	}
-	return "", nil, fmt.Errorf("filter: operator %q does not apply to %s", c.Op, c.Field)
+	return "", "", fmt.Errorf("filter: operator %q does not apply to %s", c.Op, c.Field)
+}
+
+func (c Clause) bindPredicate(params map[string]string) (string, error) {
+	name := "term" + strconv.Itoa(len(params))
+	predicate, value, err := c.predicate(name)
+	if err == nil {
+		params[name] = value
+	}
+	return predicate, err
 }
 
 func (c Clause) negated() bool {
@@ -115,29 +129,24 @@ func (c Clause) negated() bool {
 // havingSQL compiles the filter into a HAVING condition over rows grouped by
 // block_id: a positive clause holds when some row of the block matches, a
 // negated clause when no row does.
-func (f Filter) havingSQL() (string, []any, error) {
-	if err := f.Validate(); err != nil {
-		return "", nil, err
-	}
+func (f Filter) havingSQL(params map[string]string) (string, error) {
 	var groups []string
-	var args []any
 	for _, group := range f {
 		var terms []string
 		for _, c := range group {
-			pred, a, err := c.predicate()
+			pred, err := c.bindPredicate(params)
 			if err != nil {
-				return "", nil, err
+				return "", err
 			}
 			cmp := "> 0"
 			if c.negated() {
 				cmp = "= 0"
 			}
 			terms = append(terms, "countIf("+pred+") "+cmp)
-			args = append(args, a...)
 		}
 		groups = append(groups, "("+strings.Join(terms, " AND ")+")")
 	}
-	return strings.Join(groups, " OR "), args, nil
+	return strings.Join(groups, " OR "), nil
 }
 
 // matchesBlock evaluates the filter in memory against all rows of one block.

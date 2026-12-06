@@ -2,8 +2,10 @@ package loghistory
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,21 +64,12 @@ func (s *ClickHouseStore) Query(ctx context.Context, q Query) (*Page, error) {
 	if q.To.Before(q.From) {
 		return pageOf(nil, q.Limit), nil
 	}
-	sqlText, args, err := buildQuery(q)
+	sqlText, params, err := buildQuery(q)
 	if err != nil {
 		return nil, err
 	}
-	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
-		"max_execution_time":            3,
-		"timeout_overflow_mode":         "throw",
-		"max_rows_to_read":              1_000_000,
-		"max_bytes_to_read":             128 << 20,
-		"read_overflow_mode":            "throw",
-		"max_memory_usage":              128 << 20,
-		"max_threads":                   2,
-		"optimize_aggregation_in_order": 1,
-	}))
-	rows, err := s.conn.Query(ctx, sqlText, args...)
+	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(params))
+	rows, err := s.conn.Query(ctx, sqlText)
 	if err != nil {
 		return nil, fmt.Errorf("query sandbox logs: %w", err)
 	}
@@ -133,35 +126,40 @@ func normalize(q Query, now time.Time) (Query, error) {
 // buildQuery compiles a normalized query. Tenant and sandbox are always the
 // first two predicates, as bound parameters, in both the outer query and the
 // block filter subquery.
-func buildQuery(q Query) (string, []any, error) {
-	scope := "tenant_id = ? AND sandbox_id = ? AND expires_at > now() AND ts <= fromUnixTimestamp64Nano(?) AND ts >= fromUnixTimestamp64Nano(?)"
-	scopeArgs := []any{q.TenantID, q.SandboxID, q.To.UnixNano(), q.From.UnixNano()}
+func buildQuery(q Query) (string, clickhouse.Parameters, error) {
+	const scope = "tenant_id = unhex({tenant:String}) AND sandbox_id = unhex({sandbox:String})" +
+		" AND expires_at > now() AND ts <= fromUnixTimestamp64Nano({to:Int64}) AND ts >= fromUnixTimestamp64Nano({from:Int64})"
+	params := clickhouse.Parameters{
+		"tenant":  hex.EncodeToString([]byte(q.TenantID)),
+		"sandbox": hex.EncodeToString([]byte(q.SandboxID)),
+		"from":    strconv.FormatInt(q.From.UnixNano(), 10),
+		"to":      strconv.FormatInt(q.To.UnixNano(), 10),
+	}
 	order, cmp := "DESC", "<"
 	if q.Direction == Newer {
 		order, cmp = "ASC", ">"
 	}
 
 	var b strings.Builder
-	args := append([]any{}, scopeArgs...)
 	b.WriteString("SELECT sandbox_id, session_id, ts, block_id, seq, stream, source, command, exit_code, level, line FROM " + table + " WHERE " + scope)
 	if q.Cursor != nil {
-		b.WriteString(" AND (ts, block_id, seq) " + cmp + " (fromUnixTimestamp64Nano(?), ?, ?)")
-		args = append(args, q.Cursor.TS.UnixNano(), q.Cursor.BlockID, q.Cursor.Seq)
+		b.WriteString(" AND (ts, block_id, seq) " + cmp + " (fromUnixTimestamp64Nano({cursor_ts:Int64}), unhex({cursor_block:String}), {cursor_seq:UInt32})")
+		params["cursor_ts"] = strconv.FormatInt(q.Cursor.TS.UnixNano(), 10)
+		params["cursor_block"] = hex.EncodeToString([]byte(q.Cursor.BlockID))
+		params["cursor_seq"] = strconv.FormatUint(uint64(q.Cursor.Seq), 10)
 	}
 
 	if len(q.Filter) > 0 {
 		b.WriteString(" AND (ts, block_id) IN (SELECT ts, block_id FROM " + table + " WHERE " + scope)
-		args = append(args, scopeArgs...)
 		blockLimit := q.Limit + 1
 		if q.Cursor != nil {
 			// Keep the cursor block's full contents available to the filter.
 			// It can qualify even when none of its rows remain on this page.
-			b.WriteString(" AND (ts, block_id) " + cmp + "= (fromUnixTimestamp64Nano(?), ?)")
-			args = append(args, q.Cursor.TS.UnixNano(), q.Cursor.BlockID)
+			b.WriteString(" AND (ts, block_id) " + cmp + "= (fromUnixTimestamp64Nano({cursor_ts:Int64}), unhex({cursor_block:String}))")
 			blockLimit++
 		}
 		if len(q.Filter) == 1 && len(q.Filter[0]) == 1 && !q.Filter[0][0].negated() {
-			predicate, values, err := q.Filter[0][0].predicate()
+			predicate, err := q.Filter[0][0].bindPredicate(params)
 			if err != nil {
 				return "", nil, err
 			}
@@ -169,9 +167,8 @@ func buildQuery(q Query) (string, []any, error) {
 			// block. Read in sort-key order and stop after enough blocks.
 			b.WriteString(" AND " + predicate)
 			fmt.Fprintf(&b, " ORDER BY ts %s, block_id %s LIMIT 1 BY ts, block_id LIMIT %d)", order, order, blockLimit)
-			args = append(args, values...)
 		} else {
-			having, values, err := q.Filter.havingSQL()
+			having, err := q.Filter.havingSQL(params)
 			if err != nil {
 				return "", nil, err
 			}
@@ -179,12 +176,16 @@ func buildQuery(q Query) (string, []any, error) {
 			// aggregates in order, with only a page of matching block keys.
 			b.WriteString(" GROUP BY tenant_id, sandbox_id, ts, block_id HAVING " + having)
 			fmt.Fprintf(&b, " ORDER BY ts %s, block_id %s LIMIT %d)", order, order, blockLimit)
-			args = append(args, values...)
 		}
 	}
 
 	fmt.Fprintf(&b, " ORDER BY ts %s, block_id %s, seq %s LIMIT %d", order, order, order, q.Limit+1)
-	return b.String(), args, nil
+	// The native driver derives max_execution_time from the caller's context
+	// deadline. SQL SETTINGS take precedence over those driver settings.
+	b.WriteString(" SETTINGS max_execution_time = 3, timeout_overflow_mode = 'throw', max_rows_to_read = 1000000," +
+		" max_bytes_to_read = 134217728, read_overflow_mode = 'throw', max_memory_usage = 134217728," +
+		" max_threads = 2, optimize_aggregation_in_order = 1, log_queries = 0")
+	return b.String(), params, nil
 }
 
 // pageOf trims the look-ahead row and sets the next cursor.

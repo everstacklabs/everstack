@@ -297,7 +297,50 @@ func TestClickHouseStore(t *testing.T) {
 		t.Fatalf("migration: %v", err)
 	}
 	// ClickHouse compares against its own now(); keep test rows in the past.
-	exerciseStore(t, NewClickHouseStore(conn), time.Now().UTC().Add(-2*time.Second))
+	store := NewClickHouseStore(conn)
+	exerciseStore(t, store, time.Now().UTC().Add(-2*time.Second))
+
+	t.Run("search terms stay out of query log", func(t *testing.T) {
+		id := fmt.Sprintf("sandbox-history-privacy-%d", time.Now().UnixNano())
+		secret := id + "-synthetic-secret"
+		positiveControl := clickhouse.Context(ctx, clickhouse.WithQueryID(id+"-control"),
+			clickhouse.WithSettings(clickhouse.Settings{"log_queries": 1}))
+		if err := conn.Exec(positiveControl, "SELECT 1"); err != nil {
+			t.Fatal(err)
+		}
+		queryCtx := clickhouse.Context(ctx, clickhouse.WithQueryID(id))
+		term := secret + " 'quote' \\backslash \t\t ☃"
+		now := time.Now().UTC().Add(-time.Second)
+		if err := store.Insert(ctx, []Row{{
+			TenantID: "t1", SandboxID: "bind-test", BlockID: "bind-block", TS: now,
+			IngestedAt: now, ExpiresAt: now.Add(time.Hour), Line: "prefix " + term + " suffix",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		page, err := store.Query(queryCtx, Query{
+			TenantID: "t1", SandboxID: "bind-test", Limit: 1,
+			Filter: Filter{{{Field: "text", Op: "contains", Value: term}}},
+		})
+		if err != nil || len(page.Rows) != 1 {
+			t.Fatalf("bound term did not match: page=%v err=%v", page, err)
+		}
+		if err := admin.Exec(ctx, "SYSTEM FLUSH LOGS"); err != nil {
+			t.Fatal(err)
+		}
+		var controls, queries, leaks uint64
+		if err := admin.QueryRow(ctx, `SELECT countIf(query_id = ?), countIf(query_id = ?),
+				countIf(query_id = ? AND position(query, ?) > 0)
+			FROM system.query_log WHERE query_id IN (?, ?)`,
+			id+"-control", id, id, secret, id+"-control", id).Scan(&controls, &queries, &leaks); err != nil {
+			t.Fatal(err)
+		}
+		if controls == 0 {
+			t.Fatal("control query missing from system.query_log")
+		}
+		if leaks > 0 || queries > 0 {
+			t.Errorf("history query logged %d entries with %d synthetic search term leaks", queries, leaks)
+		}
+	})
 }
 
 func TestCursorRoundTrip(t *testing.T) {
