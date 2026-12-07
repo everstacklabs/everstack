@@ -1793,6 +1793,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	// enough data (id, name, image, backend) for the FE to render a row even
 	// before the container exists.
 	placeholder := &Instance{
+		Labels:         config.Labels,
 		ID:             sandboxID,
 		InstanceID:     instanceID,
 		Status:         StatusPending,
@@ -1940,6 +1941,7 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 	inst.GitCommitSHA = instanceConfig.GitCommitSHA
 	inst.KeepWarm = config.KeepWarm
 	inst.Config.AgentSession = instanceConfig.AgentSession
+	inst.Labels = config.Labels
 
 	// Re-acquire lock to replace the placeholder with the real instance.
 	m.mu.Lock()
@@ -3749,6 +3751,13 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		configJSON = []byte("{}")
 	}
 
+	var labelsJSON interface{}
+	if inst.Labels != nil {
+		if b, err := json.Marshal(inst.Labels); err == nil {
+			labelsJSON = b
+		}
+	}
+
 	var expiresAt *time.Time
 	if !inst.ExpiresAt.IsZero() {
 		expiresAt = &inst.ExpiresAt
@@ -3803,6 +3812,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		nullableString(strings.TrimSpace(inst.AgentTarget)),
 		billingStartedAt,
 		inst.Status == StatusRunning,
+		labelsJSON,
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")

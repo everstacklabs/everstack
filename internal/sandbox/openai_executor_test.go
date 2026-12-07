@@ -113,11 +113,12 @@ func TestPersistOpenAIExecutorUsesExplicitInstanceOwnership(t *testing.T) {
 	}
 	defer raw.Close()
 	m := &SandboxManager{db: sqlx.NewDb(raw, "sqlmock")}
-	args := make([]driver.Value, 25)
+	args := make([]driver.Value, 26)
 	for i := range args {
 		args[i] = sqlmock.AnyArg()
 	}
 	args[3] = "instance-a"
+	args[25] = nil // Preserve existing labels when this instance has no labels loaded.
 	mock.ExpectExec(`INSERT INTO sandbox_instances`).WithArgs(args...).WillReturnResult(sqlmock.NewResult(1, 1))
 	m.persistInstance(&Instance{
 		ID:         "sbx_openai_a",
