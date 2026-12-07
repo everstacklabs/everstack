@@ -60,17 +60,26 @@ type firecrackerShellConn struct {
 	// typed is set on the first stdin write; it ends the attach redraw for
 	// the Logs tab's screen model (see shellLines.EndAttach).
 	typed atomic.Bool
+
+	// altScreen, on a reattach, delivers whether a program already owns the
+	// screen (probeAltScreen). Nil when there is nothing to ask.
+	altScreen <-chan altScreenResult
 }
 
 // shellAttachWindow bounds how long a new shell connection treats output as
 // tmux's redraw of the screen it attached to, if the user doesn't type first.
 const shellAttachWindow = time.Second
 
+// shellAltProbeWait bounds how long a reattach holds the attach redraw open
+// for the guest's answer to whether a program owns the screen.
+const shellAltProbeWait = 2 * time.Second
+
 func newFirecrackerShellConn(
 	parent context.Context,
 	backend *FirecrackerBackend,
 	sandboxID string,
 	conn net.Conn,
+	altScreen <-chan altScreenResult,
 ) *firecrackerShellConn {
 	ctx, cancel := context.WithCancel(parent)
 	r, w := io.Pipe()
@@ -82,6 +91,7 @@ func newFirecrackerShellConn(
 		conn:      conn,
 		readPipeR: r,
 		readPipeW: w,
+		altScreen: altScreen,
 	}
 
 	// Note the shell session in the per-sandbox log buffer so the Logs
@@ -158,6 +168,7 @@ func (c *firecrackerShellConn) readLoop() {
 	logs := c.backend.getOrCreateLogs(c.sandboxID)
 	screen := newAttachingShellLines()
 	attachStarted := time.Now()
+	altScreen := c.altScreen
 	// teeShell runs guest bytes through the screen model and logs the lines
 	// it completes (flush=true: everything still unlogged). The bytes are
 	// untrusted; the model is written not to panic on any input, and if it
@@ -174,9 +185,26 @@ func (c *firecrackerShellConn) readLoop() {
 					Error("firecracker_shell: log line assembly panicked; shell logging off for this session")
 			}
 		}()
+		// On a reattach the guest is asked whether a program already owns
+		// the screen; the attach redraw stays open until it answers (or
+		// shellAltProbeWait passes), so a program's frames are never logged
+		// before the model knows.
+		if altScreen != nil {
+			select {
+			case r := <-altScreen:
+				altScreen = nil
+				if r.alt {
+					screen.StartInApp(r.main)
+				}
+			default:
+				if time.Since(attachStarted) > shellAltProbeWait {
+					altScreen = nil
+				}
+			}
+		}
 		// The attach redraw is over once the user types, or after a second
 		// (tmux sends it as one burst); output before then is not logged.
-		if screen.Attaching() && (c.typed.Load() || time.Since(attachStarted) > shellAttachWindow) {
+		if screen.Attaching() && altScreen == nil && (c.typed.Load() || time.Since(attachStarted) > shellAttachWindow) {
 			screen.EndAttach()
 		}
 		var lines []string

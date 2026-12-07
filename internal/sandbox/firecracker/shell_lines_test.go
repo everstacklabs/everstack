@@ -280,6 +280,9 @@ type shellCapture struct {
 	EndAttachAt int      `json:"endAttachAt"`
 	Frames      []string `json:"frames"`
 	Want        []string `json:"want"`
+	// AltMain is `tmux capture-pane -a -p` before attaching: what
+	// probeAltScreen hands StartInApp on a reattach.
+	AltMain []string `json:"altMain"`
 }
 
 func loadShellCapture(t *testing.T, name string) (shellCapture, [][]byte) {
@@ -601,5 +604,87 @@ func TestShellLinesCursorHomeIsCheap(t *testing.T) {
 	// megabytes per home.
 	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 16<<20 {
 		t.Fatalf("100k cursor-homes on a full grid allocated %d bytes", alloc)
+	}
+}
+
+// A tab reopened (or reconnected after a restart) on a session where codex
+// already owns the screen never sees codex start. Without the guest's answer
+// every codex frame logs as new rows; with it (StartInApp, whether it lands
+// before tmux's redraw or at the end of the attach) nothing codex drew is
+// logged, and logging resumes once codex exits and tmux restores the shell.
+func TestShellLinesReattachIntoApp(t *testing.T) {
+	c, frames := loadShellCapture(t, "reattach_codex")
+	if c.AltMain == nil {
+		t.Fatal("fixture has no altMain")
+	}
+	p := "sandbox:/tmp/ws$"
+	want := []string{
+		// what codex prints on the shell screen as it quits
+		"Disconnected from this task. Any running work continues.",
+		"To reconnect, run:",
+		"  codex resume 00000000-0000-0000-0000-000000000000",
+		"Stop the current turn: run codex agents, select this task, and press x.",
+		p + " ^C", p + " clear", p + " echo after", "after", p, "[detached (from session s)]",
+	}
+	for _, at := range []int{0, c.EndAttachAt} {
+		t.Run(fmt.Sprintf("answer at frame %d", at), func(t *testing.T) {
+			s := newAttachingShellLines()
+			var got []string
+			for i, f := range frames {
+				if i == at {
+					s.StartInApp(c.AltMain)
+				}
+				if i == c.EndAttachAt {
+					s.EndAttach()
+				}
+				got = append(got, s.Write(f)...)
+			}
+			diffLines(t, append(got, s.Flush()...), want)
+		})
+	}
+	// Old guests can't answer: the gap this closes.
+	if got := replayShellCapture(frames, c.EndAttachAt); len(got) < 2*len(want) {
+		t.Fatalf("without the probe the replay logged %d lines; the fixture no longer shows the bug", len(got))
+	}
+}
+
+func TestShellLinesStartInAppOnlyWhileAttaching(t *testing.T) {
+	s := newAttachingShellLines()
+	s.EndAttach()
+	s.StartInApp([]string{"sandbox:/workspace$ vim"})
+	if s.app {
+		t.Fatal("StartInApp after the attach ended must not enter app mode")
+	}
+	if got := feed(s, "hello\r\n"); !reflect.DeepEqual(got, []string{"hello"}) {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestShellLinesStartInAppClampsGuestInput(t *testing.T) {
+	s := newAttachingShellLines()
+	huge := make([]string, maxShellRows*3)
+	for i := range huge {
+		huge[i] = strings.Repeat("x", maxShellLineRunes*2)
+	}
+	s.StartInApp(huge)
+	if len(s.main) != maxShellRows {
+		t.Fatalf("main has %d rows, want %d", len(s.main), maxShellRows)
+	}
+	for _, l := range s.main {
+		if n := len([]rune(l)); n > maxShellLineRunes {
+			t.Fatalf("main row of %d runes", n)
+		}
+	}
+	if len(s.recent) > maxShellRecent {
+		t.Fatalf("recent grew to %d", len(s.recent))
+	}
+}
+
+func TestCaptureRows(t *testing.T) {
+	if got := captureRows("a\nb\n\n"); !reflect.DeepEqual(got, []string{"a", "b", ""}) {
+		t.Fatalf("got %q", got)
+	}
+	if got := captureRows(strings.Repeat("x\n", maxShellRows*2)); len(got) != maxShellRows {
+		t.Fatalf("got %d rows", len(got))
 	}
 }

@@ -874,7 +874,18 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 	logger.WithFields("sandbox_id", id, "transport", transport, "session_id", result.SessionID, "reattached", result.Reattached).
 		Debug("firecracker: shell opened")
 
-	sc := newFirecrackerShellConn(ctx, b, id, conn)
+	// A reattach may land on a program that already owns the screen (codex
+	// left running in a reopened tab); ask the guest's tmux so the Logs tab
+	// does not log that program's frames as new output. The answer arrives
+	// on its own: the shell is not held up for it.
+	var altScreen chan altScreenResult
+	if result.Reattached {
+		altScreen = make(chan altScreenResult, 1)
+		go func(sessionID string) {
+			altScreen <- probeAltScreen(ctx, vm, sessionID)
+		}(result.SessionID)
+	}
+	sc := newFirecrackerShellConn(ctx, b, id, conn, altScreen)
 	return &sandbox.ShellSession{
 		Conn:           sc,
 		Resize:         sc.Resize,
