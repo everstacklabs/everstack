@@ -18,7 +18,7 @@ import {
 } from '@/server/platform-agent'
 import { createSession } from '@/server/agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
-import { LaunchCenter } from '@/components/onboarding/launch-center'
+import { OnboardingEntry } from '@/components/onboarding/onboarding-entry'
 import { useOnboarding } from '@/hooks/use-onboarding'
 import {
   COMPOSER_FRAME,
@@ -141,11 +141,12 @@ export function HomePage() {
     )
   }
 
-  // Keep the launch center mounted through its completion screen: hide it only
+  // Onboarding is the map, or the launch center when the `onboarding_map`
+  // flag is off (see OnboardingEntry). Keep it mounted through its completion screen: hide it only
   // once the user has dismissed it, or once setup is complete AND the "you're
   // live" moment has been acknowledged (celebrationShown).
   if (!onboardingDismissed && !(launchAllComplete && celebrationShown)) {
-    return <LaunchCenter />
+    return <OnboardingEntry />
   }
 
   // Still resolving the assistant: the send button waits rather than

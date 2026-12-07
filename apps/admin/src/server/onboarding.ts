@@ -61,3 +61,45 @@ export async function updateOnboardingState(
         sandboxSkipped: s?.sandboxSkipped ?? false,
     }
 }
+
+// ── Progress (the onboarding map) ────────────────────────────────────────
+// Milestones are latched server-side at the event (first request, first
+// span, first sandbox, ...). The map reads them and never guesses.
+
+export interface OnboardingProgressMilestone {
+    id: string
+    // Milliseconds since the epoch, from the server's first_at.
+    firstAtMs?: number
+    // Set on milestones derived for instances that predate the map.
+    backfilled: boolean
+    // agent_connected only: the MCP client's own name.
+    client: string
+}
+
+export interface OnboardingProgress {
+    // The steps this edition shows.
+    steps: string[]
+    milestones: OnboardingProgressMilestone[]
+}
+
+export async function getOnboardingProgress(): Promise<OnboardingProgress> {
+    const res = await onboardingClient.getOnboardingProgress({})
+    return {
+        steps: [...res.steps],
+        milestones: res.milestones.map((m) => ({
+            id: m.id,
+            firstAtMs: m.firstAt
+                ? Number(m.firstAt.seconds) * 1000 + Math.floor(m.firstAt.nanos / 1e6)
+                : undefined,
+            backfilled: m.backfilled,
+            client: m.client,
+        })),
+    }
+}
+
+// Events only the console can see. `trace_opened` lights "Open the trace".
+export type OnboardingClientEvent = 'trace_opened'
+
+export async function markOnboardingEvent(event: OnboardingClientEvent): Promise<void> {
+    await onboardingClient.markOnboardingEvent({ event })
+}

@@ -19,6 +19,9 @@ const PROVIDER = 'provider id from the model catalog'
 const READINESS = 'product readiness message from taskReadinessError'
 
 const ALLOWED: Allowed[] = [
+  { file: 'components/onboarding/map/map-shell.tsx', attribute: 'aria-label', expression: '`${nLit} of ${total} steps lit`', reason: 'numeric progress counts and product text only' },
+  { file: 'components/onboarding/map/rail.tsx', attribute: 'aria-label', expression: 'label', reason: 'static track name or coding-agent kit label' },
+  { file: 'components/onboarding/map/step-actions.tsx', attribute: 'href', expression: '`/deployments/sandboxes/${encodeURIComponent(sandbox.id)}`', reason: 'same-origin sandbox path with a generated resource id only' },
   { file: 'components/observability/alerts/destination-sheet.tsx', attribute: 'href', expression: 'provider.setup', reason: 'provider documentation URL from the static alert destination catalog' },
   { file: 'components/home/model-selector.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
   { file: 'components/providers/model-picker.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },

@@ -16,6 +16,7 @@ import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { cn } from '@everstack/utils/functions/cn'
 import { Route } from '@/routes/observability/traces'
 import { getTraceByID } from '@/server/traces'
+import { reportTraceOpened } from '@/lib/onboarding-map/trace-opened'
 import { spanMatchesQuery } from '@/utils/trace-search'
 import { TraceTreeView, type TraceTreeViewRef } from './trace-tree-view'
 import { TraceSheetSkeleton } from './trace-sheet-skeleton'
@@ -89,6 +90,10 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
     const isContentReady = useDeferredSheetReady(trace.traceId)
 
     useEffect(() => setSearchQuery(''), [trace.traceId])
+    // Opening a trace is an onboarding step only the console can see.
+    useEffect(() => {
+        if (trace.traceId) void reportTraceOpened()
+    }, [trace.traceId])
 
     const { data: spans } = useQuery({
         queryKey: ['trace-spans', trace.traceId],
