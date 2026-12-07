@@ -91,7 +91,7 @@ function ConsoleTools({ sandboxId, onFullScreen }: { sandboxId: string; onFullSc
         <DialogHeader>
           <DialogTitle>SSH access</DialogTitle>
         </DialogHeader>
-        {ssh && <SSHAccessPanel sandboxId={sandboxId} enabled />}
+        {ssh && <SSHAccessPanel key={sandboxId} sandboxId={sandboxId} enabled />}
       </DialogContent>
     </Dialog>
   </>

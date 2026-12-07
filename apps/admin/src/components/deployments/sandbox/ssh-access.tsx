@@ -77,7 +77,7 @@ export function SSHCard({ sandboxId, running }: { sandboxId: string; running: bo
           <DialogHeader>
             <DialogTitle>SSH access</DialogTitle>
           </DialogHeader>
-          {open && <SSHAccessPanel sandboxId={sandboxId} enabled={running} />}
+          {open && <SSHAccessPanel key={sandboxId} sandboxId={sandboxId} enabled={running} />}
         </DialogContent>
       </Dialog>
     </SettingsCard>
@@ -108,27 +108,28 @@ export function useSSHAccess(sandboxId: string, enabled: boolean) {
     const nextExpiry = (tokenData?.tokens ?? [])
       .filter((token) => !token.revokedAt)
       .map((token) => Date.parse(token.expiresAt ?? ''))
+      .concat(Date.parse(createdTokenExpiresAt))
       .filter((expiresAt) => Number.isFinite(expiresAt) && expiresAt > now)
       .sort((a, b) => a - b)[0]
     if (!nextExpiry) return
 
     const timeout = window.setTimeout(
       () => setNow(Date.now()),
-      Math.max(0, nextExpiry - now + 1000),
+      Math.max(0, nextExpiry - Date.now() + 1000),
     )
     return () => window.clearTimeout(timeout)
-  }, [tokenData?.tokens, now])
+  }, [createdTokenExpiresAt, tokenData?.tokens, now])
 
   useEffect(() => {
     if (!createdTokenId) return
     const listedToken = tokenData?.tokens?.find(
       (token) => token.id === createdTokenId,
     )
+    // The list may still be the snapshot from before creation. Revoked
+    // tokens carry revokedAt until expiry.
     const createdTokenInactive =
       isTokenExpired(createdTokenExpiresAt, now) ||
-      (listedToken
-        ? !!listedToken.revokedAt || isTokenExpired(listedToken.expiresAt, now)
-        : !!tokenData?.tokens)
+      !!listedToken?.revokedAt || isTokenExpired(listedToken?.expiresAt, now)
     if (!createdTokenInactive) return
     setCreatedCommand('')
     setCreatedToken('')
@@ -157,7 +158,8 @@ export function useSSHAccess(sandboxId: string, enabled: boolean) {
           setCreatedToken(data.rawToken)
           setCreatedTokenId(data.token.id)
           setCreatedTokenExpiresAt(data.token.expiresAt ?? '')
-          copyText(data.connectionString, 'Temporary SSH command copied')
+          setNow(Date.now())
+          toast.success('Temporary SSH token created')
         },
         onError: (err) =>
           toast.error(`Failed to create SSH token: ${err.message}`),
@@ -274,7 +276,7 @@ export function SSHAccessPanel({
       <section className="space-y-2.5">
         <SectionHeading
           title="Temporary token"
-          hint="A one-time command for short debugging sessions. No SSH key needed."
+          hint="Create a short-lived token to connect without an SSH key."
         />
         {temporaryTokensEnabled ? (
           <div className="flex items-end gap-2">
@@ -318,11 +320,10 @@ export function SSHAccessPanel({
         )}
 
         {createdCommand && (
-          <div className="space-y-2 pt-1">
+          <div {...replayBlock} className="space-y-2 pt-1">
             <p className="flex gap-2 text-sm leading-6 text-info">
               <Iconify.Icon icon="lucide:info" className="mt-1 size-4 shrink-0" />
-              Run the command, then paste the token when SSH asks for it. You
-              won't see the token again.
+              Copy the token before closing this dialog. Paste it when your SSH app asks for a token.
             </p>
             <CopyField
               value={createdCommand}
